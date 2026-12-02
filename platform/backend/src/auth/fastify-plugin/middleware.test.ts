@@ -20,6 +20,9 @@ vi.mock("@sentry/node", () => ({
   setUser: vi.fn(),
 }));
 
+/** The route of a request some route matched: none of the frontend's. */
+const MATCHED_ROUTE = { url: "/matched", config: {} };
+
 describe("Authnz", () => {
   const authnz = new Authnz();
 
@@ -29,6 +32,7 @@ describe("Authnz", () => {
         url: "/.well-known/acme-challenge/test-token",
         method: "GET",
         headers: {},
+        routeOptions: MATCHED_ROUTE,
       } as FastifyRequest;
 
       const mockReply = {
@@ -56,6 +60,7 @@ describe("Authnz", () => {
           url,
           method: "GET",
           headers: {},
+          routeOptions: MATCHED_ROUTE,
         } as FastifyRequest;
 
         const mockReply = {
@@ -75,6 +80,7 @@ describe("Authnz", () => {
         url: "/some/protected/path",
         method: "OPTIONS",
         headers: {},
+        routeOptions: MATCHED_ROUTE,
       } as FastifyRequest;
 
       const mockReply = {
@@ -110,6 +116,7 @@ describe("Authnz", () => {
           url,
           method: "GET",
           headers: {},
+          routeOptions: MATCHED_ROUTE,
         } as FastifyRequest;
 
         const mockReply = {
@@ -130,6 +137,7 @@ describe("Authnz", () => {
           url: `${ARCHESTRA_CLI_DOWNLOAD_PREFIX}/darwin-arm64`,
           method,
           headers: {},
+          routeOptions: MATCHED_ROUTE,
         } as FastifyRequest;
         const reply = {
           status: vi.fn().mockReturnThis(),
@@ -154,6 +162,7 @@ describe("Authnz", () => {
         url: OAUTH_CALLBACK_PATH,
         method: "POST",
         headers: {},
+        routeOptions: MATCHED_ROUTE,
       } as FastifyRequest;
       const reply = {
         status: vi.fn().mockReturnThis(),
@@ -180,6 +189,7 @@ describe("Authnz", () => {
             url,
             method: "POST",
             headers: {},
+            routeOptions: MATCHED_ROUTE,
           } as FastifyRequest;
 
           const mockReply = {
@@ -217,6 +227,7 @@ describe("Authnz", () => {
           url,
           method: "POST",
           headers: {},
+          routeOptions: MATCHED_ROUTE,
         } as FastifyRequest;
 
         const mockReply = {
@@ -238,6 +249,7 @@ describe("Authnz", () => {
         url: publicSsoProviderUrl,
         method: "GET",
         headers: {},
+        routeOptions: MATCHED_ROUTE,
       } as FastifyRequest;
 
       const mockReply = {
@@ -262,7 +274,12 @@ describe("Authnz", () => {
           send: vi.fn(),
         } as unknown as FastifyReply;
         await authnz.handle(
-          { url, method: "GET", headers: {} } as FastifyRequest,
+          {
+            url,
+            method: "GET",
+            headers: {},
+            routeOptions: MATCHED_ROUTE,
+          } as FastifyRequest,
           mockReply,
         );
         expect(mockReply.status).not.toHaveBeenCalled();
@@ -274,6 +291,7 @@ describe("Authnz", () => {
             url: "/api/agent-identity/spiffe/keys",
             method: "POST",
             headers: {},
+            routeOptions: MATCHED_ROUTE,
           } as FastifyRequest,
           {
             status: vi.fn().mockReturnThis(),
@@ -289,6 +307,7 @@ describe("Authnz", () => {
         url: "/api/config/public",
         method: "GET",
         headers: {},
+        routeOptions: MATCHED_ROUTE,
       } as FastifyRequest;
 
       const mockReply = {
@@ -359,6 +378,7 @@ describe("Authnz", () => {
         url: publicAppearanceUrl,
         method: "GET",
         headers: {},
+        routeOptions: MATCHED_ROUTE,
       } as FastifyRequest;
 
       const mockReply = {
@@ -440,6 +460,7 @@ describe("Authnz", () => {
           url,
           method: "POST",
           headers: {},
+          routeOptions: MATCHED_ROUTE,
         } as FastifyRequest;
 
         const mockReply = {
@@ -489,6 +510,7 @@ describe("Authnz", () => {
           url,
           method: "GET",
           headers: {},
+          routeOptions: MATCHED_ROUTE,
         } as FastifyRequest;
 
         const mockReply = {
@@ -514,6 +536,7 @@ describe("Authnz", () => {
           url,
           method: "GET",
           headers: {},
+          routeOptions: MATCHED_ROUTE,
         } as FastifyRequest;
 
         const mockReply = {
@@ -542,6 +565,7 @@ describe("Authnz", () => {
           method: "GET",
           headers: {},
           routeOptions: {
+            ...MATCHED_ROUTE,
             schema: {
               operationId: "SomeProtectedRoute",
             },
@@ -575,9 +599,8 @@ describe("Authnz", () => {
     test("sets authMethod=session when session auth succeeds", async () => {
       const { auth: betterAuth } = await import("@/auth/better-auth");
       const { UserModel } = await import("@/models");
-      const { requiredEndpointPermissionsMap } = await import(
-        "@archestra/shared/access-control"
-      );
+      const { requiredEndpointPermissionsMap } =
+        await import("@archestra/shared/access-control");
 
       const fakeOrgId = "org-session-test";
       const fakeUserId = "user-session-test";
@@ -603,9 +626,9 @@ describe("Authnz", () => {
       } as Awaited<ReturnType<typeof UserModel.getById>>);
 
       // Allow any authenticated user by giving the operationId empty permissions.
-      // biome-ignore lint/suspicious/noExplicitAny: test instrumentation
+      // oxlint-disable-next-line typescript/no-explicit-any -- test instrumentation
       const testOpId = "__authMethodSessionTest__" as any;
-      // biome-ignore lint/suspicious/noExplicitAny: test instrumentation
+      // oxlint-disable-next-line typescript/no-explicit-any -- test instrumentation
       (requiredEndpointPermissionsMap as any)[testOpId] = {};
 
       const request = {
@@ -626,16 +649,68 @@ describe("Authnz", () => {
         "session",
       );
 
-      // biome-ignore lint/suspicious/noExplicitAny: cleanup
+      // oxlint-disable-next-line typescript/no-explicit-any -- cleanup
+      delete (requiredEndpointPermissionsMap as any)[testOpId];
+    });
+
+    test("rejects a valid session of a user the identity provider soft-deleted", async () => {
+      const { auth: betterAuth } = await import("@/auth/better-auth");
+      const { UserModel } = await import("@/models");
+      const { requiredEndpointPermissionsMap } =
+        await import("@archestra/shared/access-control");
+
+      vi.spyOn(betterAuth.api, "getSession").mockResolvedValue({
+        response: {
+          user: { id: "user-soft-deleted" },
+          session: { id: "session-soft-deleted" },
+        },
+        headers: new Headers(),
+      } as unknown as Awaited<ReturnType<typeof betterAuth.api.getSession>>);
+
+      vi.spyOn(UserModel, "getById").mockResolvedValue({
+        id: "user-soft-deleted",
+        organizationId: "org-soft-deleted",
+        name: "Soft Deleted",
+        email: "soft-deleted@example.com",
+        emailVerified: true,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        image: null,
+        twoFactorEnabled: null,
+        softDeleted: new Date(),
+      } as Awaited<ReturnType<typeof UserModel.getById>>);
+
+      // oxlint-disable-next-line typescript/no-explicit-any -- test instrumentation
+      const testOpId = "__softDeletedSessionTest__" as any;
+      // oxlint-disable-next-line typescript/no-explicit-any -- test instrumentation
+      (requiredEndpointPermissionsMap as any)[testOpId] = {};
+
+      const request = {
+        url: "/api/some-route",
+        method: "GET",
+        headers: { cookie: "session=soft-deleted" },
+        id: "req-soft-deleted",
+        routeOptions: { schema: { operationId: testOpId } },
+      } as unknown as FastifyRequest;
+      const reply = {
+        status: vi.fn().mockReturnThis(),
+        send: vi.fn(),
+      } as unknown as FastifyReply;
+
+      await expect(authnz.handle(request, reply)).rejects.toMatchObject({
+        statusCode: 401,
+        message: "Your account was deactivated in your identity provider",
+      });
+
+      // oxlint-disable-next-line typescript/no-explicit-any -- cleanup
       delete (requiredEndpointPermissionsMap as any)[testOpId];
     });
 
     test("sets authMethod=api_key when API key auth succeeds", async () => {
       const { auth: betterAuth } = await import("@/auth/better-auth");
       const { UserModel } = await import("@/models");
-      const { requiredEndpointPermissionsMap } = await import(
-        "@archestra/shared/access-control"
-      );
+      const { requiredEndpointPermissionsMap } =
+        await import("@archestra/shared/access-control");
 
       const fakeOrgId = "org-apikey-test";
       const fakeUserId = "user-apikey-test";
@@ -662,9 +737,9 @@ describe("Authnz", () => {
         twoFactorEnabled: null,
       } as Awaited<ReturnType<typeof UserModel.getById>>);
 
-      // biome-ignore lint/suspicious/noExplicitAny: test instrumentation
+      // oxlint-disable-next-line typescript/no-explicit-any -- test instrumentation
       const testOpId = "__authMethodApiKeyTest__" as any;
-      // biome-ignore lint/suspicious/noExplicitAny: test instrumentation
+      // oxlint-disable-next-line typescript/no-explicit-any -- test instrumentation
       (requiredEndpointPermissionsMap as any)[testOpId] = {};
 
       const request = {
@@ -685,7 +760,7 @@ describe("Authnz", () => {
         "api_key",
       );
 
-      // biome-ignore lint/suspicious/noExplicitAny: cleanup
+      // oxlint-disable-next-line typescript/no-explicit-any -- cleanup
       delete (requiredEndpointPermissionsMap as any)[testOpId];
     });
   });
@@ -726,6 +801,7 @@ describe("Authnz", () => {
         url: CONNECTOR_URL,
         method: "POST",
         headers: { authorization: "Bearer connector-token" },
+        routeOptions: MATCHED_ROUTE,
       } as FastifyRequest;
       const mockReply = makeReply();
 
@@ -742,6 +818,7 @@ describe("Authnz", () => {
         url: CONNECTOR_URL,
         method: "POST",
         headers: { host: "localhost:9000" },
+        routeOptions: MATCHED_ROUTE,
       } as FastifyRequest;
       const mockReply = makeReply();
 
@@ -761,7 +838,6 @@ describe("Authnz", () => {
     });
 
     const enforce = (request: unknown) =>
-      // biome-ignore lint/complexity/useLiteralKeys: reaching a private method under test
       authnz["enforceOrganizationAuthPolicies"](request as FastifyRequest);
 
     const makeRequest = ({

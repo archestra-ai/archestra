@@ -2,7 +2,6 @@
 
 import type { SupportedProvider } from "@archestra/shared";
 import { GitBranch, GitFork, Sparkles } from "lucide-react";
-import Link from "next/link";
 import { type ReactNode, useState } from "react";
 import {
   describeModelOrigin,
@@ -18,6 +17,7 @@ import { MakerDisc } from "@/app/llm/logs/_parts/maker-disc";
 import { describeSessionStatus } from "@/app/llm/logs/_parts/session-status";
 import { CopyButton } from "@/components/copy-button";
 import { formatCost } from "@/components/cost";
+import Link from "@/components/link";
 import {
   Fact,
   FactSub,

@@ -313,7 +313,7 @@ describe("LlmProviderApiKeyDropdown", () => {
     expect(
       screen.getByText("Each user connects their own account"),
     ).toBeInTheDocument();
-    expect(screen.getByText("API keys")).toBeInTheDocument();
+    expect(screen.getByText("Provider keys")).toBeInTheDocument();
     expect(screen.getAllByText("Per-user")).toHaveLength(4);
     expect(
       screen.getByRole("option", { name: /supergrok/i }),
@@ -353,7 +353,7 @@ describe("LlmProviderApiKeyDropdown", () => {
     expect(
       screen.getByRole("option", { name: /supergrok.*connect/i }),
     ).toBeInTheDocument();
-    expect(screen.queryByText("API keys")).not.toBeInTheDocument();
+    expect(screen.queryByText("Provider keys")).not.toBeInTheDocument();
   });
 
   it("labels unconnected subscription options as connect actions", async () => {
@@ -381,6 +381,97 @@ describe("LlmProviderApiKeyDropdown", () => {
     expect(
       screen.getByRole("option", { name: /github copilot.*connect/i }),
     ).toBeInTheDocument();
+  });
+
+  describe("a provider the organization turned off", () => {
+    const keys = [
+      { id: "openai-key", name: "OpenAI key", provider: "openai" },
+      { id: "vllm-key", name: "Local server", provider: "vllm" },
+    ] as LlmProviderApiKey[];
+
+    beforeEach(() => {
+      vi.mocked(useOrganization).mockReturnValue({
+        data: { modelProviderOverrides: { vllm: { hidden: true } } },
+      } as unknown as ReturnType<typeof useOrganization>);
+    });
+
+    it("leaves a picker: its keys are not offered as a new choice", async () => {
+      const user = userEvent.setup();
+      renderDropdown({
+        availableKeys: keys,
+        selectedApiKeyId: "openai-key",
+        onSelectKey: () => {},
+        triggerVariant: "select",
+      });
+      await user.click(screen.getByRole("button"));
+
+      expect(screen.getByRole("option", { name: "OpenAI key" })).toBeVisible();
+      expect(
+        screen.queryByRole("option", { name: "Local server" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("keeps a key that is already selected listed, so it can be seen and changed", async () => {
+      const user = userEvent.setup();
+      renderDropdown({
+        availableKeys: keys,
+        selectedApiKeyId: "vllm-key",
+        onSelectKey: () => {},
+        triggerVariant: "select",
+      });
+      await user.click(screen.getByRole("button", { name: /Local server/ }));
+
+      expect(
+        screen.getByRole("option", { name: "Local server" }),
+      ).toBeVisible();
+    });
+
+    it("stays in a filter bar, whose rows may still come from it", async () => {
+      const user = userEvent.setup();
+      renderDropdown({
+        availableKeys: keys,
+        selectedApiKeyId: null,
+        onSelectKey: () => {},
+        triggerVariant: "select",
+        allOptionLabel: "All provider API keys",
+        allOptionSelected: true,
+        onSelectAllOption: () => {},
+      });
+      await user.click(screen.getByRole("button"));
+
+      expect(
+        screen.getByRole("option", { name: "Local server" }),
+      ).toBeVisible();
+    });
+  });
+
+  it("uses one name for provider keys in the trigger, the search box, the group heading and a search that finds nothing", async () => {
+    const user = userEvent.setup();
+    renderDropdown({
+      availableKeys: [
+        { id: "openai-key", name: "OpenAI key", provider: "openai" },
+      ] as LlmProviderApiKey[],
+      selectedApiKeyId: null,
+      onSelectKey: () => {},
+      triggerVariant: "select",
+    });
+    const trigger = screen.getByRole("button", {
+      name: "Select provider key...",
+    });
+    await user.click(trigger);
+
+    expect(
+      screen.getByPlaceholderText("Search provider keys..."),
+    ).toBeVisible();
+    expect(screen.getByText("Provider keys")).toBeVisible();
+    expect(screen.queryByText("API keys")).not.toBeInTheDocument();
+
+    await user.type(
+      screen.getByPlaceholderText("Search provider keys..."),
+      "no such key",
+    );
+    expect(screen.getByText("No provider keys found.")).toBeVisible();
+    expect(screen.queryByText(/credentials/i)).not.toBeInTheDocument();
   });
 
   it("supports selecting organization default", async () => {

@@ -1,12 +1,12 @@
 "use client";
 
 import { Plus, Settings2 } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef } from "react";
 import { ResourceListActions } from "@/components/resource-list-actions";
 import { PermissionButton } from "@/components/ui/permission-button";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useEnvironments } from "@/lib/environment.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import {
   setEnvironmentCreateParam,
   setEnvironmentDefaultsParam,
@@ -57,13 +57,19 @@ export default function EnvironmentsPageClient() {
             <Settings2 className="h-4 w-4" />
           </PermissionButton>
         ) : null}
+        {/* On a phone the three actions and the page title do not fit on one
+            row, and the header would give the actions a row of their own.
+            The button's label shortens there so that they share the row. */}
         <PermissionButton
           permissions={{ environment: ["create"] }}
           size="sm"
+          aria-label="Add environment"
           onClick={openCreate}
         >
           <Plus className="h-4 w-4" />
-          Add environment
+          <span>
+            Add<span className="hidden sm:inline"> environment</span>
+          </span>
         </PermissionButton>
         <ResourceListActions resource="environment" />
       </div>,

@@ -8,7 +8,6 @@ import type { RemoteServerInstallResult } from "@/app/mcp/registry/_parts/remote
 import type { McpServerInstallScope } from "@/app/mcp/registry/_parts/select-mcp-server-credential-type-and-teams";
 import type { OAuthInstallResult } from "@/components/oauth-confirmation-dialog";
 import { useSession } from "@/lib/auth/auth.query";
-import { useInitiateOAuth } from "@/lib/auth/oauth.query";
 import {
   clearPendingAfterEnvVars,
   getOAuthPendingAfterEnvVars,
@@ -24,6 +23,7 @@ import {
   setOAuthTeamId,
   setOAuthUserConfigValues,
 } from "@/lib/auth/oauth-session";
+import { useInitiateOAuth } from "@/lib/auth/oauth.query";
 import { useDialogs } from "@/lib/hooks/use-dialog";
 import { getUsableConnectedCatalogIds } from "@/lib/mcp/connected-catalogs";
 import { addDesktopMcpServer } from "@/lib/mcp/desktop-mcp";

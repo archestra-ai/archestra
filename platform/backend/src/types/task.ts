@@ -6,7 +6,15 @@ import {
 import { z } from "zod";
 import { schema } from "@/database/schema";
 
-export type TaskHandlerContext = { taskId: string };
+export type TaskHandlerContext = {
+  taskId: string;
+  /**
+   * Aborts when the worker gives up waiting for in-flight tasks during
+   * shutdown. A handler that can stop cleanly should do so and throw
+   * TaskInterruptedByShutdownError so the task is re-queued.
+   */
+  shutdownSignal?: AbortSignal;
+};
 export type TaskHandler = (
   payload: Record<string, unknown>,
   context: TaskHandlerContext,

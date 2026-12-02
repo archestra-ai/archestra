@@ -42,6 +42,20 @@ export function isPublicOAuthCorsPath(url: string): boolean {
 }
 
 /**
+ * A SAML identity provider delivers its assertion by having the browser
+ * submit a form to the ACS endpoint from the provider's own page. Browsers
+ * send `Origin: null` on that POST, which Better Auth refuses before it looks
+ * at the assertion. The assertion's signature is what authenticates this
+ * request, so the Origin is filled in for exactly this endpoint and method.
+ */
+export function isSamlAssertionPost(request: { url: string; method?: string }) {
+  return (
+    request.method === "POST" &&
+    request.url.startsWith("/api/auth/sso/saml2/sp/acs/")
+  );
+}
+
+/**
  * True when `url` targets the browser-facing OAuth `authorize` endpoint. This
  * endpoint is only ever reached as a top-level navigation that carries the
  * session cookie (the OAuth metadata advertises it at the frontend's own

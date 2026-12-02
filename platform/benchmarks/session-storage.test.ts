@@ -15,7 +15,7 @@ import {
   decryptContentValue,
   encryptContentValue,
   isContentEnvelope,
-  // biome-ignore lint/style/noRestrictedImports: dual-licensed; the benchmark measures the enterprise at-rest codec, which is a no-op without a secret
+  // oxlint-disable-next-line no-restricted-imports -- dual-licensed; the benchmark measures the enterprise at-rest codec, which is a no-op without a secret
 } from "@/content-encryption/index.ee";
 import db from "@/database";
 import { test } from "@/test";

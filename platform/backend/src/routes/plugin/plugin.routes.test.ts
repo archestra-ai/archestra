@@ -17,13 +17,8 @@ import {
 } from "@/test";
 import { STUB_COMMIT_SHA, stubGithub } from "@/test/github-skills-stub";
 import { useRouteTestApp } from "@/test/route-test-app";
-import { grantEverywhere } from "@/test/wildcard-grants";
 import type { CreatePlugin, User } from "@/types";
 import pluginRoutes from "./plugin.routes";
-
-beforeEach(() => {
-  grantEverywhere(["plugin"]);
-});
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -60,6 +55,10 @@ function createPayload(): CreatePlugin {
 describe("plugin routes", () => {
   const ctx = useRouteTestApp(pluginRoutes);
 
+  beforeEach(async ({ makeMember }) => {
+    await makeMember(ctx.user.id, ctx.organizationId, { role: "admin" });
+  });
+
   test("creates, lists, and reads an opaque plugin without rewriting files", async () => {
     const created = await ctx.app.inject({
       method: "POST",
@@ -72,9 +71,10 @@ describe("plugin routes", () => {
       displayName: "Session attribution",
       clientType: "claude-code",
       supportedPlatforms: ["posix"],
-      enabled: true,
       approvedContentHash: expect.any(String),
     });
+    // Plugins are not switched off one by one; the API does not say they are.
+    expect(created.json()).not.toHaveProperty("enabled");
     expect(created.json().contentHash).toBe(created.json().approvedContentHash);
     expect(created.json().pluginSlug).toMatch(
       /^session-attribution-[a-f0-9]{8}$/,
@@ -250,11 +250,7 @@ describe("plugin routes", () => {
     ).toBe(true);
   });
 
-  test("replaces an expired GitHub token without changing approved plugin bytes", async ({
-    makeMember,
-  }) => {
-    // Using a stored GitHub credential needs credential:read.
-    await makeMember(ctx.user.id, ctx.organizationId, { role: "admin" });
+  test("replaces an expired GitHub token without changing approved plugin bytes", async () => {
     const expiredPat = await createGithubPat({
       organizationId: ctx.organizationId,
       data: { name: "Expired token", token: "ghp_expired" },
@@ -504,6 +500,77 @@ describe("plugin routes", () => {
     ]);
   });
 
+  test("one person cannot hold two plugins for one client under one name", async ({
+    makeUser,
+    makeMember,
+  }) => {
+    const create = (overrides: Partial<CreatePlugin> = {}) =>
+      ctx.app.inject({
+        method: "POST",
+        url: "/api/plugins",
+        payload: { ...createPayload(), ...overrides },
+      });
+    const first = await create();
+    expect(first.statusCode).toBe(200);
+
+    // The same name again, in another letter case.
+    const again = await create({ displayName: "SESSION attribution" });
+    expect(again.statusCode).toBe(409);
+    expect(again.json().error.message).toBe(
+      'You already have a plugin named "Session attribution" for this client. Give this one a different name.',
+    );
+
+    // Another client is another list, and another person's plugin is not
+    // this caller's to collide with (they may not be able to see it).
+    expect((await create({ clientType: "codex" })).statusCode).toBe(200);
+    const colleague = await makeUser();
+    await makeMember(colleague.id, ctx.organizationId, { role: "admin" });
+    const theirs = await PluginModel.create({
+      organizationId: ctx.organizationId,
+      userId: colleague.id,
+      input: { ...createPayload(), displayName: "Colleague plugin" },
+    });
+    if (!theirs) throw new Error("failed to seed the colleague's plugin");
+    expect((await create({ displayName: "Colleague plugin" })).statusCode).toBe(
+      200,
+    );
+
+    // Renaming into a name the owner already holds is refused the same way.
+    const other = (await create({ displayName: "Other plugin" })).json();
+    const renamed = await ctx.app.inject({
+      method: "PUT",
+      url: `/api/plugins/${other.id}`,
+      payload: { displayName: "session attribution" },
+    });
+    expect(renamed.statusCode).toBe(409);
+  });
+
+  test("a plugin stored under a name its owner holds twice keeps saving its other fields", async () => {
+    // Stored before the rule, or imported: the model itself does not refuse.
+    const [one, two] = await Promise.all(
+      [1, 2].map(() =>
+        PluginModel.create({
+          organizationId: ctx.organizationId,
+          userId: ctx.user.id,
+          input: createPayload(),
+        }),
+      ),
+    );
+    if (!one || !two) throw new Error("failed to seed the duplicate plugins");
+
+    const saved = await ctx.app.inject({
+      method: "PUT",
+      url: `/api/plugins/${two.id}`,
+      payload: {
+        displayName: two.displayName,
+        description: "Edited without renaming",
+      },
+    });
+
+    expect(saved.statusCode).toBe(200);
+    expect(saved.json().description).toBe("Edited without renaming");
+  });
+
   test("hides plugins belonging to another organization", async ({
     makeOrganization,
   }) => {
@@ -528,7 +595,6 @@ describe("plugin routes", () => {
     makeTeamMember,
     makeUser,
   }) => {
-    await makeMember(ctx.user.id, ctx.organizationId, { role: "admin" });
     const otherUser = await makeUser();
     await makeMember(otherUser.id, ctx.organizationId, { role: "member" });
     const myTeam = await makeTeam(ctx.organizationId, ctx.user.id);
@@ -705,10 +771,7 @@ describe("plugin routes", () => {
     });
   });
 
-  test("discovers and batch-imports selected marketplace plugins with explicit permissions", async ({
-    makeMember,
-  }) => {
-    await makeMember(ctx.user.id, ctx.organizationId, { role: "admin" });
+  test("discovers and batch-imports selected marketplace plugins with explicit permissions", async () => {
     registerAuditLogHook(ctx.app);
     stubGithub([
       {
@@ -1047,10 +1110,11 @@ describe("plugin audit records", () => {
   let organizationId: string;
   let actor: User;
 
-  beforeEach(async ({ makeOrganization, makeUser }) => {
+  beforeEach(async ({ makeOrganization, makeUser, makeMember }) => {
     const organization = await makeOrganization();
     organizationId = organization.id;
     actor = await makeUser();
+    await makeMember(actor.id, organizationId);
     app = createFastifyInstance();
     app.addHook("onRequest", async (request) => {
       (

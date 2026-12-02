@@ -123,6 +123,6 @@ function Shell({
 }
 
 function setCookie(value: string) {
-  // biome-ignore lint/suspicious/noDocumentCookie: exercise real browser cookie persistence
+  // oxlint-disable-next-line unicorn/no-document-cookie -- exercise real browser cookie persistence
   document.cookie = value;
 }

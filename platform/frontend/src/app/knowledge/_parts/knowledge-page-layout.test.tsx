@@ -17,14 +17,14 @@ vi.mock("@/lib/auth/auth.query");
 
 vi.mock("@/lib/config/config.query");
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   useHasPermissions,
   useMissingPermissions,
 } from "@/lib/auth/auth.query";
 import { useSmallTeamTier } from "@/lib/config/config.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { KnowledgePageLayout } from "./knowledge-page-layout";
 
 function renderLayout(isPending = false) {

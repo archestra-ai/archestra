@@ -1,12 +1,12 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useInternalMcpCatalogItem } from "@/lib/mcp/mcp-registry.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { McpCatalogItemEditPage } from "./page.client";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 // The same action the server's page and the registry row offer: it renders
 // nothing while self-service is off, which its own tests cover.
 vi.mock("../../_parts/server-rules-launch", async (importOriginal) => ({

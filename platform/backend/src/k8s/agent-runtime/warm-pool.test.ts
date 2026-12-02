@@ -20,7 +20,6 @@ import {
 } from "./warm-pool";
 import { warmPoolTemplate } from "./warm-pool-template";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper.
 const server = useMswServer();
 
 test("shares warm capacity across tasks and Agents without exposing their instructions or credentials", () => {

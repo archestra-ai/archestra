@@ -1,6 +1,7 @@
-"use client";
+import { conversationIdOfPath } from "@archestra/shared/document-seed";
 
-import { usePathname } from "next/navigation";
+("use client");
+
 import {
   type CSSProperties,
   startTransition,
@@ -32,7 +33,6 @@ import { Version } from "@/components/version";
 import { afterNextPaint, appInteractive } from "@/lib/app-interactive";
 import { MAIN_CONTENT_ID } from "@/lib/app-shell-region";
 import { useSession } from "@/lib/auth/auth.query";
-import { seededConversationId } from "@/lib/auth/shell-seed";
 import {
   ConnectivityProvider,
   useConnectivity,
@@ -40,7 +40,9 @@ import {
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useIsAppLoading } from "@/lib/hooks/use-is-app-loading";
 import { useSidebarOpenState } from "@/lib/hooks/use-sidebar-open";
+import { usePathname, useScrollToTopOnNavigation } from "@/lib/navigation";
 import { useNavOnboarding } from "@/lib/onboarding/use-nav-onboarding";
+import { POLICY_WORKSPACE_PATH } from "@/lib/openappa-policy-views";
 import { useOrganization } from "@/lib/organization.query";
 import { useIsShellSeeded, useShellReady } from "@/lib/shell-deferral";
 import { useActiveSiteNotification } from "@/lib/site-notification.query";
@@ -86,11 +88,25 @@ function useTwoFactorEnrollmentRedirect(enabled: boolean): boolean {
   return shouldRedirect;
 }
 
-export function AppShell({
+export function AppShell(props: AppShellProps) {
+  return (
+    <>
+      <AppShellSurface {...props} />
+      {/* One toaster for every surface. Each surface used to render its own,
+          so a toast raised on one (the sign-in callback page) was dropped
+          when the app moved to the next (the page the person came from). */}
+      <Toaster />
+      <ImpersonationExpiry />
+    </>
+  );
+}
+
+function AppShellSurface({
   children,
   initialSidebarOpen = null,
 }: AppShellProps) {
   const pathname = usePathname();
+  useScrollToTopOnNavigation("[data-page-scroll-container]");
   const isBrowserPreview = pathname.startsWith("/chat/browser-preview/");
   const isAuthPage = pathname.startsWith("/auth/");
   const isAuthCallback =
@@ -110,8 +126,8 @@ export function AppShell({
   // scroll, so we only bound the chain for these to avoid clipping content.
   const isChat = pathname === "/chat" || pathname.startsWith("/chat/");
   const isProjectDetail = /^\/projects\/[^/]+/.test(pathname);
-  // The policy source fills the viewport like an editor, with no version line.
-  const isPolicySource = pathname === "/openappa/policy";
+  // The policy workspace fills the viewport like an editor, with no version line.
+  const isPolicySource = pathname === POLICY_WORKSPACE_PATH;
   const isViewportLocked = isChat || isProjectDetail || isPolicySource;
   const [sidebarOpen, setSidebarOpen] = useSidebarOpenState(initialSidebarOpen);
   const sidebarWidth = useSidebarWidthState();
@@ -143,8 +159,6 @@ export function AppShell({
       <>
         <MaintenanceModeOverlay />
         {children}
-        <Toaster />
-        <ImpersonationExpiry />
       </>
     );
   }
@@ -157,8 +171,6 @@ export function AppShell({
       <>
         <MaintenanceModeOverlay />
         <AuthSurfaceFrame>{children}</AuthSurfaceFrame>
-        <Toaster />
-        <ImpersonationExpiry />
       </>
     );
   }
@@ -269,15 +281,13 @@ export function AppShell({
                   moving the centred composer. */}
               {/* The policy editor takes the whole height, so it has none. */}
               {pathname !== "/chat" &&
-                !seededConversationId(pathname) &&
+                !conversationIdOfPath(pathname) &&
                 !isPolicySource && <Version />}
             </div>
           </main>
-          <Toaster />
-          <ImpersonationExpiry />
           <ConversationSearchProvider />
           <AfterIdle>
-            <OnboardingSurveyDialog />
+            <FirstRunSetupDialog />
           </AfterIdle>
         </SidebarProvider>
       </NavigationStatusProvider>
@@ -322,9 +332,9 @@ function AfterIdle({ children }: { children: React.ReactNode }) {
   return ready ? <>{children}</> : null;
 }
 
-const OnboardingSurveyDialog = lazyComponent(() =>
-  import("@/components/onboarding-survey-dialog").then(
-    (m) => m.OnboardingSurveyDialog,
+const FirstRunSetupDialog = lazyComponent(() =>
+  import("@/components/first-run-setup-dialog").then(
+    (m) => m.FirstRunSetupDialog,
   ),
 );
 

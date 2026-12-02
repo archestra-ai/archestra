@@ -2,6 +2,7 @@
 
 import { KeyRound } from "lucide-react";
 import type { ReactNode } from "react";
+import { describeKey } from "@/app/llm/logs/_parts/describe-key";
 import { AgentIdenticon, PersonAvatar } from "@/app/llm/logs/_parts/hue-avatar";
 import {
   type LogSession,
@@ -21,7 +22,6 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
-import { describeKey } from "@/components/virtual-key-badge";
 import { useAppName } from "@/lib/hooks/use-app-name";
 
 /** The session's mark for the page's icon tile: the client it came through. */
@@ -91,7 +91,7 @@ export function SessionIdentityLine({
               <TooltipContent className="px-2 py-1.5">
                 <ul className="space-y-1">
                   {actor.names.map((name, index) => (
-                    // biome-ignore lint/suspicious/noArrayIndexKey: two people can share a display name, and the list never reorders.
+                    // oxlint-disable-next-line react/no-array-index-key -- two people can share a display name, and the list never reorders.
                     <li key={index} className="flex items-center gap-1.5">
                       <PersonAvatar name={name} size={16} ring={false} />
                       <span>{name}</span>

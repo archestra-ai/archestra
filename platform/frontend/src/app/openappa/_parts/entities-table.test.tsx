@@ -13,7 +13,6 @@ import {
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   afterAll,
   afterEach,
@@ -24,10 +23,11 @@ import {
   vi,
 } from "vitest";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { EntitiesTable } from "./entities-table";
 import { ToolTable } from "./tool-table";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("sonner");
 vi.mock("@/lib/auth/auth.query");
 
@@ -669,10 +669,9 @@ test("sorts by name or tool count from the headers, kept in the URL", async () =
   expect(
     screen.getByRole("columnheader", { name: "Tool coverage" }),
   ).toHaveAttribute("aria-sort", "ascending");
-  expect(screen.getByRole("columnheader", { name: "Name" })).toHaveAttribute(
-    "aria-sort",
-    "none",
-  );
+  expect(
+    screen.getByRole("columnheader", { name: "Name" }),
+  ).not.toHaveAttribute("aria-sort");
 
   // Sorting again reverses it, and sorting another column starts ascending.
   await userEvent.click(screen.getByRole("button", { name: "Tool coverage" }));

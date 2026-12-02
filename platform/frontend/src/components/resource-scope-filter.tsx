@@ -1,7 +1,6 @@
 "use client";
 
 import type { Permissions, ResourceAccessRelation } from "@archestra/shared";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useMemo, useState } from "react";
 import { filterControlClass } from "@/components/filter-bar";
 import {
@@ -22,6 +21,7 @@ import {
 import { useLabelKeys, useLabelValues } from "@/lib/agent.query";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import type { QueryParamsAdapter } from "@/lib/hooks/use-query-params-adapter";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 
 type StatusValue = "active" | "deleted";
 type SharedScopeValue = "personal" | "team" | "org";

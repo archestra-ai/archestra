@@ -21,7 +21,6 @@ import {
   hitlInspectionDigest,
   hitlReviewCard,
   hitlReviewCardAnswer,
-  previousHitlCardAnswer,
   renderHitlReviewText,
 } from "./hitl-review-overview";
 import type { ReviewScopeItem } from "./review-scope";
@@ -129,75 +128,74 @@ describe("return-label reviews", () => {
     ).toEqual({ status: "recorded", ruling: "approve" });
   });
 
-  test.each([
-    "approve",
-    "deny",
-    "inspect",
-  ] as const)("a long runtime launch supports %s without treating its arguments as policy scope", async (answer) => {
-    const offerId = `return-label-${answer}`;
-    const reviewSession = session(`return-label-${answer}`);
-    const review = makeReturnLabelReview(offerId);
-    await stageHitlReview({ session: reviewSession, review });
-    const plain = await getHitlAskUserArguments({
-      session: reviewSession,
-      offerIds: [offerId],
-    });
-    expect(plain?.options.map((option) => option.label)).toEqual([
-      "Approve",
-      "Deny",
-    ]);
-    expect(plain?.question).toContain(JSON.parse(review.arguments).message);
-    const issued = await getHitlInspectableAskUserArguments({
-      session: reviewSession,
-      offerIds: [offerId],
-    });
-    if (!issued) throw new Error("expected a return-label review card");
-    expect(issued?.card.options.map((option) => option.label)).toEqual([
-      "Inspect",
-      "Allow",
-      "Deny",
-    ]);
-    expect(issued?.card.callPreview).toContain("4,080 characters");
-    const label =
-      answer === "approve" ? "Allow" : answer === "deny" ? "Deny" : "Inspect";
-    expect(hitlReviewCardAnswer(label)).toBe(answer);
-    const result = await resolveHitlInspectableAnswer({
-      session: reviewSession,
-      offerId,
-      answer,
-      carriedReviewText: false,
-      claimDigest: issued.digest,
-    });
-    if (answer !== "inspect") {
-      expect(result).toEqual({ status: "recorded", ruling: answer });
-      expect(await consumeHitlRuling({ session: reviewSession, offerId })).toBe(
-        answer,
-      );
-      return;
-    }
-    expect(result).toEqual({ status: "inspect-pending" });
-    expect(
-      await peekHitlRuling({ session: reviewSession, offerId }),
-    ).toBeUndefined();
-    const inspected = await getHitlInspectableAskUserArguments({
-      session: reviewSession,
-      offerIds: [offerId],
-    });
-    expect(inspected?.reviewText).toContain(
-      JSON.parse(review.arguments).message,
-    );
-    expect(inspected?.reviewText).toContain("attention: human-approval");
-    expect(inspected?.digest).toBe(issued.digest);
-    expect(
-      await resolveHitlInspectableAnswer({
+  test.each(["approve", "deny", "inspect"] as const)(
+    "a long runtime launch supports %s without treating its arguments as policy scope",
+    async (answer) => {
+      const offerId = `return-label-${answer}`;
+      const reviewSession = session(`return-label-${answer}`);
+      const review = makeReturnLabelReview(offerId);
+      await stageHitlReview({ session: reviewSession, review });
+      const plain = await getHitlAskUserArguments({
+        session: reviewSession,
+        offerIds: [offerId],
+      });
+      expect(plain?.options.map((option) => option.label)).toEqual([
+        "Approve",
+        "Deny",
+      ]);
+      expect(plain?.question).toContain(JSON.parse(review.arguments).message);
+      const issued = await getHitlInspectableAskUserArguments({
+        session: reviewSession,
+        offerIds: [offerId],
+      });
+      if (!issued) throw new Error("expected a return-label review card");
+      expect(issued?.card.options.map((option) => option.label)).toEqual([
+        "Inspect",
+        "Allow",
+        "Deny",
+      ]);
+      expect(issued?.card.callPreview).toContain("4,080 characters");
+      const label =
+        answer === "approve" ? "Allow" : answer === "deny" ? "Deny" : "Inspect";
+      expect(hitlReviewCardAnswer(label)).toBe(answer);
+      const result = await resolveHitlInspectableAnswer({
         session: reviewSession,
         offerId,
-        answer: "approve",
-        carriedReviewText: true,
+        answer,
+        carriedReviewText: false,
         claimDigest: issued.digest,
-      }),
-    ).toEqual({ status: "recorded", ruling: "approve" });
-  });
+      });
+      if (answer !== "inspect") {
+        expect(result).toEqual({ status: "recorded", ruling: answer });
+        expect(
+          await consumeHitlRuling({ session: reviewSession, offerId }),
+        ).toBe(answer);
+        return;
+      }
+      expect(result).toEqual({ status: "inspect-pending" });
+      expect(
+        await peekHitlRuling({ session: reviewSession, offerId }),
+      ).toBeUndefined();
+      const inspected = await getHitlInspectableAskUserArguments({
+        session: reviewSession,
+        offerIds: [offerId],
+      });
+      expect(inspected?.reviewText).toContain(
+        JSON.parse(review.arguments).message,
+      );
+      expect(inspected?.reviewText).toContain("attention: human-approval");
+      expect(inspected?.digest).toBe(issued.digest);
+      expect(
+        await resolveHitlInspectableAnswer({
+          session: reviewSession,
+          offerId,
+          answer: "approve",
+          carriedReviewText: true,
+          claimDigest: issued.digest,
+        }),
+      ).toEqual({ status: "recorded", ruling: "approve" });
+    },
+  );
 
   test("an unsupported trailing condition is approvable only once Inspect delivers it", async () => {
     const offerId = "return-label-unsupported";
@@ -301,16 +299,21 @@ describe("hitlReviewCard", () => {
     {
       request: { headers: [["Authorization", "Bearer tok_5c3f9a1e7b2d4c6a"]] },
     },
-  ])("never shows a credential header carried as a name/value pair: %j", (args) => {
-    const review = {
-      tool: "mcp/http/fetch",
-      arguments: JSON.stringify(args),
-      text: `Approve this call?\nArguments:\n${JSON.stringify(args, null, 2)}`,
-    };
-    const { card } = cardFor(review);
-    expect(JSON.stringify(card)).not.toContain("tok_5c3f9a1e7b2d4c6a");
-    expect(renderHitlReviewText(review)).not.toContain("tok_5c3f9a1e7b2d4c6a");
-  });
+  ])(
+    "never shows a credential header carried as a name/value pair: %j",
+    (args) => {
+      const review = {
+        tool: "mcp/http/fetch",
+        arguments: JSON.stringify(args),
+        text: `Approve this call?\nArguments:\n${JSON.stringify(args, null, 2)}`,
+      };
+      const { card } = cardFor(review);
+      expect(JSON.stringify(card)).not.toContain("tok_5c3f9a1e7b2d4c6a");
+      expect(renderHitlReviewText(review)).not.toContain(
+        "tok_5c3f9a1e7b2d4c6a",
+      );
+    },
+  );
   const fitsThePane = (preview: string) =>
     preview.length <= 2000 &&
     preview.split("\n").every((line) => [...line].length <= 34);
@@ -819,15 +822,6 @@ const PUBLIC: ReviewScopeItem = {
   requirement: { type: "public_audience" },
   text: "the readers must be the public audience",
 };
-
-describe("previousHitlCardAnswer", () => {
-  test("reads Deny and Inspect details, and asks again instead of granting Approve", () => {
-    expect(previousHitlCardAnswer("Deny")).toBe("deny");
-    expect(previousHitlCardAnswer("Inspect details")).toBe("inspect");
-    expect(previousHitlCardAnswer("Approve")).toBe("ask-again");
-    expect(previousHitlCardAnswer("Allow")).toBeUndefined();
-  });
-});
 
 describe("renderHitlReviewText", () => {
   test("shows the tool's full definition text under the tool, escaped", () => {

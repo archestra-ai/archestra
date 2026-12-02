@@ -14,7 +14,6 @@ import { useMswServer } from "@/test/msw";
 import { registerRoutePermissions } from "@/test/route-permissions";
 import routes from "./openappa-github-sync.routes";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle fixture, not a React hook
 const server = useMswServer();
 const API = "https://api.github.com";
 const REPO = `${API}/repos/example/policies`;
@@ -177,21 +176,21 @@ describe("GET /api/openappa/github-app/repository", () => {
       repository: {},
       query: { validationDirectory: "checks" },
     },
-  ])("$name of the template is read like any repository", async ({
-    repository,
-    query,
-  }) => {
-    github({
-      repository: {
-        template_repository: { full_name: "archestra-ai/openappa-config" },
-        ...repository,
-      },
-    });
-    const response = await status(query);
-    expect(response.statusCode, response.body).toBe(200);
-    expect(response.json().status).toBe("other");
-    expect(heads.length).toBe(2);
-  });
+  ])(
+    "$name of the template is read like any repository",
+    async ({ repository, query }) => {
+      github({
+        repository: {
+          template_repository: { full_name: "archestra-ai/openappa-config" },
+          ...repository,
+        },
+      });
+      const response = await status(query);
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json().status).toBe("other");
+      expect(heads.length).toBe(2);
+    },
+  );
 
   test("a repository without commits is empty, whatever it was generated from", async () => {
     github({
@@ -216,16 +215,16 @@ describe("GET /api/openappa/github-app/repository", () => {
     },
     { present: ["traces"], expected: { status: "other", validations: true } },
     { present: [], expected: { status: "other", validations: false } },
-  ])("reports the policy file and validations folder it finds: $present", async ({
-    present,
-    expected,
-  }) => {
-    github({ present });
-    const response = await status();
-    expect(response.statusCode, response.body).toBe(200);
-    expect(response.json()).toEqual(expected);
-    expect(heads.sort()).toEqual(["appa.toml", "traces"]);
-  });
+  ])(
+    "reports the policy file and validations folder it finds: $present",
+    async ({ present, expected }) => {
+      github({ present });
+      const response = await status();
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json()).toEqual(expected);
+      expect(heads.sort()).toEqual(["appa.toml", "traces"]);
+    },
+  );
 
   test("checks the requested path and folder at the requested ref", async () => {
     github({ present: ["guardrails/appa.toml", "checks"] });

@@ -272,9 +272,9 @@ async function syncApiKeyModels(
 ): Promise<void> {
   let secretValue: string | null = null;
   if (apiKey.secretId) {
-    secretValue = (await getSecretValueForLlmProviderApiKey(apiKey.secretId)) as
-      | string
-      | null;
+    secretValue = (await getSecretValueForLlmProviderApiKey(
+      apiKey.secretId,
+    )) as string | null;
   }
 
   if (

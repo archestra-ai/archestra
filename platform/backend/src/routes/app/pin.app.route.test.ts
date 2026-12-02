@@ -281,9 +281,8 @@ describe("PUT/DELETE /api/apps pin routes", () => {
   // External-app pins ride on the MCP server's role-level visibility instead,
   // so they keep app:read.
   test("pin routes are registered in the endpoint permissions map for members", async () => {
-    const { requiredEndpointPermissionsMap } = await import(
-      "@archestra/shared/access-control"
-    );
+    const { requiredEndpointPermissionsMap } =
+      await import("@archestra/shared/access-control");
     const { RouteId } = await import("@archestra/shared");
 
     expect(requiredEndpointPermissionsMap[RouteId.PinApp]).toEqual({});

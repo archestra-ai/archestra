@@ -1,8 +1,13 @@
+import { randomBytes, scrypt } from "node:crypto";
 import { z } from "zod";
 import config from "@/config";
+import LlmProviderApiKeyModel from "@/models/llm-provider-api-key";
+import { registerProcessLocalCache } from "@/process-local-cache-registry";
+import { ApiError } from "@/types";
 import type { AutoRoutingScorerState } from "@/types/auto-routing-api";
 import { DecisionsResponseSchema } from "@/types/llm-providers/jev/api";
 import { resolveProviderApiKey } from "@/utils/llm-api-key-resolution";
+import { type CircuitPermit, ScorerCircuitBreaker } from "./circuit-breaker";
 import { JEV_SESSION_SPEC, type JevSessionSpec, type ScorerSpec } from "./spec";
 import {
   type PreRunInput,
@@ -68,9 +73,83 @@ export async function scorerState(
   return apiKey ? "ready" : "no_jev_key";
 }
 
-export class JevSessionSource
-  implements PreRunSignalSource<typeof JEV_SESSION_SOURCE_ID, JevSessionReading>
-{
+/**
+ * The organization-wide Jev key historical scoring pays with: the first, in
+ * preference order, that resolves to a credential of its own; never a
+ * personal key or the environment's. A run pins it, and its reads use that
+ * key alone.
+ */
+export async function organizationScorerKey(
+  organizationId: string,
+): Promise<string | null> {
+  for (const key of await payerCandidates(organizationId)) {
+    if (await resolvesExactly(organizationId, key.id)) return key.id;
+  }
+  return null;
+}
+
+/** Whether the organization at large may still use `apiKeyId`, the key a run pinned. */
+export async function isOrganizationScorerKey(
+  organizationId: string,
+  apiKeyId: string,
+): Promise<boolean> {
+  return (await payerCandidates(organizationId)).some(
+    (key) => key.id === apiKeyId,
+  );
+}
+
+/**
+ * The organization-wide Jev keys, in preference order, that belong to no
+ * one: a wildcard grant reaches a member's personal key too, which stays
+ * theirs.
+ */
+async function payerCandidates(organizationId: string) {
+  const keys = await LlmProviderApiKeyModel.findOrganizationWideKeys(
+    organizationId,
+    "jev",
+  );
+  return keys.filter((key) => key.userId === null);
+}
+
+/**
+ * The lookup a pinned read makes: `apiKeyId` itself resolves, not a
+ * fallback. A key whose Vault value is gone does not; Vault failing as a
+ * whole still throws.
+ */
+async function resolvesExactly(
+  organizationId: string,
+  apiKeyId: string,
+): Promise<boolean> {
+  try {
+    const { apiKey, chatApiKeyId } = await resolveProviderApiKey({
+      organizationId,
+      provider: "jev",
+      agentLlmApiKeyId: apiKeyId,
+    });
+    return apiKey !== undefined && chatApiKeyId === apiKeyId;
+  } catch (error) {
+    if (isSecretValueMissing(error)) return false;
+    throw error;
+  }
+}
+
+const VaultNotFoundSchema = z.object({
+  response: z.object({ statusCode: z.literal(404) }),
+});
+
+/** Vault answered that this one secret's path holds no value. */
+function isSecretValueMissing(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    (error.statusCode === 404 ||
+      VaultNotFoundSchema.safeParse(error.cause).success)
+  );
+}
+
+export class JevSessionSource implements PreRunSignalSource<
+  typeof JEV_SESSION_SOURCE_ID,
+  JevSessionReading
+> {
   readonly id = JEV_SESSION_SOURCE_ID;
   readonly spec: JevSessionSpec;
 
@@ -82,68 +161,189 @@ export class JevSessionSource
     input: PreRunInput,
     ctx: SignalSourceContext,
   ): Promise<JevSessionReading> {
-    const { apiKey, baseUrl } = await resolveProviderApiKey({
-      organizationId: ctx.organizationId,
-      provider: "jev",
-      agentLlmApiKeyId: ctx.apiKeyId,
-    });
+    const { apiKey, baseUrl, chatApiKeyId, source } =
+      await resolveProviderApiKey({
+        organizationId: ctx.organizationId,
+        provider: "jev",
+        agentLlmApiKeyId: ctx.apiKeyId,
+      });
     if (!apiKey) {
       throw new SignalSourceError(
         "no_credentials",
         "No Jev API key is configured for the organization",
       );
     }
-    const request: DecisionsRequest = {
-      model: this.spec.model,
-      state: sessionState(input),
-      questions: this.spec.questions,
-    };
-    const timeout = AbortSignal.timeout(
-      ctx.timeoutMs ?? config.autoRouting.scorerTimeoutMs,
-    );
-    const body = await postDecisions({
-      url: baseUrl ?? config.llm.jev.baseUrl,
-      apiKey: apiKey.replace(/^Bearer\s+/i, ""),
-      request,
-      signal: timeout,
-    }).catch((error: unknown) => {
-      throw transportFailure(error, timeout);
-    });
-    const parsed = SessionAnswersSchema.safeParse(body);
-    if (!parsed.success) {
+    if (ctx.exactApiKey && chatApiKeyId !== ctx.apiKeyId) {
       throw new SignalSourceError(
-        "invalid_response",
-        "Jev answers do not match",
-        {
-          cause: parsed.error,
-        },
+        "no_credentials",
+        "The Jev API key this read must use is no longer usable",
       );
     }
-    const { tier_needed, long_context } = parsed.data.answers;
-    const inputTokens = parsed.data.usage?.input_tokens ?? null;
-    const outputTokens = parsed.data.usage?.output_tokens ?? null;
-    // A custom endpoint may charge a different rate. Only the first-party
-    // endpoint can use TypeSafe's published rate when no cost is reported.
-    // TypeSafe: https://help.typesafe.ai/articles/5187202169-how-much-does-jev-cost
-    // Output tokens are free. Keep this rate out of endpoint-agnostic model sync.
-    const inputPricePerMillion =
-      (baseUrl ?? config.llm.jev.baseUrl) ===
-        "https://api.typesafe.ai/v1/systemone" &&
-      this.spec.model === "jev-1.13.0"
-        ? 0.042
-        : null;
-    const calculatedCost =
-      inputTokens !== null && inputPricePerMillion !== null
-        ? (inputTokens * inputPricePerMillion) / 1_000_000
-        : null;
-    return {
-      tierNeeded: tierDistribution(tier_needed.probabilities),
-      pLong: long_context.noul,
-      costUsd: parsed.data.usage?.cost ?? calculatedCost,
-      inputTokens,
-      outputTokens,
-    };
+    const url = baseUrl ?? config.llm.jev.baseUrl;
+    assertHttpUrl(url);
+    const normalizedApiKey = apiKey.replace(/^Bearer\s+/i, "");
+    let permit: CircuitPermit | null = null;
+    if (ctx.useCircuitBreaker) {
+      const breakerKey = await hashBreakerKey({
+        credentialScope: chatApiKeyId
+          ? `key:${chatApiKeyId}`
+          : `source:${source}`,
+        apiKey: normalizedApiKey,
+        url,
+        model: this.spec.model,
+      });
+      permit = jevCircuitBreaker.acquire(breakerKey);
+      if (!permit) {
+        throw new SignalSourceError(
+          "circuit_open",
+          "Jev scorer circuit breaker is open",
+        );
+      }
+    }
+    let request: DecisionsRequest;
+    try {
+      request = {
+        model: this.spec.model,
+        state: sessionState(input),
+        questions: this.spec.questions,
+      };
+    } catch (error) {
+      if (permit) jevCircuitBreaker.release(permit);
+      throw error;
+    }
+    try {
+      const timeout = AbortSignal.timeout(
+        ctx.timeoutMs ?? config.autoRouting.scorerTimeoutMs,
+      );
+      const body = await postDecisions({
+        url,
+        apiKey: normalizedApiKey,
+        request,
+        signal: timeout,
+      }).catch((error: unknown) => {
+        throw transportFailure(error, timeout);
+      });
+      const parsed = SessionAnswersSchema.safeParse(body);
+      if (!parsed.success) {
+        throw new SignalSourceError(
+          "invalid_response",
+          "Jev answers do not match",
+          {
+            cause: parsed.error,
+          },
+        );
+      }
+      const { tier_needed, long_context } = parsed.data.answers;
+      const inputTokens = parsed.data.usage?.input_tokens ?? null;
+      const outputTokens = parsed.data.usage?.output_tokens ?? null;
+      // A custom endpoint may charge a different rate. Only the first-party
+      // endpoint can use TypeSafe's published rate when no cost is reported.
+      // TypeSafe: https://help.typesafe.ai/articles/5187202169-how-much-does-jev-cost
+      // Output tokens are free. Keep this rate out of endpoint-agnostic model sync.
+      const inputPricePerMillion =
+        url === "https://api.typesafe.ai/v1/systemone" &&
+        this.spec.model === "jev-1.13.0"
+          ? 0.042
+          : null;
+      const calculatedCost =
+        inputTokens !== null && inputPricePerMillion !== null
+          ? (inputTokens * inputPricePerMillion) / 1_000_000
+          : null;
+      const reading: JevSessionReading = {
+        tierNeeded: tierDistribution(tier_needed.probabilities),
+        pLong: long_context.noul,
+        costUsd: parsed.data.usage?.cost ?? calculatedCost,
+        inputTokens,
+        outputTokens,
+      };
+      if (permit) jevCircuitBreaker.recordSuccess(permit);
+      return reading;
+    } catch (error) {
+      if (permit) {
+        if (error instanceof SignalSourceError) {
+          if (isTransientScorerError(error)) {
+            jevCircuitBreaker.recordTransientFailure(
+              permit,
+              error.retryAfterMs !== undefined
+                ? { cooldownMs: error.retryAfterMs }
+                : undefined,
+            );
+          } else {
+            jevCircuitBreaker.recordNeutral(permit);
+          }
+        } else {
+          jevCircuitBreaker.release(permit);
+        }
+      }
+      throw error;
+    }
   }
+}
+
+// === Internal ===
+
+const BREAKER_KEY_SALT = randomBytes(32);
+const MAX_RETRY_AFTER_MS = 30_000;
+const jevCircuitBreaker = registerProcessLocalCache(new ScorerCircuitBreaker());
+
+function assertHttpUrl(url: string): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch (error) {
+    throw new SignalSourceError("http", "Jev endpoint URL is invalid", {
+      cause: error,
+    });
+  }
+  if (
+    (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+    parsed.username.length > 0 ||
+    parsed.password.length > 0
+  ) {
+    throw new SignalSourceError("http", "Jev endpoint URL is invalid");
+  }
+}
+
+function parseRetryAfterMs(header: string | null): number | undefined {
+  if (!header) return undefined;
+  const trimmed = header.trim();
+  if (trimmed.length === 0) return undefined;
+  if (/^\d+$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    if (!Number.isFinite(seconds)) return undefined;
+    return Math.max(0, Math.min(seconds * 1_000, MAX_RETRY_AFTER_MS));
+  }
+  const timestamp = Date.parse(trimmed);
+  if (!Number.isFinite(timestamp)) return undefined;
+  return Math.max(0, Math.min(timestamp - Date.now(), MAX_RETRY_AFTER_MS));
+}
+
+function hashBreakerKey(params: {
+  credentialScope: string;
+  apiKey: string;
+  url: string;
+  model: string;
+}): Promise<string> {
+  const payload = `${params.credentialScope}\u0000${params.apiKey}\u0000${params.url}\u0000${params.model}`;
+  return new Promise((resolve, reject) => {
+    scrypt(payload, BREAKER_KEY_SALT, 16, (error, derived) => {
+      if (error) {
+        reject(error);
+        return;
+      }
+      resolve(derived.toString("hex"));
+    });
+  });
+}
+
+function isTransientScorerError(error: SignalSourceError): boolean {
+  return (
+    error.reason === "timeout" ||
+    (error.reason === "http" &&
+      (error.status === undefined ||
+        error.status === 429 ||
+        error.status >= 500))
+  );
 }
 
 async function postDecisions(params: {
@@ -162,11 +362,16 @@ async function postDecisions(params: {
     signal: params.signal,
   });
   if (!response.ok) {
+    const retryAfterMs =
+      response.status === 429
+        ? parseRetryAfterMs(response.headers.get("retry-after"))
+        : undefined;
     throw new SignalSourceError(
       "http",
       `Jev answered HTTP ${response.status}`,
       {
         status: response.status,
+        ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
       },
     );
   }

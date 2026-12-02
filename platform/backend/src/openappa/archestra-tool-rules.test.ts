@@ -43,12 +43,6 @@ const UNNAMED: ArchestraToolShortName[] = [
   "app_data_list",
   "app_data_delete",
   "llm_complete",
-  // A server's own rules, until the archestra battery names them: the
-  // default policy's catch-all annotator judges each call meanwhile.
-  "get_guardrails_server_rules",
-  "preview_guardrails_server_rules_change",
-  "propose_guardrails_server_rules_change",
-  "get_guardrails_server_rules_change_status",
 ];
 
 const ORGANIZATION_GRANT = {
@@ -140,6 +134,40 @@ describe("Archestra tools under the composed default policy", () => {
       // A link declares the key to every reader of the target agent.
       "-/internal",
       "-/trusted+internal",
+      "-/trusted+internal",
+    ]);
+  });
+
+  test("a server's own rules are read and previewed like the policy, and proposed only from trusted data the organization may read; none falls to the catch-all", async ({
+    makeOrganization,
+    makeAdmin,
+    makeMember,
+  }) => {
+    const { organizationId } = await setUp({
+      makeOrganization,
+      makeAdmin,
+      makeMember,
+    });
+    const file = { mcpServerId: "s", content: "", expectedCommit: "c" };
+    expect(
+      await contracts(organizationId, [
+        evaluated("get_guardrails_server_rules", { mcpServerId: "s" }),
+        evaluated("preview_guardrails_server_rules_change", file),
+        evaluated("get_guardrails_server_rules_change_status", {
+          mcpServerId: "s",
+          number: 1,
+        }),
+        evaluated("propose_guardrails_server_rules_change", {
+          ...file,
+          summary: "m",
+        }),
+      ]),
+    ).toEqual([
+      // A read of the organization's own policy text: nothing asks a person.
+      "narrows/-",
+      "narrows/-",
+      "narrows/-",
+      // The pull request the organization reads, from trusted data only.
       "-/trusted+internal",
     ]);
   });
@@ -369,7 +397,13 @@ function step(name: string, args: unknown = {}): string {
   return `${name} {\n${lines.join("")}}\nexpect allow\n`;
 }
 
-type Step = { status: string; actual: string | null; error?: string };
+type Step = {
+  status: string;
+  actual: string | null;
+  error?: string;
+  /** The externals a step that could not run asked without an answer. */
+  unanswered?: { role: string; name: string }[];
+};
 
 /** Each call's contract, `<adds>/<needs>`, or what decided the call alone instead. */
 async function contracts(
@@ -426,7 +460,10 @@ async function contracts(
 
 function decidedBy(alone: Step): string {
   if (alone.actual === "deny") return "refused";
-  const annotator = /annotator=(\S+) error=/.exec(alone.error ?? "")?.[1];
+  const annotator = (alone.unanswered ?? [])
+    .filter(({ role }) => role === "annotator")
+    .map(({ name }) => name)
+    .join("+");
   if (annotator === "archestra.llm-annotator") return "catch-all";
   return annotator ? `annotator ${annotator}` : `${alone.actual}`;
 }
@@ -434,7 +471,9 @@ function decidedBy(alone: Step): string {
 /** What a call refused after a requester-only read needs: `internal` asks its source. */
 function needsAfterSelf(after: Step | undefined): string {
   return after?.status === "cannot_run" &&
-    /audience source "archestra" gave no answer/.test(after.error ?? "")
+    after.unanswered?.some(
+      ({ role, name }) => role === "audience_source" && name === "archestra",
+    )
     ? "internal"
     : "public";
 }

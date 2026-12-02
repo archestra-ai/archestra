@@ -508,114 +508,117 @@ describe("sreAgentService", () => {
     { caller: "service account", canUseSre: false },
     { caller: "custom role with both grants", canUseSre: true },
     { caller: "admin", canUseSre: true },
-  ] as const)("the Kubernetes tools follow catalog grants: $caller", async ({
-    caller,
-    canUseSre,
-  }, {
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeAgent,
-    makeCustomRole,
-    makeServiceAccount,
-  }) => {
-    const { organizationId, admin, server } = await seedSreAgent({
-      makeOrganization,
-      makeUser,
-      makeMember,
-    });
-    await restrictSreToAdmins(organizationId);
-    const [podsLog] = await discoverTools(["pods_log"]);
-    const agent = await makeAgent({
-      organizationId,
-      authorId: admin.id,
-      environmentId: SRE_ENVIRONMENT_ID,
-    });
-    await AgentToolModel.create(agent.id, podsLog.id, {
-      mcpServerId: server.id,
-    });
-
-    const callerAuth = async (): Promise<{
-      userId: string;
-      tokenAuth: TokenAuthContext;
-    }> => {
-      const base = {
-        tokenId: "caller",
-        teamId: null,
-        isOrganizationToken: false,
+  ] as const)(
+    "the Kubernetes tools follow catalog grants: $caller",
+    async (
+      { caller, canUseSre },
+      {
+        makeOrganization,
+        makeUser,
+        makeMember,
+        makeAgent,
+        makeCustomRole,
+        makeServiceAccount,
+      },
+    ) => {
+      const { organizationId, admin, server } = await seedSreAgent({
+        makeOrganization,
+        makeUser,
+        makeMember,
+      });
+      await restrictSreToAdmins(organizationId);
+      const [podsLog] = await discoverTools(["pods_log"]);
+      const agent = await makeAgent({
         organizationId,
-      };
-      switch (caller) {
-        case "admin":
-          return {
-            userId: admin.id,
-            tokenAuth: { ...base, userId: admin.id },
-          };
-        case "service account": {
-          const account = await makeServiceAccount(organizationId);
-          return {
-            userId: serviceAccountUserId(account.id),
-            tokenAuth: { ...base, serviceAccountId: account.id },
-          };
-        }
-        case "platform admin":
-        case "custom role with both grants": {
-          const user = await makeUser();
-          const custom =
-            caller === "platform admin"
-              ? null
-              : await makeCustomRole(organizationId, { permission: {} });
-          const role = custom?.role ?? PLATFORM_ADMIN_ROLE_NAME;
-          await makeMember(user.id, organizationId, { role });
-          if (custom) {
-            for (const target of [
-              { resource: "agent" as const, scope: SRE_AGENT_ID },
-              { resource: "mcpRegistry" as const, scope: SRE_CATALOG_ID },
-            ]) {
-              const key = { organizationId, ...target };
-              const policy = await ResourcePermissionPolicyModel.find(key);
-              if (!policy) throw new Error("SRE object policy missing");
-              await ResourcePermissionPolicyModel.replace({
-                ...key,
-                revision: policy.revision,
-                grants: [
-                  ...policy.grants,
-                  {
-                    subject: { type: "role", id: custom.id },
-                    actions: ["read", "use"],
-                  },
-                ],
-              });
-            }
-          }
-          return { userId: user.id, tokenAuth: { ...base, userId: user.id } };
-        }
-      }
-    };
-    const { userId, tokenAuth } = await callerAuth();
+        authorId: admin.id,
+        environmentId: SRE_ENVIRONMENT_ID,
+      });
+      await AgentToolModel.create(agent.id, podsLog.id, {
+        mcpServerId: server.id,
+      });
 
-    const listed = await filterToolsByCallerCatalogAccess(
-      await ToolModel.getMcpToolsByAgent(agent.id),
-      { userId, organizationId },
-    );
-    expect(listed.map(({ id }) => id)).toEqual(canUseSre ? [podsLog.id] : []);
-    const result = await mcpClient.executeToolCallForOwner(
-      { id: "call_pods_log", name: podsLog.name, arguments: {} },
-      agentOwner(agent.id),
-      tokenAuth,
-    );
-    // With the catalog grant the call is dispatched and fails only because the test
-    // runs no server; without it the catalog gate refuses it after validation
-    // resolved the tool, which logs the call under the server's name.
-    expect(result._meta?.archestraError).toMatchObject(
-      canUseSre ? { type: "generic" } : { code: "unknown_tool" },
-    );
-    const [logged] = await db
-      .select({ mcpServerName: schema.mcpToolCallsTable.mcpServerName })
-      .from(schema.mcpToolCallsTable)
-      .where(eq(schema.mcpToolCallsTable.agentId, agent.id));
-    expect(logged.mcpServerName).toBe(SRE_SERVER_NAME);
-  });
+      const callerAuth = async (): Promise<{
+        userId: string;
+        tokenAuth: TokenAuthContext;
+      }> => {
+        const base = {
+          tokenId: "caller",
+          teamId: null,
+          isOrganizationToken: false,
+          organizationId,
+        };
+        switch (caller) {
+          case "admin":
+            return {
+              userId: admin.id,
+              tokenAuth: { ...base, userId: admin.id },
+            };
+          case "service account": {
+            const account = await makeServiceAccount(organizationId);
+            return {
+              userId: serviceAccountUserId(account.id),
+              tokenAuth: { ...base, serviceAccountId: account.id },
+            };
+          }
+          case "platform admin":
+          case "custom role with both grants": {
+            const user = await makeUser();
+            const custom =
+              caller === "platform admin"
+                ? null
+                : await makeCustomRole(organizationId, { permission: {} });
+            const role = custom?.role ?? PLATFORM_ADMIN_ROLE_NAME;
+            await makeMember(user.id, organizationId, { role });
+            if (custom) {
+              for (const target of [
+                { resource: "agent" as const, scope: SRE_AGENT_ID },
+                { resource: "mcpRegistry" as const, scope: SRE_CATALOG_ID },
+              ]) {
+                const key = { organizationId, ...target };
+                const policy = await ResourcePermissionPolicyModel.find(key);
+                if (!policy) throw new Error("SRE object policy missing");
+                await ResourcePermissionPolicyModel.replace({
+                  ...key,
+                  revision: policy.revision,
+                  grants: [
+                    ...policy.grants,
+                    {
+                      subject: { type: "role", id: custom.id },
+                      actions: ["read", "use"],
+                    },
+                  ],
+                });
+              }
+            }
+            return { userId: user.id, tokenAuth: { ...base, userId: user.id } };
+          }
+        }
+      };
+      const { userId, tokenAuth } = await callerAuth();
+
+      const listed = await filterToolsByCallerCatalogAccess(
+        await ToolModel.getMcpToolsByAgent(agent.id),
+        { userId, organizationId },
+      );
+      expect(listed.map(({ id }) => id)).toEqual(canUseSre ? [podsLog.id] : []);
+      const result = await mcpClient.executeToolCallForOwner(
+        { id: "call_pods_log", name: podsLog.name, arguments: {} },
+        agentOwner(agent.id),
+        tokenAuth,
+      );
+      // With the catalog grant the call is dispatched and fails only because the test
+      // runs no server; without it the catalog gate refuses it after validation
+      // resolved the tool, which logs the call under the server's name.
+      expect(result._meta?.archestraError).toMatchObject(
+        canUseSre ? { type: "generic" } : { code: "unknown_tool" },
+      );
+      const [logged] = await db
+        .select({ mcpServerName: schema.mcpToolCallsTable.mcpServerName })
+        .from(schema.mcpToolCallsTable)
+        .where(eq(schema.mcpToolCallsTable.agentId, agent.id));
+      expect(logged.mcpServerName).toBe(SRE_SERVER_NAME);
+    },
+  );
 
   test("version 1 of the agent already has its tools", async ({
     makeOrganization,
@@ -794,33 +797,29 @@ describe("sreAgentService", () => {
     }
   });
 
-  test.for([
-    true,
-    false,
-  ])("with the code runtime on: %s, the agent can read the running version's source", async (sandbox, {
-    makeOrganization,
-    makeUser,
-    makeMember,
-  }) => {
-    config.skillsSandbox.enabled = sandbox;
-    await ToolModel.seedArchestraTools(ARCHESTRA_MCP_CATALOG_ID);
-    await seedSreAgent({ makeOrganization, makeUser, makeMember });
+  test.for([true, false])(
+    "with the code runtime on: %s, the agent can read the running version's source",
+    async (sandbox, { makeOrganization, makeUser, makeMember }) => {
+      config.skillsSandbox.enabled = sandbox;
+      await ToolModel.seedArchestraTools(ARCHESTRA_MCP_CATALOG_ID);
+      await seedSreAgent({ makeOrganization, makeUser, makeMember });
 
-    const assigned = (await ToolModel.getMcpToolsByAgent(SRE_AGENT_ID)).map(
-      ({ name }) => name,
-    );
-    expect(
-      assigned.includes(
-        archestraMcpBranding.getToolName(TOOL_RUN_COMMAND_SHORT_NAME),
-      ),
-    ).toBe(sandbox);
-    const agent = await AgentModel.findById(SRE_AGENT_ID);
-    const rendered = renderSystemPrompt(agent?.systemPrompt ?? null, {
-      user: { name: "", email: "", role: "", teams: [] },
-    });
-    expect(rendered).not.toContain("{{");
-    expect(rendered?.includes(` origin ${getAppSourceRef()} `)).toBe(sandbox);
-  });
+      const assigned = (await ToolModel.getMcpToolsByAgent(SRE_AGENT_ID)).map(
+        ({ name }) => name,
+      );
+      expect(
+        assigned.includes(
+          archestraMcpBranding.getToolName(TOOL_RUN_COMMAND_SHORT_NAME),
+        ),
+      ).toBe(sandbox);
+      const agent = await AgentModel.findById(SRE_AGENT_ID);
+      const rendered = renderSystemPrompt(agent?.systemPrompt ?? null, {
+        user: { name: "", email: "", role: "", teams: [] },
+      });
+      expect(rendered).not.toContain("{{");
+      expect(rendered?.includes(` origin ${getAppSourceRef()} `)).toBe(sandbox);
+    },
+  );
 
   test("an early install's source clone is upgraded, keeping the admin's other edits", async ({
     makeOrganization,

@@ -380,6 +380,31 @@ class OpenAppaBatteriesService {
     };
   }
 
+  /**
+   * The policy text a battery adds once the policy includes it, for one the
+   * organization can include: a look at it before any install. It is the text
+   * an include shows once every credential the battery reads is bound.
+   */
+  async availableSource(params: {
+    organizationId: string;
+    name: string;
+  }): Promise<BatteryPolicySource> {
+    const { organizationId, name } = params;
+    const found = (await this.availableBatteries(organizationId)).get(name);
+    if (!found) throw new ApiError(404, `No battery is named ${name}`);
+    return {
+      entry:
+        found.contentHash === null
+          ? bundledEntry(name)
+          : uploadedEntry({ name, contentHash: found.contentHash }),
+      name,
+      kind: "battery",
+      content: deployedSource(
+        prospectiveDeployment(found.package, sandboxRuntimeService.isEnabled),
+      ),
+    };
+  }
+
   /** The policy the runtime opens for this organization, recomposed when it moved. */
   async getEffectivePolicy(organizationId: string): Promise<EffectivePolicy> {
     const inFlight = this.reading.get(organizationId);
@@ -389,6 +414,38 @@ class OpenAppaBatteriesService {
     });
     this.reading.set(organizationId, read);
     return read;
+  }
+
+  /**
+   * The composition stored as the one the runtime serves this organization,
+   * read without recomposing; null while none ever opened and only the root
+   * text is stored.
+   */
+  async servedComposition(organizationId: string): Promise<string | null> {
+    const stored = await OpenAppaEffectivePolicyModel.find(organizationId);
+    return stored && compositionView(stored).served.kind !== "root_only"
+      ? stored.content
+      : null;
+  }
+
+  /**
+   * The served composition, or why none can be checked yet: the stored one
+   * answers an older root revision, or none is stored for a saved root.
+   */
+  async currentComposition(
+    organizationId: string,
+  ): Promise<
+    { kind: "none" } | { kind: "stale" } | { kind: "served"; content: string }
+  > {
+    const [stored, root] = await Promise.all([
+      OpenAppaEffectivePolicyModel.find(organizationId),
+      guardrailsPolicyService.get(organizationId),
+    ]);
+    if (stored ? !answersRoot(stored, root) : root.revision !== 0)
+      return { kind: "stale" };
+    return stored && compositionView(stored).served.kind !== "root_only"
+      ? { kind: "served", content: stored.content }
+      : { kind: "none" };
   }
 
   /** The effective policy as the API shows it: the row and what it serves. */
@@ -426,7 +483,12 @@ class OpenAppaBatteriesService {
   async composeInDeployment(params: {
     organizationId: string;
     content: string;
-  }): Promise<{ refusal: string[]; heldBack: string[] }> {
+  }): Promise<{
+    refusal: string[];
+    heldBack: string[];
+    /** The composition the deployment would serve; null when it is refused. */
+    composed: string | null;
+  }> {
     const { organizationId, content } = params;
     const [root, installs] = await Promise.all([
       guardrailsPolicyService.get(organizationId),
@@ -450,6 +512,7 @@ class OpenAppaBatteriesService {
           ? [...(planned.foldErrors ?? []), ...composed.errors]
           : [],
       heldBack: held.map(heldBackNote),
+      composed: composed.content ?? null,
     };
   }
 
@@ -896,6 +959,122 @@ class OpenAppaBatteriesService {
   }
 
   /**
+   * The policy text with one bundled battery attached to, or detached from,
+   * one MCP server's catalog, edited as the Batteries page edits it but not
+   * saved: what a server's editor proposes as a pull request while Git sync
+   * owns the policy. A battery that governs the organization is refused here,
+   * since attaching it changes every server, not one.
+   */
+  async serverChangeContent(params: {
+    organizationId: string;
+    content: string;
+    batteryName: string;
+    catalogId: string;
+    change: "attach" | "detach";
+  }): Promise<string> {
+    const { organizationId, content, batteryName, catalogId, change } = params;
+    // A server's editor proposes bundled batteries only: an uploaded package
+    // runs code someone with the credential permission vouched for.
+    const battery = await openappaDeclarations.resolveInstalled({
+      organizationId,
+      name: batteryName,
+      packageHash: null,
+    });
+    if (!battery) throw new ApiError(404, `Unknown battery ${batteryName}`);
+    if (batteryScope(battery) === "organization")
+      throw new ApiError(
+        403,
+        `${batteryName} governs every tool call in the organization, not one MCP server's, so changing it takes permission to update guardrails.`,
+      );
+    const catalog = await this.requireCatalog({ organizationId, catalogId });
+    const resolution = await openappaDeclarations.resolve({
+      organizationId,
+      content,
+    });
+    const included = resolution.entries.find(
+      (entry) => entry.name === batteryName,
+    );
+    // The policy check passes a server's editor only for the bundled
+    // battery's own entry, so an uploaded package of that name stays theirs
+    // to change who may update guardrails.
+    if (included && included.entry !== bundledEntry(batteryName))
+      throw new ApiError(
+        403,
+        `The policy includes ${batteryName} as an uploaded package, not the bundled battery, so changing which servers it governs takes permission to update guardrails.`,
+      );
+    // A namespace's binding is the server list of every included battery
+    // that declares it, so moving it moves another battery's servers too. A
+    // battery that cannot be read may declare any of them: the policy check
+    // refuses the change, so it is refused here first.
+    const unreadable = resolution.entries.find(
+      (entry) => entry.name !== batteryName && entry.battery === null,
+    );
+    if (unreadable)
+      throw new ApiError(
+        409,
+        `The policy includes ${unreadable.entry}, which cannot be read, so ${batteryName} can change servers only once it is fixed or removed, or through someone who may update guardrails.`,
+      );
+    const others = otherNamespaces(resolution, batteryName);
+    const shared = battery.namespaces.find((namespace) =>
+      others.has(namespace),
+    );
+    if (shared !== undefined)
+      throw new ApiError(
+        403,
+        `Another battery the policy includes also declares the namespace ${shared}, so changing which servers ${batteryName} governs changes that battery's servers too, which takes permission to update guardrails.`,
+      );
+    const { targets, readiness } = await this.attachTargets({
+      organizationId,
+      catalogId: catalog.id,
+    });
+    let edits: PolicyEditInput[];
+    if (change === "attach") {
+      assertAttachable({ catalog: catalog.name, readiness });
+      const entry = included?.entry ?? bundledEntry(batteryName);
+      edits = [
+        ...(included ? [] : [{ kind: "addInclude" as const, entry }]),
+        ...bindEdits({ resolution, namespaces: battery.namespaces, targets }),
+      ];
+    } else {
+      if (!included)
+        throw new ApiError(
+          409,
+          `The policy does not include ${batteryName}, so there is nothing to detach from ${catalog.name}.`,
+        );
+      const remaining = battery.namespaces.some(
+        (namespace) =>
+          remainingTargets({ resolution, namespace, targets }).length > 0,
+      );
+      edits = [
+        // With no target left anywhere the battery governs nothing, so the
+        // entry that declares it goes with its last server.
+        ...(remaining
+          ? []
+          : [{ kind: "removeInclude" as const, entry: included.entry }]),
+        ...unbindEdits({
+          resolution,
+          namespaces: battery.namespaces,
+          targets,
+          keep: others,
+        }),
+      ];
+      assertDetaches({ edits, battery: batteryName, catalog: catalog.name });
+    }
+    const native = await loadNative();
+    const edited = await native.editOpenappaPolicy(content, edits);
+    if (edited.content === undefined || edited.content === null)
+      throw new ApiError(400, edited.errors.join("\n"));
+    if (edited.content === content)
+      throw new ApiError(
+        409,
+        change === "attach"
+          ? `${batteryName} is already attached to ${catalog.name}.`
+          : `${batteryName} is not attached to ${catalog.name}.`,
+      );
+    return edited.content;
+  }
+
+  /**
    * Store uploaded bytes under their hash and answer the entry that spells them.
    * A battery already included under another spelling has its entry replaced in
    * the same request, since one battery is included once.
@@ -1013,16 +1192,7 @@ class OpenAppaBatteriesService {
   ): Promise<EffectivePolicy> {
     const root = await guardrailsPolicyService.get(organizationId);
     const effective = await OpenAppaEffectivePolicyModel.find(organizationId);
-    // Revision zero is shipped policy text and can change without a database revision.
-    if (
-      effective &&
-      effective.rootRevision === root.revision &&
-      effective.installFingerprint.startsWith(COMPOSITION_VERSION) &&
-      effective.installFingerprint.endsWith(
-        root.revision === 0 ? `:${root.contentHash}` : "",
-      )
-    )
-      return effective;
+    if (effective && answersRoot(effective, root)) return effective;
     logger.info(
       {
         organizationId,
@@ -2227,6 +2397,23 @@ function heldBackRemedy(battery: HeldBackBattery): string {
 // composed before host client coding tool aliases were supplied to saved
 // revisions (v14).
 const COMPOSITION_VERSION = "v14:";
+
+/**
+ * Whether a stored composition answers `root`. Revision zero is shipped policy
+ * text and can change without a database revision.
+ */
+function answersRoot(
+  stored: Pick<EffectivePolicy, "rootRevision" | "installFingerprint">,
+  root: Pick<GuardrailsPolicy, "revision" | "contentHash">,
+): boolean {
+  return (
+    stored.rootRevision === root.revision &&
+    stored.installFingerprint.startsWith(COMPOSITION_VERSION) &&
+    stored.installFingerprint.endsWith(
+      root.revision === 0 ? `:${root.contentHash}` : "",
+    )
+  );
+}
 
 /**
  * What a stored composition answers: the batteries it composed, the credential

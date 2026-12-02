@@ -32,9 +32,8 @@ describe("GET /api/schedule-triggers/:id/runs — project member access", () => 
         organizationId;
     });
 
-    const { default: scheduleTriggerRoutes } = await import(
-      "../schedule-trigger"
-    );
+    const { default: scheduleTriggerRoutes } =
+      await import("../schedule-trigger");
     await app.register(scheduleTriggerRoutes);
   });
 

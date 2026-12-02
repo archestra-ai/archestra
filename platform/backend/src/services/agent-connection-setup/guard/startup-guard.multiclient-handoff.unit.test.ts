@@ -439,44 +439,49 @@ test.each([
   '["feat\\U00000075res"]\ncode_mode_host = true\njs_repl = false',
   "['features']\n'code_mode_host' = true\njs_repl = false",
   '"features"."code_mode_host" = true\nfeatures.js_repl = false',
-])("Codex direct setup preserves and restores valid feature syntax: %s", async (features) => {
-  const home = await mkdtemp(path.join(tmpdir(), "codex feature syntax "));
-  const shim = path.join(home, "codex.cmd");
-  const entry = path.join(home, "node_modules/@openai/codex/bin/codex.js");
-  const helper = path.join(home, "handoff.cjs");
-  const configFile = path.join(home, "config.toml");
-  const original = `"model" = "fixture-model"\n"model_catalog_json" = "user-models.json"\n"web_search" = "live"\napproval_policy = "on-request"\nsandbox_mode = "workspace-write"\n${features}\n[tools]\nother_tool = "keep"\n`;
-  const env = { ...process.env, CODEX_HOME: home };
-  try {
-    await mkdir(path.dirname(entry), { recursive: true });
-    await writeFile(shim, "npm shim placeholder");
-    await writeFile(
-      entry,
-      `const fs = require('node:fs');
+])(
+  "Codex direct setup preserves and restores valid feature syntax: %s",
+  async (features) => {
+    const home = await mkdtemp(path.join(tmpdir(), "codex feature syntax "));
+    const shim = path.join(home, "codex.cmd");
+    const entry = path.join(home, "node_modules/@openai/codex/bin/codex.js");
+    const helper = path.join(home, "handoff.cjs");
+    const configFile = path.join(home, "config.toml");
+    const original = `"model" = "fixture-model"\n"model_catalog_json" = "user-models.json"\n"web_search" = "live"\napproval_policy = "on-request"\nsandbox_mode = "workspace-write"\n${features}\n[tools]\nother_tool = "keep"\n`;
+    const env = { ...process.env, CODEX_HOME: home };
+    try {
+      await mkdir(path.dirname(entry), { recursive: true });
+      await writeFile(shim, "npm shim placeholder");
+      await writeFile(
+        entry,
+        `const fs = require('node:fs');
 if (fs.readFileSync(require('node:path').join(process.env.CODEX_HOME, 'config.toml'), 'utf8').includes('user-models.json')) process.exit(98);
 fs.writeFileSync(require('node:path').join(process.env.CODEX_HOME, 'models_cache.json'), JSON.stringify({fetched_at:new Date().toISOString()}));
 process.stdout.write(JSON.stringify({models:[{slug:'fixture-model',tool_mode:'code_mode_only'}]}));`,
-    );
-    await writeFile(helper, CODEX_HANDOFF_HELPER);
-    await writeFile(configFile, original);
-    const before = parseToml(original);
-    for (let iteration = 0; iteration < 2; iteration++) {
-      await exec(process.execPath, [helper, "--install-direct", shim], { env });
-      expect(parseToml(await readFile(configFile, "utf8"))).toEqual({
-        ...before,
-        web_search: "disabled",
-        model_catalog_json: "archestra-direct-model-catalog.json",
-        features: { ...(before.features as object), code_mode_host: false },
-      });
+      );
+      await writeFile(helper, CODEX_HANDOFF_HELPER);
+      await writeFile(configFile, original);
+      const before = parseToml(original);
+      for (let iteration = 0; iteration < 2; iteration++) {
+        await exec(process.execPath, [helper, "--install-direct", shim], {
+          env,
+        });
+        expect(parseToml(await readFile(configFile, "utf8"))).toEqual({
+          ...before,
+          web_search: "disabled",
+          model_catalog_json: "archestra-direct-model-catalog.json",
+          features: { ...(before.features as object), code_mode_host: false },
+        });
+      }
+      await exec(process.execPath, [helper, "--remove-direct"], { env });
+      expect(parseToml(await readFile(configFile, "utf8"))).toEqual(before);
+      const restored = await readFile(configFile, "utf8");
+      for (const line of features.split("\n")) expect(restored).toContain(line);
+    } finally {
+      await rm(home, { recursive: true, force: true });
     }
-    await exec(process.execPath, [helper, "--remove-direct"], { env });
-    expect(parseToml(await readFile(configFile, "utf8"))).toEqual(before);
-    const restored = await readFile(configFile, "utf8");
-    for (const line of features.split("\n")) expect(restored).toContain(line);
-  } finally {
-    await rm(home, { recursive: true, force: true });
-  }
-});
+  },
+);
 
 test.each([
   {
@@ -489,53 +494,54 @@ test.each([
     assignment: '"model_catalog_json" = """user-\\\r\n  models.json"""',
     value: "user-models.json",
   },
-])("Codex direct setup rejects multiline managed root $key without writes", async ({
-  key,
-  assignment,
-  value,
-}) => {
-  const home = await mkdtemp(path.join(tmpdir(), "codex multiline root "));
-  const shim = path.join(home, "codex.cmd");
-  const entry = path.join(home, "node_modules/@openai/codex/bin/codex.js");
-  const helper = path.join(home, "handoff.cjs");
-  const configFile = path.join(home, "config.toml");
-  const discovery = path.join(home, "discovery-started");
-  const original = `model = "fixture-model"\n${assignment}\n[features]\ncode_mode_host = true\n`;
-  try {
-    await mkdir(path.dirname(entry), { recursive: true });
-    await writeFile(shim, "npm shim placeholder");
-    await writeFile(
-      entry,
-      `const fs = require('node:fs');
+])(
+  "Codex direct setup rejects multiline managed root $key without writes",
+  async ({ key, assignment, value }) => {
+    const home = await mkdtemp(path.join(tmpdir(), "codex multiline root "));
+    const shim = path.join(home, "codex.cmd");
+    const entry = path.join(home, "node_modules/@openai/codex/bin/codex.js");
+    const helper = path.join(home, "handoff.cjs");
+    const configFile = path.join(home, "config.toml");
+    const discovery = path.join(home, "discovery-started");
+    const original = `model = "fixture-model"\n${assignment}\n[features]\ncode_mode_host = true\n`;
+    try {
+      await mkdir(path.dirname(entry), { recursive: true });
+      await writeFile(shim, "npm shim placeholder");
+      await writeFile(
+        entry,
+        `const fs = require('node:fs');
 fs.writeFileSync(${JSON.stringify(discovery)}, '');
 fs.writeFileSync(require('node:path').join(process.env.CODEX_HOME, 'models_cache.json'), JSON.stringify({fetched_at:new Date().toISOString()}));
 process.stdout.write(JSON.stringify({models:[{slug:'fixture-model'}]}));`,
-    );
-    await writeFile(helper, CODEX_HANDOFF_HELPER);
-    await writeFile(configFile, original);
-    expect(parseToml(original)[key]).toBe(value);
-    await expect(
-      exec(process.execPath, [helper, "--install-direct", shim], {
-        env: { ...process.env, CODEX_HOME: home },
-      }),
-    ).rejects.toMatchObject({
-      code: 1,
-      stderr: expect.stringContaining(
-        `Unsupported multiline Codex ${key} value; use a single-line string.`,
-      ),
-    });
-    expect(await readFile(configFile)).toEqual(Buffer.from(original));
-    expect(await readFile(configFile, "utf8")).not.toContain(
-      "# >>> archestra:codex-direct:",
-    );
-    await expect(readFile(discovery)).rejects.toMatchObject({ code: "ENOENT" });
-    await expect(
-      readFile(path.join(home, "archestra-direct-model-catalog.json")),
-    ).rejects.toMatchObject({ code: "ENOENT" });
-  } finally {
-    await rm(home, { recursive: true, force: true });
-  }
-});
+      );
+      await writeFile(helper, CODEX_HANDOFF_HELPER);
+      await writeFile(configFile, original);
+      expect(parseToml(original)[key]).toBe(value);
+      await expect(
+        exec(process.execPath, [helper, "--install-direct", shim], {
+          env: { ...process.env, CODEX_HOME: home },
+        }),
+      ).rejects.toMatchObject({
+        code: 1,
+        stderr: expect.stringContaining(
+          `Unsupported multiline Codex ${key} value; use a single-line string.`,
+        ),
+      });
+      expect(await readFile(configFile)).toEqual(Buffer.from(original));
+      expect(await readFile(configFile, "utf8")).not.toContain(
+        "# >>> archestra:codex-direct:",
+      );
+      await expect(readFile(discovery)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      await expect(
+        readFile(path.join(home, "archestra-direct-model-catalog.json")),
+      ).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  },
+);
 
 test("Codex catalog checks honor quoted profile names and model keys", async () => {
   const home = await mkdtemp(path.join(tmpdir(), "codex quoted profile "));
@@ -598,39 +604,33 @@ process.stdout.write(JSON.stringify({models:[{slug:'fixture-model',tool_mode:'co
   }
 });
 
-test.each([
-  "refresh",
-  "file",
-  "login",
-  "logout",
-  "failure",
-  "auto",
-  "keyring",
-])("catalog discovery keeps native credentials without stale write-back during %s", async (operation) => {
-  const home = await mkdtemp(path.join(tmpdir(), "codex credentials "));
-  const shim = path.join(home, "codex.cmd");
-  const cli = path.join(home, "node_modules/@openai/codex/bin/codex.js");
-  const helper = path.join(home, "handoff.cjs");
-  const codexHome = path.join(home, "native home");
-  const authFile = path.join(codexHome, "auth.json");
-  const configFile = path.join(codexHome, "config.toml");
-  const probeFile = path.join(home, "discovery.json");
-  const config =
-    'model = "fixture-model"\napproval_policy = "on-request"\n' +
-    (["auto", "keyring", "file"].includes(operation)
-      ? `cli_auth_credentials_store = "${operation}" # credential backend\n`
-      : "");
-  try {
-    await mkdir(path.dirname(cli), { recursive: true });
-    await mkdir(codexHome);
-    await writeFile(shim, "npm shim placeholder");
-    await writeFile(helper, CODEX_HANDOFF_HELPER);
-    await writeFile(configFile, config);
-    await writeFile(authFile, JSON.stringify({ token: "fixture-original" }));
-    const originalAuth = await stat(authFile);
-    await writeFile(
-      cli,
-      `const fs = require('node:fs');
+test.each(["refresh", "file", "login", "logout", "failure", "auto", "keyring"])(
+  "catalog discovery keeps native credentials without stale write-back during %s",
+  async (operation) => {
+    const home = await mkdtemp(path.join(tmpdir(), "codex credentials "));
+    const shim = path.join(home, "codex.cmd");
+    const cli = path.join(home, "node_modules/@openai/codex/bin/codex.js");
+    const helper = path.join(home, "handoff.cjs");
+    const codexHome = path.join(home, "native home");
+    const authFile = path.join(codexHome, "auth.json");
+    const configFile = path.join(codexHome, "config.toml");
+    const probeFile = path.join(home, "discovery.json");
+    const config =
+      'model = "fixture-model"\napproval_policy = "on-request"\n' +
+      (["auto", "keyring", "file"].includes(operation)
+        ? `cli_auth_credentials_store = "${operation}" # credential backend\n`
+        : "");
+    try {
+      await mkdir(path.dirname(cli), { recursive: true });
+      await mkdir(codexHome);
+      await writeFile(shim, "npm shim placeholder");
+      await writeFile(helper, CODEX_HANDOFF_HELPER);
+      await writeFile(configFile, config);
+      await writeFile(authFile, JSON.stringify({ token: "fixture-original" }));
+      const originalAuth = await stat(authFile);
+      await writeFile(
+        cli,
+        `const fs = require('node:fs');
 const path = require('node:path');
 const nativeAuth = ${JSON.stringify(authFile)};
 const shadowAuth = path.join(process.env.CODEX_HOME, 'auth.json');
@@ -646,55 +646,57 @@ if (${JSON.stringify(operation)} === 'logout') fs.unlinkSync(nativeAuth);
 if (${JSON.stringify(operation)} === 'failure') process.exit(1);
 fs.writeFileSync(path.join(process.env.CODEX_HOME, 'models_cache.json'), JSON.stringify({fetched_at:new Date().toISOString()}));
 process.stdout.write(JSON.stringify({models:[{slug:'fixture-model',tool_mode:'code_mode_only'}]}));`,
-    );
-    const discovery = exec(process.execPath, [helper, "--direct", shim], {
-      env: { ...process.env, CODEX_HOME: codexHome },
-    });
-    if (operation === "refresh" || operation === "file") {
-      await discovery;
-    } else if (operation === "auto" || operation === "keyring") {
-      await expect(discovery).rejects.toMatchObject({
-        code: 1,
-        stderr: expect.stringContaining("requires file-backed credentials"),
+      );
+      const discovery = exec(process.execPath, [helper, "--direct", shim], {
+        env: { ...process.env, CODEX_HOME: codexHome },
       });
-    } else {
-      await expect(discovery).rejects.toMatchObject({ code: 1 });
-    }
-    if (operation === "auto" || operation === "keyring") {
-      await expect(readFile(probeFile)).rejects.toMatchObject({
-        code: "ENOENT",
-      });
-      expect(JSON.parse(await readFile(authFile, "utf8"))).toEqual({
-        token: "fixture-original",
-      });
-      expect(await readFile(configFile, "utf8")).toBe(config);
-      return;
-    }
-    const probe = JSON.parse(await readFile(probeFile, "utf8"));
-    expect(probe.shared).toBe(true);
-    await expect(stat(probe.home)).rejects.toMatchObject({ code: "ENOENT" });
-    expect(await readFile(configFile, "utf8")).toBe(config);
-    if (operation === "logout") {
-      await expect(readFile(authFile)).rejects.toMatchObject({
-        code: "ENOENT",
-      });
-    } else {
-      expect(JSON.parse(await readFile(authFile, "utf8"))).toEqual({
-        token: operation === "login" ? "fixture-new-login" : "fixture-rotated",
-      });
-      if (operation !== "login") {
-        expect((await stat(authFile)).ino).toBe(originalAuth.ino);
+      if (operation === "refresh" || operation === "file") {
+        await discovery;
+      } else if (operation === "auto" || operation === "keyring") {
+        await expect(discovery).rejects.toMatchObject({
+          code: 1,
+          stderr: expect.stringContaining("requires file-backed credentials"),
+        });
+      } else {
+        await expect(discovery).rejects.toMatchObject({ code: 1 });
       }
+      if (operation === "auto" || operation === "keyring") {
+        await expect(readFile(probeFile)).rejects.toMatchObject({
+          code: "ENOENT",
+        });
+        expect(JSON.parse(await readFile(authFile, "utf8"))).toEqual({
+          token: "fixture-original",
+        });
+        expect(await readFile(configFile, "utf8")).toBe(config);
+        return;
+      }
+      const probe = JSON.parse(await readFile(probeFile, "utf8"));
+      expect(probe.shared).toBe(true);
+      await expect(stat(probe.home)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await readFile(configFile, "utf8")).toBe(config);
+      if (operation === "logout") {
+        await expect(readFile(authFile)).rejects.toMatchObject({
+          code: "ENOENT",
+        });
+      } else {
+        expect(JSON.parse(await readFile(authFile, "utf8"))).toEqual({
+          token:
+            operation === "login" ? "fixture-new-login" : "fixture-rotated",
+        });
+        if (operation !== "login") {
+          expect((await stat(authFile)).ino).toBe(originalAuth.ino);
+        }
+      }
+      if (operation !== "refresh" && operation !== "file") {
+        await expect(
+          readFile(path.join(codexHome, "archestra-direct-model-catalog.json")),
+        ).rejects.toMatchObject({ code: "ENOENT" });
+      }
+    } finally {
+      await rm(home, { recursive: true, force: true });
     }
-    if (operation !== "refresh" && operation !== "file") {
-      await expect(
-        readFile(path.join(codexHome, "archestra-direct-model-catalog.json")),
-      ).rejects.toMatchObject({ code: "ENOENT" });
-    }
-  } finally {
-    await rm(home, { recursive: true, force: true });
-  }
-});
+  },
+);
 
 test("Codex setup keeps fetched-only models direct in bare probes and restores user config on disconnect", async () => {
   const home = await mkdtemp(path.join(tmpdir(), "codex fetched "));

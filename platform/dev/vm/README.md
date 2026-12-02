@@ -9,8 +9,8 @@ is not changed.
 ```
  Mac                                   Lima VM (Ubuntu, own disk)
  ───────────────────────               ─────────────────────────────────
- browser  localhost:13000  ──────────▶ :3000  frontend (next dev)  ┐ first
-          localhost:19000  ──────────▶ :9000  backend              │ checkout's
+ browser  localhost:13000  ──────────▶ :3000  app and API          ┐ first
+          localhost:19000  ──────────▶ :9000  API, deprecated port │ checkout's
           localhost:20350  ──────────▶ :10350 Tilt UI              ┘ stack
           localhost:13001… ──────────▶ :13001… next checkouts' stacks, same ports
  checkout ── Mutagen, one way ───────▶ ~/sync/<folder> (no .git)
@@ -79,6 +79,24 @@ It checks, and prints a fix for each failure:
 - `ssh lima-archestra-dev` works, and this checkout is synced;
 - the VM holds no git, GitHub, Docker, SSH, AWS or gcloud credentials.
 
+## Vertex AI
+
+The VM can't use your gcloud login, and service account keys are blocked
+org-wide. `scripts/dev-vm-sync.py vertex` (on the Mac, signed in as
+@archestra.ai) puts a one-hour token of the `dev-vm-vertex` service account
+in the VM and sends a new one every 45 minutes. That account can call Vertex
+AI models and nothing else. A stand-in metadata server in the VM
+(`gcp-metadata-server.py`) hands the token to Application Default
+Credentials, so the backend needs no key file:
+
+1. `scripts/dev-vm-sync.py vertex`
+2. Add `GCE_METADATA_HOST=127.0.0.1:8970` to `platform/.env`, next to your
+   `ARCHESTRA_*_VERTEX_AI_*` settings.
+3. `scripts/dev-vm-sync.py run 'tilt trigger pnpm-dev-backend'`
+
+`vertex status` shows what is running; `vertex stop` ends it and deletes the
+VM's token.
+
 ## Daily use
 
 - Edit on the Mac, commit on the Mac. Don't run `pnpm` or `cargo` there.
@@ -104,7 +122,7 @@ Made by `dev-vm.sh create` from `archestra-dev.yaml` and `setup-vm.sh`.
 - Docker runs inside the VM, and kind runs on it.
 - Agent Runtime pods in kind call the backend through a service in the VM,
   `archestra-kind-backend-bridge`. A backend listens only on the VM's
-  `127.0.0.1` (port 9000, or 19001 to 19004), which pods can't reach; the
+  `127.0.0.1` (port 9000, or 19001 to 19009), which pods can't reach; the
   service forwards the kind network's address on those ports
   (`172.18.0.1:9000` and so on, the Agent Runtime URL in `.env`) to it. On
   the Mac setup, Docker Desktop's `host.docker.internal` does this.
@@ -139,12 +157,15 @@ Started by `dev-vm-sync.py start`, done by [Mutagen](https://mutagen.io).
 ### Several stacks at once
 
 Each synced checkout runs its own stack, as `scripts/dev-stack.sh` does on
-the Mac. Up to 5 at once. Two idle stacks use about 5 GiB of the VM's 24.
+the Mac. Up to 10 at once: a stack is taken once its checkout is synced,
+whether or not its Tilt runs. Two idle stacks with Tilt running use about
+5 GiB of the VM's 24, so the default size can't run Tilt for all ten; give
+the VM more memory for that (see Limits).
 
 | Stack | App | API | Tilt |
 |---|---|---|---|
 | first | 13000 | 19000 | 20350 |
-| next ones | 13001 to 13004 | 19001 to 19004 | 20351 to 20354 |
+| next ones | 13001 to 13009 | 19001 to 19009 | 20351 to 20359 |
 
 - `start` gives a new checkout the first free stack: it looks at the other
   synced checkouts' `.env` on the Mac.
@@ -154,6 +175,12 @@ the Mac. Up to 5 at once. Two idle stacks use about 5 GiB of the VM's 24.
   cookies, so logging in to one doesn't log you out of another.
 - A stack after the first uses the same port numbers in the VM and on the Mac.
 - `run` points `tilt` at the checkout's own Tilt (`TILT_PORT`).
+- A VM keeps the port ranges it was created with. One made when there were 5
+  stacks hands out only 5 until its ranges are widened: `dev-vm.sh stop`,
+  `limactl edit <vm>` and end the three ranges in 13009, 19009 and 20359 as
+  in `archestra-dev.yaml`, `dev-vm.sh start`, then `dev-vm.sh create` (it
+  updates the bridge to the backends). Stopping the VM stops every stack's
+  Tilt; their pods and databases stay.
 - An existing `.env` is never changed. Don't copy one between checkouts:
   their stacks would share ports.
 - Each checkout's Tilt runs in a tmux session in the VM (`tilt-<folder>`),

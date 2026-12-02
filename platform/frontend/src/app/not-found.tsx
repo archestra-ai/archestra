@@ -1,7 +1,7 @@
 import { GITHUB_REPO_NEW_ISSUE_URL } from "@archestra/shared";
 import { Home } from "lucide-react";
-import Link from "next/link";
 import { Suspense } from "react";
+import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
 
 function NotFound() {

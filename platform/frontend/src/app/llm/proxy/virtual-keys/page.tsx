@@ -88,6 +88,7 @@ import {
 } from "@/lib/entity-labels.query";
 import { useBulkCardSelection } from "@/lib/hooks/use-bulk-card-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
+import { useDialogUrlParam } from "@/lib/hooks/use-dialog-url-param";
 import { useModelProviderCatalog } from "@/lib/integration-overrides";
 import { useLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
 import {
@@ -100,6 +101,7 @@ import {
   useBulkDeleteVirtualApiKeys,
   useDeleteVirtualApiKey,
   useFetchVirtualApiKeyValue,
+  useVirtualKey,
 } from "@/lib/virtual-api-keys.query";
 
 type VirtualKeyRow =
@@ -162,7 +164,26 @@ function VirtualKeysTable() {
   const [createKeyType, setCreateKeyType] = useState<VirtualKeyType | null>(
     null,
   );
-  const [editingKey, setEditingKey] = useState<VirtualKeyRow | null>(null);
+  // `?edit=<id>` opens that key's dialog, so a link can land on it; without
+  // the right to edit that key, the link only filters the list.
+  const editParam = searchParams.get("edit");
+  const { data: canEditFromUrl } = useHasPermissions(
+    { llmVirtualKey: ["update"] },
+    editParam ?? undefined,
+  );
+  const editId = canEditFromUrl ? editParam : null;
+  const editKeyFromList = query.data?.data.find((key) => key.id === editId);
+  const { data: editKeyDetail } = useVirtualKey(
+    editKeyFromList ? undefined : (editId ?? undefined),
+  );
+  const {
+    entity: editingKey,
+    open: openEditDialog,
+    close: closeEditDialog,
+  } = useDialogUrlParam<VirtualKeyRow>({
+    paramName: "edit",
+    entityFromUrl: editKeyFromList ?? editKeyDetail ?? null,
+  });
   const [deletingKey, setDeletingKey] = useState<VirtualKeyRow | null>(null);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [providerDialogOpen, setProviderDialogOpen] = useState(false);
@@ -205,7 +226,7 @@ function VirtualKeysTable() {
             <DropdownMenuTrigger asChild>
               <Button size="sm">
                 <Plus className="h-4 w-4" />
-                <span>Create Virtual Key</span>
+                <span>Create virtual key</span>
                 <ChevronDown className="h-4 w-4" />
               </Button>
             </DropdownMenuTrigger>
@@ -234,7 +255,7 @@ function VirtualKeysTable() {
         ) : (
           <PermissionButton permissions={{ llmVirtualKey: ["create"] }}>
             <Plus className="h-4 w-4" />
-            <span>Create Virtual Key</span>
+            <span>Create virtual key</span>
           </PermissionButton>
         )}
         <ResourceListActions resource="llmVirtualKey" />
@@ -264,10 +285,10 @@ function VirtualKeysTable() {
   );
   const hasActiveFilters = Boolean(
     searchFromUrl ||
-      keyTypeFilter ||
-      providerApiKeyIdFilter ||
-      labelsFilter ||
-      hasActiveScopeFilters,
+    keyTypeFilter ||
+    providerApiKeyIdFilter ||
+    labelsFilter ||
+    hasActiveScopeFilters,
   );
 
   const clearFilters = useCallback(() => {
@@ -365,7 +386,7 @@ function VirtualKeysTable() {
               icon: <Pencil className="h-4 w-4" />,
               label: "Edit",
               permissions: { llmVirtualKey: ["update"] },
-              onClick: () => setEditingKey(row.original),
+              onClick: () => openEditDialog(row.original),
             },
             {
               icon: <Trash2 className="h-4 w-4" />,
@@ -574,7 +595,7 @@ function VirtualKeysTable() {
                           icon: <Pencil className="h-4 w-4" />,
                           label: "Edit",
                           permissions: { llmVirtualKey: ["update"] },
-                          onClick: () => setEditingKey(key),
+                          onClick: () => openEditDialog(key),
                         },
                         {
                           icon: <Trash2 className="h-4 w-4" />,
@@ -652,7 +673,7 @@ function VirtualKeysTable() {
         <EditVirtualKeyDialog
           virtualKey={editingKey}
           onOpenChange={(open) => {
-            if (!open) setEditingKey(null);
+            if (!open) closeEditDialog();
           }}
         />
         <DeleteConfirmDialog
@@ -660,7 +681,7 @@ function VirtualKeysTable() {
           onOpenChange={(open) => {
             if (!open) setDeletingKey(null);
           }}
-          title="Delete Virtual Key"
+          title="Delete virtual key"
           description={`Are you sure you want to delete "${deletingKey?.name}"? This action cannot be undone.`}
           confirmLabel="Delete"
           isPending={deleteMutation.isPending}

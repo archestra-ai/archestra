@@ -59,6 +59,15 @@ class OciTests(unittest.TestCase):
             payload, proof = fixture_archive(arch)
             self.assertEqual(self.inspect(payload, proof, arch), proof)
 
+    def test_the_config_is_read_from_the_archive_or_must_be_the_one_given(self):
+        payload, proof = fixture_archive()
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "image.oci.tar"
+            path.write_bytes(payload)
+            self.assertEqual(OCI.inspect(path, None, "amd64"), proof)
+            with self.assertRaisesRegex(ValueError, "locally scanned image"):
+                OCI.inspect(path, proof["root"], "amd64")
+
     def test_missing_wrong_subject_and_wrong_architecture_provenance_fail(self):
         for options in ({"provenance": False}, {"subject": "sha256:" + "f" * 64}):
             payload, proof = fixture_archive(**options)

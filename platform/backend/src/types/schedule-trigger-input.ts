@@ -24,20 +24,48 @@ export const CreateScheduleTriggerBodySchema =
   ScheduleTriggerBodyFieldsSchema.extend({
     projectId: UuidIdSchema,
     enabled: z.boolean().optional().default(true),
-  }).superRefine((data, ctx) => {
-    const result = ScheduleTriggerConfigurationSchema.safeParse(data);
-    if (result.success) {
-      return;
-    }
+  }).superRefine(refineScheduleConfiguration);
 
-    for (const issue of result.error.issues) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: issue.message,
-        path: issue.path,
-      });
-    }
-  });
+/**
+ * What `POST /api/schedule-triggers` accepts: the body above, or the same
+ * without `projectId`, for which a private project named after the schedule
+ * is created and holds it. That form names its agent.
+ */
+export const CreateScheduleTriggerRequestSchema =
+  ScheduleTriggerBodyFieldsSchema.extend({
+    projectId: UuidIdSchema.optional().describe(
+      "Project that holds the schedule. Omit to create a private project named after the schedule; agentId is then required.",
+    ),
+    enabled: z.boolean().optional().default(true),
+  })
+    .superRefine(refineScheduleConfiguration)
+    .superRefine((data, ctx) => {
+      if (!data.projectId && !data.agentId) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "agentId is required when projectId is omitted",
+          path: ["agentId"],
+        });
+      }
+    });
+
+function refineScheduleConfiguration(
+  data: z.infer<typeof ScheduleTriggerConfigurationSchemaBase>,
+  ctx: z.RefinementCtx,
+) {
+  const result = ScheduleTriggerConfigurationSchema.safeParse(data);
+  if (result.success) {
+    return;
+  }
+
+  for (const issue of result.error.issues) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: issue.message,
+      path: issue.path,
+    });
+  }
+}
 
 export const UpdateScheduleTriggerBodySchema =
   ScheduleTriggerBodyFieldsSchema.partial().superRefine((data, ctx) => {

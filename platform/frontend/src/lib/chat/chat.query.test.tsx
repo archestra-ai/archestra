@@ -5,10 +5,10 @@ import {
   QueryClientProvider,
 } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, test, vi } from "vitest";
 import { conversationsQueryKey } from "@/lib/chat/conversations-query-key";
+import { usePathname } from "@/lib/navigation";
 import {
   clearPersistedQueryCache,
   restorePersistedQueryCache,
@@ -27,6 +27,7 @@ import {
   useConversationUpdatedCacheSync,
   useCreateConversation,
   useDeleteConversation,
+  useGenerateConversationTitle,
   useKeepViewedConversationRead,
   useMarkConversationRead,
   useRefreshConversationFilesAfterTurn,
@@ -46,11 +47,12 @@ vi.mock("@archestra/shared/api-sdk", async (importOriginal) => ({
   clearChatConversationErrors: vi.fn(),
   updateChatConversation: vi.fn(),
   createChatConversation: vi.fn(),
+  generateChatConversationTitle: vi.fn(),
   stopChatStream: vi.fn(),
   resolveChatMcpElicitation: vi.fn(),
 }));
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 const wsHandlers: Record<string, (msg: unknown) => void> = {};
 vi.mock("@/lib/websocket/websocket", () => ({
@@ -418,24 +420,24 @@ describe("useConversationFiles error handling", () => {
     vi.clearAllMocks();
   });
 
-  it.each([
-    500,
-    undefined,
-  ])("returns null silently on error (status %s)", async (status) => {
-    vi.mocked(archestraApiSdk.getChatConversationFiles).mockResolvedValue(
-      errorResult(status) as Awaited<
-        ReturnType<typeof archestraApiSdk.getChatConversationFiles>
-      >,
-    );
+  it.each([500, undefined])(
+    "returns null silently on error (status %s)",
+    async (status) => {
+      vi.mocked(archestraApiSdk.getChatConversationFiles).mockResolvedValue(
+        errorResult(status) as Awaited<
+          ReturnType<typeof archestraApiSdk.getChatConversationFiles>
+        >,
+      );
 
-    const { result } = renderHook(() => useConversationFiles("c1"), {
-      wrapper: createWrapper(),
-    });
+      const { result } = renderHook(() => useConversationFiles("c1"), {
+        wrapper: createWrapper(),
+      });
 
-    await waitFor(() => expect(result.current.data).toBeNull());
-    expect(result.current.isError).toBe(false);
-    expect(mockedHandleApiError).not.toHaveBeenCalled();
-  });
+      await waitFor(() => expect(result.current.data).toBeNull());
+      expect(result.current.isError).toBe(false);
+      expect(mockedHandleApiError).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("useConversationEnabledTools status handling", () => {
@@ -988,24 +990,24 @@ describe("useStopChatStream", () => {
     vi.clearAllMocks();
   });
 
-  it.each([
-    500,
-    undefined,
-  ])("rejects a failed stop with status %s", async (status) => {
-    vi.mocked(archestraApiSdk.stopChatStream).mockResolvedValue(
-      errorResult(status) as Awaited<
-        ReturnType<typeof archestraApiSdk.stopChatStream>
-      >,
-    );
-    const { result } = renderHook(() => useStopChatStream(), {
-      wrapper: createWrapper(),
-    });
+  it.each([500, undefined])(
+    "rejects a failed stop with status %s",
+    async (status) => {
+      vi.mocked(archestraApiSdk.stopChatStream).mockResolvedValue(
+        errorResult(status) as Awaited<
+          ReturnType<typeof archestraApiSdk.stopChatStream>
+        >,
+      );
+      const { result } = renderHook(() => useStopChatStream(), {
+        wrapper: createWrapper(),
+      });
 
-    await act(async () => {
-      await expect(result.current.mutateAsync("c1")).rejects.toThrow("boom");
-    });
-    expect(mockedHandleApiError).toHaveBeenCalledWith({ message: "boom" });
-  });
+      await act(async () => {
+        await expect(result.current.mutateAsync("c1")).rejects.toThrow("boom");
+      });
+      expect(mockedHandleApiError).toHaveBeenCalledWith({ message: "boom" });
+    },
+  );
 });
 
 describe("useResolveChatMcpElicitation", () => {
@@ -1058,19 +1060,19 @@ describe("useResolveChatMcpElicitation", () => {
     expect(mockedHandleApiError).not.toHaveBeenCalled();
   });
 
-  it.each([
-    500,
-    undefined,
-  ])("reports any other failure (status %s) and keeps the question answerable", async (status) => {
-    vi.mocked(archestraApiSdk.resolveChatMcpElicitation).mockResolvedValue(
-      errorResult(status) as Awaited<
-        ReturnType<typeof archestraApiSdk.resolveChatMcpElicitation>
-      >,
-    );
+  it.each([500, undefined])(
+    "reports any other failure (status %s) and keeps the question answerable",
+    async (status) => {
+      vi.mocked(archestraApiSdk.resolveChatMcpElicitation).mockResolvedValue(
+        errorResult(status) as Awaited<
+          ReturnType<typeof archestraApiSdk.resolveChatMcpElicitation>
+        >,
+      );
 
-    expect(await answer()).toBe("failed");
-    expect(mockedHandleApiError).toHaveBeenCalledWith({ message: "boom" });
-  });
+      expect(await answer()).toBe("failed");
+      expect(mockedHandleApiError).toHaveBeenCalledWith({ message: "boom" });
+    },
+  );
 });
 
 describe("useClearChatErrors", () => {
@@ -1200,6 +1202,42 @@ describe("conversation settings reach the wire", () => {
     );
   });
 
+  it.each(["project-1", null])(
+    "refreshes only the relevant Project Recents when creating a chat in %s",
+    async (projectId) => {
+      const saved = { ...makeConversation(), projectId };
+      vi.mocked(archestraApiSdk.createChatConversation).mockResolvedValue({
+        data: saved,
+        error: undefined,
+      } as Awaited<ReturnType<typeof archestraApiSdk.createChatConversation>>);
+      const queryClient = new QueryClient();
+      const recents = ["projects", "project-1", "conversations"];
+      const unrelatedRecents = ["projects", "project-2", "conversations"];
+      queryClient.setQueryData(recents, []);
+      queryClient.setQueryData(unrelatedRecents, []);
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>
+          {children}
+        </QueryClientProvider>
+      );
+      const { result } = renderHook(() => useCreateConversation(), { wrapper });
+
+      await act(async () => {
+        await result.current.mutateAsync({
+          agentId: "agent-a",
+          projectId: projectId ?? undefined,
+        });
+      });
+
+      expect(queryClient.getQueryState(recents)?.isInvalidated).toBe(
+        !!projectId,
+      );
+      expect(queryClient.getQueryState(unrelatedRecents)?.isInvalidated).toBe(
+        false,
+      );
+    },
+  );
+
   it("sends the effort when creating a conversation", async () => {
     vi.mocked(archestraApiSdk.createChatConversation).mockResolvedValue({
       data: { ...makeConversation(), thinkingEffort: "high" },
@@ -1221,6 +1259,42 @@ describe("conversation settings reach the wire", () => {
       expect.objectContaining({
         body: expect.objectContaining({ thinkingEffort: "high" }),
       }),
+    );
+  });
+});
+
+describe("useGenerateConversationTitle", () => {
+  it("refreshes Recents for the project returned by the title mutation", async () => {
+    const saved = {
+      ...makeConversation(),
+      projectId: "project-1",
+      title: "Launch checklist",
+    };
+    vi.mocked(archestraApiSdk.generateChatConversationTitle).mockResolvedValue({
+      data: saved,
+      error: undefined,
+    } as Awaited<
+      ReturnType<typeof archestraApiSdk.generateChatConversationTitle>
+    >);
+    const queryClient = new QueryClient();
+    const recents = ["projects", saved.projectId, "conversations"];
+    const unrelatedRecents = ["projects", "project-2", "conversations"];
+    queryClient.setQueryData(recents, [{ id: saved.id, title: null }]);
+    queryClient.setQueryData(unrelatedRecents, []);
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useGenerateConversationTitle(), {
+      wrapper,
+    });
+
+    await act(async () => {
+      await result.current.mutateAsync({ id: saved.id });
+    });
+
+    expect(queryClient.getQueryState(recents)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(unrelatedRecents)?.isInvalidated).toBe(
+      false,
     );
   });
 });

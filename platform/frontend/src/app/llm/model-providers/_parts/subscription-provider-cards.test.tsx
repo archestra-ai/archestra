@@ -34,46 +34,47 @@ afterEach(() => {
 });
 
 describe("SubscriptionProviderCards", () => {
-  it.each(
-    SUBSCRIPTION_CREDENTIAL_KINDS,
-  )("shows and recovers from rejected authentication for %s", async (kind) => {
-    const user = userEvent.setup();
-    const own = credential({
-      provider: SUBSCRIPTION_CREDENTIALS[kind].provider,
-      subscriptionKind: kind,
-      requiresReauthentication: false,
-    });
-    const onConnect = vi.fn();
-    const cards = (requiresReauthentication: boolean) => (
-      <SubscriptionProviderCards
-        offers={buildSubscriptionOffers([
-          { ...own, requiresReauthentication },
-        ]).filter((offer) => offer.kind === kind)}
-        isLoading={false}
-        currentUserId="user-1"
-        onConnect={onConnect}
-        onManage={vi.fn()}
-        onDisconnect={vi.fn()}
-        disconnectBlockedReason={() => null}
-      />
-    );
-    const { rerender } = render(cards(false));
-    expect(screen.getByText("Connected")).toBeVisible();
-    rerender(cards(true));
-    expect(screen.queryByText("Connected")).toBeNull();
-    expect(screen.getByText("Reconnect required")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Manage" })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Reconnect" }));
-    expect(onConnect).toHaveBeenCalledWith(
-      expect.objectContaining({
-        kind,
-        credential: expect.objectContaining({ id: own.id }),
-      }),
-    );
-    rerender(cards(false));
-    expect(screen.getByText("Connected")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Reconnect" })).toBeNull();
-  });
+  it.each(SUBSCRIPTION_CREDENTIAL_KINDS)(
+    "shows and recovers from rejected authentication for %s",
+    async (kind) => {
+      const user = userEvent.setup();
+      const own = credential({
+        provider: SUBSCRIPTION_CREDENTIALS[kind].provider,
+        subscriptionKind: kind,
+        requiresReauthentication: false,
+      });
+      const onConnect = vi.fn();
+      const cards = (requiresReauthentication: boolean) => (
+        <SubscriptionProviderCards
+          offers={buildSubscriptionOffers([
+            { ...own, requiresReauthentication },
+          ]).filter((offer) => offer.kind === kind)}
+          isLoading={false}
+          currentUserId="user-1"
+          onConnect={onConnect}
+          onManage={vi.fn()}
+          onDisconnect={vi.fn()}
+          disconnectBlockedReason={() => null}
+        />
+      );
+      const { rerender } = render(cards(false));
+      expect(screen.getByText("Connected")).toBeVisible();
+      rerender(cards(true));
+      expect(screen.queryByText("Connected")).toBeNull();
+      expect(screen.getByText("Reconnect required")).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Manage" })).toBeNull();
+      await user.click(screen.getByRole("button", { name: "Reconnect" }));
+      expect(onConnect).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind,
+          credential: expect.objectContaining({ id: own.id }),
+        }),
+      );
+      rerender(cards(false));
+      expect(screen.getByText("Connected")).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Reconnect" })).toBeNull();
+    },
+  );
 
   it("offers Connect when nothing is linked", () => {
     const { onDisconnect } = renderCards({ credential: null });
@@ -101,24 +102,24 @@ describe("SubscriptionProviderCards", () => {
     expect(onDisconnect).toHaveBeenCalledWith(own);
   });
 
-  it.each([
-    false,
-    true,
-  ])("refuses another person's key even with delete permission: %s", async (hasPermission) => {
-    vi.mocked(useHasPermissions).mockReturnValue({
-      data: hasPermission,
-    } as ReturnType<typeof useHasPermissions>);
-    const user = userEvent.setup();
-    const someoneElses = credential({ userId: "user-2" });
-    const { onDisconnect } = renderCards({
-      credential: someoneElses,
-      currentUserId: "user-1",
-    });
-    const disconnect = screen.getByRole("button", { name: "Disconnect" });
-    expect(disconnect).toHaveAttribute("aria-disabled", "true");
-    await user.click(disconnect);
-    expect(onDisconnect).not.toHaveBeenCalled();
-  });
+  it.each([false, true])(
+    "refuses another person's key even with delete permission: %s",
+    async (hasPermission) => {
+      vi.mocked(useHasPermissions).mockReturnValue({
+        data: hasPermission,
+      } as ReturnType<typeof useHasPermissions>);
+      const user = userEvent.setup();
+      const someoneElses = credential({ userId: "user-2" });
+      const { onDisconnect } = renderCards({
+        credential: someoneElses,
+        currentUserId: "user-1",
+      });
+      const disconnect = screen.getByRole("button", { name: "Disconnect" });
+      expect(disconnect).toHaveAttribute("aria-disabled", "true");
+      await user.click(disconnect);
+      expect(onDisconnect).not.toHaveBeenCalled();
+    },
+  );
 
   it("refuses disconnect while the session identity is unavailable", async () => {
     const user = userEvent.setup();

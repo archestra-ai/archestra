@@ -2,9 +2,10 @@
 title: PostgreSQL
 description: Choose, size, and connect the PostgreSQL database that holds Archestra's state
 order: 4
-lastUpdated: 2026-11-14
 explore: false
 ---
+
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 <span id="large-log-histories"></span><span id="docker-persistence"></span>
 

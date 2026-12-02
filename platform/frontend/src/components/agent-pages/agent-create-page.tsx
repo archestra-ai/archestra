@@ -2,7 +2,6 @@
 
 import { E2eTestId } from "@archestra/shared";
 import { ArrowLeft, ArrowRight, CircleCheck, Loader2 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AgentForm } from "@/components/agent-form";
 import { defaultAgentRuntime } from "@/components/agent-runtime-fields";
@@ -24,6 +23,7 @@ import { WizardStepper } from "@/components/wizard-stepper";
 import { a2aRemoteAgentNewHref } from "@/lib/a2a-remote-agent-route";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
+import { useRouter } from "@/lib/navigation";
 import { AgentCatalog, type AgentCatalogTemplate } from "./agent-catalog";
 import {
   AGENT_PAGE_CONFIGS,

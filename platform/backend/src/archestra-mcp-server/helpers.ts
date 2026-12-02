@@ -379,17 +379,17 @@ export function defineArchestraTools<
       >;
     },
     toolArgsSchemas: toolArgsSchemas as {
-      [Definition in Definitions[number] as FullName<
-        Definition["shortName"]
-      >]: Definition["schema"];
+      [
+        Definition in Definitions[number] as FullName<Definition["shortName"]>
+      ]: Definition["schema"];
     },
     toolOutputSchemas: toolOutputSchemas as Partial<
       Record<FullName<ShortName>, ZodType>
     >,
     toolEntries: toolEntries as {
-      [Definition in Definitions[number] as FullName<
-        Definition["shortName"]
-      >]: {
+      [
+        Definition in Definitions[number] as FullName<Definition["shortName"]>
+      ]: {
         schema: Definition["schema"];
         outputSchema: Definition["outputSchema"];
         invoke: ArchestraRuntimeToolEntry["invoke"];

@@ -19,7 +19,7 @@ vi.mock("confluence.js", () => ({
     space = { getSpaces: mockGetSpaces };
     content = { searchContentByCQL: mockSearchContentByCQL };
     sendRequest = mockSendRequest;
-    // biome-ignore lint/suspicious/noExplicitAny: mock constructor
+    // oxlint-disable-next-line typescript/no-explicit-any -- mock constructor
     constructor(config: any) {
       capturedConfluenceConfigs.push(config);
     }
@@ -871,10 +871,10 @@ describe("ConfluenceConnector permission sync", () => {
     return snapshot.containers.get(doc.containerKey);
   }
 
-  // biome-ignore lint/suspicious/noExplicitAny: test router
+  // oxlint-disable-next-line typescript/no-explicit-any -- test router
   function routeSendRequest(routes: Record<string, any>) {
     mockSendRequest.mockImplementation(
-      // biome-ignore lint/suspicious/noExplicitAny: SDK request shape
+      // oxlint-disable-next-line typescript/no-explicit-any -- SDK request shape
       async (req: any) => {
         const url: string = req.url;
         for (const [prefix, response] of Object.entries(routes)) {
@@ -928,7 +928,7 @@ describe("ConfluenceConnector permission sync", () => {
       results: [{ id: "p1", space: { key: "DEV" }, ancestors: [] }],
       _links: {},
     });
-    // biome-ignore lint/suspicious/noExplicitAny: SDK request shape
+    // oxlint-disable-next-line typescript/no-explicit-any -- SDK request shape
     mockSendRequest.mockImplementation(async (req: any) => {
       const url = String(req.url);
       if (url.includes("/restriction/byOperation/read")) {
@@ -1043,7 +1043,7 @@ describe("ConfluenceConnector permission sync", () => {
     );
     // ...and NO per-content restriction endpoint was hit.
     const restrictionCalls = mockSendRequest.mock.calls.filter(
-      // biome-ignore lint/suspicious/noExplicitAny: SDK request shape
+      // oxlint-disable-next-line typescript/no-explicit-any -- SDK request shape
       (call: any[]) => String(call[0]?.url).includes("/restriction/"),
     );
     expect(restrictionCalls).toHaveLength(0);
@@ -1137,7 +1137,7 @@ describe("ConfluenceConnector permission sync", () => {
 
   test("enumerates all spaces and resumes from the space-key cursor", async () => {
     const searchedSpaces: string[] = [];
-    // biome-ignore lint/suspicious/noExplicitAny: SDK request shape
+    // oxlint-disable-next-line typescript/no-explicit-any -- SDK request shape
     mockSearchContentByCQL.mockImplementation(async (req: any) => {
       const match = String(req.cql).match(/space = "([^"]+)"/);
       if (match) searchedSpaces.push(match[1]);
@@ -1200,7 +1200,7 @@ describe("ConfluenceConnector permission sync", () => {
     };
     const userLookups = () =>
       mockSendRequest.mock.calls.filter(
-        // biome-ignore lint/suspicious/noExplicitAny: SDK request shape
+        // oxlint-disable-next-line typescript/no-explicit-any -- SDK request shape
         (call: any[]) => String(call[0]?.url).startsWith("/api/user"),
       ).length;
 
@@ -1355,7 +1355,7 @@ describe("ConfluenceConnector permission sync", () => {
     // A group can be listed but fail on member lookup (e.g. a hidden system
     // group returning 404); one bad group must not abort the whole
     // enumeration, which would leave the snapshot unrefreshed for every group.
-    // biome-ignore lint/suspicious/noExplicitAny: SDK request shape
+    // oxlint-disable-next-line typescript/no-explicit-any -- SDK request shape
     mockSendRequest.mockImplementation(async (req: any) => {
       const url: string = req.url;
       if (url.startsWith("/api/group/member?name=hidden-addons")) {
@@ -1644,7 +1644,7 @@ describe("ConfluenceConnector permission sync", () => {
       isCloud: false,
       spaceKeys: ["DEV"],
     };
-    // biome-ignore lint/suspicious/noExplicitAny: SDK request shape
+    // oxlint-disable-next-line typescript/no-explicit-any -- SDK request shape
     mockSendRequest.mockImplementation(async (req: any) => {
       if (req.url === "/api/content/search") {
         // Two pages keyed by the start offset (Server has no cursor API).

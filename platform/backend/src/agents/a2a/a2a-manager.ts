@@ -44,6 +44,7 @@ import type {
   AgentRunCompletionTarget,
   AgentRunLimits,
   AgentRunRecord,
+  AgentRunTrigger,
 } from "@/types";
 import type { A2AAttachment } from "@/types/a2a-attachment";
 import { isTerminalA2ATaskState } from "@/types/a2a-task";
@@ -467,10 +468,10 @@ export class A2AManager {
       const runtime = resolveAgentRuntime(agent);
       const resumeInteractiveSession = Boolean(
         runtime &&
-          fullTaskMode &&
-          params.taskRun?.createTask &&
-          systemParams?.runtimeMode === "interactive" &&
-          systemParams.resumeFromTaskId,
+        fullTaskMode &&
+        params.taskRun?.createTask &&
+        systemParams?.runtimeMode === "interactive" &&
+        systemParams.resumeFromTaskId,
       );
       const needToExecute =
         messageParts.length > 0 ||
@@ -532,10 +533,23 @@ export class A2AManager {
             ? task.history
             : [];
 
+      // A task run of an Agent Runtime agent goes to its container, which
+      // takes the turn's own text and keeps its history itself: compacting
+      // the context for it would spend a call, on the agent's own model
+      // rather than the account the run is bound to, for nothing.
+      const turnRunsInRuntime =
+        !!runtime &&
+        fullTaskMode &&
+        (params.taskRun?.createTask || Boolean(task));
       // Stateful contexts accumulate history forever; apply the persisted
       // cross-turn compaction (and create a new one when the history crosses
       // the model-window threshold) before building the request.
-      if (!this.config.stateless && context && contextDbMessages.length > 0) {
+      if (
+        !this.config.stateless &&
+        context &&
+        contextDbMessages.length > 0 &&
+        !turnRunsInRuntime
+      ) {
         const compactionResult = await applyA2AContextCompaction({
           oauthExecution: actor.oauthExecution,
           contextId: context.id,
@@ -728,6 +742,7 @@ export class A2AManager {
                 onLaunchFailed: systemParams?.onRuntimeLaunchFailed,
                 onTextDelta: runOpts.onTextDelta,
                 abortSignal: runOpts.abortSignal,
+                trigger: agentRunTrigger(systemParams),
               });
             }
             return executeA2AMessage({
@@ -2102,4 +2117,22 @@ function areApprovalRequestsConsistent(params: {
     }
   }
   return true;
+}
+
+/** What started an Agent Runtime turn, from how its caller described itself. */
+function agentRunTrigger(
+  systemParams: A2ASystemParams | undefined,
+): AgentRunTrigger {
+  // A direct A2A request carries no system parameters.
+  if (!systemParams) return "a2a";
+  const { source, routeCategory, runtimeMode } = systemParams;
+  // Interactive is reserved for a person opening the terminal in Chat.
+  if (source === "chat" || runtimeMode === "interactive") return "chat";
+  if (source === "schedule-trigger") return "schedule";
+  if (source?.startsWith("chatops:") || routeCategory === RouteCategory.CHATOPS)
+    return "chatops";
+  if (source === "email" || routeCategory === RouteCategory.EMAIL)
+    return "email";
+  if (routeCategory === RouteCategory.A2A) return "a2a";
+  return "other";
 }

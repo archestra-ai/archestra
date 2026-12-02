@@ -37,7 +37,7 @@ function getPurify(): DOMPurify {
       "jsdom",
     ) as typeof import("jsdom");
     const window = new JSDOM("").window;
-    // biome-ignore lint/suspicious/noExplicitAny: jsdom's window shape doesn't match DOMPurify's WindowLike type literally, but is compatible at runtime.
+    // oxlint-disable-next-line typescript/no-explicit-any -- jsdom's window shape doesn't match DOMPurify's WindowLike type literally, but is compatible at runtime.
     purify = createDOMPurify(window as any);
   }
   return purify;

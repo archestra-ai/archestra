@@ -15,7 +15,7 @@ interface EnvironmentVariablesReadOnlyTableProps<
   TFieldValues extends FieldValues,
 > {
   form: { watch: UseFormWatch<TFieldValues> };
-  // biome-ignore lint/suspicious/noExplicitAny: field arrays require generic any
+  // oxlint-disable-next-line typescript/no-explicit-any -- field arrays require generic any
   fields: FieldArrayWithId<TFieldValues, any, "id">[];
   rowIndexes: number[];
   fieldNamePrefix: string;
@@ -169,9 +169,9 @@ export function EnvironmentVariablesTable({
         <div className="w-9" />
       </div>
       {rows.map((row, index) => (
-        // biome-ignore lint/a11y/useSemanticElements: row contains a nested delete <button>, so <button> wrapper is invalid HTML
         <div
           key={row.id}
+          // oxlint-disable-next-line archestra/use-semantic-elements -- row contains a nested delete <button>, so <button> wrapper is invalid HTML
           role="button"
           tabIndex={0}
           onClick={() => onEdit(index)}

@@ -45,6 +45,114 @@ describe("EnvironmentService", () => {
     ).rejects.toMatchObject({ statusCode: 409 });
   });
 
+  // Two saves can both pass the name check before either writes. The second
+  // check, made under the organization's row lock, sees the winner. A writer
+  // that does not take the lock is still stopped by the unique index, and the
+  // loser must get the check's answer either way.
+  describe("a save that loses a race for a name", () => {
+    const taken = {
+      statusCode: 409,
+      message: "An environment with this name already exists.",
+    };
+
+    /** The next `checks` name checks see no environments, as if the winner had not committed yet. */
+    function blindNameChecks(checks: 1 | 2) {
+      const listing = vi.spyOn(EnvironmentModel, "listNames");
+      for (let i = 0; i < checks; i++) listing.mockResolvedValueOnce([]);
+      return listing;
+    }
+
+    test.for([
+      { checks: 1, stoppedBy: "the check under the lock" },
+      { checks: 2, stoppedBy: "the unique index" },
+    ] as const)(
+      "a create stopped by $stoppedBy answers 409 with the name sentence",
+      async ({ checks }, { makeOrganization }) => {
+        const org = await makeOrganization();
+        await createEnvironment({
+          organizationId: org.id,
+          data: { name: "Prod" },
+        });
+        const listing = blindNameChecks(checks);
+
+        await expect(
+          createEnvironment({ organizationId: org.id, data: { name: "Prod" } }),
+        ).rejects.toMatchObject(taken);
+        listing.mockRestore();
+        expect(await EnvironmentModel.listNames(org.id)).toHaveLength(1);
+      },
+    );
+
+    test.for([
+      { checks: 1, stoppedBy: "the check under the lock" },
+      { checks: 2, stoppedBy: "the unique index" },
+    ] as const)(
+      "a rename stopped by $stoppedBy answers 409 and keeps the old name",
+      async ({ checks }, { makeOrganization }) => {
+        const org = await makeOrganization();
+        await createEnvironment({
+          organizationId: org.id,
+          data: { name: "Prod" },
+        });
+        const staging = await createEnvironment({
+          organizationId: org.id,
+          data: { name: "Staging" },
+        });
+        const listing = blindNameChecks(checks);
+
+        await expect(
+          updateEnvironment({
+            id: staging.id,
+            organizationId: org.id,
+            data: { name: "Prod" },
+          }),
+        ).rejects.toMatchObject(taken);
+        listing.mockRestore();
+        expect((await EnvironmentModel.findById(staging.id))?.name).toBe(
+          "Staging",
+        );
+      },
+    );
+
+    test("a create is refused when the Default environment took the name after the first check", async ({
+      makeOrganization,
+    }) => {
+      const org = await makeOrganization();
+      const beforeRename = await OrganizationModel.getById(org.id);
+      await OrganizationModel.patch(org.id, { defaultEnvironmentName: "Edge" });
+      // The first check reads the organization as it was before the rename.
+      const reading = vi
+        .spyOn(OrganizationModel, "getById")
+        .mockResolvedValueOnce(beforeRename);
+
+      await expect(
+        createEnvironment({ organizationId: org.id, data: { name: "edge" } }),
+      ).rejects.toMatchObject(taken);
+      reading.mockRestore();
+      expect(await EnvironmentModel.listNames(org.id)).toHaveLength(0);
+    });
+
+    test("a save that sends no name does not wait for the organization's row", async ({
+      makeOrganization,
+    }) => {
+      const org = await makeOrganization();
+      const env = await createEnvironment({
+        organizationId: org.id,
+        data: { name: "Prod" },
+      });
+      const lock = vi.spyOn(OrganizationModel, "lockRowForUpdate");
+
+      await updateEnvironment({
+        id: env.id,
+        organizationId: org.id,
+        data: { description: "Edited" },
+      });
+
+      expect(lock).not.toHaveBeenCalled();
+      lock.mockRestore();
+    });
+  });
+
   test("listEnvironments reports the default (no-environment) assigned count, excluding built-ins and env-assigned items", async ({
     makeOrganization,
     makeUser,

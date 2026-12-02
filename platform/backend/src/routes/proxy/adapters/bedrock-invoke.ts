@@ -187,9 +187,10 @@ function toInvokeBody(request: BedrockInvokeRequest): Record<string, unknown> {
 // REQUEST ADAPTER
 // =============================================================================
 
-class BedrockInvokeRequestAdapter
-  implements LLMRequestAdapter<BedrockInvokeRequest, AnthropicMessages>
-{
+class BedrockInvokeRequestAdapter implements LLMRequestAdapter<
+  BedrockInvokeRequest,
+  AnthropicMessages
+> {
   readonly provider = "bedrock" as const;
   private request: BedrockInvokeRequest;
   private inner: LLMRequestAdapter<AnthropicRequest, AnthropicMessages>;
@@ -258,9 +259,7 @@ class BedrockInvokeRequestAdapter
 // RESPONSE ADAPTER
 // =============================================================================
 
-class BedrockInvokeResponseAdapter
-  implements LLMResponseAdapter<AnthropicResponse>
-{
+class BedrockInvokeResponseAdapter implements LLMResponseAdapter<AnthropicResponse> {
   readonly provider = "bedrock" as const;
   private inner: LLMResponseAdapter<AnthropicResponse>;
 
@@ -335,9 +334,10 @@ class BedrockInvokeResponseAdapter
  * policy semantics, and re-frames every wire output from Anthropic SSE into
  * Bedrock's InvokeModel event stream ("chunk" events with base64 `bytes`).
  */
-class BedrockInvokeStreamAdapter
-  implements LLMStreamAdapter<AnthropicStreamChunk, AnthropicResponse>
-{
+class BedrockInvokeStreamAdapter implements LLMStreamAdapter<
+  AnthropicStreamChunk,
+  AnthropicResponse
+> {
   readonly provider = "bedrock" as const;
   private inner: LLMStreamAdapter<AnthropicStreamChunk, AnthropicResponse>;
 

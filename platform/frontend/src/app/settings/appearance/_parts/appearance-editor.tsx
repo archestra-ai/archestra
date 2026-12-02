@@ -1,14 +1,20 @@
+// This file contains Enterprise regions licensed under LICENSE_ENTERPRISE.
 "use client";
 
-import type { ReactNode } from "react";
+import { APP_NAME_MAX_LENGTH } from "@archestra/shared";
+import { type ReactNode, useEffect } from "react";
 import type { UseFormReturn } from "react-hook-form";
-import { FieldDescription } from "@/components/ui/field-description";
+import { SettingsBlock } from "@/components/settings/settings-block";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import type { AppearanceDraft } from "./appearance-form";
+import config from "@/lib/config/config";
+import { type AppearanceDraft, getAppNameProblem } from "./appearance-form";
 import type { AppearanceSectionId } from "./appearance-pages";
-import { BrandingAssets, BrandingPalette } from "./branding-controls";
+import {
+  BrandingAssets,
+  BrandingPalette,
+  type LogoField,
+} from "./branding-controls";
 import {
   ChatErrorSettings,
   ChatPrompts,
@@ -36,58 +42,98 @@ export function AppearanceEditor({
   ) => {
     if (canEdit) form.setValue(field, value as never, { shouldDirty: true });
   };
+  const { errors } = form.formState;
+  const { clearErrors } = form;
+  useEffect(() => {
+    if (id === "logos") return () => clearErrors(LOGO_FIELDS);
+  }, [id, clearErrors]);
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  // Only a fully white-labeled deployment renames the built-in MCP server and
+  // its tools after the app name, so only there does the help text say so.
+  const renamesBuiltInTools = config.enterpriseFeatures.fullWhiteLabeling;
+  // SPDX-SnippetEnd
   let content: ReactNode;
   switch (id) {
     case "brand":
       content = (
-        <div className="space-y-4">
-          <div className="space-y-2">
-            <Label>Brand details</Label>
-            <FieldDescription>
-              The text people see in browser tabs, shared links, and the footer.
-            </FieldDescription>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="appearance-app-name">App Name</Label>
-            <FieldDescription id="appearance-app-name-description">
-              Browser title and built-in MCP server and tool names.
-            </FieldDescription>
-            <Input
-              id="appearance-app-name"
-              aria-describedby="appearance-app-name-description"
-              {...form.register("appName")}
-              maxLength={100}
-              placeholder="Default app name"
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="appearance-description">
-              OpenGraph Description
-            </Label>
-            <FieldDescription id="appearance-description-description">
-              Shown when someone shares a platform link.
-            </FieldDescription>
-            <Textarea
-              id="appearance-description"
-              aria-describedby="appearance-description-description"
-              {...form.register("ogDescription")}
-              maxLength={500}
-              rows={2}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="appearance-footer">Footer Text</Label>
-            <FieldDescription id="appearance-footer-description">
-              Custom text shown in the footer alongside the version number.
-            </FieldDescription>
-            <Input
-              id="appearance-footer"
-              aria-describedby="appearance-footer-description"
-              {...form.register("footerText")}
-              maxLength={500}
-              placeholder="Leave empty to show the version number"
-            />
-          </div>
+        <div className="space-y-8">
+          <SettingsBlock
+            title="App name"
+            description={
+              <span id="appearance-app-name-description">
+                {renamesBuiltInTools
+                  ? "Shown in the browser title, link previews, and built-in MCP server and tool names."
+                  : "Shown in the browser title and link previews."}
+              </span>
+            }
+            control={
+              <div className="w-full space-y-1.5 sm:w-80">
+                <Input
+                  id="appearance-app-name"
+                  aria-label="App name"
+                  aria-describedby={
+                    errors.appName
+                      ? "appearance-app-name-description appearance-app-name-error"
+                      : "appearance-app-name-description"
+                  }
+                  aria-invalid={!!errors.appName}
+                  {...form.register("appName", {
+                    validate: (value) => getAppNameProblem(value) ?? true,
+                  })}
+                  maxLength={APP_NAME_MAX_LENGTH}
+                  placeholder="Default app name"
+                />
+                {errors.appName?.message && (
+                  <p
+                    id="appearance-app-name-error"
+                    className="text-xs text-destructive"
+                  >
+                    {errors.appName.message}
+                  </p>
+                )}
+              </div>
+            }
+          />
+          <SettingsBlock
+            title="OpenGraph description"
+            description={
+              <span id="appearance-description-description">
+                Shown when someone shares a platform link.
+              </span>
+            }
+            control={
+              <Textarea
+                id="appearance-description"
+                aria-label="OpenGraph description"
+                aria-describedby="appearance-description-description"
+                {...form.register("ogDescription")}
+                maxLength={500}
+                rows={2}
+                className="w-full sm:w-80"
+              />
+            }
+          />
+          <SettingsBlock
+            title="Footer text"
+            description={
+              <span id="appearance-footer-description">
+                Custom text shown in the footer alongside the version number.
+              </span>
+            }
+            control={
+              <Input
+                id="appearance-footer"
+                aria-label="Footer text"
+                aria-describedby="appearance-footer-description"
+                {...form.register("footerText")}
+                maxLength={500}
+                placeholder="Leave empty to show the version number"
+                className="w-full sm:w-80"
+              />
+            }
+          />
         </div>
       );
       break;
@@ -106,8 +152,16 @@ export function AppearanceEditor({
       content = (
         <BrandingAssets
           values={draft}
+          problems={Object.fromEntries(
+            LOGO_FIELDS.map((field) => [field, errors[field]?.message]),
+          )}
           disabled={!canEdit}
           onChange={(field, value) => change(field, value)}
+          onProblem={(field, problem) => {
+            if (problem)
+              form.setError(field, { type: "file", message: problem });
+            else form.clearErrors(field);
+          }}
         />
       );
       break;
@@ -196,3 +250,11 @@ export function AppearanceEditor({
     </fieldset>
   );
 }
+
+const LOGO_FIELDS: LogoField[] = [
+  "logo",
+  "logoDark",
+  "iconLogo",
+  "iconLogoDark",
+  "favicon",
+];

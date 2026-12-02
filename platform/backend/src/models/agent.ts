@@ -8,6 +8,7 @@ import {
   DEFAULT_LLM_PROXY_NAME,
   getCreationDefaultArchestraToolShortNames,
   MCP_SERVER_TOOL_NAME_SEPARATOR,
+  normalizeSubagentLoadBalancingConfig,
   type PaginationQuery,
   PERSONAL_MCP_GATEWAY_NAME,
   type PermissionSubject,
@@ -17,12 +18,14 @@ import {
   providerRequiresPerUserCredential,
   RESOURCE_ACCESS_RELATIONS,
   type ResourcePermissionGrant,
+  resolveEffectiveSubagentLoadBalancingConfig,
   SKILL_ARCHESTRA_TOOL_SHORT_NAMES,
   SubagentLoadBalancingConfigSchema,
   type SupportedProvider,
   TimeInMs,
   TOOL_QUERY_KNOWLEDGE_SOURCES_SHORT_NAME,
   urlSlugify,
+  withClaudeAccountItRuns,
 } from "@archestra/shared";
 import {
   and,
@@ -80,6 +83,7 @@ import {
   type AgentListItem,
   type AgentOption,
   type AgentRuntime,
+  type AgentRuntimeAccountLock,
   type AgentScope,
   type AgentScopeFilter,
   type AgentToolRef,
@@ -91,6 +95,7 @@ import {
   type McpServerAgentUsage,
   type NetworkPolicy,
   NetworkPolicyInputSchema,
+  OWN_ACCOUNT_ONLY,
   type ReadinessAgent,
   type SortingQuery,
   type UpdateAgent,
@@ -622,21 +627,7 @@ class AgentModel {
       // The organization's media setting rides along so each log write learns
       // it from the read it already makes; an organization change drops the
       // cached entry like an agent change does.
-      const [result] = await db
-        .select({
-          environmentId: schema.agentsTable.environmentId,
-          accessAllTools: schema.agentsTable.accessAllTools,
-          keepMediaInLogs: schema.organizationsTable.keepMediaInLogs,
-        })
-        .from(schema.agentsTable)
-        .leftJoin(
-          schema.organizationsTable,
-          eq(schema.organizationsTable.id, schema.agentsTable.organizationId),
-        )
-        .where(
-          and(eq(schema.agentsTable.id, id), notDeleted(schema.agentsTable)),
-        )
-        .limit(1);
+      const [result] = await AgentModel.toolAccessFields.get().execute({ id });
       return result ?? null;
     });
   }
@@ -905,7 +896,12 @@ class AgentModel {
           ? NetworkPolicyInputSchema.parse(agent.networkPolicy)
           : agent.networkPolicy,
         subagentLoadBalancing: agent.subagentLoadBalancing
-          ? SubagentLoadBalancingConfigSchema.parse(agent.subagentLoadBalancing)
+          ? resolveEffectiveSubagentLoadBalancingConfig(
+              SubagentLoadBalancingConfigSchema.parse(
+                agent.subagentLoadBalancing,
+              ),
+              agent.accessAllSubagents,
+            )
           : agent.subagentLoadBalancing,
         organizationId,
         ...(slug && { slug }),
@@ -1605,9 +1601,13 @@ class AgentModel {
 
   /**
    * Runtime Agents that run on the organization's default model: those with
-   * no model/key pair of their own, or a pair that resolution skips (half of
-   * it missing, or the model no longer linked to the key). This narrow query
-   * supports validating a proposed default without loading relations.
+   * no API key of their own, a pair that resolution skips (the model no
+   * longer linked to the key), or an API key without a model on an agent
+   * saved before people could choose its account (no `accountLock`), whose
+   * runs take the default. An agent saved since that stores its API key
+   * without a model is not one of them: its model is each person's to pick
+   * among that key's models. This narrow query supports validating a
+   * proposed default without loading relations.
    */
   static async findRuntimeAgentsInheritingOrganizationDefault(
     organizationId: string,
@@ -1629,17 +1629,23 @@ class AgentModel {
           notDeleted(agents),
           or(
             isNull(agents.llmApiKeyId),
-            isNull(agents.modelId),
-            notExists(
-              db
-                .select({ id: links.id })
-                .from(links)
-                .where(
-                  and(
-                    eq(links.apiKeyId, agents.llmApiKeyId),
-                    eq(links.modelId, agents.modelId),
+            and(
+              isNull(agents.modelId),
+              sql`(${agents.runtime} -> 'accountLock') IS NULL`,
+            ),
+            and(
+              isNotNull(agents.modelId),
+              notExists(
+                db
+                  .select({ id: links.id })
+                  .from(links)
+                  .where(
+                    and(
+                      eq(links.apiKeyId, agents.llmApiKeyId),
+                      eq(links.modelId, agents.modelId),
+                    ),
                   ),
-                ),
+              ),
             ),
           ),
         ),
@@ -3531,6 +3537,14 @@ class AgentModel {
     environmentId: string | null;
     lookups?: PrincipalSource;
     includeDetails?: boolean;
+    /**
+     * Narrows the read in SQL for a caller that needs one kind of target
+     * only: `runtime` keeps the agents with a runtime, `load_balanced_routers`
+     * the agents without one that have subagent load balancing enabled. An
+     * organization can hold tens of thousands of targets, so a caller that
+     * would drop the rest anyway must not read them.
+     */
+    only?: "runtime" | "load_balanced_routers";
   }): Promise<
     (Pick<Agent, "id" | "name" | "description" | "builtInAgentConfig"> & {
       hasRuntime: boolean;
@@ -3549,6 +3563,15 @@ class AgentModel {
         ? isNull(schema.agentsTable.environmentId)
         : eq(schema.agentsTable.environmentId, environmentId),
       notDeleted(schema.agentsTable),
+      ...(params.only === "runtime"
+        ? [isNotNull(schema.agentsTable.runtime)]
+        : []),
+      ...(params.only === "load_balanced_routers"
+        ? [
+            isNull(schema.agentsTable.runtime),
+            sql`(${schema.agentsTable.subagentLoadBalancing}->>'enabled')::boolean IS TRUE`,
+          ]
+        : []),
     ];
 
     if (isAdmin) {
@@ -4666,6 +4689,28 @@ class AgentModel {
       agent.toolExposureMode = "search_and_run_only";
     }
 
+    // Keep the all-subagents ⇒ non-weighted load-balancing invariant on every
+    // update path: custom weights require explicit Manual assignments, so
+    // enabled weighted routing falls back to round_robin in All-agents mode.
+    const effectiveAccessAllSubagents =
+      agent.accessAllSubagents ?? existingAgent.accessAllSubagents;
+    const effectiveSubagentLoadBalancing =
+      agent.subagentLoadBalancing !== undefined
+        ? agent.subagentLoadBalancing
+        : existingAgent.subagentLoadBalancing;
+    const normalizedSubagentLoadBalancing =
+      normalizeSubagentLoadBalancingConfig(effectiveSubagentLoadBalancing);
+    if (
+      effectiveAccessAllSubagents &&
+      normalizedSubagentLoadBalancing?.enabled &&
+      normalizedSubagentLoadBalancing.algorithm === "weighted"
+    ) {
+      agent.subagentLoadBalancing = resolveEffectiveSubagentLoadBalancingConfig(
+        normalizedSubagentLoadBalancing,
+        true,
+      );
+    }
+
     // If setting isDefault to true, unset isDefault for other agents of the same type
     if (agent.isDefault === true) {
       await db
@@ -4738,9 +4783,14 @@ class AgentModel {
       // change here must evict the client — otherwise switching an agent to
       // "all tools" / search_and_run_only doesn't expose run_tool/search_tools
       // until the connection is rebuilt for some unrelated reason.
+      // The subagent settings decide the same thing for delegation tools:
+      // listed as `agent__…` tools, or left behind search_tools/run_tool.
       if (
         updatedAgent.toolExposureMode !== existingAgent.toolExposureMode ||
-        updatedAgent.accessAllTools !== existingAgent.accessAllTools
+        updatedAgent.accessAllTools !== existingAgent.accessAllTools ||
+        updatedAgent.accessAllSubagents !== existingAgent.accessAllSubagents ||
+        updatedAgent.progressiveSubagentLoading !==
+          existingAgent.progressiveSubagentLoading
       ) {
         agentToolSurfaceChanged(id);
       }
@@ -5616,12 +5666,40 @@ class AgentModel {
     scope?: AgentScope;
     /** Teams for a team-scoped clone; defaults to the source's teams. */
     teams?: string[];
+    /**
+     * The account lock the copy's runtime names, by the rule a new agent on
+     * that runtime follows; the caller decides it. Null lets each person
+     * choose their account. Left out, the copy names no lock and runs only
+     * the way its settings say.
+     */
+    accountLock?: AgentRuntimeAccountLock | null;
   }): Promise<Agent> {
     const { sourceId, userId } = params;
 
     const sourceAgent = await AgentModel.findById(sourceId, userId, true);
     if (!sourceAgent) {
       throw new Error("Source agent not found");
+    }
+    // The source's account lock is never copied: the copy has no key of its
+    // own yet, so its new owner must be able to give it an account. The
+    // models it sets for the connections it leaves open go with its key. A
+    // source saved before people could choose starts the copy on the Claude
+    // account it ran on.
+    let copiedRuntime: AgentRuntime | null = null;
+    if (sourceAgent.runtime) {
+      const {
+        accountLock: sourceLock,
+        connectionModels: _sourceConnectionModels,
+        ...stored
+      } = structuredClone(sourceAgent.runtime);
+      const runtime = withClaudeAccountItRuns({
+        runtime: stored,
+        savedBeforeChoosing: sourceLock === undefined,
+      });
+      copiedRuntime =
+        params.accountLock === undefined
+          ? runtime
+          : { ...runtime, accountLock: params.accountLock };
     }
 
     const cloneScope = params.scope ?? sourceAgent.scope;
@@ -5654,6 +5732,7 @@ class AgentModel {
           accessAllTools: false,
           // Keep subagents closed until their exclusions have been copied.
           accessAllSubagents: false,
+          progressiveSubagentLoading: sourceAgent.progressiveSubagentLoading,
           // Skill policy rules are copied below. Start closed so a partial
           // clone can never transiently widen a Manual source to All.
           activationSkillMode: "manual",
@@ -5668,9 +5747,7 @@ class AgentModel {
           // the clone route checks the caller may configure it and read the
           // credentials it names. Shared values stay in the source's secret
           // bag (`runtimeSecretId`, not copied), so the copy needs its own.
-          runtime: sourceAgent.runtime
-            ? structuredClone(sourceAgent.runtime)
-            : null,
+          runtime: copiedRuntime,
         },
         cloneScope === "personal" ? userId : undefined,
         // Copy the source's assignments verbatim below; don't let create's
@@ -6070,6 +6147,14 @@ class AgentModel {
             ttlHours: row.runtime.ttlHours,
             maxCostUsd: row.runtime.maxCostUsd ?? null,
             idleTimeoutMinutes: row.runtime.idleTimeoutMinutes,
+            claudeAuthentication:
+              row.runtime.claudeCode?.authentication ?? null,
+            // "own" for a runtime that names no lock, so opening it to each
+            // person's choice (null) shows as a change.
+            accountLock:
+              row.runtime.accountLock === undefined
+                ? OWN_ACCOUNT_ONLY
+                : row.runtime.accountLock,
           }
         : null,
       // A reference id is safe to audit and changes on every shared-secret
@@ -6791,6 +6876,29 @@ class AgentModel {
     // SPDX-SnippetEnd
     return agents;
   }
+
+  /** Read on every logged request: see {@link findToolAccessFields}. */
+  private static readonly toolAccessFields = new PreparedQuery((database) =>
+    database
+      .select({
+        environmentId: schema.agentsTable.environmentId,
+        accessAllTools: schema.agentsTable.accessAllTools,
+        keepMediaInLogs: schema.organizationsTable.keepMediaInLogs,
+      })
+      .from(schema.agentsTable)
+      .leftJoin(
+        schema.organizationsTable,
+        eq(schema.organizationsTable.id, schema.agentsTable.organizationId),
+      )
+      .where(
+        and(
+          eq(schema.agentsTable.id, sql.placeholder("id")),
+          notDeleted(schema.agentsTable),
+        ),
+      )
+      .limit(1)
+      .prepare("archestra_agent_tool_access_fields"),
+  );
 
   private static readonly gatewayById = new PreparedQuery((database) =>
     database
@@ -7742,8 +7850,9 @@ function optionSearchCondition(filters: AgentOptionFilters): SQL {
       )`,
     ) as SQL;
   }
-  const teamGrant =
-    ResourcePermissionPolicyModel.teamReadGrantCondition(sql`search_entry`);
+  const teamGrant = ResourcePermissionPolicyModel.teamReadGrantCondition(
+    sql`search_entry`,
+  );
   return sql`${table.id} IN (
     SELECT search_agent.id FROM agents search_agent
     LEFT JOIN "user" search_owner ON search_owner.id = search_agent.author_id AND search_agent.created_by_service_account_id IS NULL

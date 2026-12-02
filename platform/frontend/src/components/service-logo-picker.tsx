@@ -31,7 +31,6 @@ export function ServiceLogoPicker({ onSelect }: ServiceLogoPickerProps) {
   const total = serviceIconsQuery.data?.pages[0]?.total ?? 0;
 
   // Reset scroll when search changes
-  // biome-ignore lint/correctness/useExhaustiveDependencies: intentionally trigger on deferredQuery change
   useEffect(() => {
     scrollRef.current?.scrollTo(0, 0);
   }, [deferredQuery]);
@@ -119,7 +118,7 @@ export function ServiceLogoPicker({ onSelect }: ServiceLogoPickerProps) {
                   {icon.svgMarkup ? (
                     <span
                       className="h-6 w-6 shrink-0 [&>svg]:h-full [&>svg]:w-full"
-                      // biome-ignore lint/security/noDangerouslySetInnerHtml: static trusted SVG from CUSTOM_ICONS
+                      // oxlint-disable-next-line react/no-danger -- static trusted SVG from CUSTOM_ICONS
                       dangerouslySetInnerHTML={{ __html: icon.svgMarkup }}
                     />
                   ) : (

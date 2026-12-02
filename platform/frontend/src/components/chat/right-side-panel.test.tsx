@@ -1,6 +1,5 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useRouter } from "next/navigation";
 import { describe, expect, it, vi } from "vitest";
 import { useResolveRunChat } from "@/components/scheduled-tasks/use-resolve-run-chat";
 import {
@@ -8,6 +7,7 @@ import {
   useScopedCapabilities,
   useSession,
 } from "@/lib/auth/auth.query";
+import { useRouter } from "@/lib/navigation";
 import {
   useInfiniteScheduleTriggerRuns,
   useRunScheduleTriggerNow,
@@ -17,7 +17,7 @@ import {
 import { RightSidePanel } from "./right-side-panel";
 
 vi.mock("@/lib/auth/auth.query");
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/components/scheduled-tasks/use-resolve-run-chat", () => ({
   useResolveRunChat: vi.fn(() => ({ resolve: vi.fn(), isResolving: false })),
 }));

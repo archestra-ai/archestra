@@ -224,9 +224,10 @@ export function makeAudioAdapterFactory(params: {
   };
 }
 
-class AudioRequestAdapter
-  implements LLMRequestAdapter<AudioAuditRequest, CommonMessage[]>
-{
+class AudioRequestAdapter implements LLMRequestAdapter<
+  AudioAuditRequest,
+  CommonMessage[]
+> {
   constructor(
     readonly provider: "azure" | "openai",
     private request: AudioAuditRequest,
@@ -310,9 +311,10 @@ class AudioResponseAdapter implements LLMResponseAdapter<AudioAuditResponse> {
   }
 }
 
-class AudioStreamAdapter
-  implements LLMStreamAdapter<AudioChunk, AudioAuditResponse>
-{
+class AudioStreamAdapter implements LLMStreamAdapter<
+  AudioChunk,
+  AudioAuditResponse
+> {
   readonly provider: "azure" | "openai";
   readonly state = createStreamAccumulatorState();
   private contentType: string;

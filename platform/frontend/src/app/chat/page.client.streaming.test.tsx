@@ -10,7 +10,6 @@ import {
 import type { UIMessage } from "ai";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import {
@@ -26,6 +25,7 @@ import { preloadResponseMarkdown } from "@/components/ai-elements/response";
 import { useChatSession, useGlobalChat } from "@/lib/chat/global-chat.context";
 import { authClient } from "@/lib/clients/auth/auth-client";
 import { ConnectivityProvider } from "@/lib/config/connectivity";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { makeAgent } from "@/mocks/data/agents";
 import { makeSession, makeUserPermissions } from "@/mocks/data/auth";
 import { configSeed } from "@/mocks/data/config";
@@ -42,7 +42,7 @@ import { ChatPageContent } from "./page.client";
 // message bubble and the whole composer, keeping the main thread busy. These
 // tests pin the render isolation that keeps the composer responsive.
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("sonner");
 vi.mock("@/lib/clients/auth/auth-client");
 // The streaming chat session is the transport boundary: the test drives the
@@ -509,12 +509,11 @@ test("a fresh pooled chat submits without connecting the owner's subscription or
   fireEvent.click(submit);
   await waitFor(() =>
     expect(submitted).toEqual([
-      expect.objectContaining({
-        agentId: pooledAgent.id,
-        modelPoolId: "agent-pool",
-      }),
+      expect.objectContaining({ agentId: pooledAgent.id }),
     ]),
   );
+  expect(submitted[0]).not.toHaveProperty("modelPoolId");
+  expect(submitted[0]).not.toHaveProperty("chatApiKeyId");
 });
 
 test("an existing pooled chat retains its inherited shared selection without direct keys", async () => {

@@ -13,11 +13,14 @@ import {
   isGeminiImageGenerationModel,
   isModelSelectionComplete,
   isThinkingEffortSelfHostedProvider,
+  markTurnStopped,
   PROJECT_INSTRUCTIONS_MAX_LENGTH,
+  providerRequiresPerUserCredential,
   RouteId,
   RUN_ID_HEADER,
   requiresOpenAiResponsesApi,
   requiresPerplexityAgentApi,
+  settleStoppedToolCalls,
   TimeInMs,
   type TokenUsage,
   TURN_NOTICE_PART_TYPE,
@@ -58,6 +61,9 @@ import {
 import { createStepContextGuard } from "@/agents/step-context-guard";
 import { removeAttestationTokens } from "@/archestra-mcp-server/tool-attestation";
 import { hasAnyAgentTypeAdminPermission } from "@/auth";
+import { userModelRouterAuth } from "@/auto-routing/eligibility";
+import { agentAutoRouterId } from "@/auto-routing/organization-default";
+import { chatAutoRouterAvailability } from "@/auto-routing/router";
 import { CacheKey, cacheManager } from "@/cache-manager";
 import {
   fetchToolUiResource,
@@ -126,6 +132,7 @@ import {
   ScheduleTriggerRunModel,
   TeamModel,
 } from "@/models";
+import AutoRouterModel from "@/models/auto-router";
 import { toConversationApiMessages } from "@/models/conversation";
 import { reportChatMessageFeedback } from "@/observability/metrics/chat";
 import { reportQuoteVerification } from "@/observability/metrics/rag";
@@ -157,10 +164,10 @@ import {
 import { projectService } from "@/services/project";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { generateConversationTitle } from "@/services/title-generation";
-import { isSkillSandboxAvailableForAgent } from "@/skills/skill-sandbox-availability";
 import { fileStore } from "@/skills-sandbox/file-store";
 import { resolveProjectFileScope } from "@/skills-sandbox/project-file-scope";
 import { skillSandboxRuntimeService } from "@/skills-sandbox/skill-sandbox-runtime-service";
+import { isSkillSandboxAvailableForAgent } from "@/skills/skill-sandbox-availability";
 import { renderSystemPrompt } from "@/templating";
 import type { ConversationContentKey } from "@/types";
 import {
@@ -193,6 +200,7 @@ import { broadcastConversationUpdated } from "@/websocket";
 import {
   createAbortiveTurnTracker,
   hasUnfinishedToolInput,
+  isAbortWithCause,
 } from "./abortive-turn";
 import { buildAnthropicProviderOptions } from "./anthropic-provider-options";
 import {
@@ -649,9 +657,11 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
         ? await AgentModel.findLlmSelectionFieldsById(conversation.agentId)
         : null;
       const poolSelection = conversation.modelPoolId
-        ? await (conversation.modelPoolId === poolAgent?.modelPoolId
-            ? resolveAgentModelPool
-            : resolveChatModelPool)({
+        ? await (
+            conversation.modelPoolId === poolAgent?.modelPoolId
+              ? resolveAgentModelPool
+              : resolveChatModelPool
+          )({
             organizationId,
             userId: user.id,
             modelPoolId: conversation.modelPoolId,
@@ -2230,13 +2240,32 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
                     return serializedChatError;
                   },
                   onFinish: async ({
-                    messages: finalMessages,
+                    messages: streamedMessages,
                     finishReason,
                     isAborted,
                   }) => {
                     removeAbortListeners();
                     stopActiveRunPolling();
 
+                    // A stopped run's in-flight tool calls keep their place in
+                    // the transcript, as calls that were stopped. Only a stop
+                    // counts: a run that failed keeps its error as the turn's
+                    // last word, an abort that names its own cause (this pod
+                    // shutting down, the run failing to save) is not one, and
+                    // neither is an abort nobody asked for (the run's row is
+                    // gone).
+                    const stopped =
+                      (isAborted || chatAbortController.signal.aborted) &&
+                      !activeRunError &&
+                      !isAbortWithCause(chatAbortController.signal) &&
+                      (await activeChatRunService.wasStopRequested(
+                        activeRun.id,
+                      ));
+                    const finalMessages = stopped
+                      ? markTurnStopped(
+                          settleStoppedToolCalls(streamedMessages),
+                        )
+                      : streamedMessages;
                     const lastMessage = finalMessages.at(-1);
                     const reply =
                       lastMessage?.role === "assistant" &&
@@ -2702,7 +2731,7 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
         throw new ApiError(400, "No response body");
       }
 
-      // biome-ignore lint/suspicious/noExplicitAny: Fastify reply.send accepts ReadableStream but TypeScript requires explicit cast
+      // oxlint-disable-next-line typescript/no-explicit-any -- Fastify reply.send accepts ReadableStream but TypeScript requires explicit cast
       return reply.send(response.body as any);
     },
   );
@@ -2876,8 +2905,8 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
       );
       const deployment = await getGuardrailsDeployment();
       if (!deployment.active) return reply.send(null);
-      // A superyelled conversation is out of OpenAPPA: its label no longer
-      // applies.
+      // A conversation that started while enforcement was off is out of
+      // OpenAPPA: it has no label.
       if (
         await startedUnenforced(
           chatOpenAppaSession(organizationId, user.id, id),
@@ -2888,6 +2917,8 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
         await getOpenappaStatus({
           organizationId,
           sessionId: id,
+          // The owner of a chat conversation, read as its own session.
+          presenter: "attended",
         }),
       );
     },
@@ -3266,7 +3297,8 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
             projectId: true,
             encryptedChat: true,
             thinkingEffort: true,
-          }),
+          })
+          .extend({ strictModelSelection: z.boolean().optional() }),
         response: constructResponseSchema(SelectConversationSchema),
       },
     },
@@ -3282,6 +3314,7 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
           projectId,
           encryptedChat,
           thinkingEffort,
+          strictModelSelection,
         },
         user,
         organizationId,
@@ -3336,6 +3369,15 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
           ? agent.modelPoolId
           : null);
 
+      if (
+        strictModelSelection &&
+        !modelId &&
+        !effectiveModelPoolId &&
+        !autoRouterId
+      ) {
+        throw new ApiError(400, "Choose a model for this connection.");
+      }
+
       // Validate chatApiKeyId if provided
       // Skip validation if it matches the agent's configured key (permission flows through agent access)
       if (
@@ -3352,9 +3394,11 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // chosen key is honored instead of being re-derived.
       const llmSelection = effectiveModelPoolId
         ? {
-            ...(await (effectiveModelPoolId === agent.modelPoolId
-              ? resolveAgentModelPool
-              : resolveChatModelPool)({
+            ...(await (
+              effectiveModelPoolId === agent.modelPoolId
+                ? resolveAgentModelPool
+                : resolveChatModelPool
+            )({
               organizationId,
               userId: user.id,
               modelPoolId: effectiveModelPoolId,
@@ -3374,6 +3418,34 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
             explicitAutoRouterId: autoRouterId,
             allowAutoModel: agent.runtime === null,
           });
+
+      if ("autoRouterId" in llmSelection && llmSelection.autoRouterId) {
+        await assertChatAutoRouterAccess(
+          organizationId,
+          user.id,
+          llmSelection.autoRouterId,
+        );
+      } else if (
+        autoRouterId ||
+        (!modelId &&
+          !effectiveModelPoolId &&
+          (await agentAutoRouterId(agent, organizationId)))
+      ) {
+        throw new ApiError(
+          400,
+          "This auto router is not set up. Choose another model.",
+        );
+      } else if (
+        strictModelSelection &&
+        !effectiveModelPoolId &&
+        (modelId !== llmSelection.modelId ||
+          (chatApiKeyId && chatApiKeyId !== llmSelection.chatApiKeyId))
+      ) {
+        throw new ApiError(
+          409,
+          "That model is no longer available on the selected connection. Choose a model again.",
+        );
+      }
 
       logger.info(
         {
@@ -3437,11 +3509,21 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
           "Update conversation title, model, agent, API key, or project",
         tags: ["Chat"],
         params: z.object({ id: UuidIdSchema }),
-        body: UpdateConversationSchema,
+        body: UpdateConversationSchema.extend({
+          strictModelSelection: z.boolean().optional(),
+        }),
         response: constructResponseSchema(SelectConversationSchema),
       },
     },
-    async ({ params: { id }, body, user, organizationId }, reply) => {
+    async (
+      {
+        params: { id },
+        body: { strictModelSelection, ...body },
+        user,
+        organizationId,
+      },
+      reply,
+    ) => {
       const currentConversation = await ConversationModel.findById({
         id,
         userId: user.id,
@@ -3507,6 +3589,11 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // Picking an auto router stores its normal tier the same way, and
       // leaves the pool; picking anything else leaves the router.
       if (body.autoRouterId) {
+        await assertChatAutoRouterAccess(
+          organizationId,
+          user.id,
+          body.autoRouterId,
+        );
         const auto = await resolveAutoModelSelection(
           organizationId,
           body.autoRouterId,
@@ -3528,9 +3615,11 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
                 )
               )?.modelPoolId
             : null;
-        const pooled = await (body.modelPoolId === agentModelPoolId
-          ? resolveAgentModelPool
-          : resolveChatModelPool)({
+        const pooled = await (
+          body.modelPoolId === agentModelPoolId
+            ? resolveAgentModelPool
+            : resolveChatModelPool
+        )({
           organizationId,
           userId: user.id,
           modelPoolId: body.modelPoolId,
@@ -3591,6 +3680,18 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
           allowAutoModel: nextAgent.runtime === null,
         });
 
+        if (llmSelection.autoRouterId) {
+          await assertChatAutoRouterAccess(
+            organizationId,
+            user.id,
+            llmSelection.autoRouterId,
+          );
+        } else if (await agentAutoRouterId(nextAgent, organizationId)) {
+          throw new ApiError(
+            400,
+            "This auto router is not set up. Choose another model.",
+          );
+        }
         body.modelId = llmSelection.modelId;
         body.chatApiKeyId = llmSelection.chatApiKeyId;
         body.autoRouterId = llmSelection.autoRouterId ?? null;
@@ -3621,10 +3722,39 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
             apiKeyId: mergedApiKeyId,
           })
         ) {
-          throw new ApiError(
-            400,
-            "A conversation's model and API key must be set together",
-          );
+          // Personal selections use the acting member's own credential at send
+          // time. Clearing the key here also leaves any previously chosen App.
+          const personalModel =
+            body.modelId && body.chatApiKeyId === null
+              ? await ModelModel.findById(body.modelId)
+              : null;
+          if (
+            !personalModel ||
+            !providerRequiresPerUserCredential(personalModel.provider)
+          ) {
+            throw new ApiError(
+              400,
+              "A conversation's model and API key must be set together",
+            );
+          }
+        }
+        if (
+          strictModelSelection &&
+          !body.modelPoolId &&
+          !body.autoRouterId &&
+          mergedModelId &&
+          mergedApiKeyId
+        ) {
+          const linked =
+            await LlmProviderApiKeyModelLinkModel.filterLinkedModelIds({
+              apiKeyIds: [mergedApiKeyId],
+              modelIds: [mergedModelId],
+            });
+          if (!linked.has(mergedModelId))
+            throw new ApiError(
+              409,
+              "That model is no longer available on the selected connection. Choose a model again.",
+            );
         }
       }
 
@@ -5518,6 +5648,30 @@ function stripFeedbackMetadata(message: ChatMessage): ChatMessage {
   }
   const { feedback: _feedback, ...rest } = metadata as Record<string, unknown>;
   return { ...message, metadata: rest } as ChatMessage;
+}
+
+async function assertChatAutoRouterAccess(
+  organizationId: string,
+  userId: string,
+  routerId: string,
+): Promise<void> {
+  const router = await AutoRouterModel.findInOrganization(
+    organizationId,
+    routerId,
+  );
+  if (!router)
+    throw new ApiError(
+      400,
+      "This auto router is not set up. Choose another model.",
+    );
+  const auth = await userModelRouterAuth({ organizationId, userId });
+  const availability = await chatAutoRouterAvailability({
+    router,
+    auth,
+    checkTiers: false,
+  });
+  if (availability.kind === "unavailable")
+    throw new ApiError(403, availability.reason);
 }
 
 /**

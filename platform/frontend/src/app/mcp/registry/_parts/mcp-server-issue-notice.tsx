@@ -14,9 +14,8 @@ import {
   Trash2,
   Users,
 } from "lucide-react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { type ReactNode, useState } from "react";
+import Link from "@/components/link";
 import {
   type TableRowAction,
   TableRowActions,
@@ -33,7 +32,6 @@ import { InlineNoticeDetails } from "@/components/ui/inline-notice-details";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { typeRole } from "@/lib/design/type-scale";
 import { useRefreshInternalMcpCatalogImage } from "@/lib/mcp/internal-mcp-catalog.query";
-import { useRestoreMcpServerAlerts } from "@/lib/mcp/mcp-server.query";
 import {
   bucketOf,
   canFixInstall,
@@ -43,6 +41,8 @@ import {
   type McpServerAttentionFacet,
   type McpServerIssue,
 } from "@/lib/mcp/mcp-server-issues";
+import { useRestoreMcpServerAlerts } from "@/lib/mcp/mcp-server.query";
+import { useRouter } from "@/lib/navigation";
 import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
 import { cn } from "@/lib/utils/tailwind";
 import {

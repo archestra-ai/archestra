@@ -2,8 +2,9 @@
 title: Auto Routing API
 description: Manage auto routers, plans, dry-run previews, simulations, and historical backfill
 order: 2
-lastUpdated: 2026-11-19
 ---
+
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Manage [Auto Routing](/docs/llm-proxy/auto-routing) routers, test prompts against active plans, simulate budget or traffic changes, and inspect routed usage.
 

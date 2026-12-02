@@ -2,8 +2,8 @@
 
 import type { SupportedProvider } from "@archestra/shared";
 import { ChevronDown, Shuffle } from "lucide-react";
-import Link from "next/link";
 import { useState } from "react";
+import Link from "@/components/link";
 import { ProviderIcon } from "@/components/provider-icon";
 import { Button } from "@/components/ui/button";
 import {

@@ -10,14 +10,14 @@ ARG DAGGER_VERSION=v0.21.11
 ARG DAGGER_COMMIT=631cdb609aaddc0037c2ba713e7642cadf645ff4
 ARG KUBECTL_VERSION=v1.35.0
 ARG KUBECTL_COMMIT=66452049f3d692768c39c797b21b793dce80314e
-
-FROM golang:1.26.10-alpine@sha256:87c65a688975c0b1d4585d204874c45ca78354670e3a5f11368c5a492303d696 AS go-builder-base
+# Docker's hardened Go image; its -dev variant ships git, so the builders add no packages.
+FROM dhi.io/golang:1.26.11-alpine3.23-dev@sha256:3f94a85e33d5f7a257d0ba103f9f056b3f38228924dbe14c7144158d1e4fd7cc AS go-builder-base
 ARG TARGETARCH
 RUN if [ "$TARGETARCH" != "amd64" ] && [ "$TARGETARCH" != "arm64" ]; then \
         echo "ERROR: Unsupported architecture: $TARGETARCH. KinD is only available for amd64 and arm64."; \
         exit 1; \
     fi && \
-    apk add --no-cache git
+    git --version
 
 # Build the four pinned Go tools in independent stages so BuildKit schedules
 # them concurrently. Go caches stay outside exported layers, and each clone is
@@ -35,7 +35,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     # golang.org/x/net <0.55.0: CVE-2026-39821 (CRITICAL); fixed in >= 0.55.0
     # golang.org/x/net <0.56.0: CVE-2026-46600 (HIGH); fixed in >= 0.56.0
     # CVE-2026-78661: x/net HTTP/2 fix requires >= 0.62.0.
-    go get golang.org/x/net@v0.62.0 && \
+    go get golang.org/x/net@v0.63.0 && \
     CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build -o /kind-binary . && \
     cd / && rm -rf /kind
 
@@ -51,15 +51,15 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     cp vendor.mod go.mod && cp vendor.sum go.sum && \
     go mod edit -go=1.25.11 && \
     # CVE-2026-39883: OTel SDK untrusted search path fixed in >= 1.43.0
-    go get go.opentelemetry.io/otel/sdk@v1.43.0 && \
-    # CVE-2026-34986 and CVE-2026-116587: patched go-jose JWE/JWK parsing.
-    go get github.com/go-jose/go-jose/v4@v4.1.6 && \
+    go get go.opentelemetry.io/otel/sdk@v1.47.0 && \
+    # CVE-2026-34986, CVE-2026-116587 and the advisories 4.1.7 fixes: patched go-jose parsing.
+    go get github.com/go-jose/go-jose/v4@v4.1.9 && \
     # CVE-2026-17106: go-archive path traversal fixed in >= 0.3.0 (vendor.mod floors it at 0.2.0)
-    go get github.com/moby/go-archive@v0.3.0 && \
+    go get github.com/moby/go-archive@v0.3.3 && \
     # x/sys/x/term must be pinned for `go mod vendor` to find windows/registry and plan9 sub-pkgs.
     # x/net@v0.62.0 requires x/sys >= v0.49.0 and x/term >= v0.47.0.
-    go get golang.org/x/sys@v0.49.0 && \
-    go get golang.org/x/term@v0.47.0 && \
+    go get golang.org/x/sys@v0.50.0 && \
+    go get golang.org/x/term@v0.48.0 && \
     # golang.org/x/net <0.55.0: CVE-2026-39821 (CRITICAL); fixed in >= 0.55.0.
     # golang.org/x/net <0.56.0: CVE-2026-46600 (HIGH); fixed in >= 0.56.0.
     # CVE-2026-33186: grpc Improper Authorization fixed in >= 1.79.3.
@@ -69,9 +69,12 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     # x/net <0.60.0: HTTP/2 security fixes (CVE-2026-78663/78669/78660/78659).
     # CVE-2026-78661: x/net HTTP/2 fix requires >= 0.62.0.
     # go-archive 0.3.0 pulls klauspost/compress 1.18.7; CVE-2026-116591 is fixed in 1.20.2.
-    # Keep all three security floors in the LAST `go get` before `go mod vendor`:
+    # Keep all three security floors in the LAST `go get` before `go mod tidy`:
     # earlier OTel/x/sys and go-archive updates can pull older x/net, grpc, and compress versions.
-    go get golang.org/x/net@v0.62.0 google.golang.org/grpc@v1.83.2 github.com/klauspost/compress@v1.20.2 && \
+    go get golang.org/x/net@v0.63.0 google.golang.org/grpc@v1.85.0 github.com/klauspost/compress@v1.20.5 && \
+    # Bumped pins can import modules vendor.sum lacks (otel >= 1.47 imports otel/log);
+    # tidy records their go.sum entries so `go mod vendor` succeeds.
+    go mod tidy && \
     go mod vendor && \
     CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build -mod=vendor \
     -ldflags "-X github.com/docker/cli/cli/version.Version=${DOCKER_CLI_VERSION#v}" \
@@ -94,43 +97,44 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     # cve-2026-34040: replace Dagger's BuildKit Docker monolith imports with split Moby modules.
     go mod edit -require=github.com/docker/docker@v29.3.1+incompatible && \
     go mod edit -replace=github.com/docker/docker=./dockercompat && \
-    # CVE-2026-34986 and CVE-2026-116587: patched go-jose JWE/JWK parsing.
-    go get github.com/go-jose/go-jose/v4@v4.1.6 && \
+    # CVE-2026-34986, CVE-2026-116587 and the advisories 4.1.7 fixes: patched go-jose parsing.
+    go get github.com/go-jose/go-jose/v4@v4.1.9 && \
     # cve-2026-45022: go-git validation issue fixed in >= 5.19.0
     # cve-2026-71556: go-git link following fixed in >= 5.19.2
-    go get github.com/go-git/go-git/v5@v5.19.2 && \
+    go get github.com/go-git/go-git/v5@v5.19.3 && \
     # cve-2026-44973: go-billy path traversal fixed in >= 5.9.0
-    go get github.com/go-git/go-billy/v5@v5.9.0 && \
+    go get github.com/go-git/go-billy/v5@v5.9.2 && \
     # cve-2026-39821: x/net CRITICAL fixed in >= 0.55.0.
     # cve-2026-46600: x/net HIGH fixed in >= 0.56.0.
     # x/net <0.60.0: HTTP/2 security fixes (CVE-2026-78663/78669/78660/78659).
     # CVE-2026-78661: x/net HTTP/2 fix requires >= 0.62.0.
-    go get golang.org/x/net@v0.62.0 && \
+    go get golang.org/x/net@v0.63.0 && \
     # cve-2026-46597: x/crypto issue fixed in >= 0.52.0; keep this after x/net.
     # cve-2026-78662 / cve-2026-56855: x/crypto HIGH fixed in >= 0.56.0.
     # Keep >= 0.58.0 to satisfy x/net@v0.62.0 without downgrading it.
-    go get golang.org/x/crypto@v0.58.0 && \
+    go get golang.org/x/crypto@v0.59.0 && \
     # cve-2026-56865: x/mod/sumdb/tlog tile verification bypass (HIGH) fixed in >= 0.40.0.
     # cve-2026-56864: x/mod/sumdb accepts unauthenticated hashes; same fix version.
     # Arrives transitively (dagger and containerd both floor it at 0.36.0), so it needs
     # an explicit requirement rather than a bump of any single dependency.
     # Keep the patched x/mod floor when updating transitive dependencies.
-    go get golang.org/x/mod@v0.41.0 && \
+    go get golang.org/x/mod@v0.43.0 && \
     # cve-2026-17106: go-archive path traversal fixed in >= 0.3.0 (matches dockercompat's floor).
     # sys/user must be >= 0.4.1 here — go-archive 0.3.0 requires it, and asking for 0.4.0 in the
     # same `go get` would make go resolve the conflict by downgrading go-archive below 0.3.0.
-    go get github.com/moby/go-archive@v0.3.0 github.com/moby/profiles/seccomp@v0.2.3 github.com/moby/sys/reexec@v0.1.0 github.com/moby/sys/user@v0.4.1 && \
+    go get github.com/moby/go-archive@v0.3.3 github.com/moby/profiles/seccomp@v0.3.0 github.com/moby/sys/reexec@v0.1.0 github.com/moby/sys/user@v0.5.0 && \
     # cve-2026-46680: containerd type confusion fixed in >= 2.2.4
     # cve-2026-53488/53492/53489: containerd injection/input-validation/symlink-following fixed in >= 2.2.5
     # cve-2026-95837: containerd improper privilege management (HIGH) fixed in >= 2.2.7
-    go get github.com/containerd/containerd/v2@v2.2.7 && \
+    # CVE-2026-95839: containerd uncaught exception (HIGH) fixed in >= 2.2.10
+    go get github.com/containerd/containerd/v2@v2.4.2 && \
     # GHSA-hrxh-6v49-42gf: grpc xDS RBAC and HTTP/2 vulnerabilities fixed in >= 1.82.1.
     # CVE-2026-84304: grpc resource exhaustion fixed in >= 1.83.1.
     # CVE-2026-84445: grpc array index validation fixed in >= 1.83.2.
     # CVE-2026-116591: Dagger's transitive zstd decoder must use compress >= 1.20.2.
     # Keep these security floors in the LAST `go get` before `go mod tidy` — earlier
     # dependency updates can otherwise downgrade the explicit requirements.
-    go get golang.org/x/net@v0.62.0 google.golang.org/grpc@v1.83.2 github.com/klauspost/compress@v1.20.2 && \
+    go get golang.org/x/net@v0.63.0 google.golang.org/grpc@v1.85.0 github.com/klauspost/compress@v1.20.5 && \
     go mod tidy && \
     CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build \
     -ldflags "-X github.com/dagger/dagger/engine.Version=${DAGGER_VERSION} -X github.com/dagger/dagger/engine.Tag=${DAGGER_VERSION}" \
@@ -151,17 +155,18 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     # cve-2026-35469: spdystream resource exhaustion fixed in >= 0.5.1.
     go get github.com/moby/spdystream@v0.5.1 && \
     # cve-2026-29181: OTel resource exhaustion fixed in >= 1.41.0.
-    go get go.opentelemetry.io/otel@v1.41.0 go.opentelemetry.io/otel/metric@v1.41.0 go.opentelemetry.io/otel/trace@v1.41.0 go.opentelemetry.io/otel/sdk@v1.41.0 && \
+    # otel modules release in lockstep: keep every otel pin in every stage on one version.
+    go get go.opentelemetry.io/otel@v1.47.0 go.opentelemetry.io/otel/metric@v1.47.0 go.opentelemetry.io/otel/trace@v1.47.0 go.opentelemetry.io/otel/sdk@v1.47.0 && \
     # cve-2026-39821: x/net CRITICAL fixed in >= 0.55.0.
     # cve-2026-46600: x/net HIGH fixed in >= 0.56.0.
     # CVE-2026-78661: x/net HTTP/2 fix requires >= 0.62.0.
-    go get golang.org/x/net@v0.62.0 && \
+    go get golang.org/x/net@v0.63.0 && \
     # cve-2026-56865: x/mod/sumdb/tlog tile verification bypass (HIGH) fixed in >= 0.40.0.
     # cve-2026-56864: x/mod/sumdb accepts unauthenticated hashes; same fix version.
     # Keep the patched x/mod floor when updating transitive dependencies.
-    go get golang.org/x/mod@v0.41.0 && \
+    go get golang.org/x/mod@v0.43.0 && \
     # Keep the patched x/net after all transitive dependency updates.
-    go get golang.org/x/net@v0.62.0 && \
+    go get golang.org/x/net@v0.63.0 && \
     CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build -mod=readonly \
     -ldflags "-X k8s.io/component-base/version.gitVersion=${KUBECTL_VERSION} -X k8s.io/component-base/version.gitCommit=${KUBECTL_COMMIT} -X k8s.io/component-base/version.gitTreeState=clean" \
     -o /kubectl-binary ./cmd/kubectl && \
@@ -172,13 +177,21 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 # on every boot (KinD recreates its node each run and its containerd cannot see
 # the host Docker image cache). tagged to match the engine ref the rendered
 # manifest uses, so imagePullPolicy: IfNotPresent finds it locally.
-FROM node:24.22.2-alpine3.23@sha256:0efee1e068d21f6edcab7fa8c962fc4ecd50d4e28727bc23963379b63ee318ab AS dagger-engine-image
+FROM dhi.io/node:24.22.3-alpine3.23-dev@sha256:46ca2931c263986bd0dd5bc7d4189ae4a54c9bfd2aea30763f7774a0c8149620 AS dagger-engine-image
 ARG TARGETARCH
 ARG DAGGER_VERSION
 RUN apk add --no-cache skopeo
-RUN skopeo copy --override-os linux --override-arch "${TARGETARCH}" \
-        "docker://registry.dagger.io/engine:${DAGGER_VERSION}" \
-        "docker-archive:/dagger-engine.tar:registry.dagger.io/engine:${DAGGER_VERSION}"
+# skopeo stages layers in /var/tmp, which the hardened Node image leaves out.
+# registry.dagger.io sometimes answers a layer request with a 5xx. Try the
+# copy three times so one failed request does not fail the image build.
+RUN mkdir -p /var/tmp && for attempt in 1 2 3; do \
+        rm -f /dagger-engine.tar; \
+        if skopeo copy --override-os linux --override-arch "${TARGETARCH}" \
+            "docker://registry.dagger.io/engine:${DAGGER_VERSION}" \
+            "docker-archive:/dagger-engine.tar:registry.dagger.io/engine:${DAGGER_VERSION}"; then break; fi; \
+        if [ "${attempt}" -eq 3 ]; then exit 1; fi; \
+        sleep "$((attempt * 10))"; \
+    done
 
 # <----- M-Files VAF Add On ----->
 # Compile the add-on from this checkout's source so every platform image
@@ -187,7 +200,7 @@ RUN skopeo copy --override-os linux --override-arch "${TARGETARCH}" \
 # framework-neutral IL (net472 assemblies zipped into a .mfappx), so the
 # stage always runs on the build platform — never under target-arch
 # emulation — and the same bytes land in every target arch.
-FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:8.0-alpine@sha256:4f4992f8f302150e4adb5e78c324731e968493a30c0638985ba29cb42a858cd6 AS vaf-add-on-builder
+FROM --platform=$BUILDPLATFORM dhi.io/dotnet:8.0-sdk-alpine3.23@sha256:f2691fca90ef040719d1218e05aedc5af00e7725a25e4c776096f82c6286110e AS vaf-add-on-builder
 WORKDIR /src
 COPY backend/src/knowledge-base/connectors/mfiles/vaf-add-on/ ./
 # The csproj's packaging target writes exactly one versioned
@@ -221,7 +234,7 @@ RUN --mount=type=cache,id=nuget,target=/root/.nuget/packages \
 # The script uses paths relative to / so that
 # .github/scripts/test_archestra_cli_image_stage.py can run it in a directory
 # of its own.
-FROM --platform=$BUILDPLATFORM node:24.22.2-alpine3.23@sha256:0efee1e068d21f6edcab7fa8c962fc4ecd50d4e28727bc23963379b63ee318ab AS archestra-cli-release
+FROM --platform=$BUILDPLATFORM dhi.io/node:24.22.3-alpine3.23-dev@sha256:46ca2931c263986bd0dd5bc7d4189ae4a54c9bfd2aea30763f7774a0c8149620 AS archestra-cli-release
 WORKDIR /
 COPY archestra-cli/release.lock.json ./release.lock.json
 RUN <<'ARCHESTRA_CLI_RELEASE'
@@ -286,7 +299,7 @@ rm "$sums"
 printf '{ "version": "%s" }\n' "$version" > manifest.json
 ARCHESTRA_CLI_RELEASE
 
-FROM node:24.22.2-alpine3.23@sha256:0efee1e068d21f6edcab7fa8c962fc4ecd50d4e28727bc23963379b63ee318ab AS base
+FROM dhi.io/node:24.22.3-alpine3.23-dev@sha256:46ca2931c263986bd0dd5bc7d4189ae4a54c9bfd2aea30763f7774a0c8149620 AS base
 
 # Enable pnpm
 ENV PNPM_HOME="/pnpm"
@@ -319,25 +332,24 @@ COPY archestra-rs/router-rs/package.json archestra-rs/router-rs/
 # Install all dependencies
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm install --frozen-lockfile
 
-# CVE-2026-33671: Next.js bundles picomatch 4.0.3 at dist/compiled/picomatch/.
-# pnpm overrides cannot reach this vendored copy; upstream has not re-vendored
-# yet (tracked at vercel/next.js#92950). Replace it with the 4.0.4 package tree.
-# The path resolves through the symlink frontend/node_modules/next → .pnpm/next@.../node_modules/next,
-# so overwriting once updates every reference.
-RUN set -eux; \
-    cd /tmp; \
-    wget -q -O picomatch-4.0.4.tgz https://registry.npmjs.org/picomatch/-/picomatch-4.0.4.tgz; \
-    echo "515b5ab666558ed9a117483a310892aede54a68dd78f2d8db6604513e578571c  picomatch-4.0.4.tgz" | sha256sum -c -; \
-    target=/app/frontend/node_modules/next/dist/compiled/picomatch; \
-    rm -rf "$target"/*; \
-    tar -xzf picomatch-4.0.4.tgz --strip-components=1 -C "$target"; \
-    rm -f picomatch-4.0.4.tgz; \
-    grep -q '"version": "4.0.4"' "$target/package.json"
-
 # <----- Rust dependency cache ----->
+# Alpine's packaged rustc lags platform/rust-toolchain.toml; take that release from the official musl image.
+FROM rust:1.97.1-alpine3.23@sha256:c4a364ddbf684fe038e6fa6a4f25b30c8dc85247423e0e660676ece0d17be4a2 AS rust-toolchain
+
 FROM base AS rust-builder-base
 WORKDIR /app
-RUN apk add --no-cache build-base cargo rust openssl-dev pkgconf
+RUN apk add --no-cache build-base openssl-dev pkgconf
+COPY --from=rust-toolchain /usr/local/rustup /usr/local/rustup
+COPY --from=rust-toolchain /usr/local/cargo/bin /usr/local/cargo/bin
+# Cargo's own home stays /root/.cargo, where the registry cache mounts. The
+# unknown-linux-musl targets link statically by default, which drops cdylibs.
+ENV RUSTUP_HOME=/usr/local/rustup \
+    PATH=/usr/local/cargo/bin:$PATH \
+    RUSTFLAGS="-C target-feature=-crt-static"
+# The build is native, so link with Alpine's gcc. Without this, `napi build`
+# defaults aarch64-unknown-linux-musl to the cross linker aarch64-linux-musl-gcc,
+# which Alpine does not ship, and every arm64 image build fails.
+ENV CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=gcc
 # Use the builder's installed OpenSSL for PostgreSQL TLS. Cross-builds outside
 # this image use the vendored musl dependency from openappa-rs instead.
 ENV OPENSSL_NO_VENDOR=1
@@ -366,12 +378,12 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
     done && \
     cd archestra-rs && \
     case "${TARGETARCH}" in \
-      amd64) RUST_TARGET=x86_64-alpine-linux-musl ;; \
-      arm64) RUST_TARGET=aarch64-alpine-linux-musl ;; \
+      amd64) RUST_TARGET=x86_64-unknown-linux-musl ;; \
+      arm64) RUST_TARGET=aarch64-unknown-linux-musl ;; \
       *) echo "Unsupported Rust architecture: ${TARGETARCH}" >&2; exit 1 ;; \
     esac && \
     for package in app_runtime_rs image_rs sandbox_rs openappa_rs router_rs; do \
-      RUSTFLAGS='-C target-feature=-crt-static' cargo build --release --locked \
+      cargo build --release --locked \
         --target "${RUST_TARGET}" -p "${package}"; \
     done
 
@@ -415,9 +427,6 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
          --filter @archestra/openappa-rs \
          --filter @archestra/router-rs build
 
-# The constrained frontend build uses the dev-lite Bash entrypoint.
-RUN apk add --no-cache bash
-
 # VERSION is intentionally declared after the native RUN. Build args implicitly
 # participate in following RUN cache keys, and every staging commit has a new
 # VERSION even when the Rust workspace is unchanged.
@@ -434,8 +443,6 @@ COPY patches ./patches
 COPY backend ./backend
 COPY frontend ./frontend
 COPY shared ./shared
-
-ENV NEXT_TELEMETRY_DISABLED=1
 
 # VERSION is exported as env var for child processes (used by Sentry source map upload)
 ENV VERSION=${VERSION}
@@ -466,11 +473,13 @@ FROM builder-base AS builder
 # copied. Include shared's synthetic build task so its source remains in the
 # backend/frontend Turbo cache keys while excluding the four N-API tasks.
 RUN --mount=type=cache,target=/app/.turbo \
-    --mount=type=cache,target=/app/frontend/.next/cache \
     --mount=type=secret,id=sentry_auth_token,env=SENTRY_AUTH_TOKEN \
     SENTRY_URL=https://de.sentry.io/ \
     pnpm exec turbo build --filter=@backend --filter=@frontend \
-      --filter=@archestra/shared --only
+      --filter=@archestra/shared --only \
+    # The frontend's source maps are for error reporting, uploaded by its
+    # build; no browser is served one, so the image carries none.
+    && find frontend/dist -name '*.map' -delete
 
 # Assemble the production backend with `pnpm deploy` — pnpm's recommended
 # monorepo packaging step (https://pnpm.io/cli/deploy). It produces a
@@ -491,54 +500,75 @@ RUN --mount=type=cache,target=/app/.turbo \
 # injecting would copy workspace packages into node_modules instead of
 # symlinking them, changing the dev/Tilt layout and breaking the NAPI crates'
 # watch-mode rebuilds. --legacy scopes the deploy semantics to this build step
-# only, leaving local development untouched. The frontend is intentionally not
-# deployed here: `next build` already emits a self-contained standalone server
-# (frontend/.next/standalone), which we copy directly below.
+# only, leaving local development untouched. The frontend needs no deploy step:
+# its build (frontend/dist) is static files, copied below.
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
     pnpm deploy --filter=@backend --prod --legacy /prod/backend
 
 # Trim the deployed tree to what the server loads: drop the optional peers
-# pnpm resolved for better-auth and drizzle-orm (Next.js with its SWC binary,
-# Vitest with msw/vite/TypeScript, PGlite), plus every third-party source map
-# and type declaration. The server keeps its own dist/*.map for
-# --enable-source-maps. About 700 MB of the 1.4 GB tree; the script fails the
+# pnpm resolved for better-auth, drizzle-orm and ext-apps (Vitest with
+# msw/vite/TypeScript, PGlite, React), every third-party source map and
+# type declaration, and the Markdown, tests, docs and examples that
+# third-party packages publish. The server keeps its own dist/*.map for
+# ARCHESTRA_NODE_SOURCE_MAPS=true. About 700 MB of the 1.4 GB tree; the script fails the
 # build if the bundle ever imports a package it removes.
 COPY docker/scripts/prune-backend-deploy.mjs /tmp/prune-backend-deploy.mjs
 RUN node /tmp/prune-backend-deploy.mjs /prod/backend
 
-# <----- Final unified stage (slim: everything except the Dagger Engine tar) ----->
-# `unified-slim` is the complete, runnable platform image minus the ~352MB
-# dagger-engine.tar, which only the quickstart docker-run path consumes (the
-# entrypoint kind-loads it into the embedded KinD cluster). CI e2e shards build
-# --target unified-slim so they never pull or kind-load that dead weight; the
-# default `unified` stage below layers the tar back on top for quickstart and
-# published release images.
-FROM base AS unified-slim
+# <----- Runtime stage (shared by both published images) ----->
+# Everything both images run: the backend, the built frontend it serves, the Node supervisor
+# (docker/scripts/supervisor.mjs), git, kubectl and the Dagger CLI. Two images
+# are built on it:
+#   unified-slim  the Kubernetes image (archestra/platform:<version>-slim, the
+#                 Helm chart's default): no bundled PostgreSQL, no quickstart.
+#   unified       the docker run image (archestra/platform:<version>): adds
+#                 PostgreSQL and the quickstart's docker CLI, KinD, manifests and
+#                 Dagger Engine archive.
+# Both share these layers, so the second costs one build of its own layers and
+# a registry stores and serves the shared ones once.
+#
+# The base is Docker's hardened Node image (https://docs.docker.com/dhi/),
+# built by Docker from Docker's package builds with its own provenance, SBOM
+# and VEX. Its -dev variant here, for apk and the packages below; the docker
+# run image also needs its shell. The Kubernetes image is the distroless
+# variant with this stage's files copied on (unified-slim).
+# Same Node release and Alpine branch as the builder stages above, so their
+# native addons load here. Pulling it needs a Docker login (`docker login
+# dhi.io`, any Docker account); CI logs in where it builds this file
+# (.github/actions/dhi-login). The organization's base-image check verifies
+# its signature with Docker's signing key (supply-chain-policy/base-images.toml
+# in archestra-ai/.github).
+# The same hardened Node release without the -dev tools: no shell, no apk, only
+# node and its libraries. The Kubernetes image is built on it (unified-slim).
+# Keep its digest on the same Node release as the -dev pin below.
+FROM dhi.io/node:24.22.3-alpine3.23@sha256:056085462c7ee6d47db4e10ab26a9ff63c6cb4c1b88473096ec9c3660345cb54 AS runtime-base-distroless
+FROM dhi.io/node:24.22.3-alpine3.23-dev@sha256:46ca2931c263986bd0dd5bc7d4189ae4a54c9bfd2aea30763f7774a0c8149620 AS runtime
 WORKDIR /app
+# The hardened image runs as UID 1000 by default. This stage installs packages,
+# and the full image starts as root (see the archestra user below).
+USER root
 
 ARG VERSION=dev
 ARG TARGETARCH
 
 ENV NODE_ENV=production
-# disable telemetry for next.js
-ENV NEXT_TELEMETRY_DISABLED=1
 
 ENV ARCHESTRA_VERSION=${VERSION}
-# 127.0.0.1, not `localhost`: the API and the Next.js server both bind IPv4
-# only (backend config.ts pins the API to 0.0.0.0; supervisord starts Next with
-# HOSTNAME=0.0.0.0), while `localhost` resolves to ::1 first — getaddrinfo
+# The server's own address inside the container: one server answers the web
+# app and the API on port 3000.
+#
+# 127.0.0.1, not `localhost`: the server binds IPv4 only (backend config.ts
+# pins it to 0.0.0.0), while `localhost` resolves to ::1 first — getaddrinfo
 # applies RFC 6724 precedence regardless of /etc/hosts order, and musl has no
-# /etc/gai.conf to retune it. Naming it would start every hop to the backend on
+# /etc/gai.conf to retune it. Naming it would start every in-container call on
 # an address with no listener. See issues #4917 and #6933, and LOOPBACK_HOST in
 # shared/consts.ts.
-#
-# This is read at runtime by the SSR/API-route consumers (frontend proxy.ts,
-# the generated API client, lib/config/config.ts). The Next.js `rewrites()`
-# destination is NOT one of them: with output "standalone" it is resolved
-# during `pnpm build` in the builder stage — where this variable does not
-# exist — and frozen into .next/routes-manifest.json, so that path is governed
-# by DEFAULT_INTERNAL_API_BASE_URL in shared/consts.ts instead.
-ENV ARCHESTRA_INTERNAL_API_BASE_URL="http://127.0.0.1:9000"
+ENV ARCHESTRA_INTERNAL_API_BASE_URL="http://127.0.0.1:3000"
+# The API's former port. The same server still answers on it, so probes,
+# ingresses and clients configured for 9000 keep working; it logs a
+# deprecation warning and will be removed in a later release. Empty turns it
+# off.
+ENV ARCHESTRA_DEPRECATED_API_PORT="9000"
 ENV ARCHESTRA_API_BASE_URL=""
 # Empty, so analytics follows its default: on in this production image, off
 # when ARCHESTRA_ENTERPRISE_LICENSE_ACTIVATED is "true". Operators override it.
@@ -548,9 +578,7 @@ ENV ARCHESTRA_ENTERPRISE_LICENSE_FULL_WHITE_LABELING="false"
 ENV ARCHESTRA_SENTRY_FRONTEND_DSN=""
 ENV ARCHESTRA_SENTRY_ENVIRONMENT=""
 
-# Idle keep-alive window (ms) for both HTTP servers in this image: the Fastify
-# API reads it directly, and supervisord maps it onto KEEP_ALIVE_TIMEOUT for the
-# Next.js standalone server, which otherwise falls back to Node's 5s default.
+# Idle keep-alive window (ms) of the HTTP server in this image.
 # It has to stay above the keep-alive timeout of whatever proxies the container
 # (a cloud load balancer holds pooled connections far longer than 5s), so
 # declaring it here gives every deployment a safe value while leaving it
@@ -570,58 +598,43 @@ COPY docker/certs/aws-rds-global-bundle.pem /tmp/aws-rds-ca.pem
 COPY docker/certs/gcloud-sql-global.pem /tmp/gcloud-sql-ca.pem
 
 RUN apk --no-cache upgrade && \
-    # CVE-2026-6276, CVE-2026-5773: curl/libcurl vulnerabilities (HIGH) fixed in 8.20.0-r0.
-    # The pinned node:24-alpine3.23 base ships curl 8.19.0-r0. The bare `apk upgrade` above
-    # would pick up the fix, but this RUN layer is Docker-cached on its instruction text and
-    # never re-ran against the newer index — pin curl/libcurl explicitly so the fixed version
-    # is guaranteed (and adding this line busts the stale cache).
-    apk add --no-cache --upgrade "curl>=8.20.0-r0" "libcurl>=8.20.0-r0" && \
+    # CVE-2026-6276, CVE-2026-5773: libcurl vulnerabilities (HIGH) fixed in 8.20.0-r0.
+    # The bare `apk upgrade` above would pick up fixes, but this RUN layer is
+    # Docker-cached on its instruction text and never re-runs against a newer
+    # index — so the floors below guarantee the fixed versions whatever the cache holds.
+    apk add --no-cache --upgrade "libcurl>=8.20.0-r0" && \
     # CVE-2026-63076, CVE-2026-63075, CVE-2026-63072, CVE-2026-54874, CVE-2026-18798,
     # CVE-2026-14457, CVE-2026-14456: OpenSSL vulnerabilities (HIGH) fixed in 3.5.8-r0.
-    # The pinned base ships 3.5.6-r0 and only the libraries are installed here — the
-    # `openssl` CLI package is not — so the floors go on libcrypto3/libssl3. Same stale-layer
-    # hazard as the curl pin above: the bare `apk upgrade` cannot lift a Docker-cached layer,
-    # so the explicit floors both guarantee the fixed version and bust the cache.
-    apk add --no-cache --upgrade "libcrypto3>=3.5.8-r0" "libssl3>=3.5.8-r0" && \
+    # CVE-2026-107493, CVE-2026-84786: OpenSSL vulnerabilities (HIGH) fixed in 3.5.10-r0.
+    # Only the libraries are installed here (the `openssl` CLI package is not), so the
+    # floors go on libcrypto3/libssl3.
+    apk add --no-cache --upgrade "libcrypto3>=3.5.10-r0" "libssl3>=3.5.10-r0" && \
     # CVE-2026-4738 (zlib, CRITICAL, fixed in 1.4-r0) and CVE-2026-107891 (musl, HIGH,
-    # fixed in 1.2.5-r24): same stale-layer hazard, so floor both explicitly.
+    # fixed in 1.2.5-r24).
     apk add --no-cache --upgrade "zlib>=1.4-r0" "musl>=1.2.5-r24" "musl-utils>=1.2.5-r24" && \
-    # Install PostgreSQL 18 with its contrib modules, pgvector, supervisord, and git.
     # The skill-marketplace clone endpoint needs the git CLI (materialize.ts) and
     # git-http-backend, the smart-HTTP CGI — which Alpine ships in git-daemon, not git.
-    #
-    # PostgreSQL 18 because postgresql-pgvector is built for it. Contrib carries
-    # pg_trgm, which migrations 0116/0378 use for the conversation and user
-    # search indexes (they skip the indexes when the extension is missing).
-    #
-    # 18 HIGH PostgreSQL CVEs (CVE-2026-19385, CVE-2026-18408, CVE-2026-16239/16238,
-    # CVE-2026-15742/15741, CVE-2026-14680/14679/14677/14676/14671/14670/14669/14668/14664/14662,
-    # CVE-2026-6471, CVE-2026-6464) are fixed in 18.5-r0. Same stale-layer hazard as the curl
-    # pin: the bare `apk upgrade` cannot help a Docker-cached layer, so the explicit floors both
-    # guarantee the fixed versions and bust the cache.
-    apk add --no-cache --upgrade "postgresql18>=18.5-r0" "postgresql18-contrib>=18.5-r0" \
-        postgresql-pgvector su-exec git git-daemon && \
+    apk add --no-cache git git-daemon && \
+    # Nothing here uses npm, yarn or corepack (pnpm runs only in the builder
+    # stages; DB migrations call drizzle-kit directly), and they bring extra
+    # dependencies and vulnerabilities. The hardened base installs them as
+    # packages.
+    for package in npm yarn corepack; do \
+        if apk info --installed "$package" >/dev/null; then apk del --no-cache "$package"; fi; \
+    done && \
+    rm -rf /root/.npm /root/.node-gyp && \
     # Combine all CA bundles
     cat /tmp/aws-rds-ca.pem /tmp/gcloud-sql-ca.pem > /etc/ssl/certs/cloud-database-ca-bundle.pem && \
     cat /etc/ssl/certs/cloud-database-ca-bundle.pem >> /etc/ssl/certs/ca-certificates.crt && \
     rm -f /tmp/aws-rds-ca.pem /tmp/gcloud-sql-ca.pem && \
-    # Remove NPM-related files and directories (as we do not use npm and it just brings extra dependencies/vulnerabilities)
-    # See https://github.com/grafana/grafana-image-renderer/pull/625
-    rm -rf /usr/local/lib/node_modules/npm && \
-    rm -rf /usr/local/bin/npm && \
-    rm -rf /usr/local/bin/npx && \
-    rm -rf /root/.npm && \
-    rm -rf /root/.node-gyp && \
-    mkdir -p /var/log/supervisor && \
+    ! command -v npm && ! command -v yarn && ! command -v corepack && \
     # Clean up
     rm -rf /tmp/*
 
-# install KinD (Kubernetes in Docker), docker-cli, and kubectl for Kubernetes runtime support
-# Build with Go 1.26.9 for the October 2026 stdlib security fixes.
-COPY --from=docker-cli-builder /docker-binary /usr/local/bin/docker
-COPY --from=kind-builder /kind-binary /usr/local/bin/kind
+# kubectl: the Dagger CLI reaches the code sandbox's engine through its
+# kube-pod:// connection, which runs kubectl exec.
 COPY --from=kubectl-builder /kubectl-binary /usr/local/bin/kubectl
-RUN chmod +x /usr/local/bin/kind /usr/local/bin/docker /usr/local/bin/kubectl
+RUN chmod +x /usr/local/bin/kubectl
 # TODO: Once KinD releases a version compiled with Go >= 1.25.11, remove the kind-builder stage
 # at the top of this file and restore the pre-built binary download below for faster builds.
 # Track releases at: https://github.com/kubernetes-sigs/kind/releases
@@ -649,84 +662,29 @@ RUN chmod +x /usr/local/bin/dagger
 # point the SDK at the baked-in CLI so it never downloads one at runtime.
 ENV _EXPERIMENTAL_DAGGER_CLI_BIN=/usr/local/bin/dagger
 
-# CVE-2026-6100 (CRITICAL) plus CVE-2026-15308, CVE-2026-11972, CVE-2026-11940, CVE-2026-4786
-# and CVE-2026-4519 (HIGH) in python3, all fixed in 3.12.14-r0. python3 arrives transitively via
-# supervisor, so pin an explicit floor here — the bare `apk upgrade` earlier in this stage runs
-# before python3 is installed and cannot lift it.
-# Expat 2.10.0-r0 fixes the high-severity XML parser advisories. It arrives
-# transitively with python3, so require the patched version explicitly.
-RUN apk add --no-cache --upgrade supervisor "python3>=3.12.14-r0" "expat>=2.10.0-r0" && \
-    # CVE-2026-24049: wheel 0.45.1 path traversal. Vendored inside py3-setuptools
-    # (pulled in by supervisor); pip can't upgrade the vendored copy, so delete it.
-    rm -rf /usr/lib/python*/site-packages/setuptools/_vendor/wheel \
-           /usr/lib/python*/site-packages/setuptools/_vendor/wheel-*.dist-info \
-           /usr/lib/python*/ensurepip && \
-    # CVE-2026-23949: jaraco-context 5.3.0 (fixed in 6.1.0). Vendored inside py3-setuptools
-    # (pulled in by supervisor); pip can't upgrade the vendored copy, so delete it.
-    rm -rf /usr/lib/python*/site-packages/setuptools/_vendor/jaraco/context.py \
-           /usr/lib/python*/site-packages/setuptools/_vendor/jaraco.context-*.dist-info
 
-# CVE-2026-23949: jaraco.context 5.3.0, also vendored inside py3-setuptools.
-# Unlike the vendored wheel above it can't be deleted — jaraco.text imports
-# jaraco.context at setuptools/pkg_resources import time — so replace it with
-# the fixed 6.1.0 wheel from PyPI, pinned by sha256. 6.1.0 ships jaraco/context
-# as a package directory (5.3.0 was a single context.py module), hence the
-# directory copy.
-RUN wget -O /tmp/jaraco_context-6.1.0-py3-none-any.whl \
-        "https://files.pythonhosted.org/packages/8d/48/aa685dbf1024c7bd82bede569e3a85f82c32fd3d79ba5fea578f0159571a/jaraco_context-6.1.0-py3-none-any.whl" && \
-    echo "a43b5ed85815223d0d3cfdb6d7ca0d2bc8946f28f30b6f3216bda070f68badda  /tmp/jaraco_context-6.1.0-py3-none-any.whl" | sha256sum -c - && \
-    VENDOR=$(echo /usr/lib/python3*/site-packages/setuptools/_vendor) && \
-    python3 -m zipfile -e /tmp/jaraco_context-6.1.0-py3-none-any.whl /tmp/jaraco_context && \
-    rm -rf "$VENDOR"/jaraco/context.py \
-           "$VENDOR"/jaraco/__pycache__/context.* \
-           "$VENDOR"/jaraco.context-*.dist-info && \
-    cp -r /tmp/jaraco_context/jaraco/context "$VENDOR"/jaraco/context && \
-    cp -r /tmp/jaraco_context/jaraco_context-6.1.0.dist-info "$VENDOR"/ && \
-    rm -rf /tmp/jaraco_context /tmp/jaraco_context-6.1.0-py3-none-any.whl && \
-    # sanity check: the swapped-in module must keep the setuptools import chain intact
-    python3 -c "import pkg_resources, setuptools" && \
-    supervisord --version
+# The image starts as root, which the quickstart needs (the Docker socket, the
+# embedded PostgreSQL). It can also run as the archestra user (UID 10001), as
+# the Helm chart's `archestra.runAsNonRoot` does, or as an arbitrary UID in
+# group 0 (OpenShift). The paths those processes write belong to UID 10001 and
+# are group-0 writable; any other path in the image stays read-only to them.
+RUN addgroup -g 10001 archestra && \
+    adduser -D -u 10001 -G archestra -h /home/archestra -s /sbin/nologin archestra && \
+    mkdir -p /app/data /run/archestra /home/archestra && \
+    chown 10001:0 /app/data /run/archestra /home/archestra && \
+    chmod 0775 /app/data /run/archestra /home/archestra
 
-# Create postgres directories (user already exists from postgresql package)
-RUN mkdir -p /var/lib/postgresql/data /run/postgresql && \
-    chown -R postgres:postgres /var/lib/postgresql /run/postgresql
-
-# Mark PostgreSQL data directory as a volume for data persistence
-VOLUME /var/lib/postgresql/data /app/data
+VOLUME /app/data
 
 # Runtime files. The backend and its full node_modules arrive as a single
 # self-contained tree from the builder's `pnpm deploy` output (copied below),
-# and the frontend ships as Next's standalone server, so no package manifests
+# and the frontend is static files the backend serves, so no package manifests
 # or `pnpm install` are needed in this stage.
-COPY docker/scripts/docker-banner.sh /app/docker-banner.sh
 COPY docker/scripts/docker-entrypoint.sh /docker-entrypoint.sh
-COPY docker/scripts/shutdown-budget.mjs /app/shutdown-budget.mjs
-COPY docker/scripts/start-backend.sh /app/start-backend.sh
-# slim Dagger Engine manifest applied into the embedded KinD cluster in quickstart
-# mode; backs the skill sandbox / code runtime (archestra__run_command and friends).
-# Real deployments provision engines in code instead — the quickstart runs this one
-# and points the backend at it through ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST.
-# The engine IMAGE archive itself is added only in the final `unified` stage below —
-# the entrypoint falls back to a registry pull when the tar is absent.
-COPY docker/dagger-engine.quickstart.yaml /app/dagger-engine.quickstart.yaml
-# Upstream Agent Sandbox controller, applied into the embedded KinD cluster in
-# quickstart mode: every Agent Runtime run is one of its Sandbox resources. Real deployments install it themselves;
-# keep this version in step with the Agent Runtime prerequisites in
-# docs/pages/platform-deployment.md.
-ARG AGENT_SANDBOX_VERSION=v1.0.1
-RUN wget -O /app/agent-sandbox.quickstart.yaml \
-        "https://github.com/kubernetes-sigs/agent-sandbox/releases/download/${AGENT_SANDBOX_VERSION}/sandbox-with-extensions.yaml" && \
-    echo "460c1e0272c793c98de82482aed57db1bddb0afcb979c19325dc6cc52289c44c  /app/agent-sandbox.quickstart.yaml" | sha256sum -c -
-COPY docker/supervisord/supervisord.conf /etc/supervisord.conf
-COPY docker/supervisord/postgres.conf /etc/supervisord.postgres.conf
+COPY docker/scripts/docker-banner.mjs docker/scripts/entrypoint.mjs \
+     docker/scripts/shutdown-budget.mjs docker/scripts/start-backend.mjs \
+     docker/scripts/supervisor.mjs docker/scripts/with-vault-env.mjs /app/
 
-# CVE-2026-12151: corepack's cached pnpm bundles undici 6.26.0 (<6.27.0) at
-# /root/.cache/node/corepack/.../dist/node_modules/undici — pnpm overrides cannot
-# reach it. pnpm is only needed in the builder stage (the `pnpm build` +
-# `pnpm deploy` there); this runtime stage runs no pnpm at all — DB migrations
-# call drizzle-kit directly (see docker/supervisord/supervisord.conf) — so drop
-# corepack/pnpm from the final image entirely.
-RUN rm -rf /root/.cache/node/corepack /usr/local/bin/pnpm /usr/local/bin/pnpx
 
 # Copy the fully-assembled backend from the builder's `pnpm deploy` output.
 # /prod/backend contains backend/dist, scripts, drizzle.config.ts and the
@@ -751,42 +709,148 @@ COPY --from=vaf-add-on-builder /out/ ./mfiles-vaf-add-on/
 # computers from this directory. It is empty while the lock pins no release.
 COPY --from=archestra-cli-release /out/ ./archestra-cli/
 
-# Copy built frontend
-COPY --from=builder /app/frontend/public ./frontend/public
-COPY --from=builder /app/frontend/.next/standalone ./
+# The built frontend, which the backend serves from ../frontend/dist.
+#
+# A browser tab left open across a deployment asks for the previous release's
+# content-hashed files, so those are kept beside the new ones: the previous
+# release's first (from the CI build context), this build's on top. File
+# names carry a hash of their content, so the two never collide.
+COPY docker/prev-static-assets/ ./frontend/dist/assets/
+# Vite's assets folder is flat. The release before this one kept its assets
+# in subfolders, which nothing asks for any more; this line can go once no
+# previous release has them.
+RUN find /app/frontend/dist/assets -mindepth 1 -type d -prune -exec rm -rf {} +
+COPY --from=builder /app/frontend/dist ./frontend/dist
 
-# Copy previous version's static assets first (from CI build context)
-# Content-hashed filenames ensure no conflicts between versions
-COPY docker/prev-static-assets/ ./frontend/.next/static/
-
-# Copy current build's assets on top
-COPY --from=builder /app/frontend/.next/static ./frontend/.next/static
-
-# Keep a clean copy of ONLY this build's assets (not accumulated)
-# CI will extract from this path for the NEXT deployment
-COPY --from=builder /app/frontend/.next/static /static-assets-source/
+# Only this build's hashed files (not the accumulated set), which CI extracts
+# for the next release's build.
+COPY --from=builder /app/frontend/dist/assets /static-assets-source/
 
 RUN chmod +x /docker-entrypoint.sh
-RUN chmod +x /app/docker-banner.sh /app/start-backend.sh
 
 # Expose ports
-EXPOSE 5432 9000 9050 3000
+EXPOSE 3000 9050 9000
 
-# Health check. Probes a static public file rather than `/`: `/` redirects to
-# /chat, and rendering a page fetches appearance settings from the backend,
-# which put two request log lines into `docker logs` every 30 seconds.
+# Health check. Probes a static public file rather than `/` or `/health`: it
+# is answered only once the server serves the app, and writes no request log
+# line into `docker logs` every 30 seconds.
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
     CMD wget --no-verbose --tries=1 --spider http://127.0.0.1:3000/default-favicon.ico || exit 1
 
 ENTRYPOINT ["/docker-entrypoint.sh"]
 
-# <----- Final unified stage (default target: quickstart / release) ----->
-# unified-slim plus the pre-baked Dagger Engine docker-archive. Quickstart
-# kind-loads it into the embedded node at boot so the engine starts offline
-# instead of pulling ~352MB from the registry on every run (KinD recreates its
-# node each boot and its containerd cannot see the host Docker image cache) —
-# see docker-entrypoint.sh and the commit that introduced the tar (#5275).
-# This MUST remain the last stage: builds without --target (releases,
-# quickstart CI, fork PRs, local docker build) get the full image.
-FROM unified-slim AS unified
+# Nothing at runtime uses apk itself, and a package manager in a running
+# container only helps an intruder. `apk del` removes apk last and keeps its
+# database, so image scanners still list every OS package. The docker run
+# image below runs it as its last step, after its own packages; the Kubernetes
+# image has no apk to begin with.
+
+# <----- Kubernetes image (archestra/platform:<version>-slim) ----->
+# The Helm chart's default image. The database is external and the cluster is
+# real, so it carries no PostgreSQL and none of the quickstart's tooling. It is
+# Docker's distroless hardened Node image plus the files the platform runs
+# (docker/scripts/build-slim-rootfs.sh): no shell and no package manager, so a
+# compromised process has neither to work with, and there are far fewer
+# packages to patch. Its entrypoint and scripts are Node (entrypoint.mjs); the
+# entrypoint says which image to use when started without a database URL or
+# with ARCHESTRA_QUICKSTART. CI's Kubernetes e2e jobs build this target.
+#
+# Operators run commands with node, which is on PATH:
+#   kubectl exec deploy/archestra-platform -- node /app/backend/dist/standalone-scripts/reset-user-password.mjs --email you@example.com
+FROM runtime AS slim-rootfs
+COPY --from=runtime-base-distroless /lib/apk/db/installed /tmp/base/installed
+COPY --from=runtime-base-distroless /etc/passwd /etc/group /tmp/base/
+COPY docker/scripts/build-slim-rootfs.sh /tmp/build-slim-rootfs.sh
+# scanelf (pax-utils) lists the shared libraries each binary loads.
+RUN apk add --no-cache pax-utils && \
+    ROOTFS=/rootfs BASE=/tmp/base sh /tmp/build-slim-rootfs.sh
+
+FROM runtime-base-distroless AS unified-slim
+ARG VERSION=dev
+COPY --from=slim-rootfs /rootfs/ /
+# The runtime stage's environment, which a new base does not inherit. Keep the
+# two lists equal (.github/scripts/test_platform_dockerfile.py checks it).
+ENV NODE_ENV=production
+ENV ARCHESTRA_VERSION=${VERSION}
+ENV ARCHESTRA_INTERNAL_API_BASE_URL="http://127.0.0.1:3000"
+ENV ARCHESTRA_DEPRECATED_API_PORT="9000"
+ENV ARCHESTRA_API_BASE_URL=""
+ENV ARCHESTRA_ANALYTICS=""
+ENV ARCHESTRA_ENTERPRISE_LICENSE_ACTIVATED="false"
+ENV ARCHESTRA_ENTERPRISE_LICENSE_FULL_WHITE_LABELING="false"
+ENV ARCHESTRA_SENTRY_FRONTEND_DSN=""
+ENV ARCHESTRA_SENTRY_ENVIRONMENT=""
+ENV ARCHESTRA_HTTP_KEEP_ALIVE_TIMEOUT_MS="620000"
+ENV NODE_EXTRA_CA_CERTS="/etc/ssl/certs/cloud-database-ca-bundle.pem"
+ENV _EXPERIMENTAL_DAGGER_CLI_BIN=/usr/local/bin/dagger
+WORKDIR /app
+VOLUME /app/data
+EXPOSE 3000 9050 9000
+# Same probe as the docker run image, without wget.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+    CMD ["node", "-e", "fetch('http://127.0.0.1:3000/default-favicon.ico', { signal: AbortSignal.timeout(8000) }).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+# Nothing in this image needs root, so it runs as the archestra user wherever
+# it starts, not only under the chart's securityContext. Numeric, so
+# Kubernetes can verify runAsNonRoot.
+USER 10001
+ENTRYPOINT ["node", "/app/entrypoint.mjs"]
+
+# <----- docker run image (archestra/platform:<version>, default target) ----->
+# The runtime plus the bundled PostgreSQL and the quickstart. This MUST remain
+# the last stage: builds without --target (releases, quickstart CI, fork PRs,
+# local docker build) get the full image.
+FROM runtime AS unified
+# Install PostgreSQL 18, pg_trgm (contrib), and pgvector from the hardened
+# Alpine repository used by the Node base. Keep the major version and data
+# directory unchanged so existing quickstart volumes remain readable. Restrict
+# this install to DHI: the public Alpine community pgvector package is older.
+RUN printf '%s\n' 'https://dhi.io/apk/alpine/v3.23/main' > /tmp/dhi-postgres-repositories && \
+    apk --repositories-file /tmp/dhi-postgres-repositories add --no-cache \
+        postgresql18=18.7-r0 postgresql18-contrib=18.7-r0 \
+        pgvector-0-pg18=0.8.7-r1 su-exec=0.3-r0 && \
+    rm /tmp/dhi-postgres-repositories && \
+    # The postgres user comes with the package.
+    mkdir -p /var/lib/postgresql/data /run/postgresql && \
+    chown -R postgres:postgres /var/lib/postgresql /run/postgresql
+VOLUME /var/lib/postgresql/data
+EXPOSE 5432
+
+# The quickstart's embedded KinD cluster: the docker CLI drives the host's
+# Docker through the mounted socket. Built with Go 1.26.9 for the October 2026
+# stdlib security fixes.
+COPY --from=docker-cli-builder /docker-binary /usr/local/bin/docker
+COPY --from=kind-builder /kind-binary /usr/local/bin/kind
+RUN chmod +x /usr/local/bin/kind /usr/local/bin/docker
+# Dagger Engine manifest applied into the embedded KinD cluster; backs the
+# skill sandbox / code runtime (archestra__run_command and friends). Real
+# deployments provision engines in code instead — the quickstart runs this one
+# and points the backend at it through ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST.
+COPY docker/dagger-engine.quickstart.yaml /app/dagger-engine.quickstart.yaml
+# Upstream Agent Sandbox controller, applied into the embedded KinD cluster in
+# quickstart mode: every Agent Runtime run is one of its Sandbox resources. Real deployments install it themselves;
+# keep this version in step with the Agent Runtime prerequisites in
+# docs/pages/platform-deployment.md.
+ARG AGENT_SANDBOX_VERSION=v1.0.1
+# GitHub answers a release download with a short-lived signed link, and that
+# link is sometimes refused the moment it is issued. BusyBox wget has no retry
+# option, so retry here; each attempt gets a new link.
+RUN attempt=1; \
+    until wget -q -T 60 -O /app/agent-sandbox.quickstart.yaml \
+        "https://github.com/kubernetes-sigs/agent-sandbox/releases/download/${AGENT_SANDBOX_VERSION}/sandbox-with-extensions.yaml"; do \
+        if [ "$attempt" -ge 3 ]; then \
+            echo "ERROR: could not download the Agent Sandbox manifest" >&2; \
+            exit 1; \
+        fi; \
+        attempt=$((attempt + 1)); \
+        sleep 5; \
+    done && \
+    echo "460c1e0272c793c98de82482aed57db1bddb0afcb979c19325dc6cc52289c44c  /app/agent-sandbox.quickstart.yaml" | sha256sum -c -
+# The pre-baked Dagger Engine docker-archive. Quickstart kind-loads it into the
+# embedded node at boot so the engine starts offline instead of pulling ~352MB
+# from the registry on every run (KinD recreates its node each boot and its
+# containerd cannot see the host Docker image cache) — see docker-entrypoint.sh
+# and the commit that introduced the tar (#5275).
 COPY --from=dagger-engine-image /dagger-engine.tar /app/dagger-engine.tar
+RUN apk del --no-cache apk-tools && \
+    test -s /lib/apk/db/installed && \
+    ! test -e /usr/bin/curl && ! test -e /sbin/apk

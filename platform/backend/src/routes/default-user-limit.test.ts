@@ -26,9 +26,8 @@ describe("default-user-limit routes", () => {
       (request as typeof request & { user: User }).user = user;
     });
 
-    const { default: defaultUserLimitRoutes } = await import(
-      "./default-user-limit"
-    );
+    const { default: defaultUserLimitRoutes } =
+      await import("./default-user-limit");
     await app.register(defaultUserLimitRoutes);
   });
 

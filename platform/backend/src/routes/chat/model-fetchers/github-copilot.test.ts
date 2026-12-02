@@ -139,7 +139,10 @@ describe("fetchGithubCopilotModels", () => {
           outputLength: null,
           authoritativeContextLength: true,
           supportsToolCalling: true,
+          supportsVision: null,
           supportedEndpoints: ["/chat/completions"],
+          supportedReasoningEfforts: [],
+          authoritative: true,
         },
       },
       {
@@ -151,7 +154,10 @@ describe("fetchGithubCopilotModels", () => {
           outputLength: null,
           authoritativeContextLength: true,
           supportsToolCalling: false,
+          supportsVision: null,
           supportedEndpoints: ["/chat/completions"],
+          supportedReasoningEfforts: [],
+          authoritative: true,
         },
       },
       {
@@ -163,7 +169,10 @@ describe("fetchGithubCopilotModels", () => {
           outputLength: null,
           authoritativeContextLength: true,
           supportsToolCalling: null,
+          supportsVision: null,
           supportedEndpoints: ["/responses"],
+          supportedReasoningEfforts: null,
+          authoritative: false,
         },
       },
       {
@@ -175,7 +184,10 @@ describe("fetchGithubCopilotModels", () => {
           outputLength: null,
           authoritativeContextLength: true,
           supportsToolCalling: null,
+          supportsVision: null,
           supportedEndpoints: ["/chat/completions", "/responses"],
+          supportedReasoningEfforts: null,
+          authoritative: false,
         },
       },
     ]);
@@ -194,7 +206,7 @@ describe("fetchGithubCopilotModels", () => {
       String(input).includes("copilot_internal"),
     );
     expect(
-      (exchangeCall?.[1]?.headers as Record<string, string>)[
+      (exchangeCall?.[1]?.headers as Record<string, string>)?.[
         "x-github-api-version"
       ],
     ).toBe("2025-04-01");
@@ -214,6 +226,69 @@ describe("fetchGithubCopilotModels", () => {
       "gpt-5.1",
     ]);
     expect(probesByEndpoint("/responses")).toEqual(["gpt-5.3-codex"]);
+  });
+
+  test("reads vision and the accepted reasoning levels from `supports`", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((input: string | URL) => {
+        const url = String(input);
+        if (url.includes("copilot_internal"))
+          return Promise.resolve(tokenExchangeResponse());
+        if (url.endsWith("/responses"))
+          return Promise.resolve(aliveResponsesProbeResponse());
+        if (url.endsWith("/chat/completions"))
+          return Promise.resolve(aliveProbeResponse());
+        return Promise.resolve(
+          Response.json({
+            data: [
+              {
+                id: "gpt-6.2",
+                supported_endpoints: ["/chat/completions", "/responses"],
+                capabilities: {
+                  type: "chat",
+                  supports: {
+                    tool_calls: true,
+                    vision: true,
+                    // Unknown spellings are dropped; order is normalized.
+                    reasoning_effort: ["xhigh", "low", "adaptive", "high"],
+                  },
+                },
+              },
+              {
+                // No `reasoning_effort` key: Copilot rejects every level.
+                id: "claude-haiku-4.5",
+                capabilities: {
+                  type: "chat",
+                  supports: { tool_calls: true, vision: false },
+                },
+              },
+            ],
+          }),
+        );
+      }),
+    );
+
+    const models = await fetchGithubCopilotModels(uniqueGithubToken());
+
+    expect(
+      models.map(({ id, capabilities }) => ({
+        id,
+        supportsVision: capabilities?.supportsVision,
+        supportedReasoningEfforts: capabilities?.supportedReasoningEfforts,
+      })),
+    ).toEqual([
+      {
+        id: "gpt-6.2",
+        supportsVision: true,
+        supportedReasoningEfforts: ["low", "high", "xhigh"],
+      },
+      {
+        id: "claude-haiku-4.5",
+        supportsVision: false,
+        supportedReasoningEfforts: [],
+      },
+    ]);
   });
 
   test("reads Copilot's window, prompt and output limits", async () => {
@@ -405,40 +480,40 @@ describe("fetchGithubCopilotModels", () => {
     expect(probeBody).toEqual({ model: "gpt-4", messages: [] });
   });
 
-  test.each([
-    "/chat/completions",
-    "/responses",
-  ])("drops an integrator-rejected model on %s without dropping payload validation errors", async (endpoint) => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input, init) => {
-        const url = String(input);
-        if (url.includes("copilot_internal")) return tokenExchangeResponse();
-        if (url.endsWith("/models"))
-          return Response.json({
-            data: [
-              { id: "available-model", supported_endpoints: [endpoint] },
-              { id: "unavailable-model", supported_endpoints: [endpoint] },
-            ],
-          });
-        const body = JSON.parse(String(init?.body));
-        return Response.json(
-          {
-            error: {
-              type: "api_validation_error",
-              message:
-                body.model === "unavailable-model"
-                  ? 'The requested model is not available for integrator "vscode-chat". Available models: [available-model]. Verify the correct Copilot-Integration-Id header is being sent.'
-                  : "messages must be non-empty",
+  test.each(["/chat/completions", "/responses"])(
+    "drops an integrator-rejected model on %s without dropping payload validation errors",
+    async (endpoint) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input, init) => {
+          const url = String(input);
+          if (url.includes("copilot_internal")) return tokenExchangeResponse();
+          if (url.endsWith("/models"))
+            return Response.json({
+              data: [
+                { id: "available-model", supported_endpoints: [endpoint] },
+                { id: "unavailable-model", supported_endpoints: [endpoint] },
+              ],
+            });
+          const body = JSON.parse(String(init?.body));
+          return Response.json(
+            {
+              error: {
+                type: "api_validation_error",
+                message:
+                  body.model === "unavailable-model"
+                    ? 'The requested model is not available for integrator "vscode-chat". Available models: [available-model]. Verify the correct Copilot-Integration-Id header is being sent.'
+                    : "messages must be non-empty",
+              },
             },
-          },
-          { status: 400 },
-        );
-      }),
-    );
-    const models = await fetchGithubCopilotModels(uniqueGithubToken());
-    expect(models.map((model) => model.id)).toEqual(["available-model"]);
-  });
+            { status: 400 },
+          );
+        }),
+      );
+      const models = await fetchGithubCopilotModels(uniqueGithubToken());
+      expect(models.map((model) => model.id)).toEqual(["available-model"]);
+    },
+  );
 
   test("keeps a model when the invocability probe is inconclusive", async () => {
     const fetchMock = vi

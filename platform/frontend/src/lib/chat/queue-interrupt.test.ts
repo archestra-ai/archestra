@@ -4,26 +4,25 @@ import { describe, expect, it } from "vitest";
 import { getQueueInterruptBlockedReason } from "./queue-interrupt";
 
 describe("queue interrupt safety", () => {
-  it.each([
-    "input-available",
-    "approval-responded",
-    "approval-requested",
-  ])("holds the queue for a tool in %s", (state) => {
-    const messages = [
-      {
-        id: "assistant",
-        role: "assistant",
-        parts: [{ type: "tool-write", toolCallId: "call", state, input: {} }],
-      },
-    ] as UIMessage[];
-    expect(
-      getQueueInterruptBlockedReason({
-        messages,
-        hasPendingQuestion: false,
-        isCompacting: false,
-      }),
-    ).toBeTruthy();
-  });
+  it.each(["input-available", "approval-responded", "approval-requested"])(
+    "holds the queue for a tool in %s",
+    (state) => {
+      const messages = [
+        {
+          id: "assistant",
+          role: "assistant",
+          parts: [{ type: "tool-write", toolCallId: "call", state, input: {} }],
+        },
+      ] as UIMessage[];
+      expect(
+        getQueueInterruptBlockedReason({
+          messages,
+          hasPendingQuestion: false,
+          isCompacting: false,
+        }),
+      ).toBeTruthy();
+    },
+  );
   it.each([
     "input-streaming",
     "output-available",

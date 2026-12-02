@@ -196,25 +196,31 @@ describe("createGithubCopilotFetch", () => {
       "http://localhost:8080/copilot/responses",
       "http://localhost:8080/copilot/responses",
     ],
-  ])("routes %s using the account endpoint while preserving custom URLs", async (input, expected) => {
-    const githubToken = uniqueGithubToken();
-    const exchangeMock = vi.fn().mockResolvedValue(
-      exchangeResponse({
-        apiEndpoint: "https://api.business.githubcopilot.com/",
-      }),
-    );
-    vi.stubGlobal("fetch", exchangeMock);
-    const innerFetch = vi.fn().mockImplementation(async (url, init) => {
-      expect(String(url)).toBe(expected);
-      expect(init.headers.get("authorization")).toBe("Bearer copilot-bearer");
-      return new Response("ok");
-    });
-    const copilotFetch = createGithubCopilotFetch({ githubToken, innerFetch });
-    await copilotFetch(input);
-    await copilotFetch(input);
-    expect(exchangeMock).toHaveBeenCalledTimes(1);
-    expect(innerFetch).toHaveBeenCalledTimes(2);
-  });
+  ])(
+    "routes %s using the account endpoint while preserving custom URLs",
+    async (input, expected) => {
+      const githubToken = uniqueGithubToken();
+      const exchangeMock = vi.fn().mockResolvedValue(
+        exchangeResponse({
+          apiEndpoint: "https://api.business.githubcopilot.com/",
+        }),
+      );
+      vi.stubGlobal("fetch", exchangeMock);
+      const innerFetch = vi.fn().mockImplementation(async (url, init) => {
+        expect(String(url)).toBe(expected);
+        expect(init.headers.get("authorization")).toBe("Bearer copilot-bearer");
+        return new Response("ok");
+      });
+      const copilotFetch = createGithubCopilotFetch({
+        githubToken,
+        innerFetch,
+      });
+      await copilotFetch(input);
+      await copilotFetch(input);
+      expect(exchangeMock).toHaveBeenCalledTimes(1);
+      expect(innerFetch).toHaveBeenCalledTimes(2);
+    },
+  );
 
   test("injects the exchanged bearer and Copilot headers into requests", async () => {
     const githubToken = uniqueGithubToken();

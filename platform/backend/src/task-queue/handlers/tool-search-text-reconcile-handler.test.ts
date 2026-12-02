@@ -20,7 +20,6 @@ const BASE_URL = "https://llm.test/v1";
 const FAST_MODEL = "fast-model";
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-// biome-ignore lint/correctness/useHookAtTopLevel: per-test provider boundary
 const server = useMswServer();
 
 function serveCompletions(reply: () => string | { status: number }) {

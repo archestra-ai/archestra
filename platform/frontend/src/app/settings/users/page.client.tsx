@@ -13,11 +13,10 @@ import {
   UserCog,
   Users,
 } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { toast } from "sonner";
 import { ErrorBoundary } from "@/app/_parts/error-boundary";
 import { AssignedRoles } from "@/components/assigned-roles";
-import { AuthProviderIcon } from "@/components/auth-provider-icon";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import {
   CollectionFilters,
@@ -30,6 +29,7 @@ import { LoadingWrapper } from "@/components/loading";
 import { RoleAssignmentBlockedNotice } from "@/components/role-assignment-blocked-notice";
 import { SearchInput } from "@/components/search-input";
 import { SmallTeamTierBanner } from "@/components/small-team-tier-banner";
+import { SortableHeader } from "@/components/sortable-header";
 import { TableRowActions } from "@/components/table-row-actions";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -41,12 +41,13 @@ import { DataTable } from "@/components/ui/data-table";
 import { DialogBody, DialogStickyFooter } from "@/components/ui/dialog";
 import { PermissionButton } from "@/components/ui/permission-button";
 import { RoleSelect } from "@/components/ui/role-select";
-import { DEFAULT_TABLE_LIMIT } from "@/consts";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { type BulkOutcome, reportBulkOutcome } from "@/lib/bulk-action";
 import { copyToClipboard } from "@/lib/clipboard";
 import { useDisableInvitations } from "@/lib/config/config.query";
 import { useControlledRowSelection } from "@/lib/hooks/use-bulk-selection";
+import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
+import { useRoleNames } from "@/lib/hooks/use-role-names";
 import {
   useCanImpersonate,
   useImpersonateUser,
@@ -62,15 +63,25 @@ import {
   useRemoveMember,
   useUpdateMemberRole,
 } from "@/lib/member.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import {
   useActiveOrganizationId,
   useDeletePendingSignupMember,
   useMemberSignupStatus,
   useOrganization,
 } from "@/lib/organization.query";
-import { formatRoleName } from "@/lib/utils/role";
+import { buildInvitationLink } from "@/lib/utils/invitation-link";
+import {
+  type PaginationChange,
+  paginationHistoryMode,
+} from "@/lib/utils/table-pagination";
 import { cn } from "@/lib/utils/tailwind";
 import { useSetSettingsAction } from "../layout";
+import { RemoveUserDialog } from "./_parts/remove-user-dialog";
+import {
+  deactivatedUserNote,
+  pendingSignupLabel,
+} from "./_parts/user-row-status";
 
 export default function UsersPageClient() {
   return (
@@ -253,14 +264,16 @@ function InviteUserButton({ organizationId }: { organizationId: string }) {
         onClick={() => setInviteDialogOpen(true)}
       >
         <Plus className="h-4 w-4" />
-        Invite User
+        Invite user
       </PermissionButton>
 
+      {/* Medium, like Change roles: the role picker's menu is wider than a
+          small dialog and would hang over its edge. */}
       <FormDialog
         open={inviteDialogOpen}
         onOpenChange={setInviteDialogOpen}
-        title="Invite User"
-        size="small"
+        title="Invite user"
+        size="medium"
       >
         <InviteByLinkCard organizationId={organizationId} />
       </FormDialog>
@@ -279,20 +292,25 @@ function MembersTab({
   activeTab: string;
   onTabChange: (tab: string) => void;
 }) {
-  const searchParams = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
   const { data: organization } = useOrganization();
 
-  const pageFromUrl = searchParams.get("page");
-  const limitFromUrl = searchParams.get("limit");
+  const {
+    searchParams,
+    pageIndex,
+    pageSize,
+    offset,
+    setPagination: handlePaginationChange,
+    updateQueryParams,
+  } = useDataTableQueryParams({ legacyPageSizeParam: LEGACY_PAGE_SIZE_PARAM });
+
   const nameFilter = searchParams.get("name") || "";
   const roleFilter = searchParams.get("role") || "";
 
-  const pageIndex = Number(pageFromUrl || "1") - 1;
-  const pageSize = Number(limitFromUrl) || DEFAULT_TABLE_LIMIT;
-  const offset = pageIndex * pageSize;
-
+  // The list is sorted by the server, a page at a time, so the order lives in
+  // the URL with the page. Without a choice it is by name, A to Z.
+  const sorting = parseMemberSorting(searchParams);
   const {
     data: membersResponse,
     isPending,
@@ -302,7 +320,16 @@ function MembersTab({
     offset,
     name: nameFilter || undefined,
     role: roleFilter || undefined,
+    sortBy: sorting.sortBy,
+    sortDirection: sorting.sortDirection,
   });
+  const [settledNameFilter, setSettledNameFilter] = useState(nameFilter);
+  useEffect(() => {
+    if (!isFetching) {
+      setSettledNameFilter(nameFilter);
+    }
+  }, [isFetching, nameFilter]);
+  const isSearchLoading = isFetching && nameFilter !== settledNameFilter;
 
   const updateMemberRole = useUpdateMemberRole();
   const bulkDeleteMembers = useBulkDeleteMembers();
@@ -312,8 +339,7 @@ function MembersTab({
     userIds: pageMemberIds ?? [],
     enabled: (pageMemberIds?.length ?? 0) > 0,
   });
-  const pendingSignupMembers = signupStatus?.pendingSignupMembers ?? [];
-  const deletePendingSignupMember = useDeletePendingSignupMember();
+  const { mutate: deletePendingSignupMember } = useDeletePendingSignupMember();
 
   const { data: session } = useSession();
   const currentUserId = session?.user.id;
@@ -326,23 +352,26 @@ function MembersTab({
     newRole: string;
   } | null>(null);
   const [removingMember, setRemovingMember] = useState<Member | null>(null);
-
-  const handlePaginationChange = useCallback(
-    (newPagination: { pageIndex: number; pageSize: number }) => {
-      const params = new URLSearchParams(searchParams.toString());
-      params.set("page", String(newPagination.pageIndex + 1));
-      if (newPagination.pageSize !== DEFAULT_TABLE_LIMIT) {
-        params.set("limit", String(newPagination.pageSize));
-      } else {
-        params.delete("limit");
-      }
-      router.push(`${pathname}?${params.toString()}`, { scroll: false });
-    },
-    [searchParams, router, pathname],
-  );
+  const [viewingAs, setViewingAs] = useState<Member | null>(null);
 
   const members = membersResponse?.data || [];
   const pagination = membersResponse?.pagination;
+
+  // A refused removal reads the list again. When the person is no longer on
+  // it (someone else removed them first), the dialog has nobody left to
+  // remove and closes; any other refusal leaves it open to try again.
+  const removalRefused = removeMember.isError;
+  const resetRemoval = removeMember.reset;
+  const removingMemberGone =
+    !!removingMember &&
+    !isFetching &&
+    !!membersResponse &&
+    !membersResponse.data.some((member) => member.id === removingMember.id);
+  useEffect(() => {
+    if (!removalRefused || !removingMemberGone) return;
+    setRemovingMember(null);
+    resetRemoval();
+  }, [removalRefused, removingMemberGone, resetRemoval]);
 
   /**
    * Pending-signup users are ordinary rows of the `member` table — the
@@ -354,11 +383,20 @@ function MembersTab({
    * inflated past the real member count, which in turn advertised a trailing
    * page whose offset lands beyond the last member and renders empty.
    */
-  const pendingSignupByUserId = new Map(
-    pendingSignupMembers.map((pending) => [pending.userId, pending]),
+  const pendingSignupByUserId = useMemo(
+    () =>
+      new Map(
+        (signupStatus?.pendingSignupMembers ?? []).map((pending) => [
+          pending.userId,
+          pending,
+        ]),
+      ),
+    [signupStatus?.pendingSignupMembers],
   );
-  const pendingSignupFor = (member: Member) =>
-    pendingSignupByUserId.get(member.userId);
+  const pendingSignupFor = useCallback(
+    (member: Member) => pendingSignupByUserId.get(member.userId),
+    [pendingSignupByUserId],
+  );
 
   // Show the column while the requirement is on, and keep showing it once
   // anyone is enrolled — turning the requirement off should not blind admins
@@ -378,7 +416,10 @@ function MembersTab({
    * Your own membership is never part of a selection — removing yourself from
    * the organization mid-batch would revoke the session doing the removing.
    */
-  const isSelf = (row: Member) => row.userId === currentUserId;
+  const isSelf = useCallback(
+    (row: Member) => row.userId === currentUserId,
+    [currentUserId],
+  );
 
   const filterSignature = JSON.stringify({ nameFilter, roleFilter });
   const [escalatedFor, setEscalatedFor] = useState<string | null>(null);
@@ -411,202 +452,251 @@ function MembersTab({
     ? allMatchingMembers.filter((row) => !isSelf(row)).length
     : Math.max(0, (pagination?.total ?? 0) - (members.some(isSelf) ? 1 : 0));
 
-  const columns: ColumnDef<Member>[] = [
-    createSelectColumn<Member>({
-      rowLabel: (row) => `Select ${row.email}`,
-      allLabel: "Select all users on this page",
-      canSelect: (row) => !isSelf(row),
-      disabledReason: () => "You cannot remove your own account",
-    }),
-    {
-      id: "avatar",
-      size: 40,
-      header: "",
-      cell: ({ row }) => {
-        const member = row.original;
-        const pending = pendingSignupFor(member);
-        if (pending) {
+  const columns = useMemo<ColumnDef<Member>[]>(
+    () => [
+      createSelectColumn<Member>({
+        rowLabel: (row) => `Select ${row.email}`,
+        allLabel: "Select all users on this page",
+        canSelect: (row) => !isSelf(row),
+        disabledReason: () => "You cannot remove your own account",
+      }),
+      {
+        id: "avatar",
+        size: 40,
+        header: "",
+        cell: ({ row }) => {
+          const member = row.original;
+          const initials = getInitials(member.name || member.email);
           return (
             <div className="flex items-center justify-center">
-              <div className="flex h-8 w-8 items-center justify-center rounded-full border bg-muted/40">
-                <AuthProviderIcon
-                  providerId={pending.provider}
-                  size={16}
-                  className="rounded-sm"
-                />
-              </div>
+              <Avatar className="h-8 w-8">
+                {member.image && (
+                  <AvatarImage
+                    src={member.image}
+                    alt={member.name ?? undefined}
+                  />
+                )}
+                <AvatarFallback className="text-xs">{initials}</AvatarFallback>
+              </Avatar>
             </div>
           );
-        }
-
-        const initials = getInitials(member.name || member.email);
-        return (
-          <div className="flex items-center justify-center">
-            <Avatar className="h-8 w-8">
-              {member.image && (
-                <AvatarImage
-                  src={member.image}
-                  alt={member.name ?? undefined}
-                />
-              )}
-              <AvatarFallback className="text-xs">{initials}</AvatarFallback>
-            </Avatar>
-          </div>
-        );
+        },
       },
-    },
-    {
-      id: "user",
-      header: "User",
-      cell: ({ row }) => (
-        <div className="min-w-0">
-          <div className="font-medium truncate">
-            {row.original.name || "Unknown"}
+      {
+        // Named after the API's sort column, as is `createdAt` below.
+        id: "name",
+        accessorKey: "name",
+        size: 240,
+        minSize: 136,
+        header: ({ column }) => <SortableHeader column={column} label="User" />,
+        cell: ({ row }) => (
+          <div className="min-w-0">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="font-medium truncate">
+                {row.original.name || "Unknown"}
+              </span>
+            </div>
+            <div className="text-xs text-muted-foreground truncate">
+              {row.original.email}
+            </div>
           </div>
-          <div className="text-xs text-muted-foreground truncate">
-            {row.original.email}
-          </div>
-        </div>
-      ),
-    },
-    {
-      id: "role",
-      header: "Roles",
-      cell: ({ row }) => <AssignedRoles role={row.original.role} />,
-    },
-    ...(showTwoFactorColumn
-      ? [
-          {
-            id: "twoFactor",
-            header: "2FA",
-            cell: ({ row }) =>
-              pendingSignupFor(row.original) ? (
-                <span className="text-sm text-muted-foreground">—</span>
-              ) : row.original.twoFactorEnabled ? (
-                <span
-                  className="inline-flex items-center gap-1 text-sm text-green-600 dark:text-green-500"
-                  title="Two-factor authentication enrolled"
-                >
-                  <ShieldCheck className="h-4 w-4" />
-                  <span>Enrolled</span>
-                </span>
-              ) : (
-                <span
-                  className="inline-flex items-center gap-1 text-sm text-amber-600 dark:text-amber-500"
-                  title="Not yet enrolled — signed out until they set 2FA up"
-                >
-                  <ShieldAlert className="h-4 w-4" />
-                  <span>Not enrolled</span>
-                </span>
-              ),
-          } satisfies ColumnDef<Member>,
-        ]
-      : []),
-    {
-      id: "joined",
-      header: "Joined",
-      cell: ({ row }) =>
-        pendingSignupFor(row.original) ? (
-          <span className="text-sm text-muted-foreground">
-            Pending (auto-provisioned)
-          </span>
-        ) : (
-          <span className="text-sm text-muted-foreground">
-            {formatDistanceToNow(new Date(row.original.createdAt), {
-              addSuffix: true,
-            })}
-          </span>
         ),
-    },
-    {
-      id: "actions",
-      header: "Actions",
-      enableHiding: false,
-      cell: ({ row }) => {
-        const member = row.original;
-        const pending = pendingSignupFor(member);
-        if (pending) {
+      },
+      {
+        id: "role",
+        header: "Roles",
+        size: 128,
+        enableSorting: false,
+        cell: ({ row }) => <AssignedRoles role={row.original.role} />,
+      },
+      ...(showTwoFactorColumn
+        ? [
+            {
+              id: "twoFactor",
+              header: "2FA",
+              size: 116,
+              enableSorting: false,
+              cell: ({ row }) =>
+                pendingSignupFor(row.original) ? (
+                  <span className="text-sm text-muted-foreground">—</span>
+                ) : row.original.twoFactorEnabled ? (
+                  <span
+                    className="inline-flex items-center gap-1 text-sm text-green-600 dark:text-green-500"
+                    title="Two-factor authentication enrolled"
+                  >
+                    <ShieldCheck className="h-4 w-4" />
+                    <span>Enrolled</span>
+                  </span>
+                ) : (
+                  <span
+                    className="inline-flex items-center gap-1 text-sm text-amber-600 dark:text-amber-500"
+                    title="Not yet enrolled — signed out until they set 2FA up"
+                  >
+                    <ShieldAlert className="h-4 w-4" />
+                    <span>Not enrolled</span>
+                  </span>
+                ),
+            } satisfies ColumnDef<Member>,
+          ]
+        : []),
+      {
+        id: "createdAt",
+        accessorKey: "createdAt",
+        size: 112,
+        header: ({ column }) => (
+          <SortableHeader column={column} label="Joined" />
+        ),
+        cell: ({ row }) => {
+          const member = row.original;
+          if (member.softDeleted) {
+            return (
+              <span className="text-sm text-muted-foreground">Deactivated</span>
+            );
+          }
+          const pending = pendingSignupFor(member);
+          if (pending) {
+            return (
+              <span className="text-sm text-muted-foreground">
+                {pendingSignupLabel(pending)}
+              </span>
+            );
+          }
+          return (
+            <span className="text-sm text-muted-foreground">
+              {formatDistanceToNow(new Date(member.createdAt), {
+                addSuffix: true,
+              })}
+            </span>
+          );
+        },
+      },
+      {
+        id: "actions",
+        header: "Actions",
+        size: 120,
+        enableHiding: false,
+        enableSorting: false,
+        cell: ({ row }) => {
+          const member = row.original;
+          const pending = pendingSignupFor(member);
+          if (pending) {
+            return (
+              <TableRowActions
+                itemName={member.email}
+                actions={[
+                  {
+                    icon: <Copy className="h-4 w-4" />,
+                    label: "Copy invitation link",
+                    disabled: !pending.invitationId,
+                    disabledTooltip: pending.invitationId
+                      ? undefined
+                      : "No invitation link available",
+                    onClick: async () => {
+                      if (!pending.invitationId) return;
+                      await copyToClipboard(
+                        buildInvitationLink({
+                          invitationId: pending.invitationId,
+                          email: member.email,
+                        }),
+                      );
+                      toast.success("Invitation link copied");
+                    },
+                  },
+                  {
+                    icon: <Trash2 className="h-4 w-4" />,
+                    label: "Remove user",
+                    variant: "destructive",
+                    permissions: { member: ["delete"] },
+                    onClick: () => deletePendingSignupMember(member.userId),
+                  },
+                ]}
+              />
+            );
+          }
+
+          // Every listed member except the caller can be impersonated.
+          const canImpersonateThisUser =
+            canImpersonate &&
+            !!currentUserId &&
+            member.userId !== currentUserId;
+          // Nobody removes their own account: the server refuses it, so the
+          // action is left off your own row, like its checkbox.
+          const canRemoveThisUser = !isSelf(member);
+
           return (
             <TableRowActions
               itemName={member.email}
               actions={[
                 {
-                  icon: <Copy className="h-4 w-4" />,
-                  label: "Copy invitation link",
-                  disabled: !pending.invitationId,
-                  disabledTooltip: pending.invitationId
-                    ? undefined
-                    : "No invitation link available",
-                  onClick: async () => {
-                    if (!pending.invitationId) return;
-                    const link = `${window.location.origin}/auth/sign-up-with-invitation?invitationId=${pending.invitationId}&email=${encodeURIComponent(member.email)}`;
-                    await copyToClipboard(link);
-                  },
-                },
-                {
-                  icon: <Trash2 className="h-4 w-4" />,
-                  label: "Remove pending user",
-                  variant: "destructive",
-                  permissions: { member: ["delete"] },
+                  icon: <UserCog className="h-4 w-4" />,
+                  label: "Change roles",
+                  permissions: { member: ["update"] },
                   onClick: () =>
-                    deletePendingSignupMember.mutate(member.userId),
+                    setChangingRole({ member, newRole: member.role }),
                 },
+                ...(canImpersonateThisUser
+                  ? [
+                      {
+                        icon: <Eye className="h-4 w-4" />,
+                        label: "View as user",
+                        permissions: { member: ["impersonate"] },
+                        testId: `${E2eTestId.ImpersonationViewAsButton}-${member.userId}`,
+                        // Asks first, as the Roles page does: one stray click
+                        // next to Remove would otherwise switch the session.
+                        onClick: () => setViewingAs(member),
+                      },
+                    ]
+                  : []),
+                ...(canRemoveThisUser
+                  ? [
+                      {
+                        icon: <Trash2 className="h-4 w-4" />,
+                        label: "Remove user",
+                        variant: "destructive" as const,
+                        permissions: { member: ["delete"] as const },
+                        onClick: () => setRemovingMember(member),
+                      },
+                    ]
+                  : []),
               ]}
             />
           );
-        }
-
-        // Every listed member except the caller can be impersonated.
-        const canImpersonateThisUser =
-          canImpersonate && !!currentUserId && member.userId !== currentUserId;
-
-        return (
-          <TableRowActions
-            itemName={member.email}
-            actions={[
-              {
-                icon: <UserCog className="h-4 w-4" />,
-                label: "Change role",
-                permissions: { member: ["update"] },
-                onClick: () =>
-                  setChangingRole({ member, newRole: member.role }),
-              },
-              ...(canImpersonateThisUser
-                ? [
-                    {
-                      icon: <Eye className="h-4 w-4" />,
-                      label: "View as user",
-                      permissions: { member: ["impersonate"] },
-                      disabled: isImpersonatingUser,
-                      testId: `${E2eTestId.ImpersonationViewAsButton}-${member.userId}`,
-                      onClick: () => impersonateUser(member.userId),
-                    },
-                  ]
-                : []),
-              {
-                icon: <Trash2 className="h-4 w-4" />,
-                label: "Remove user",
-                variant: "destructive",
-                permissions: { member: ["delete"] },
-                onClick: () => setRemovingMember(member),
-              },
-            ]}
-          />
-        );
+        },
       },
-    },
-  ];
+    ],
+    [
+      canImpersonate,
+      currentUserId,
+      deletePendingSignupMember,
+      isSelf,
+      pendingSignupFor,
+      showTwoFactorColumn,
+    ],
+  );
+
+  const hasActiveFilters = Boolean(nameFilter || roleFilter);
+  const clearFilters = useCallback(() => {
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete("name");
+    params.delete("role");
+    params.set("page", "1");
+    const query = params.toString();
+    router.push(query ? `${pathname}?${query}` : pathname, {
+      scroll: false,
+    });
+  }, [pathname, router, searchParams]);
 
   return (
     <BulkActionsScope>
       <CollectionFilters>
         <FilterBar
+          onClearFilters={hasActiveFilters ? clearFilters : undefined}
           actions={
             <TabButtons activeTab={activeTab} onTabChange={onTabChange} />
           }
           search={
             <SearchInput
-              isLoading={isFetching}
+              isLoading={isSearchLoading}
               objectNamePlural="users"
               searchFields={["name", "email"]}
               paramName="name"
@@ -631,6 +721,7 @@ function MembersTab({
               members
                 .filter((row) => !isSelf(row))
                 .every((row) => effectiveRowSelection[row.id]),
+            pageCount: pageSelection.length,
             active: allMatchingSelected,
             onSelectAll: () => setEscalatedFor(filterSignature),
             matchDescription: nameFilter
@@ -652,9 +743,32 @@ function MembersTab({
         <DataTable
           columns={columns}
           data={members}
+          // A deactivated user is greyed out, except the row menu that
+          // removes them; hovering the row says why.
+          getRowClassName={(member) =>
+            member.softDeleted
+              ? "[&>td:not(:last-child)]:opacity-50"
+              : undefined
+          }
+          getRowTooltip={(member) =>
+            member.softDeleted
+              ? deactivatedUserNote(member.softDeleted)
+              : undefined
+          }
           rowSelection={effectiveRowSelection}
           onRowSelectionChange={onRowSelectionChange}
           hideSelectedCount
+          sorting={[
+            { id: sorting.sortBy, desc: sorting.sortDirection === "desc" },
+          ]}
+          onSortingChange={([next]) =>
+            updateQueryParams({
+              page: "1",
+              sortBy: next?.id ?? null,
+              sortDirection: next ? (next.desc ? "desc" : "asc") : null,
+            })
+          }
+          manualSorting
           manualPagination
           getRowId={(row) => row.id}
           pagination={{
@@ -664,16 +778,20 @@ function MembersTab({
           }}
           onPaginationChange={handlePaginationChange}
           isLoading={isFetching}
-          hasActiveFilters={Boolean(nameFilter || roleFilter)}
-          onClearFilters={() => {
-            const params = new URLSearchParams(searchParams.toString());
-            params.delete("name");
-            params.delete("role");
-            params.set("page", "1");
-            router.push(`${pathname}?${params.toString()}`, {
-              scroll: false,
-            });
-          }}
+          emptyIcon={Users}
+          emptyMessage="No users yet"
+          filteredEmptyMessage="No users match your filters"
+          emptyDescription="Invite people to give them access to this organization."
+          hasActiveFilters={hasActiveFilters}
+          onClearFilters={clearFilters}
+          fixedWidthColumnIds={[
+            "avatar",
+            "role",
+            "twoFactor",
+            "createdAt",
+            "actions",
+          ]}
+          flexibleColumnIds={["name"]}
         />
       </LoadingWrapper>
       {/* Change Role Dialog */}
@@ -703,16 +821,14 @@ function MembersTab({
         />
       )}
 
-      {bulkRemoveOpen && (
-        <DeleteConfirmDialog
-          open={bulkRemoveOpen}
-          onOpenChange={setBulkRemoveOpen}
-          title="Remove users"
-          description={`Remove ${selectedMembers.length} ${
-            selectedMembers.length === 1 ? "user" : "users"
-          } from the organization? Pending invitations are withdrawn; accepted members lose access.`}
+      {/* The bulk Remove asks what the row's Remove asks: who takes over
+          what the members share, with a preview of what is deleted. */}
+      {bulkRemoveOpen && selectedMembers.length > 0 && (
+        <RemoveUserDialog
+          members={selectedMembers}
           isPending={bulkDeleteMembers.isPending}
-          onConfirm={() => {
+          onOpenChange={setBulkRemoveOpen}
+          onConfirm={(newOwnerId) => {
             const labels = new Map(
               selectedMembers.map((member) => [
                 pendingSignupFor(member)
@@ -722,11 +838,14 @@ function MembersTab({
               ]),
             );
             bulkDeleteMembers.mutate(
-              selectedMembers.map((member) =>
-                pendingSignupFor(member)
-                  ? { kind: "pendingSignup" as const, id: member.userId }
-                  : { kind: "member" as const, id: member.id },
-              ),
+              {
+                targets: selectedMembers.map((member) =>
+                  pendingSignupFor(member)
+                    ? { kind: "pendingSignup" as const, id: member.userId }
+                    : { kind: "member" as const, id: member.id },
+                ),
+                newOwnerId,
+              },
               {
                 onSuccess: (outcome) => {
                   reportBulkOutcome({
@@ -741,24 +860,40 @@ function MembersTab({
               },
             );
           }}
-          confirmLabel="Remove users"
-          pendingLabel="Removing..."
         />
       )}
 
       {removingMember && (
-        <DeleteConfirmDialog
-          open={!!removingMember}
-          onOpenChange={(open) => !open && setRemovingMember(null)}
-          title="Remove User"
-          description={`Are you sure you want to remove ${removingMember.name || removingMember.email} from the organization? This action cannot be undone.`}
+        <RemoveUserDialog
+          members={[removingMember]}
           isPending={removeMember.isPending}
-          onConfirm={async () => {
-            await removeMember.mutateAsync(removingMember.id);
-            setRemovingMember(null);
-          }}
-          confirmLabel="Remove"
-          pendingLabel="Removing..."
+          onOpenChange={(open) => !open && setRemovingMember(null)}
+          onConfirm={(newOwnerId) =>
+            // A refusal is toasted by the mutation and leaves the dialog open.
+            removeMember.mutate(
+              { memberId: removingMember.id, newOwnerId },
+              { onSuccess: () => setRemovingMember(null) },
+            )
+          }
+        />
+      )}
+
+      {viewingAs && (
+        <DeleteConfirmDialog
+          open
+          onOpenChange={(open) => !open && setViewingAs(null)}
+          title={`View the app as ${viewingAs.name || viewingAs.email}?`}
+          description={
+            <>
+              You see the app with their permissions for one hour, or until you
+              click <em>Return to admin</em> in the banner.
+            </>
+          }
+          isPending={isImpersonatingUser}
+          onConfirm={() => impersonateUser(viewingAs.userId)}
+          confirmLabel="View as user"
+          pendingLabel="Switching..."
+          confirmVariant="default"
         />
       )}
     </BulkActionsScope>
@@ -814,6 +949,7 @@ function ChangeRoleDialog({
   isPending: boolean;
 }) {
   const [selectedRole, setSelectedRole] = useState(member.role);
+  const roleNames = useRoleNames();
 
   useEffect(() => {
     setSelectedRole(member.role);
@@ -823,7 +959,7 @@ function ChangeRoleDialog({
     <FormDialog
       open={open}
       onOpenChange={onOpenChange}
-      title="Change Roles"
+      title="Change roles"
       description={
         <>
           Update the roles for{" "}
@@ -832,7 +968,8 @@ function ChangeRoleDialog({
           </span>
         </>
       }
-      size="small"
+      // Wide enough for the role picker's menu, which a small dialog is not.
+      size="medium"
     >
       <DialogBody className="space-y-4">
         <RoleSelect
@@ -847,7 +984,7 @@ function ChangeRoleDialog({
         />
         <RoleAssignmentBlockedNotice
           error={error}
-          name={formatRoleName(selectedRole)}
+          name={roleNames(selectedRole).join(", ")}
         />
       </DialogBody>
       <DialogStickyFooter>
@@ -858,7 +995,7 @@ function ChangeRoleDialog({
           onClick={() => onConfirm(selectedRole)}
           disabled={isPending || selectedRole === member.role}
         >
-          {isPending ? "Updating..." : "Update Roles"}
+          {isPending ? "Updating..." : "Update roles"}
         </Button>
       </DialogStickyFooter>
     </FormDialog>
@@ -876,113 +1013,174 @@ function InvitationsTab({
   activeTab: string;
   onTabChange: (tab: string) => void;
 }) {
-  const searchParams = useSearchParams();
-  const router = useRouter();
-  const pathname = usePathname();
-
-  const pageFromUrl = searchParams.get("page");
-  const limitFromUrl = searchParams.get("limit");
-  const pageIndex = Number(pageFromUrl || "1") - 1;
-  const pageSize = Number(limitFromUrl) || DEFAULT_TABLE_LIMIT;
-  const offset = pageIndex * pageSize;
+  const { searchParams, pageIndex, pageSize, offset, updateQueryParams } =
+    useDataTableQueryParams({ legacyPageSizeParam: LEGACY_PAGE_SIZE_PARAM });
+  const emailFilter = searchParams.get("name") || "";
 
   const {
     data: invitationsResponse,
     isPending,
     isFetching,
   } = useInvitationsPaginated({
+    email: emailFilter || undefined,
     limit: pageSize,
     offset,
   });
+  const [settledEmailFilter, setSettledEmailFilter] = useState(emailFilter);
+  useEffect(() => {
+    if (!isFetching) {
+      setSettledEmailFilter(emailFilter);
+    }
+  }, [emailFilter, isFetching]);
+  const isSearchLoading = isFetching && emailFilter !== settledEmailFilter;
 
   const cancelInvitation = useCancelInvitationMutation();
   const [cancellingInvitation, setCancellingInvitation] =
     useState<Invitation | null>(null);
 
   const handlePaginationChange = useCallback(
-    (newPagination: { pageIndex: number; pageSize: number }) => {
-      const params = new URLSearchParams(searchParams.toString());
-      params.set("page", String(newPagination.pageIndex + 1));
-      params.set("tab", "invitations");
-      if (newPagination.pageSize !== DEFAULT_TABLE_LIMIT) {
-        params.set("limit", String(newPagination.pageSize));
-      } else {
-        params.delete("limit");
-      }
-      router.push(`${pathname}?${params.toString()}`, { scroll: false });
+    (
+      newPagination: { pageIndex: number; pageSize: number },
+      change?: PaginationChange,
+    ) => {
+      updateQueryParams(
+        {
+          page: String(newPagination.pageIndex + 1),
+          pageSize: String(newPagination.pageSize),
+          [LEGACY_PAGE_SIZE_PARAM]: null,
+          tab: "invitations",
+        },
+        { history: paginationHistoryMode(change) },
+      );
     },
-    [searchParams, router, pathname],
+    [updateQueryParams],
   );
 
   const invitations = invitationsResponse?.data || [];
   const pagination = invitationsResponse?.pagination;
 
-  const columns: ColumnDef<Invitation>[] = [
-    {
-      id: "email",
-      header: "Email",
-      cell: ({ row }) => (
-        <span className="font-medium">{row.original.email}</span>
-      ),
-    },
-    {
-      id: "role",
-      header: "Roles",
-      cell: ({ row }) => <AssignedRoles role={row.original.role ?? "member"} />,
-    },
-    {
-      id: "status",
-      header: "Status",
-      cell: ({ row }) => {
-        const isExpired = new Date(row.original.expiresAt) < new Date();
-        return (
-          <Badge variant={isExpired ? "destructive" : "secondary"}>
-            {isExpired
-              ? "Expired"
-              : row.original.status.charAt(0).toUpperCase() +
-                row.original.status.slice(1).toLowerCase()}
-          </Badge>
-        );
+  const columns = useMemo<ColumnDef<Invitation>[]>(
+    () => [
+      {
+        id: "email",
+        header: "Email",
+        size: 260,
+        minSize: 148,
+        cell: ({ row }) => (
+          <span
+            title={row.original.email}
+            className="block max-w-[16rem] truncate font-medium sm:max-w-[26rem]"
+          >
+            {row.original.email}
+          </span>
+        ),
       },
-    },
-    {
-      id: "expires",
-      header: "Expires",
-      cell: ({ row }) => (
-        <span className="text-sm text-muted-foreground">
-          {formatDistanceToNow(new Date(row.original.expiresAt), {
-            addSuffix: true,
-          })}
-        </span>
-      ),
-    },
-    {
-      id: "actions",
-      header: "Actions",
-      enableHiding: false,
-      cell: ({ row }) => (
-        <TableRowActions
-          itemName={row.original.email}
-          actions={[
-            {
-              icon: <Trash2 className="h-4 w-4" />,
-              label: "Cancel invitation",
-              variant: "destructive",
-              permissions: { invitation: ["cancel"] },
-              onClick: () => setCancellingInvitation(row.original),
-            },
-          ]}
-        />
-      ),
-    },
-  ];
+      {
+        id: "role",
+        header: "Roles",
+        size: 124,
+        cell: ({ row }) => (
+          <AssignedRoles role={row.original.role ?? "member"} />
+        ),
+      },
+      {
+        id: "status",
+        header: "Status",
+        size: 92,
+        cell: ({ row }) => {
+          const expired = isExpired(row.original);
+          return (
+            <Badge variant={expired ? "destructive" : "secondary"}>
+              {expired
+                ? "Expired"
+                : row.original.status.charAt(0).toUpperCase() +
+                  row.original.status.slice(1).toLowerCase()}
+            </Badge>
+          );
+        },
+      },
+      {
+        id: "expires",
+        header: "Expires",
+        size: 108,
+        cell: ({ row }) => (
+          <span className="text-sm text-muted-foreground">
+            {formatDistanceToNow(new Date(row.original.expiresAt), {
+              addSuffix: true,
+            })}
+          </span>
+        ),
+      },
+      {
+        id: "actions",
+        header: "Actions",
+        size: 88,
+        enableHiding: false,
+        cell: ({ row }) => (
+          <TableRowActions
+            itemName={row.original.email}
+            actions={[
+              // The link is shown once when the invitation is created; this is
+              // the way back to it, so nobody has to cancel and invite again.
+              {
+                icon: <Copy className="h-4 w-4" />,
+                label: "Copy invitation link",
+                disabled: isExpired(row.original),
+                disabledTooltip: isExpired(row.original)
+                  ? "This invitation has expired"
+                  : undefined,
+                onClick: async () => {
+                  await copyToClipboard(
+                    buildInvitationLink({
+                      invitationId: row.original.id,
+                      email: row.original.email,
+                    }),
+                  );
+                  toast.success("Invitation link copied");
+                },
+              },
+              {
+                icon: <Trash2 className="h-4 w-4" />,
+                label: "Cancel invitation",
+                variant: "destructive",
+                permissions: { invitation: ["cancel"] },
+                onClick: () => setCancellingInvitation(row.original),
+              },
+            ]}
+          />
+        ),
+      },
+    ],
+    [],
+  );
+
+  const hasActiveFilters = Boolean(emailFilter);
+  const clearFilters = useCallback(
+    () =>
+      updateQueryParams({
+        name: null,
+        page: "1",
+        tab: "invitations",
+      }),
+    [updateQueryParams],
+  );
 
   return (
     <div>
       <CollectionFilters>
         <FilterBar
+          onClearFilters={hasActiveFilters ? clearFilters : undefined}
           actions={
             <TabButtons activeTab={activeTab} onTabChange={onTabChange} />
+          }
+          search={
+            <SearchInput
+              isLoading={isSearchLoading}
+              objectNamePlural="invitations"
+              searchFields={["email"]}
+              paramName="name"
+              className={filterSearchClass}
+            />
           }
         />
       </CollectionFilters>
@@ -1000,7 +1198,13 @@ function InvitationsTab({
           onPaginationChange={handlePaginationChange}
           isLoading={isFetching}
           emptyIcon={Users}
-          emptyMessage="No invitations"
+          emptyMessage="No invitations yet"
+          filteredEmptyMessage="No invitations match your filters"
+          emptyDescription="People you invite are listed here until they accept."
+          hasActiveFilters={hasActiveFilters}
+          onClearFilters={clearFilters}
+          fixedWidthColumnIds={["role", "status", "expires", "actions"]}
+          flexibleColumnIds={["email"]}
         />
       </LoadingWrapper>
 
@@ -1008,14 +1212,14 @@ function InvitationsTab({
         <DeleteConfirmDialog
           open={!!cancellingInvitation}
           onOpenChange={(open) => !open && setCancellingInvitation(null)}
-          title="Cancel Invitation"
+          title="Cancel invitation"
           description={`Are you sure you want to cancel the invitation for ${cancellingInvitation.email}?`}
           isPending={cancelInvitation.isPending}
           onConfirm={async () => {
             await cancelInvitation.mutateAsync(cancellingInvitation.id);
             setCancellingInvitation(null);
           }}
-          confirmLabel="Cancel Invitation"
+          confirmLabel="Cancel invitation"
           pendingLabel="Cancelling..."
         />
       )}
@@ -1026,6 +1230,29 @@ function InvitationsTab({
 // ===
 // Helpers
 // ===
+
+/** An invitation past its expiry no longer lets anyone sign up. */
+function isExpired(invitation: Invitation): boolean {
+  return new Date(invitation.expiresAt) < new Date();
+}
+
+/**
+ * The Users table's order, read from `?sortBy=` and `?sortDirection=`. A URL
+ * is typed and edited by hand, so anything but a sortable column is the
+ * default: by name, A to Z.
+ */
+function parseMemberSorting(searchParams: {
+  get: (name: string) => string | null;
+}): { sortBy: "name" | "createdAt"; sortDirection: "asc" | "desc" } {
+  const sortBy = searchParams.get("sortBy");
+  if (sortBy !== "name" && sortBy !== "createdAt")
+    return { sortBy: "name", sortDirection: "asc" };
+  return {
+    sortBy,
+    sortDirection:
+      searchParams.get("sortDirection") === "desc" ? "desc" : "asc",
+  };
+}
 
 function toBulkOutcome(
   outcome: {
@@ -1053,3 +1280,6 @@ function getInitials(name: string): string {
     .map((part) => part[0].toUpperCase())
     .join("");
 }
+
+/** Links to this page carried the page size as `limit` before `pageSize`. */
+const LEGACY_PAGE_SIZE_PARAM = "limit";

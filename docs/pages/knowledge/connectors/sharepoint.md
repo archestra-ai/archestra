@@ -2,8 +2,9 @@
 title: SharePoint
 description: Connect SharePoint documents to Knowledge and configure source access
 order: 8
-lastUpdated: 2026-10-05
 ---
+
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Let agents answer from SharePoint Online documents and site pages, with a link to each source.
 

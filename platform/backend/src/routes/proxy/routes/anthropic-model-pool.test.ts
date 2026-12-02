@@ -23,7 +23,6 @@ import anthropicProxyRoutes from "./anthropic";
 // member is Z.ai on the OpenAI wire. The credential maps no Anthropic key:
 // the pool added to the virtual key, or granted to the OAuth client, lets it in.
 // Only the HTTP upstream is mocked.
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper.
 const server = useMswServer();
 setupTestCacheManager();
 const zaiOrigin = "https://zai.example.test/api/paas/v4";

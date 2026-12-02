@@ -15,8 +15,6 @@ import {
   ShieldAlert,
   XCircle,
 } from "lucide-react";
-import dynamic from "next/dynamic";
-import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
@@ -51,7 +49,9 @@ import {
   usePublicEnterpriseCoreActive,
 } from "@/lib/config/config.query";
 import { getFrontendDocsUrl } from "@/lib/docs/docs";
+import dynamic from "@/lib/dynamic";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { useSearchParams } from "@/lib/navigation";
 import {
   RequirePendingTwoFactorChallenge,
   RequireSession,
@@ -62,7 +62,7 @@ import { TwoFactorSetupView } from "./two-factor-setup-view";
 import { TwoFactorView } from "./two-factor-view";
 
 const IdentityProviderSelector = dynamic(() =>
-  // biome-ignore lint/style/noRestrictedImports: dual-licensed at request time
+  // oxlint-disable-next-line no-restricted-imports -- dual-licensed at request time
   import("@/components/identity-provider-selector.ee").then((m) => ({
     default: m.IdentityProviderSelector,
   })),
@@ -82,6 +82,11 @@ const SSO_ERROR_MESSAGES: Record<string, { title: string; message: string }> = {
     title: "Account Not Linked",
     message:
       "Your SSO account could not be linked to an existing account. Please contact your administrator to verify the SSO provider configuration.",
+  },
+  account_deactivated: {
+    title: "Account Deactivated",
+    message:
+      "Your account was deactivated in your identity provider. Contact your administrator.",
   },
   sso_subject_conflict: {
     title: "Account Belongs to Someone Else",
@@ -600,7 +605,7 @@ function SignInView({ callbackURL }: { callbackURL?: string }) {
         <CardHeader>
           <CardTitle className="text-xl">Sign In</CardTitle>
           <CardDescription>
-            Enter your email below to login to your account
+            Enter your email below to sign in to your account
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -618,7 +623,11 @@ function SignInView({ callbackURL }: { callbackURL?: string }) {
                     <FormControl>
                       <Input
                         type="email"
+                        inputMode="email"
                         autoComplete="email"
+                        autoCorrect="off"
+                        autoCapitalize="none"
+                        spellCheck={false}
                         disabled={signIn.isPending}
                         {...field}
                       />
@@ -679,7 +688,7 @@ function SignInCardShell() {
       <CardHeader>
         <CardTitle className="text-xl">Sign In</CardTitle>
         <CardDescription>
-          Enter your email below to login to your account
+          Enter your email below to sign in to your account
         </CardDescription>
       </CardHeader>
       <CardContent>

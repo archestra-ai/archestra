@@ -15,9 +15,9 @@ import {
   Sparkles,
   TriangleAlert,
 } from "lucide-react";
-import Image from "next/image";
 import { useMemo } from "react";
 import { PromptInputButton } from "@/components/ai-elements/prompt-input";
+import Image from "@/components/image";
 import { PROVIDER_CONFIG } from "@/components/llm-provider-api-key-form";
 import { SubscriptionBrandIcon } from "@/components/subscription-brand-icon";
 import { SubscriptionReconnectNotice } from "@/components/subscription-reconnect-notice";
@@ -135,7 +135,9 @@ export function LlmProviderApiKeyDropdown({
   triggerAriaLabel,
   popoverClassName,
   popoverPortal = true,
-  searchPlaceholder = "Search API Keys...",
+  // One name for the thing this picker picks, in the trigger ("Select provider
+  // key..."), the search box and the group heading alike.
+  searchPlaceholder = "Search provider keys...",
   emptyTriggerLabel,
   triggerTestId,
   showChatTestIds = false,
@@ -151,16 +153,22 @@ export function LlmProviderApiKeyDropdown({
   onSelectPool,
   autoRouters = [],
 }: LlmProviderApiKeyDropdownProps) {
-  const { enterprisePlanName } = useModelProviderCatalog();
+  const { enterprisePlanName, isKeyHidden } = useModelProviderCatalog();
+  // A filter bar (it offers "All …") lists every key that exists: its rows
+  // may come from a provider that was turned off since. A picker chooses what
+  // runs next, and a provider the organization turned off "leaves every
+  // picker" (Settings → LLM → Model providers). The current selection stays
+  // listed either way, so it can be seen and changed.
+  const isFilter = Boolean(allOptionLabel && onSelectAllOption);
   const selectableKeys = useMemo(
     () =>
       availableKeys.filter(
         (key) =>
-          !providerFilter ||
-          providerFilter(key.provider) ||
-          key.id === selectedApiKeyId,
+          key.id === selectedApiKeyId ||
+          ((!providerFilter || providerFilter(key.provider)) &&
+            (isFilter || !isKeyHidden(key))),
       ),
-    [availableKeys, providerFilter, selectedApiKeyId],
+    [availableKeys, providerFilter, selectedApiKeyId, isFilter, isKeyHidden],
   );
   const subscriptionKeys = useMemo(
     () => selectableKeys.filter(isPersonalSubscription),
@@ -318,7 +326,7 @@ export function LlmProviderApiKeyDropdown({
             }
           />
           <CommandList onWheelCapture={(event) => event.stopPropagation()}>
-            <CommandEmpty>No credentials found.</CommandEmpty>
+            <CommandEmpty>No provider keys found.</CommandEmpty>
             {allOptionLabel && onSelectAllOption && (
               <CommandGroup>
                 <CommandItem onSelect={onSelectAllOption}>
@@ -508,9 +516,9 @@ export function LlmProviderApiKeyDropdown({
             )}
             {(availableProviders.length > 0 || onAddApiKey) && (
               <div className="border-t px-3 pb-1 pt-2 text-xs">
-                <div className="font-medium text-foreground">API keys</div>
+                <div className="font-medium text-foreground">Provider keys</div>
                 <div className="text-muted-foreground">
-                  Stored credentials shared through permissions
+                  Stored keys shared through permissions
                 </div>
               </div>
             )}

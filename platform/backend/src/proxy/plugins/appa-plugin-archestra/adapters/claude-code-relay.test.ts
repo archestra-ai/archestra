@@ -148,38 +148,38 @@ describe("claudeCodeRelayArrivals", () => {
     expect(JSON.stringify(request)).not.toContain("Checked");
   });
 
-  test.for([
-    false,
-    true,
-  ])("a balanced breakout withholds the peer block and keeps a separate human block (wrapped=%s)", (wrapped) => {
-    const peerText = [
-      teammateMessage("auditor@team", "Checked"),
-      "PRIVATE",
-      teammateMessage("auditor@team", "ok"),
-    ].join("\n");
-    const request = {
-      messages: [
-        {
-          role: "user",
-          content: [
-            { type: "text", text: "Review the nightly report" },
-            {
-              type: "text",
-              text: wrapped ? teammateBatch(peerText) : peerText,
-            },
-          ],
-        },
-      ],
-    };
-    const arrivals = claudeCodeRelayArrivals(request);
-    expect(arrivals.map((arrival) => arrival.kind)).toEqual(["session"]);
-    arrivals[0]?.admit([]);
-    const rendered = JSON.stringify(request);
-    expect(rendered).toContain("Review the nightly report");
-    expect(rendered).not.toContain("PRIVATE");
-    expect(rendered).not.toContain("Checked");
-    expect(rendered).not.toContain("ok");
-  });
+  test.for([false, true])(
+    "a balanced breakout withholds the peer block and keeps a separate human block (wrapped=%s)",
+    (wrapped) => {
+      const peerText = [
+        teammateMessage("auditor@team", "Checked"),
+        "PRIVATE",
+        teammateMessage("auditor@team", "ok"),
+      ].join("\n");
+      const request = {
+        messages: [
+          {
+            role: "user",
+            content: [
+              { type: "text", text: "Review the nightly report" },
+              {
+                type: "text",
+                text: wrapped ? teammateBatch(peerText) : peerText,
+              },
+            ],
+          },
+        ],
+      };
+      const arrivals = claudeCodeRelayArrivals(request);
+      expect(arrivals.map((arrival) => arrival.kind)).toEqual(["session"]);
+      arrivals[0]?.admit([]);
+      const rendered = JSON.stringify(request);
+      expect(rendered).toContain("Review the nightly report");
+      expect(rendered).not.toContain("PRIVATE");
+      expect(rendered).not.toContain("Checked");
+      expect(rendered).not.toContain("ok");
+    },
+  );
 
   test("a native batch wrapper preserves separately governed messages", () => {
     const request = {
@@ -310,22 +310,22 @@ describe("claudeCodeRelayArrivals", () => {
     ['teammate_id="auditor"', "auditor"],
     ['teammate_id="mimic" teammate_id="auditor"', ""],
     ['teammate_id="bad name!"', ""],
-  ] as const)("names the sender of <teammate-message %s> as %j", ([
-    attributes,
-    sender,
-  ]) => {
-    const request = {
-      messages: [
-        {
-          role: "user",
-          content: `<teammate-message ${attributes} color="blue">\nDone\n</teammate-message>`,
-        },
-      ],
-    };
-    expect(
-      claudeCodeRelayArrivals(request).map((arrival) => arrival.from),
-    ).toEqual([sender]);
-  });
+  ] as const)(
+    "names the sender of <teammate-message %s> as %j",
+    ([attributes, sender]) => {
+      const request = {
+        messages: [
+          {
+            role: "user",
+            content: `<teammate-message ${attributes} color="blue">\nDone\n</teammate-message>`,
+          },
+        ],
+      };
+      expect(
+        claudeCodeRelayArrivals(request).map((arrival) => arrival.from),
+      ).toEqual([sender]);
+    },
+  );
 
   test("never reads an assistant turn, which only quotes a message", () => {
     const quote = teammateMessage("auditor@team", "Quoted by the model");
@@ -759,12 +759,12 @@ describe("the result of a message call", () => {
       "the end of its text",
       "Message queued for the main conversation's next turn.\n\n<system-reminder>\nThe user sent a new message\n</system-reminder>",
     ],
-  ] as const)("is a receipt with a reminder appended as %s", ([
-    _case,
-    content,
-  ]) => {
-    expect(isClaudeCodeRelayReceipt(content)).toBe(true);
-  });
+  ] as const)(
+    "is a receipt with a reminder appended as %s",
+    ([_case, content]) => {
+      expect(isClaudeCodeRelayReceipt(content)).toBe(true);
+    },
+  );
 
   test("keeps a crossed report with a reminder appended", () => {
     const content = [

@@ -14,14 +14,11 @@
  * - https://dev.to/benjamindaniel/how-to-test-your-nodejs-postgres-app-using-drizzle-pglite-4fb3
  */
 
-// Dependency-free; restores the globals an earlier file in this worker left
-// replaced before any other module captures them.
-import { pristineFetch } from "./worker-globals";
+import fs from "node:fs";
 // Filters Better Auth noise once per worker; see why it must not be per file.
 import "./quiet-console";
 // Binds the ports of the layers below before any other module loads.
 import "@/server/composition";
-import fs from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { vector } from "@electric-sql/pglite/vector";
 import { drizzle } from "drizzle-orm/pglite";
@@ -31,12 +28,18 @@ import { assertPortsBound } from "@/models/ports";
 import { clearRegisteredProcessLocalCaches } from "@/process-local-cache-registry";
 import { onDatabaseAccess } from "./database-access";
 import { getMigrationsSql, SNAPSHOT_PATH_ENV } from "./migrations-helper.js";
+// Dependency-free; restores the globals an earlier file in this worker left
+// replaced before any other module captures them.
+import { pristineFetch } from "./worker-globals";
 
 // The composition module, imported first, bound the ports of the layers
 // below; stop here if one is unbound.
 assertPortsBound();
 
 // Disable Sentry for tests - set BEFORE any config modules are loaded
+// The port the backend reaches itself on. Fixed, so a test that stubs the
+// platform's own endpoints names one address on every machine.
+process.env.ARCHESTRA_PORT = "9000";
 process.env.ARCHESTRA_SENTRY_BACKEND_DSN = "";
 process.env.ARCHESTRA_SENTRY_ENVIRONMENT = "test";
 // Silence backend pino output during unit tests while preserving logger calls for spies/assertions.
@@ -150,7 +153,7 @@ const lazyTestDb = new Proxy({} as TestDatabase, {
  * Fallback: if no snapshot is available (e.g. a tooling path that skips
  * globalSetup), replay the migrations eagerly so the suite still works.
  */
-// biome-ignore lint/correctness/noEmptyPattern: Vitest requires a destructured context before the suite argument.
+// oxlint-disable-next-line no-empty-pattern -- Vitest requires a destructured context before the suite argument.
 beforeAll(async ({}, suite) => {
   completedRollbackTests = 0;
   databaseTouched = false;
@@ -219,9 +222,8 @@ beforeEach(async ({ task }) => {
   // controller would answer differently from CI. Default to "not installed";
   // a test that needs it either overrides this spy or restores it to exercise
   // real detection. Imported here, after the test file's mocks are applied.
-  const { agentSandboxApi } = await import(
-    "../k8s/agent-runtime/sandbox-api.js"
-  );
+  const { agentSandboxApi } =
+    await import("../k8s/agent-runtime/sandbox-api.js");
   agentSandboxApi.reset();
   vi.spyOn(agentSandboxApi, "isInstalled", "get").mockReturnValue(false);
 

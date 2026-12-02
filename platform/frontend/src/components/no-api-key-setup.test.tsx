@@ -54,7 +54,7 @@ describe("NoApiKeySetup", () => {
       screen.getByRole("button", { name: "Sign in with Grok" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Add API Key" }),
+      screen.getByRole("button", { name: "Add API key" }),
     ).toBeInTheDocument();
 
     await user.click(
@@ -82,7 +82,7 @@ describe("NoApiKeySetup", () => {
       screen.getByRole("button", { name: "Sign in with ChatGPT" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Add API Key" }),
+      screen.getByRole("button", { name: "Add API key" }),
     ).toBeInTheDocument();
   });
 
@@ -114,6 +114,29 @@ describe("NoApiKeySetup", () => {
     ).toBeInTheDocument();
   });
 
+  it("follows each personal subscription's own switch and name, apart from API keys", () => {
+    vi.mocked(useOrganization).mockReturnValue({
+      data: {
+        modelProviderOverrides: {
+          openai: { plans: { personal: { hidden: true } } },
+          xai: { plans: { personal: { displayName: "Company Grok" } } },
+        },
+      },
+    } as unknown as ReturnType<typeof useOrganization>);
+
+    render(<NoApiKeySetup />);
+
+    expect(
+      screen.queryByRole("button", { name: "Sign in with ChatGPT" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Sign in with Company Grok" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Add API key" }),
+    ).toBeInTheDocument();
+  });
+
   it("offers nothing to add when every provider is turned off", () => {
     vi.mocked(useOrganization).mockReturnValue({
       data: {
@@ -126,7 +149,7 @@ describe("NoApiKeySetup", () => {
     render(<NoApiKeySetup />);
 
     expect(
-      screen.queryByRole("button", { name: "Add API Key" }),
+      screen.queryByRole("button", { name: "Add API key" }),
     ).not.toBeInTheDocument();
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
     expect(

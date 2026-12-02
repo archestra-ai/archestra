@@ -22,7 +22,7 @@ const location = {
     for (const listener of location.listeners) listener();
   },
 };
-vi.mock("next/navigation", () => ({
+vi.mock("@/lib/navigation", () => ({
   usePathname: () => "/connections/logs",
   useRouter: () => ({ push: location.push, replace: location.push }),
   useSearchParams: () =>
@@ -58,6 +58,7 @@ function member(overrides: Partial<AgentAdoptionMember>): AgentAdoptionMember {
 const adoption: AgentAdoption = {
   since: window.startDate,
   until: latest,
+  memberCount: 3,
   members: [
     member({
       gatewayUses: [

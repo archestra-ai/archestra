@@ -11,7 +11,6 @@ import {
 import userEvent from "@testing-library/user-event";
 import { delay, HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { useRouter, useSearchParams } from "next/navigation";
 import {
   afterAll,
   afterEach,
@@ -25,9 +24,10 @@ import {
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useTeamLimitAccess } from "@/lib/limits-access";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import OrganizationCostsPage from "./page";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/limits-access");
 vi.mock("@/lib/hooks/use-app-name");
 vi.mock("@/lib/auth/auth.query");
@@ -278,35 +278,38 @@ describe("OrganizationCostsPage", () => {
     [-1.25, "-$1.25"],
     [0, "$0.00"],
     [0.000125, "$0.000125"],
-  ])("explores net cache savings over time, preserving %s", async (net, formatted) => {
-    savings = {
-      ...savings,
-      totalCacheSavings: net,
-      totalSavings: 999,
-      timeSeries: [
-        {
-          timestamp: "2026-01-01T00:00:00Z",
-          cacheSavings: net,
-          actualCost: 8.25,
-        },
-      ],
-    };
-    show();
-    await metric("Net cache savings");
-    const explorer = screen.getByRole("region", { name: "Cost explorer" });
-    await waitFor(() =>
-      expect(within(explorer).getAllByText(formatted).length).toBeGreaterThan(
-        0,
-      ),
-    );
-    expect(
-      within(explorer).getByRole("button", { name: "by Time" }),
-    ).toBeVisible();
-    expect(
-      within(explorer).getByText(/subscription usage is excluded/),
-    ).toBeVisible();
-    expect(within(explorer).queryByText("$999.00")).not.toBeInTheDocument();
-  });
+  ])(
+    "explores net cache savings over time, preserving %s",
+    async (net, formatted) => {
+      savings = {
+        ...savings,
+        totalCacheSavings: net,
+        totalSavings: 999,
+        timeSeries: [
+          {
+            timestamp: "2026-01-01T00:00:00Z",
+            cacheSavings: net,
+            actualCost: 8.25,
+          },
+        ],
+      };
+      show();
+      await metric("Net cache savings");
+      const explorer = screen.getByRole("region", { name: "Cost explorer" });
+      await waitFor(() =>
+        expect(within(explorer).getAllByText(formatted).length).toBeGreaterThan(
+          0,
+        ),
+      );
+      expect(
+        within(explorer).getByRole("button", { name: "by Time" }),
+      ).toBeVisible();
+      expect(
+        within(explorer).getByText(/subscription usage is excluded/),
+      ).toBeVisible();
+      expect(within(explorer).queryByText("$999.00")).not.toBeInTheDocument();
+    },
+  );
 
   it("holds placeholders rather than zeros until statistics arrive", async () => {
     pending = true;

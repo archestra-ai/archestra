@@ -54,7 +54,18 @@ export async function initializeManagedPlaywrightRuntime(): Promise<void> {
 }
 
 /** Serialize setting transitions and startup cleanup across replicas. A failed
- * cleanup leaves the policy disabled and the install active for a safe retry. */
+ * cleanup leaves the policy disabled and the install active for a safe retry.
+ *
+ * A deployment without Kubernetes has no browser runtime to start or stop, so
+ * there the setting is only stored: nothing a retry could finish is left
+ * behind, and the save must not be reported as failed. The installs stay as
+ * they are; a process that later starts with Kubernetes applies the stored
+ * setting from {@link initializeManagedPlaywrightRuntime}.
+ *
+ * That holds only where no cluster exists. A runtime that failed to start, or
+ * was shut down, on a deployment with Kubernetes may still have browser pods:
+ * there a disable still attempts the teardown and reports one it could not
+ * finish. */
 export async function reconcileManagedPlaywrightSetting(params?: {
   organizationId: string;
   settings: Partial<Organization>;
@@ -79,6 +90,7 @@ export async function reconcileManagedPlaywrightSetting(params?: {
         await OrganizationModel.invalidateSettingsCaches(params.organizationId);
       if (params && !organization)
         throw new ApiError(404, "Organization not found");
+      if (mcpServerRuntimeManager.hasNoCluster) return organization;
       if (await PlaywrightRuntimeModel.isEnabled()) {
         if (params) {
           const servers = await PlaywrightRuntimeModel.reconcileAll();

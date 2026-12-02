@@ -16,7 +16,6 @@ import {
   SkillSelectionEditor,
   type SkillSelectionItem,
 } from "@/components/skill-selection-editor";
-import { skillSourceLabel } from "@/components/skill-source-badge";
 import { Button } from "@/components/ui/button";
 import {
   type AgentActivationSkillReference,
@@ -583,4 +582,15 @@ function diffReferences(
         : [{ op: "remove" as const, disposition, reference }],
     ),
   ];
+}
+
+function skillSourceLabel(source: "native" | "external_mcp" | "plugin") {
+  switch (source) {
+    case "native":
+      return "Skill library";
+    case "external_mcp":
+      return "MCP";
+    case "plugin":
+      return "Plugin";
+  }
 }

@@ -87,7 +87,6 @@ export function AuditEventFilter({
   // move keyboard focus with the drill-in on compact screens.
   // Only on open and on drill changes; following every focus change would
   // fight the person's own scrolling.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: see above
   useEffect(() => {
     if (!open) return;
     const frame = requestAnimationFrame(() => {
@@ -104,6 +103,7 @@ export function AuditEventFilter({
       if (compact) row?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- see above
   }, [open, drilled, compact]);
 
   useEffect(

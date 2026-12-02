@@ -1,6 +1,5 @@
 "use client";
 
-import { useSearchParams } from "next/navigation";
 import { useCallback, useMemo } from "react";
 import { toast } from "sonner";
 import { IdentityProviderIcon } from "@/components/identity-provider-icons";
@@ -9,6 +8,7 @@ import { usePublicIdentityProviders } from "@/lib/auth/identity-provider.query.e
 import { recordSsoSignInAttempt } from "@/lib/auth/sso-sign-in-attempt";
 import { authClient } from "@/lib/clients/auth/auth-client";
 import { usePublicEnterpriseCoreActive } from "@/lib/config/config.query";
+import { useSearchParams } from "@/lib/navigation";
 import {
   getValidatedCallbackURLWithDefault,
   getValidatedRedirectPath,

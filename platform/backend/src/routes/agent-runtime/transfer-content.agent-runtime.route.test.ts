@@ -24,128 +24,125 @@ describe("/api/agent-workspace-transfers/:transferId/content", () => {
     vi.spyOn(agentSandboxApi, "isInstalled", "get").mockReturnValue(true);
   });
 
-  test.for([
-    "idle",
-    "suspended",
-  ] as const)("downloads and resumes binary files while the workspace is %s", async (state, {
-    makeAgent,
-  }) => {
-    const taskId = await retainedRun({
-      makeAgent,
-      organizationId: ctx.organizationId,
-      userId: ctx.user.id,
-      state,
-    });
-    const resume = vi
-      .spyOn(agentRuntimeManager, "resumeWorkspace")
-      .mockResolvedValue(undefined);
-    const bytes = Buffer.alloc(5 * 1024 * 1024);
-    for (let index = 0; index < bytes.length; index++)
-      bytes[index] = index % 256;
-    const sha256 = createHash("sha256").update(bytes).digest("hex");
-    vi.spyOn(
-      agentRuntimeManager,
-      "runWorkspaceTransferCommand",
-    ).mockResolvedValue({
-      transfer_id: "binary-snapshot",
-      path: "artifacts/archive.tar.gz",
-      size: bytes.length,
-      sha256,
-      ino: "1",
-      mtime_ns: "1",
-    });
-    vi.spyOn(
-      agentRuntimeManager,
-      "readWorkspaceTransferRange",
-    ).mockImplementation(async ({ offset }) => ({
-      stdout: Readable.from([bytes.subarray(offset)]),
-      completed: Promise.resolve(),
-    }));
-    const started = await ctx.app.inject({
-      method: "POST",
-      url: `/api/agent-runs/${taskId}/workspace/transfers`,
-      payload: { direction: "download", path: "artifacts/archive.tar.gz" },
-    });
-    expect(started.statusCode, started.body).toBe(200);
-    const { token, contentUrl } = started.json();
-    for (const offset of [0, 1024]) {
+  test.for(["idle", "suspended"] as const)(
+    "downloads and resumes binary files while the workspace is %s",
+    async (state, { makeAgent }) => {
+      const taskId = await retainedRun({
+        makeAgent,
+        organizationId: ctx.organizationId,
+        userId: ctx.user.id,
+        state,
+      });
+      const resume = vi
+        .spyOn(agentRuntimeManager, "resumeWorkspace")
+        .mockResolvedValue(undefined);
+      const bytes = Buffer.alloc(5 * 1024 * 1024);
+      for (let index = 0; index < bytes.length; index++)
+        bytes[index] = index % 256;
+      const sha256 = createHash("sha256").update(bytes).digest("hex");
+      vi.spyOn(
+        agentRuntimeManager,
+        "runWorkspaceTransferCommand",
+      ).mockResolvedValue({
+        transfer_id: "binary-snapshot",
+        path: "artifacts/archive.tar.gz",
+        size: bytes.length,
+        sha256,
+        ino: "1",
+        mtime_ns: "1",
+      });
+      vi.spyOn(
+        agentRuntimeManager,
+        "readWorkspaceTransferRange",
+      ).mockImplementation(async ({ offset }) => ({
+        stdout: Readable.from([bytes.subarray(offset)]),
+        completed: Promise.resolve(),
+      }));
+      const started = await ctx.app.inject({
+        method: "POST",
+        url: `/api/agent-runs/${taskId}/workspace/transfers`,
+        payload: { direction: "download", path: "artifacts/archive.tar.gz" },
+      });
+      expect(started.statusCode, started.body).toBe(200);
+      const { token, contentUrl } = started.json();
+      for (const offset of [0, 1024]) {
+        const response = await ctx.app.inject({
+          method: "GET",
+          url: contentUrl,
+          headers: {
+            authorization: `Bearer ${token}`,
+            ...(offset ? { range: `bytes=${offset}-` } : {}),
+          },
+        });
+        expect(response.statusCode, response.body.slice(0, 500)).toBe(
+          offset ? 206 : 200,
+        );
+        expect(response.rawPayload.equals(bytes.subarray(offset))).toBe(true);
+        expect(response.headers.etag).toBe(`"${sha256}"`);
+      }
+      expect(resume).toHaveBeenCalledTimes(state === "suspended" ? 1 : 0);
+    },
+  );
+
+  test.for([409, 500])(
+    "a failed download preserves its %i error before any bytes are sent",
+    async (statusCode, { makeAgent }) => {
+      const taskId = await retainedRun({
+        makeAgent,
+        organizationId: ctx.organizationId,
+        userId: ctx.user.id,
+      });
+      vi.spyOn(
+        agentRuntimeManager,
+        "runWorkspaceTransferCommand",
+      ).mockResolvedValue({
+        transfer_id: "unavailable-snapshot",
+        path: "artifacts/archive.tar.gz",
+        size: 5 * 1024 * 1024,
+        sha256: "a".repeat(64),
+        ino: "1",
+        mtime_ns: "1",
+      });
+      vi.spyOn(
+        agentRuntimeManager,
+        "readWorkspaceTransferRange",
+      ).mockImplementation(async () => ({
+        stdout: new Readable({
+          read() {
+            this.destroy(
+              statusCode === 409
+                ? new ApiError(409, "The pinned export is no longer available")
+                : new Error("The pinned export is no longer available"),
+            );
+          },
+        }),
+        completed: Promise.resolve(),
+      }));
+      const started = await ctx.app.inject({
+        method: "POST",
+        url: `/api/agent-runs/${taskId}/workspace/transfers`,
+        payload: { direction: "download", path: "artifacts/archive.tar.gz" },
+      });
+      expect(started.statusCode, started.body).toBe(200);
+      const { token, contentUrl } = started.json();
       const response = await ctx.app.inject({
         method: "GET",
         url: contentUrl,
-        headers: {
-          authorization: `Bearer ${token}`,
-          ...(offset ? { range: `bytes=${offset}-` } : {}),
-        },
+        headers: { authorization: `Bearer ${token}`, range: "bytes=1024-" },
       });
-      expect(response.statusCode, response.body.slice(0, 500)).toBe(
-        offset ? 206 : 200,
+      expect(response.statusCode, response.body).toBe(statusCode);
+      expect(response.json()).toMatchObject({
+        error: { message: "The pinned export is no longer available" },
+      });
+      expect(response.headers["content-type"]).toContain("application/json");
+      expect(response.headers["content-range"]).toBeUndefined();
+      expect(response.headers.etag).toBeUndefined();
+      expect(response.headers["accept-ranges"]).toBeUndefined();
+      expect(Number(response.headers["content-length"])).toBe(
+        response.rawPayload.length,
       );
-      expect(response.rawPayload.equals(bytes.subarray(offset))).toBe(true);
-      expect(response.headers.etag).toBe(`"${sha256}"`);
-    }
-    expect(resume).toHaveBeenCalledTimes(state === "suspended" ? 1 : 0);
-  });
-
-  test.for([
-    409, 500,
-  ])("a failed download preserves its %i error before any bytes are sent", async (statusCode, {
-    makeAgent,
-  }) => {
-    const taskId = await retainedRun({
-      makeAgent,
-      organizationId: ctx.organizationId,
-      userId: ctx.user.id,
-    });
-    vi.spyOn(
-      agentRuntimeManager,
-      "runWorkspaceTransferCommand",
-    ).mockResolvedValue({
-      transfer_id: "unavailable-snapshot",
-      path: "artifacts/archive.tar.gz",
-      size: 5 * 1024 * 1024,
-      sha256: "a".repeat(64),
-      ino: "1",
-      mtime_ns: "1",
-    });
-    vi.spyOn(
-      agentRuntimeManager,
-      "readWorkspaceTransferRange",
-    ).mockImplementation(async () => ({
-      stdout: new Readable({
-        read() {
-          this.destroy(
-            statusCode === 409
-              ? new ApiError(409, "The pinned export is no longer available")
-              : new Error("The pinned export is no longer available"),
-          );
-        },
-      }),
-      completed: Promise.resolve(),
-    }));
-    const started = await ctx.app.inject({
-      method: "POST",
-      url: `/api/agent-runs/${taskId}/workspace/transfers`,
-      payload: { direction: "download", path: "artifacts/archive.tar.gz" },
-    });
-    expect(started.statusCode, started.body).toBe(200);
-    const { token, contentUrl } = started.json();
-    const response = await ctx.app.inject({
-      method: "GET",
-      url: contentUrl,
-      headers: { authorization: `Bearer ${token}`, range: "bytes=1024-" },
-    });
-    expect(response.statusCode, response.body).toBe(statusCode);
-    expect(response.json()).toMatchObject({
-      error: { message: "The pinned export is no longer available" },
-    });
-    expect(response.headers["content-type"]).toContain("application/json");
-    expect(response.headers["content-range"]).toBeUndefined();
-    expect(response.headers.etag).toBeUndefined();
-    expect(response.headers["accept-ranges"]).toBeUndefined();
-    expect(Number(response.headers["content-length"])).toBe(
-      response.rawPayload.length,
-    );
-  });
+    },
+  );
 
   test("a request with the wrong token, no bearer or the wrong direction is not found", async ({
     makeAgent,

@@ -33,9 +33,7 @@ describe("network policy banners", () => {
   it("warns and freezes the controls when a probe measured no enforcement", () => {
     renderFields({ enforcementStatus: "verified-not-enforced" });
 
-    expect(
-      screen.getByText("Network policy enforcement test failed"),
-    ).toBeInTheDocument();
+    expect(screen.getByText("Network policy not enforced")).toBeInTheDocument();
     expect(
       screen.queryByText("Network policy enforcement not verified"),
     ).not.toBeInTheDocument();
@@ -49,7 +47,7 @@ describe("network policy banners", () => {
       screen.getByText("Network policy enforcement not verified"),
     ).toBeInTheDocument();
     expect(
-      screen.queryByText("Network policy enforcement test failed"),
+      screen.queryByText("Network policy not enforced"),
     ).not.toBeInTheDocument();
     // Unmeasured is not a measured failure, so the editor stays usable: most
     // clusters that skip the probe do enforce.
@@ -69,7 +67,7 @@ describe("network policy banners", () => {
     renderFields({ enforcementStatus: "verified-enforced" });
 
     expect(
-      screen.queryByText("Network policy enforcement test failed"),
+      screen.queryByText("Network policy not enforced"),
     ).not.toBeInTheDocument();
     expect(
       screen.queryByText("Network policy enforcement not verified"),
@@ -87,9 +85,7 @@ describe("network policy banners", () => {
       supportsFqdn: false,
     });
 
-    expect(
-      screen.getByText("Network policy enforcement test failed"),
-    ).toBeInTheDocument();
+    expect(screen.getByText("Network policy not enforced")).toBeInTheDocument();
     expect(
       screen.queryByText("Organization default not loaded"),
     ).not.toBeInTheDocument();
@@ -131,5 +127,36 @@ describe("network policy banners", () => {
     renderFields({ enforcementStatus: "verified-enforced", disabled: true });
 
     expect(egressSelect()).toBeDisabled();
+  });
+});
+
+describe("allowlist entries the API would refuse", () => {
+  it("names a wrong domain under its field, in the words of the API", () => {
+    renderFields({
+      allowedDomainsText: "api.example.com\nhttps://registry.example.com",
+    });
+
+    const domains = screen.getByLabelText("Allowed domains");
+    expect(domains).toBeInvalid();
+    expect(domains).toHaveAccessibleDescription(
+      '"https://registry.example.com" is not a domain. Use one such as api.example.com or *.example.com.',
+    );
+    expect(screen.getByLabelText("Allowed CIDRs")).toBeValid();
+  });
+
+  it("does not check a list the policy leaves out: domains without an FQDN provider, anything while enforcement is unavailable", () => {
+    const { unmount } = renderFields({
+      supportsFqdn: false,
+      allowedDomainsText: "not a domain",
+    });
+    expect(screen.getByLabelText("Allowed domains")).toBeValid();
+    unmount();
+
+    renderFields({
+      enforcementStatus: "verified-not-enforced",
+      allowedCidrsText: "not-a-cidr",
+    });
+    expect(screen.getByLabelText("Allowed CIDRs")).toBeValid();
+    expect(screen.queryByText(/is not a CIDR range/)).not.toBeInTheDocument();
   });
 });

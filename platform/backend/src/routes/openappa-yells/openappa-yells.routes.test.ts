@@ -7,7 +7,7 @@ import { vi } from "vitest";
 import { executeArchestraTool } from "@/archestra-mcp-server";
 import { hasPermission } from "@/auth";
 import config from "@/config";
-// biome-ignore lint/style/noRestrictedImports: dual-licensed; turns at-rest content encryption on
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed; turns at-rest content encryption on
 import { _resetContentKeys } from "@/content-encryption/index.ee";
 import db, { schema } from "@/database";
 import {
@@ -146,7 +146,7 @@ describe("OpenAPPA yells", () => {
       });
     const first = await yellCall("toolu_1");
     const second = await yellCall("toolu_2");
-    const inSession = (toolCallId: string, superyell = false) =>
+    const inSession = (toolCallId: string) =>
       OpenAppaYellModel.record({
         organizationId,
         callerId: `user:${user.id}`,
@@ -154,10 +154,9 @@ describe("OpenAPPA yells", () => {
         toolCallId,
         message: toolCallId,
         withTrajectory: false,
-        superyell,
       });
     const yell = await inSession("toolu_1");
-    const superyell = await inSession("toolu_2", true);
+    const other = await inSession("toolu_2");
     const unlogged = await record("From a session with no logged requests");
 
     const list = (
@@ -175,7 +174,7 @@ describe("OpenAPPA yells", () => {
       ),
     ).toEqual({
       [yell.id]: { llmSessionId: "chat-1", mcpToolCallId: first.id },
-      [superyell.id]: { llmSessionId: "chat-1", mcpToolCallId: second.id },
+      [other.id]: { llmSessionId: "chat-1", mcpToolCallId: second.id },
     });
     const all = (
       await app.inject({ url: "/api/openappa/yells?status=all" })
@@ -218,7 +217,6 @@ describe("OpenAPPA yells", () => {
         toolCallId: "toolu_1",
         message: "Blocked",
         withTrajectory: false,
-        superyell: false,
       });
 
       const body = (
@@ -318,7 +316,7 @@ describe("OpenAPPA yells", () => {
     makeAgent,
   }) => {
     const role = await makeCustomRole(organizationId, {
-      permission: { guardrailsYell: ["read"] },
+      permission: { guardrailsLog: ["read"] },
     });
     const admin = user;
     const other = await record("Colleague's report", { superyell: true });
@@ -664,7 +662,7 @@ describe("OpenAPPA yells", () => {
   }) => {
     const other = await record("Colleague's report");
     const role = await makeCustomRole(organizationId, {
-      permission: { guardrailsYell: ["read", "admin"] },
+      permission: { guardrailsLog: ["read", "admin"] },
     });
     user = await makeUser();
     await makeMember(user.id, organizationId, { role: role.role });
@@ -682,7 +680,7 @@ describe("OpenAPPA yells", () => {
     expect(resolved.statusCode, resolved.body).toBe(200);
   });
 
-  test("denies callers without guardrailsYell:read, even log admins", async ({
+  test("denies callers without guardrailsLog:read, even log admins", async ({
     makeUser,
     makeMember,
     makeCustomRole,

@@ -16,8 +16,10 @@ import {
   RestTransportFactory,
 } from "@a2a-js/sdk/client";
 import type { ArchestraContext } from "@/archestra-mcp-server/types";
+import { personUserId } from "@/auth/service-account-user-id";
 import logger from "@/logging";
 import { A2aConnectionModel, A2aOutboundRunModel } from "@/models";
+import { productAnalytics } from "@/observability/product-analytics";
 import { secretManager } from "@/secrets-manager";
 import type {
   A2aConnection,
@@ -82,6 +84,14 @@ export async function executeOutboundA2aDelegation(params: {
     state: "pending",
     targetNameSnapshot: target.remoteAgent.name,
     interfaceSnapshot: target.connection.selectedInterface,
+  });
+  productAnalytics.capture("a2a_outbound_run_started", {
+    userId: personUserId(context.userId),
+    properties: {
+      discovery_mode: target.remoteAgent.discoveryMode,
+      auth_type: target.connection.authType,
+      protocol_binding: target.connection.selectedInterface.protocolBinding,
+    },
   });
   let client: Client | null = null;
   let activeTaskId: string | null = null;

@@ -653,84 +653,86 @@ describe("managed catalog plugin", () => {
       installed: { routeHeaders: {} },
       key: undefined,
     },
-  ])("a passthrough route the catalog adds later gets the passthrough key from $setup", async ({
-    installed,
-    key,
-  }) => {
-    const root = await mkdtemp(
-      path.join(tmpdir(), "catalog-plugin-new-route-"),
-    );
-    roots.push(root);
-    process.env.XDG_DATA_HOME = path.join(root, "data");
-    process.env.HOME = root;
-    // The user's own xAI sign-in. The deployment routed xAI after setup.
-    await mkdir(path.join(root, "data", "kilo"), { recursive: true });
-    await writeFile(
-      path.join(root, "data", "kilo", "auth.json"),
-      JSON.stringify({
-        xai: { type: "oauth", access: "native-xai-token", refresh: "r" },
-      }),
-    );
-    await mkdir(path.join(root, ".archestra"));
-    await writeFile(
-      path.join(root, ".archestra", "kilo-primary.key"),
-      "managed-secret\n",
-    );
-    const revision = path.join(root, "revision");
-    await mkdir(revision);
-    await writeFile(
-      path.join(root, "params.json"),
-      JSON.stringify({
-        // A setup without any route leaves the proxy out, and the plugin
-        // does not load at all.
-        routes: { vendor: managedRoute },
-        headers: { "X-Archestra-Agent-Id": "kilo" },
-        ...installed,
-        clientId: "kilo",
-        origin: "https://deployment.example",
-        skipRelpath: ".archestra/skip",
-        source: { token: "cru1_test" },
-      }),
-    );
-    const xaiRoute = "https://deployment.example/v1/xai/agent";
-    const file = path.join(revision, "routing.mjs");
-    await writeFile(
-      file,
-      renderOpenCodeRoutingPlugin({
-        runtime: true,
-        routes: {},
-        headers: {},
-        catalog: {
-          ...catalog,
-          routes: { ...catalog.routes, xai: xaiRoute },
-          managed: { ...catalog.managed, xai: ["grok-x"] },
-          // Vendor allows the user's own sign-in too, but this user has none.
-          passthrough: ["openai", "xai", "vendor"],
+  ])(
+    "a passthrough route the catalog adds later gets the passthrough key from $setup",
+    async ({ installed, key }) => {
+      const root = await mkdtemp(
+        path.join(tmpdir(), "catalog-plugin-new-route-"),
+      );
+      roots.push(root);
+      process.env.XDG_DATA_HOME = path.join(root, "data");
+      process.env.HOME = root;
+      // The user's own xAI sign-in. The deployment routed xAI after setup.
+      await mkdir(path.join(root, "data", "kilo"), { recursive: true });
+      await writeFile(
+        path.join(root, "data", "kilo", "auth.json"),
+        JSON.stringify({
+          xai: { type: "oauth", access: "native-xai-token", refresh: "r" },
+        }),
+      );
+      await mkdir(path.join(root, ".archestra"));
+      await writeFile(
+        path.join(root, ".archestra", "kilo-primary.key"),
+        "managed-secret\n",
+      );
+      const revision = path.join(root, "revision");
+      await mkdir(revision);
+      await writeFile(
+        path.join(root, "params.json"),
+        JSON.stringify({
+          // A setup without any route leaves the proxy out, and the plugin
+          // does not load at all.
+          routes: { vendor: managedRoute },
+          headers: { "X-Archestra-Agent-Id": "kilo" },
+          ...installed,
+          clientId: "kilo",
+          origin: "https://deployment.example",
+          skipRelpath: ".archestra/skip",
+          source: { token: "cru1_test" },
+        }),
+      );
+      const xaiRoute = "https://deployment.example/v1/xai/agent";
+      const file = path.join(revision, "routing.mjs");
+      await writeFile(
+        file,
+        renderOpenCodeRoutingPlugin({
+          runtime: true,
+          routes: {},
+          headers: {},
+          catalog: {
+            ...catalog,
+            routes: { ...catalog.routes, xai: xaiRoute },
+            managed: { ...catalog.managed, xai: ["grok-x"] },
+            // Vendor allows the user's own sign-in too, but this user has none.
+            passthrough: ["openai", "xai", "vendor"],
+          },
+          client: KILO_CLIENT,
+        }),
+      );
+      const module = await import(
+        `${pathToFileURL(file).href}?t=${Date.now()}`
+      );
+      const hooks = await module.ArchestraLlmProxy();
+      const config = {
+        provider: { vendor: { options: {} }, xai: { options: {} } },
+      };
+      await hooks.config(config);
+      expect(config.provider.xai.options).toEqual({
+        baseURL: xaiRoute,
+        headers: {
+          "X-Archestra-Agent-Id": "kilo",
+          ...(key ? { "X-Archestra-Virtual-Key": key } : {}),
         },
-        client: KILO_CLIENT,
-      }),
-    );
-    const module = await import(`${pathToFileURL(file).href}?t=${Date.now()}`);
-    const hooks = await module.ArchestraLlmProxy();
-    const config = {
-      provider: { vendor: { options: {} }, xai: { options: {} } },
-    };
-    await hooks.config(config);
-    expect(config.provider.xai.options).toEqual({
-      baseURL: xaiRoute,
-      headers: {
-        "X-Archestra-Agent-Id": "kilo",
-        ...(key ? { "X-Archestra-Virtual-Key": key } : {}),
-      },
-    });
-    // A request the organization's credential authenticates never carries it.
-    expect(config.provider.vendor.options).toMatchObject({
-      apiKey: "managed-secret",
-    });
-    expect(JSON.stringify(config.provider.vendor)).not.toContain(
-      "passthrough-secret",
-    );
-  });
+      });
+      // A request the organization's credential authenticates never carries it.
+      expect(config.provider.vendor.options).toMatchObject({
+        apiKey: "managed-secret",
+      });
+      expect(JSON.stringify(config.provider.vendor)).not.toContain(
+        "passthrough-secret",
+      );
+    },
+  );
 
   test("keeps the client's provider names and ids and adds no provider of its own", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "catalog-plugin-names-"));
@@ -998,13 +1000,14 @@ describe("managed catalog plugin", () => {
         passthroughHeaders: { "X-Archestra-Virtual-Key": "passthrough-secret" },
       },
     },
-  ])("V2 gives a passthrough route the catalog adds later the passthrough key from $setup", async ({
-    installed,
-  }) => {
-    const result = await runManagedOpenAi(true, installed);
-    expect(result.hook.Authorization).toBe("Bearer native-openai-token");
-    expect(result.hook["X-Archestra-Virtual-Key"]).toBe("passthrough-secret");
-  });
+  ])(
+    "V2 gives a passthrough route the catalog adds later the passthrough key from $setup",
+    async ({ installed }) => {
+      const result = await runManagedOpenAi(true, installed);
+      expect(result.hook.Authorization).toBe("Bearer native-openai-token");
+      expect(result.hook["X-Archestra-Virtual-Key"]).toBe("passthrough-secret");
+    },
+  );
 
   test("V1 keeps native OpenAI sign-in methods when an OAuth credential is already stored at startup", async () => {
     const root = await mkdtemp(

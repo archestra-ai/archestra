@@ -1,11 +1,13 @@
 "use client";
 
 import {
+  BLOB_PROVIDER_KEY_PREFIX_MAX_LENGTH,
   BLOB_PROVIDER_TYPE_LABELS,
   type BlobProviderType,
+  RESOURCE_NAME_RULES,
 } from "@archestra/shared";
 import { AlertTriangle } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AdvancedSection } from "@/components/advanced-section";
 import { blobProviderLogoSrc } from "@/components/blob-provider-logo";
 import { FormDialog } from "@/components/form-dialog";
@@ -33,6 +35,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { DialogCancelButton } from "@/components/unsaved-changes-guard";
 import type { BlobProvider } from "@/lib/blob-provider.query";
 import {
   BLOB_PROVIDER_AUTH_HINTS,
@@ -55,6 +58,7 @@ export function BlobProviderDialog({
   onOpenChange,
   provider,
   onSaved,
+  addHeading,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -62,6 +66,11 @@ export function BlobProviderDialog({
   provider: BlobProvider | null;
   /** Called with the provider once it saves. */
   onSaved?: (saved: BlobProvider) => void;
+  /**
+   * Replaces the title and description while adding a provider, for a page
+   * that opens this dialog as a step of its own flow and has to say why.
+   */
+  addHeading?: { title: string; description: string };
 }) {
   const form = useBlobProviderForm({
     open,
@@ -96,6 +105,20 @@ export function BlobProviderDialog({
     ? [...ADVANCED_FIELDS, "accessKeyId", "secretAccessKey"]
     : [...ADVANCED_FIELDS];
   const advancedError = advancedFields.some((name) => !!form.errorFor(name));
+  // The Advanced section opens itself when a problem appears in one of its
+  // fields, by remounting. Counting the appearances, not following the
+  // problem, keeps it mounted when the problem is fixed: a remount then
+  // would take the field away from under the keyboard after one keystroke.
+  const [advancedErrors, setAdvancedErrors] = useState({
+    shown: advancedError,
+    appearances: 0,
+  });
+  if (advancedErrors.shown !== advancedError) {
+    setAdvancedErrors({
+      shown: advancedError,
+      appearances: advancedErrors.appearances + (advancedError ? 1 : 0),
+    });
+  }
   const advancedOpen =
     providerUsesAdvanced(provider) ||
     advancedFields.some((name) => !!values[name]) ||
@@ -109,8 +132,13 @@ export function BlobProviderDialog({
     <FormDialog
       open={open}
       onOpenChange={onOpenChange}
-      title={provider ? "Edit blob provider" : "Add blob provider"}
-      description="A small test object is written and deleted before saving."
+      isDirty={form.isDirty}
+      title={
+        provider
+          ? "Edit blob provider"
+          : (addHeading?.title ?? "Add blob provider")
+      }
+      description={provider ? undefined : addHeading?.description}
       size="medium"
     >
       <DialogForm
@@ -158,7 +186,12 @@ export function BlobProviderDialog({
           </Field>
 
           <Field {...field("name", "Name")}>
-            <Input {...text("name")} placeholder="FinOps exports" autoFocus />
+            <Input
+              {...text("name")}
+              placeholder="FinOps exports"
+              maxLength={RESOURCE_NAME_RULES.blobProvider.maxLength}
+              autoFocus
+            />
           </Field>
 
           {/* Where the objects go. */}
@@ -217,7 +250,7 @@ export function BlobProviderDialog({
             <Field {...field("roleArn", "Role ARN")}>
               <Input
                 {...text("roleArn")}
-                placeholder="arn:aws:iam::123456789012:role/archestra-exports"
+                placeholder="arn:aws:iam::123456789012:role/finops-exports"
               />
             </Field>
           )}
@@ -296,7 +329,7 @@ export function BlobProviderDialog({
 
           {/* Everything optional. Remounts when it must open. */}
           <AdvancedSection
-            key={`${open}-${provider?.id ?? "new"}-${values.type}-${advancedError}`}
+            key={`${open}-${provider?.id ?? "new"}-${values.type}-${advancedErrors.appearances}`}
             defaultOpen={advancedOpen}
             scrollIntoViewOnOpen
           >
@@ -304,7 +337,11 @@ export function BlobProviderDialog({
               {...field("keyPrefix", "Key prefix")}
               hint="Every object is written under this prefix."
             >
-              <Input {...text("keyPrefix")} placeholder="archestra" />
+              <Input
+                {...text("keyPrefix")}
+                placeholder="cost-exports"
+                maxLength={BLOB_PROVIDER_KEY_PREFIX_MAX_LENGTH}
+              />
             </Field>
 
             {(isS3 || isAzure) && (
@@ -412,14 +449,9 @@ export function BlobProviderDialog({
           )}
         </DialogBody>
         <DialogStickyFooter>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => onOpenChange(false)}
-          >
-            Cancel
-          </Button>
+          <DialogCancelButton />
           <Button type="submit" disabled={saving}>
+            {/* Both first write and delete a test object, and both say so. */}
             {saving
               ? "Testing connection…"
               : provider
@@ -479,7 +511,9 @@ function Field({
       <Label htmlFor={id}>{label}</Label>
       {children}
       {error ? (
-        <p className="text-sm text-destructive">{error}</p>
+        <p id={`${id}-error`} className="text-xs text-destructive">
+          {error}
+        </p>
       ) : hint ? (
         <Hint>{hint}</Hint>
       ) : null}

@@ -26,7 +26,6 @@ import {
   buildAzureDeploymentBaseUrl,
   createAzureFetchWithRequestQuery,
   isAzureOpenAiFirstPartyModelName,
-  isAzureThinkingModelName,
   normalizeAzureApiKey,
   shouldUseAzureOpenAiApiVersion,
 } from "@/clients/azure-url";
@@ -71,15 +70,17 @@ type AzureClient = {
   defaultHeaders: Record<string, string> | undefined;
   fetch: typeof globalThis.fetch | undefined;
   openai: OpenAIProvider;
+  chatBackingModel?: string;
 };
 
 // =============================================================================
 // ADAPTER CLASSES (delegate to OpenAI adapters, override provider)
 // =============================================================================
 
-class AzureRequestAdapter
-  implements LLMRequestAdapter<AzureRequest, AzureMessages>
-{
+class AzureRequestAdapter implements LLMRequestAdapter<
+  AzureRequest,
+  AzureMessages
+> {
   readonly provider = "azure" as const;
   private delegate: OpenAIRequestAdapter;
 
@@ -174,9 +175,10 @@ class AzureResponseAdapter implements LLMResponseAdapter<AzureResponse> {
   }
 }
 
-class AzureStreamAdapter
-  implements LLMStreamAdapter<AzureStreamChunk, AzureResponse>
-{
+class AzureStreamAdapter implements LLMStreamAdapter<
+  AzureStreamChunk,
+  AzureResponse
+> {
   readonly provider = "azure" as const;
   private delegate: OpenAIStreamAdapter;
   private audio: {
@@ -236,7 +238,10 @@ class AzureStreamAdapter
       const { tool_calls: _toolCalls, ...safeDelta } = delta;
       result.sseData = `data: ${JSON.stringify({
         ...chunk,
-        choices: [{ ...chunk.choices[0], delta: safeDelta }],
+        // formatEndSSE sends the terminal finish after any held tool calls.
+        choices: [
+          { ...chunk.choices[0], delta: safeDelta, finish_reason: null },
+        ],
       })}\n\n`;
     }
     result.isResponsePreamble = false;
@@ -394,6 +399,7 @@ export const azureAdapterFactory: LLMProvider<
       defaultHeaders,
       fetch: customFetch,
       openai: client,
+      chatBackingModel: options.azureChatBackingModel,
     };
   },
 
@@ -404,7 +410,10 @@ export const azureAdapterFactory: LLMProvider<
     const azureClient = getAzureClientForRequest(client, request.model);
     const azureRequest = {
       ...withAzureMaxCompletionTokens(request, client as AzureClient),
-      ...defaultAzureReasoningEffort(request),
+      ...defaultAzureReasoningEffort(
+        request,
+        (client as AzureClient).chatBackingModel,
+      ),
       stream: false,
     } as unknown as ChatCompletionCreateParamsNonStreaming;
 
@@ -428,7 +437,10 @@ export const azureAdapterFactory: LLMProvider<
     const azureClient = getAzureClientForRequest(client, request.model);
     const azureRequest = {
       ...withAzureMaxCompletionTokens(request, client as AzureClient),
-      ...defaultAzureReasoningEffort(request),
+      ...defaultAzureReasoningEffort(
+        request,
+        (client as AzureClient).chatBackingModel,
+      ),
       stream: true,
       stream_options: { include_usage: true },
     } as unknown as ChatCompletionCreateParamsStreaming;
@@ -508,30 +520,28 @@ export function getAzureClientForRequest(
 }
 
 /**
- * Reasoning models on Foundry only split their thinking into
- * `reasoning_content` when the request asks for it; with no `reasoning_effort`
- * they narrate it inline in `content`, where nothing can tell thinking from
- * answer. Default the parameter for deployments known to accept it, and never
- * override a value the caller set — an explicit `"none"` must keep meaning
- * "no thinking".
+ * Some Foundry models only separate thinking into `reasoning_content` when
+ * effort is present. Only Chat Completions backing models with a known default
+ * opt in. Deployment aliases are arbitrary, and unknown models delegate to
+ * Azure rather than guessing a value they may reject. Do not give older V3/V4
+ * builds or new snapshots the legacy `medium` merely because they are DeepSeek;
+ * without a confirmed value, the provider controls the effort and output shape.
  */
-function defaultAzureReasoningEffort(request: AzureRequest): {
-  reasoning_effort?: ReasoningEffort;
-} {
-  const existing = (request as { reasoning_effort?: unknown }).reasoning_effort;
-  if (existing !== undefined) {
-    return {};
-  }
+const AZURE_CHAT_REASONING_DEFAULTS = new Map<string, ReasoningEffort>([
+  ["deepseek-r1", "medium"],
+  ["mai-ds-r1", "medium"],
+  ["deepseek-v4.1-flash", "low"],
+  ["deepseek-v4.1-flash-1017", "low"],
+]);
 
-  const model = typeof request.model === "string" ? request.model : "";
-  if (!isAzureThinkingModelName(model)) {
-    return {};
-  }
-
-  return { reasoning_effort: DEFAULT_AZURE_REASONING_EFFORT };
+function defaultAzureReasoningEffort(
+  request: AzureRequest,
+  backingModel: string | undefined,
+): { reasoning_effort?: ReasoningEffort } {
+  if (request.reasoning_effort !== undefined || !backingModel) return {};
+  const effort = AZURE_CHAT_REASONING_DEFAULTS.get(backingModel.toLowerCase());
+  return effort ? { reasoning_effort: effort } : {};
 }
-
-const DEFAULT_AZURE_REASONING_EFFORT: ReasoningEffort = "medium";
 
 /**
  * Without synced deployment metadata a Claude deployment reaches Foundry's

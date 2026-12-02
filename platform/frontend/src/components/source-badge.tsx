@@ -15,9 +15,8 @@ import {
   Type,
   Wrench,
 } from "lucide-react";
-import Image from "next/image";
 import type { ReactNode } from "react";
-import { Badge } from "@/components/ui/badge";
+import Image from "@/components/image";
 import { useAppIconLogo } from "@/lib/hooks/use-app-name";
 import { cn } from "@/lib/utils/tailwind";
 
@@ -52,27 +51,6 @@ export function SourceLabel({
       <SourceIcon source={source} />
       <span className="truncate">{display.label}</span>
     </span>
-  );
-}
-
-export function SourceBadge({
-  source,
-  className,
-  labelClassName,
-}: {
-  source: InteractionSource | null | undefined;
-  className?: string;
-  labelClassName?: string;
-}) {
-  if (!source) return null;
-
-  return (
-    <Badge variant="outline" className={cn("max-w-full text-xs", className)}>
-      <SourceLabel
-        source={source}
-        className={cn("max-w-full", labelClassName)}
-      />
-    </Badge>
   );
 }
 

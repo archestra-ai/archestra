@@ -1093,47 +1093,47 @@ describe("ExecTerminal", () => {
     expect(transport.sendInput).not.toHaveBeenCalled();
   });
 
-  it.each([
-    "metaKey",
-    "ctrlKey",
-  ] as const)("copies xterm selection with %s+C while retaining unselected terminal shortcuts", async (modifier) => {
-    const transport: ExecSessionTransport = {
-      open: (handlers) => {
-        handlers.onStarted(null);
-        return vi.fn();
-      },
-      sendInput: vi.fn(),
-      sendResize: vi.fn(),
-    };
-    render(
-      <ExecTerminal
-        sessionKey="keyboard-copy"
-        transport={transport}
-        isActive
-      />,
-    );
-    await screen.findByText("Connected");
-    const event = () =>
-      new KeyboardEvent("keydown", {
-        key: "c",
-        [modifier]: true,
-        cancelable: true,
-      });
-    expect(terminalHarness.keyHandler?.(event())).toBe(true);
-    terminalHarness.selectedText = "Selected terminal text";
-    const copy = event();
-    expect(terminalHarness.keyHandler?.(copy)).toBe(false);
-    expect(copy.defaultPrevented).toBe(true);
-    expect(terminalHarness.copyToClipboard).toHaveBeenCalledWith(
-      "Selected terminal text",
-    );
-    expect(transport.sendInput).not.toHaveBeenCalled();
-    fireEvent.click(
-      screen.getByRole("button", { name: "Select terminal text" }),
-    );
-    terminalHarness.keyHandler?.(event());
-    expect(terminalHarness.copyToClipboard).toHaveBeenCalledTimes(1);
-  });
+  it.each(["metaKey", "ctrlKey"] as const)(
+    "copies xterm selection with %s+C while retaining unselected terminal shortcuts",
+    async (modifier) => {
+      const transport: ExecSessionTransport = {
+        open: (handlers) => {
+          handlers.onStarted(null);
+          return vi.fn();
+        },
+        sendInput: vi.fn(),
+        sendResize: vi.fn(),
+      };
+      render(
+        <ExecTerminal
+          sessionKey="keyboard-copy"
+          transport={transport}
+          isActive
+        />,
+      );
+      await screen.findByText("Connected");
+      const event = () =>
+        new KeyboardEvent("keydown", {
+          key: "c",
+          [modifier]: true,
+          cancelable: true,
+        });
+      expect(terminalHarness.keyHandler?.(event())).toBe(true);
+      terminalHarness.selectedText = "Selected terminal text";
+      const copy = event();
+      expect(terminalHarness.keyHandler?.(copy)).toBe(false);
+      expect(copy.defaultPrevented).toBe(true);
+      expect(terminalHarness.copyToClipboard).toHaveBeenCalledWith(
+        "Selected terminal text",
+      );
+      expect(transport.sendInput).not.toHaveBeenCalled();
+      fireEvent.click(
+        screen.getByRole("button", { name: "Select terminal text" }),
+      );
+      terminalHarness.keyHandler?.(event());
+      expect(terminalHarness.copyToClipboard).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it("does not render tmux's exit notice into the completed frame", async () => {
     const session: { handlers: ExecSessionHandlers | null } = {

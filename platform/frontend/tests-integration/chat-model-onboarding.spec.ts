@@ -65,7 +65,7 @@ for (const scenario of [
 
     await page.goto(path);
     await page
-      .getByRole("button", { name: "Add API Key", exact: true })
+      .getByRole("button", { name: "Add API key", exact: true })
       .click();
     await page
       .getByRole("textbox", { name: /API Key/i })
@@ -78,7 +78,7 @@ for (const scenario of [
         body: [key],
       },
     ]);
-    await page.getByRole("button", { name: "Test & Create" }).click();
+    await page.getByRole("button", { name: "Test & create" }).click();
     if (canSetDefault && !hasDefault) {
       await expect(page).toHaveURL(new RegExp(`${path}$`));
 

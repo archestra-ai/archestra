@@ -156,7 +156,7 @@ class PermissionSyncService {
       return { runId: "", status: "skipped" };
     }
 
-    const connectorImpl = getConnector(connector.connectorType);
+    const connectorImpl = await getConnector(connector.connectorType);
     if (
       !connectorImpl.supportsPermissionSync ||
       !connectorImpl.syncPermissionSnapshot

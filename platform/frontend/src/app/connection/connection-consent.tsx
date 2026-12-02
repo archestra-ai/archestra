@@ -1,6 +1,5 @@
 "use client";
 
-import { useSearchParams } from "next/navigation";
 import { useEffect } from "react";
 import { LoadingState } from "@/components/loading";
 import { PageLayout } from "@/components/page-layout";
@@ -9,6 +8,7 @@ import { useDefaultMcpGateway } from "@/lib/agent.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { usePageTitle } from "@/lib/hooks/use-page-title";
 import { useLlmProxy } from "@/lib/llm-proxy.query";
+import { useSearchParams } from "@/lib/navigation";
 import { organizationKeys, useOrganization } from "@/lib/organization.query";
 import { useDocumentSeedFresh } from "@/lib/shell-deferral";
 import { CONNECT_CLIENTS } from "./clients";
@@ -29,13 +29,14 @@ export function ConnectionConsent() {
   // request: that is the authoritative read, so the flow renders at once.
   const seededFresh = useDocumentSeedFresh(organizationKeys.details());
   const settingsRead = organizationQuery.isFetchedAfterMount || seededFresh;
+  const { refetch: refetchOrganization } = organizationQuery;
   useEffect(() => {
     // A second browser tab can change these settings without updating this
     // tab's query cache. visibilitychange is the reliable notification when
     // returning here after that tab, including embedded browser contexts.
     const refreshConnectionSettings = () => {
       if (document.visibilityState !== "visible") return;
-      void organizationQuery.refetch();
+      void refetchOrganization();
     };
     document.addEventListener("visibilitychange", refreshConnectionSettings);
     return () =>
@@ -43,7 +44,7 @@ export function ConnectionConsent() {
         "visibilitychange",
         refreshConnectionSettings,
       );
-  }, [organizationQuery.refetch]);
+  }, [refetchOrganization]);
   // Wait for an authoritative read before mounting the flow. On later reads,
   // retain its inputs and selections but pause actions until revalidated;
   // treating a pending read as disabled would generate a partial setup.

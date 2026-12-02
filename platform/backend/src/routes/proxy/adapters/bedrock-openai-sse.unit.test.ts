@@ -405,7 +405,7 @@ describe("sse encoder — tool-call index tracking", () => {
   });
 });
 
-// biome-ignore lint/suspicious/noExplicitAny: test helper only
+// oxlint-disable-next-line typescript/no-explicit-any -- test helper only
 type Loose = any;
 
 describe("Bedrock reasoning SSE", () => {

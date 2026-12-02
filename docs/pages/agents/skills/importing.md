@@ -2,10 +2,10 @@
 title: Importing Skills
 description: Bring skills in from GitHub, GitLab, MCP servers, and plugins
 order: 2
-lastUpdated: 2026-11-13
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 You can bring skills in from three places:
 

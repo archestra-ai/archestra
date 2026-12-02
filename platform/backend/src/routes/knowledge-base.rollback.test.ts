@@ -275,7 +275,6 @@ describe("knowledge base routes", () => {
   // made one could not reach it before.
   describe("creator access", () => {
     test("a non-admin creator reaches the knowledge base and connector they create, and others do not", async ({
-      makeMember,
       makeUser,
     }) => {
       await MemberModel.updateRole(user.id, organizationId, "editor");
@@ -411,7 +410,6 @@ describe("knowledge base routes", () => {
     });
 
     test("scope and owner filters agree with pagination and keep other personal bases out of the default admin view", async ({
-      makeMember,
       makeUser,
       makeKnowledgeBase,
       makeTeam,
@@ -469,7 +467,6 @@ describe("knowledge base routes", () => {
 
     test("refuses the retired sharing fields on an update and changes nothing", async ({
       makeTeam,
-      makeMember,
       makeKnowledgeBase,
     }) => {
       await MemberModel.updateRole(user.id, organizationId, "admin");
@@ -495,7 +492,6 @@ describe("knowledge base routes", () => {
     });
 
     test("filters before pagination, hides direct reads and mutations, and inherits parent-team access", async ({
-      makeMember,
       makeTeam,
       makeTeamMember,
       makeKnowledgeBase,
@@ -555,10 +551,7 @@ describe("knowledge base routes", () => {
       ).toBe(0);
     });
 
-    test("creates a KB shared with multiple teams", async ({
-      makeTeam,
-      makeMember,
-    }) => {
+    test("creates a KB shared with multiple teams", async ({ makeTeam }) => {
       await MemberModel.updateRole(user.id, organizationId, "admin");
       const first = await makeTeam(organizationId, user.id);
       const second = await makeTeam(organizationId, user.id);
@@ -1906,9 +1899,7 @@ describe("knowledge base routes", () => {
       );
     });
 
-    test("allows connector creators to enable permission sync", async ({
-      makeMember,
-    }) => {
+    test("allows connector creators to enable permission sync", async () => {
       // The member's ordinary connector create permission is sufficient.
       await MemberModel.updateRole(user.id, organizationId, "member");
       const response = await app.inject({
@@ -1932,9 +1923,7 @@ describe("knowledge base routes", () => {
       expect(response.json().syncPermissionsFromSource).toBe(true);
     });
 
-    test("allows an admin to create an auto-sync-permissions connector", async ({
-      makeMember,
-    }) => {
+    test("allows an admin to create an auto-sync-permissions connector", async () => {
       await MemberModel.updateRole(user.id, organizationId, ADMIN_ROLE_NAME);
       const response = await app.inject({
         method: "POST",
@@ -2263,7 +2252,6 @@ describe("knowledge base routes", () => {
     test("shows auto-sync-permissions connectors to knowledgeSource admins", async ({
       makeKnowledgeBase,
       makeKnowledgeBaseConnector,
-      makeMember,
     }) => {
       await MemberModel.updateRole(user.id, organizationId, ADMIN_ROLE_NAME);
       const kb = await makeKnowledgeBase(organizationId);
@@ -2648,9 +2636,7 @@ describe("knowledge base routes", () => {
       expect(aboveCeiling.statusCode).toBe(400);
     });
 
-    test("switching a connector to auto-sync-permissions enqueues an immediate deduped permission sync", async ({
-      makeMember,
-    }) => {
+    test("switching a connector to auto-sync-permissions enqueues an immediate deduped permission sync", async () => {
       // Switching into auto-sync (and touching the connector afterwards)
       // uses the ordinary connector update permission (admin role here).
       await MemberModel.updateRole(user.id, organizationId, ADMIN_ROLE_NAME);
@@ -2693,9 +2679,7 @@ describe("knowledge base routes", () => {
       expect(rows[0]?.count).toBe(1);
     });
 
-    test("editing an auto-sync connector stops the pass computed against its old settings", async ({
-      makeMember,
-    }) => {
+    test("editing an auto-sync connector stops the pass computed against its old settings", async () => {
       await MemberModel.updateRole(user.id, organizationId, ADMIN_ROLE_NAME);
       const connector = await KnowledgeBaseConnectorModel.create({
         organizationId,
@@ -2851,9 +2835,7 @@ describe("knowledge base routes", () => {
       );
     });
 
-    test("rejects inline credentials on a GitHub App connector update", async ({
-      makeMember,
-    }) => {
+    test("rejects inline credentials on a GitHub App connector update", async () => {
       await MemberModel.updateRole(user.id, organizationId, ADMIN_ROLE_NAME);
       const appConfig = await GithubAppConfigModel.create({
         organizationId,
@@ -2884,9 +2866,7 @@ describe("knowledge base routes", () => {
       expect(response.statusCode).toBe(400);
     });
 
-    test("switching a GitHub App connector to PAT without credentials is rejected", async ({
-      makeMember,
-    }) => {
+    test("switching a GitHub App connector to PAT without credentials is rejected", async () => {
       await MemberModel.updateRole(user.id, organizationId, ADMIN_ROLE_NAME);
       const appConfig = await GithubAppConfigModel.create({
         organizationId,
@@ -2924,9 +2904,7 @@ describe("knowledge base routes", () => {
       expect(response.statusCode).toBe(400);
     });
 
-    test("a rejected App switch does not drop the connector's existing secret", async ({
-      makeMember,
-    }) => {
+    test("a rejected App switch does not drop the connector's existing secret", async () => {
       await MemberModel.updateRole(user.id, organizationId, ADMIN_ROLE_NAME);
       const appConfig = await GithubAppConfigModel.create({
         organizationId,
@@ -2977,9 +2955,7 @@ describe("knowledge base routes", () => {
       expect(await secretManager().getSecret(secret.id)).not.toBeNull();
     });
 
-    test("a GitHub App connector adopts the App config's host", async ({
-      makeMember,
-    }) => {
+    test("a GitHub App connector adopts the App config's host", async () => {
       await MemberModel.updateRole(user.id, organizationId, ADMIN_ROLE_NAME);
       const appConfig = await GithubAppConfigModel.create({
         organizationId,
@@ -3980,7 +3956,7 @@ describe("knowledge base routes", () => {
 
   describe("POST /api/connectors/:id/permission-sync", () => {
     // The admin has ordinary connector update permission and reach.
-    beforeEach(async ({ makeMember }) => {
+    beforeEach(async () => {
       await MemberModel.updateRole(user.id, organizationId, ADMIN_ROLE_NAME);
     });
 
@@ -4086,7 +4062,7 @@ describe("knowledge base routes", () => {
   });
 
   describe("GET /api/connectors/:id/permission-coverage", () => {
-    beforeEach(async ({ makeMember }) => {
+    beforeEach(async () => {
       await MemberModel.updateRole(user.id, organizationId, ADMIN_ROLE_NAME);
     });
 
@@ -4269,7 +4245,7 @@ describe("knowledge base routes", () => {
   });
 
   describe("GET /api/connectors/:id/user-groups", () => {
-    beforeEach(async ({ makeMember }) => {
+    beforeEach(async () => {
       await MemberModel.updateRole(user.id, organizationId, ADMIN_ROLE_NAME);
     });
 
@@ -4521,7 +4497,7 @@ describe("knowledge base routes", () => {
   });
 
   describe("PUT/DELETE /api/connectors/:id/member-overrides", () => {
-    beforeEach(async ({ makeMember }) => {
+    beforeEach(async () => {
       await MemberModel.updateRole(user.id, organizationId, ADMIN_ROLE_NAME);
     });
 
@@ -4851,16 +4827,14 @@ describe("knowledge base routes", () => {
 
 describe("knowledge base permission configuration", () => {
   test("member permissions only allow read and query for knowledgeSource", async () => {
-    const { memberPermissions } = await import(
-      "@archestra/shared/access-control"
-    );
+    const { memberPermissions } =
+      await import("@archestra/shared/access-control");
     expect(memberPermissions.knowledgeSource).toEqual(["read", "query"]);
   });
 
   test("admin permissions include full CRUD for knowledgeSource", async () => {
-    const { adminPermissions } = await import(
-      "@archestra/shared/access-control"
-    );
+    const { adminPermissions } =
+      await import("@archestra/shared/access-control");
     expect(adminPermissions.knowledgeSource).toContain("read");
     expect(adminPermissions.knowledgeSource).toContain("create");
     expect(adminPermissions.knowledgeSource).toContain("update");
@@ -4869,9 +4843,8 @@ describe("knowledge base permission configuration", () => {
   });
 
   test("knowledge base routes require correct permissions", async () => {
-    const { requiredEndpointPermissionsMap } = await import(
-      "@archestra/shared/access-control"
-    );
+    const { requiredEndpointPermissionsMap } =
+      await import("@archestra/shared/access-control");
     const { RouteId } = await import("@archestra/shared");
 
     // Read routes require knowledgeSource:read

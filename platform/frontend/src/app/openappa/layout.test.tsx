@@ -1,11 +1,11 @@
 import { render, screen } from "@testing-library/react";
-import { notFound, useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useConfig } from "@/lib/config/config.query";
+import { notFound, useSearchParams } from "@/lib/navigation";
 import { makeConfig } from "@/mocks/data/config";
 import OpenAppaLayout from "./layout";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/hooks/use-app-name");
 vi.mock("./_parts/openappa-page-layout", () => ({
@@ -103,10 +103,10 @@ describe("OpenAppaLayout", () => {
 
   it("treats a missing config as a missing page", () => {
     vi.mocked(notFound).mockImplementation(() => {
-      throw new Error("NEXT_NOT_FOUND");
+      throw new Error("not found");
     });
     configQuery({ data: null });
 
-    expect(() => renderLayout()).toThrow("NEXT_NOT_FOUND");
+    expect(() => renderLayout()).toThrow("not found");
   });
 });

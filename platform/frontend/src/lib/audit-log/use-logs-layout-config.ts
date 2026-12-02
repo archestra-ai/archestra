@@ -21,9 +21,6 @@ export function useLogsLayoutConfig() {
       ...(openappaEnabled && permissionMap?.["/consults/logs"]
         ? [{ label: "Guardrails", href: "/consults/logs" }]
         : []),
-      ...(permissionMap?.["/connections/logs"]
-        ? [{ label: "Client connections", href: "/connections/logs" }]
-        : []),
       ...(permissionMap?.["/audit/logs"]
         ? [{ label: "Audit", href: "/audit/logs" }]
         : []),

@@ -1359,6 +1359,14 @@ function userRow(
     totalTokens,
     billedCost: money(total.billedCost),
     subscriptionCost: money(total.subscriptionCost),
+    // The mock keeps no per-request billing mode; split by cost share.
+    subscriptionRequests:
+      total.billedCost + total.subscriptionCost > 0
+        ? Math.round(
+            (total.requests * total.subscriptionCost) /
+              (total.billedCost + total.subscriptionCost),
+          )
+        : 0,
     activeDays: activeDays.size,
     lastActiveAt: lastBucket
       ? iso(

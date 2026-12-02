@@ -2,5 +2,7 @@ import { ClientRedirect } from "@/components/client-redirect";
 
 /** Agent Usage's earlier address; Usage covers it by source and client. */
 export default function AgentUsageRedirect() {
-  return <ClientRedirect to="/usage?metric=requests&group=client" />;
+  return (
+    <ClientRedirect to="/usage?timeframe=30d&metric=sessions&group=agent&split=source" />
+  );
 }

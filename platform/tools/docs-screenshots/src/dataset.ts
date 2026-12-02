@@ -586,8 +586,7 @@ export const USAGE = [
 ] as const;
 
 /**
- * Coding clients members set up through the Connect page, for Usage and the
- * Client connections type in Logs. Sofia and Daniel set up nothing, so
+ * Coding clients members set up through the Connect page, for Usage. Sofia and Daniel set up nothing, so
  * Coverage shows who has not connected; Marcus's Cursor makes no calls, so he
  * is connected but inactive. Times count back from the capture, inside the
  * three days the Logs page reads; `disconnectedHoursAgo` adds a disconnect.

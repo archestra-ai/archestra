@@ -689,13 +689,6 @@ export const SHOTS: Shot[] = [
       await page.getByTestId("validation-status").waitFor();
     },
   },
-  {
-    asset: "automated_screenshots/insights-logs_client-connections",
-    route: () => "/connections/logs",
-    viewport: { width: 1440, height: 760 },
-    prepare: async (page) => {
-      await page.getByText("Priya Raman").first().waitFor();
-    },
   },
   {
     asset: "automated_screenshots/platform-openappa_yells",

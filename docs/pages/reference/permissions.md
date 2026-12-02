@@ -132,8 +132,6 @@ Each granular role grants one slice of the permissions below, so you can give a 
 | Logs & Audit | Log Admin | `fixed:logs:admin` | `log:read`, `log:admin`, `guardrailsLog:read`, `guardrailsLog:admin` |
 | Logs & Audit | Guardrails Log Reader | `fixed:yells:reader` | `guardrailsLog:read` |
 | Logs & Audit | Guardrails Log Admin | `fixed:yells:admin` | `guardrailsLog:read`, `guardrailsLog:admin` |
-| Logs & Audit | Client Connections Reader | `fixed:client-connections:reader` | `log:read` |
-| Logs & Audit | Client Usage Reader | `fixed:client-connections:admin` | `log:read`, `usage:read` |
 | Logs & Audit | Audit Log Reader | `fixed:audit-log:reader` | `auditLog:read` |
 | Logs & Audit | Audit Log Admin | `fixed:audit-log:admin` | `auditLog:read`, `auditLog:admin` |
 | Users & Teams | User Reader | `fixed:users:reader` | `member:read` |

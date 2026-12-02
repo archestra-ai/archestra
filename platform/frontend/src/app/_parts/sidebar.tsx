@@ -101,7 +101,6 @@ function routeSidebarMode(pathname: string): SidebarMode | null {
     "/knowledge",
     "/audit",
     "/usage",
-    "/connections",
     "/consults",
   ];
   if (

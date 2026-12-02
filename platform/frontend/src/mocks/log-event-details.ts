@@ -34,17 +34,6 @@ type Yell = archestraApiTypes.GetOpenAppaYellResponses["200"];
 type YellsPage = archestraApiTypes.GetOpenAppaYellsResponses["200"];
 type AuditLog = archestraApiTypes.GetAuditLogResponses["200"];
 type AuditLogsPage = archestraApiTypes.GetAuditLogsResponses["200"];
-type ConnectionLogPage =
-  archestraApiTypes.GetConnectedClientLogResponses["200"];
-/**
- * prototype: the backend records only connected/disconnected (plus `via`).
- * The feed's finer action and the client's version ride along as extra
- * fields so the connection detail page can show them.
- */
-type ConnectionEvent = ConnectionLogPage["data"][number] & {
-  feedAction?: NonNullable<LogEvent["connection"]>["action"];
-  clientVersion?: string;
-};
 type AgentOption =
   archestraApiTypes.GetAgentOptionsResponses["200"]["data"][number];
 
@@ -254,34 +243,6 @@ export const unifiedLogsDetailHandlers: HttpHandler[] = [
     if (!event || event.source !== "audit") return;
     return HttpResponse.json(auditRecord(event));
   }),
-
-  // ===== Agent connections =====
-  http.get("/api/connected-clients/log", ({ request }) => {
-    const p = new URL(request.url).searchParams;
-    let rows = index().connections.map((e) => connectionRecord(e));
-    const startDate = time(p.get("startDate"));
-    const endDate = time(p.get("endDate"));
-    if (startDate !== null)
-      rows = rows.filter((r) => Date.parse(r.occurredAt) >= startDate);
-    if (endDate !== null)
-      rows = rows.filter((r) => Date.parse(r.occurredAt) <= endDate);
-    const action = p.get("action");
-    if (action) rows = rows.filter((r) => r.action === action);
-    const userId = p.get("userId");
-    if (userId) rows = rows.filter((r) => r.userId === userId);
-    const limit = Number(p.get("limit") ?? 50);
-    const offset = Number(p.get("cursor") ?? 0);
-    const body: ConnectionLogPage = {
-      data: rows.slice(offset, offset + limit),
-      pagination: {
-        limit,
-        nextCursor:
-          offset + limit < rows.length ? String(offset + limit) : null,
-        hasNext: offset + limit < rows.length,
-      },
-    };
-    return HttpResponse.json(body);
-  }),
 ];
 
 // ============================================================================
@@ -321,7 +282,6 @@ type Index = {
   useByConsultId: Map<string, ToolUse>;
   mcp: LogEvent[];
   audit: LogEvent[];
-  connections: LogEvent[];
   agentIds: Map<string, NonNullable<LogEvent["agent"]>>;
 };
 
@@ -417,7 +377,6 @@ function buildIndex(feed: LogEvent[]): Index {
     useByConsultId,
     mcp: feed.filter((e) => e.source === "mcp"),
     audit: feed.filter((e) => e.source === "audit"),
-    connections: feed.filter((e) => e.source === "connections"),
     agentIds,
   };
 }
@@ -1187,49 +1146,6 @@ function auditRecord(e: LogEvent): AuditLog {
         ? "archestra-cli/1.5.0"
         : "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0 Safari/537.36",
     impersonatedByEmail: null,
-  };
-}
-
-// ============================================================================
-// Connection records
-// ============================================================================
-
-function connectionRecord(e: LogEvent): ConnectionEvent {
-  const c = e.connection;
-  const client = clientOf(c?.client);
-  const gateway = e.agent;
-  const disconnected = c?.action === "disconnected";
-  const platform = (["macos", "macos", "linux", "windows"] as const)[
-    Number.parseInt(shortHash(e.id).slice(0, 2), 16) % 4
-  ];
-  return {
-    id: e.id,
-    action: disconnected ? "disconnected" : "connected",
-    occurredAt: e.timestamp,
-    userId: actorId(e.actor),
-    userName: e.actor.name,
-    userEmail: e.actor.email ?? "",
-    clientId: client.id ?? slug(c?.client ?? "client"),
-    agentName: c?.client ?? "Client",
-    via:
-      c?.action === "authorized" || c?.action === "token_refreshed"
-        ? "oauthSignIn"
-        : "setup",
-    platform,
-    deviceName: `${slug(e.actor.name.split(" ")[0])}-${platform === "macos" ? "mbp" : platform === "linux" ? "ws" : "pc"}`,
-    mcpGateway:
-      gateway && gateway.kind !== "llm_proxy"
-        ? { id: gateway.id, name: gateway.name }
-        : null,
-    llmProxy: { id: "px-default", name: "Default LLM Proxy" },
-    includeSkills: c?.client === "Claude Code",
-    skillCount: c?.client === "Claude Code" ? 6 : 0,
-    disconnectedBy:
-      disconnected && e.status === "warning"
-        ? { id: "user-priya-raman", name: "Priya Raman" }
-        : null,
-    feedAction: c?.action,
-    clientVersion: c?.clientVersion,
   };
 }
 

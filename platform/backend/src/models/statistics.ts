@@ -1385,6 +1385,7 @@ class StatisticsModel {
           totalTokens: agg.totalTokens,
           billedCost: billedCostExpr,
           subscriptionCost: agg.subscriptionCost("DOUBLE PRECISION"),
+          subscriptionRequests: agg.subscriptionRequests,
           activeDays: activeDays(f),
           lastActiveAt: sql<string>`MAX(${f.maxCreatedAt})`,
         })
@@ -1453,6 +1454,7 @@ class StatisticsModel {
       totalTokens: Number(row.totalTokens) || 0,
       billedCost: Number(row.billedCost) || 0,
       subscriptionCost: Number(row.subscriptionCost) || 0,
+      subscriptionRequests: Number(row.subscriptionRequests) || 0,
       activeDays: Number(row.activeDays) || 0,
       lastActiveAt: row.lastActiveAt
         ? new Date(row.lastActiveAt).toISOString()
@@ -3442,6 +3444,11 @@ function usageAggregates(f: UsageFacts) {
       sum(column, cast, metered),
     subscriptionCost: (cast: "DOUBLE PRECISION" | "DECIMAL") =>
       sum(f.cost, cast, subscription),
+    /**
+     * Requests a subscription covered, counted whatever they cost: a model
+     * with no price costs nothing at list rates either.
+     */
+    subscriptionRequests: sum(f.requests, "INTEGER", subscription),
     failedOverAttempts: sum(f.failedOverAttempts, "DOUBLE PRECISION"),
     model: {
       model: sql<string>`${f.billedModel}`,

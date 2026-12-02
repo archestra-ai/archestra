@@ -263,7 +263,7 @@ export const fixedRoleGroups: FixedRoleGroup[] = [
     role(
       "logs:reader",
       "Log Reader",
-      "View your own LLM, MCP, and Guardrails logs and client connections",
+      "View your own LLM, MCP, and Guardrails logs",
       // Guardrails records left `log` for their own resource; the bundle
       // keeps them so holders see what they saw before.
       { log: ["read"], guardrailsLog: ["read"] },
@@ -271,7 +271,7 @@ export const fixedRoleGroups: FixedRoleGroup[] = [
     role(
       "logs:admin",
       "Log Admin",
-      "View every LLM, MCP, and Guardrails log and client connection in the organization",
+      "View every LLM, MCP, and Guardrails log in the organization",
       {
         log: ["read", "admin"],
         guardrailsLog: ["read", "admin"],
@@ -290,21 +290,6 @@ export const fixedRoleGroups: FixedRoleGroup[] = [
       "Guardrails Log Admin",
       "View and resolve every Guardrails consult and yell in the organization",
       { guardrailsLog: ["read", "admin"] },
-    ),
-    // Client connections are part of `log` and their usage part of `usage`.
-    // The identifiers stay, since members and service accounts hold roles by
-    // identifier; each keeps what it can without opening everyone's logs.
-    role(
-      "client-connections:reader",
-      "Client Connections Reader",
-      "View the connection events of your own coding clients and agents",
-      { log: ["read"] },
-    ),
-    role(
-      "client-connections:admin",
-      "Client Usage Reader",
-      "View organization-wide usage, and your own logs and connection events",
-      { log: ["read"], usage: ["read"] },
     ),
     role(
       "audit-log:reader",

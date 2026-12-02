@@ -23,7 +23,6 @@ To forward **Audit** events to your SIEM, configure [audit log export](/docs/adm
 | **MCP Gateway** | Tool call: tool, gateway, account used, result | The arguments and the full result |
 | **Audit** | Change: who, what, when, and if it succeeded | The values before and after, the source IP, and any admin acting as someone else |
 | **Guardrails** | Request to a service used by [Guardrails](/docs/agents/guardrails): service, tool, outcome. Or a [yell](/docs/agents/guardrails/policies#yells): the report, who sent it, and whether it is resolved | The service request and reply, or the whole report |
-| **Client connections** | Connection event: a client app connected, was authorized, refreshed its token, or disconnected | Who connected which app to which gateway, and when |
 
 Open an **LLM Proxy** session to see every request and the MCP tool calls it triggered on one timeline; select a row for its timing, tokens, cost, conversation, and raw request and response. Requests handled by an [auto router](/docs/llm-proxy/auto-routing) are marked **auto→** and open to an **Auto routing** panel showing the router, tier scores, chosen model, and estimated savings. An **MCP Gateway** tool call shows where it sat in its session, or nearby calls from the same caller when it is not linked to one. Timing measures request processing before the log is saved, including the full stream for LLM requests. Older records may have no timing.
 
@@ -32,18 +31,6 @@ When your coding agent [hands a task to a Remote Agent](/docs/agents/runtime/han
 If a model response stream ends cleanly before its provider reports token counts, the request still appears in the session with any response received so far. Its token count shows **Unknown** rather than zero; zero means the provider actually reported zero.
 
 A session's **Status** shows **Failed** when a request failed or a Chat turn ended in an error, even if every request row looks healthy. The session page lists those errors under **Failed turns**, as the user saw them, and marks the last request before each one **Turn failed**. **Export JSON** includes them.
-
-## Client Connections
-
-When members connect Claude Code, Cursor, Codex, or another client from the [Connect](/docs/integrations/ai-clients) page, every connection change is a row on the **Client connections** tab:
-
-![Logs on the Client connections tab, listing connect and disconnect events by member](/docs/automated_screenshots/insights-logs_client-connections.webp)
-
-- **Connected:** a member ran a setup from the Connect page. The row shows the client, the machine and operating system, and the MCP Gateway and LLM Proxy it was set up for.
-- **Disconnected:** a member or an admin disconnected the client, and who did it.
-- **Signed in:** an agent signed in to the MCP Gateway with OAuth for the first time, under the name it registered.
-
-Click a row to see the full event. To see how much each client is used and by whom, see [Usage](/docs/insights/costs#agent-usage).
 
 ## Keep Prompts Out of the Logs
 
@@ -67,7 +54,7 @@ Each type has its own permission. Its `read` action shows your own records, and 
 
 | Tab | Your own | Everyone's |
 | --- | --- | --- |
-| LLM Proxy, MCP Gateway, Client connections | [`log:read`](/docs/reference/permissions#log:read) | [`log:admin`](/docs/reference/permissions#log:admin) |
+| LLM Proxy, MCP Gateway | [`log:read`](/docs/reference/permissions#log:read) | [`log:admin`](/docs/reference/permissions#log:admin) |
 | Guardrails | [`guardrailsLog:read`](/docs/reference/permissions#guardrailsLog:read) | [`guardrailsLog:admin`](/docs/reference/permissions#guardrailsLog:admin) |
 | Audit | [`auditLog:read`](/docs/reference/permissions#auditLog:read) | [`auditLog:admin`](/docs/reference/permissions#auditLog:admin) |
 

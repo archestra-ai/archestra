@@ -1,8 +1,5 @@
 import { z } from "zod";
-import {
-  type ConnectionSetupPlatform,
-  ConnectionSetupPlatformSchema,
-} from "./connection-setup";
+import type { ConnectionSetupPlatform } from "./connection-setup";
 
 /**
  * A connected agent: a Connect client id (a setup client, or an agent the
@@ -42,51 +39,6 @@ export interface ConnectedClientRecord extends ConnectedClient {
   /** First connect for this client. */
   connectedAt: Date;
 }
-
-export const ConnectionEventActionSchema = z.enum([
-  "connected",
-  "disconnected",
-]);
-export type ConnectionEventAction = z.infer<typeof ConnectionEventActionSchema>;
-
-/**
- * One entry of the organization's agent connection log: a member connected an
- * agent through the Connect page, or that agent was disconnected.
- */
-export const ConnectionEventSchema = z.object({
-  id: z.string(),
-  action: ConnectionEventActionSchema,
-  occurredAt: z.date(),
-  userId: z.string(),
-  userName: z.string(),
-  userEmail: z.string(),
-  /**
-   * Connect page client id when the agent is recognised; null for an agent
-   * set up by hand that signed in under a name of its own.
-   */
-  clientId: z.string().nullable(),
-  /** The Connect page label, or the name the agent registered with. */
-  agentName: z.string(),
-  /**
-   * How the event was recorded: a Connect page setup (or its disconnect), or
-   * an agent's first OAuth sign-in to the gateway.
-   */
-  via: z.enum(["setup", "oauthSignIn"]),
-  /** Connect events only. */
-  platform: z.union([ConnectionSetupPlatformSchema, z.null()]),
-  /** Hostname the installer reported; null for disconnects and old installers. */
-  deviceName: z.string().nullable(),
-  /** Gateway the agent got tools from; null when tools were left out. */
-  mcpGateway: z.object({ id: z.string(), name: z.string() }).nullable(),
-  /** LLM proxy the agent's model calls were routed through; null when not. */
-  llmProxy: z.object({ id: z.string(), name: z.string() }).nullable(),
-  includeSkills: z.boolean(),
-  /** How many skills the setup synced; deleted skills drop out. */
-  skillCount: z.number(),
-  /** Set when someone other than the user disconnected the agent. */
-  disconnectedBy: z.object({ id: z.string(), name: z.string() }).nullable(),
-});
-export type ConnectionEvent = z.infer<typeof ConnectionEventSchema>;
 
 /**
  * One agent's calls through one MCP gateway or LLM proxy, over the lookback

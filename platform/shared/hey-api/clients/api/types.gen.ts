@@ -56176,142 +56176,6 @@ export type GetConnectedClientsResponses = {
 
 export type GetConnectedClientsResponse = GetConnectedClientsResponses[keyof GetConnectedClientsResponses];
 
-export type GetConnectedClientLogData = {
-    body?: never;
-    path?: never;
-    query?: {
-        limit?: number;
-        cursor?: string;
-        /**
-         * Only events for this user's clients
-         */
-        userId?: string;
-        /**
-         * Only connects or only disconnects
-         */
-        action?: 'connected' | 'disconnected';
-        /**
-         * Events on or after this date (ISO 8601)
-         */
-        startDate?: string;
-        /**
-         * Events on or before this date (ISO 8601)
-         */
-        endDate?: string;
-    };
-    url: '/api/connected-clients/log';
-};
-
-export type GetConnectedClientLogErrors = {
-    /**
-     * Default Response
-     */
-    400: {
-        error: {
-            message: string;
-            type: 'api_validation_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    401: {
-        error: {
-            message: string;
-            type: 'api_authentication_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    403: {
-        error: {
-            message: string;
-            type: 'api_authorization_error';
-            internal_code?: string;
-            details?: {
-                [key: string]: unknown;
-            };
-        };
-    };
-    /**
-     * Default Response
-     */
-    404: {
-        error: {
-            message: string;
-            type: 'api_not_found_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    409: {
-        error: {
-            message: string;
-            type: 'api_conflict_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    500: {
-        error: {
-            message: string;
-            type: 'api_internal_server_error';
-            internal_code?: string;
-        };
-    };
-};
-
-export type GetConnectedClientLogError = GetConnectedClientLogErrors[keyof GetConnectedClientLogErrors];
-
-export type GetConnectedClientLogResponses = {
-    /**
-     * Default Response
-     */
-    200: {
-        data: Array<{
-            id: string;
-            action: 'connected' | 'disconnected';
-            occurredAt: string;
-            userId: string;
-            userName: string;
-            userEmail: string;
-            clientId: string | null;
-            agentName: string;
-            via: 'setup' | 'oauthSignIn';
-            platform: 'macos' | 'linux' | 'windows' | null;
-            deviceName: string | null;
-            mcpGateway: {
-                id: string;
-                name: string;
-            } | null;
-            llmProxy: {
-                id: string;
-                name: string;
-            } | null;
-            includeSkills: boolean;
-            skillCount: number;
-            disconnectedBy: {
-                id: string;
-                name: string;
-            } | null;
-        }>;
-        pagination: {
-            limit: number;
-            nextCursor: string | null;
-            hasNext: boolean;
-        };
-    };
-};
-
-export type GetConnectedClientLogResponse = GetConnectedClientLogResponses[keyof GetConnectedClientLogResponses];
-
 export type DisconnectConnectedClientData = {
     body?: never;
     path: {
@@ -111541,7 +111405,6 @@ export type GetLogEventsData = {
         client?: string;
         model?: string;
         mcpServer?: string;
-        connectionAction?: string;
         auditAction?: string;
         auditCategory?: string;
         resourceType?: string;
@@ -111635,7 +111498,7 @@ export type GetLogEventsResponses = {
     200: {
         data: Array<{
             id: string;
-            source: 'llm' | 'mcp' | 'guardrails' | 'connections' | 'audit';
+            source: 'llm' | 'mcp' | 'guardrails' | 'audit';
             /**
              * ISO 8601
              */
@@ -111701,12 +111564,6 @@ export type GetLogEventsResponses = {
                 reason: string;
                 reviewer?: string;
             };
-            connection?: {
-                action: 'connected' | 'first_seen' | 'authorized' | 'token_refreshed' | 'disconnected';
-                client: string;
-                gateway: string;
-                clientVersion?: string;
-            };
             audit?: {
                 action: string;
                 category: string;
@@ -111763,7 +111620,6 @@ export type GetLogStatsData = {
         client?: string;
         model?: string;
         mcpServer?: string;
-        connectionAction?: string;
         auditAction?: string;
         auditCategory?: string;
         resourceType?: string;
@@ -111881,10 +111737,6 @@ export type GetLogStatsResponses = {
                 count: number;
             }>;
             decision: Array<{
-                value: string;
-                count: number;
-            }>;
-            connectionAction: Array<{
                 value: string;
                 count: number;
             }>;
@@ -152098,6 +151950,7 @@ export type GetUserStatisticsResponses = {
             totalTokens: number;
             billedCost: number;
             subscriptionCost: number;
+            subscriptionRequests: number;
             activeDays: number;
             lastActiveAt: string | null;
             models?: Array<{

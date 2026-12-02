@@ -1,29 +1,17 @@
-import { CLAUDE_CLIENT_ID, type CursorQuery } from "@archestra/shared";
+import { CLAUDE_CLIENT_ID } from "@archestra/shared";
 import {
   connectAgentLabel,
-  INSTALLER_CLIENT_LABELS,
   OAUTH_AGENTS,
 } from "@archestra/shared/connection-setup";
 import { clientForExternalAgentIds } from "@archestra/shared/interactions/client";
 import { and, desc, eq, isNotNull, isNull, type SQL, sql } from "drizzle-orm";
 import db, { schema, type Transaction } from "@/database";
-import {
-  type CursorPaginatedResult,
-  createCursorPaginatedResult,
-  decodeCursor,
-} from "@/database/utils/pagination";
-import {
-  connectClientForOAuthClient,
-  connectClientForOAuthClientSql,
-} from "@/services/connected-client-oauth";
+import { connectClientForOAuthClient } from "@/services/connected-client-oauth";
 import type {
   AdoptionUse,
   ConnectedClientId,
   ConnectedClientRecord,
-  ConnectionEvent,
-  ConnectionEventAction,
   ConnectionSetupClientId,
-  ConnectionSetupPlatform,
 } from "@/types";
 
 const setups = schema.connectionSetupsTable;
@@ -87,272 +75,6 @@ class ConnectedClientModel {
     }
 
     return [...byClient.values()];
-  }
-
-  /**
-   * The organization's connection events, newest first: a "connected" event
-   * each time a setup was redeemed, and a "disconnected" event each time a
-   * user's client was disconnected (one event per disconnect, however many
-   * setups it stamped). Agents known only from their gateway sign-in keep
-   * no setup, and disconnecting one deletes the sign-in, so their disconnect
-   * and the connect it ended come from the audit log's disconnect entry and
-   * last as long as it is retained. Keyset-paginated on (time, event id).
-   */
-  static async listEvents(params: {
-    organizationId: string;
-    pagination: CursorQuery;
-    userId?: string;
-    action?: ConnectionEventAction;
-    startDate?: string;
-    endDate?: string;
-  }): Promise<CursorPaginatedResult<ConnectionEvent>> {
-    const { organizationId, pagination } = params;
-    const users = schema.usersTable;
-    const audit = schema.auditLogsTable;
-    // Audit times are timestamptz; the rest hold UTC wall time.
-    const auditAt = sql`(${audit.occurredAt} AT TIME ZONE 'UTC')`;
-    const conditions = [
-      params.userId ? sql`e.user_id = ${params.userId}` : undefined,
-      params.action ? sql`e.action = ${params.action}` : undefined,
-      params.startDate
-        ? sql`e.occurred_at >= ${params.startDate}::timestamp`
-        : undefined,
-      params.endDate
-        ? sql`e.occurred_at <= ${params.endDate}::timestamp`
-        : undefined,
-    ];
-    const position = decodeCursor(pagination.cursor);
-    if (position && !Number.isNaN(new Date(position.value).getTime())) {
-      conditions.push(
-        sql`(e.occurred_at, e.id) < (${position.value}::timestamp, ${position.id})`,
-      );
-    }
-    const where = conditions.filter((c) => c !== undefined);
-
-    // Timestamps are millisecond-truncated so a cursor taken from a JS Date
-    // compares equal to the row it came from.
-    const { rows } = await db.execute<ConnectionEventRow>(sql`
-      WITH e AS (
-        SELECT
-          'c:' || ${setups.id}::text AS id,
-          'connected' AS action,
-          date_trunc('milliseconds', ${setups.consumedAt}) AS occurred_at,
-          ${setups.userId} AS user_id,
-          ${setups.clientId} AS client_id,
-          ${setups.platform} AS platform,
-          ${setups.deviceName} AS device_name,
-          ${setups.mcpGatewayId} AS setup_gateway_id,
-          ${setups.llmProxyId} AS llm_proxy_id,
-          ${setups.includeSkills} AS include_skills,
-          ${setups.id} AS setup_id,
-          NULL::text AS actor_user_id,
-          NULL::text AS oauth_client_id,
-          NULL::text AS oauth_client_name,
-          NULL::text[] AS redirect_uris,
-          NULL::text AS signed_in_client_id,
-          NULL::timestamp AS connected_until
-        FROM ${setups}
-        WHERE ${setups.organizationId} = ${organizationId}
-          AND ${setups.consumedAt} IS NOT NULL
-        UNION ALL
-        SELECT
-          'd:' || min(${setups.id}::text),
-          'disconnected',
-          date_trunc('milliseconds', ${setups.revokedAt}),
-          ${setups.userId},
-          ${setups.clientId},
-          NULL,
-          NULL,
-          NULL,
-          NULL,
-          false,
-          NULL,
-          ${setups.revokedByUserId},
-          NULL,
-          NULL,
-          NULL,
-          NULL,
-          NULL
-        FROM ${setups}
-        WHERE ${setups.organizationId} = ${organizationId}
-          AND ${setups.revokedAt} IS NOT NULL
-        GROUP BY ${setups.userId}, ${setups.clientId}, ${setups.revokedAt},
-          ${setups.revokedByUserId}
-        UNION ALL
-        -- Agents set up by hand show up when they first sign in to the
-        -- gateway with OAuth, under the name they registered.
-        SELECT
-          'o:' || k.id,
-          'connected',
-          date_trunc('milliseconds', k.created_at),
-          k.user_id,
-          NULL,
-          NULL,
-          NULL,
-          -- A sign-in names no gateway: looked up below, for the page only.
-          NULL,
-          NULL,
-          false,
-          NULL,
-          NULL,
-          c.client_id,
-          c.name,
-          c.redirect_uris,
-          NULL,
-          NULL
-        FROM ${schema.oauthConsentsTable} k
-        JOIN ${schema.oauthClientsTable} c ON c.client_id = k.client_id
-        WHERE k.user_id IN (
-          SELECT ${schema.membersTable.userId} FROM ${schema.membersTable}
-          WHERE ${schema.membersTable.organizationId} = ${organizationId})
-        UNION ALL
-        -- Disconnecting a sign-in-only agent deletes its sign-in above and
-        -- revokes no setup; the audit entry and its snapshot of the client
-        -- keep both the disconnect and the connect it ended.
-        SELECT
-          'a:' || x.action || ':' || ${audit.id}::text,
-          x.action,
-          date_trunc('milliseconds', x.occurred_at),
-          ${audit.resourceId},
-          NULL,
-          NULL,
-          NULL,
-          NULL,
-          NULL,
-          false,
-          NULL,
-          CASE WHEN x.action = 'disconnected' THEN ${audit.actorId} END,
-          NULL,
-          ${audit.before}->>'name',
-          NULL,
-          ${audit.before}->>'clientId',
-          CASE WHEN x.action = 'connected' THEN ${auditAt} END
-        FROM ${audit}
-        CROSS JOIN LATERAL (VALUES
-          ('disconnected', ${auditAt}),
-          ('connected',
-            (${audit.before}->>'connectedAt')::timestamptz AT TIME ZONE 'UTC')
-        ) AS x(action, occurred_at)
-        WHERE ${audit.organizationId} = ${organizationId}
-          AND ${audit.action} = 'connectedClient.disconnected'
-          AND ${audit.outcome} = 'success'
-          AND x.occurred_at IS NOT NULL
-          -- Only sign-in-only agents: a snapshot with setup details is a
-          -- setup disconnect, logged from the setups it revoked.
-          AND ${audit.before}->>'platform' IS NULL
-          AND ${audit.before}->>'mcpGatewayId' IS NULL
-          AND ${audit.before}->>'llmProxyId' IS NULL
-      ),
-      page AS (
-        SELECT e.*, u.name AS user_name, u.email AS user_email
-        FROM e
-        JOIN ${users} u ON u.id = e.user_id
-        ${where.length > 0 ? sql`WHERE ${sql.join(where, sql` AND `)}` : sql``}
-        ORDER BY e.occurred_at DESC, e.id DESC
-        LIMIT ${pagination.limit + 1}
-      )
-      -- Lookups run for the page's events only, not the whole log.
-      SELECT
-        page.*,
-        g.id AS mcp_gateway_id,
-        g.name AS mcp_gateway_name,
-        p.name AS llm_proxy_name,
-        (SELECT count(*)::int FROM ${schema.connectionSetupSkillsTable} cs
-          WHERE cs.connection_setup_id = page.setup_id) AS skill_count,
-        actor.name AS actor_name,
-        actor.email AS actor_email
-      FROM page
-      LEFT JOIN LATERAL (
-        SELECT COALESCE(
-          page.setup_gateway_id,
-          -- The first gateway a signed-in agent called.
-          CASE WHEN page.oauth_client_id IS NOT NULL THEN (
-            SELECT t.agent_id FROM ${schema.mcpToolCallsTable} t
-            WHERE t.user_id = page.user_id
-              AND t.oauth_client_id = page.oauth_client_id
-            ORDER BY t.created_at LIMIT 1) END,
-          -- For one known only from its audit entry: the first it called
-          -- while connected.
-          CASE WHEN page.connected_until IS NOT NULL THEN (
-            SELECT t.agent_id FROM ${schema.mcpToolCallsTable} t
-            JOIN ${schema.oauthClientsTable} c ON c.client_id = t.oauth_client_id
-            WHERE t.user_id = page.user_id
-              AND t.created_at BETWEEN page.occurred_at AND page.connected_until
-              -- The same agent: its known Connect id, or for one nobody
-              -- listed, the very OAuth client it signed in with.
-              AND (${connectClientForOAuthClientSql({
-                clientId: sql`c.client_id`,
-                name: sql`c.name`,
-                redirectUris: sql`c.redirect_uris`,
-              })} = page.signed_in_client_id
-                OR 'oauth:' || c.client_id = page.signed_in_client_id)
-            ORDER BY t.created_at LIMIT 1) END
-        ) AS id
-      ) gw ON true
-      LEFT JOIN ${schema.agentsTable} g ON g.id = gw.id
-      LEFT JOIN ${schema.agentsTable} p ON p.id = page.llm_proxy_id
-      LEFT JOIN ${users} actor ON actor.id = page.actor_user_id
-      ORDER BY page.occurred_at DESC, page.id DESC
-    `);
-
-    const events = rows.map((row): ConnectionEvent => ({
-      id: row.id,
-      action: row.action,
-      occurredAt: toUtcDate(row.occurred_at),
-      userId: row.user_id,
-      userName: row.user_name,
-      userEmail: row.user_email,
-      ...(row.oauth_client_id
-        ? {
-            via: "oauthSignIn" as const,
-            ...renameIdentity(
-              oauthAgentIdentity({
-                user_id: row.user_id,
-                oauth_client_id: row.oauth_client_id,
-                name: row.oauth_client_name,
-                redirect_uris: row.redirect_uris,
-              }),
-            ),
-          }
-        : row.signed_in_client_id
-          ? {
-              via: "oauthSignIn" as const,
-              ...signedInAgent(row.signed_in_client_id, row.oauth_client_name),
-            }
-          : {
-              via: "setup" as const,
-              clientId: row.client_id,
-              agentName: row.client_id
-                ? INSTALLER_CLIENT_LABELS[row.client_id]
-                : "Unknown agent",
-            }),
-      platform: row.platform,
-      deviceName: row.device_name,
-      mcpGateway:
-        row.mcp_gateway_id && row.mcp_gateway_name
-          ? { id: row.mcp_gateway_id, name: row.mcp_gateway_name }
-          : null,
-      llmProxy: row.llm_proxy_id
-        ? {
-            id: row.llm_proxy_id,
-            name: row.llm_proxy_name ?? "Deleted proxy",
-          }
-        : null,
-      includeSkills: row.include_skills,
-      skillCount: row.skill_count ?? 0,
-      // Only an admin acting on someone else's client is worth naming.
-      disconnectedBy:
-        row.actor_user_id && row.actor_user_id !== row.user_id
-          ? {
-              id: row.actor_user_id,
-              name: row.actor_name ?? row.actor_email ?? "Deleted user",
-            }
-          : null,
-    }));
-    return createCursorPaginatedResult(events, pagination, (event) => ({
-      value: event.occurredAt.toISOString(),
-      id: event.id,
-    }));
   }
 
   /**
@@ -570,20 +292,6 @@ export function oauthAgentIdentity(row: OAuthAgentRow): {
 }
 
 /**
- * A sign-in-only agent read from its audit entry: a known agent by its
- * Connect page name, any other by the name its snapshot kept.
- */
-function signedInAgent(
-  clientId: string,
-  snapshotName: string | null,
-): { clientId: string | null; agentName: string } {
-  const label = connectAgentLabel(clientId);
-  return label
-    ? { clientId, agentName: label }
-    : { clientId: null, agentName: snapshotName ?? "Unknown agent" };
-}
-
-/**
  * Which agent an LLM proxy call came from, best effort, by its
  * `external_agent_id`: a client family the proxy recognises, a Claude client
  * it couldn't tell apart, or the generic client when nothing named it.
@@ -598,37 +306,6 @@ export function llmAgentIdentity(agent: string | null): {
   return family
     ? { clientId: family.filter, name: family.label }
     : { clientId: agent, name: agent };
-}
-
-/** A raw row of {@link ConnectedClientModel.listEvents}' query. */
-interface ConnectionEventRow extends Record<string, unknown> {
-  id: string;
-  action: ConnectionEventAction;
-  occurred_at: Date | string;
-  user_id: string;
-  user_name: string;
-  user_email: string;
-  client_id: ConnectionSetupClientId | null;
-  platform: ConnectionSetupPlatform | null;
-  device_name: string | null;
-  mcp_gateway_id: string | null;
-  mcp_gateway_name: string | null;
-  llm_proxy_id: string | null;
-  llm_proxy_name: string | null;
-  include_skills: boolean;
-  skill_count: number | null;
-  actor_user_id: string | null;
-  actor_name: string | null;
-  actor_email: string | null;
-  oauth_client_id: string | null;
-  oauth_client_name: string | null;
-  redirect_uris: string[] | null;
-  /** Connect client of a sign-in-only agent read from its audit entry. */
-  signed_in_client_id: ConnectedClientId | null;
-}
-
-function renameIdentity(identity: { clientId: string | null; name: string }) {
-  return { clientId: identity.clientId, agentName: identity.name };
 }
 
 /**

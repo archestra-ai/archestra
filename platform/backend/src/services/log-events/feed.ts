@@ -26,7 +26,6 @@ export type LogFact = {
   provider?: NonNullable<LogEvent["llm"]>["provider"];
   mcpServer?: string;
   decision?: NonNullable<LogEvent["guardrail"]>["decision"];
-  connectionAction?: NonNullable<LogEvent["connection"]>["action"];
   audit?: {
     action: string;
     category: string;
@@ -74,9 +73,6 @@ export function summarize(params: {
     (skip === "decision" ||
       !query.decision.length ||
       (!!f.decision && query.decision.includes(f.decision))) &&
-    (skip === "connectionAction" ||
-      !query.connectionAction ||
-      f.connectionAction === query.connectionAction) &&
     (skip === "auditAction" ||
       !query.auditAction ||
       f.audit?.action === query.auditAction) &&
@@ -111,7 +107,6 @@ export function summarize(params: {
       model: facetOf("model", (f) => f.model),
       mcpServer: facetOf("mcpServer", (f) => f.mcpServer),
       decision: facetOf("decision", (f) => f.decision),
-      connectionAction: facetOf("connectionAction", (f) => f.connectionAction),
       auditAction: facetOf("auditAction", (f) => f.audit?.action),
       auditCategory: facetOf("auditCategory", (f) => f.audit?.category),
       resourceType: facetOf("resourceType", (f) => f.audit?.resourceType),
@@ -219,7 +214,6 @@ function buckets(facts: LogFact[], from: Date, to: Date): LogStats["buckets"] {
       llm: 0,
       mcp: 0,
       guardrails: 0,
-      connections: 0,
       audit: 0,
     } satisfies Record<LogSource, number>,
     errors: 0,

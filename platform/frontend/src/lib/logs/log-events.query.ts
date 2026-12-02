@@ -1,14 +1,14 @@
 // One normalized event shape for every log type the Logs page shows (LLM
-// Proxy, MCP Gateway, Guardrails, Client connections, Audit), read from
+// Proxy, MCP Gateway, Guardrails, Audit), read from
 // `GET /api/logs/events` (in mock mode, `src/mocks/log-events.ts`). Each type
 // follows its own permission, `read` for the caller's records and `admin` for
-// everyone's: `log` (LLM Proxy, MCP Gateway, Client connections),
+// everyone's: `log` (LLM Proxy, MCP Gateway),
 // `guardrailsLog`, `auditLog`.
 
 import type { SupportedProvider } from "@archestra/shared";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
-export type LogSource = "llm" | "mcp" | "guardrails" | "connections" | "audit";
+export type LogSource = "llm" | "mcp" | "guardrails" | "audit";
 export type LogStatus = "ok" | "error" | "blocked" | "pending" | "warning";
 export type ActorKind = "user" | "agent" | "service_account" | "system";
 
@@ -36,12 +36,6 @@ export const SOURCES: {
     label: "Guardrails",
     dot: "bg-amber-500",
     chip: "bg-amber-500/10 text-amber-700 dark:text-amber-300",
-  },
-  {
-    id: "connections",
-    label: "Client connections",
-    dot: "bg-emerald-500",
-    chip: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
   },
   {
     id: "audit",
@@ -129,17 +123,6 @@ export interface LogEvent {
     reason: string;
     reviewer?: string;
   };
-  connection?: {
-    action:
-      | "connected"
-      | "first_seen"
-      | "authorized"
-      | "token_refreshed"
-      | "disconnected";
-    client: string;
-    gateway: string;
-    clientVersion?: string;
-  };
   audit?: {
     action: string;
     category: string;
@@ -190,8 +173,6 @@ export interface LogStats {
     mcpServer: LogFacetCount[];
     /** Guardrails: consult | allow | deny | review | yell. */
     decision: LogFacetCount[];
-    /** Client connections: connected | first_seen | authorized | token_refreshed | disconnected. */
-    connectionAction: LogFacetCount[];
     /** Audit: the action label, e.g. "Agent updated". */
     auditAction: LogFacetCount[];
     /** Audit: the action's category, e.g. "Agent". */
@@ -229,7 +210,6 @@ export interface LogEventsQuery {
   model?: string;
   mcpServer?: string;
   decision?: GuardrailDecision[];
-  connectionAction?: string;
   auditAction?: string;
   auditCategory?: string;
   resourceType?: string;
@@ -284,7 +264,6 @@ function searchParams(query: LogEventsQuery): URLSearchParams {
     "client",
     "model",
     "mcpServer",
-    "connectionAction",
     "auditAction",
     "auditCategory",
     "resourceType",

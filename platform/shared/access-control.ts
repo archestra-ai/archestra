@@ -684,10 +684,6 @@ export const requiredEndpointPermissionsMap: Partial<
   // A reference for the member's own cleanup prompt; the handler takes a
   // browser session only.
   [RouteId.GetDisconnectReference]: {},
-  // Who connected which agent is per-employee activity, so the org-wide log
-  // of it takes org-wide log visibility (admin tier) plus reading members.
-  // log:read shows the caller's own events; log:admin, everyone's.
-  [RouteId.GetConnectedClientLog]: { log: ["read"] },
   /**
    * Existence check for a connected remote, used by the Claude Code startup
    * guard on machines with no session. Returns only ok/missing.
@@ -2344,9 +2340,6 @@ export const requiredPagePermissionsMap: Record<string, Permissions> = {
   "/consults/logs/[id]": { guardrailsLog: ["read"] },
   "/consults/logs/yells/[id]": { guardrailsLog: ["read"] },
   "/audit/logs/[id]": { auditLog: ["read"] },
-  // Every member's connection events.
-  "/connections/logs": { log: ["admin"] },
-  "/connections/logs/[id]": { log: ["read"] },
 
   // Knowledge
   "/knowledge/knowledge-bases": { knowledgeSource: ["read"] },

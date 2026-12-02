@@ -158,8 +158,6 @@ describe("WithPagePermissions", () => {
     [{ guardrailsLog: ["read"] }, "/consults/logs/yells/yell-1", true],
     [{ log: ["read", "admin"] }, "/consults/logs/yells/yell-1", false],
     [{ guardrailsPolicy: ["read"] }, "/logs", false],
-    [{ log: ["read", "admin"] }, "/connections/logs", true],
-    [{ log: ["read"] }, "/connections/logs", false],
     [{ usage: ["read"] }, "/usage", true],
     [{ guardrailsLog: ["read"] }, "/consults/logs", true],
     [{ log: ["read"] }, "/consults/logs", false],

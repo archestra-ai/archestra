@@ -1247,7 +1247,6 @@ export const RouteId = {
   GetConnectedClients: "getConnectedClients",
   DisconnectConnectedClient: "disconnectConnectedClient",
   GetDisconnectReference: "getDisconnectReference",
-  GetConnectedClientLog: "getConnectedClientLog",
 
   // MCP App Routes
   GetApps: "getApps",

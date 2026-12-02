@@ -3,41 +3,20 @@ import {
   archestraApiSdk,
   type archestraApiTypes,
 } from "@archestra/shared";
-import {
-  keepPreviousData,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { handleApiError, throwOnApiError, toApiError } from "@/lib/utils/api";
 
-const {
-  disconnectConnectedClient,
-  getConnectedClientLog,
-  getConnectedClients,
-} = archestraApiSdk;
+const { disconnectConnectedClient, getConnectedClients } = archestraApiSdk;
 
 export type ConnectedClient =
   archestraApiTypes.GetConnectedClientsResponses["200"][number];
-
-type ConnectionLogQuery = NonNullable<
-  archestraApiTypes.GetConnectedClientLogData["query"]
->;
-export type ConnectionLogPage =
-  archestraApiTypes.GetConnectedClientLogResponses["200"];
-export type ConnectionEvent = ConnectionLogPage["data"][number];
-export type ConnectionEventAction = ConnectionEvent["action"];
-/** A span of dates; open at either end when a date is left out. */
-export type AdoptionWindow = { startDate?: string; endDate?: string };
 
 const connectedClientKeys = {
   all: ["connected-clients"] as const,
   mine: () => [...connectedClientKeys.all, "mine"] as const,
   disconnectReference: () =>
     [...connectedClientKeys.all, "disconnect-reference"] as const,
-  log: (query: ConnectionLogQuery) =>
-    [...connectedClientKeys.all, "log", query] as const,
 };
 
 /**
@@ -104,21 +83,6 @@ export function useDisconnectConnectedClient() {
     onSuccess: () => {
       toast.success("Disconnected.");
       queryClient.invalidateQueries({ queryKey: connectedClientKeys.all });
-    },
-  });
-}
-
-/** The organization's agent connect and disconnect events, newest first. */
-export function useConnectionLog(query: ConnectionLogQuery) {
-  return useQuery({
-    queryKey: connectedClientKeys.log(query),
-    // A new page or a minute tick keeps the rows on screen until the
-    // answer lands, so the table never blanks and loses its scroll.
-    placeholderData: keepPreviousData,
-    queryFn: async () => {
-      const response = await getConnectedClientLog({ query });
-      throwOnApiError(response.error, { toastOnError: false });
-      return response.data ?? null;
     },
   });
 }

@@ -68,12 +68,11 @@ describe("LogsSectionLayout", () => {
     expect(screen.getByRole("heading", { name: "Logs" })).toBeVisible();
   });
 
-  it("orders the tabs by the request's path: proxy, gateway, guardrails, connections, then audit", () => {
+  it("orders the tabs by the request's path: proxy, gateway, guardrails, then audit", () => {
     vi.mocked(usePathname).mockReturnValue("/llm/logs");
     vi.mocked(useFeature).mockReturnValue(true);
     vi.mocked(usePermissionMap).mockReturnValue({
       "/consults/logs": true,
-      "/connections/logs": true,
       "/audit/logs": true,
     });
 
@@ -87,19 +86,14 @@ describe("LogsSectionLayout", () => {
       .getAllByRole("link")
       .map((link) => link.textContent)
       .filter((name) =>
-        [
-          "LLM Proxy",
-          "MCP Gateway",
-          "Guardrails",
-          "Client connections",
-          "Audit",
-        ].includes(name ?? ""),
+        ["LLM Proxy", "MCP Gateway", "Guardrails", "Audit"].includes(
+          name ?? "",
+        ),
       );
     expect([...new Set(tabs)]).toEqual([
       "LLM Proxy",
       "MCP Gateway",
       "Guardrails",
-      "Client connections",
       "Audit",
     ]);
   });

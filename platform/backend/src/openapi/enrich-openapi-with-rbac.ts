@@ -428,8 +428,6 @@ const STATIC_ROUTE_PERMISSION_NOTES = {
     "`guardrailsLog:read` permits a consult of the caller's sessions. `guardrailsLog:admin` permits any consult in the active organization.",
   [RouteId.GetOpenappaLabelChanges]:
     "`guardrailsLog:read` permits the caller's sessions. `guardrailsLog:admin` permits any session in the active organization.",
-  [RouteId.GetConnectedClientLog]:
-    "`log:read` returns the events of the caller's own clients. `log:admin` includes every member's.",
   [RouteId.GetOpenAppaYells]:
     "`guardrailsLog:read` returns the caller's yells. `guardrailsLog:admin` includes every yell in the active organization.",
   [RouteId.GetOpenAppaYellsSummary]:

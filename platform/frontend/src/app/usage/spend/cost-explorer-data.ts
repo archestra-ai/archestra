@@ -315,6 +315,11 @@ export const SAVED_VIEWS: { id: string; label: string; q: PivotQuery }[] = [
     q: { metric: "sessions", group: "agent", split: "none", chart: "bars" },
   },
   {
+    id: "sessions-agent-source",
+    label: "Sessions by agent and source",
+    q: { metric: "sessions", group: "agent", split: "source", chart: "bars" },
+  },
+  {
     id: "who",
     label: "Tokens by person",
     q: { metric: "tokens", group: "person", split: "none", chart: "lines" },
@@ -1007,10 +1012,7 @@ export function usePivotCube(
                   g: u.userId,
                   gLabel: u.userName,
                   gSub: u.userEmail,
-                  gTag:
-                    u.billedCost === 0 && u.subscriptionCost > 0
-                      ? "Subscription usage"
-                      : undefined,
+                  gTag: subscriptionTag(u),
                   s: m.model,
                   sLabel: m.model,
                   b: p.timestamp,
@@ -1024,10 +1026,7 @@ export function usePivotCube(
                 g: u.userId,
                 gLabel: u.userName,
                 gSub: u.userEmail,
-                gTag:
-                  u.billedCost === 0 && u.subscriptionCost > 0
-                    ? "Subscription usage"
-                    : undefined,
+                gTag: subscriptionTag(u),
                 b: p.timestamp,
                 v: pointValue(metric, p),
               })),
@@ -1596,4 +1595,19 @@ function useUsersForPivot({
     sortBy,
     enabled,
   });
+}
+
+/**
+ * Marks a person whose requests a subscription covered, counted by request
+ * rather than by cost: a subscription model with no price costs nothing, and
+ * one metered request must not hide the rest.
+ */
+function subscriptionTag(u: {
+  requests: number;
+  subscriptionRequests: number;
+}): string | undefined {
+  if (!(u.subscriptionRequests > 0)) return undefined;
+  return u.subscriptionRequests >= u.requests
+    ? "Subscription usage"
+    : "Subscription + metered";
 }

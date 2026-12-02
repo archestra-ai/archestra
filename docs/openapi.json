@@ -211621,505 +211621,6 @@
         }
       }
     },
-    "/api/connected-clients/log": {
-      "get": {
-        "operationId": "getConnectedClientLog",
-        "tags": [
-          "Connection Setups"
-        ],
-        "description": "Log of agent connections, newest first (the caller's own clients unless they hold [`log:admin`](/docs/reference/permissions#log:admin)): an event each time a member connected a coding client through the Connect page, with the machine and what the setup included, each time one was disconnected, and each agent's first OAuth sign-in to the gateway under the name it registered.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`log:read`](/docs/reference/permissions#log:read): View your own LLM proxy and MCP tool call logs in the active organization\n\n[`log:read`](/docs/reference/permissions#log:read) returns the events of the caller's own clients. [`log:admin`](/docs/reference/permissions#log:admin) includes every member's.",
-        "parameters": [
-          {
-            "schema": {
-              "default": 20,
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100
-            },
-            "in": "query",
-            "name": "limit",
-            "required": false
-          },
-          {
-            "schema": {
-              "type": "string"
-            },
-            "in": "query",
-            "name": "cursor",
-            "required": false
-          },
-          {
-            "schema": {
-              "type": "string"
-            },
-            "in": "query",
-            "name": "userId",
-            "required": false,
-            "description": "Only events for this user's clients"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "enum": [
-                "connected",
-                "disconnected"
-              ]
-            },
-            "in": "query",
-            "name": "action",
-            "required": false,
-            "description": "Only connects or only disconnects"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "format": "date-time",
-              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
-            },
-            "in": "query",
-            "name": "startDate",
-            "required": false,
-            "description": "Events on or after this date (ISO 8601)"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "format": "date-time",
-              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
-            },
-            "in": "query",
-            "name": "endDate",
-            "required": false,
-            "description": "Events on or before this date (ISO 8601)"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "data": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "id": {
-                            "type": "string"
-                          },
-                          "action": {
-                            "type": "string",
-                            "enum": [
-                              "connected",
-                              "disconnected"
-                            ]
-                          },
-                          "occurredAt": {
-                            "type": "string",
-                            "format": "date-time"
-                          },
-                          "userId": {
-                            "type": "string"
-                          },
-                          "userName": {
-                            "type": "string"
-                          },
-                          "userEmail": {
-                            "type": "string"
-                          },
-                          "clientId": {
-                            "nullable": true,
-                            "type": "string"
-                          },
-                          "agentName": {
-                            "type": "string"
-                          },
-                          "via": {
-                            "type": "string",
-                            "enum": [
-                              "setup",
-                              "oauthSignIn"
-                            ]
-                          },
-                          "platform": {
-                            "anyOf": [
-                              {
-                                "type": "string",
-                                "enum": [
-                                  "macos",
-                                  "linux",
-                                  "windows"
-                                ]
-                              },
-                              {
-                                "type": "string",
-                                "nullable": true,
-                                "enum": [
-                                  null
-                                ]
-                              }
-                            ]
-                          },
-                          "deviceName": {
-                            "nullable": true,
-                            "type": "string"
-                          },
-                          "mcpGateway": {
-                            "nullable": true,
-                            "type": "object",
-                            "properties": {
-                              "id": {
-                                "type": "string"
-                              },
-                              "name": {
-                                "type": "string"
-                              }
-                            },
-                            "required": [
-                              "id",
-                              "name"
-                            ],
-                            "additionalProperties": false
-                          },
-                          "llmProxy": {
-                            "nullable": true,
-                            "type": "object",
-                            "properties": {
-                              "id": {
-                                "type": "string"
-                              },
-                              "name": {
-                                "type": "string"
-                              }
-                            },
-                            "required": [
-                              "id",
-                              "name"
-                            ],
-                            "additionalProperties": false
-                          },
-                          "includeSkills": {
-                            "type": "boolean"
-                          },
-                          "skillCount": {
-                            "type": "number"
-                          },
-                          "disconnectedBy": {
-                            "nullable": true,
-                            "type": "object",
-                            "properties": {
-                              "id": {
-                                "type": "string"
-                              },
-                              "name": {
-                                "type": "string"
-                              }
-                            },
-                            "required": [
-                              "id",
-                              "name"
-                            ],
-                            "additionalProperties": false
-                          }
-                        },
-                        "required": [
-                          "id",
-                          "action",
-                          "occurredAt",
-                          "userId",
-                          "userName",
-                          "userEmail",
-                          "clientId",
-                          "agentName",
-                          "via",
-                          "platform",
-                          "deviceName",
-                          "mcpGateway",
-                          "llmProxy",
-                          "includeSkills",
-                          "skillCount",
-                          "disconnectedBy"
-                        ],
-                        "additionalProperties": false
-                      }
-                    },
-                    "pagination": {
-                      "type": "object",
-                      "properties": {
-                        "limit": {
-                          "type": "integer",
-                          "minimum": 1,
-                          "maximum": 9007199254740991
-                        },
-                        "nextCursor": {
-                          "nullable": true,
-                          "type": "string"
-                        },
-                        "hasNext": {
-                          "type": "boolean"
-                        }
-                      },
-                      "required": [
-                        "limit",
-                        "nextCursor",
-                        "hasNext"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "data",
-                    "pagination"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_validation_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_authentication_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_authorization_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": {}
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_not_found_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_conflict_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_internal_server_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          }
-        },
-        "x-required-permissions": {
-          "kind": "static",
-          "note": "`log:read` returns the events of the caller's own clients. `log:admin` includes every member's.",
-          "permissions": [
-            "log:read"
-          ]
-        }
-      }
-    },
     "/api/connected-clients/{clientId}": {
       "delete": {
         "operationId": "disconnectConnectedClient",
@@ -438087,14 +437588,6 @@
               "type": "string"
             },
             "in": "query",
-            "name": "connectionAction",
-            "required": false
-          },
-          {
-            "schema": {
-              "type": "string"
-            },
-            "in": "query",
             "name": "auditAction",
             "required": false
           },
@@ -438186,7 +437679,6 @@
                               "llm",
                               "mcp",
                               "guardrails",
-                              "connections",
                               "audit"
                             ]
                           },
@@ -438425,36 +437917,6 @@
                               "rule",
                               "tool",
                               "reason"
-                            ],
-                            "additionalProperties": false
-                          },
-                          "connection": {
-                            "type": "object",
-                            "properties": {
-                              "action": {
-                                "type": "string",
-                                "enum": [
-                                  "connected",
-                                  "first_seen",
-                                  "authorized",
-                                  "token_refreshed",
-                                  "disconnected"
-                                ]
-                              },
-                              "client": {
-                                "type": "string"
-                              },
-                              "gateway": {
-                                "type": "string"
-                              },
-                              "clientVersion": {
-                                "type": "string"
-                              }
-                            },
-                            "required": [
-                              "action",
-                              "client",
-                              "gateway"
                             ],
                             "additionalProperties": false
                           },
@@ -438886,14 +438348,6 @@
               "type": "string"
             },
             "in": "query",
-            "name": "connectionAction",
-            "required": false
-          },
-          {
-            "schema": {
-              "type": "string"
-            },
-            "in": "query",
             "name": "auditAction",
             "required": false
           },
@@ -439109,25 +438563,6 @@
                             "additionalProperties": false
                           }
                         },
-                        "connectionAction": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "value": {
-                                "type": "string"
-                              },
-                              "count": {
-                                "type": "number"
-                              }
-                            },
-                            "required": [
-                              "value",
-                              "count"
-                            ],
-                            "additionalProperties": false
-                          }
-                        },
                         "auditAction": {
                           "type": "array",
                           "items": {
@@ -439255,7 +438690,6 @@
                         "model",
                         "mcpServer",
                         "decision",
-                        "connectionAction",
                         "auditAction",
                         "auditCategory",
                         "resourceType",
@@ -439285,7 +438719,6 @@
                               "llm",
                               "mcp",
                               "guardrails",
-                              "connections",
                               "audit"
                             ]
                           },
@@ -589107,6 +588540,9 @@
                           "subscriptionCost": {
                             "type": "number"
                           },
+                          "subscriptionRequests": {
+                            "type": "number"
+                          },
                           "activeDays": {
                             "type": "number"
                           },
@@ -589264,6 +588700,7 @@
                           "totalTokens",
                           "billedCost",
                           "subscriptionCost",
+                          "subscriptionRequests",
                           "activeDays",
                           "lastActiveAt"
                         ],

@@ -391,6 +391,7 @@ describe("OrganizationCostsPage", () => {
         totalTokens: 1000,
         billedCost: 0,
         subscriptionCost: 12.5,
+        subscriptionRequests: 42,
         models: [
           {
             model: "claude-sonnet-4",
@@ -501,6 +502,7 @@ describe("OrganizationCostsPage", () => {
         outputTokens: 883994,
         billedCost: 0,
         subscriptionCost: 4,
+        subscriptionRequests: 118,
       },
     ];
     show();
@@ -513,6 +515,47 @@ describe("OrganizationCostsPage", () => {
       "long-identity@example.test",
     );
     expect(identity.closest("tr")).toHaveTextContent("Subscription usage");
+  });
+  it("badges subscription usage by requests, not by cost (#11525)", async () => {
+    users = [
+      {
+        // A subscription model with no price: nothing to value it at.
+        ...usage({ requests: 30 }),
+        userId: "unpriced",
+        userName: "Unpriced Subscriber",
+        userEmail: "unpriced@example.test",
+        subscriptionRequests: 30,
+      },
+      {
+        // Mostly subscription, plus one metered request.
+        ...usage({ requests: 50, billedCost: 0.02 }),
+        userId: "mixed",
+        userName: "Mixed Subscriber",
+        userEmail: "mixed@example.test",
+        subscriptionCost: 9,
+        subscriptionRequests: 49,
+      },
+      {
+        ...usage({ requests: 10, billedCost: 3 }),
+        userId: "metered",
+        userName: "Metered Only",
+        userEmail: "metered@example.test",
+        subscriptionRequests: 0,
+      },
+    ];
+    show();
+    await screen.findAllByText("$8.25");
+    await view("Tokens by person");
+    const table = await screen.findByRole("table");
+    const rowOf = async (name: string) =>
+      (await within(table).findByText(name)).closest("tr") as HTMLElement;
+    expect(await rowOf("Unpriced Subscriber")).toHaveTextContent(
+      "Subscription usage",
+    );
+    expect(await rowOf("Mixed Subscriber")).toHaveTextContent(
+      "Subscription + metered",
+    );
+    expect(await rowOf("Metered Only")).not.toHaveTextContent("Subscription");
   });
   it("ranks costliest model series and uses CSS-safe chart keys", async () => {
     models = [

@@ -339,7 +339,6 @@ export const contentNavGroups: NavGroup[] = [
           pathname.startsWith("/llm/logs") ||
           pathname.startsWith("/mcp/logs") ||
           pathname.startsWith("/audit/logs") ||
-          pathname.startsWith("/connections/logs") ||
           pathname.startsWith("/consults/logs"),
       },
     ],

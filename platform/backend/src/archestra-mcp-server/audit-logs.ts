@@ -117,8 +117,8 @@ const registry = defineArchestraTools([
         const event = await getAuditLog({ caller, id: args.id });
         return structuredSuccessResult({
           ...summarize(event),
-          before: event.before ?? null,
-          after: event.after ?? null,
+          before: withoutSecretReferences(event.before ?? null),
+          after: withoutSecretReferences(event.after ?? null),
         });
       });
     },
@@ -129,6 +129,29 @@ export const toolEntries = registry.toolEntries;
 export const tools = registry.tools;
 
 // === Internal helpers ===
+
+/**
+ * Keys in stored snapshots that name a secret: a tool never returns a secret
+ * id. The audit log page shows them; the tool drops them at any depth.
+ */
+const SECRET_REFERENCE_KEYS = new Set([
+  "credentialReferences",
+  "runtimeCredentialRevision",
+]);
+
+function withoutSecretReferences<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => withoutSecretReferences(item)) as T;
+  }
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(
+        ([key]) => !SECRET_REFERENCE_KEYS.has(key) && !/secretids?$/i.test(key),
+      )
+      .map(([key, item]) => [key, withoutSecretReferences(item)]),
+  ) as T;
+}
 
 function summarize(event: AuditLogWithImpersonator) {
   return {

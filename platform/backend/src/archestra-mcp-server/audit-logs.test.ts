@@ -122,6 +122,40 @@ describe("audit log tools", () => {
     expect(own.isError).toBe(false);
   });
 
+  test("get_audit_log leaves out the secret ids a stored snapshot carries", async () => {
+    const event = await AuditLogModel.create({
+      organizationId: adminContext.organizationId as string,
+      actorId: adminContext.userId as string,
+      actorType: "user",
+      actorName: null,
+      actorEmail: null,
+      action: "internalMcpCatalog.updated",
+      outcome: "success",
+      occurredAt: new Date(),
+      resourceType: "internalMcpCatalog",
+      resourceId: "00000000-0000-4000-8000-000000000001",
+      before: {
+        name: "server",
+        credentialReferences: { oauth: "secret-a", local: "secret-b" },
+        nested: [{ clientSecretId: "secret-c", kept: true }],
+      },
+      after: { name: "server", runtimeCredentialRevision: "secret-d" },
+    });
+
+    const result = await executeArchestraTool(
+      toolName("get_audit_log"),
+      { id: event.id },
+      adminContext,
+    );
+
+    expect(result.isError).toBe(false);
+    expect(JSON.stringify(result)).not.toMatch(/secret-[abcd]/);
+    expect(result.structuredContent).toMatchObject({
+      before: { name: "server", nested: [{ kept: true }] },
+      after: { name: "server" },
+    });
+  });
+
   test("a member without auditLog:read is refused", async () => {
     for (const [tool, args] of [
       ["list_audit_logs", {}],

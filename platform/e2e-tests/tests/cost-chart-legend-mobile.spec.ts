@@ -28,7 +28,7 @@ test("cost chart legends wrap instead of overflowing on a phone", async ({
     route.fulfill({ json: costStatistics }),
   );
 
-  await goToPage(page, "/llm/costs?timeframe=24h");
+  await goToPage(page, "/usage?timeframe=24h");
 
   await assertMobileCostLegend(page);
 });

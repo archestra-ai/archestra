@@ -1,10 +1,6 @@
 "use client";
 import { Download, X } from "lucide-react";
 import type { SetStateAction } from "react";
-import { QueryLoadError } from "@/components/query-load-error";
-import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
-import { UnstyledButton } from "@/components/ui/unstyled-button";
 import {
   ApiLine,
   ChartKindToggle,
@@ -15,17 +11,21 @@ import {
   QueryChip,
   Segmented,
   SummaryTable,
-} from "../(costs)/costs/cost-explorer-parts";
-import { fmtMetric, KpiTile } from "../(costs)/costs/cost-overview";
-import { ExplorerToolbar } from "../(costs)/costs/explorer-toolbar";
+} from "@/app/usage/spend/cost-explorer-parts";
+import { fmtMetric, KpiTile } from "@/app/usage/spend/cost-overview";
+import { ExplorerToolbar } from "@/app/usage/spend/explorer-toolbar";
 import {
   decodePersonalExplorer,
   EXPLORER_URL_KEYS,
   encodePersonalExplorer,
-} from "../(costs)/costs/explorer-url-state";
-import { useModelUsageCube } from "../(costs)/costs/model-usage.query";
-import { useExplorerUrlState } from "../(costs)/costs/use-explorer-url-state";
-import { useResponsiveChart } from "../(costs)/costs/use-responsive-chart";
+} from "@/app/usage/spend/explorer-url-state";
+import { useModelUsageCube } from "@/app/usage/spend/model-usage.query";
+import { useExplorerUrlState } from "@/app/usage/spend/use-explorer-url-state";
+import { useResponsiveChart } from "@/app/usage/spend/use-responsive-chart";
+import { QueryLoadError } from "@/components/query-load-error";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { UnstyledButton } from "@/components/ui/unstyled-button";
 import type { UsageViewProps } from "./usage-data";
 import {
   supportsUsage,
@@ -414,6 +414,7 @@ export function UsageContent(props: UsageViewProps) {
             </div>
             {effectiveView === "pivot" ? (
               <PivotTable
+                group={group}
                 cube={cube}
                 metric={metric}
                 dimLabel={label}
@@ -423,6 +424,7 @@ export function UsageContent(props: UsageViewProps) {
               />
             ) : (
               <SummaryTable
+                group={group}
                 timeframe={props.timeframe}
                 showTimeline={cube.rows.some((row) => row.hasSeries)}
                 key={`${group}-${metric}`}

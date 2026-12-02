@@ -12,21 +12,17 @@ import {
   CircleCheck,
   CircleX,
   Cpu,
-  Eye,
   Gauge,
   KeyRound,
   Laptop,
   LogIn,
   type LucideIcon,
   Mail,
-  Plug,
-  RefreshCw,
   ScrollText,
   Server,
   Shield,
   ShieldCheck,
   Sparkles,
-  Unplug,
   User,
   Users,
   Wrench,
@@ -94,29 +90,6 @@ export function TypeFilters({
     );
   if (type === "guardrails")
     return <GuardrailFilters facets={facets} get={get} set={set} />;
-  if (type === "connections")
-    return (
-      <>
-        <UserChip type={type} facets={facets} get={get} set={set} />
-        <FilterChip
-          name="Action"
-          idleLabel="All actions"
-          allLabel="All actions"
-          value={get("connectionAction")}
-          options={(facets?.connectionAction ?? []).map((f) => {
-            const a = CONNECTION[f.value];
-            return {
-              value: f.value,
-              label: a?.label ?? f.value,
-              description: a?.description,
-              count: f.count,
-              mark: <ActionIcon icon={a?.icon ?? Plug} tone={a?.tone} />,
-            };
-          })}
-          onChange={(v) => set({ connectionAction: v })}
-        />
-      </>
-    );
   return <AuditFilters filters={filters} get={get} set={set} />;
 }
 
@@ -735,42 +708,6 @@ const DECISION = {
     description: "Waited for a person to approve",
   },
 } as const;
-
-const CONNECTION: Record<
-  string,
-  { label: string; description: string; icon: LucideIcon; tone: string }
-> = {
-  connected: {
-    label: "Connected",
-    description: "A client opened a session",
-    icon: Plug,
-    tone: "text-emerald-500",
-  },
-  first_seen: {
-    label: "First seen",
-    description: "A client connected for the first time",
-    icon: Eye,
-    tone: "text-sky-500",
-  },
-  authorized: {
-    label: "Authorized",
-    description: "A person granted the client access",
-    icon: ShieldCheck,
-    tone: "text-violet-500",
-  },
-  token_refreshed: {
-    label: "Token refreshed",
-    description: "The client renewed its access token",
-    icon: RefreshCw,
-    tone: "text-muted-foreground",
-  },
-  disconnected: {
-    label: "Disconnected",
-    description: "The session ended",
-    icon: Unplug,
-    tone: "text-zinc-500",
-  },
-};
 
 const PROVIDER_LABEL: Record<string, string> = {
   anthropic: "Anthropic",

@@ -1,12 +1,6 @@
 "use client";
 
-import {
-  ArrowLeftRight,
-  Download,
-  Layers,
-  Loader2,
-  Megaphone,
-} from "lucide-react";
+import { ArrowLeftRight, Layers, Megaphone } from "lucide-react";
 import { useCallback, useMemo } from "react";
 import { useLogsHeaderAction } from "@/app/_parts/logs-section-layout";
 import { yellHref } from "@/app/openappa/_parts/yell-row";
@@ -18,7 +12,6 @@ import {
 import { QueryLoadError } from "@/components/query-load-error";
 import { SearchInput } from "@/components/search-input";
 import { TimeRangePicker } from "@/components/time-range-picker/time-range-picker";
-import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
 import { DEFAULT_TABLE_LIMIT } from "@/consts";
 import { useHasPermissions } from "@/lib/auth/auth.query";
@@ -30,7 +23,6 @@ import { useResolveOpenAppaYell } from "@/lib/openappa-yells.query";
 import {
   type ExternalConsultOutcome,
   type GuardrailEventFilters,
-  useExportExternalConsults,
   useGuardrailEvents,
 } from "@/lib/openappa/external-consults.query";
 import { toConsultView } from "./consult-details";
@@ -89,13 +81,6 @@ export function ConsultsTable() {
     from: dateTimePicker.startDateParam,
     to: dateTimePicker.endDateParam,
   };
-  // The export is of consults, with the filters that apply to them.
-  const consultFilters = {
-    search: filters.search,
-    outcome: filters.outcome,
-    from: filters.from,
-    to: filters.to,
-  };
   const { data: canResolve } = useHasPermissions({ guardrailsLog: ["read"] });
   const resolve = useResolveOpenAppaYell();
 
@@ -109,7 +94,6 @@ export function ConsultsTable() {
     limit: cursorPagination.pageSize,
     cursor: cursorPagination.cursor,
   });
-  const exportConsults = useExportExternalConsults();
 
   const rows = useMemo(
     () =>
@@ -181,22 +165,6 @@ export function ConsultsTable() {
               paginationMode="cursor"
               isLoading={isFetching}
             />
-          }
-          tuckActionsWhenCompact
-          actions={
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={exportConsults.isPending || type === "yell"}
-              onClick={() => exportConsults.mutate(consultFilters)}
-            >
-              {exportConsults.isPending ? (
-                <Loader2 className="size-4 animate-spin" />
-              ) : (
-                <Download className="size-4" />
-              )}
-              <span>Export consults</span>
-            </Button>
           }
         >
           <FilterSelect

@@ -902,6 +902,7 @@ export const RouteId = {
   GetAppUsage: "getAppUsage",
   GetSkillUsage: "getSkillUsage",
   GetLlmUsage: "getLlmUsage",
+  GetAgentUsage: "getAgentUsage",
 
   // Secrets Routes
   GetSecretsType: "getSecretsType",
@@ -1247,10 +1248,6 @@ export const RouteId = {
   GetConnectedClients: "getConnectedClients",
   DisconnectConnectedClient: "disconnectConnectedClient",
   GetDisconnectReference: "getDisconnectReference",
-  GetConnectedClientLog: "getConnectedClientLog",
-  GetAgentAdoption: "getAgentAdoption",
-  GetAgentAdoptionUsage: "getAgentAdoptionUsage",
-  GetAgentAdoptionMembers: "getAgentAdoptionMembers",
 
   // MCP App Routes
   GetApps: "getApps",

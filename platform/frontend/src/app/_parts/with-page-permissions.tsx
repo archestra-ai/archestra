@@ -61,7 +61,7 @@ export const WithPagePermissions: React.FC<React.PropsWithChildren> = ({
   if (
     (isPending ||
       (pathname === "/llm/limits" && limitsAccess.isPending) ||
-      (pathname === "/llm/costs" &&
+      (pathname === "/usage" &&
         !hasRequiredPermissions &&
         limitsAccess.isTeamAdminPending) ||
       (isPolicy && !hasRequiredPermissions && serverRules.scoped === null) ||
@@ -97,7 +97,7 @@ export const WithPagePermissions: React.FC<React.PropsWithChildren> = ({
     !hasRequiredPermissions &&
     !(pathname === "/llm/limits" && limitsAccess.canRead) &&
     // A team admin sees the Costs page scoped to their teams.
-    !(pathname === "/llm/costs" && limitsAccess.isTeamAdmin) &&
+    !(pathname === "/usage" && limitsAccess.isTeamAdmin) &&
     !(isPolicy && serverRules.scoped) &&
     // Personal Claude Code subscription management lives on Model Providers
     // and is self-service when Agent Runtime is enabled; provider-key lists

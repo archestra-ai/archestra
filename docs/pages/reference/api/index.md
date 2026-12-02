@@ -36,7 +36,7 @@ Click your name in the sidebar, go to **API Keys**, and click **Create API Key**
 2. Give it a role that holds only the permissions the job needs.
 3. On the account's **API Keys** tab, click **Create key**.
 
-- To export organization-wide costs, the role needs [`llmCost:read`](/docs/reference/permissions#llmCost:read). Add [`member:read`](/docs/reference/permissions#member:read) to break costs down by person, agent, or virtual key; without it, those breakdowns cover only the account's own usage.
+- To export organization-wide costs, the role needs [`usage:read`](/docs/reference/permissions#usage:read). Add [`member:read`](/docs/reference/permissions#member:read) to break costs down by person, agent, or virtual key; without it, those breakdowns cover only the account's own usage.
 - To export every LLM and MCP log, the role needs [`log:read`](/docs/reference/permissions#log:read) and [`log:admin`](/docs/reference/permissions#log:admin). For every Guardrails consult and yell, add [`guardrailsLog:read`](/docs/reference/permissions#guardrailsLog:read) and [`guardrailsLog:admin`](/docs/reference/permissions#guardrailsLog:admin).
 - To rotate a key, create a new one, move your clients to it, and delete the old one. Disabling or deleting the account stops all its keys.
 - For CI that can get an OIDC token, such as GitHub Actions, skip the key: use [Workload Identity Federation](/docs/admin/identity/workload-identity).

@@ -1,10 +1,5 @@
-import { sql } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
-import db from "@/database";
-import {
-  connectClientForOAuthClientSql,
-  isOAuthClientForConnectClient,
-} from "./connected-client-oauth";
+import { isOAuthClientForConnectClient } from "./connected-client-oauth";
 
 describe("isOAuthClientForConnectClient", () => {
   const claudeCode = {
@@ -191,77 +186,5 @@ describe("isOAuthClientForConnectClient", () => {
       }),
     ).toBe(false);
     expect(isOAuthClientForConnectClient("claude-code", desktop)).toBe(false);
-  });
-
-  test("the SQL version picks the same agent", async () => {
-    const agentOf = async (client: {
-      clientId: string;
-      name: string | null;
-      redirectUris: string[];
-    }) => {
-      const { rows } = await db.execute<{ id: string | null }>(sql`
-        SELECT ${connectClientForOAuthClientSql({
-          clientId: sql`${client.clientId}::text`,
-          name: sql`${client.name}::text`,
-          redirectUris: sql`ARRAY[${sql.join(
-            client.redirectUris.map((uri) => sql`${uri}`),
-            sql`, `,
-          )}]::text[]`,
-        })} AS id`);
-      return rows[0]?.id ?? null;
-    };
-    expect(await agentOf(claudeCode)).toBe("claude-code");
-    expect(
-      await agentOf({
-        clientId: "https://chatgpt.com/oauth/codex/a1b2c3/client.json",
-        name: "Codex",
-        redirectUris: [],
-      }),
-    ).toBe("codex");
-    expect(
-      await agentOf({ clientId: "dcr-1", name: "Codex", redirectUris: [] }),
-    ).toBe("codex");
-    expect(
-      await agentOf({
-        clientId: "dcr-2",
-        name: "Cursor",
-        redirectUris: ["cursor://anysphere.cursor-mcp/oauth/callback"],
-      }),
-    ).toBe("cursor");
-    expect(
-      await agentOf({
-        clientId: "dcr-2b",
-        name: "Cursor",
-        redirectUris: [
-          "https://www.cursor.com/agents/mcp/oauth/callback",
-          "http://localhost:8787/callback",
-        ],
-      }),
-    ).toBe("cursor");
-    expect(
-      await agentOf({
-        clientId: "dcr-3",
-        name: "Amp MCP Client (archestra)",
-        redirectUris: ["http://localhost:41592/oauth/callback"],
-      }),
-    ).toBe("amp");
-    expect(
-      await agentOf({
-        clientId: "dcr-4",
-        name: "Claude Desktop (2.19675.1)",
-        redirectUris: ["http://127.0.0.1:53280/callback"],
-      }),
-    ).toBe("claude-desktop");
-    expect(
-      await agentOf({
-        clientId: "https://kilo.ai/docs/oauth/kilo/client.json",
-        name: null,
-        redirectUris: ["http://127.0.0.1:19876/mcp/oauth/callback"],
-      }),
-    ).toBe("kilo");
-    expect(
-      await agentOf({ clientId: "dcr-5", name: "Kilo", redirectUris: [] }),
-    ).toBe("kilo");
-    expect(await agentOf(other)).toBeNull();
   });
 });

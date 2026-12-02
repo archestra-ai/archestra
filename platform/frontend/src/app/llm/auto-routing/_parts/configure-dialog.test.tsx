@@ -286,6 +286,36 @@ describe("ConfigureAutoRoutingDialog", () => {
     ).toBeInTheDocument();
   });
 
+  it("warns when a tier's model takes chats and agents off the router", async () => {
+    server.use(
+      http.get(`${API_ORIGIN}/api/llm-models`, () =>
+        HttpResponse.json([
+          {
+            id: dbId(MODELS.smart),
+            provider: "openai",
+            modelId: "gpt-6.1-sol",
+            description: "GPT-6.1 Sol",
+            ignored: false,
+            embeddingDimensions: null,
+            supportedEndpoints: null,
+            apiKeys: [{ ...KEY, provider: "openai", scope: "org" }],
+          },
+        ]),
+      ),
+    );
+    renderDialog(autoRouter, []);
+
+    expect(
+      await screen.findByText(
+        "GPT-6.1 Sol takes tools only on the Responses API",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/chats and agents on the router are not routed/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/requests are refused/)).not.toBeInTheDocument();
+  });
+
   it("warns that routing starts over before the decision model changes", async () => {
     const user = userEvent.setup();
     renderDialog(autoRouter, []);

@@ -3,10 +3,9 @@ import {
   isChatCompletionsOnlyRouterProvider,
   isModelRouterSupportedProvider,
   modelLacksChatCompletions,
+  modelRequiresResponsesApi,
   perUserCredentialLabel,
   type ResourceVisibilityScope,
-  requiresOpenAiResponsesApi,
-  requiresResponsesApi,
   type SupportedProvider,
 } from "@archestra/shared";
 import { z } from "zod";
@@ -269,11 +268,7 @@ export function modelRequiresResponses(
     "provider" | "modelId" | "supportedEndpoints"
   >,
 ): boolean {
-  return (
-    requiresResponsesApi(resolution.supportedEndpoints) ||
-    (resolution.provider === "openai" &&
-      requiresOpenAiResponsesApi(resolution.modelId))
-  );
+  return modelRequiresResponsesApi(resolution);
 }
 
 /**

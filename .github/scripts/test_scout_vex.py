@@ -57,7 +57,10 @@ class ScoutVexTests(unittest.TestCase):
         for workflow, image in (("docker-image-scanning.yml", "image: ${{ steps.image.outputs.reference }}"),
                                 ("nightly-release-image-scan.yml", "image: local://${{ env.IMAGE_REFERENCE }}")):
             lines = [line.strip() for line in (workflows / workflow).read_text().splitlines()]
-            self.assertEqual(lines[lines.index(image) + 1], name, workflow)
+            # The inputs of the step that scans `image`, up to the next step or job.
+            inputs = lines[lines.index(image) + 1:]
+            inputs = inputs[:next((at for at, line in enumerate(inputs) if not line or line.startswith("- ")), len(inputs))]
+            self.assertIn(name, inputs, workflow)
         action = (SCRIPT.parent.parent / "actions/scan-docker-image/action.yml").read_text()
         self.assertIn('--image "$vex_image"', action)
 

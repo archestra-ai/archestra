@@ -541,7 +541,7 @@ describe("SlackProvider.parseWebhookNotification", () => {
         if (found instanceof Error) throw found;
         return { ok: true, user: { id: user, ...found } };
       });
-      // oxlint-disable-next-line typescript/no-explicit-any -- test-only — stub Slack client
+      // biome-ignore lint/suspicious/noExplicitAny: test-only — stub Slack client
       (provider as any).client = { users: { info } };
       return { provider, info };
     }
@@ -620,7 +620,7 @@ describe("SlackProvider.parseWebhookNotification", () => {
         U_PERSON: person,
       });
       provider.setSiblingBotUserIds(["UBOT123", "U_SIBLING"]);
-      // oxlint-disable-next-line typescript/no-explicit-any -- test-only — bypass private field
+      // biome-ignore lint/suspicious/noExplicitAny: test-only — bypass private field
       (provider as any).botId = "B_OWN";
 
       for (const overrides of [
@@ -4083,7 +4083,7 @@ describe("SlackProvider.getThreadHistory file metadata", () => {
 
   test("a message an app posted with a person's user token is that person's turn", async () => {
     const provider = createProvider();
-    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — bypass private field
+    // biome-ignore lint/suspicious/noExplicitAny: test-only — bypass private field
     (provider as any).botId = "B_OWN";
     const file = {
       id: "F1",
@@ -4092,7 +4092,7 @@ describe("SlackProvider.getThreadHistory file metadata", () => {
       size: 2048,
       url_private_download: "https://files.slack.com/files-pri/T123/report.pdf",
     };
-    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — stub Slack client
+    // biome-ignore lint/suspicious/noExplicitAny: test-only — stub Slack client
     (provider as any).client = {
       users: {
         info: vi.fn(async ({ user }: { user: string }) => ({

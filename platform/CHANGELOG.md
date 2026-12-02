@@ -1,5 +1,33 @@
 # Changelog
 
+## [1.4.42](https://github.com/archestra-ai/archestra/compare/platform-v1.4.41...platform-v1.4.42) (2026-12-02)
+
+
+### Bug Fixes
+
+* **agent-runtime:** end a service account's run when its turn ends (backport release/1.4) ([#11488](https://github.com/archestra-ai/archestra/issues/11488)) ([c4f8583](https://github.com/archestra-ai/archestra/commit/c4f8583b4c7b763f875d11f7f046115bf528f3a4))
+* **agent-runtime:** keep dots out of Agent Runtime run names (backport release/1.4) ([#11446](https://github.com/archestra-ai/archestra/issues/11446)) ([649875e](https://github.com/archestra-ai/archestra/commit/649875e3190d6ad9cd52c364abf24135e7ffb00a))
+* **agent-runtime:** keep the RuntimeClass on privileged runs unless it is gVisor (backport release/1.4) ([#11484](https://github.com/archestra-ai/archestra/issues/11484)) ([fe004fb](https://github.com/archestra-ai/archestra/commit/fe004fb358adc1025459e269371dd34404500439))
+* **agent-runtime:** update ws to 8.23.0 in the OpenClaw image for CVE-2026-140009 (backport release/1.4) ([#11496](https://github.com/archestra-ai/archestra/issues/11496)) ([9dd0a90](https://github.com/archestra-ai/archestra/commit/9dd0a904917b70e4ab3fb9597c3b5cab378d6c23))
+* **backend:** close leftover connections so the server exits cleanly after ab (backport release/1.4) ([#11461](https://github.com/archestra-ai/archestra/issues/11461)) ([2468cbb](https://github.com/archestra-ai/archestra/commit/2468cbb5a8b0dbf1c59c21649672c6f69cfd6ff6))
+* **backend:** re-queue scheduled runs interrupted by shutdown instead of failing them (backport release/1.4) ([#11465](https://github.com/archestra-ai/archestra/issues/11465)) ([2ff86fe](https://github.com/archestra-ai/archestra/commit/2ff86fe0ea39d0182ba12d79e973dd3fb8bc5b4e))
+* **chat:** order execute_remedy_plan and retry calls after their blocked call (backport release/1.4) ([#11489](https://github.com/archestra-ai/archestra/issues/11489)) ([89c22c0](https://github.com/archestra-ai/archestra/commit/89c22c04088465645559ee95590b820e43569be6))
+* **ci:** apply our VEX document in the release image scans and update ws and websocket-driver ([#11493](https://github.com/archestra-ai/archestra/issues/11493)) ([51308e8](https://github.com/archestra-ai/archestra/commit/51308e877e254ef38aa2087df95d0e3fe5d602d7))
+* **ci:** retry the Agent Sandbox manifest download (backport release/1.4) ([#11466](https://github.com/archestra-ai/archestra/issues/11466)) ([d2c67ae](https://github.com/archestra-ai/archestra/commit/d2c67aeb217028445d937e9af22d21a22a8c80e8))
+* **deps:** update cross-spawn to 7.1.2 for CVE-2026-137199 (backport release/1.4) ([#11445](https://github.com/archestra-ai/archestra/issues/11445)) ([1492618](https://github.com/archestra-ai/archestra/commit/1492618873666593e12e17d55268c14506c51207))
+* **docker:** require busybox 1.37.0-r31 in the MCP server base image ([#11479](https://github.com/archestra-ai/archestra/issues/11479)) ([ff81775](https://github.com/archestra-ai/archestra/commit/ff8177551af71bda10a7e4f822e92d7bdaf87308))
+* **docker:** require OpenSSL 3.5.10 in the platform and MCP server base images (backport release/1.4) ([#11474](https://github.com/archestra-ai/archestra/issues/11474)) ([b09c149](https://github.com/archestra-ai/archestra/commit/b09c149a3513c6b1cc7928e2bd85401cbeda1543))
+* **docker:** retry the Dagger engine copy in the platform image build (release/1.4) ([#11405](https://github.com/archestra-ai/archestra/issues/11405)) ([2485da3](https://github.com/archestra-ai/archestra/commit/2485da31bcf831b9db0032a29bde8e9126505768))
+* **gemini:** support Vertex AI multi-region locations eu and us (backport release/1.4) ([#11426](https://github.com/archestra-ai/archestra/issues/11426)) ([9785f65](https://github.com/archestra-ai/archestra/commit/9785f657aef8d4b3bb1c1d779579dd05086ff4c5))
+* **mcp:** refresh an expired OAuth token when re-discovering tools (backport release/1.4) ([#11425](https://github.com/archestra-ai/archestra/issues/11425)) ([b5bf4d4](https://github.com/archestra-ai/archestra/commit/b5bf4d4855393284e0b73fd8877333daa4208029))
+* **settings:** Settings layout, dialog, and unsaved-changes fixes (backport release/1.4) ([#11477](https://github.com/archestra-ai/archestra/issues/11477)) ([444b3cc](https://github.com/archestra-ai/archestra/commit/444b3cc6ee371bfd045e209938afcfb114b717df))
+
+
+### Miscellaneous Chores
+
+* **deps:** bump node to 24.22.3 in mcp-server-base (release/1.4) ([#11422](https://github.com/archestra-ai/archestra/issues/11422)) ([af26724](https://github.com/archestra-ai/archestra/commit/af2672498965c9550f21038553b1e1e25dc726b8))
+* update client versions (release/1.4) ([#11419](https://github.com/archestra-ai/archestra/issues/11419)) ([9f77a42](https://github.com/archestra-ai/archestra/commit/9f77a4207b40fa192bb2c8243c17bdb292f657af))
+
 ## [1.4.41](https://github.com/archestra-ai/archestra/compare/platform-v1.4.40...platform-v1.4.41) (2026-11-30)
 
 

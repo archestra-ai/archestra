@@ -17,7 +17,7 @@ Without a shared setup, every developer configures their own coding agent. One p
 
 Connecting an agent sets up four things automatically:
 
-- **Model routing:** Sends model traffic through the [LLM Proxy](/docs/llm-proxy) so logs, [Guardrails](/docs/agents/guardrails), and [cost controls](/docs/llm-proxy/cost-controls) apply. [Cursor](/docs/agents/guardrails/clients#cursor) keeps your Cursor plan by default and enforces Guardrails through local hooks unless you opt in to the LLM Proxy.
+- **Model routing:** Sends model traffic through the [LLM Proxy](/docs/llm-proxy) so logs, [Guardrails](/docs/agents/guardrails), and [cost controls](/docs/llm-proxy/cost-controls) apply. [Cursor](/docs/agents/guardrails/clients) keeps your Cursor plan by default and enforces Guardrails through local hooks unless you opt in to the LLM Proxy.
 - **MCP servers:** Connects approved tools through the [MCP Gateway](/docs/mcp/gateway).
 - **Shared skills:** Installs [skills](/docs/agents/skills) from your catalog.
 - **System prompt:** Adds organization instructions to guide how agents run tools and skills.

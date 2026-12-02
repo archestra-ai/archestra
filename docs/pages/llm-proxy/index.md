@@ -33,7 +33,7 @@ Add your cloud keys, subscriptions, or self-hosted servers (such as Ollama or vL
 
 ![The LLM Proxy page, with the endpoint for each provider and the four ways to sign in](/docs/automated_screenshots/llm-proxy_proxy.webp)
 
-- **Coding agents:** Connect through [Connect](/docs/get-started/connect) to configure the proxy automatically while keeping your subscription or key. [Cursor](/docs/agents/guardrails/clients#cursor) stays on its own models by default and enforces Guardrails through local hooks, or switches to your organization's provider keys when you enable the LLM Proxy.
+- **Coding agents:** Connect through [Connect](/docs/get-started/connect) to configure the proxy automatically while keeping your subscription or key. [Cursor](/docs/agents/guardrails/clients) stays on its own models by default and enforces Guardrails through local hooks, or switches to your organization's provider keys when you enable the LLM Proxy.
 - **Custom apps:** Point your provider SDK's base URL at the endpoint shown on **LLM Proxy** and authenticate with a [standard virtual key](/docs/llm-proxy/authentication#standard-virtual-keys).
 
 <span id="custom-headers"></span><span id="usage"></span>

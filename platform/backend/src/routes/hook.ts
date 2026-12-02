@@ -1,8 +1,8 @@
 import { RouteId } from "@archestra/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
-import { AgentModel, HookFileModel } from "@/models";
-import { ResourcePermissions } from "@/services/resource-permissions";
+import { HookFileModel } from "@/models";
+import { requireAgentAccess } from "@/services/agent-access";
 import {
   ApiError,
   constructResponseSchema,
@@ -165,26 +165,3 @@ async function withUniqueHookConflict<T>(op: () => Promise<T>): Promise<T> {
     throw err;
   }
 }
-
-// SPDX-SnippetBegin
-// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-async function requireAgentAccess(params: {
-  agentId: string;
-  organizationId: string;
-  userId: string;
-  action: "read" | "update";
-}): Promise<void> {
-  const agent = await AgentModel.findById(params.agentId);
-  if (!agent || agent.organizationId !== params.organizationId) {
-    throw new ApiError(404, "Agent not found");
-  }
-  await ResourcePermissions.require({
-    organizationId: params.organizationId,
-    userId: params.userId,
-    resource: agent.agentType === "mcp_gateway" ? "mcpGateway" : "agent",
-    scope: agent.id,
-    action: params.action,
-  });
-}
-// SPDX-SnippetEnd

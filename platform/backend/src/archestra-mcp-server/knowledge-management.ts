@@ -79,6 +79,7 @@ import {
   UpdateKnowledgeBaseSchema,
   UuidIdSchema,
 } from "@/types";
+import { agentAccessDenied } from "./agent-access";
 import { archestraMcpBranding } from "./branding";
 import { dynamicAccessContext } from "./dynamic-tools";
 import { EmptyToolArgsSchema } from "./empty-tool-args-schema";
@@ -1690,6 +1691,14 @@ async function handleAssignKnowledgeBaseToAgent(params: {
     if (!context.organizationId) {
       return errorResult("Organization context not available");
     }
+    // The agent id is the caller's claim: linking a knowledge source changes
+    // what that agent can read, so the caller must be able to update it.
+    const denied = await agentAccessDenied({
+      agentId: args.agent_id,
+      context,
+      action: "update",
+    });
+    if (denied) return denied;
     // Resolve the KB in the caller's org first, mirroring the connector
     // handlers: an unknown, out-of-org or soft-deleted KB is a not-found, not a
     // silently-created link.
@@ -1732,6 +1741,14 @@ async function handleUnassignKnowledgeBaseFromAgent(params: {
     if (!context.organizationId) {
       return errorResult("Organization context not available");
     }
+    // The agent id is the caller's claim: linking a knowledge source changes
+    // what that agent can read, so the caller must be able to update it.
+    const denied = await agentAccessDenied({
+      agentId: args.agent_id,
+      context,
+      action: "update",
+    });
+    if (denied) return denied;
     // Same check as assigning: the caller must be able to reach the KB.
     const knowledgeBase = await KnowledgeBaseModel.findById(
       args.knowledge_base_id,
@@ -1776,6 +1793,14 @@ async function handleAssignKnowledgeConnectorToAgent(params: {
     if (!context.organizationId) {
       return errorResult("Organization context not available");
     }
+    // The agent id is the caller's claim: linking a knowledge source changes
+    // what that agent can read, so the caller must be able to update it.
+    const denied = await agentAccessDenied({
+      agentId: args.agent_id,
+      context,
+      action: "update",
+    });
+    if (denied) return denied;
     // Environment isolation: a connector can only be assigned to an agent in the
     // same environment, otherwise the agent could never use it and the binding
     // would cross the environment boundary.
@@ -1821,6 +1846,14 @@ async function handleUnassignKnowledgeConnectorFromAgent(params: {
     if (!context.organizationId) {
       return errorResult("Organization context not available");
     }
+    // The agent id is the caller's claim: linking a knowledge source changes
+    // what that agent can read, so the caller must be able to update it.
+    const denied = await agentAccessDenied({
+      agentId: args.agent_id,
+      context,
+      action: "update",
+    });
+    if (denied) return denied;
     const connector = await findManageableConnector({
       connectorId: args.connector_id,
       organizationId: context.organizationId,

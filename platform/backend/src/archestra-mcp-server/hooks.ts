@@ -8,9 +8,8 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { personUserId } from "@/auth/service-account-user-id";
 import logger from "@/logging";
-import { AgentModel, HookFileModel } from "@/models";
+import { HookFileModel } from "@/models";
 import { productAnalytics } from "@/observability/product-analytics";
-import { ResourcePermissions } from "@/services/resource-permissions";
 import { UuidIdSchema } from "@/types";
 import type { HookFile } from "@/types/hook";
 import {
@@ -18,6 +17,7 @@ import {
   HookFileNameSchema,
   HookRequirementsSchema,
 } from "@/types/hook";
+import { agentAccessDenied } from "./agent-access";
 import {
   catchError,
   defineArchestraTool,
@@ -186,36 +186,6 @@ export const tools = registry.tools;
 
 // === Internal helpers ===
 
-// SPDX-SnippetBegin
-// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-async function assertAgentAccess(params: {
-  agentId: string;
-  context: ArchestraContext;
-  action: "read" | "update";
-}): Promise<CallToolResult | null> {
-  const { context, agentId, action } = params;
-  if (!context.userId || !context.organizationId)
-    return errorResult("User context not available.");
-  const agent = await AgentModel.findById(agentId);
-  if (!agent || agent.organizationId !== context.organizationId)
-    return errorResult(`Agent with ID ${agentId} not found.`);
-  if (
-    !(await ResourcePermissions.allows({
-      userId: context.userId,
-      organizationId: context.organizationId,
-      resource: agent.agentType === "mcp_gateway" ? "mcpGateway" : "agent",
-      scope: agentId,
-      action,
-    }))
-  )
-    return errorResult(
-      "You do not have permission to access this agent's hooks.",
-    );
-  return null;
-}
-// SPDX-SnippetEnd
-
 function serializeHook(hook: HookFile) {
   return {
     id: hook.id,
@@ -241,7 +211,7 @@ async function handleListHooks(params: {
   }
 
   try {
-    const denied = await assertAgentAccess({
+    const denied = await agentAccessDenied({
       agentId: args.agent_id,
       context,
       action: "read",
@@ -275,7 +245,7 @@ async function handleCreateHook(params: {
   }
 
   try {
-    const denied = await assertAgentAccess({
+    const denied = await agentAccessDenied({
       agentId: args.agent_id,
       context,
       action: "update",
@@ -324,7 +294,7 @@ async function handleUpdateHook(params: {
       context.organizationId,
     );
     if (!existing) return errorResult(`Hook with ID ${args.id} not found.`);
-    const denied = await assertAgentAccess({
+    const denied = await agentAccessDenied({
       agentId: existing.agentId,
       context,
       action: "update",
@@ -372,7 +342,7 @@ async function handleDeleteHook(params: {
       context.organizationId,
     );
     if (!existing) return errorResult(`Hook with ID ${args.id} not found.`);
-    const denied = await assertAgentAccess({
+    const denied = await agentAccessDenied({
       agentId: existing.agentId,
       context,
       action: "update",

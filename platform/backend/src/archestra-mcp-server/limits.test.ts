@@ -362,6 +362,64 @@ describe("limit tool execution", () => {
     expect((result.content[0] as any).text).toContain("Total Input Tokens");
   });
 
+  test("get_agent_token_usage returns usage for another agent the caller can read", async ({
+    makeAgent,
+  }) => {
+    const other = await makeAgent({
+      organizationId: mockContext.organizationId,
+    });
+
+    const result = await executeArchestraTool(
+      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}get_agent_token_usage`,
+      { id: other.id },
+      mockContext,
+    );
+
+    expect(result.isError).toBe(false);
+    expect(result.structuredContent).toMatchObject({ id: other.id });
+  });
+
+  test("get_agent_token_usage treats an agent of another organization as not found", async ({
+    makeAgent,
+    makeOrganization,
+  }) => {
+    const otherOrg = await makeOrganization();
+    const foreignAgent = await makeAgent({ organizationId: otherOrg.id });
+
+    const result = await executeArchestraTool(
+      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}get_agent_token_usage`,
+      { id: foreignAgent.id },
+      mockContext,
+    );
+
+    expect(result.isError).toBe(true);
+    expect((result.content[0] as any).text).toContain("Agent not found");
+  });
+
+  test("get_agent_token_usage refuses an agent the caller cannot read", async ({
+    makeAgent,
+    makeUser,
+    makeMember,
+    makeCustomRole,
+  }) => {
+    const organizationId = mockContext.organizationId as string;
+    const user = await makeUser();
+    const role = await makeCustomRole(organizationId, {
+      permission: { llmLimit: ["read"] },
+    });
+    await makeMember(user.id, organizationId, { role: role.role });
+    const other = await makeAgent({ organizationId, access: "personal" });
+
+    const result = await executeArchestraTool(
+      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}get_agent_token_usage`,
+      { id: other.id },
+      { ...mockContext, userId: user.id },
+    );
+
+    expect(result.isError).toBe(true);
+    expect((result.content[0] as any).text).toContain("permission");
+  });
+
   test("full limit CRUD lifecycle", async () => {
     // Create a token_cost limit
     const createResult = await executeArchestraTool(

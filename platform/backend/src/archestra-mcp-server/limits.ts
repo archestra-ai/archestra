@@ -20,6 +20,7 @@ import {
   LimitTypeSchema,
   UuidIdSchema,
 } from "@/types";
+import { agentAccessDenied } from "./agent-access";
 import { EmptyToolArgsSchema } from "./empty-tool-args-schema";
 import {
   catchError,
@@ -508,6 +509,16 @@ async function handleGetTokenUsage(params: {
 
   try {
     const targetId = args.id || contextAgent.id;
+    // An id in the arguments is the caller's claim. The usage query is keyed
+    // by agent id alone, so the caller must be able to read that agent.
+    if (args.id) {
+      const denied = await agentAccessDenied({
+        agentId: args.id,
+        context,
+        action: "read",
+      });
+      if (denied) return denied;
+    }
     const usage = await LimitModel.getAgentTokenUsage(targetId);
 
     return structuredSuccessResult(

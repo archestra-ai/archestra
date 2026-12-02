@@ -14,6 +14,7 @@ import {
 } from "@/knowledge-base";
 import {
   AgentExcludedConnectorModel,
+  AgentConnectorAssignmentModel,
   AgentKnowledgeBaseModel,
   KbChunkModel,
   KbDocumentModel,
@@ -46,7 +47,10 @@ describe("knowledge-management tool execution", () => {
     const org = await makeOrganization();
     const user = await makeUser();
     await makeMember(user.id, org.id, { role: "admin" });
-    testAgent = await makeAgent({ name: "Test Agent" });
+    testAgent = await makeAgent({
+      name: "Test Agent",
+      organizationId: org.id,
+    });
     mockContext = {
       agent: { id: testAgent.id, name: testAgent.name },
       organizationId: org.id,
@@ -1974,6 +1978,86 @@ describe("knowledge-management tool execution", () => {
       expect(unassignResult.isError).toBe(false);
       expect((unassignResult.content[0] as any).text).toContain("unassigned");
     });
+  });
+
+  // --- Agent access on the assignment tools ---
+
+  describe("agent assignments check the target agent", () => {
+    const assignmentTools = [
+      { tool: "assign_knowledge_base_to_agent", argument: "knowledge_base_id" },
+      {
+        tool: "unassign_knowledge_base_from_agent",
+        argument: "knowledge_base_id",
+      },
+      { tool: "assign_knowledge_connector_to_agent", argument: "connector_id" },
+      {
+        tool: "unassign_knowledge_connector_from_agent",
+        argument: "connector_id",
+      },
+    ] as const;
+    let kb: KnowledgeBase;
+    let connector: KnowledgeBaseConnector;
+
+    beforeEach(async ({ makeKnowledgeBase, makeKnowledgeBaseConnector }) => {
+      kb = await makeKnowledgeBase(mockContext.organizationId!);
+      connector = await makeKnowledgeBaseConnector(
+        kb.id,
+        mockContext.organizationId!,
+      );
+    });
+
+    const sourceId = (argument: "knowledge_base_id" | "connector_id") =>
+      argument === "knowledge_base_id" ? kb.id : connector.id;
+
+    test.for(assignmentTools)(
+      "$tool treats an agent of another organization as not found",
+      async ({ tool, argument }, { makeAgent, makeOrganization }) => {
+        const otherOrg = await makeOrganization();
+        const foreignAgent = await makeAgent({ organizationId: otherOrg.id });
+
+        const result = await executeArchestraTool(
+          t(tool),
+          { [argument]: sourceId(argument), agent_id: foreignAgent.id },
+          mockContext,
+        );
+
+        expect(result.isError).toBe(true);
+        expect((result.content[0] as any).text).toContain("Agent not found");
+        expect(
+          await AgentKnowledgeBaseModel.getKnowledgeBaseIds(foreignAgent.id),
+        ).toEqual([]);
+        expect(
+          await AgentConnectorAssignmentModel.getConnectorIds(foreignAgent.id),
+        ).toEqual([]);
+      },
+    );
+
+    test.for(assignmentTools)(
+      "$tool refuses a caller who may change knowledge sources but not the agent",
+      async ({ tool, argument }, { makeUser, makeMember, makeCustomRole }) => {
+        const organizationId = mockContext.organizationId!;
+        const user = await makeUser();
+        const role = await makeCustomRole(organizationId, {
+          permission: { knowledgeSource: ["read", "update"] },
+        });
+        await makeMember(user.id, organizationId, { role: role.role });
+
+        const result = await executeArchestraTool(
+          t(tool),
+          { [argument]: sourceId(argument), agent_id: testAgent.id },
+          { ...mockContext, userId: user.id },
+        );
+
+        expect(result.isError).toBe(true);
+        expect((result.content[0] as any).text).toContain("permission");
+        expect(
+          await AgentKnowledgeBaseModel.getKnowledgeBaseIds(testAgent.id),
+        ).toEqual([]);
+        expect(
+          await AgentConnectorAssignmentModel.getConnectorIds(testAgent.id),
+        ).toEqual([]);
+      },
+    );
   });
 
   // --- KB <-> Agent Assignment ---

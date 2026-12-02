@@ -34,6 +34,6 @@ Auto Routing's past sessions now serve every router that reads them, so two call
 
 Usage and client activity:
 
-- The **Adoption** page and `GET /api/connected-clients/adoption` (and `/adoption/usage`) are removed. Use [`GET /api/statistics/agent-usage`](/docs/insights/usage#agents-sources-and-external-clients).
-- The **Client connections** log and `GET /api/connected-clients/log` are removed. Connects and disconnects are in the audit log.
+- The **Adoption** page and its `/api/connected-clients/adoption` and `/adoption/usage` endpoints are removed. Use [`GET /api/statistics/agent-usage`](/docs/insights/usage#agents-sources-and-external-clients).
+- The **Client connections** log and its `/api/connected-clients/log` endpoint are removed. Connects and disconnects are in the audit log.
 - The `llmCost` permission is now [`usage`](/docs/reference/permissions#usage:read). Custom roles are updated for you; update automation that names `llmCost`.

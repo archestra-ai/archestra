@@ -94,6 +94,7 @@ import {
   successResult,
   type ToolAssignmentInput,
 } from "./helpers";
+import { NO_CALLER_MESSAGE } from "./service-call";
 import type { ArchestraContext } from "./types";
 
 // === Shared schemas ===
@@ -424,6 +425,11 @@ export async function handleCreateResource<
   );
 
   try {
+    // The checks below read the caller's permissions; a credential with no
+    // user would skip them, so it is refused, as the routes refuse it.
+    if (!context.userId || !context.organizationId) {
+      return errorResult(NO_CALLER_MESSAGE);
+    }
     const labels = args.labels ? deduplicateLabels(args.labels) : undefined;
 
     if (!args.name || args.name.trim() === "") {
@@ -613,6 +619,11 @@ export async function handleGetResource<
   );
 
   try {
+    // The checks below read the caller's permissions; a credential with no
+    // user would skip them, so it is refused, as the routes refuse it.
+    if (!context.userId || !context.organizationId) {
+      return errorResult(NO_CALLER_MESSAGE);
+    }
     if (!args.id && !args.name) {
       return errorResult("either id or name parameter is required");
     }
@@ -817,6 +828,11 @@ export async function handleEditResource<
   );
 
   try {
+    // The checks below read the caller's permissions; a credential with no
+    // user would skip them, so it is refused, as the routes refuse it.
+    if (!context.userId || !context.organizationId) {
+      return errorResult(NO_CALLER_MESSAGE);
+    }
     if (!context.userId || !context.organizationId) {
       return errorResult("user/organization context not available.");
     }

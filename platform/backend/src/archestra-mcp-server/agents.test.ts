@@ -157,9 +157,7 @@ describe("agent tool execution", () => {
         { ...mockContext, userId: user.id },
       );
       expect(result.isError).toBe(true);
-      expect(JSON.stringify(result.content)).toContain(
-        "Permission to read skills",
-      );
+      expect(JSON.stringify(result.content)).toContain("requires skill:read");
     },
   );
 

@@ -108,16 +108,19 @@ export const TOOL_PERMISSIONS: Record<
   },
   request_battery_credentials: { resource: "credential", action: "create" },
 
-  // Agents
-  create_agent: { resource: "agent", action: "create" },
-  get_agent: { resource: "agent", action: "read" },
-  list_agents: { resource: "agent", action: "read" },
-  list_llm_models: { resource: "llmModel", action: "read" },
+  // Agents — as on the REST routes, no fixed permission: the handlers check
+  // the agent type's create, read or update permission, or a grant on the
+  // agent named.
+  create_agent: null,
+  get_agent: null,
+  list_agents: null,
+  list_llm_models: null,
   // The service checks the delete grant on the agent or gateway it names.
   delete_agent: null,
-  edit_agent: { resource: "agent", action: "update" },
-  get_agent_skill_policy: { resource: "agent", action: "read" },
-  patch_agent_skill_policy: { resource: "agent", action: "update" },
+  edit_agent: null,
+  // As on the routes: skill:read, then the handler checks the agent.
+  get_agent_skill_policy: { resource: "skill", action: "read" },
+  patch_agent_skill_policy: { resource: "skill", action: "read" },
 
   // Agent lifecycle hooks — mirror the REST hook routes' permissions
   list_hooks: { resource: "agent", action: "read" },
@@ -125,10 +128,10 @@ export const TOOL_PERMISSIONS: Record<
   update_hook: { resource: "agent", action: "update" },
   delete_hook: { resource: "agent", action: "update" },
 
-  // MCP Gateways
-  create_mcp_gateway: { resource: "mcpGateway", action: "create" },
-  get_mcp_gateway: { resource: "mcpGateway", action: "read" },
-  edit_mcp_gateway: { resource: "mcpGateway", action: "update" },
+  // MCP Gateways — checked in the handlers, as for agents.
+  create_mcp_gateway: null,
+  get_mcp_gateway: null,
+  edit_mcp_gateway: null,
 
   // MCP Servers
   search_private_mcp_registry: { resource: "mcpRegistry", action: "read" },
@@ -754,13 +757,6 @@ const SCOPED_RESOURCE_TOOLS: Partial<
   delete_app: { resource: "app", action: "delete" },
   list_skills: { resource: "skill", action: "read" },
   load_skill: { resource: "skill", action: "use" },
-  get_agent: { resource: "agent", action: "read" },
-  list_agents: { resource: "agent", action: "read" },
-  edit_agent: { resource: "agent", action: "update" },
-  get_agent_skill_policy: { resource: "agent", action: "read" },
-  patch_agent_skill_policy: { resource: "agent", action: "update" },
-  get_mcp_gateway: { resource: "mcpGateway", action: "read" },
-  edit_mcp_gateway: { resource: "mcpGateway", action: "update" },
 };
 
 /** Actions only a stored grant confers: no role holds them. */

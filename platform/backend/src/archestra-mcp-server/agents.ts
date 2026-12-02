@@ -404,6 +404,11 @@ const registry = defineArchestraTools([
       );
 
       try {
+        // The checks below read the caller's permissions; a credential with no
+        // user would skip them, so it is refused, as the routes refuse it.
+        if (!context.userId || !context.organizationId) {
+          return errorResult(NO_CALLER_MESSAGE);
+        }
         const limit = Math.min(args.limit ?? 20, 100);
 
         const isAdmin =

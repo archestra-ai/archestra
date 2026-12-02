@@ -1,5 +1,6 @@
 import type { StatisticsTimeFrame } from "@archestra/shared";
 import { and, eq, isNotNull, type SQL, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import db, { schema } from "@/database";
 import { notDeleted } from "@/database/schemas/soft-deletable-table";
 import type {
@@ -267,25 +268,48 @@ async function sessionGroups(
   const agents = schema.agentsTable;
   const keys = schema.virtualApiKeysTable;
   const users = schema.usersTable;
-  const first = db
-    .selectDistinctOn([requests.sessionId], {
-      createdAt: requests.createdAt,
-      profileId: requests.profileId,
-      source: requests.source,
-      externalAgentId: requests.externalAgentId,
-      userId: requests.userId,
-      passthroughVirtualKeyId: requests.passthroughVirtualKeyId,
+  // When each session started, then that one request per session. A range
+  // holds many requests per session; hash-aggregating the narrow
+  // (session, time) pairs and probing the session index for the first row is
+  // far cheaper than sorting every wide row in the range for DISTINCT ON.
+  const startAgents = alias(agents, "session_start_agent");
+  const started = db
+    .select({
+      sessionId: requests.sessionId,
+      startedAt: sql<Date>`min(${requests.createdAt})`.as("started_at"),
     })
     .from(requests)
-    .innerJoin(agents, eq(agents.id, requests.profileId))
+    .innerJoin(startAgents, eq(startAgents.id, requests.profileId))
     .where(
       and(
-        eq(agents.organizationId, params.organizationId),
+        eq(startAgents.organizationId, params.organizationId),
         isNotNull(requests.sessionId),
         ...StatisticsModel.timeframeConditions(params.timeframe),
       ),
     )
-    .orderBy(requests.sessionId, requests.createdAt)
+    .groupBy(requests.sessionId)
+    .as("session_start");
+  const firstRequests = alias(requests, "first_request_row");
+  const firstAgents = alias(agents, "first_request_agent");
+  const first = db
+    .select({
+      createdAt: firstRequests.createdAt,
+      profileId: firstRequests.profileId,
+      source: firstRequests.source,
+      externalAgentId: firstRequests.externalAgentId,
+      userId: firstRequests.userId,
+      passthroughVirtualKeyId: firstRequests.passthroughVirtualKeyId,
+    })
+    .from(firstRequests)
+    .innerJoin(firstAgents, eq(firstAgents.id, firstRequests.profileId))
+    .where(
+      and(
+        eq(firstRequests.sessionId, started.sessionId),
+        eq(firstRequests.createdAt, started.startedAt),
+        eq(firstAgents.organizationId, params.organizationId),
+      ),
+    )
+    .limit(1)
     .as("first_request");
 
   // The same reading of kind, agent and person as `llmGroups`.
@@ -312,7 +336,8 @@ async function sessionGroups(
   }
   let query = db
     .select({ ...selected, sessions: sql<number>`CAST(COUNT(*) AS INTEGER)` })
-    .from(first)
+    .from(started)
+    .innerJoinLateral(first, sql`true`)
     .innerJoin(agents, eq(agents.id, first.profileId))
     .$dynamic();
   const byUser = dimensions.has("userId");

@@ -365,13 +365,14 @@ export const TOOL_PERMISSIONS: Record<
   // skills — require skill:read; handlers further filter by per-skill scope.
   list_skills: { resource: "skill", action: "read" },
   load_skill: { resource: "skill", action: "read" },
-  // Skill authoring — writes need skill:create/update; create_skill always
-  // makes a personal skill, update_skill re-checks the target skill's scope.
+  // Skill authoring — creating needs skill:create and always makes a personal
+  // skill; changing one is checked on the skill itself.
   create_skill: { resource: "skill", action: "create" },
   // The service checks the delete grant on the skill it names.
   delete_skill: null,
-  update_skill: { resource: "skill", action: "update" },
-  edit_skill: { resource: "skill", action: "update" },
+  // As on PUT /api/skills/:id, the check is on the skill named.
+  update_skill: null,
+  edit_skill: null,
   // Plugins — as on the REST routes, only creating one is a role action; the
   // plugin service checks the grant on each plugin a call names.
   list_plugins: null,
@@ -765,8 +766,6 @@ const SCOPED_RESOURCE_TOOLS: Partial<
   delete_app: { resource: "app", action: "delete" },
   list_skills: { resource: "skill", action: "read" },
   load_skill: { resource: "skill", action: "use" },
-  update_skill: { resource: "skill", action: "update" },
-  edit_skill: { resource: "skill", action: "update" },
   bulk_assign_tools_to_agents: { resource: "agent", action: "update" },
   bulk_remove_tools_from_agents: { resource: "agent", action: "update" },
   bulk_assign_tools_to_mcp_gateways: {

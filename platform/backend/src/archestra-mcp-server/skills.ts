@@ -35,7 +35,7 @@ import {
 import { skillVisibleInEnvironment } from "@/services/environments/environment-isolation";
 import { getExternalMcpSkill } from "@/services/external-mcp-skills";
 import { ResourcePermissions } from "@/services/resource-permissions";
-import { deleteSkill } from "@/services/skill-access";
+import { authorizeSkillModify, deleteSkill } from "@/services/skill-access";
 import {
   formatExternalSkillActivation,
   formatExternalSkillName,
@@ -1084,16 +1084,8 @@ async function checkSkillModifyPermission(
   skill: Skill,
 ): Promise<string | null> {
   try {
-    // SPDX-SnippetBegin
-    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-    await ResourcePermissions.require({
-      ...ctx,
-      resource: "skill",
-      scope: skill.id,
-      action: "update",
-    });
-    // SPDX-SnippetEnd
+    // The check PUT /api/skills/:id makes.
+    await authorizeSkillModify({ ...ctx, skill });
     return null;
   } catch (error) {
     if (error instanceof ApiError) return error.message;

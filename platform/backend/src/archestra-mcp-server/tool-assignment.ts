@@ -9,11 +9,17 @@ import {
   getAgentTypePermissionChecker,
   requireAgentModifyPermission,
 } from "@/auth/agent-type-permissions";
+import { clearChatMcpClient } from "@/clients/chat-mcp-client";
 import logger from "@/logging";
 import { AgentModel, AgentToolModel, AgentVersionModel } from "@/models";
-import { assignToolToAgent } from "@/services/agent-tool-assignment";
+import { bulkAssignTools } from "@/services/agent-tool-bulk-assignment";
 import { agentToolExclusionsService } from "@/services/agent-tool-exclusions";
-import { AgentToolAssignmentInputSchema, UuidIdSchema } from "@/types";
+import {
+  AgentToolAssignmentInputSchema,
+  ApiError,
+  MAX_BULK_AGENT_TOOL_ENTRIES,
+  UuidIdSchema,
+} from "@/types";
 import {
   catchError,
   defineArchestraTool,
@@ -72,14 +78,6 @@ const BulkAgentAssignmentResultSchema = z
     agentId: UuidIdSchema.describe("The target agent ID."),
     toolId: UuidIdSchema.describe("The tool ID."),
     error: z.string().optional().describe("Validation or assignment error."),
-    errorCode: z
-      .enum(["not_found", "validation_error", "forbidden"])
-      .optional()
-      .describe("Structured assignment error code."),
-    errorType: z
-      .string()
-      .optional()
-      .describe("Structured assignment error type."),
   })
   .strict();
 
@@ -88,14 +86,6 @@ const BulkMcpGatewayAssignmentResultSchema = z
     mcpGatewayId: UuidIdSchema.describe("The target MCP gateway ID."),
     toolId: UuidIdSchema.describe("The tool ID."),
     error: z.string().optional().describe("Validation or assignment error."),
-    errorCode: z
-      .enum(["not_found", "validation_error", "forbidden"])
-      .optional()
-      .describe("Structured assignment error code."),
-    errorType: z
-      .string()
-      .optional()
-      .describe("Structured assignment error type."),
   })
   .strict();
 
@@ -157,6 +147,7 @@ const registry = defineArchestraTools([
       .object({
         assignments: z
           .array(AgentAssignmentSchema)
+          .max(MAX_BULK_AGENT_TOOL_ENTRIES)
           .describe("Assignments to create or update for agents."),
       })
       .strict(),
@@ -178,6 +169,7 @@ const registry = defineArchestraTools([
       .object({
         removals: z
           .array(AgentRemovalSchema)
+          .max(MAX_BULK_AGENT_TOOL_ENTRIES)
           .describe("Tool removals to apply to agents."),
       })
       .strict(),
@@ -195,6 +187,7 @@ const registry = defineArchestraTools([
       .object({
         assignments: z
           .array(McpGatewayAssignmentSchema)
+          .max(MAX_BULK_AGENT_TOOL_ENTRIES)
           .describe("Assignments to create or update for MCP gateways."),
       })
       .strict(),
@@ -240,21 +233,15 @@ async function handleBulkAssignTool(params: {
       return errorResult("user/organization context not available.");
     }
     const { organizationId, userId } = context;
+    const targetLabel = bulkAssignType === "agent" ? "Agent" : "MCP gateway";
 
     const uniqueTargetIds = [
       ...new Set(
         assignments.map((assignment) => getBulkAssignmentTargetId(assignment)),
       ),
     ];
-    const [targetAgents, checker, callerEnvironmentId] = await Promise.all([
-      // Org-fenced: target ids come straight from tool input, and the scope
-      // checks below cannot reject a foreign tenant on their own because the
-      // admin short-circuit means admin of the CALLER's org.
+    const [targetAgents, callerEnvironmentId] = await Promise.all([
       AgentModel.findByIdsForPermissionCheck(uniqueTargetIds, organizationId),
-      getAgentTypePermissionChecker({
-        userId,
-        organizationId,
-      }),
       AgentModel.findEnvironmentId(contextAgent.id),
     ]);
     // Environment isolation: writing an assignment is a configuration change,
@@ -263,89 +250,69 @@ async function handleBulkAssignTool(params: {
     // deliberately not fenced: a cross-environment tool assigned to an
     // in-environment agent is inert (the call-time gate drops it), so fencing
     // it would buy no isolation while refusing catalog-less legacy rows, which
-    // no environment predicate matches.
-
-    const results = await Promise.allSettled(
-      assignments.map(async (assignment) => {
-        const targetId = getBulkAssignmentTargetId(assignment);
-        const target = targetAgents.get(targetId);
-        // Absent from the org-fenced lookup means deleted, never existed, or in
-        // another tenant — indistinguishable on purpose. This must fail rather
-        // than fall through to the checks below being skipped: `assignToolToAgent`
-        // verifies only that the agent EXISTS, with no tenant scope of its own,
-        // so a foreign-org id would otherwise be written unchecked.
-        if (!target) {
-          throw new Error(
-            `${bulkAssignType === "agent" ? "Agent" : "MCP gateway"} with ID ${targetId} not found`,
-          );
-        }
-        if (target.environmentId !== callerEnvironmentId) {
-          throw new Error(
-            `${bulkAssignType === "agent" ? "Agent" : "MCP gateway"} ${targetId} is in a different environment; you can only assign tools within your own environment.`,
-          );
-        }
-        checker.require(target.agentType, {
-          action: "update",
-          scope: targetId,
-        });
-        requireAgentModifyPermission({
+    // no environment predicate matches. Everything else is the route's path.
+    const fenced: { agentId: string; toolId: string; error: string }[] = [];
+    const inEnvironment: Parameters<typeof bulkAssignTools>[0]["assignments"] =
+      [];
+    for (const assignment of assignments) {
+      const targetId = getBulkAssignmentTargetId(assignment);
+      const target = targetAgents.get(targetId);
+      const {
+        toolId,
+        resolveAtCallTime,
+        mcpServerId,
+        credentialResolutionMode,
+      } = assignment;
+      if (!target) {
+        fenced.push({
           agentId: targetId,
-          action: "update",
-          checker,
-          agentType: target.agentType,
+          toolId,
+          error: `${targetLabel} with ID ${targetId} not found`,
         });
-
-        return assignToolToAgent({
+      } else if (target.environmentId !== callerEnvironmentId) {
+        fenced.push({
           agentId: targetId,
-          toolId: assignment.toolId,
-          resolveAtCallTime: assignment.resolveAtCallTime,
-          mcpServerId: assignment.mcpServerId ?? undefined,
-          // One version for the whole batch, forked below.
-          deferVersionFork: true,
+          toolId,
+          error: `${targetLabel} ${targetId} is in a different environment; you can only assign tools within your own environment.`,
         });
-      }),
-    );
-
-    const succeeded: { [key: string]: string }[] = [];
-    const failed: { [key: string]: string }[] = [];
-    const duplicates: { [key: string]: string }[] = [];
-
-    results.forEach((result, index) => {
-      const entityId = getBulkAssignmentTargetId(assignments[index]);
-      const toolId = assignments[index].toolId;
-      if (result.status === "fulfilled") {
-        if (result.value === null || result.value === "updated") {
-          succeeded.push({ [idField]: entityId, toolId });
-        } else if (result.value === "duplicate") {
-          duplicates.push({ [idField]: entityId, toolId });
-        } else {
-          failed.push({
-            [idField]: entityId,
-            toolId,
-            error: result.value.error.message || "Unknown error",
-            errorCode: result.value.code,
-            errorType: result.value.error.type,
-          });
-        }
-      } else if (result.status === "rejected") {
-        const error =
-          result.reason instanceof Error
-            ? result.reason.message
-            : "Unknown error";
-        failed.push({ [idField]: entityId, toolId, error });
+      } else {
+        inEnvironment.push({
+          agentId: targetId,
+          toolId,
+          resolveAtCallTime,
+          mcpServerId,
+          credentialResolutionMode,
+        });
       }
-    });
+    }
 
-    // One config version per agent whose tool surface actually changed, not one
-    // per assignment — this fans out over `assignments`, so the per-assignment
-    // fork was deferred above.
-    await AgentVersionModel.forkAgentsBestEffort(
-      succeeded.map((entry) => entry[idField]),
-    );
-
-    const output = { succeeded, failed, duplicates };
+    const result =
+      inEnvironment.length > 0
+        ? await bulkAssignTools({
+            assignments: inEnvironment,
+            userId,
+            organizationId,
+          })
+        : { succeeded: [], failed: [], duplicates: [] };
+    // As on the bulk-assign route: drop the chat tool cache of each agent named
+    // in a written or already-present assignment.
+    for (const agentId of new Set(
+      [...result.succeeded, ...result.duplicates].map((entry) => entry.agentId),
+    )) {
+      clearChatMcpClient(agentId);
+    }
+    const relabel = <T extends { agentId: string }>({
+      agentId,
+      ...rest
+    }: T) => ({ [idField]: agentId, ...rest });
+    const output = {
+      succeeded: result.succeeded.map(relabel),
+      failed: [...fenced, ...result.failed].map(relabel),
+      duplicates: result.duplicates.map(relabel),
+    };
     return structuredSuccessResult(output, JSON.stringify(output, null, 2));
   } catch (error) {
+    if (error instanceof ApiError) return errorResult(error.message);
     return catchError(error, `bulk assigning tools to ${bulkAssignLabel}`);
   }
 }
@@ -466,7 +433,11 @@ async function handleBulkRemoveTool(params: {
       }
     });
 
-    // One config version per agent, not one per removal (see bulk assign).
+    // As on the unassign route: drop the chat tool cache of each changed agent.
+    for (const agentId of new Set(succeeded.map((entry) => entry.agentId))) {
+      clearChatMcpClient(agentId);
+    }
+    // One config version per agent, not one per removal.
     await AgentVersionModel.forkAgentsBestEffort(
       succeeded.map((entry) => entry.agentId),
     );

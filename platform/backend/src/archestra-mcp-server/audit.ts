@@ -64,6 +64,13 @@ type ArchestraToolAuditSpec = {
   afterFromResult?: (
     result: Record<string, unknown>,
   ) => Record<string, unknown>;
+  /**
+   * The `before` snapshot from the tool's result, for a batch whose changed
+   * targets are known only once it ran. Applies on success.
+   */
+  beforeFromResult?: (
+    result: Record<string, unknown>,
+  ) => Record<string, unknown>;
   /** Pick the target id straight from validated tool args (edits/deletes). */
   idFromArgs?: (args: Record<string, unknown>) => string | null;
   /** Pick the created id from the tool's structuredContent on success. */
@@ -211,6 +218,12 @@ export async function recordToolAudit(params: {
         null;
     }
 
+    const before =
+      outcome === "success" && spec.beforeFromResult
+        ? sanitizeAuditSnapshot(
+            spec.beforeFromResult(result.structuredContent ?? {}),
+          )
+        : capture.before;
     const after =
       outcome === "success" && spec.afterFromResult
         ? sanitizeAuditSnapshot(
@@ -228,7 +241,7 @@ export async function recordToolAudit(params: {
     if (
       outcome === "success" &&
       spec.skipUnchanged &&
-      isDeepStrictEqual(capture.before, after)
+      isDeepStrictEqual(before, after)
     )
       return;
 
@@ -243,8 +256,8 @@ export async function recordToolAudit(params: {
       outcome,
       resourceType: spec.resourceType,
       resourceId,
-      resourceName: extractAuditResourceName(after, capture.before),
-      before: capture.before,
+      resourceName: extractAuditResourceName(after, before),
+      before,
       after,
       httpMethod: null,
       // Not an HTTP path, but the column is the log's searchable "where" —
@@ -579,6 +592,20 @@ const TOOL_AUDIT_SPECS: Record<string, ToolAuditSpecEntry> = {
     action: "environment.deleted",
     idFromArgs: (a) => str(a.id),
     fetchById: (id, orgId) => EnvironmentModel.findByIdForAudit(id, orgId),
+  },
+
+  // Members: one row for the batch, naming only the removed targets, as the
+  // bulk route records.
+  remove_members: {
+    resourceType: "member",
+    action: "member.bulk_deleted",
+    useOrganizationAsResource: true,
+    recordWhen: (result) =>
+      !result.isError &&
+      Array.isArray(result.structuredContent?.succeeded) &&
+      result.structuredContent.succeeded.length > 0,
+    beforeFromResult: (result) => ({ members: result.succeeded }),
+    afterFromResult: () => ({ members: [] }),
   },
 
   // Virtual keys

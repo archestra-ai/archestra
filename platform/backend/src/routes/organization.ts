@@ -88,6 +88,7 @@ import {
   prepareMcpRuntimeTierChange,
 } from "@/services/mcp-runtime-tier-settings";
 import { removeMemberTarget } from "@/services/member-removal";
+import { getMember } from "@/services/organization-member";
 import { assertEligibleNewOwner } from "@/services/owned-resource-handoff";
 import { reconcileManagedPlaywrightSetting } from "@/services/playwright-runtime";
 import { ResourcePermissions } from "@/services/resource-permissions";
@@ -1756,14 +1757,7 @@ const organizationRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ organizationId, params: { idOrEmail } }, reply) => {
-      const member = await MemberModel.findByIdOrEmail(
-        idOrEmail,
-        organizationId,
-      );
-      if (!member) {
-        throw new ApiError(404, "Member not found");
-      }
-      return reply.send(member);
+      return reply.send(await getMember({ idOrEmail, organizationId }));
     },
   );
 

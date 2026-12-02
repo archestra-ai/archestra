@@ -6,41 +6,20 @@ import {
 } from "@archestra/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
-import logger from "@/logging";
-import { MemberModel } from "@/models";
-import { openappaBatteriesService } from "@/openappa/batteries";
-import { removeMemberTarget } from "@/services/member-removal";
 import {
-  assertEligibleNewOwner,
-  describeOwnedResources,
-} from "@/services/owned-resource-handoff";
+  BulkDeleteMembersBodySchema,
+  describeMemberOwnedResources,
+  describeMembersOwnedResources,
+  listMembers,
+  MemberBulkFailedTargetSchema,
+  MemberBulkTargetSchema,
+  removeMembers,
+} from "@/services/organization-member";
 import {
-  ApiError,
   constructResponseSchema,
   createSortingQuerySchema,
   MemberListItemSchema,
 } from "@/types";
-
-const MemberBulkTargetSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("member"), id: z.string().uuid() }),
-  z.object({ kind: z.literal("pendingSignup"), id: z.string().uuid() }),
-]);
-
-const BulkDeleteMembersBodySchema = z.object({
-  targets: z
-    .array(MemberBulkTargetSchema)
-    .min(1)
-    .max(MAX_BULK_IDS)
-    .describe(
-      "Member targets to remove. Duplicates are collapsed by kind and id.",
-    ),
-  newOwnerId: z
-    .string()
-    .optional()
-    .describe(
-      "User id of an active member who becomes the owner of everything the removed members shared with others (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents). Defaults to you.",
-    ),
-});
 
 const OwnedResourceKindSchema = z.enum([
   "agent",
@@ -102,19 +81,6 @@ const MemberOwnedResourcesSchema = z.object({
     ),
 });
 
-const MemberBulkFailedTargetSchema = z.discriminatedUnion("kind", [
-  z.object({
-    kind: z.literal("member"),
-    id: z.string().uuid(),
-    error: z.string(),
-  }),
-  z.object({
-    kind: z.literal("pendingSignup"),
-    id: z.string().uuid(),
-    error: z.string(),
-  }),
-]);
-
 const BulkDeleteMembersResponseSchema = z.object({
   succeeded: z.array(MemberBulkTargetSchema),
   failed: z.array(MemberBulkFailedTargetSchema),
@@ -147,19 +113,7 @@ const memberRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ query, organizationId }, reply) => {
-      const { limit, offset, name, role, sortBy, sortDirection } = query;
-      return reply.send(
-        await MemberModel.findAllPaginated({
-          organizationId,
-          pagination: { limit, offset },
-          name: name || undefined,
-          role: role || undefined,
-          // Without a column the list is by name, A to Z; the direction only
-          // applies to a column the caller chose.
-          sortBy,
-          sortDirection: sortBy ? sortDirection : undefined,
-        }),
-      );
+      return reply.send(await listMembers({ organizationId, query }));
     },
   );
 
@@ -176,11 +130,9 @@ const memberRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ params, organizationId }, reply) => {
-      if (!(await MemberModel.getByUserId(params.userId, organizationId)))
-        throw new ApiError(404, "Member not found");
       return reply.send(
-        await describeOwnedResources({
-          userIds: [params.userId],
+        await describeMemberOwnedResources({
+          userId: params.userId,
           organizationId,
         }),
       );
@@ -206,13 +158,9 @@ const memberRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async (request, reply) => {
-      const userIds = await MemberModel.findUserIdsInOrganization({
-        userIds: [...new Set(request.body.userIds)],
-        organizationId: request.organizationId,
-      });
       return reply.send(
-        await describeOwnedResources({
-          userIds,
+        await describeMembersOwnedResources({
+          userIds: request.body.userIds,
           organizationId: request.organizationId,
         }),
       );
@@ -232,62 +180,12 @@ const memberRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async (request, reply) => {
-      const targets = deduplicateTargets(request.body.targets);
-      const { newOwnerId } = request.body;
-      if (newOwnerId) {
-        const ownerMemberId = await assertEligibleNewOwner({
-          candidateId: newOwnerId,
-          organizationId: request.organizationId,
-        });
-        if (
-          targets.some(
-            (target) =>
-              (target.kind === "member" && target.id === ownerMemberId) ||
-              (target.kind === "pendingSignup" && target.id === newOwnerId),
-          )
-        )
-          throw new ApiError(
-            400,
-            "The new owner cannot be someone you are removing",
-          );
-      }
-      const succeeded: z.infer<typeof MemberBulkTargetSchema>[] = [];
-      const failed: z.infer<typeof MemberBulkFailedTargetSchema>[] = [];
-
-      for (const target of targets) {
-        try {
-          const result = await removeMemberTarget({
-            organizationId: request.organizationId,
-            actorUserId: request.user.id,
-            newOwnerId,
-            target,
-          });
-          if (result.status === "removed") {
-            succeeded.push(target);
-            continue;
-          }
-          failed.push({
-            ...target,
-            error:
-              result.status === "self"
-                ? "You cannot remove your own account"
-                : result.status === "classification_changed"
-                  ? "Member signup status changed"
-                  : "Member not found",
-          });
-        } catch (error) {
-          logger.error(
-            { err: error, target, organizationId: request.organizationId },
-            "members bulk delete: unexpected failure",
-          );
-          failed.push({ ...target, error: "Could not remove this member" });
-        }
-      }
-      // Former members leave the member roster: one recompose for the batch.
-      if (succeeded.length > 0)
-        await openappaBatteriesService.recompileOrganizations([
-          request.organizationId,
-        ]);
+      const { succeeded, failed } = await removeMembers({
+        organizationId: request.organizationId,
+        actorUserId: request.user.id,
+        targets: request.body.targets,
+        newOwnerId: request.body.newOwnerId,
+      });
 
       if (succeeded.length === 0) {
         // Do not turn an entirely unsuccessful attempt into an audit event.
@@ -306,13 +204,3 @@ const memberRoutes: FastifyPluginAsyncZod = async (fastify) => {
 };
 
 export default memberRoutes;
-
-function deduplicateTargets(targets: z.infer<typeof MemberBulkTargetSchema>[]) {
-  const seen = new Set<string>();
-  return targets.filter((target) => {
-    const key = `${target.kind}:${target.id}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-}

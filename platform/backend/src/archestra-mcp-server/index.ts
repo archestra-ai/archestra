@@ -111,6 +111,10 @@ import {
   tools as mcpServerTools,
 } from "./mcp-servers";
 import {
+  toolEntries as memberToolEntries,
+  tools as memberTools,
+} from "./members";
+import {
   toolEntries as modelPoolToolEntries,
   tools as modelPoolTools,
 } from "./model-pools";
@@ -235,6 +239,7 @@ function getToolEntries(): Partial<
       ...teamToolEntries,
       ...resourcePermissionToolEntries,
       ...ownershipToolEntries,
+      ...memberToolEntries,
       ...roleToolEntries,
       ...serviceAccountToolEntries,
       ...limitToolEntries,
@@ -282,6 +287,7 @@ function getAllTools(): (typeof identityTools)[number][] {
       ...teamTools,
       ...resourcePermissionTools,
       ...ownershipTools,
+      ...memberTools,
       ...roleTools,
       ...serviceAccountTools,
       ...limitTools,

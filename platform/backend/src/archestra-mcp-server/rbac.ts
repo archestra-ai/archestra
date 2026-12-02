@@ -174,6 +174,11 @@ export const TOOL_PERMISSIONS: Record<
   // then the grant on the object, as each route does.
   transfer_ownership: null,
   // Roles
+  // Members
+  list_members: { resource: "member", action: "read" },
+  get_member: { resource: "member", action: "read" },
+  get_member_owned_resources: { resource: "member", action: "delete" },
+  remove_members: { resource: "member", action: "delete" },
   list_roles: { resource: "ac", action: "read" },
   get_role: { resource: "ac", action: "read" },
   create_role: { resource: "ac", action: "create" },

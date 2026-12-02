@@ -582,18 +582,12 @@ export const SHOTS: Shot[] = [
   {
     asset: "automated_screenshots/agents-subagents_runtime-delegation",
     route: (seed) => `/agents/${seed.agents["Task Router"]}?section=tools`,
-    viewport: { width: 1440, height: 1200 },
+    // Compact height so scrolling to the bottom frames Subagents cleanly below
+    // the sticky header without clipped controls from the Skills section above.
+    viewport: { width: 1440, height: 745 },
     beforeNavigate: showRuntimeTierSettings,
     prepare: async (page) => {
-      await page.addStyleTag({
-        content: `
-          [data-page-header], [data-wizard-footer] {
-            display: none !important;
-          }
-        `,
-      });
       const subagents = subagentsSection(page);
-      await subagents.scrollIntoViewIfNeeded();
       await expect(
         subagents
           .locator('[data-slot="popover-trigger"]')
@@ -609,11 +603,16 @@ export const SHOTS: Shot[] = [
           .locator('[data-slot="popover-trigger"]')
           .filter({ hasText: "Worker OpenCode" }),
       ).toHaveAttribute("title", "Weight 10 (10% of runs)");
+      const delegationSelect = subagents.getByRole("combobox", {
+        name: "Agent Runtime Delegation",
+      });
+      await expect(delegationSelect).toContainText("Weighted round robin");
+      await subagents.scrollIntoViewIfNeeded();
+      await delegationSelect.click();
       await expect(
-        subagents.getByRole("combobox", { name: "Agent Runtime Delegation" }),
-      ).toContainText("Weighted round robin");
+        page.getByRole("option", { name: /Weighted round robin/ }),
+      ).toBeVisible();
     },
-    target: (page) => subagentsSection(page),
   },
   {
     asset: "automated_screenshots/agents-hooks_hooks-editor",

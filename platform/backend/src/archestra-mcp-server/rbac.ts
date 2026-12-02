@@ -368,15 +368,14 @@ export const TOOL_PERMISSIONS: Record<
   delete_skill: null,
   update_skill: { resource: "skill", action: "update" },
   edit_skill: { resource: "skill", action: "update" },
-  // Plugins — the role action is a floor that a grant on any plugin also
-  // meets (SCOPED_RESOURCE_TOOLS); each handler checks the action on the
-  // plugin itself, matching the REST routes (plugin.routes.ts).
-  list_plugins: { resource: "plugin", action: "read" },
-  get_plugin: { resource: "plugin", action: "read" },
+  // Plugins — as on the REST routes, only creating one is a role action; the
+  // plugin service checks the grant on each plugin a call names.
+  list_plugins: null,
+  get_plugin: null,
   create_plugin: { resource: "plugin", action: "create" },
-  update_plugin: { resource: "plugin", action: "update" },
-  edit_plugin: { resource: "plugin", action: "update" },
-  delete_plugin: { resource: "plugin", action: "delete" },
+  update_plugin: null,
+  edit_plugin: null,
+  delete_plugin: null,
   // Code execution sandbox — part of using an agent (`agent:read`) plus
   // per-agent tool assignment. The implicit per-conversation sandbox is
   // created lazily; the create step is not a tool. load_skill (skill:read)
@@ -764,11 +763,6 @@ const SCOPED_RESOURCE_TOOLS: Partial<
   load_skill: { resource: "skill", action: "use" },
   update_skill: { resource: "skill", action: "update" },
   edit_skill: { resource: "skill", action: "update" },
-  list_plugins: { resource: "plugin", action: "read" },
-  get_plugin: { resource: "plugin", action: "read" },
-  update_plugin: { resource: "plugin", action: "update" },
-  edit_plugin: { resource: "plugin", action: "update" },
-  delete_plugin: { resource: "plugin", action: "delete" },
   bulk_assign_tools_to_agents: { resource: "agent", action: "update" },
   bulk_remove_tools_from_agents: { resource: "agent", action: "update" },
   bulk_assign_tools_to_mcp_gateways: {

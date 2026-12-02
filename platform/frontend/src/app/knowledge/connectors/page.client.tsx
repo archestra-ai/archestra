@@ -14,8 +14,6 @@ import {
   Pencil,
   Trash2,
 } from "lucide-react";
-import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useState } from "react";
 import { ErrorBoundary } from "@/app/_parts/error-boundary";
 import { KnowledgePageLayout } from "@/app/knowledge/_parts/knowledge-page-layout";
@@ -34,6 +32,7 @@ import {
   filterSearchClass,
 } from "@/components/filter-bar";
 import { LabelTags } from "@/components/label-tags";
+import Link from "@/components/link";
 import {
   PERMANENT_DELETE_LABEL,
   permanentDeleteRowAction,
@@ -69,7 +68,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { DEFAULT_TABLE_LIMIT } from "@/consts";
 import { reportBulkOutcome } from "@/lib/bulk-action";
 import { useFeature } from "@/lib/config/config.query";
 import {
@@ -78,6 +76,7 @@ import {
 } from "@/lib/entity-labels.query";
 import { useBulkCardSelection } from "@/lib/hooks/use-bulk-card-selection";
 import { useControlledRowSelection } from "@/lib/hooks/use-bulk-selection";
+import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import { useDialogUrlParam } from "@/lib/hooks/use-dialog-url-param";
 import { useKnowledgeConnectorCatalog } from "@/lib/integration-overrides";
 import {
@@ -90,6 +89,7 @@ import {
   usePermanentlyDeleteConnector,
   useRestoreConnector,
 } from "@/lib/knowledge/connector.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useIsGlobalAdmin } from "@/lib/organization.query";
 import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
 import { formatCronSchedule } from "@/lib/utils/format-cron";
@@ -125,8 +125,12 @@ function ConnectorsList() {
   const router = useRouter();
   const pathname = usePathname();
 
-  const pageFromUrl = searchParams.get("page");
-  const pageSizeFromUrl = searchParams.get("pageSize");
+  const {
+    pageIndex,
+    pageSize,
+    offset,
+    setPagination: handlePaginationChange,
+  } = useDataTableQueryParams();
   const search = searchParams.get("search") || "";
   const connectorTypeFilter = searchParams.get("connectorType") || "all";
   // M-Files is in beta: deployments that haven't opted in never see the type.
@@ -146,10 +150,6 @@ function ConnectorsList() {
   const { hasActiveScopeFilters, access, sharedWith, owner } =
     useScopeFilterParams();
   const accessFilters = isDeletedView ? {} : { access, sharedWith, owner };
-
-  const pageIndex = Number(pageFromUrl || "1") - 1;
-  const pageSize = Number(pageSizeFromUrl || DEFAULT_TABLE_LIMIT);
-  const offset = pageIndex * pageSize;
 
   const {
     data: connectors,
@@ -261,16 +261,6 @@ function ConnectorsList() {
     isDeletedView ||
     Boolean(labelsFilter) ||
     hasActiveScopeFilters;
-
-  const handlePaginationChange = useCallback(
-    (newPagination: { pageIndex: number; pageSize: number }) => {
-      const params = new URLSearchParams(searchParams.toString());
-      params.set("page", String(newPagination.pageIndex + 1));
-      params.set("pageSize", String(newPagination.pageSize));
-      router.push(`${pathname}?${params.toString()}`, { scroll: false });
-    },
-    [searchParams, router, pathname],
-  );
 
   const handleConnectorTypeChange = useCallback(
     (value: string) => {
@@ -541,6 +531,7 @@ function ConnectorsList() {
                       items.every(
                         (connector) => effectiveRowSelection[connector.id],
                       ),
+                    pageCount: pageSelection.length,
                     active: allMatchingActive,
                     onSelectAll: () => setSelectAllMatchingFor(filterSignature),
                     matchDescription: "match this search",

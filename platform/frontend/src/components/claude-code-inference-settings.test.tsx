@@ -20,7 +20,7 @@ import { ClaudeCodeInferenceSettings } from "./claude-code-inference-settings";
 import { ClaudeSubscriptionModelPicker } from "./claude-connection-pickers";
 
 vi.mock("sonner");
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 const origin = "http://localhost:9000";
 const accountUrl = `${origin}/api/agents/agent-1/runtime/claude-code/account`;
@@ -116,13 +116,13 @@ describe("Claude Code authentication", () => {
         name: /Each person's Claude subscription/,
       });
     const companyKey = () =>
-      screen.getByRole("checkbox", { name: /A company API key/ });
+      screen.getByRole("checkbox", { name: /Provider API key/ });
     // Both options start selected: each person chooses.
     await waitFor(() => expect(subscription()).toBeChecked());
     expect(companyKey()).toBeChecked();
     expect(
       screen.getByText(
-        "Each person who runs this agent chooses their own subscription or a company API key on the agent's page.",
+        "If both an API key and a subscription are selected, each person can choose what to use.",
       ),
     ).toBeVisible();
     expect(screen.getByRole("button", { name: "Provider key" })).toBeVisible();
@@ -155,7 +155,7 @@ describe("Claude Code authentication", () => {
     expect(companyKey()).toBeChecked();
     expect(subscription()).not.toBeChecked();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.getByText("Locked to a company API key")).toBeVisible();
+    expect(screen.getByText("Locked to an API key")).toBeVisible();
     expect(screen.getByRole("button", { name: "Provider key" })).toBeVisible();
     expect(modelRequests).toBe(0);
   });
@@ -193,47 +193,50 @@ describe("Claude Code authentication", () => {
     [undefined, "Opus"],
     ["default", "Claude account default"],
     ["claude-sonnet-example", "Sonnet (example)"],
-  ] as const)("shows the effective subscription model %s without overwriting the saved one", async (model, label) => {
-    connected = true;
-    const onModelChange = vi.fn();
-    server.use(
-      http.get(modelsUrl, () =>
-        HttpResponse.json({
-          models: [
-            {
-              value: "opus",
-              displayName: "Opus",
-              description: "Default for new runs",
-            },
-            {
-              value: "default",
-              displayName: "Claude account default",
-              description: "Selected by Claude",
-            },
-            {
-              value: "claude-sonnet-example",
-              displayName: "Sonnet (example)",
-              description: "Explicit selection",
-            },
-          ],
-        }),
-      ),
-    );
-    render(
-      <QueryClientProvider client={client}>
-        <ClaudeSubscriptionModelPicker
-          agentId="agent-1"
-          model={model}
-          onModelChange={onModelChange}
-        />
-      </QueryClientProvider>,
-    );
+  ] as const)(
+    "shows the effective subscription model %s without overwriting the saved one",
+    async (model, label) => {
+      connected = true;
+      const onModelChange = vi.fn();
+      server.use(
+        http.get(modelsUrl, () =>
+          HttpResponse.json({
+            models: [
+              {
+                value: "opus",
+                displayName: "Opus",
+                description: "Default for new runs",
+              },
+              {
+                value: "default",
+                displayName: "Claude account default",
+                description: "Selected by Claude",
+              },
+              {
+                value: "claude-sonnet-example",
+                displayName: "Sonnet (example)",
+                description: "Explicit selection",
+              },
+            ],
+          }),
+        ),
+      );
+      render(
+        <QueryClientProvider client={client}>
+          <ClaudeSubscriptionModelPicker
+            agentId="agent-1"
+            model={model}
+            onModelChange={onModelChange}
+          />
+        </QueryClientProvider>,
+      );
 
-    expect(
-      await screen.findByRole("button", { name: `Model ${label}` }),
-    ).toBeVisible();
-    expect(onModelChange).not.toHaveBeenCalled();
-  });
+      expect(
+        await screen.findByRole("button", { name: `Model ${label}` }),
+      ).toBeVisible();
+      expect(onModelChange).not.toHaveBeenCalled();
+    },
+  );
 
   it("enables personal subscription when runtimeCommand is archestra-claude-code-runtime", () => {
     render(
@@ -254,7 +257,7 @@ describe("Claude Code authentication", () => {
     expect(subscription).not.toBeDisabled();
     expect(subscription).toBeChecked();
     expect(
-      screen.getByRole("checkbox", { name: /A company API key/ }),
+      screen.getByRole("checkbox", { name: /Provider API key/ }),
     ).not.toBeChecked();
   });
 
@@ -274,7 +277,7 @@ describe("Claude Code authentication", () => {
     );
 
     expect(
-      screen.getByRole("checkbox", { name: /A company API key/ }),
+      screen.getByRole("checkbox", { name: /Provider API key/ }),
     ).toBeChecked();
     // The image hint is about subscriptions, so it waits for that way.
     expect(

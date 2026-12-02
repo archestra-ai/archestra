@@ -226,7 +226,7 @@ describe("an agent's account lock at run time", () => {
 
         if (ignored) {
           expect(choiceIgnored).toBe(
-            `This agent is locked to ${lock === "key" ? "a company API key" : "each person's own subscription"}, so your own choice is not used.`,
+            `This agent is locked to ${lock === "key" ? "an API key" : "each person's own subscription"}, so your own choice is not used.`,
           );
           expect(account.source).toBe("agent");
         } else {
@@ -334,7 +334,7 @@ describe("an agent's account lock at run time", () => {
       await expect(launch({ agent, runtime })).rejects.toMatchObject({
         statusCode: 409,
         message: expect.stringContaining(
-          "locked to a company API key, but this run would use another key than the one set for it, or none",
+          "locked to an API key, but this run would use another key than the one set for it, or none",
         ),
       });
     });
@@ -540,7 +540,7 @@ describe("an agent's account lock at run time", () => {
       await expect(launch({ agent, runtime })).rejects.toMatchObject({
         statusCode: 409,
         message: expect.stringContaining(
-          "locked to a company API key, but this run would use a personal subscription",
+          "locked to an API key, but this run would use a personal subscription",
         ),
       });
     });
@@ -1082,29 +1082,29 @@ describe("an agent's account lock at run time", () => {
     test.for([
       ["a ChatGPT subscription", CHATGPT],
       ["an API key", undefined],
-    ] as const)("a person whose only key is %s of their own is told to choose a connection", async ([
-      ,
-      ownApiKeyValue,
-    ], { makeAgent }) => {
-      await makeKeyWithModel({
-        organizationId,
-        provider: "openai",
-        modelId: "gpt-5.4",
-        userId: author.id,
-        apiKeyValue: ownApiKeyValue,
-      });
-      const agent = await agentThatStoresNone(makeAgent);
-      const runtime = { ...codexRuntime(agent), accountLock: "key" as const };
+    ] as const)(
+      "a person whose only key is %s of their own is told to choose a connection",
+      async ([, ownApiKeyValue], { makeAgent }) => {
+        await makeKeyWithModel({
+          organizationId,
+          provider: "openai",
+          modelId: "gpt-5.4",
+          userId: author.id,
+          apiKeyValue: ownApiKeyValue,
+        });
+        const agent = await agentThatStoresNone(makeAgent);
+        const runtime = { ...codexRuntime(agent), accountLock: "key" as const };
 
-      await expect(launch({ agent, runtime })).rejects.toMatchObject({
-        statusCode: 409,
-        message: CHOOSE_CONNECTION,
-      });
-      await expect(ready({ agent, runtime })).rejects.toMatchObject({
-        statusCode: 409,
-        message: CHOOSE_CONNECTION,
-      });
-    });
+        await expect(launch({ agent, runtime })).rejects.toMatchObject({
+          statusCode: 409,
+          message: CHOOSE_CONNECTION,
+        });
+        await expect(ready({ agent, runtime })).rejects.toMatchObject({
+          statusCode: 409,
+          message: CHOOSE_CONNECTION,
+        });
+      },
+    );
 
     test("a person runs on their own API key once they pick it themselves", async ({
       makeAgent,

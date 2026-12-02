@@ -28,19 +28,20 @@ for (const [provider, translate] of [
 ] as const) {
   describe(`${provider} OpenAI-compatible translation`, () => {
     for (const stream of [false, true]) {
-      test.each(
-        formats,
-      )(`rejects unsupported $type constraints (stream: ${stream})`, (format) => {
-        const request = ChatCompletionRequestSchema.parse({
-          model: "synthetic-model",
-          messages: [{ role: "user", content: "Reply OK." }],
-          response_format: format,
-          stream,
-        });
-        expect(() => translate(request)).toThrowError(
-          expect.objectContaining({ statusCode: 400 }),
-        );
-      });
+      test.each(formats)(
+        `rejects unsupported $type constraints (stream: ${stream})`,
+        (format) => {
+          const request = ChatCompletionRequestSchema.parse({
+            model: "synthetic-model",
+            messages: [{ role: "user", content: "Reply OK." }],
+            response_format: format,
+            stream,
+          });
+          expect(() => translate(request)).toThrowError(
+            expect.objectContaining({ statusCode: 400 }),
+          );
+        },
+      );
     }
     test("continues to accept the unconstrained text format", () => {
       const request = ChatCompletionRequestSchema.parse({

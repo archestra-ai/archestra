@@ -10,7 +10,7 @@ export function wavToRealtimePcm(data: string): Buffer {
   let channels = 0,
     rate = 0,
     pcm: Buffer | undefined;
-  for (let offset = 12; offset + 8 <= wav.length; ) {
+  for (let offset = 12; offset + 8 <= wav.length;) {
     const kind = wav.toString("ascii", offset, offset + 4);
     const declaredLength = wav.readUInt32LE(offset + 4);
     // Audio generation can return a streaming WAV with an unknown data size.

@@ -359,7 +359,7 @@ async function seedMockData() {
 
   const insertedInteractions = await db
     .insert(schema.interactionsTable)
-    // biome-ignore lint/suspicious/noExplicitAny: Mock data generation requires flexible interaction structure
+    // oxlint-disable-next-line typescript/no-explicit-any -- Mock data generation requires flexible interaction structure
     .values(interactionData as any)
     .returning({
       profileId: schema.interactionsTable.profileId,

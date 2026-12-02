@@ -8,7 +8,6 @@ import {
   Sparkles,
   Unplug,
 } from "lucide-react";
-import Link from "next/link";
 import type { ReactNode } from "react";
 import {
   AgentIcon,
@@ -16,6 +15,7 @@ import {
 } from "@/app/connections/logs/_parts/agent-icon";
 import { AgentIdenticon, PersonAvatar } from "@/app/llm/logs/_parts/hue-avatar";
 import { CopyButton } from "@/components/copy-button";
+import Link from "@/components/link";
 import {
   Fact,
   FactSub,

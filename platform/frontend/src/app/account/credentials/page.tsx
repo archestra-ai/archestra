@@ -1,9 +1,9 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { useAccountCredentialsAccess } from "@/app/account/_parts/use-account-credentials-access";
 import { RuntimeCredentialsSection } from "@/components/settings/runtime-credentials-section";
+import { useRouter } from "@/lib/navigation";
 
 export default function AccountCredentialsPage() {
   const router = useRouter();

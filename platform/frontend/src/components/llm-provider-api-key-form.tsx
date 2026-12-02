@@ -16,7 +16,6 @@ import {
   subscriptionKindForProvider,
 } from "@archestra/shared";
 import { CheckCircle2, Trash2 } from "lucide-react";
-import Link from "next/link";
 import { type Ref, useEffect, useMemo, useRef } from "react";
 import { type UseFormReturn, useFieldArray } from "react-hook-form";
 import { AdvancedSection } from "@/components/advanced-section";
@@ -26,6 +25,7 @@ import {
   type ProfileLabelsRef,
 } from "@/components/agent-labels";
 import type { InitialPermissionGrant } from "@/components/initial-resource-permissions";
+import Link from "@/components/link";
 import { ResourceAccessSection } from "@/components/resource-access-section";
 import { SubscriptionSignIn } from "@/components/subscription-sign-in";
 import { FieldDescription } from "@/components/ui/field-description";
@@ -389,7 +389,7 @@ const PROVIDER_CONFIG: Record<
   bedrock: {
     name: "AWS Bedrock",
     icon: "/icons/bedrock.png",
-    // The field is already labelled "API Key" and the prefixes below are the
+    // The field is already labelled "API key" and the prefixes below are the
     // literal shapes AWS issues, so the provider's name adds nothing here —
     // and would be the org's own name for it, which AWS keys do not carry.
     placeholder: "API key (bedrock-api-key-... / ABSK...)",
@@ -698,17 +698,21 @@ export function LlmProviderApiKeyForm({
               key as CreateLlmProviderApiKeyBody["provider"],
             ),
         )
-        // Providers the admins turned off are not offered, and neither is
-        // GitHub Copilot with personal subscriptions off. The one already
-        // selected stays in the list even when hidden, so an existing key's
-        // disabled trigger still renders its own provider.
-        .filter(
-          ([key]) =>
-            key === provider ||
-            providerCatalog.canAddKey(
-              key as CreateLlmProviderApiKeyBody["provider"],
-            ),
-        )
+        // Providers the admins turned off are not offered, and neither is a
+        // provider whose credential kind this form adds is off: its API keys,
+        // or its personal subscription. The one already selected stays in the
+        // list even when hidden, so an existing key's disabled trigger still
+        // renders its own provider.
+        .filter(([key]) => {
+          const candidate = key as CreateLlmProviderApiKeyBody["provider"];
+          if (candidate === provider) return true;
+          if (isSubscriptionFlow) {
+            return providerCatalog.canAddPersonalSubscription(candidate);
+          }
+          return allowPersonalSubscriptions
+            ? providerCatalog.canAddKey(candidate)
+            : providerCatalog.canAddApiKey(candidate);
+        })
         .map(([key, config]) => {
           const providerKey = key as CreateLlmProviderApiKeyBody["provider"];
           return {
@@ -776,12 +780,30 @@ export function LlmProviderApiKeyForm({
       forEmbedding,
       geminiVertexAiEnabled,
       hideUnavailableProviders,
+      isSubscriptionFlow,
       ollamaListedTransport,
       provider,
       providerCatalog,
     ],
   );
   const showConfiguredStyling = isEditMode && !hasApiKeyChanged;
+
+  // Which auth-mode tabs a credential-level subscription provider (OpenAI,
+  // xAI) offers: each needs its own switch on. An existing key keeps the tab
+  // of the credential it already holds.
+  const apiKeyModeOffered =
+    providerCatalog.canAddApiKey(provider) ||
+    (isEditMode && !existingKey?.subscriptionKind);
+  const subscriptionModeOffered =
+    providerCatalog.canAddPersonalSubscription(provider) ||
+    (isEditMode && !!existingKey?.subscriptionKind);
+  const showAuthMethodTabs =
+    isCredentialLevelSubscriptionProvider(provider) &&
+    !!providerSubscriptionKind &&
+    allowPersonalSubscriptions &&
+    credentialMode === undefined &&
+    apiKeyModeOffered &&
+    subscriptionModeOffered;
 
   const existingPrimaryKey = useMemo(() => {
     if (!existingKeys) {
@@ -935,6 +957,40 @@ export function LlmProviderApiKeyForm({
     // hide the API key field after switching providers.
     form.setValue("authMethod", "api-key");
   }, [form, isEditMode, provider]);
+
+  // With only one auth mode on for a credential-level subscription provider,
+  // the form opens on that mode: a provider with API keys off and its personal
+  // subscription on signs in, and the reverse takes an API key.
+  useEffect(() => {
+    if (
+      isEditMode ||
+      credentialMode !== undefined ||
+      !allowPersonalSubscriptions ||
+      !isCredentialLevelSubscriptionProvider(provider)
+    )
+      return;
+    if (
+      authMethod === "api-key" &&
+      !apiKeyModeOffered &&
+      subscriptionModeOffered
+    )
+      form.setValue("authMethod", "subscription");
+    else if (
+      authMethod === "subscription" &&
+      !subscriptionModeOffered &&
+      apiKeyModeOffered
+    )
+      form.setValue("authMethod", "api-key");
+  }, [
+    allowPersonalSubscriptions,
+    apiKeyModeOffered,
+    authMethod,
+    credentialMode,
+    form,
+    isEditMode,
+    provider,
+    subscriptionModeOffered,
+  ]);
 
   // Rendered either above "Advanced" or inside it, depending on
   // `showBaseUrlUpFront`, so the field itself is defined once.
@@ -1301,7 +1357,7 @@ export function LlmProviderApiKeyForm({
                 >
                   <TabsList className="grid w-full grid-cols-3">
                     <TabsTrigger value="api-key" disabled={isPending}>
-                      API Key
+                      API key
                     </TabsTrigger>
                     <TabsTrigger value="sigv4" disabled={isPending}>
                       AWS SigV4
@@ -1364,40 +1420,34 @@ export function LlmProviderApiKeyForm({
                 </div>
               )}
 
-              {isCredentialLevelSubscriptionProvider(provider) &&
-                providerSubscriptionKind &&
-                allowPersonalSubscriptions &&
-                credentialMode === undefined && (
-                  <Tabs
-                    value={authMethod}
-                    onValueChange={(value) => {
-                      form.setValue(
-                        "authMethod",
-                        value as "api-key" | "subscription",
-                        { shouldDirty: true },
-                      );
-                      // Clear any credential carried over from the other auth mode:
-                      // a typed API key must not leak into subscription mode
-                      // (false "connected" card / submit-before-sign-in), and an
-                      // OAuth credential must not surface in the visible API Key
-                      // field when switching back. Fires only on user interaction,
-                      // so it never wipes prefilled defaults.
-                      form.setValue("apiKey", null, { shouldDirty: true });
-                    }}
-                  >
-                    <TabsList className="grid w-full grid-cols-2">
-                      <TabsTrigger value="api-key" disabled={isPending}>
-                        API Key
-                      </TabsTrigger>
-                      <TabsTrigger value="subscription" disabled={isPending}>
-                        {
-                          SUBSCRIPTION_CREDENTIALS[providerSubscriptionKind]
-                            .label
-                        }
-                      </TabsTrigger>
-                    </TabsList>
-                  </Tabs>
-                )}
+              {showAuthMethodTabs && providerSubscriptionKind && (
+                <Tabs
+                  value={authMethod}
+                  onValueChange={(value) => {
+                    form.setValue(
+                      "authMethod",
+                      value as "api-key" | "subscription",
+                      { shouldDirty: true },
+                    );
+                    // Clear any credential carried over from the other auth mode:
+                    // a typed API key must not leak into subscription mode
+                    // (false "connected" card / submit-before-sign-in), and an
+                    // OAuth credential must not surface in the visible API key
+                    // field when switching back. Fires only on user interaction,
+                    // so it never wipes prefilled defaults.
+                    form.setValue("apiKey", null, { shouldDirty: true });
+                  }}
+                >
+                  <TabsList className="grid w-full grid-cols-2">
+                    <TabsTrigger value="api-key" disabled={isPending}>
+                      API key
+                    </TabsTrigger>
+                    <TabsTrigger value="subscription" disabled={isPending}>
+                      {providerCatalog.personalSubscriptionLabel(provider)}
+                    </TabsTrigger>
+                  </TabsList>
+                </Tabs>
+              )}
 
               {!isBedrockSigV4 &&
                 bedrockAuthMethod !== "iam" &&
@@ -1460,7 +1510,7 @@ export function LlmProviderApiKeyForm({
                 ) : (
                   <>
                     <Label htmlFor="llm-provider-api-key-value">
-                      API Key{" "}
+                      API key{" "}
                       {isProviderApiKeyOptional({
                         provider,
                         azureEntraIdEnabled: azureOpenAiEntraIdEnabled === true,

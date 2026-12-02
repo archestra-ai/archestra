@@ -95,7 +95,8 @@ test("editing across areas saves the complete role", async ({
   mswControl,
 }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto(`/settings/roles/${customRole.id}/edit`);
+  await page.goto(`/settings/roles/${customRole.id}?edit=1`);
+  await page.getByRole("button", { name: "Next", exact: true }).click();
   await expect(
     page.getByRole("checkbox", { name: "View agents", exact: true }),
   ).toBeChecked();
@@ -138,7 +139,8 @@ test("editing across areas saves the complete role", async ({
   expect((await savedRequest).postDataJSON()).toMatchObject({
     permission: updated.permission,
   });
-  // Saving lands on the role's own page.
+  // Saving closes the edit dialog on the role's own page.
+  await expect(page.getByRole("dialog")).toBeHidden();
   await expect(page).toHaveURL(new RegExp(`/settings/roles/${customRole.id}$`));
 });
 
@@ -195,12 +197,14 @@ for (const viewport of [
     page,
   }) => {
     await page.setViewportSize(viewport);
-    await page.goto(`/settings/roles/${customRole.id}/edit`);
-    const form = page.locator("form");
+    await page.goto(`/settings/roles/${customRole.id}?edit=1`);
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: /Edit / });
+    const form = dialog.locator("form");
     await expect(
       form.getByRole("checkbox", { name: "View agents", exact: true }),
     ).toBeChecked();
-    const save = page.getByRole("button", {
+    const save = dialog.getByRole("button", {
       name: "Save changes",
       exact: true,
     });
@@ -215,10 +219,9 @@ for (const viewport of [
     ).not.toBeChecked();
     await capture(page, `role-edit-${viewport.width}`);
     // Leaving a dirty form asks first.
-    await page.getByRole("button", { name: "Cancel", exact: true }).click();
-    await page
-      .getByRole("button", { name: "Discard changes", exact: true })
-      .click();
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.getByRole("button", { name: "Discard", exact: true }).click();
+    await expect(dialog).toBeHidden();
     await expect(page).toHaveURL(
       new RegExp(`/settings/roles/${customRole.id}$`),
     );

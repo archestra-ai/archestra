@@ -21,6 +21,7 @@ import {
   filterToolNamesByPermission,
   getArchestraMcpTools,
 } from "@/archestra-mcp-server";
+import { personUserId } from "@/auth/service-account-user-id";
 import mcpClient, { type TokenAuthContext } from "@/clients/mcp-client";
 import config from "@/config";
 import logger from "@/logging";
@@ -36,6 +37,7 @@ import {
   UserModel,
   UserTokenModel,
 } from "@/models";
+import { productAnalytics } from "@/observability/product-analytics";
 import { appConnectorAudienceRef } from "@/services/apps/app-connector-resource";
 import {
   appLaunchToolDescription,
@@ -113,7 +115,7 @@ export async function createAppServer(
         method: "tools/list",
         durationMs: Math.max(0, Date.now() - startedAt),
         toolCall: null,
-        // biome-ignore lint/suspicious/noExplicitAny: toolResult shape varies by method
+        // oxlint-disable-next-line typescript/no-explicit-any -- toolResult shape varies by method
         toolResult: { tools } as any,
         userId: tokenAuth.userId ?? null,
         authMethod: deriveAuthMethod(tokenAuth) ?? null,
@@ -271,6 +273,13 @@ export async function buildAppUiResource(
   const viewer = tokenAuth.userId
     ? await UserModel.getById(tokenAuth.userId)
     : null;
+  productAnalytics.capture("app_opened", {
+    userId: personUserId(tokenAuth.userId),
+    properties: {
+      host: tokenAuth.isSessionAuth ? "archestra" : "external",
+      is_author: current?.authorId === tokenAuth.userId,
+    },
+  });
   return {
     contents: [
       {

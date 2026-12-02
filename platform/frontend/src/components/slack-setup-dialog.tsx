@@ -4,6 +4,7 @@ import {
   type archestraApiTypes,
   buildSlackManifest,
   buildSlackSlashCommands,
+  MESSAGING_CHANNEL_LABELS,
   SLACK_SLASH_COMMAND_SUFFIXES,
   slackHandleFor,
   urlSlugify,
@@ -20,15 +21,16 @@ import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SecretInput } from "@/components/ui/secret-input";
-import { useChatOpsStatus } from "@/lib/chatops/chatops.query";
+import { WebhookAddressWarning } from "@/components/webhook-address-warning";
 import {
   useUpdateSlackAgentBot,
   useUpdateSlackChatOpsConfig,
 } from "@/lib/chatops/chatops-config.query";
+import { useChatOpsStatus } from "@/lib/chatops/chatops.query";
 import { usePublicBaseUrl } from "@/lib/config/config.query";
 import { getFrontendDocsUrl } from "@/lib/docs/docs";
 import { useAppName } from "@/lib/hooks/use-app-name";
-import { useOrganization } from "@/lib/organization.query";
+import { useAppearanceSettings } from "@/lib/organization.query";
 // The walkthrough videos are served from cdn.archestra.dev (archestra-ai/infra,
 // gcp/cloud-run/cdn), not from frontend/public: see setupVideoUrl.
 import { setupVideoUrl } from "@/lib/setup-videos";
@@ -79,10 +81,15 @@ export function SlackSetupDialog({
 
   const isSocket = connectionMode === "socket";
 
-  const hasBotToken = Boolean(sharedBotToken || creds?.botToken);
-  const hasSigningSecret = Boolean(sharedSigningSecret || creds?.signingSecret);
-  const hasAppLevelToken = Boolean(sharedAppLevelToken || creds?.appLevelToken);
-  const hasAppId = Boolean(sharedAppId || creds?.appId);
+  // White space is not a credential: a field holding only spaces is empty.
+  const hasBotToken = Boolean(sharedBotToken.trim() || creds?.botToken);
+  const hasSigningSecret = Boolean(
+    sharedSigningSecret.trim() || creds?.signingSecret,
+  );
+  const hasAppLevelToken = Boolean(
+    sharedAppLevelToken.trim() || creds?.appLevelToken,
+  );
+  const hasAppId = Boolean(sharedAppId.trim() || creds?.appId);
   const canSave = isSocket
     ? hasBotToken && hasAppLevelToken && hasAppId
     : hasBotToken && hasSigningSecret && hasAppId;
@@ -176,20 +183,35 @@ export function SlackSetupDialog({
   const lastStepAction = {
     label: saving ? "Connecting..." : "Connect",
     disabled: saving || !canSave,
+    disabledReason: canSave
+      ? undefined
+      : `Enter ${listOf(
+          [
+            !hasAppId && "the App ID",
+            isSocket
+              ? !hasAppLevelToken && "the app-level token"
+              : !hasSigningSecret && "the signing secret",
+            !hasBotToken && "the bot token",
+          ].filter((missing) => missing !== false),
+        )} in the earlier steps to connect.`,
     loading: saving,
     onClick: async () => {
       setSaving(true);
       try {
+        const botToken = sharedBotToken.trim();
+        const appId = sharedAppId.trim();
+        const appLevelToken = sharedAppLevelToken.trim();
+        const signingSecret = sharedSigningSecret.trim();
         const body: NonNullable<
           archestraApiTypes.UpdateSlackChatOpsConfigData["body"]
         > = {
           enabled: true,
           connectionMode,
-          ...(sharedBotToken && { botToken: sharedBotToken }),
-          ...(sharedAppId && { appId: sharedAppId }),
+          ...(botToken && { botToken }),
+          ...(appId && { appId }),
           ...(isSocket
-            ? sharedAppLevelToken && { appLevelToken: sharedAppLevelToken }
-            : sharedSigningSecret && { signingSecret: sharedSigningSecret }),
+            ? appLevelToken && { appLevelToken }
+            : signingSecret && { signingSecret }),
         };
         const updateResult = await mutation.mutateAsync(body);
         if (updateResult?.success) {
@@ -242,8 +264,8 @@ export function SlackSetupDialog({
 
 function StepAppearanceAndConnect({ stepNumber }: { stepNumber: number }) {
   const configuredAppName = useAppName();
-  const { data: organization } = useOrganization();
-  const logoUrl = organization?.iconLogo ?? "/logo-slack.png";
+  const { data: appearance } = useAppearanceSettings();
+  const logoUrl = appearance?.iconLogo ?? "/logo-slack.png";
   return (
     <div
       className="grid flex-1 gap-4"
@@ -251,7 +273,7 @@ function StepAppearanceAndConnect({ stepNumber }: { stepNumber: number }) {
     >
       <StepCard
         stepNumber={stepNumber}
-        title={`Customize App Appearance and connect ${configuredAppName}`}
+        title={`Customize App Appearance and Connect ${configuredAppName}`}
       >
         <ol className="space-y-3">
           <li className="flex gap-3 text-sm leading-relaxed">
@@ -357,7 +379,6 @@ function StepInstall({
               </code>
               )
               <SecretInput
-                masked={false}
                 value={botToken}
                 onChange={(e) => onBotTokenChange(e.target.value)}
                 placeholder="Paste your Bot User OAuth Token"
@@ -438,7 +459,6 @@ function StepAppLevelToken({
               </code>
               )
               <SecretInput
-                masked={false}
                 value={appLevelToken}
                 onChange={(e) => onAppLevelTokenChange(e.target.value)}
                 placeholder="Paste your App-Level Token"
@@ -515,6 +535,11 @@ function StepManifestWebhook({
           <SlackCommandPrefixNotice appName={appName} enabled={slashCommands} />
         </div>
 
+        <WebhookAddressWarning
+          address={webhookUrl}
+          vendor={MESSAGING_CHANNEL_LABELS.slack}
+        />
+
         <ol className="space-y-3">
           <li className="flex gap-3 text-sm leading-relaxed">
             <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-medium">
@@ -569,7 +594,6 @@ function StepManifestWebhook({
               From <strong>Basic Information &rarr; App Credentials</strong>,
               copy the <strong>Signing Secret</strong>
               <SecretInput
-                masked={false}
                 value={signingSecret}
                 onChange={(e) => onSigningSecretChange(e.target.value)}
                 placeholder="Paste your Signing Secret"
@@ -743,4 +767,10 @@ function StepLink({
       <ExternalLink className="h-3 w-3" />
     </a>
   );
+}
+
+/** "a", "a and b", "a, b and c". */
+function listOf(items: string[]): string {
+  if (items.length <= 1) return items.join("");
+  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }

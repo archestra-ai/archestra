@@ -1,16 +1,12 @@
 import { isPlaywrightCatalogItem } from "@archestra/shared";
-import { redirect } from "next/navigation";
+import { ClientRedirect } from "@/components/client-redirect";
+import { useParams } from "@/lib/navigation";
 import { McpCatalogItemEditPage } from "./page.client";
 
-export default async function McpCatalogItemEditPageServer({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
-  const { id } = await params;
-  const catalogId = decodeURIComponent(id);
-  if (isPlaywrightCatalogItem(catalogId)) {
-    redirect(`/mcp/registry/${catalogId}`);
+export default function McpCatalogItemEditRoute() {
+  const { id } = useParams<{ id: string }>();
+  if (isPlaywrightCatalogItem(id)) {
+    return <ClientRedirect to={`/mcp/registry/${id}`} />;
   }
-  return <McpCatalogItemEditPage id={catalogId} />;
+  return <McpCatalogItemEditPage id={id} />;
 }

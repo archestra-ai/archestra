@@ -175,12 +175,15 @@ describe("geminiThinkingConfigForEffort", () => {
     });
   });
 
-  test.each(
-    THINKING_EFFORTS,
-  )("returns null for a model without thinking levels (%s)", (effort) => {
-    expect(geminiThinkingConfigForEffort("gemini-2.5-pro", effort)).toBeNull();
-    expect(geminiThinkingConfigForEffort("gpt-5", effort)).toBeNull();
-  });
+  test.each(THINKING_EFFORTS)(
+    "returns null for a model without thinking levels (%s)",
+    (effort) => {
+      expect(
+        geminiThinkingConfigForEffort("gemini-2.5-pro", effort),
+      ).toBeNull();
+      expect(geminiThinkingConfigForEffort("gpt-5", effort)).toBeNull();
+    },
+  );
 
   test("never emits a thinkingBudget alongside a thinkingLevel", () => {
     // Sending both in one request is a 400.

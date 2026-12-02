@@ -39,7 +39,7 @@ import { resolveEffectiveNetworkPolicy } from "@/services/environments/network-p
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-// biome-ignore lint/style/noRestrictedImports: runtime-gated EE model import
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
 import { mcpActiveUseTracker } from "@/services/mcp-active-use.ee";
 import type {
   EffectiveNetworkPolicy,
@@ -65,6 +65,7 @@ import {
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
 import {
   FOREIGN_RESUME_COOLDOWN_MAX_EXPONENT,
   FOREIGN_RESUME_LIMIT,
@@ -77,13 +78,12 @@ import {
   wakeDeployment,
   wakeResponseBudgetMs,
   withDeadline,
-  // biome-ignore lint/style/noRestrictedImports: runtime-gated EE model import
 } from "./hibernation.ee";
 // SPDX-SnippetEnd
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-// biome-ignore lint/style/noRestrictedImports: runtime-gated EE model import
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
 import { McpImagePrepuller } from "./image-prepuller.ee";
 // SPDX-SnippetEnd
 import K8sDeployment, {
@@ -102,10 +102,10 @@ import type {
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE error import
 import {
   McpServerWakeError,
   McpServerWakePendingError,
-  // biome-ignore lint/style/noRestrictedImports: runtime-gated EE error import
 } from "./wake-errors.ee";
 
 // SPDX-SnippetEnd
@@ -387,6 +387,16 @@ export class McpServerRuntimeManager {
    */
   get isEnabled(): boolean {
     return this.status !== "error" && this.status !== "stopped";
+  }
+
+  /**
+   * True when this deployment has no cluster to act on: the Kubernetes config
+   * did not load (or the orchestrator is turned off), so no cluster client
+   * exists. Narrower than `!isEnabled`: a runtime that failed to start or was
+   * shut down still has its clients, and its cluster may hold workloads.
+   */
+  get hasNoCluster(): boolean {
+    return !this.isEnabled && !this.k8sApi;
   }
 
   get platformNamespace(): string {
@@ -2055,7 +2065,7 @@ export class McpServerRuntimeManager {
       isIdleHibernationLicensedAndOffered() ||
       Boolean(
         loaded?.hasCredentialBindings &&
-          (await loaded.usesRenewableCredentials()),
+        (await loaded.usesRenewableCredentials()),
       ) ||
       OrganizationModel.getMcpIdleHibernationEnabledSync() !== false;
 

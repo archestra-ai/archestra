@@ -377,7 +377,9 @@ class DevFeedbackService {
     ts: string;
     payload: CommentPayload;
   }): Promise<void> {
-    await (await this.getTarget()).client.chat.update({
+    await (
+      await this.getTarget()
+    ).client.chat.update({
       ...renderComment(params),
       channel: (await this.getTarget()).channel,
       ts: params.ts,
@@ -467,7 +469,9 @@ class DevFeedbackService {
     const cached = this.userNameCache.get(message.user);
     if (cached) return cached;
     try {
-      const response = await (await this.getTarget()).client.users.info({
+      const response = await (
+        await this.getTarget()
+      ).client.users.info({
         user: message.user,
       });
       const name =

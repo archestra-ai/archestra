@@ -37,13 +37,13 @@ import type { OpenedApp } from "@/services/apps/opened-app-context";
 import { isGuardrailsV2Active } from "@/services/guardrails-deployment";
 import { buildKnowledgeSearchInstruction } from "@/services/knowledge-search-instruction";
 import {
-  buildSkillCatalogPrompt,
-  listAccessibleCatalogSkills,
-} from "@/skills/skill-catalog-prompt";
-import {
   SKILL_SANDBOX_ATTACHMENTS_DIR,
   SKILL_SANDBOX_HOME,
 } from "@/skills-sandbox/runtime-image";
+import {
+  buildSkillCatalogPrompt,
+  listAccessibleCatalogSkills,
+} from "@/skills/skill-catalog-prompt";
 import {
   promptNeedsRendering,
   renderSystemPrompt,

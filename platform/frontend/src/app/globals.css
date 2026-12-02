@@ -6,6 +6,7 @@
    Only adds sd-prefixed keyframes — no conflicts with Archestra themes. */
 @import "streamdown/styles.css";
 @import "./themes.css";
+@import "./fonts.css";
 
 /* Tell Tailwind v4 JIT to scan streamdown's minified JS for dynamic class names
    (e.g. the caret pseudo-element utility, animation classes). Without this,
@@ -105,6 +106,7 @@
 
 /* Base styles and defaults - theme classes override --radius */
 :root {
+  color-scheme: light;
   /* Inter's latin subset first; the full file covers other scripts. */
   --font-inter: var(--font-inter-latin), var(--font-inter-full);
   --radius: 0.5rem;
@@ -195,6 +197,7 @@
 }
 
 html.dark {
+  color-scheme: dark;
   --raised: var(--card);
   --terminal-anchor: white;
   --terminal: color-mix(in oklab, var(--card) 95%, var(--foreground));
@@ -368,24 +371,57 @@ div:has(> [data-testid="emoji-picker-list-header"]) {
   }
 }
 
+/* Thin scrollbar for popovers, menus, and picker scrollports */
+@utility scrollbar-thin {
+  --picker-scrollbar-thumb: color-mix(
+    in oklab,
+    var(--muted-foreground) 72%,
+    var(--popover)
+  );
+  --picker-scrollbar-track: transparent;
+  scrollbar-width: thin;
+  scrollbar-color: var(--picker-scrollbar-thumb) var(--picker-scrollbar-track);
+
+  @supports not (scrollbar-color: auto) {
+    scrollbar-width: auto;
+
+    &::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    &::-webkit-scrollbar-track {
+      background: var(--picker-scrollbar-track);
+    }
+    &::-webkit-scrollbar-thumb {
+      background: var(--picker-scrollbar-thumb);
+      border-radius: 9999px;
+    }
+  }
+}
+
 /* Thin scrollbar for sidebar scroll regions */
 @utility scrollbar-sidebar {
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar-thumb) transparent;
   padding-inline-end: 2px;
 
-  &::-webkit-scrollbar {
-    width: 2px;
-  }
-  &::-webkit-scrollbar-track {
-    background: transparent;
-  }
-  &::-webkit-scrollbar-thumb {
-    background-color: var(--scrollbar-thumb);
-    border-radius: 9999px;
-  }
-  &::-webkit-scrollbar-thumb:hover {
-    background-color: var(--scrollbar-thumb-hover);
+  @supports not (scrollbar-color: auto) {
+    scrollbar-width: auto;
+
+    &::-webkit-scrollbar {
+      width: 2px;
+      height: 2px;
+    }
+    &::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    &::-webkit-scrollbar-thumb {
+      background-color: var(--scrollbar-thumb);
+      border-radius: 9999px;
+    }
+    &::-webkit-scrollbar-thumb:hover {
+      background-color: var(--scrollbar-thumb-hover);
+    }
   }
 }
 
@@ -689,4 +725,15 @@ div:has(> [data-testid="emoji-picker-list-header"]) {
   .openappa-focus-line {
     animation: none;
   }
+}
+
+/* Trim internal font leading on button labels so flex centering aligns icons
+   against the visible cap-to-alphabetic glyph box rather than invisible font
+   leading (`precise-text-alignment`). `text-box` does not inherit into
+   anonymous flex items, so `Button` wraps bare label text in a child `<span>`.
+   Skipped on truncated or sr-only spans so `overflow: hidden` never clips
+   descenders. */
+[data-slot="button"]:not(.truncate):not(.overflow-hidden)
+  > span:not(.truncate):not(.overflow-hidden):not(.sr-only) {
+  text-box: trim-both cap alphabetic;
 }

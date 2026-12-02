@@ -1597,6 +1597,8 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
       const { tools, catalogIdsByName } = await buildAgentMcpToolList({
         agent,
         tokenAuth: { userId: user.id, organizationId },
+        // A harness that takes files is offered every tool.
+        includeFileTools: true,
       });
       const organization = await OrganizationModel.getById(organizationId);
       const serverName = resolveMcpClientServerName({
@@ -2500,6 +2502,7 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
           }
           await MemberModel.clearDefaultAgent(id);
           await ProjectModel.clearDefaultAgent(id);
+          await OrganizationModel.clearDefaultAgent(id);
         },
         audit: {
           target: request,
@@ -2586,9 +2589,11 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // owners who were last told the pin was gone. Neither blocks the delete:
       // every chat still resolves (organization default, then the member's own
       // personal chat agent), which is what made the old "Cannot delete a
-      // default agent" refusal a dead end.
+      // default agent" refusal a dead end. The organization's own default is
+      // cleared the same way, or Settings would keep a deleted agent's id.
       await MemberModel.clearDefaultAgent(id);
       await ProjectModel.clearDefaultAgent(id);
+      await OrganizationModel.clearDefaultAgent(id);
 
       return reply.send({ success: true });
     },

@@ -1,7 +1,7 @@
 "use client";
 
 import { BUILT_IN_AGENT_IDS } from "@archestra/shared";
-import Link from "next/link";
+import Link from "@/components/link";
 import { Button, type ButtonProps } from "@/components/ui/button";
 import { useChatAgentBootstrap } from "@/lib/agent.query";
 import { useFeature } from "@/lib/config/config.query";

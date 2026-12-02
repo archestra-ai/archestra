@@ -1,10 +1,7 @@
+import { useParams } from "@/lib/navigation";
 import { McpToolCallDetailPage } from "./page.client";
 
-export default async function McpToolCallDetailPageServer({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
-  const id = (await params).id;
+export default function McpToolCallDetailPageServer() {
+  const { id } = useParams<{ id: string }>();
   return <McpToolCallDetailPage id={id} />;
 }

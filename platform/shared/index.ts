@@ -23,6 +23,7 @@ export * from "./created-by";
 export * from "./desktop-mcp";
 export * from "./docs";
 export * from "./e2e-test-ids";
+export * from "./email-address";
 export * from "./encrypted-chat-content";
 export * from "./environment-defaults";
 export * from "./gemini-models";
@@ -57,6 +58,7 @@ export * from "./mcp-server-issues";
 export * from "./mcp-tool-error";
 export * from "./model-constants";
 export * from "./model-resolution";
+export * from "./network-policy-rules";
 export * from "./oauth";
 export * from "./openai-models";
 export * from "./openappa-battery-credentials";
@@ -72,10 +74,11 @@ export * from "./plugin-marketplaces";
 export * from "./provider-billing-copy";
 export * from "./public-origin";
 export * from "./resource-access";
+export * from "./resource-name";
 export * from "./resource-permissions";
 export * from "./roles";
 export * from "./routes";
-// biome-ignore lint/style/noRestrictedImports: dual-licensed taxonomy; inert without the feature
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed taxonomy; inert without the feature
 export * from "./rum.ee";
 export * from "./seeded-app-render";
 export * from "./slack";

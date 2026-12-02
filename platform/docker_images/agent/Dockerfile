@@ -1,6 +1,6 @@
 # Curated Agent catalog images. The build context is platform/ so every native
 # CLI shares one hardened execution base.
-FROM dhi.io/uv:0.9.30@sha256:2ba66b2a3ecfd98962a18d4eeb399ca537e20a900f29df3bf6952c3190e84c00 AS uv
+FROM dhi.io/uv:0.13.9@sha256:923818bf3ed45deb3030c1fa0b2a46b354c812560185c51a94c57ff3f7bf10c1 AS uv
 # The uv release Hermes locks its environment with.
 FROM dhi.io/uv:0.12.3@sha256:6eb8ea7c3ff90b389a4d1e3c41ee66d8daa204fc6609df65b0ef21e3ba29dd57 AS uv-hermes
 
@@ -22,7 +22,7 @@ RUN apt-get update -qq \
 # Rebuild the existing CLI release with the fixed module until upstream ships it.
 # Docker's hardened Go image has no curl or gzip: BuildKit fetches and checks the
 # source, and apt adds gzip to unpack it.
-FROM dhi.io/golang:1.27.4-debian13-dev@sha256:a56385e6b77b61ccaf807d5ea72d8593ad7a390fdd1c6552c4e127a90730b05f AS gh-build
+FROM dhi.io/golang:1.27.4-debian13-dev@sha256:9a8a57d2e4e8b8539d502f819a8fd9d2827b2fe9da344b0d9a10ecff708165cf AS gh-build
 WORKDIR /src
 ADD --checksum=sha256:0eda9a553f1e191d7d63214dd1373f184a8f922b221387af510e63252c1d5419 \
     https://codeload.github.com/cli/cli/tar.gz/4f2cfe92e3499f8581bf39db77e0a1431fa7b55c \
@@ -42,7 +42,7 @@ RUN apt-get update \
  && /out/gh api --help >/dev/null \
  && /out/gh auth git-credential --help >/dev/null
 
-FROM dhi.io/node:24.22.3-debian13-dev@sha256:814292ce93474f3f95274f5b444cbc49af8c8d6b241340047749c1b3930083ed AS agent-base
+FROM dhi.io/node:24.22.3-debian13-dev@sha256:50fc8dd8255049096c6e23aada41ef8e7ffc0e1a7ba067a8c2300389e8e5c527 AS agent-base
 ARG TARGETARCH
 # DHI's apt mirror can serve a stale archive after its signed index changes.
 # Request fresh packages while retaining apt's index and archive verification.
@@ -225,12 +225,12 @@ RUN --network=none \
 
 FROM agent-base AS agent-claude-code
 USER root
-RUN pnpm --config.ignore-scripts=false add --global @anthropic-ai/claude-code@2.1.326 \
+RUN pnpm --config.ignore-scripts=false add --global @anthropic-ai/claude-code@2.1.330 \
  && CLAUDE_PACKAGE_DIR=$(pnpm list --global --json @anthropic-ai/claude-code | jq -r '.[0].dependencies["@anthropic-ai/claude-code"].path') \
  && node "$CLAUDE_PACKAGE_DIR/install.cjs" \
  && claude --version \
  && mkdir -p /home/node/.claude \
- && printf '%s\n' '{"hasCompletedOnboarding":true,"lastOnboardingVersion":"2.1.326","theme":"dark","shiftEnterKeyBindingInstalled":true,"projects":{"/home/node/workspace":{"allowedTools":[],"hasTrustDialogAccepted":true}}}' > /home/node/.claude.json \
+ && printf '%s\n' '{"hasCompletedOnboarding":true,"lastOnboardingVersion":"2.1.330","theme":"dark","shiftEnterKeyBindingInstalled":true,"projects":{"/home/node/workspace":{"allowedTools":[],"hasTrustDialogAccepted":true}}}' > /home/node/.claude.json \
  && printf '%s\n' '{"skipDangerousModePermissionPrompt":true}' > /home/node/.claude/settings.json \
  && chmod 0600 /home/node/.claude.json /home/node/.claude/settings.json \
  && chown -R 1000:1000 /home/node
@@ -253,7 +253,7 @@ RUN --network=none \
 
 FROM agent-base AS agent-codex
 USER root
-RUN pnpm add --global @openai/codex@0.170.0 \
+RUN pnpm add --global @openai/codex@0.172.0 \
  && codex --version \
  && chown -R 1000:1000 /home/node
 USER 1000:1000
@@ -294,8 +294,8 @@ USER root
 # required MCP startup guard and refreshes runtime bindings on session resume.
 COPY --from=uv-hermes /uv /usr/local/bin/uv-hermes
 RUN --mount=type=bind,source=docker_images/agent/patches,target=/tmp/agent-image-patches \
-    hermes_version=0.23.2 \
- && hermes_commit=ae2a81ccc00e9b7c06301523e5bb09608397149c \
+    hermes_version=0.23.3 \
+ && hermes_commit=caafe5389ae585ef77387a962aee05b1bcf17029 \
  && git clone --quiet --depth 1 --branch "v${hermes_version}" https://github.com/NousResearch/hermes-agent /opt/hermes \
  && test "$(git -C /opt/hermes rev-parse HEAD)" = "${hermes_commit}" \
  && case "${TARGETARCH}" in amd64) python_target=linux-x64 ;; arm64) python_target=linux-arm64 ;; *) exit 1 ;; esac \
@@ -313,9 +313,15 @@ RUN --mount=type=bind,source=docker_images/agent/patches,target=/tmp/agent-image
  && mkdir -p /opt/hermes-python \
  && tar -xzf /tmp/hermes-python.tgz -C /opt/hermes-python --strip-components=1 \
  && rm /tmp/hermes-python.tgz \
- # Hermes builds and runs its TUI on the Node and pnpm its lock pins, which
- # are newer than the image's own; both stay private to Hermes.
- && set -- $(python3 -c 'import json, sys; a = json.load(open("/opt/hermes/pm/lock.json"))["packages"]["node"]["artifacts"][sys.argv[1]]; print(a["url"], a["sha256"])' "${python_target}") \
+ # Hermes builds and runs its TUI on the Node major and pnpm its lock pins,
+ # which are newer than the image's own; both stay private to Hermes. Node is
+ # pinned here to a newer 26.x patch release than the lock's 26.12.1, the same
+ # way as Python above. Digests from its SHASUMS256.txt.
+ && case "${TARGETARCH}" in \
+      amd64) set -- x64 5c063e46bab0fbc1c17cc445d7ff129cbdcd0471be6ed83b6ab864f8143bc864 ;; \
+      arm64) set -- arm64 89e1853138db51e8b82d3e98ba9c0d3f2956a28e5e55ea1b7e12d25aae92d5dd ;; \
+    esac \
+ && set -- "https://nodejs.org/dist/v26.13.1/node-v26.13.1-linux-$1.tar.xz" "$2" \
  && curl -fsSL "$1" -o /tmp/hermes-node.tar.xz \
  && echo "$2  /tmp/hermes-node.tar.xz" | sha256sum -c - \
  && mkdir -p /opt/hermes-node \
@@ -413,14 +419,14 @@ ARG TARGETARCH
 ENV GROK_DISABLE_AUTOUPDATER=1
 USER root
 RUN case "$TARGETARCH" in \
-      amd64) grok_arch=x64; checksum=cf08714037f2e2eb76f766a1c7cd39e3a690a82f6116abe356d28e3b3344b6ea ;; \
-      arm64) grok_arch=arm64; checksum=864757973551ae5ad38188594cf57afef896342c83387494caba104288ea64a1 ;; \
+      amd64) grok_arch=x64; checksum=503284cea97aa1826ab4cd3adb1d183dc0099dcc9950528152f1e1624ec9bf39 ;; \
+      arm64) grok_arch=arm64; checksum=e155b24769b7b97d147da0cdc50fffa9de0d8697e8aae7bff7e2d8b9bc4afbe1 ;; \
       *) echo "Unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac \
  && mkdir -p /tmp/grok /opt/grok/bin \
  && cd /tmp/grok \
- && npm pack --silent "@xai-official/grok-linux-${grok_arch}@1.0.89" \
- && tar -xzf "xai-official-grok-linux-${grok_arch}-1.0.89.tgz" \
+ && npm pack --silent "@xai-official/grok-linux-${grok_arch}@1.0.93" \
+ && tar -xzf "xai-official-grok-linux-${grok_arch}-1.0.93.tgz" \
  && echo "$checksum  package/bin/grok.br" | sha256sum -c - \
  && node -e 'const fs = require("fs"), zlib = require("zlib"); fs.writeFileSync("/opt/grok/bin/grok", zlib.brotliDecompressSync(fs.readFileSync("package/bin/grok.br")));' \
  && chmod 0755 /opt/grok/bin/grok \
@@ -448,8 +454,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /tmp/kimi \
  && cd /tmp/kimi \
- && mv "$(npm pack --silent @moonshot-ai/kimi-code@2.6.3)" kimi-code.tgz \
- && echo "403ad8e450362d05d09b785c045edeb9efc02cc7adeca1aadb9bb0cab800214969e6ebe7e21e75e35c58d9449efa6f767ffaabe64ed3e37c07c5f19274b07693  kimi-code.tgz" | sha512sum -c - \
+ && mv "$(npm pack --silent @moonshot-ai/kimi-code@2.7.3)" kimi-code.tgz \
+ && echo "0de9ab0fb7e4c4043941543d4c73ec8adbbbf0dfd555a06b35a6d60ecb657aac69657f1eb9cae5f7fffdda5cd53097dac40cfcdc80ccd51fc8f6368f090b07d6  kimi-code.tgz" | sha512sum -c - \
  && npm install --global --prefix /opt/kimi --ignore-scripts --no-audit --no-fund ./kimi-code.tgz \
  && ln -s /opt/kimi/bin/kimi /usr/local/bin/kimi \
  && cd / && rm -rf /tmp/kimi /root/.npm \

@@ -1233,7 +1233,6 @@ describe("parseWebhookNotification", () => {
     const result = await provider.parseWebhookNotification(payload, {});
 
     expect(result).toHaveLength(1);
-    // biome-ignore lint/style/noNonNullAssertion: length asserted above
     const email = result![0];
     expect(email.messageId).toBe("msg-1");
     expect(email.conversationId).toBe("conv-1");

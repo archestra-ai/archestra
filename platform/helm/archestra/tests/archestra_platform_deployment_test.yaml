@@ -90,7 +90,7 @@ tests:
           path: metadata.name
           pattern: -archestra-platform$
 
-  - it: should expose backend port 9000
+  - it: should keep the deprecated API port 9000, on the same server
     documentIndex: 0
     asserts:
       - contains:
@@ -98,7 +98,7 @@ tests:
           content:
             name: backend
             port: 9000
-            targetPort: backend
+            targetPort: http
             protocol: TCP
 
   - it: should expose frontend port 3000
@@ -109,7 +109,7 @@ tests:
           content:
             name: frontend
             port: 3000
-            targetPort: frontend
+            targetPort: http
             protocol: TCP
 
   - it: should expose metrics port 9050
@@ -420,27 +420,21 @@ tests:
           path: spec.template.spec.containers[0].imagePullPolicy
           value: Always
 
-  - it: should expose backend, metrics, and frontend ports
+  - it: should expose the server port, metrics, and the deprecated API port
     documentIndex: 1
     asserts:
       - equal:
-          path: spec.template.spec.containers[0].ports[0].name
-          value: backend
-      - equal:
-          path: spec.template.spec.containers[0].ports[0].containerPort
-          value: 9000
-      - equal:
-          path: spec.template.spec.containers[0].ports[1].name
-          value: metrics
-      - equal:
-          path: spec.template.spec.containers[0].ports[1].containerPort
-          value: 9050
-      - equal:
-          path: spec.template.spec.containers[0].ports[2].name
-          value: frontend
-      - equal:
-          path: spec.template.spec.containers[0].ports[2].containerPort
-          value: 3000
+          path: spec.template.spec.containers[0].ports
+          value:
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+            - name: metrics
+              containerPort: 9050
+              protocol: TCP
+            - name: api-deprecated
+              containerPort: 9000
+              protocol: TCP
 
   - it: should set ARCHESTRA_DATABASE_URL to internal postgres when external_database_url is null
     documentIndex: 1
@@ -1613,14 +1607,14 @@ tests:
   # what the backend can actually use. Without the reservation the granted heap
   # plus the co-located processes exceed the limit, and the cgroup kills the
   # container before V8 ever reaches its own ceiling.
-  - it: should reserve memory for the co-located frontend on the web container
+  - it: should reserve memory for the co-located supervisor on the web container
     documentIndex: 1
     asserts:
       - contains:
           path: spec.template.spec.containers[0].env
           content:
             name: ARCHESTRA_NODE_MEMORY_RESERVED_MIB
-            value: "384"
+            value: "128"
 
   - it: should omit the reservation when it is set to zero
     documentIndex: 1
@@ -2378,7 +2372,7 @@ tests:
           value: /health
       - equal:
           path: spec.template.spec.containers[0].startupProbe.httpGet.port
-          value: backend
+          value: http
       - equal:
           path: spec.template.spec.containers[0].startupProbe.initialDelaySeconds
           value: 5
@@ -2402,7 +2396,7 @@ tests:
           value: /health
       - equal:
           path: spec.template.spec.containers[0].livenessProbe.httpGet.port
-          value: backend
+          value: http
       - equal:
           path: spec.template.spec.containers[0].livenessProbe.periodSeconds
           value: 10
@@ -2423,7 +2417,7 @@ tests:
           value: /ready
       - equal:
           path: spec.template.spec.containers[0].readinessProbe.httpGet.port
-          value: backend
+          value: http
       - equal:
           path: spec.template.spec.containers[0].readinessProbe.periodSeconds
           value: 10

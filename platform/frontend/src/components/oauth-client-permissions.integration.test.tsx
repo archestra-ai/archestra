@@ -5,7 +5,6 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   afterAll,
   afterEach,
@@ -17,10 +16,11 @@ import {
 } from "vitest";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import type { ResourcePermissions as Policy } from "@/lib/resource-permissions.query";
 import { OAuthClientPermissions } from "./oauth-client-permissions";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/hooks/use-app-name");
 vi.mock("sonner");
@@ -168,24 +168,24 @@ it("keeps global permissions read-only for a policy reader", async () => {
   ).not.toBeInTheDocument();
   expect(writes).toHaveLength(0);
 });
-it.each([
-  "mcp",
-  "llm",
-])("opens the unified policy for a legacy %s deep link", async (kind) => {
-  vi.mocked(useSearchParams).mockReturnValue(
-    new URLSearchParams(
-      `permissions=all&permissionResource=${kind}OauthClient&search=example`,
-    ) as ReturnType<typeof useSearchParams>,
-  );
-  const replace = vi.fn();
-  vi.mocked(useRouter).mockReturnValue({ replace } as unknown as ReturnType<
-    typeof useRouter
-  >);
-  const user = renderEntry();
-  expect(await screen.findByText("OAuth reviewers")).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Done" }));
-  expect(replace).toHaveBeenCalledWith(
-    "/settings/oauth-clients?search=example",
-    { scroll: false },
-  );
-});
+it.each(["mcp", "llm"])(
+  "opens the unified policy for a legacy %s deep link",
+  async (kind) => {
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams(
+        `permissions=all&permissionResource=${kind}OauthClient&search=example`,
+      ) as ReturnType<typeof useSearchParams>,
+    );
+    const replace = vi.fn();
+    vi.mocked(useRouter).mockReturnValue({ replace } as unknown as ReturnType<
+      typeof useRouter
+    >);
+    const user = renderEntry();
+    expect(await screen.findByText("OAuth reviewers")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(replace).toHaveBeenCalledWith(
+      "/settings/oauth-clients?search=example",
+      { scroll: false },
+    );
+  },
+);

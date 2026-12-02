@@ -727,26 +727,26 @@ describe("team routes", () => {
   // ===================================================================
 
   describe("team member management", () => {
-    test.for([
-      "",
-      "missing-synthetic-user",
-    ])("rejects an unknown target user %j without changing the team", async (userId, {
-      makeTeam,
-    }) => {
-      const team = await makeTeam(organizationId, adminUser.id);
-      const before = await TeamModel.getTeamMembersWithUsers(team.id);
-      const response = await app.inject({
-        method: "POST",
-        url: `/api/teams/${team.id}/members`,
-        payload: { userId, role: "member" },
-      });
+    test.for(["", "missing-synthetic-user"])(
+      "rejects an unknown target user %j without changing the team",
+      async (userId, { makeTeam }) => {
+        const team = await makeTeam(organizationId, adminUser.id);
+        const before = await TeamModel.getTeamMembersWithUsers(team.id);
+        const response = await app.inject({
+          method: "POST",
+          url: `/api/teams/${team.id}/members`,
+          payload: { userId, role: "member" },
+        });
 
-      expect(response.statusCode).toBe(404);
-      expect(response.json().error.message).toBe(
-        "User not found in this organization",
-      );
-      expect(await TeamModel.getTeamMembersWithUsers(team.id)).toEqual(before);
-    });
+        expect(response.statusCode).toBe(404);
+        expect(response.json().error.message).toBe(
+          "User not found in this organization",
+        );
+        expect(await TeamModel.getTeamMembersWithUsers(team.id)).toEqual(
+          before,
+        );
+      },
+    );
 
     test("rejects a user outside the team's organization", async ({
       makeTeam,

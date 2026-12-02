@@ -27,9 +27,8 @@ describe("POST /api/github-copilot-auth/device/start", () => {
       (request as typeof request & { user: User }).user = user;
     });
 
-    const { default: githubCopilotAuthRoutes } = await import(
-      "./github-copilot-auth.routes"
-    );
+    const { default: githubCopilotAuthRoutes } =
+      await import("./github-copilot-auth.routes");
     await app.register(githubCopilotAuthRoutes);
   });
 
@@ -41,21 +40,24 @@ describe("POST /api/github-copilot-auth/device/start", () => {
   test.each([
     { "github-copilot": { hidden: true } },
     { "github-copilot": { plans: { personal: { hidden: true } } } },
-  ])("refuses to start a sign-in when %j turns personal Copilot off", async (modelProviderOverrides) => {
-    await OrganizationModel.patch(organizationId, { modelProviderOverrides });
-    const fetchMock = vi.fn();
-    vi.stubGlobal("fetch", fetchMock);
+  ])(
+    "refuses to start a sign-in when %j turns personal Copilot off",
+    async (modelProviderOverrides) => {
+      await OrganizationModel.patch(organizationId, { modelProviderOverrides });
+      const fetchMock = vi.fn();
+      vi.stubGlobal("fetch", fetchMock);
 
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/github-copilot-auth/device/start",
-    });
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/github-copilot-auth/device/start",
+      });
 
-    expect(response.statusCode).toBe(400);
-    expect(response.json().error.message).toContain("turned off");
-    // Nothing reaches GitHub for a sign-in that cannot lead to a key.
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
+      expect(response.statusCode).toBe(400);
+      expect(response.json().error.message).toContain("turned off");
+      // Nothing reaches GitHub for a sign-in that cannot lead to a key.
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
 
   test("requests a device code from GitHub with the configured client id", async () => {
     const fetchMock = vi.fn().mockResolvedValue(

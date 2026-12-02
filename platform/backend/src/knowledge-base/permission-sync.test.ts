@@ -81,7 +81,7 @@ function makeFakeConnector(opts: {
   withoutRefreshHook?: boolean;
   requiresAtomicSecuritySync?: boolean;
 }) {
-  // biome-ignore lint/suspicious/noExplicitAny: test double
+  // oxlint-disable-next-line typescript/no-explicit-any -- test double
   const impl: any = {
     supportsPermissionSync: true,
     requiresAtomicSecuritySync: opts.requiresAtomicSecuritySync ?? false,

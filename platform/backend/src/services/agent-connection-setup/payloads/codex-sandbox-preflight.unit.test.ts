@@ -96,36 +96,36 @@ function probe({
 }
 
 describe("Codex local sandbox prerequisites", () => {
-  test.each([
-    "darwin",
-    "win32",
-  ])("does not require Linux dependencies for native %s", (platform) => {
-    const p = probe({ platform });
-    p.run();
-    expect(p.calls).toEqual([]);
-  });
+  test.each(["darwin", "win32"])(
+    "does not require Linux dependencies for native %s",
+    (platform) => {
+      const p = probe({ platform });
+      p.run();
+      expect(p.calls).toEqual([]);
+    },
+  );
 
   test.each([
     { help: "Usage: codex sandbox [COMMAND]...", legacy: false },
     { help: "Commands:\n  linux  Run a command with Landlock\n", legacy: true },
-  ])("checks a real sandbox command with legacy=$legacy", ({
-    help,
-    legacy,
-  }) => {
-    const p = probe({ help });
-    p.run();
-    expect(p.calls.at(-1)).toEqual({
-      command: "codex",
-      args: [
-        "sandbox",
-        ...(legacy ? ["linux"] : []),
-        "-c",
-        'sandbox_mode="read-only"',
-        "--",
-        "/bin/true",
-      ],
-    });
-  });
+  ])(
+    "checks a real sandbox command with legacy=$legacy",
+    ({ help, legacy }) => {
+      const p = probe({ help });
+      p.run();
+      expect(p.calls.at(-1)).toEqual({
+        command: "codex",
+        args: [
+          "sandbox",
+          ...(legacy ? ["linux"] : []),
+          "-c",
+          'sandbox_mode="read-only"',
+          "--",
+          "/bin/true",
+        ],
+      });
+    },
+  );
 
   test("checks WSL rather than trusting the Windows CLI when desktop WSL mode is on", () => {
     const p = probe({
@@ -173,29 +173,29 @@ describe("Codex local sandbox prerequisites", () => {
   test.each([
     { help: "Usage: codex sandbox [COMMAND]...", legacy: false },
     { help: "Commands:\n  linux  Run a command with Landlock\n", legacy: true },
-  ])("runs the desktop executable's WSL sandbox with legacy=$legacy", ({
-    help,
-    legacy,
-  }) => {
-    const p = probe({
-      platform: "win32",
-      config: "[desktop]\nrunCodexInWindowsSubsystemForLinux = true\n",
-      help,
-    });
-    p.run();
-    expect(p.calls.at(-1)?.args).toEqual([
-      "--exec",
-      "env",
-      "CODEX_HOME=/mnt/c/Users/example/.codex",
-      "/mnt/c/Users/example/.codex/bin/wsl/aaaabbbbccccdddd/codex",
-      "sandbox",
-      ...(legacy ? ["linux"] : []),
-      "-c",
-      'sandbox_mode="read-only"',
-      "--",
-      "/bin/true",
-    ]);
-  });
+  ])(
+    "runs the desktop executable's WSL sandbox with legacy=$legacy",
+    ({ help, legacy }) => {
+      const p = probe({
+        platform: "win32",
+        config: "[desktop]\nrunCodexInWindowsSubsystemForLinux = true\n",
+        help,
+      });
+      p.run();
+      expect(p.calls.at(-1)?.args).toEqual([
+        "--exec",
+        "env",
+        "CODEX_HOME=/mnt/c/Users/example/.codex",
+        "/mnt/c/Users/example/.codex/bin/wsl/aaaabbbbccccdddd/codex",
+        "sandbox",
+        ...(legacy ? ["linux"] : []),
+        "-c",
+        'sandbox_mode="read-only"',
+        "--",
+        "/bin/true",
+      ]);
+    },
+  );
 
   test("chooses the desktop's most recent logged spawn across cached upgrades", () => {
     const p = probe({
@@ -313,11 +313,14 @@ describe("Codex local sandbox prerequisites", () => {
     { status: 101, stderr: "bubblewrap is unavailable" },
     { status: 1, stderr: "bwrap: Creating new namespace failed" },
     { status: null, error: new Error("spawn wsl.exe ENOENT") },
-  ])("reports the failed sandbox instead of accepting it: $stderr$error", (result) => {
-    const p = probe({ result });
-    expect(p.run).toThrow("could not run a harmless command");
-    expect(p.run).toThrow("Keep the sandbox enabled");
-  });
+  ])(
+    "reports the failed sandbox instead of accepting it: $stderr$error",
+    (result) => {
+      const p = probe({ result });
+      expect(p.run).toThrow("could not run a harmless command");
+      expect(p.run).toThrow("Keep the sandbox enabled");
+    },
+  );
 
   test("does not mistake an unrelated desktop switch for WSL mode", () => {
     const p = probe({

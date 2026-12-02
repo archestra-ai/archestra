@@ -21,14 +21,14 @@ describe("AgentIdentityFields", () => {
   test("asks for the agents' key while each agent is its own client", () => {
     render(<Fields exchangeType="rfc8693" source={undefined} />);
 
-    expect(screen.getByLabelText("Agent Private Key")).toBeVisible();
+    expect(screen.getByLabelText("Agent private key")).toBeVisible();
     expect(screen.queryByText("Issuer")).toBeNull();
   });
 
   test("shows the SPIFFE issuer to trust, and no key, for SPIFFE IDs", () => {
     render(<Fields exchangeType="rfc8693" source="spiffe" />);
 
-    expect(screen.queryByLabelText("Agent Private Key")).toBeNull();
+    expect(screen.queryByLabelText("Agent private key")).toBeNull();
     expect(
       screen.getByText(
         "https://archestra.example.com/api/agent-identity/spiffe",
@@ -39,14 +39,14 @@ describe("AgentIdentityFields", () => {
         "https://archestra.example.com/api/agent-identity/spiffe/bundle",
       ),
     ).toBeVisible();
-    expect(screen.getByLabelText(/JWT-SVID Audience/)).toBeVisible();
+    expect(screen.getByLabelText(/JWT-SVID audience/)).toBeVisible();
   });
 
   test("offers Okta no SPIFFE IDs, which it does not take", () => {
     render(<Fields exchangeType="okta_managed" source="spiffe" />);
 
-    expect(screen.queryByText("Agent Identity")).toBeNull();
-    expect(screen.getByLabelText("Agent Private Key")).toBeVisible();
+    expect(screen.queryByText("Agent identity")).toBeNull();
+    expect(screen.getByLabelText("Agent private key")).toBeVisible();
   });
 });
 

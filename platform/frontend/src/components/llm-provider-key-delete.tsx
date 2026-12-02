@@ -1,7 +1,7 @@
 "use client";
 
 import type { archestraApiTypes } from "@archestra/shared";
-import Link from "next/link";
+import Link from "@/components/link";
 import { SettingsLink } from "@/components/settings-link";
 import { useOauthClients } from "@/lib/oauth-clients.query";
 import { useOrganization } from "@/lib/organization.query";
@@ -121,16 +121,16 @@ export function DeleteApiKeyDescription({
         sign in again.{appSentence}
       </span>
     ) : (
-      <span key="delete">
-        Are you sure you want to delete "{apiKey.name}"? This action cannot be
-        undone.
-      </span>
+      <span key="delete">{deleteQuestion(apiKey.name)}</span>
     );
   }
 
+  // The question first and what goes with the key after it, in the order the
+  // bulk dialog on Model Providers uses: the two describe the same action and
+  // must not read as two different ones.
   const lead = [
+    isSubscription ? "" : deleteQuestion(apiKey.name),
     ...sentences,
-    isSubscription ? "" : "This cannot be undone.",
     appSentence.trim(),
   ]
     .filter((sentence) => sentence !== "")
@@ -230,6 +230,10 @@ function virtualKeyGoesWithProviderKey(key: MappedVirtualKey): boolean {
 
 function oauthClientGoesWithProviderKey(client: MappedOauthClient): boolean {
   return !client.includeFutureProviders && client.providerApiKeys.length <= 1;
+}
+
+function deleteQuestion(name: string): string {
+  return `Delete "${name}"? This cannot be undone.`;
 }
 
 function deletionSentence(params: {

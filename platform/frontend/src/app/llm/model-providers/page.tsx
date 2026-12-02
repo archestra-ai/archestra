@@ -18,10 +18,9 @@ import {
   Plus,
   Trash2,
 } from "lucide-react";
-import Image from "next/image";
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
+import { toast } from "sonner";
 import type { ProfileLabel, ProfileLabelsRef } from "@/components/agent-labels";
 import { CreateLlmProviderApiKeyDialog } from "@/components/create-llm-provider-api-key-dialog";
 import { CreatedByCell } from "@/components/created-by-cell";
@@ -34,6 +33,7 @@ import {
   filterControlClass,
   filterSearchClass,
 } from "@/components/filter-bar";
+import Image from "@/components/image";
 import { LabelTags } from "@/components/label-tags";
 import {
   deserializeExtraHeaders,
@@ -106,9 +106,10 @@ import {
   useLlmProviderApiKeys,
   useUpdateLlmProviderApiKey,
 } from "@/lib/llm-provider-api-keys.query";
+import { useRouter } from "@/lib/navigation";
 import { useOauthClients } from "@/lib/oauth-clients.query";
-import { useOrganization } from "@/lib/organization.query";
 import { githubOrganizationLabel } from "@/lib/organization-subscription";
+import { useOrganization } from "@/lib/organization.query";
 import { useAllVirtualApiKeys } from "@/lib/virtual-api-keys.query";
 import { ClaudeCodeSubscriptionCard } from "./_parts/claude-code-subscription-card";
 import { CopilotOrganizationConnectDialog } from "./_parts/copilot-organization-connect-dialog";
@@ -149,7 +150,8 @@ export default function ApiKeysPage() {
   const router = useRouter();
   const docsUrl = getFrontendDocsUrl("llm-proxy/providers");
   const tabs = useModelProvidersTabs();
-  const { searchParams, updateQueryParams } = useDataTableQueryParams();
+  const { searchParams, updateQueryParams, setFilters } =
+    useDataTableQueryParams();
   const search = searchParams.get("search") || "";
   const providerFilter = searchParams.get("provider") || "all";
   // Label filtering is server-side, so the value rides the list query.
@@ -171,7 +173,7 @@ export default function ApiKeysPage() {
     search || providerFilter !== "all" || labelsFilter || hasActiveScopeFilters,
   );
   const clearFilters = () =>
-    updateQueryParams({
+    setFilters({
       search: null,
       provider: null,
       labels: null,
@@ -212,14 +214,15 @@ export default function ApiKeysPage() {
   const azureOpenAiEntraIdEnabled = useFeature("azureOpenAiEntraIdEnabled");
   const anthropicKeylessAuthEnabled = useFeature("anthropicKeylessAuthEnabled");
   const agentRuntimeEnabled = useFeature("agentRuntime") === true;
-  const canAddAnthropic = providerCatalog.canAddKey("anthropic");
+  const canConnectClaudeCode =
+    providerCatalog.canAddPersonalSubscription("anthropic");
   const myClaudeCodeAccount = useMyClaudeCodeAccount(
     agentRuntimeEnabled,
     false,
   );
   const showClaudeCodeCard =
     agentRuntimeEnabled &&
-    (canAddAnthropic ||
+    (canConnectClaudeCode ||
       myClaudeCodeAccount.data?.state === "connected" ||
       myClaudeCodeAccount.data?.state === "expired");
 
@@ -231,7 +234,7 @@ export default function ApiKeysPage() {
   const linkedCreate = useMemo(
     (): Partial<LlmProviderApiKeyFormValues> | undefined =>
       isSupportedProvider(createProvider) &&
-      providerCatalog.canAddKey(createProvider)
+      providerCatalog.canAddApiKey(createProvider)
         ? {
             provider: createProvider,
             initialGrants: createShared
@@ -252,9 +255,11 @@ export default function ApiKeysPage() {
     useState<LlmProviderApiKeyResponse | null>(null);
 
   const editId = searchParams.get("edit");
-  const { data: editingApiKeyFromUrl } = useLlmProviderApiKey(
-    editId ?? undefined,
-  );
+  const {
+    data: editingApiKeyFromUrl,
+    isSuccess: editLookupAnswered,
+    isError: editLookupFailed,
+  } = useLlmProviderApiKey(editId ?? undefined);
   const {
     entity: editingApiKey,
     open: openEditDialog,
@@ -263,6 +268,25 @@ export default function ApiKeysPage() {
     paramName: "edit",
     entityFromUrl: editingApiKeyFromUrl ?? null,
   });
+  // A link to a key that was deleted since, or was never shared with this
+  // person, used to open the page with nothing on it to say so and the id
+  // still in the address. Say it once and drop the id. Only an answer counts:
+  // a lookup that failed (server error, no network) says nothing about the key.
+  const editIdNotFound =
+    editId !== null && editLookupAnswered && !editingApiKeyFromUrl;
+  useEffect(() => {
+    if (!editIdNotFound) return;
+    toast.error("This API key does not exist or is not shared with you");
+    closeEditDialog();
+  }, [editIdNotFound, closeEditDialog]);
+
+  useEffect(() => {
+    if (editId && editLookupFailed && !editingApiKeyFromUrl) {
+      toast.error(
+        "Could not load this API key. Refresh the page to try again.",
+      );
+    }
+  }, [editId, editLookupFailed, editingApiKeyFromUrl]);
 
   const selectedApiKeyId = selectedApiKey?.id ?? null;
   const { data: blockingVirtualKeys, isPending: isLoadingVirtualKeys } =
@@ -304,7 +328,7 @@ export default function ApiKeysPage() {
   });
   const [editLabels, setEditLabels] = useState<ProfileLabel[]>([]);
   // The permissions section keeps its edits in its own form. This dialog's
-  // Test & Save is the only Save on screen, so it commits them too.
+  // Test & save is the only Save on screen, so it commits them too.
   const permissionsSave = useRef<(() => Promise<void>) | null>(null);
   const registerPermissionsSave = useCallback(
     (save: (() => Promise<void>) | null) => {
@@ -376,7 +400,15 @@ export default function ApiKeysPage() {
       await updateMutation.mutateAsync({
         id: editingApiKey.id,
         data: {
-          name: values.name.trim() || undefined,
+          // A cleared name falls back to the name the field shows as its
+          // placeholder, as it does when a key is created. Leaving it out
+          // would keep the old name while the toast reports a save.
+          name:
+            values.name.trim() ||
+            (values.authMethod === "subscription" &&
+            editingApiKey.subscriptionKind
+              ? SUBSCRIPTION_CREDENTIALS[editingApiKey.subscriptionKind].label
+              : providerCatalog.label(editingApiKey.provider)),
           apiKey:
             !isBedrockSigV4 && apiKeyChanged
               ? (values.apiKey ?? undefined)
@@ -448,7 +480,7 @@ export default function ApiKeysPage() {
         data-testid={E2eTestId.AddChatApiKeyButton}
       >
         <Plus className="h-4 w-4" />
-        <span>Add API Key</span>
+        <span>Add API key</span>
       </Button>
       <ResourceListActions resource="llmProviderApiKey" />
     </div>
@@ -457,15 +489,18 @@ export default function ApiKeysPage() {
   const apiKeys = queriedApiKeys;
 
   /**
-   * Subscription offers shown as cards above the table. A provider the admins
-   * turned off is not offered at all, and neither is GitHub Copilot when only
-   * its personal subscriptions are off. A key that already connects it keeps
-   * its table row instead, so an admin can still see and delete it.
+   * Subscription offers shown as cards above the table, under the names the
+   * organization gave them. A personal subscription the admins turned off,
+   * alone or with its provider, is not offered at all. A key that already
+   * connects it keeps its table row instead, so an admin can still see and
+   * delete it.
    */
   const subscriptionOffers = useMemo(
     () =>
-      buildSubscriptionOffers(allApiKeys).filter(({ provider }) =>
-        providerCatalog.canAddKey(provider),
+      buildSubscriptionOffers(allApiKeys, {
+        label: providerCatalog.personalSubscriptionLabel,
+      }).filter(({ provider }) =>
+        providerCatalog.canAddPersonalSubscription(provider),
       ),
     [allApiKeys, providerCatalog],
   );
@@ -521,9 +556,11 @@ export default function ApiKeysPage() {
     return (
       buildSubscriptionOffers(
         allApiKeys.filter((key) => key.userId === currentUserId),
+        { label: providerCatalog.personalSubscriptionLabel },
       ).find(
         ({ kind, provider }) =>
-          kind === reconnectKind && providerCatalog.canAddKey(provider),
+          kind === reconnectKind &&
+          providerCatalog.canAddPersonalSubscription(provider),
       ) ?? null
     );
   }, [
@@ -700,11 +737,9 @@ export default function ApiKeysPage() {
                 className="rounded dark:invert"
               />
               <span className="truncate">{label}</span>
-              {(providerCatalog.isHidden(provider) ||
-                (provider === "github-copilot" &&
-                  providerCatalog.isCopilotPlanHidden(
-                    row.original.isGithubAppKey ? "enterprise" : "personal",
-                  ))) && <InlineTag className="shrink-0">Turned off</InlineTag>}
+              {providerCatalog.isKeyHidden(row.original) && (
+                <InlineTag className="shrink-0">Turned off</InlineTag>
+              )}
             </div>
           );
         },
@@ -829,7 +864,10 @@ export default function ApiKeysPage() {
           offers={subscriptionOffers}
           leadingCards={
             showClaudeCodeCard ? (
-              <ClaudeCodeSubscriptionCard canAddAnthropic={canAddAnthropic} />
+              <ClaudeCodeSubscriptionCard
+                canConnect={canConnectClaudeCode}
+                name={providerCatalog.personalSubscriptionLabel("anthropic")}
+              />
             ) : undefined
           }
           currentUserId={currentUserId}
@@ -923,7 +961,7 @@ export default function ApiKeysPage() {
                   <Select
                     value={providerFilter}
                     onValueChange={(value) =>
-                      updateQueryParams({
+                      setFilters({
                         provider: value === "all" ? null : value,
                       })
                     }
@@ -977,6 +1015,7 @@ export default function ApiKeysPage() {
                   </PermissionButton>
                 </BulkActions>
                 <DataTable
+                  urlPagination
                   columns={columns}
                   data={rows}
                   getRowId={(row) => row.id}
@@ -1004,7 +1043,7 @@ export default function ApiKeysPage() {
             if (!open) clearSetupParams(["create", "access"]);
           }}
           defaultValues={linkedCreate}
-          title="Add API Key"
+          title="Add API key"
           description="Add a new LLM provider API key for use in Chat and LLM Proxy"
         />
         {activeSubscription && (
@@ -1054,7 +1093,7 @@ export default function ApiKeysPage() {
           onOpenChange={(open) => {
             if (!open) closeEditDialog();
           }}
-          title="Edit API Key"
+          title="Edit API key"
           description={
             editingApiKey?.isSystem
               ? "Update who can reach this key"
@@ -1071,7 +1110,7 @@ export default function ApiKeysPage() {
                 {updateMutation.isPending && (
                   <Loader2 className="h-4 w-4 mr-2 animate-spin" />
                 )}
-                <span>{editingApiKey?.isSystem ? "Save" : "Test & Save"}</span>
+                <span>{editingApiKey?.isSystem ? "Save" : "Test & save"}</span>
               </Button>
             </>
           }
@@ -1136,7 +1175,7 @@ export default function ApiKeysPage() {
           open={isDeleteDialogOpen}
           onOpenChange={setIsDeleteDialogOpen}
           title={
-            deletingSubscription ? "Disconnect subscription" : "Delete API Key"
+            deletingSubscription ? "Disconnect subscription" : "Delete API key"
           }
           description={
             <DeleteApiKeyDescription
@@ -1162,7 +1201,7 @@ export default function ApiKeysPage() {
           onConfirm={handleDelete}
           confirmDisabled={deleteBlocked}
           confirmDelayMs={PROVIDER_KEY_CONFIRM_DELAY_MS}
-          confirmLabel={deletingSubscription ? "Disconnect" : "Delete API Key"}
+          confirmLabel={deletingSubscription ? "Disconnect" : "Delete API key"}
           pendingLabel={
             deletingSubscription ? "Disconnecting..." : "Deleting..."
           }

@@ -1,8 +1,21 @@
-import { ADMIN_ROLE_NAME } from "@archestra/shared";
+import {
+  ADMIN_ROLE_NAME,
+  checkNameOnSave,
+  RESOURCE_NAME_RULES,
+  resolveResourceNameUpdate,
+} from "@archestra/shared";
 import { hasAnyAgentTypeAdminPermission } from "@/auth/agent-type-permissions";
 import { AgentToolModel, TeamModel } from "@/models";
+import {
+  type NameClaim,
+  nameClaimAfterCheck,
+} from "@/models/_shared/name-claim";
 import type { Team } from "@/types";
 import type { TeamMemberRole } from "@/types/team-role";
+import {
+  isResourceNameClaimViolation,
+  saveWithNameCheck,
+} from "@/utils/name-conflict";
 
 /**
  * Shared team authorization + invariant logic, consumed by both the REST
@@ -85,6 +98,112 @@ export async function validateTeamParent(params: {
     currentId = parentById.get(currentId) ?? null;
   }
   return { ok: true };
+}
+
+/**
+ * The team that already holds `name` (null when the name is free), and what a
+ * save of that name may claim. Every picker lists teams by bare name, so a
+ * name is unique across the whole organization, not per parent; case and
+ * spacing do not tell two names apart. A team saved before this rule keeps its
+ * name until it is renamed.
+ */
+export async function checkTeamName(params: {
+  name: string;
+  organizationId: string;
+  /** The team being edited. */
+  teamId?: string;
+}): Promise<{
+  conflict: { id: string; name: string } | null;
+  nameClaim: NameClaim;
+}> {
+  const check = checkNameOnSave({
+    rows: await TeamModel.listNamesForOrganization(params.organizationId),
+    name: params.name,
+    editingId: params.teamId,
+  });
+  return {
+    conflict: check.conflict ?? null,
+    nameClaim: nameClaimAfterCheck(check),
+  };
+}
+
+/**
+ * Write a team whose name passed {@link checkTeamName}. Two saves of one name
+ * can both pass the check; the database then refuses the second, the check
+ * runs again and the loser gets {@link TeamNameTakenError}.
+ */
+export function saveTeamWithCheckedName<T>(params: {
+  /** The name being saved; undefined when the save leaves the name alone. */
+  name: string | undefined;
+  organizationId: string;
+  /** The team being edited. */
+  teamId?: string;
+  /** What the check returned for `name`. */
+  nameClaim: NameClaim | undefined;
+  write: (nameClaim: NameClaim | undefined) => Promise<T>;
+}): Promise<T> {
+  const { name, organizationId, teamId } = params;
+  return saveWithNameCheck({
+    checked: params.nameClaim,
+    recheck: async () => {
+      if (name === undefined) return undefined;
+      const { conflict, nameClaim } = await checkTeamName({
+        name,
+        organizationId,
+        teamId,
+      });
+      if (conflict) throw new TeamNameTakenError(conflict.name);
+      return nameClaim;
+    },
+    write: params.write,
+    isNameViolation: isTeamNameViolation,
+    taken: () => new TeamNameTakenError(name ?? ""),
+  });
+}
+
+/** A save lost a race for its team name. `teamName` is the name as stored. */
+export class TeamNameTakenError extends Error {
+  constructor(readonly teamName: string) {
+    super(teamNameTakenMessage(teamName));
+    this.name = "TeamNameTakenError";
+  }
+}
+
+/**
+ * The name a team update stores: undefined keeps the stored one. A request
+ * that leaves the name out or sends it back unchanged is not held against
+ * the name rule, so a team saved before the rule (a blank name, a duplicate)
+ * can still have its other fields saved. A new name is: `problem` is the
+ * sentence for one the rule refuses (400) or another team holds (409).
+ */
+export async function resolveTeamNameUpdate(params: {
+  name: string | undefined;
+  team: { id: string; name: string };
+  organizationId: string;
+}): Promise<
+  | { name: string | undefined; problem: null; nameClaim?: NameClaim }
+  | { problem: string; status: 400 | 409 }
+> {
+  const resolved = resolveResourceNameUpdate({
+    rule: RESOURCE_NAME_RULES.team,
+    name: params.name,
+    storedName: params.team.name,
+  });
+  if (resolved.problem !== null) return { ...resolved, status: 400 };
+  if (resolved.name === undefined) return resolved;
+  const { conflict, nameClaim } = await checkTeamName({
+    name: resolved.name,
+    organizationId: params.organizationId,
+    teamId: params.team.id,
+  });
+  return conflict
+    ? { problem: teamNameTakenMessage(conflict.name), status: 409 }
+    : { ...resolved, nameClaim };
+}
+
+/** The sentence both the REST routes and the team tools answer with. */
+export function teamNameTakenMessage(name: string): string {
+  return `A team named "${name}" already exists`;
 }
 
 /**
@@ -198,3 +317,7 @@ export async function cleanupCredentialSourcesAfterMemberRemoval(params: {
   }
   return cleanedCount;
 }
+
+// === Internal helpers
+
+const isTeamNameViolation = isResourceNameClaimViolation;

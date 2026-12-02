@@ -3,12 +3,12 @@ import {
   decryptEncryptedChatMessageRow,
   encryptEncryptedChatMessageContent,
 } from "@/content-encryption/encrypted-chat";
-// biome-ignore lint/style/noRestrictedImports: dual-licensed; helpers pass plaintext through when the feature is off
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed; helpers pass plaintext through when the feature is off
 import { isContentEncryptionEnabled } from "@/content-encryption/index.ee";
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed; helpers pass plaintext through when the feature is off
 import {
   decryptMessageRow,
   encryptMessageContent,
-  // biome-ignore lint/style/noRestrictedImports: dual-licensed; helpers pass plaintext through when the feature is off
 } from "@/content-encryption/rows.ee";
 import db, { schema, withDbTransaction } from "@/database";
 import { notDeletedConversation } from "@/database/schemas/conversation";
@@ -294,7 +294,7 @@ class MessageModel {
       throw new ApiError(404, "Message not found");
     }
 
-    // biome-ignore lint/suspicious/noExplicitAny: UIMessage content is dynamic
+    // oxlint-disable-next-line typescript/no-explicit-any -- UIMessage content is dynamic
     const content = message.content as any;
 
     // Validate that the part exists
@@ -444,7 +444,7 @@ class MessageModel {
       }
       decryptRow(message, conversationKey);
 
-      // biome-ignore lint/suspicious/noExplicitAny: UIMessage content is dynamic
+      // oxlint-disable-next-line typescript/no-explicit-any -- UIMessage content is dynamic
       const content = message.content as any;
 
       // Validate that the part exists

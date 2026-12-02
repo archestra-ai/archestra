@@ -24,7 +24,6 @@ import { LlmProviderAuthRequiredError } from "@/utils/llm-provider-auth-error";
 import { resolveRunLlmSelection } from "./llm-selection";
 
 setupTestCacheManager();
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper.
 const server = useMswServer();
 const sharedOrigin = "https://agent-pool-shared.example.test/v1";
 const copilotOrigin = "https://agent-pool-copilot.example.test";

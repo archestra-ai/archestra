@@ -3,7 +3,7 @@ import db, { schema } from "@/database";
 import ModelModel from "@/models/model";
 import { describe, expect, test } from "@/test";
 
-describe.sequential("test database isolation", () => {
+describe("test database isolation", () => {
   test("persists a fixture row within its test", async ({ makeUser }) => {
     await makeUser();
 

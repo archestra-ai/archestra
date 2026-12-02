@@ -649,7 +649,7 @@ function GaugeRow({
           <div className="flex flex-col gap-0.5 pl-5 pt-1">
             {items.map((item, index) => (
               <div
-                // biome-ignore lint/suspicious/noArrayIndexKey: label may repeat across categories; index is stable within this list
+                // oxlint-disable-next-line react/no-array-index-key -- label may repeat across categories; index is stable within this list
                 key={`${item.label}-${index}`}
                 className="flex items-center justify-between gap-2 py-0.5 text-xs"
               >

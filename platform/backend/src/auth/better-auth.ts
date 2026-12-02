@@ -9,6 +9,7 @@ import {
   DEFAULT_APP_NAME,
   emailMatchesAllowedIdentityProviderDomains,
   getEmailDomain,
+  getEmailLengthProblem,
   OAUTH_PAGES,
   OAUTH_SCOPES,
 } from "@archestra/shared";
@@ -76,15 +77,15 @@ import { devAutoLoginPlugin } from "./dev-auto-login";
 // SSO config is always loaded. The middleware in src/middleware.ts and the
 // runtime checks below gate access via enterpriseTier so the small-team free
 // tier can enable SSO without the license env var.
-// biome-ignore lint/style/noRestrictedImports: dual-licensed at request time
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed at request time
 import { ssoConfig, syncSsoRole, syncSsoTeams } from "./idp.ee";
 import { linkedIdentityProviderPlugin } from "./linked-idp";
 import { hashOauthClientSecret } from "./oauth-client-secret";
-// biome-ignore lint/style/noRestrictedImports: runtime-gated EE callback adapter
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE callback adapter
 import { withSsoEmailReconciliation } from "./sso-email-reconciliation.ee";
-// biome-ignore lint/style/noRestrictedImports: runtime-gated EE callback adapter
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE callback adapter
 import { withSsoSoftDeletedBlock } from "./sso-soft-deleted.ee";
-// biome-ignore lint/style/noRestrictedImports: runtime-gated EE callback adapter
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE callback adapter
 import { withSsoSubjectBinding } from "./sso-subject-binding.ee";
 
 // SPDX-SnippetEnd
@@ -1346,10 +1347,9 @@ export async function handleBeforeHook(ctx: HookEndpointContext) {
       requestUrl: beforeRequest?.url,
     });
     if (providerId) {
-      const { default: IdentityProviderModel } = await import(
-        // biome-ignore lint/style/noRestrictedImports: runtime-gated EE model import
-        "@/models/identity-provider.ee"
-      );
+      const { default: IdentityProviderModel } =
+        // oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
+        await import("@/models/identity-provider.ee");
       const provider = await IdentityProviderModel.findByProviderId(providerId);
       if (provider && !provider.organizationId) {
         throw new APIError("FORBIDDEN", {
@@ -1614,6 +1614,13 @@ export async function handleBeforeHook(ctx: HookEndpointContext) {
       throw new APIError("BAD_REQUEST", {
         message: "Invalid email format",
       });
+    }
+
+    // An address no mail server accepts would sit in the list as an
+    // invitation nobody can receive.
+    const emailLengthProblem = getEmailLengthProblem(body.email);
+    if (emailLengthProblem) {
+      throw new APIError("BAD_REQUEST", { message: emailLengthProblem });
     }
 
     // Same no-escalation subset rule as update-member: the invited role is
@@ -2725,10 +2732,9 @@ async function assertSsoEmailDomainAllowed(params: {
   userId: string;
   sessionId: string;
 }) {
-  const { default: IdentityProviderModel } = await import(
-    // biome-ignore lint/style/noRestrictedImports: runtime-gated EE model import
-    "@/models/identity-provider.ee"
-  );
+  const { default: IdentityProviderModel } =
+    // oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
+    await import("@/models/identity-provider.ee");
   const provider = await IdentityProviderModel.findByProviderId(
     params.providerId,
   );

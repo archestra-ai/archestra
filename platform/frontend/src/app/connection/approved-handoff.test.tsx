@@ -51,19 +51,18 @@ test.each([
     authorizes: false,
     starts: false,
   },
-])("$label on $platform shows only the prompts its installer asks", ({
-  clientId,
-  label,
-  platform,
-  authorizes,
-  starts,
-}) => {
-  showHandoff({ clientId, label, platform });
-  expect(
-    screen.queryByText(/^Authorize now\? This opens Archestra/) !== null,
-  ).toBe(authorizes);
-  expect(screen.queryByText(`Start ${label} now? [Y/n]`) !== null).toBe(starts);
-});
+])(
+  "$label on $platform shows only the prompts its installer asks",
+  ({ clientId, label, platform, authorizes, starts }) => {
+    showHandoff({ clientId, label, platform });
+    expect(
+      screen.queryByText(/^Authorize now\? This opens Archestra/) !== null,
+    ).toBe(authorizes);
+    expect(screen.queryByText(`Start ${label} now? [Y/n]`) !== null).toBe(
+      starts,
+    );
+  },
+);
 
 test("Claude Desktop asks nothing in the terminal and says it restarts itself", () => {
   showHandoff({

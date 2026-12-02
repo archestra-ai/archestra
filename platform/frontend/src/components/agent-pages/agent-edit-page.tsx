@@ -2,7 +2,6 @@
 
 import { BUILT_IN_AGENT_IDS, E2eTestId } from "@archestra/shared";
 import { ArrowLeft, ArrowRight, Info, Loader2, PackageX } from "lucide-react";
-import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AgentForm, type AgentFormSection } from "@/components/agent-form";
@@ -31,6 +30,7 @@ import { useProfile } from "@/lib/agent.query";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
 import { notYoursToChange } from "@/lib/design/resource-lexicon";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
 import {
   AGENT_PAGE_CONFIGS,

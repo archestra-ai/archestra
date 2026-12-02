@@ -29,6 +29,7 @@ import {
   type PaginatedResult,
 } from "@/database/utils/pagination";
 import { auditLogExporter } from "@/observability/audit-log-export";
+import { captureAuditProductEvents } from "@/observability/product-analytics-audit-events";
 import type {
   AuditActorType,
   AuditEventName,
@@ -66,6 +67,7 @@ class AuditLogModel {
       .values(input)
       .returning();
     auditLogExporter.export(row);
+    captureAuditProductEvents(row);
     return row;
   }
 

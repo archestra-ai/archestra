@@ -9,7 +9,6 @@ import { normalizeAnthropicUsage, sumMoney } from "@/utils/billable-usage";
 import { priceBillingUsage, resolvePricingQuote } from "./billable-usage";
 import { isFireworksEndpoint } from "./fireworks-model";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest HTTP boundary fixture
 const server = useMswServer();
 
 test("uses provider-specific rates for model-name collisions and estimates missing cache rates at half the input rate", async () => {
@@ -49,55 +48,55 @@ test("uses provider-specific rates for model-name collisions and estimates missi
   expect(authoritative.components[0].prices.source).toBe("provider");
 });
 
-test.each([
-  false,
-  true,
-])("a reported total is preserved when a multi-model allocation cannot be authoritative (zero weights=%s)", async (zeroWeights) => {
-  if (zeroWeights)
-    for (const model of ["executor", "advisor"])
-      await ModelModel.create({
-        provider: "anthropic",
-        modelId: model,
-        externalId: `anthropic/${model}`,
-        inputModalities: ["text"],
-        outputModalities: ["text"],
-        customPricePerMillionInput: "0",
-        customPricePerMillionOutput: "0",
-      });
-  const usage = normalizeAnthropicUsage(
-    {
-      input_tokens: 100,
-      output_tokens: 20,
-      iterations: [
-        { type: "message", input_tokens: 100, output_tokens: 20 },
-        {
-          type: "advisor_message",
-          model: "advisor",
-          input_tokens: 100000,
-          output_tokens: 100000,
-        },
-      ],
-    },
-    "executor",
-  );
-  usage.providerReportedCost = 0.00001;
-  const priced = await priceBillingUsage({
-    model: "executor",
-    provider: "anthropic",
-    mode: "enforce",
-    usage,
-  });
-  expect(priced.cost).toBe("0.0000100000");
-  expect(sumMoney(priced.components.map((component) => component.cost))).toBe(
-    priced.cost,
-  );
-  expect(priced.status).toBe("incomplete");
-  expect(priced.issues).toContain("unallocated_provider_cost");
-  if (zeroWeights) {
-    expect(priced.components[0].cost).toBe("0.0000000000");
-    expect(priced.components[1].cost).toBe(priced.cost);
-  }
-});
+test.each([false, true])(
+  "a reported total is preserved when a multi-model allocation cannot be authoritative (zero weights=%s)",
+  async (zeroWeights) => {
+    if (zeroWeights)
+      for (const model of ["executor", "advisor"])
+        await ModelModel.create({
+          provider: "anthropic",
+          modelId: model,
+          externalId: `anthropic/${model}`,
+          inputModalities: ["text"],
+          outputModalities: ["text"],
+          customPricePerMillionInput: "0",
+          customPricePerMillionOutput: "0",
+        });
+    const usage = normalizeAnthropicUsage(
+      {
+        input_tokens: 100,
+        output_tokens: 20,
+        iterations: [
+          { type: "message", input_tokens: 100, output_tokens: 20 },
+          {
+            type: "advisor_message",
+            model: "advisor",
+            input_tokens: 100000,
+            output_tokens: 100000,
+          },
+        ],
+      },
+      "executor",
+    );
+    usage.providerReportedCost = 0.00001;
+    const priced = await priceBillingUsage({
+      model: "executor",
+      provider: "anthropic",
+      mode: "enforce",
+      usage,
+    });
+    expect(priced.cost).toBe("0.0000100000");
+    expect(sumMoney(priced.components.map((component) => component.cost))).toBe(
+      priced.cost,
+    );
+    expect(priced.status).toBe("incomplete");
+    expect(priced.issues).toContain("unallocated_provider_cost");
+    if (zeroWeights) {
+      expect(priced.components[0].cost).toBe("0.0000000000");
+      expect(priced.components[1].cost).toBe(priced.cost);
+    }
+  },
+);
 
 test("reuses the request quote across metrics and settlement when model prices change", async () => {
   const model = await ModelModel.create({
@@ -297,65 +296,64 @@ test.each([
   { customRead: null, customWrite: null, expected: 0.0023 },
   { customRead: "0", customWrite: null, expected: 0.0021 },
   { customRead: null, customWrite: "0", expected: 0.0017 },
-])("custom base prices use Fireworks cache rates with independent overrides ($customRead/$customWrite)", async ({
-  customRead,
-  customWrite,
-  expected,
-}) => {
-  const canonical = "accounts/fireworks/models/synthetic-custom-cache";
-  modelsDevClient.clearFetchCache();
-  server.use(
-    http.get("https://models.dev/api.json", () =>
-      HttpResponse.json({
-        "fireworks-ai": {
-          id: "fireworks-ai",
-          name: "Fireworks",
-          models: {
-            [canonical]: {
-              id: canonical,
-              name: "Synthetic custom cache model",
-              cost: { input: 2, output: 8, cache_read: 0.5, cache_write: 3 },
+])(
+  "custom base prices use Fireworks cache rates with independent overrides ($customRead/$customWrite)",
+  async ({ customRead, customWrite, expected }) => {
+    const canonical = "accounts/fireworks/models/synthetic-custom-cache";
+    modelsDevClient.clearFetchCache();
+    server.use(
+      http.get("https://models.dev/api.json", () =>
+        HttpResponse.json({
+          "fireworks-ai": {
+            id: "fireworks-ai",
+            name: "Fireworks",
+            models: {
+              [canonical]: {
+                id: canonical,
+                name: "Synthetic custom cache model",
+                cost: { input: 2, output: 8, cache_read: 0.5, cache_write: 3 },
+              },
             },
           },
-        },
-      }),
-    ),
-  );
-  await ModelModel.create({
-    externalId: `vllm/${canonical}`,
-    provider: "vllm",
-    modelId: canonical,
-    inputModalities: ["text"],
-    outputModalities: ["text"],
-    customPricePerMillionInput: "1",
-    customPricePerMillionOutput: "5",
-    customPricePerMillionCacheRead: customRead,
-    customPricePerMillionCacheWrite: customWrite,
-    // These shared seller prices must not leak into the endpoint quote.
-    cacheReadPricePerToken: "0.0001",
-    cacheWritePricePerToken: "0.0001",
-  });
-  const result = await priceBillingUsage({
-    model: canonical,
-    provider: "vllm",
-    billingEndpoint: "fireworks",
-    mode: "enforce",
-    usage: {
-      inputTokens: 1000,
-      outputTokens: 100,
-      cacheReadTokens: 400,
-      cacheWriteTokens: 200,
-    },
-  });
-  expect(Number(result.cost)).toBeCloseTo(expected, 10);
-  expect(Number(result.components[0].prices.cacheRead)).toBe(
-    customRead === "0" ? 0 : 0.5,
-  );
-  expect(Number(result.components[0].prices.cacheWrite)).toBe(
-    customWrite === "0" ? 0 : 3,
-  );
-  expect(result.status).toBe("complete");
-});
+        }),
+      ),
+    );
+    await ModelModel.create({
+      externalId: `vllm/${canonical}`,
+      provider: "vllm",
+      modelId: canonical,
+      inputModalities: ["text"],
+      outputModalities: ["text"],
+      customPricePerMillionInput: "1",
+      customPricePerMillionOutput: "5",
+      customPricePerMillionCacheRead: customRead,
+      customPricePerMillionCacheWrite: customWrite,
+      // These shared seller prices must not leak into the endpoint quote.
+      cacheReadPricePerToken: "0.0001",
+      cacheWritePricePerToken: "0.0001",
+    });
+    const result = await priceBillingUsage({
+      model: canonical,
+      provider: "vllm",
+      billingEndpoint: "fireworks",
+      mode: "enforce",
+      usage: {
+        inputTokens: 1000,
+        outputTokens: 100,
+        cacheReadTokens: 400,
+        cacheWriteTokens: 200,
+      },
+    });
+    expect(Number(result.cost)).toBeCloseTo(expected, 10);
+    expect(Number(result.components[0].prices.cacheRead)).toBe(
+      customRead === "0" ? 0 : 0.5,
+    );
+    expect(Number(result.components[0].prices.cacheWrite)).toBe(
+      customWrite === "0" ? 0 : 3,
+    );
+    expect(result.status).toBe("complete");
+  },
+);
 
 fixtureTest.for(["zero", "partial", "custom"] as const)(
   "uses requested alias instance prices ahead of canonical instance prices: %s",

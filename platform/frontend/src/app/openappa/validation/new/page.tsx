@@ -1,7 +1,6 @@
 "use client";
 
 import { Plus, TriangleAlert } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { Editor } from "@/components/editor";
@@ -18,6 +17,7 @@ import {
   useUnsavedChangesGuard,
 } from "@/components/unsaved-changes-guard";
 import { useListReturnHref } from "@/lib/hooks/use-list-return-url";
+import { useRouter } from "@/lib/navigation";
 import {
   APPA_EDITOR_THEMES,
   APPA_LANGUAGE_ID,

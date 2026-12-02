@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 
-// biome-ignore lint/suspicious/noExplicitAny: form type is generic across different form schemas
+// oxlint-disable-next-line typescript/no-explicit-any -- form type is generic across different form schemas
 export function DropboxConfigFields({ control }: { control: Control<any> }) {
   return (
     <div className="space-y-4">

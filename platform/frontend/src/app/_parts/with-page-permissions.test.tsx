@@ -1,7 +1,6 @@
 import type { Permissions } from "@archestra/shared";
 import { predefinedPermissionsMap } from "@archestra/shared/access-control";
 import { render, screen } from "@testing-library/react";
-import { usePathname, useRouter } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   useHasAnyPagePermissions,
@@ -11,10 +10,11 @@ import {
 import { hasPagePermissions } from "@/lib/auth/auth.utils";
 import { useFeature } from "@/lib/config/config.query";
 import { useTeamLimitAccess } from "@/lib/limits-access";
+import { usePathname, useRouter } from "@/lib/navigation";
 import { useServerRulesAccess } from "@/lib/openappa-github-sync.query";
 import { WithPagePermissions } from "./with-page-permissions";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/limits-access");
@@ -92,13 +92,16 @@ describe("WithPagePermissions", () => {
     // A page the member could not open at all goes the same way, rather
     // than to the Forbidden page.
     ["/settings/users", "/account"],
-  ])("sends a member from %s to %s without showing Settings", (pathname, destination) => {
-    signInAs(predefinedPermissionsMap.member);
-    renderAt(pathname);
-    expect(replace).toHaveBeenCalledWith(destination);
-    expect(screen.queryByText("Page content")).not.toBeInTheDocument();
-    expect(screen.queryByText(/permission/i)).not.toBeInTheDocument();
-  });
+  ])(
+    "sends a member from %s to %s without showing Settings",
+    (pathname, destination) => {
+      signInAs(predefinedPermissionsMap.member);
+      renderAt(pathname);
+      expect(replace).toHaveBeenCalledWith(destination);
+      expect(screen.queryByText("Page content")).not.toBeInTheDocument();
+      expect(screen.queryByText(/permission/i)).not.toBeInTheDocument();
+    },
+  );
 
   it("keeps the query string when it sends a member to their credentials", () => {
     signInAs(predefinedPermissionsMap.member);
@@ -122,28 +125,31 @@ describe("WithPagePermissions", () => {
     expect(replace).not.toHaveBeenCalled();
   });
 
-  it.each([
-    "/chat",
-    "/chat/0b6f3c8e-6a49-4c47-9d0a-2c5b9d1d4e11",
-  ])("renders %s while permissions load", (pathname) => {
-    signInAs(null);
-    renderAt(pathname);
-    expect(screen.getByText("Page content")).toBeVisible();
-  });
+  it.each(["/chat", "/chat/0b6f3c8e-6a49-4c47-9d0a-2c5b9d1d4e11"])(
+    "renders %s while permissions load",
+    (pathname) => {
+      signInAs(null);
+      renderAt(pathname);
+      expect(screen.getByText("Page content")).toBeVisible();
+    },
+  );
 
   it.each([
     [true, true],
     [false, false],
-  ])("opens Costs to a member when they administer a team (%s)", (isTeamAdmin, opens) => {
-    signInAs(predefinedPermissionsMap.member);
-    vi.mocked(useTeamLimitAccess).mockReturnValue({
-      isTeamAdmin,
-      isTeamAdminPending: false,
-    } as ReturnType<typeof useTeamLimitAccess>);
-    renderAt("/llm/costs");
-    if (opens) expect(screen.getByText("Page content")).toBeVisible();
-    else expect(screen.queryByText("Page content")).not.toBeInTheDocument();
-  });
+  ])(
+    "opens Costs to a member when they administer a team (%s)",
+    (isTeamAdmin, opens) => {
+      signInAs(predefinedPermissionsMap.member);
+      vi.mocked(useTeamLimitAccess).mockReturnValue({
+        isTeamAdmin,
+        isTeamAdminPending: false,
+      } as ReturnType<typeof useTeamLimitAccess>);
+      renderAt("/llm/costs");
+      if (opens) expect(screen.getByText("Page content")).toBeVisible();
+      else expect(screen.queryByText("Page content")).not.toBeInTheDocument();
+    },
+  );
 
   it.each([
     [{ log: ["read"] }, "/logs", true],
@@ -157,16 +163,15 @@ describe("WithPagePermissions", () => {
     [{ clientConnection: ["read"] }, "/connections/logs", false],
     [{ guardrailsLog: ["read"] }, "/consults/logs", true],
     [{ log: ["read"] }, "/consults/logs", false],
-  ] as [
-    Permissions,
-    string,
-    boolean,
-  ][])("opens Logs with any log type's read access (%o at %s: %s)", (permissions, pathname, opens) => {
-    signInAs(permissions);
-    renderAt(pathname);
-    if (opens) expect(screen.getByText("Page content")).toBeVisible();
-    else expect(screen.queryByText("Page content")).not.toBeInTheDocument();
-  });
+  ] as [Permissions, string, boolean][])(
+    "opens Logs with any log type's read access (%o at %s: %s)",
+    (permissions, pathname, opens) => {
+      signInAs(permissions);
+      renderAt(pathname);
+      if (opens) expect(screen.getByText("Page content")).toBeVisible();
+      else expect(screen.queryByText("Page content")).not.toBeInTheDocument();
+    },
+  );
 
   it("keeps the other chat pages behind the check", () => {
     signInAs(null);

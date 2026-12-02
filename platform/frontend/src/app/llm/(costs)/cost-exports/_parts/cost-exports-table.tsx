@@ -105,7 +105,7 @@ export function CostExportsTable(props: {
     onBulkDelete,
   } = props;
   const now = useNow();
-  const { searchParams, updateQueryParams } = useDataTableQueryParams();
+  const { searchParams, setFilters } = useDataTableQueryParams();
   const search = searchParams.get("search") || "";
   const statusFilter = (searchParams.get("status") || ALL) as Health | "all";
   const destinationFilter = searchParams.get("destination") || ALL;
@@ -114,11 +114,10 @@ export function CostExportsTable(props: {
     statusFilter !== ALL ||
     destinationFilter !== ALL;
   const clearFilters = () =>
-    updateQueryParams({
+    setFilters({
       search: null,
       status: null,
       destination: null,
-      page: "1",
     });
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -188,7 +187,7 @@ export function CostExportsTable(props: {
     rows: filtered,
     getId: (row) => row.costExport.id,
     filterSignature: `${search}|${statusFilter}|${destinationFilter}`,
-    matchDescription: hasActiveFilters ? "match these filters" : "exist",
+    matchDescription: hasActiveFilters ? "match these filters" : null,
   });
   const selected = selectedRows.map((row) => row.costExport);
   const runBulk = async (
@@ -347,9 +346,8 @@ export function CostExportsTable(props: {
             <FilterSelect
               value={destinationFilter}
               onValueChange={(value) =>
-                updateQueryParams({
+                setFilters({
                   destination: value === ALL ? null : value,
-                  page: "1",
                 })
               }
               inactiveValue={ALL}
@@ -381,9 +379,8 @@ export function CostExportsTable(props: {
             <FilterSelect
               value={statusFilter}
               onValueChange={(value) =>
-                updateQueryParams({
+                setFilters({
                   status: value === ALL ? null : value,
-                  page: "1",
                 })
               }
               inactiveValue={ALL}
@@ -463,6 +460,7 @@ export function CostExportsTable(props: {
         </PermissionButton>
       </BulkActions>
       <DataTable
+        urlPagination
         columns={columns}
         data={filtered}
         isLoading={isLoading && exports.length === 0}
@@ -750,7 +748,7 @@ function StatusCell({
         <HoverCard openDelay={150} closeDelay={100}>
           <HoverCardTrigger asChild>
             <p
-              // biome-ignore lint/a11y/noNoninteractiveTabindex: focus opens the error card for keyboard users
+              // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- focus opens the error card for keyboard users
               tabIndex={0}
               className="mt-0.5 cursor-help truncate pl-5 text-xs text-red-700/80 underline decoration-dotted underline-offset-2 outline-none dark:text-red-400/80"
             >

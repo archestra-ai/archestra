@@ -3,7 +3,6 @@ import { expect, test } from "vitest";
 import { useMswServer } from "@/test/msw";
 import { fetchLiteLlmMetadata } from "./litellm";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper
 const server = useMswServer();
 const params = {
   baseUrl: "https://gateway.example.test/proxy/v1/",
@@ -191,41 +190,37 @@ test("an alias accepts only the levels all of its deployments accept", async () 
   expect(reasoningEfforts.get("partly-known")).toBeNull();
 });
 
-test.each([
-  0,
-  -1,
-  1.5,
-  "64000",
-  null,
-  true,
-  2 ** 31,
-])("does not treat invalid output limit %s as a known limit", async (max_output_tokens) => {
-  server.use(
-    http.get("https://gateway.example.test/proxy/v1/model/info", () =>
-      HttpResponse.json({
-        data: [{ model_name: "alias", model_info: { max_output_tokens } }],
-      }),
-    ),
-  );
-  const { outputLimits } = await fetchLiteLlmMetadata(params);
-  expect(outputLimits.get("alias")).toBeNull();
-});
+test.each([0, -1, 1.5, "64000", null, true, 2 ** 31])(
+  "does not treat invalid output limit %s as a known limit",
+  async (max_output_tokens) => {
+    server.use(
+      http.get("https://gateway.example.test/proxy/v1/model/info", () =>
+        HttpResponse.json({
+          data: [{ model_name: "alias", model_info: { max_output_tokens } }],
+        }),
+      ),
+    );
+    const { outputLimits } = await fetchLiteLlmMetadata(params);
+    expect(outputLimits.get("alias")).toBeNull();
+  },
+);
 
-test.each([
-  401, 403, 404, 500,
-])("metadata HTTP %i leaves ordinary discovery available", async (status) => {
-  server.use(
-    http.get(
-      "https://gateway.example.test/proxy/v1/model/info",
-      () => new HttpResponse(null, { status }),
-    ),
-  );
-  expect(await fetchLiteLlmMetadata(params)).toEqual({
-    prices: new Map(),
-    outputLimits: new Map(),
-    reasoningEfforts: new Map(),
-  });
-});
+test.each([401, 403, 404, 500])(
+  "metadata HTTP %i leaves ordinary discovery available",
+  async (status) => {
+    server.use(
+      http.get(
+        "https://gateway.example.test/proxy/v1/model/info",
+        () => new HttpResponse(null, { status }),
+      ),
+    );
+    expect(await fetchLiteLlmMetadata(params)).toEqual({
+      prices: new Map(),
+      outputLimits: new Map(),
+      reasoningEfforts: new Map(),
+    });
+  },
+);
 
 test("invalid JSON and incompatible payloads do not break discovery", async () => {
   for (const body of [

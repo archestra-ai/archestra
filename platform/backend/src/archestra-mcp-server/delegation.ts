@@ -663,6 +663,7 @@ export async function handleDelegation(
     // to be revised against the reason it was held.
     let history: ModelMessage[] = [];
     let turn = task;
+    // oxlint-disable-next-line oxc/no-accumulating-spread -- the loop runs at most SUBAGENT_RETURN_REVISIONS + 1 times
     for (let attempt = 0; attempt <= SUBAGENT_RETURN_REVISIONS; attempt++) {
       const result = await executeA2AMessage({
         ...run,

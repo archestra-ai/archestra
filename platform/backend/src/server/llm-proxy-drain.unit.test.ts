@@ -223,77 +223,78 @@ test.each([
     expectedStatus: 200,
   },
   { clockShiftMs: -3_600_000, graceMs: 5, elapsedMs: 6, expectedStatus: 503 },
-])("drain admission uses elapsed time after a $clockShiftMs ms wall-clock correction", async ({
-  clockShiftMs,
-  graceMs,
-  elapsedMs,
-  expectedStatus,
-}) => {
-  const app = createApp();
-  const drain = registerLlmProxyDrain(app, graceMs);
-  const paths = ["/v1/mcp/agent", "/v1/openai/chat/completions"];
-  for (const path of paths) app.post(path, async () => ({ completed: true }));
-  await app.ready();
-  const wallTime = Date.now();
-  const elapsedClock = vi.spyOn(performance, "now").mockReturnValue(1000);
-  const wallClock = vi.spyOn(Date, "now").mockReturnValue(wallTime);
-  try {
-    drain.beginShutdown();
-    wallClock.mockReturnValue(wallTime + clockShiftMs);
-    elapsedClock.mockReturnValue(1000 + elapsedMs);
-    await withDrainScope(async () => {
-      for (const path of paths) {
-        const response = await app.inject({
-          method: "POST",
-          url: path,
-          headers: internalCallHeader(),
-        });
-        expect(
-          response.statusCode,
-          "Wall-clock corrections must not move the elapsed admission deadline",
-        ).toBe(expectedStatus);
-      }
-    });
-  } finally {
-    wallClock.mockRestore();
-    elapsedClock.mockRestore();
-  }
-});
+])(
+  "drain admission uses elapsed time after a $clockShiftMs ms wall-clock correction",
+  async ({ clockShiftMs, graceMs, elapsedMs, expectedStatus }) => {
+    const app = createApp();
+    const drain = registerLlmProxyDrain(app, graceMs);
+    const paths = ["/v1/mcp/agent", "/v1/openai/chat/completions"];
+    for (const path of paths) app.post(path, async () => ({ completed: true }));
+    await app.ready();
+    const wallTime = Date.now();
+    const elapsedClock = vi.spyOn(performance, "now").mockReturnValue(1000);
+    const wallClock = vi.spyOn(Date, "now").mockReturnValue(wallTime);
+    try {
+      drain.beginShutdown();
+      wallClock.mockReturnValue(wallTime + clockShiftMs);
+      elapsedClock.mockReturnValue(1000 + elapsedMs);
+      await withDrainScope(async () => {
+        for (const path of paths) {
+          const response = await app.inject({
+            method: "POST",
+            url: path,
+            headers: internalCallHeader(),
+          });
+          expect(
+            response.statusCode,
+            "Wall-clock corrections must not move the elapsed admission deadline",
+          ).toBe(expectedStatus);
+        }
+      });
+    } finally {
+      wallClock.mockRestore();
+      elapsedClock.mockRestore();
+    }
+  },
+);
 
 test.each([
   OPENAPPA_ARCHESTRA_ANNOTATOR_PATH,
   GUARDRAILS_NOOP_ANNOTATOR_PATH,
   `${OPENAPPA_HELPERS_PREFIX}/:installId/:externalName`,
-])("admits the runtime's %s consult only while admitted work runs before the deadline", async (route) => {
-  const app = createApp();
-  const drain = registerLlmProxyDrain(app, 1000);
-  const started = gate();
-  const finish = gate();
-  app.post("/v1/openai/chat/completions", async () => {
-    started.resolve();
-    await finish.promise;
-    return { completed: true };
-  });
-  app.post(route, async () => ({ consulted: true }));
-  app.post("/api/other", async () => ({ completed: true }));
-  const url = await app.listen({ host: "127.0.0.1", port: 0 });
-  const path = route
-    .replace(":installId", "install")
-    .replace(":externalName", "helper");
-  const admitted = fetch(`${url}/v1/openai/chat/completions`, {
-    method: "POST",
-  });
-  await started.promise;
-  drain.beginShutdown();
-  expect((await fetch(`${url}${path}`, { method: "POST" })).status).toBe(200);
-  expect((await fetch(`${url}/api/other`, { method: "POST" })).status).toBe(
-    503,
-  );
-  finish.resolve();
-  expect((await admitted).status).toBe(200);
-  await setImmediate();
-  expect((await fetch(`${url}${path}`, { method: "POST" })).status).toBe(503);
-});
+])(
+  "admits the runtime's %s consult only while admitted work runs before the deadline",
+  async (route) => {
+    const app = createApp();
+    const drain = registerLlmProxyDrain(app, 1000);
+    const started = gate();
+    const finish = gate();
+    app.post("/v1/openai/chat/completions", async () => {
+      started.resolve();
+      await finish.promise;
+      return { completed: true };
+    });
+    app.post(route, async () => ({ consulted: true }));
+    app.post("/api/other", async () => ({ completed: true }));
+    const url = await app.listen({ host: "127.0.0.1", port: 0 });
+    const path = route
+      .replace(":installId", "install")
+      .replace(":externalName", "helper");
+    const admitted = fetch(`${url}/v1/openai/chat/completions`, {
+      method: "POST",
+    });
+    await started.promise;
+    drain.beginShutdown();
+    expect((await fetch(`${url}${path}`, { method: "POST" })).status).toBe(200);
+    expect((await fetch(`${url}/api/other`, { method: "POST" })).status).toBe(
+      503,
+    );
+    finish.resolve();
+    expect((await admitted).status).toBe(200);
+    await setImmediate();
+    expect((await fetch(`${url}${path}`, { method: "POST" })).status).toBe(503);
+  },
+);
 
 test("refuses the runtime's consults past the drain deadline even while work runs", async () => {
   const app = createApp();
@@ -567,47 +568,47 @@ test("preserves http-proxy's synchronous undefined return while upstream is pend
   await close;
 });
 
-test.each([
-  "onRequest",
-  "preHandler",
-] as const)("an aborted request cannot run its handler after a delayed %s completes", async (hook) => {
-  const app = createApp();
-  registerLlmProxyDrain(app, 1000);
-  const hookEntered = gate();
-  const finishHook = gate();
-  const hookFinished = gate();
-  const responseClosed = gate();
-  let dependencyClosed = false;
-  let handlerCalls = 0;
-  app.addHook("onClose", async () => {
-    dependencyClosed = true;
-  });
-  app.addHook(hook, async (_request, reply) => {
-    reply.raw.once("close", responseClosed.resolve);
-    hookEntered.resolve();
-    await finishHook.promise;
-    hookFinished.resolve();
-  });
-  app.get("/v1/openai/completion", () => {
-    handlerCalls++;
-    return { dependencyClosed };
-  });
-  const url = await app.listen({ host: "127.0.0.1", port: 0 });
-  const abort = new AbortController();
-  const response = fetch(`${url}/v1/openai/completion`, {
-    signal: abort.signal,
-  }).catch(() => undefined);
-  await hookEntered.promise;
-  abort.abort();
-  await response;
-  await responseClosed.promise;
-  await app.close();
-  expect(dependencyClosed).toBe(true);
-  finishHook.resolve();
-  await hookFinished.promise;
-  await setImmediate();
-  expect(handlerCalls).toBe(0);
-});
+test.each(["onRequest", "preHandler"] as const)(
+  "an aborted request cannot run its handler after a delayed %s completes",
+  async (hook) => {
+    const app = createApp();
+    registerLlmProxyDrain(app, 1000);
+    const hookEntered = gate();
+    const finishHook = gate();
+    const hookFinished = gate();
+    const responseClosed = gate();
+    let dependencyClosed = false;
+    let handlerCalls = 0;
+    app.addHook("onClose", async () => {
+      dependencyClosed = true;
+    });
+    app.addHook(hook, async (_request, reply) => {
+      reply.raw.once("close", responseClosed.resolve);
+      hookEntered.resolve();
+      await finishHook.promise;
+      hookFinished.resolve();
+    });
+    app.get("/v1/openai/completion", () => {
+      handlerCalls++;
+      return { dependencyClosed };
+    });
+    const url = await app.listen({ host: "127.0.0.1", port: 0 });
+    const abort = new AbortController();
+    const response = fetch(`${url}/v1/openai/completion`, {
+      signal: abort.signal,
+    }).catch(() => undefined);
+    await hookEntered.promise;
+    abort.abort();
+    await response;
+    await responseClosed.promise;
+    await app.close();
+    expect(dependencyClosed).toBe(true);
+    finishHook.resolve();
+    await hookFinished.promise;
+    await setImmediate();
+    expect(handlerCalls).toBe(0);
+  },
+);
 
 test("bounds a stalled stream and closes its real socket at the deadline", async () => {
   const app = createApp();

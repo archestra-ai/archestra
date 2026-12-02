@@ -10,8 +10,6 @@ import {
   ShieldX,
   TriangleAlert,
 } from "lucide-react";
-import Link from "next/link";
-import { useSearchParams } from "next/navigation";
 import {
   type ComponentProps,
   createContext,
@@ -24,6 +22,7 @@ import {
 } from "react";
 import { toConsultView } from "@/app/consults/logs/_parts/consult-details";
 import { CodeBlock } from "@/components/ai-elements/code-block";
+import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import {
@@ -36,9 +35,10 @@ import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
 import { useSessionToolCallAskers } from "@/lib/interactions/interaction.query";
 import { LLM_LOG_FOCUS_PARAM } from "@/lib/interactions/llm-log-links";
+import { useSearchParams } from "@/lib/navigation";
+import { useSessionYells } from "@/lib/openappa-yells.query";
 import { useSessionConsults } from "@/lib/openappa/external-consults.query";
 import { useSessionLabelChanges } from "@/lib/openappa/label-changes.query";
-import { useSessionYells } from "@/lib/openappa-yells.query";
 import { cn } from "@/lib/utils/tailwind";
 import { ConsultDetails } from "./consult-details";
 import {

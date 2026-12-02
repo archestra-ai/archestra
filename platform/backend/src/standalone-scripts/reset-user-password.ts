@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noConsole: standalone operator CLI — uses console for TTY UX
+// oxlint-disable no-console -- standalone operator CLI — uses console for TTY UX
 /**
  * User password-reset CLI.
  *

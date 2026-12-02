@@ -44,7 +44,6 @@ const UNTRUSTED =
 let signingKey: CryptoKey;
 let publicJwk: JWK;
 
-// biome-ignore lint/correctness/useHookAtTopLevel: registers test lifecycle hooks, not a React hook
 useMswServer(
   http.get(`${ISSUER}/.well-known/openid-configuration`, () =>
     HttpResponse.json({
@@ -144,26 +143,26 @@ describe("POST /api/auth/oauth2/token with a client assertion", () => {
       claims: { repository: "acme/other" },
       reason: "claim_mismatch:repository",
     },
-  ])("refuses a token whose $name does not match", async ({
-    claims,
-    reason,
-  }) => {
-    const result = await assertAs(await oidcToken(claims));
+  ])(
+    "refuses a token whose $name does not match",
+    async ({ claims, reason }) => {
+      const result = await assertAs(await oidcToken(claims));
 
-    expect(result.statusCode).toBe(401);
-    expect(result.json()).toEqual({
-      error: "invalid_client",
-      error_description: UNTRUSTED,
-    });
-    const [row] = await auditRows();
-    expect(row).toMatchObject({
-      outcome: "denied",
-      after: {
-        reason: "no_matching_credential",
-        mismatches: [{ federatedCredentialId: credentialId, reason }],
-      },
-    });
-  });
+      expect(result.statusCode).toBe(401);
+      expect(result.json()).toEqual({
+        error: "invalid_client",
+        error_description: UNTRUSTED,
+      });
+      const [row] = await auditRows();
+      expect(row).toMatchObject({
+        outcome: "denied",
+        after: {
+          reason: "no_matching_credential",
+          mismatches: [{ federatedCredentialId: credentialId, reason }],
+        },
+      });
+    },
+  );
 
   test("refuses a token signed by a key the issuer does not publish", async () => {
     const { privateKey } = await generateKeyPair("RS256");

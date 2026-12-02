@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ExpirySelect } from "./expiry-select";
+import { ExpirySelect, formatExpiry } from "./expiry-select";
 
 function Harness() {
   const [value, setValue] = useState<Date | null>(
@@ -18,7 +18,25 @@ function Harness() {
   );
 }
 
+function EmptyHarness() {
+  const [value, setValue] = useState<Date | null>(null);
+  return (
+    <>
+      <ExpirySelect value={value} onChange={setValue} />
+      <output aria-label="Saved expiration">
+        {value?.toISOString() ?? "never"}
+      </output>
+    </>
+  );
+}
+
 describe("ExpirySelect", () => {
+  it("shows custom expiry times in the local hour cycle", () => {
+    const date = new Date(2026, 6, 1, 17, 5);
+    expect(formatExpiry(date, "en-US")).toMatch(/05:05\sPM$/);
+    expect(formatExpiry(date, "en-GB")).toMatch(/17:05$/);
+  });
+
   beforeEach(() => {
     // Freeze calendar time while leaving user-event and popover timers real.
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -44,7 +62,7 @@ describe("ExpirySelect", () => {
     );
     await user.click(screen.getByRole("button", { name: "Done" }));
     expect(screen.getByRole("button", { name: "Expires" })).toHaveTextContent(
-      "13:45",
+      "01:45 PM",
     );
     expect(screen.queryByLabelText("Time")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Expires" }));
@@ -59,5 +77,22 @@ describe("ExpirySelect", () => {
       screen.getByLabelText("Saved expiration").textContent ?? "",
     ).getTime();
     expect(saved - before).toBe(7 * 86400000);
+  });
+
+  it("starts a first picked day at a time that is still ahead", async () => {
+    const user = userEvent.setup();
+    // Half past the hour: the current hour's start is already behind.
+    vi.setSystemTime(new Date(2026, 0, 15, 9, 30));
+    render(<EmptyHarness />);
+
+    await user.click(screen.getByRole("button", { name: "Expires" }));
+    expect(screen.getByLabelText("Time")).toHaveValue("10:00");
+    await user.click(screen.getByRole("button", { name: /15/ }));
+
+    const saved = new Date(
+      screen.getByLabelText("Saved expiration").textContent ?? "",
+    );
+    expect(saved.getTime()).toBeGreaterThan(Date.now());
+    expect([saved.getHours(), saved.getMinutes()]).toEqual([10, 0]);
   });
 });

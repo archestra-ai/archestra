@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   DEFAULT_APP_NAME,
+  DEFAULT_RESOURCE_ACCESS_RELATIONS,
   isIntegrationHidden,
   legacyMcpClientServerNames,
   OPENCODE_PRIMARY_PROVIDERS,
@@ -49,6 +50,7 @@ import {
   UserModel,
   VirtualApiKeyModel,
 } from "@/models";
+import ResourcePermissionSubjectModel from "@/models/resource-permission-subject";
 import { openappaEnabled } from "@/openappa/service";
 import { pluginDeliveryBudgetError } from "@/plugins/delivery-budget";
 import {
@@ -92,6 +94,7 @@ import {
   CursorHookRequestSchema,
   handleCursorHook,
 } from "@/services/cursor-guardrails-hooks";
+import { assertPersonalSubscriptionAllowed } from "@/services/integration-overrides";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { resolveVirtualKeyProviderMappings } from "@/services/virtual-key-providers";
 import {
@@ -713,6 +716,22 @@ const connectionSetupRoutes: FastifyPluginAsyncZod = async (fastify) => {
       let llmProxyId: string | null = null;
       if (provider || allPrimary) {
         assertConnectLlmProxyEnabled(organization);
+        if (proxyAuth === "native-session") {
+          await assertPersonalSubscriptionAllowed({
+            organizationId,
+            provider: "xai",
+          });
+        }
+        if (
+          clientId === "claude-desktop" &&
+          proxyAuth === "provider-key" &&
+          provider === "anthropic"
+        ) {
+          await assertPersonalSubscriptionAllowed({
+            organizationId,
+            provider: "anthropic",
+          });
+        }
         llmProxyId = (
           await requireLlmProxyAccess({ organizationId, userId: user.id })
         ).id;
@@ -955,7 +974,11 @@ const connectionSetupRoutes: FastifyPluginAsyncZod = async (fastify) => {
         clientId !== "grok-build" &&
         organization.connectionPluginsEnabled
       ) {
-        // Every deliverable plugin the user may use, and no other: the
+        // Every deliverable plugin the user may use among those the Plugins
+        // list shows them: their own, those shared with them, and those
+        // shared with the organization. A plugin an admin reaches only
+        // through organization-wide authority (someone's unshared draft) is
+        // not installed unasked; it can still be named explicitly above. The
         // budget applies to what this user installs, not the whole catalog.
         const canUse = await pluginUseChecker({
           userId: user.id,
@@ -965,6 +988,11 @@ const connectionSetupRoutes: FastifyPluginAsyncZod = async (fastify) => {
           organizationId,
           clientType: clientId,
           platform: resolvePluginPlatform(platform),
+          access: await ResourcePermissionSubjectModel.resolveAccessFilter({
+            userId: user.id,
+            organizationId,
+            relations: DEFAULT_RESOURCE_ACCESS_RELATIONS,
+          }),
         });
         const ids = deliverable
           .map((plugin) => plugin.id)

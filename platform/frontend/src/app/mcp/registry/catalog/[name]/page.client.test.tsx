@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
-import { usePathname, useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { usePathname, useSearchParams } from "@/lib/navigation";
 import { McpRegistryServerDetailPage } from "./page.client";
 
 const mockUseMcpRegistryServer = vi.fn();
@@ -12,7 +12,7 @@ vi.mock("@/lib/mcp/external-mcp-catalog.query", () => ({
 vi.mock("./readme-markdown", () => ({
   ReadmeMarkdown: ({ content }: { content: string }) => <pre>{content}</pre>,
 }));
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/hooks/use-app-name", () => ({
   useAppName: () => "Archestra",
 }));

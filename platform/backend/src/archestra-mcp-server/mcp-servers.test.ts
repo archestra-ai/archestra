@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noExplicitAny: test
+// oxlint-disable typescript/no-explicit-any -- test
 
 import {
   ADMIN_ROLE_NAME,
@@ -622,7 +622,7 @@ spec:
     makeOrganization,
     makeUser,
   }) => {
-    const { context, organizationId, userId } = await makeContext("editor", {
+    const { context, organizationId } = await makeContext("editor", {
       makeAgent,
       makeMember,
       makeOrganization,
@@ -685,56 +685,59 @@ spec:
     ).toBeFalsy();
   });
 
-  test.for([
-    "create",
-    "edit",
-  ])("an editor cannot inject Secret references through the %s tool", async (operation, {
-    makeAgent,
-    makeMember,
-    makeOrganization,
-    makeUser,
-    makeInternalMcpCatalog,
-  }) => {
-    const { context, organizationId, userId } = await makeContext("editor", {
-      makeAgent,
-      makeMember,
-      makeOrganization,
-      makeUser,
-    });
-    const catalog = await makeInternalMcpCatalog({
-      organizationId,
-
-      serverType: "local",
-    });
-    const result = await executeArchestraTool(
-      operation === "create" ? CREATE_TOOL : EDIT_TOOL,
+  test.for(["create", "edit"])(
+    "an editor cannot inject Secret references through the %s tool",
+    async (
+      operation,
       {
-        ...(operation === "create"
-          ? {
-              name: "Secret Reference Attempt",
-              serverType: "local",
-              command: "node",
-            }
-          : { id: catalog.id }),
-        envFrom: [{ type: "secret", name: "platform-secret", prefix: "" }],
+        makeAgent,
+        makeMember,
+        makeOrganization,
+        makeUser,
+        makeInternalMcpCatalog,
       },
-      context,
-    );
-    expect(result.isError).toBe(true);
-    expect(JSON.stringify(result.content)).toContain(
-      "configure-deployment-spec",
-    );
-    expect(
-      (await InternalMcpCatalogModel.findById(catalog.id))?.localConfig
-        ?.envFrom ?? [],
-    ).toEqual([]);
-    expect(
-      await InternalMcpCatalogModel.findRootByNameInOrg({
-        name: "Secret Reference Attempt",
+    ) => {
+      const { context, organizationId } = await makeContext("editor", {
+        makeAgent,
+        makeMember,
+        makeOrganization,
+        makeUser,
+      });
+      const catalog = await makeInternalMcpCatalog({
         organizationId,
-      }),
-    ).toBeFalsy();
-  });
+
+        serverType: "local",
+      });
+      const result = await executeArchestraTool(
+        operation === "create" ? CREATE_TOOL : EDIT_TOOL,
+        {
+          ...(operation === "create"
+            ? {
+                name: "Secret Reference Attempt",
+                serverType: "local",
+                command: "node",
+              }
+            : { id: catalog.id }),
+          envFrom: [{ type: "secret", name: "platform-secret", prefix: "" }],
+        },
+        context,
+      );
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result.content)).toContain(
+        "configure-deployment-spec",
+      );
+      expect(
+        (await InternalMcpCatalogModel.findById(catalog.id))?.localConfig
+          ?.envFrom ?? [],
+      ).toEqual([]);
+      expect(
+        await InternalMcpCatalogModel.findRootByNameInOrg({
+          name: "Secret Reference Attempt",
+          organizationId,
+        }),
+      ).toBeFalsy();
+    },
+  );
 
   test("an admin can set deployment YAML through edit_mcp_config", async ({
     makeAgent,

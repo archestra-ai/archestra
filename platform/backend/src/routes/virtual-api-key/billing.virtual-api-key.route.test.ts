@@ -19,9 +19,8 @@ describe("virtual key billing team and spend cap", () => {
       Object.assign(request, { user: caller, organizationId });
     });
     registerAuditLogHook(app);
-    const { default: virtualApiKeysRoutes } = await import(
-      "./virtual-api-key.routes"
-    );
+    const { default: virtualApiKeysRoutes } =
+      await import("./virtual-api-key.routes");
     await app.register(virtualApiKeysRoutes);
   });
 

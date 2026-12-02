@@ -1097,6 +1097,56 @@ describe("auth routes", () => {
     });
   });
 
+  describe("GET /api/auth/oauth2/authorize with a redirect_uri no client may register", () => {
+    const authorize = (redirectUri: string) =>
+      app.inject({
+        method: "GET",
+        url: `/api/auth/oauth2/authorize?${new URLSearchParams({
+          client_id: "test",
+          response_type: "code",
+          redirect_uri: redirectUri,
+          state: "s1",
+        })}`,
+      });
+
+    test("shows the error page instead of asking the provider, which would redirect to that URI", async () => {
+      vi.mocked(betterAuth.handler).mockClear();
+
+      for (const redirectUri of [
+        "javascript:alert(1)",
+        "http://example.com/callback",
+        "https://app.example.com/callback#token",
+      ]) {
+        const response = await authorize(redirectUri);
+
+        expect(response.statusCode).toBe(302);
+        const location = new URL(String(response.headers.location));
+        expect(location.origin + location.pathname).toBe(
+          `${config.frontendBaseUrl}/api/auth/error`,
+        );
+        expect(location.searchParams.get("error")).toBe("invalid_request");
+        expect(location.searchParams.get("error_description")).toContain(
+          "redirect_uri: ",
+        );
+      }
+      expect(betterAuth.handler).not.toHaveBeenCalled();
+    });
+
+    test("still hands a usable redirect_uri to the provider", async () => {
+      vi.mocked(betterAuth.handler).mockResolvedValue(
+        new Response(null, {
+          status: 302,
+          headers: { location: "http://localhost:3000/consent" },
+        }),
+      );
+
+      const response = await authorize("http://127.0.0.1:53682/callback");
+
+      expect(betterAuth.handler).toHaveBeenCalledTimes(1);
+      expect(response.headers.location).toBe("http://localhost:3000/consent");
+    });
+  });
+
   describe("dynamic client registration toggle", () => {
     let dcrOriginal: boolean;
 

@@ -51,11 +51,10 @@ ${WINDOWS_DESKTOP_PROCESSES}
       { quitsOn: "session", expected: "window,session" },
       { quitsOn: "stop", expected: "window,session,stop" },
       { quitsOn: "never", expected: "window,session,stop,throws" },
-    ])("Close-Desktop escalates until Desktop quits on $quitsOn", async ({
-      quitsOn,
-      expected,
-    }) => {
-      const script = `
+    ])(
+      "Close-Desktop escalates until Desktop quits on $quitsOn",
+      async ({ quitsOn, expected }) => {
+        const script = `
 ${WINDOWS_DESKTOP_CLOSE}
 $script:steps = @()
 $script:running = $true
@@ -68,13 +67,14 @@ function Stop-Process { param([Parameter(ValueFromPipeline)]$InputObject, [switc
 try { Close-Desktop } catch { $script:steps += 'throws' }
 $script:steps -join ','
 `;
-      const { stdout } = await exec("pwsh", [
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        script,
-      ]);
-      expect(stdout.trim()).toBe(expected);
-    });
+        const { stdout } = await exec("pwsh", [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          script,
+        ]);
+        expect(stdout.trim()).toBe(expected);
+      },
+    );
   },
 );

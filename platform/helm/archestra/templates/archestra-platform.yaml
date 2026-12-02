@@ -72,8 +72,11 @@ metadata:
 spec:
   type: {{ .Values.archestra.service.type | default "ClusterIP" }}
   ports:
+    # Deprecated: the API's former port. It reaches the same server as port
+    # 3000 below, which answers the web app and the API. Kept so ingresses,
+    # agents and clients configured for 9000 keep working.
     - port: 9000
-      targetPort: backend
+      targetPort: http
       protocol: TCP
       name: backend
       {{- if and (eq (.Values.archestra.service.type | default "ClusterIP") "NodePort") .Values.archestra.service.nodePorts.backend }}
@@ -87,7 +90,7 @@ spec:
       nodePort: {{ .Values.archestra.service.nodePorts.metrics }}
       {{- end }}
     - port: 3000
-      targetPort: frontend
+      targetPort: http
       protocol: TCP
       name: frontend
       {{- if and (eq (.Values.archestra.service.type | default "ClusterIP") "NodePort") .Values.archestra.service.nodePorts.frontend }}
@@ -168,14 +171,17 @@ spec:
           {{- include "archestra-platform.vaultSecretsCommand" (include "archestra-platform.vaultEntrypoint" .) | nindent 10 }}
           {{- end }}
           ports:
-            - name: backend
-              containerPort: 9000
+            # The web app and the API.
+            - name: http
+              containerPort: 3000
               protocol: TCP
             - name: metrics
               containerPort: 9050
               protocol: TCP
-            - name: frontend
-              containerPort: 3000
+            # Deprecated: the same server on the API's former port, for
+            # clients that dial the pod directly.
+            - name: api-deprecated
+              containerPort: 9000
               protocol: TCP
             {{- if .Values.archestra.publicEndpointsPort }}
             - name: public-api
@@ -205,7 +211,7 @@ spec:
           startupProbe:
             httpGet:
               path: /health
-              port: backend
+              port: http
             initialDelaySeconds: {{ .Values.archestra.probes.startup.initialDelaySeconds }}
             periodSeconds: {{ .Values.archestra.probes.startup.periodSeconds }}
             timeoutSeconds: {{ .Values.archestra.probes.startup.timeoutSeconds }}
@@ -214,7 +220,7 @@ spec:
           livenessProbe:
             httpGet:
               path: /health
-              port: backend
+              port: http
             periodSeconds: {{ .Values.archestra.probes.liveness.periodSeconds }}
             timeoutSeconds: {{ .Values.archestra.probes.liveness.timeoutSeconds }}
             failureThreshold: {{ .Values.archestra.probes.liveness.failureThreshold }}
@@ -224,7 +230,7 @@ spec:
           readinessProbe:
             httpGet:
               path: /ready
-              port: backend
+              port: http
             periodSeconds: {{ .Values.archestra.probes.readiness.periodSeconds }}
             timeoutSeconds: {{ .Values.archestra.probes.readiness.timeoutSeconds }}
             failureThreshold: {{ .Values.archestra.probes.readiness.failureThreshold }}

@@ -33,7 +33,7 @@ function TestWrapper({
   identityProviderId?: string;
 }) {
   const form = useForm<IdentityProviderFormValues>({
-    // biome-ignore lint/suspicious/noExplicitAny: test setup
+    // oxlint-disable-next-line typescript/no-explicit-any -- test setup
     resolver: zodResolver(IdentityProviderFormSchema as any),
     defaultValues: {
       providerId,
@@ -77,7 +77,7 @@ describe("TeamSyncConfigForm", () => {
     const user = userEvent.setup();
     render(<TestWrapper providerId="Okta" identityProviderId="idp-1" />);
     expect(await screen.findByText("1 groups extracted")).toBeInTheDocument();
-    const template = screen.getByLabelText("Groups Handlebars Template");
+    const template = screen.getByLabelText("Groups Handlebars template");
     // Assert evaluated output, not the same text in the template code sample.
     await user.click(template);
     await user.paste("custom-{{groups.[0]}}");
@@ -89,9 +89,9 @@ describe("TeamSyncConfigForm", () => {
       await screen.findByText("Default extraction from the sign-in data."),
     ).toBeInTheDocument();
     await user.click(
-      screen.getByRole("checkbox", { name: "Enable Team Sync" }),
+      screen.getByRole("checkbox", { name: "Enable team sync" }),
     );
-    expect(await screen.findByText("Team Sync is off")).toBeInTheDocument();
+    expect(await screen.findByText("Team sync is off")).toBeInTheDocument();
     expect(screen.queryByText("1 groups extracted")).not.toBeInTheDocument();
   });
 });

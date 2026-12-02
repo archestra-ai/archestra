@@ -2,14 +2,13 @@
 title: "Account Security"
 description: "Two-factor authentication, session lifetime caps, and CLI account recovery"
 order: 5
+enterprise: "two-factor authentication and organization session policies"
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
 <!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Enforce two-factor authentication (2FA) and session expiration for email/password accounts, and recover locked-out users from the command line.
-
-Two-factor authentication and organization session policies are enterprise features. See [Pricing](/pricing).
 
 ## Two-Factor Authentication
 

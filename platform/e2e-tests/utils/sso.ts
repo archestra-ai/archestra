@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noConsole: we use console.log for retry logging in this file
+// oxlint-disable no-console -- we use console.log for retry logging in this file
 import type { Page } from "@playwright/test";
 import {
   KC_MEMBER_USER,

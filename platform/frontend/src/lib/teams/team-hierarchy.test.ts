@@ -1,6 +1,10 @@
 // @vitest-environment node
 import { describe, expect, test } from "vitest";
-import { formatTeamPath, getTeamDescendantIds } from "./team-hierarchy";
+import {
+  describeSubTeamsLeftBehind,
+  formatTeamPath,
+  getTeamDescendantIds,
+} from "./team-hierarchy";
 
 const teams = [
   { id: "root", name: "Company", parentId: null },
@@ -33,5 +37,35 @@ describe("team hierarchy", () => {
 
     expect(getTeamDescendantIds(cyclic, "a")).toEqual(["b"]);
     expect(formatTeamPath(cyclic, "a")).toBe("B / A");
+  });
+
+  test("names the direct sub-teams a deleted team leaves behind", () => {
+    // Only "group" sits directly under "root"; its own children keep it as
+    // their parent.
+    expect(describeSubTeamsLeftBehind({ teams, deletedIds: ["root"] })).toBe(
+      'Its sub-team "Product" becomes a top-level team and stops inheriting access through it.',
+    );
+    expect(describeSubTeamsLeftBehind({ teams, deletedIds: ["group"] })).toBe(
+      '2 sub-teams ("Platform", "Design") become top-level teams and stop inheriting access through their parent.',
+    );
+    // Several teams deleted at once: no single team for "its" to mean.
+    expect(
+      describeSubTeamsLeftBehind({ teams, deletedIds: ["root", "other"] }),
+    ).toBe(
+      'The sub-team "Product" becomes a top-level team and stops inheriting access through its parent.',
+    );
+  });
+
+  test("says nothing when no sub-team is left behind", () => {
+    expect(
+      describeSubTeamsLeftBehind({ teams, deletedIds: ["other"] }),
+    ).toBeNull();
+    // A sub-team deleted together with its parent is not left behind.
+    expect(
+      describeSubTeamsLeftBehind({
+        teams,
+        deletedIds: ["group", "team", "sibling"],
+      }),
+    ).toBeNull();
   });
 });

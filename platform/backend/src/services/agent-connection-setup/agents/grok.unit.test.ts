@@ -200,20 +200,23 @@ test.each([
   "user_setting = true",
   "",
   '[models]\ndefault = "user-model"\nweb_search = "user-search"\nallowed_models = ["user-*"]\ntemperature = 0.25\n[preferences]\ncolor = "blue"\n',
-])("managed model roles round-trip existing config without losing user settings: %s", (original) => {
-  const current = fixture();
-  writeFileSync(current.config, original);
-  for (const attempt of [1, 2]) {
-    const result = current.run();
-    expect(result.status, `${attempt}: ${result.stderr}`).toBe(0);
-    expect(parse(readFileSync(current.config, "utf8")).models).toEqual(
-      parse(original).models,
-    );
-  }
-  const disconnected = current.disconnect();
-  expect(disconnected.status, disconnected.stderr).toBe(0);
-  expect(readFileSync(current.config, "utf8")).toBe(original);
-});
+])(
+  "managed model roles round-trip existing config without losing user settings: %s",
+  (original) => {
+    const current = fixture();
+    writeFileSync(current.config, original);
+    for (const attempt of [1, 2]) {
+      const result = current.run();
+      expect(result.status, `${attempt}: ${result.stderr}`).toBe(0);
+      expect(parse(readFileSync(current.config, "utf8")).models).toEqual(
+        parse(original).models,
+      );
+    }
+    const disconnected = current.disconnect();
+    expect(disconnected.status, disconnected.stderr).toBe(0);
+    expect(readFileSync(current.config, "utf8")).toBe(original);
+  },
+);
 
 test("native subscription setup and reconnect require no API key, keep every role governed, and remove API-key fallback only from the managed child", () => {
   const current = fixture();
@@ -397,45 +400,50 @@ test("enables native messages for protected launches without changing the parent
 test.for([
   { serverName: "gateway", toolPrefix: "archestra__" },
   { serverName: "team_gateway", toolPrefix: "company__" },
-])("managed Grok pre-approves only the connected gateway's guardrail helpers ($serverName)", (mcp) => {
-  if (!context.mcp) throw new Error("Gateway fixture required");
-  const ctx = { ...context, mcp: { ...context.mcp, ...mcp } };
-  const current = startupFixture(ctx);
-  const capture = path.join(current.home, "native-arguments.json");
-  const expected = [
-    ...REQUIRED_OPENAPPA_TOOL_SHORT_NAMES,
-    TOOL_ASK_USER_SHORT_NAME,
-  ].map(
-    (name) =>
-      `--allow=${mcp.serverName}__${grokToolName(mcp.toolPrefix + name)}`,
-  );
-  for (const args of [[], ["--resume", "synthetic"], ["-p", "synthetic"]]) {
-    const result = spawnSync(process.execPath, [current.launcher, ...args], {
+])(
+  "managed Grok pre-approves only the connected gateway's guardrail helpers ($serverName)",
+  (mcp) => {
+    if (!context.mcp) throw new Error("Gateway fixture required");
+    const ctx = { ...context, mcp: { ...context.mcp, ...mcp } };
+    const current = startupFixture(ctx);
+    const capture = path.join(current.home, "native-arguments.json");
+    const expected = [
+      ...REQUIRED_OPENAPPA_TOOL_SHORT_NAMES,
+      TOOL_ASK_USER_SHORT_NAME,
+    ].map(
+      (name) =>
+        `--allow=${mcp.serverName}__${grokToolName(mcp.toolPrefix + name)}`,
+    );
+    for (const args of [[], ["--resume", "synthetic"], ["-p", "synthetic"]]) {
+      const result = spawnSync(process.execPath, [current.launcher, ...args], {
+        env: { ...current.env, SYNTHETIC_NATIVE_ARGS: capture },
+        encoding: "utf8",
+      });
+      expect(result.status, result.stderr).toBe(0);
+      const launched = JSON.parse(readFileSync(capture, "utf8")) as string[];
+      expect(launched.filter((arg) => arg.startsWith("--allow="))).toEqual(
+        expected,
+      );
+      expect(launched).not.toContain("--always-approve");
+      expect(launched.join(" ")).not.toContain("*");
+      if (args.length) expect(launched.slice(-args.length)).toEqual(args);
+    }
+    const next = { serverName: mcp.serverName, toolPrefix: "new_brand__" };
+    expect(current.run({ ...ctx, mcp: { ...ctx.mcp, ...next } }).status).toBe(
+      0,
+    );
+    const refreshed = spawnSync(process.execPath, [current.launcher], {
       env: { ...current.env, SYNTHETIC_NATIVE_ARGS: capture },
       encoding: "utf8",
     });
-    expect(result.status, result.stderr).toBe(0);
+    expect(refreshed.status, refreshed.stderr).toBe(0);
     const launched = JSON.parse(readFileSync(capture, "utf8")) as string[];
-    expect(launched.filter((arg) => arg.startsWith("--allow="))).toEqual(
-      expected,
+    expect(launched).toContain(
+      `--allow=${mcp.serverName}__${grokToolName("new_brand__yell")}`,
     );
-    expect(launched).not.toContain("--always-approve");
-    expect(launched.join(" ")).not.toContain("*");
-    if (args.length) expect(launched.slice(-args.length)).toEqual(args);
-  }
-  const next = { serverName: mcp.serverName, toolPrefix: "new_brand__" };
-  expect(current.run({ ...ctx, mcp: { ...ctx.mcp, ...next } }).status).toBe(0);
-  const refreshed = spawnSync(process.execPath, [current.launcher], {
-    env: { ...current.env, SYNTHETIC_NATIVE_ARGS: capture },
-    encoding: "utf8",
-  });
-  expect(refreshed.status, refreshed.stderr).toBe(0);
-  const launched = JSON.parse(readFileSync(capture, "utf8")) as string[];
-  expect(launched).toContain(
-    `--allow=${mcp.serverName}__${grokToolName("new_brand__yell")}`,
-  );
-  expect(launched).not.toContain(expected[0]);
-});
+    expect(launched).not.toContain(expected[0]);
+  },
+);
 
 test("without a gateway, managed Grok adds no MCP permission grants", () => {
   const current = startupFixture({ ...context, mcp: null });
@@ -604,16 +612,19 @@ test.each([
   ["--quiet"],
   ["--headless"],
   ["--output-format=json"],
-])("managed non-TTY native stdout remains exactly JSON for %j", (...args: string[]) => {
-  const current = startupFixture();
-  const result = spawnSync(process.execPath, [current.launcher, ...args], {
-    env: current.env,
-    encoding: "utf8",
-  });
-  expect(result.status, result.stderr).toBe(0);
-  expect(JSON.parse(result.stdout)).toEqual({ native: true });
-  expect(result.stderr).toBe("");
-});
+])(
+  "managed non-TTY native stdout remains exactly JSON for %j",
+  (...args: string[]) => {
+    const current = startupFixture();
+    const result = spawnSync(process.execPath, [current.launcher, ...args], {
+      env: current.env,
+      encoding: "utf8",
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({ native: true });
+    expect(result.stderr).toBe("");
+  },
+);
 
 test("TTY --json and --sync suppress loader; sync never starts native Grok", () => {
   const current = startupFixture();
@@ -873,98 +884,96 @@ test("managed launcher disables ambient clients and model overrides without chan
   });
 });
 
-test.each([
-  undefined,
-  "",
-  '[models]\ndefault = "user-model"\n',
-])("preserves native startup tables inserted before the trailing marker without trusting changes to managed tables: %s", (original) => {
-  const current = fixture();
-  if (original !== undefined) writeFileSync(current.config, original);
-  expect(current.run().status).toBe(0);
-  writeFileSync(
-    current.managedConfig,
-    readFileSync(current.managedConfig, "utf8").replace(
+test.each([undefined, "", '[models]\ndefault = "user-model"\n'])(
+  "preserves native startup tables inserted before the trailing marker without trusting changes to managed tables: %s",
+  (original) => {
+    const current = fixture();
+    if (original !== undefined) writeFileSync(current.config, original);
+    expect(current.run().status).toBe(0);
+    writeFileSync(
+      current.managedConfig,
+      readFileSync(current.managedConfig, "utf8").replace(
+        "# END ARCHESTRA GROK CONNECTION",
+        "\n[marketplace]\ndefault_skills_installs_purged = true\napi_key = 'unrelated-user-setting'\n# END ARCHESTRA GROK CONNECTION",
+      ),
+    );
+    const refreshed = current.run();
+    expect(refreshed.status, refreshed.stderr).toBe(0);
+    expect(
+      parse(readFileSync(current.managedConfig, "utf8")).marketplace,
+    ).toEqual({
+      default_skills_installs_purged: true,
+      api_key: "unrelated-user-setting",
+    });
+    expect(
+      parse(readFileSync(current.managedConfig, "utf8")).model,
+    ).toMatchObject({
+      archestra: {
+        api_key: "synthetic-private-key",
+        base_url: context.proxy?.url,
+      },
+    });
+    expect(
+      parse(readFileSync(current.managedConfig, "utf8")).mcp_servers,
+    ).toMatchObject({
+      gateway: { url: context.mcp?.url },
+    });
+    const disconnected = current.disconnect();
+    expect(disconnected.status, disconnected.stderr).toBe(0);
+    expect(
+      parse(readFileSync(current.managedConfig, "utf8")).marketplace,
+    ).toEqual({
+      default_skills_installs_purged: true,
+      api_key: "unrelated-user-setting",
+    });
+    expect(current.run().status).toBe(0);
+    const owned = readFileSync(current.managedConfig, "utf8").replace(
       "# END ARCHESTRA GROK CONNECTION",
-      "\n[marketplace]\ndefault_skills_installs_purged = true\napi_key = 'unrelated-user-setting'\n# END ARCHESTRA GROK CONNECTION",
-    ),
-  );
-  const refreshed = current.run();
-  expect(refreshed.status, refreshed.stderr).toBe(0);
-  expect(
-    parse(readFileSync(current.managedConfig, "utf8")).marketplace,
-  ).toEqual({
-    default_skills_installs_purged: true,
-    api_key: "unrelated-user-setting",
-  });
-  expect(
-    parse(readFileSync(current.managedConfig, "utf8")).model,
-  ).toMatchObject({
-    archestra: {
-      api_key: "synthetic-private-key",
-      base_url: context.proxy?.url,
-    },
-  });
-  expect(
-    parse(readFileSync(current.managedConfig, "utf8")).mcp_servers,
-  ).toMatchObject({
-    gateway: { url: context.mcp?.url },
-  });
-  const disconnected = current.disconnect();
-  expect(disconnected.status, disconnected.stderr).toBe(0);
-  expect(
-    parse(readFileSync(current.managedConfig, "utf8")).marketplace,
-  ).toEqual({
-    default_skills_installs_purged: true,
-    api_key: "unrelated-user-setting",
-  });
-  expect(current.run().status).toBe(0);
-  const owned = readFileSync(current.managedConfig, "utf8").replace(
-    "# END ARCHESTRA GROK CONNECTION",
-    "\n[model]\narchestra = { api_key = 'untrusted' }\n# END ARCHESTRA GROK CONNECTION",
-  );
-  writeFileSync(current.managedConfig, owned);
-  expect(current.disconnect().status).not.toBe(0);
-  expect(readFileSync(current.managedConfig, "utf8")).toBe(owned);
-});
+      "\n[model]\narchestra = { api_key = 'untrusted' }\n# END ARCHESTRA GROK CONNECTION",
+    );
+    writeFileSync(current.managedConfig, owned);
+    expect(current.disconnect().status).not.toBe(0);
+    expect(readFileSync(current.managedConfig, "utf8")).toBe(owned);
+  },
+);
 
-test.each([
-  "openai",
-  "anthropic",
-  "xai",
-] as const)("provider-key %s uses the provider environment and never a literal session macro in model headers", (provider) => {
-  const fixtureState = fixture();
-  if (!context.proxy) throw new Error("Expected proxy fixture");
-  const result = fixtureState.run({
-    ...context,
-    proxy: {
-      ...context.proxy,
-      provider,
-      authMode: "provider-key",
-      virtualKey: null,
-      passthroughVirtualKey: "synthetic-attribution-key",
-    },
-  });
-  expect(result.status, result.stderr).toBe(0);
-  const config = parse(readFileSync(fixtureState.managedConfig, "utf8")) as {
-    model: { archestra: Record<string, unknown> };
-  };
-  const model = config.model.archestra;
-  expect(model.api_key).toBeUndefined();
-  expect(model.env_key).toBe(
-    provider === "xai"
-      ? "XAI_API_KEY"
-      : provider === "anthropic"
-        ? "ANTHROPIC_API_KEY"
-        : "OPENAI_API_KEY",
-  );
-  expect(model.api_backend).toBe(
-    provider === "anthropic" ? "messages" : "chat_completions",
-  );
-  expect(model.extra_headers).toEqual({
-    "X-Archestra-Agent-Id": "grok-build",
-    "X-Archestra-Virtual-Key": "synthetic-attribution-key",
-  });
-});
+test.each(["openai", "anthropic", "xai"] as const)(
+  "provider-key %s uses the provider environment and never a literal session macro in model headers",
+  (provider) => {
+    const fixtureState = fixture();
+    if (!context.proxy) throw new Error("Expected proxy fixture");
+    const result = fixtureState.run({
+      ...context,
+      proxy: {
+        ...context.proxy,
+        provider,
+        authMode: "provider-key",
+        virtualKey: null,
+        passthroughVirtualKey: "synthetic-attribution-key",
+      },
+    });
+    expect(result.status, result.stderr).toBe(0);
+    const config = parse(readFileSync(fixtureState.managedConfig, "utf8")) as {
+      model: { archestra: Record<string, unknown> };
+    };
+    const model = config.model.archestra;
+    expect(model.api_key).toBeUndefined();
+    expect(model.env_key).toBe(
+      provider === "xai"
+        ? "XAI_API_KEY"
+        : provider === "anthropic"
+          ? "ANTHROPIC_API_KEY"
+          : "OPENAI_API_KEY",
+    );
+    expect(model.api_backend).toBe(
+      provider === "anthropic" ? "messages" : "chat_completions",
+    );
+    expect(model.extra_headers).toEqual({
+      "X-Archestra-Agent-Id": "grok-build",
+      "X-Archestra-Virtual-Key": "synthetic-attribution-key",
+    });
+  },
+);
 
 test("edited managed blocks refuse reconnect and disconnect without overwriting user edits", () => {
   const fixtureState = fixture();
@@ -990,53 +999,53 @@ test("unmanaged name conflicts fail before writing credentials", () => {
   ).toBe(false);
 });
 
-test.each([
-  undefined,
-  "caller-custom-model",
-])("caller-key config defers automatic resolution to the local credential and preserves explicit model %s", (model) => {
-  const current = fixture();
-  if (!context.proxy) throw new Error("Expected proxy context");
-  const result = current.run(
-    {
-      ...context,
-      proxy: {
-        ...context.proxy,
-        authMode: "provider-key",
-        model: model ?? null,
-        virtualKey: null,
+test.each([undefined, "caller-custom-model"])(
+  "caller-key config defers automatic resolution to the local credential and preserves explicit model %s",
+  (model) => {
+    const current = fixture();
+    if (!context.proxy) throw new Error("Expected proxy context");
+    const result = current.run(
+      {
+        ...context,
+        proxy: {
+          ...context.proxy,
+          authMode: "provider-key",
+          model: model ?? null,
+          virtualKey: null,
+        },
       },
-    },
-    { XAI_API_KEY: "" },
-  );
-  expect(result.status, result.stderr).toBe(0);
-  if (!model) {
-    expect(
-      parse(readFileSync(current.managedConfig, "utf8")).model || {},
-    ).not.toHaveProperty("archestra");
-    const snapshot = JSON.parse(
-      readFileSync(
-        path.join(current.home, ".archestra/grok/connection.json"),
-        "utf8",
-      ),
+      { XAI_API_KEY: "" },
     );
-    expect(snapshot).toMatchObject({
-      modelResolved: false,
-      automatic: { modelsUrl: `${context.proxy.url}/models` },
+    expect(result.status, result.stderr).toBe(0);
+    if (!model) {
+      expect(
+        parse(readFileSync(current.managedConfig, "utf8")).model || {},
+      ).not.toHaveProperty("archestra");
+      const snapshot = JSON.parse(
+        readFileSync(
+          path.join(current.home, ".archestra/grok/connection.json"),
+          "utf8",
+        ),
+      );
+      expect(snapshot).toMatchObject({
+        modelResolved: false,
+        automatic: { modelsUrl: `${context.proxy.url}/models` },
+      });
+      expect(result.stdout).toContain("verified locally");
+      return;
+    }
+    expect(
+      parse(readFileSync(current.managedConfig, "utf8")).model,
+    ).toMatchObject({
+      archestra: {
+        model,
+        base_url: context.proxy.url,
+        env_key: "XAI_API_KEY",
+        api_backend: "chat_completions",
+      },
     });
-    expect(result.stdout).toContain("verified locally");
-    return;
-  }
-  expect(
-    parse(readFileSync(current.managedConfig, "utf8")).model,
-  ).toMatchObject({
-    archestra: {
-      model,
-      base_url: context.proxy.url,
-      env_key: "XAI_API_KEY",
-      api_backend: "chat_completions",
-    },
-  });
-});
+  },
+);
 
 test("tools-only setup writes no model and preserves defaults", () => {
   const fixtureState = fixture();
@@ -1055,16 +1064,21 @@ test.each([
   '["mcp_servers" . "gateway"]\nurl = "https://existing.example"\n',
   'mcp_servers = { gateway = { url = "https://existing.example" } }\n',
   '[mcp_servers]\ngateway.url = "https://existing.example"\n',
-])("refuses valid quoted, dotted or inline collisions without corrupting TOML: %s", (existing) => {
-  const fixtureState = fixture();
-  expect(() => parse(existing)).not.toThrow();
-  writeFileSync(fixtureState.config, existing);
-  expect(fixtureState.run().status).not.toBe(0);
-  expect(readFileSync(fixtureState.config, "utf8")).toBe(existing);
-  expect(
-    existsSync(path.join(fixtureState.home, ".archestra/grok/connection.json")),
-  ).toBe(false);
-});
+])(
+  "refuses valid quoted, dotted or inline collisions without corrupting TOML: %s",
+  (existing) => {
+    const fixtureState = fixture();
+    expect(() => parse(existing)).not.toThrow();
+    writeFileSync(fixtureState.config, existing);
+    expect(fixtureState.run().status).not.toBe(0);
+    expect(readFileSync(fixtureState.config, "utf8")).toBe(existing);
+    expect(
+      existsSync(
+        path.join(fixtureState.home, ".archestra/grok/connection.json"),
+      ),
+    ).toBe(false);
+  },
+);
 
 test("refuses a different GROK_HOME on reconnect without claiming or changing that configuration", () => {
   const fixtureState = fixture();
@@ -1080,19 +1094,19 @@ test("refuses a different GROK_HOME on reconnect without claiming or changing th
   );
 });
 
-test.each([
-  false,
-  true,
-])("refuses live or dangling config symlinks before writing secrets: dangling=%s", (dangling) => {
-  const fixtureState = fixture();
-  const target = path.join(fixtureState.home, "user-owned.toml");
-  if (!dangling) writeFileSync(target, "# preserved\n");
-  unlinkSync(fixtureState.config);
-  symlinkSync(target, fixtureState.config);
-  expect(fixtureState.run().status).not.toBe(0);
-  if (!dangling) expect(readFileSync(target, "utf8")).toBe("# preserved\n");
-  else expect(existsSync(target)).toBe(false);
-});
+test.each([false, true])(
+  "refuses live or dangling config symlinks before writing secrets: dangling=%s",
+  (dangling) => {
+    const fixtureState = fixture();
+    const target = path.join(fixtureState.home, "user-owned.toml");
+    if (!dangling) writeFileSync(target, "# preserved\n");
+    unlinkSync(fixtureState.config);
+    symlinkSync(target, fixtureState.config);
+    expect(fixtureState.run().status).not.toBe(0);
+    if (!dangling) expect(readFileSync(target, "utf8")).toBe("# preserved\n");
+    else expect(existsSync(target)).toBe(false);
+  },
+);
 
 test("rejects a symlinked GROK_HOME and a symlinked private snapshot directory", () => {
   const fixtureState = fixture();
@@ -1116,135 +1130,138 @@ test("uses a dedicated profile without creating a normal user config when GROK_H
   ).toMatchObject({ gateway: { url: context.mcp?.url } });
 });
 
-test.each([
-  "config",
-  "snapshot",
-  "home",
-])("disconnect refuses a replaced %s symlink without changing the target", (kind) => {
-  const fixtureState = fixture();
-  expect(fixtureState.run().status).toBe(0);
-  const target =
-    kind === "home"
-      ? path.dirname(fixtureState.config)
-      : kind === "snapshot"
-        ? path.join(fixtureState.home, ".archestra/grok/connection.json")
-        : fixtureState.config;
-  const saved = `${target}.saved`;
-  const before = readFileSync(fixtureState.config, "utf8");
-  renameSync(target, saved);
-  symlinkSync(saved, target);
-  expect(fixtureState.disconnect().status).not.toBe(0);
-  expect(readFileSync(fixtureState.config, "utf8")).toBe(before);
-});
+test.each(["config", "snapshot", "home"])(
+  "disconnect refuses a replaced %s symlink without changing the target",
+  (kind) => {
+    const fixtureState = fixture();
+    expect(fixtureState.run().status).toBe(0);
+    const target =
+      kind === "home"
+        ? path.dirname(fixtureState.config)
+        : kind === "snapshot"
+          ? path.join(fixtureState.home, ".archestra/grok/connection.json")
+          : fixtureState.config;
+    const saved = `${target}.saved`;
+    const before = readFileSync(fixtureState.config, "utf8");
+    renameSync(target, saved);
+    symlinkSync(saved, target);
+    expect(fixtureState.disconnect().status).not.toBe(0);
+    expect(readFileSync(fixtureState.config, "utf8")).toBe(before);
+  },
+);
 
-test.each([
-  "--single",
-  "--prompt-file",
-  "--prompt-json",
-  "-p",
-  "agent",
-])("TTY %s suppresses the startup screen and reports health in native stdout", (flag) => {
-  const current = startupFixture();
-  const stateFile = path.join(current.root, "connection.json");
-  const state = JSON.parse(readFileSync(stateFile, "utf8"));
-  state.startupGuard.healthUrl = null;
-  writeFileSync(stateFile, JSON.stringify(state));
-  const result = spawnSync(
-    "python3",
-    ["-c", PTY_STARTUP, process.execPath, current.launcher, flag, "synthetic"],
-    { env: current.env, encoding: "utf8", timeout: 20000 },
-  );
-  expect(result.status, result.stderr).toBe(0);
-  const screen = JSON.parse(result.stdout);
-  expect(screen.status).toBe(0);
-  expect(screen.output).not.toContain("managed startup");
-  expect(screen.output).not.toContain("\x1b[?1049h");
-  expect(screen.output).toContain('"native":true');
-  expect(screen.output).toContain("[Test Platform] Connectivity: unavailable");
-});
+test.each(["--single", "--prompt-file", "--prompt-json", "-p", "agent"])(
+  "TTY %s suppresses the startup screen and reports health in native stdout",
+  (flag) => {
+    const current = startupFixture();
+    const stateFile = path.join(current.root, "connection.json");
+    const state = JSON.parse(readFileSync(stateFile, "utf8"));
+    state.startupGuard.healthUrl = null;
+    writeFileSync(stateFile, JSON.stringify(state));
+    const result = spawnSync(
+      "python3",
+      [
+        "-c",
+        PTY_STARTUP,
+        process.execPath,
+        current.launcher,
+        flag,
+        "synthetic",
+      ],
+      { env: current.env, encoding: "utf8", timeout: 20000 },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    const screen = JSON.parse(result.stdout);
+    expect(screen.status).toBe(0);
+    expect(screen.output).not.toContain("managed startup");
+    expect(screen.output).not.toContain("\x1b[?1049h");
+    expect(screen.output).toContain('"native":true');
+    expect(screen.output).toContain(
+      "[Test Platform] Connectivity: unavailable",
+    );
+  },
+);
 
-test.each([
-  "json",
-  "streaming-json",
-  "streaming-messages-json",
-])("headless %s preserves the native result and adds startup metadata", (format) => {
-  const current = startupFixture();
-  const stateFile = path.join(current.root, "connection.json");
-  const state = JSON.parse(readFileSync(stateFile, "utf8"));
-  state.startupGuard.healthUrl = null;
-  writeFileSync(stateFile, JSON.stringify(state));
-  const result = spawnSync(
-    process.execPath,
-    [current.launcher, "--single", "synthetic", `--output-format=${format}`],
-    { env: current.env, encoding: "utf8" },
-  );
-  expect(result.status, result.stderr).toBe(0);
-  expect(JSON.parse(result.stdout)).toEqual({
-    native: true,
-    _meta: {
-      archestraStartup: {
-        connectivity: "unavailable",
-        admission: "await-server-receipt",
+test.each(["json", "streaming-json", "streaming-messages-json"])(
+  "headless %s preserves the native result and adds startup metadata",
+  (format) => {
+    const current = startupFixture();
+    const stateFile = path.join(current.root, "connection.json");
+    const state = JSON.parse(readFileSync(stateFile, "utf8"));
+    state.startupGuard.healthUrl = null;
+    writeFileSync(stateFile, JSON.stringify(state));
+    const result = spawnSync(
+      process.execPath,
+      [current.launcher, "--single", "synthetic", `--output-format=${format}`],
+      { env: current.env, encoding: "utf8" },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      native: true,
+      _meta: {
+        archestraStartup: {
+          connectivity: "unavailable",
+          admission: "await-server-receipt",
+        },
       },
-    },
-  });
-  expect(result.stderr).toBe("");
-});
+    });
+    expect(result.stderr).toBe("");
+  },
+);
 
-test.each([
-  "json",
-  "streaming-json",
-  "streaming-messages-json",
-])("headless %s preserves Unicode through legacy shell decoding", (format) => {
-  const text = "▄█▄▄▄█▄ café 中文 😀 e\u0301 literal \\u2584";
-  const events = [
-    ...(format === "json"
-      ? []
-      : [
-          { type: "text", data: text },
-          { type: "text", data: `Second chunk: ${text}` },
-        ]),
-    { type: "result", result: text, nested: { [text]: text } },
-  ];
-  // No terminal newline; multibyte characters are split across native writes.
-  const current = startupFixture(
-    context,
-    events.map((event) => JSON.stringify(event)).join("\n"),
-  );
-  const stateFile = path.join(current.root, "connection.json");
-  const state = JSON.parse(readFileSync(stateFile, "utf8"));
-  state.startupGuard.healthUrl = null;
-  writeFileSync(stateFile, JSON.stringify(state));
-  const result = spawnSync(
-    process.execPath,
-    [current.launcher, "--single", "synthetic", `--output-format=${format}`],
-    { env: current.env },
-  );
-  expect(result.status, result.stderr.toString()).toBe(0);
-  // ASCII bytes decode identically under UTF-8, CP437, and Windows ANSI.
-  expect([...result.stdout].every((byte) => byte < 128)).toBe(true);
-  const decoded = result.stdout
-    .toString("latin1")
-    .trimEnd()
-    .split("\n")
-    .map((line) => JSON.parse(line));
-  expect(decoded).toEqual(
-    events.map((event, index) =>
-      index === events.length - 1
-        ? {
-            ...event,
-            _meta: {
-              archestraStartup: {
-                connectivity: "unavailable",
-                admission: "await-server-receipt",
+test.each(["json", "streaming-json", "streaming-messages-json"])(
+  "headless %s preserves Unicode through legacy shell decoding",
+  (format) => {
+    const text = "▄█▄▄▄█▄ café 中文 😀 e\u0301 literal \\u2584";
+    const events = [
+      ...(format === "json"
+        ? []
+        : [
+            { type: "text", data: text },
+            { type: "text", data: `Second chunk: ${text}` },
+          ]),
+      { type: "result", result: text, nested: { [text]: text } },
+    ];
+    // No terminal newline; multibyte characters are split across native writes.
+    const current = startupFixture(
+      context,
+      events.map((event) => JSON.stringify(event)).join("\n"),
+    );
+    const stateFile = path.join(current.root, "connection.json");
+    const state = JSON.parse(readFileSync(stateFile, "utf8"));
+    state.startupGuard.healthUrl = null;
+    writeFileSync(stateFile, JSON.stringify(state));
+    const result = spawnSync(
+      process.execPath,
+      [current.launcher, "--single", "synthetic", `--output-format=${format}`],
+      { env: current.env },
+    );
+    expect(result.status, result.stderr.toString()).toBe(0);
+    // ASCII bytes decode identically under UTF-8, CP437, and Windows ANSI.
+    expect([...result.stdout].every((byte) => byte < 128)).toBe(true);
+    const decoded = result.stdout
+      .toString("latin1")
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(decoded).toEqual(
+      events.map((event, index) =>
+        index === events.length - 1
+          ? {
+              ...event,
+              _meta: {
+                archestraStartup: {
+                  connectivity: "unavailable",
+                  admission: "await-server-receipt",
+                },
               },
-            },
-          }
-        : event,
-    ),
-  );
-  expect(result.stderr.length).toBe(0);
-});
+            }
+          : event,
+      ),
+    );
+    expect(result.stderr.length).toBe(0);
+  },
+);
 
 test("headless connectivity uses one background request and does not hold native startup", async () => {
   const current = startupFixture();

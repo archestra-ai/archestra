@@ -18,7 +18,7 @@ Exercise a Guardrails-enabled request, then query `sum by (hook, decision) (open
 
 ## Embedded Hook Metrics
 
-Archestra exposes two metric families on its standard Prometheus scrape endpoint (`:9050/metrics` on web pods and `:9000/metrics` on worker pods; see [Scraping](/docs/admin/observability/metrics#scraping)).
+Archestra exposes two metric families on its standard Prometheus scrape endpoint (`:9050/metrics` on web pods and `:3000/metrics` on worker pods; see [Scraping](/docs/admin/observability/metrics#scraping)).
 
 | Metric | Type | Labels | Measures |
 | --- | --- | --- | --- |

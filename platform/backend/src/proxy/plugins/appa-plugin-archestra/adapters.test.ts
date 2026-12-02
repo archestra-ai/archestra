@@ -732,22 +732,25 @@ Do NOT Read or tail this file via the shell tool — it is the full subagent JSO
         "Wait completed.\n\nRequested timeout of 100ms was clamped to the minimum of 10000ms.",
       timed_out: false,
     },
-  ])("does not turn a Codex mailbox wait into a child completion: $message", (content) => {
-    for (const output of [content, JSON.stringify(content)]) {
-      const before = structuredClone(output);
-      expect(
-        codex.isChildCompletionResult({
-          id: "mailbox-wait",
-          name: "wait_agent",
-          namespace: "collaboration",
-          arguments: { timeout_ms: 10000 },
-          content: output,
-          isError: false,
-        }),
-      ).toBe(false);
-      expect(output).toEqual(before);
-    }
-  });
+  ])(
+    "does not turn a Codex mailbox wait into a child completion: $message",
+    (content) => {
+      for (const output of [content, JSON.stringify(content)]) {
+        const before = structuredClone(output);
+        expect(
+          codex.isChildCompletionResult({
+            id: "mailbox-wait",
+            name: "wait_agent",
+            namespace: "collaboration",
+            arguments: { timeout_ms: 10000 },
+            content: output,
+            isError: false,
+          }),
+        ).toBe(false);
+        expect(output).toEqual(before);
+      }
+    },
+  );
 
   test.each([
     { status: {}, timed_out: true },
@@ -760,20 +763,23 @@ Do NOT Read or tail this file via the shell tool — it is the full subagent JSO
     { status: { a1: { completed: 1 } }, timed_out: false },
     { timed_out: false },
     { message: "Agent a1 completed", timed_out: false },
-  ])("requires an actual structured Codex completion rather than a wait outcome: %j", (content) => {
-    const before = structuredClone(content);
-    expect(
-      codex.isChildCompletionResult({
-        id: "wait",
-        name: "wait_agent",
-        namespace: "multi_agent_v1",
-        arguments: { targets: ["a1", "a2"] },
-        content,
-        isError: false,
-      }),
-    ).toBe(false);
-    expect(content).toEqual(before);
-  });
+  ])(
+    "requires an actual structured Codex completion rather than a wait outcome: %j",
+    (content) => {
+      const before = structuredClone(content);
+      expect(
+        codex.isChildCompletionResult({
+          id: "wait",
+          name: "wait_agent",
+          namespace: "multi_agent_v1",
+          arguments: { targets: ["a1", "a2"] },
+          content,
+          isError: false,
+        }),
+      ).toBe(false);
+      expect(content).toEqual(before);
+    },
+  );
 
   test("recognizes completed Codex leaves without claiming that other requested agents completed", () => {
     const content = {
@@ -1092,67 +1098,70 @@ Do NOT Read or tail this file via the shell tool — it is the full subagent JSO
     { name: "number", value: 42 },
     { name: "object", value: { id: "parent" } },
     { name: "array", value: ["parent"] },
-  ])("rejects an explicit $name Claude parent rather than falling back to a valid header", ({
-    value,
-  }) => {
-    const context = {
-      headers: {
-        "x-claude-code-session-id": "child-conversation",
-        "x-claude-code-agent-id": "child-agent",
-      },
-      requestBody: {
-        metadata: {
-          user_id: JSON.stringify({
-            session_id: "child-conversation",
-            parent_session_id: value,
-          }),
+  ])(
+    "rejects an explicit $name Claude parent rather than falling back to a valid header",
+    ({ value }) => {
+      const context = {
+        headers: {
+          "x-claude-code-session-id": "child-conversation",
+          "x-claude-code-agent-id": "child-agent",
         },
-      },
-    };
-    expect(() => claudeCode.bindChildTrajectory(context)).toThrow(
-      "OpenAPPA requires a well-formed Claude Code parent session id",
-    );
-    expect(() =>
-      claudeCode.nativeSpawnParentId(context, "child-conversation"),
-    ).toThrow(ApiError);
-  });
+        requestBody: {
+          metadata: {
+            user_id: JSON.stringify({
+              session_id: "child-conversation",
+              parent_session_id: value,
+            }),
+          },
+        },
+      };
+      expect(() => claudeCode.bindChildTrajectory(context)).toThrow(
+        "OpenAPPA requires a well-formed Claude Code parent session id",
+      );
+      expect(() =>
+        claudeCode.nativeSpawnParentId(context, "child-conversation"),
+      ).toThrow(ApiError);
+    },
+  );
 
   test.each([
     { name: "empty", value: "" },
     { name: "overlong", value: "p".repeat(513) },
     { name: "overlong UTF-8", value: "\u00e9".repeat(257) },
     { name: "control character", value: "parent\u0000id" },
-  ])("validates the $name opaque fallback at the native parent source", ({
-    value,
-  }) => {
-    const context = {
-      headers: {},
-      requestBody: { metadata: { user_id: value } },
-    };
-    // No child ID exists to trigger downstream binding validation.
-    expect(() => claudeCode.nativeConversationId(context)).toThrow(
-      "OpenAPPA requires a well-formed Claude Code parent session id",
-    );
-  });
+  ])(
+    "validates the $name opaque fallback at the native parent source",
+    ({ value }) => {
+      const context = {
+        headers: {},
+        requestBody: { metadata: { user_id: value } },
+      };
+      // No child ID exists to trigger downstream binding validation.
+      expect(() => claudeCode.nativeConversationId(context)).toThrow(
+        "OpenAPPA requires a well-formed Claude Code parent session id",
+      );
+    },
+  );
 
   test.each([
     { name: "empty", value: "" },
     { name: "control character", value: "parent\u007fid" },
     { name: "overlong", value: "p".repeat(513) },
     { name: "malformed", value: { id: "parent" } },
-  ])("rejects a $name parsed session before minting a native child", ({
-    value,
-  }) => {
-    const context = {
-      headers: { "x-claude-code-agent-id": "child-agent" },
-      requestBody: {
-        metadata: { user_id: JSON.stringify({ session_id: value }) },
-      },
-    };
-    expect(() => claudeCode.bindChildTrajectory(context)).toThrow(
-      "OpenAPPA requires a well-formed Claude Code parent session id",
-    );
-  });
+  ])(
+    "rejects a $name parsed session before minting a native child",
+    ({ value }) => {
+      const context = {
+        headers: { "x-claude-code-agent-id": "child-agent" },
+        requestBody: {
+          metadata: { user_id: JSON.stringify({ session_id: value }) },
+        },
+      };
+      expect(() => claudeCode.bindChildTrajectory(context)).toThrow(
+        "OpenAPPA requires a well-formed Claude Code parent session id",
+      );
+    },
+  );
 
   test.each([
     {
@@ -1171,31 +1180,31 @@ Do NOT Read or tail this file via the shell tool — it is the full subagent JSO
       userId: "tenant-A|work/session:2@client",
       parent: "tenant-A|work/session:2@client",
     },
-  ])("preserves a valid $name and native-header precedence", ({
-    userId,
-    parent,
-  }) => {
-    const context = {
-      headers: { "x-claude-code-agent-id": "child-agent" },
-      requestBody: { metadata: { user_id: userId } },
-    };
-    expect(claudeCode.bindChildTrajectory(context)).toMatchObject({
-      sessionId: `${parent}:child-agent`,
-      parentId: parent,
-    });
-    expect(
-      claudeCode.bindChildTrajectory({
-        ...context,
-        headers: {
-          ...context.headers,
-          "x-claude-code-session-id": "header-parent",
-        },
-      }),
-    ).toMatchObject({
-      sessionId: "header-parent:child-agent",
-      parentId: "header-parent",
-    });
-  });
+  ])(
+    "preserves a valid $name and native-header precedence",
+    ({ userId, parent }) => {
+      const context = {
+        headers: { "x-claude-code-agent-id": "child-agent" },
+        requestBody: { metadata: { user_id: userId } },
+      };
+      expect(claudeCode.bindChildTrajectory(context)).toMatchObject({
+        sessionId: `${parent}:child-agent`,
+        parentId: parent,
+      });
+      expect(
+        claudeCode.bindChildTrajectory({
+          ...context,
+          headers: {
+            ...context.headers,
+            "x-claude-code-session-id": "header-parent",
+          },
+        }),
+      ).toMatchObject({
+        sessionId: "header-parent:child-agent",
+        parentId: "header-parent",
+      });
+    },
+  );
 
   test("keeps bounded opaque native IDs rather than imposing a UUID format", () => {
     const parent = "\u00e9".repeat(256);
@@ -2335,27 +2344,30 @@ Do NOT Read or tail this file via the shell tool — it is the full subagent JSO
     { callerId: "user:other" },
     { spawnerNativeId: "other-session" },
     { nativeConversationId: "other-conversation" },
-  ])("a Claude root does not adopt a receipt from another scope: %j", (scope) => {
-    config.openappa.offerSigningSecret = SECRET;
-    const footer = mintChildTrajectoryReceipt({
-      organizationId: "org",
-      callerId: "user:user",
-      parentId: "s1",
-      childId: "s1:spawn-call",
-      spawnerNativeId: "s1",
-      spawnCallId: "spawn-call",
-      ...scope,
-    });
-    const context = delegated({
-      headers: { "x-claude-code-session-id": "s1" },
-      interactionType: "anthropic:messages",
-      body: {
-        metadata: { user_id: JSON.stringify({ session_id: "s1" }) },
-        messages: [{ role: "assistant", content: `${footer}\nSummary` }],
-      },
-    });
-    expect(claudeCode.bindChildTrajectory(context)).toBeUndefined();
-  });
+  ])(
+    "a Claude root does not adopt a receipt from another scope: %j",
+    (scope) => {
+      config.openappa.offerSigningSecret = SECRET;
+      const footer = mintChildTrajectoryReceipt({
+        organizationId: "org",
+        callerId: "user:user",
+        parentId: "s1",
+        childId: "s1:spawn-call",
+        spawnerNativeId: "s1",
+        spawnCallId: "spawn-call",
+        ...scope,
+      });
+      const context = delegated({
+        headers: { "x-claude-code-session-id": "s1" },
+        interactionType: "anthropic:messages",
+        body: {
+          metadata: { user_id: JSON.stringify({ session_id: "s1" }) },
+          messages: [{ role: "assistant", content: `${footer}\nSummary` }],
+        },
+      });
+      expect(claudeCode.bindChildTrajectory(context)).toBeUndefined();
+    },
+  );
 
   test("a Claude root does not adopt altered signed receipt fields", () => {
     config.openappa.offerSigningSecret = SECRET;

@@ -1,9 +1,8 @@
 "use client";
 
 import { CheckCircle2, TriangleAlert } from "lucide-react";
-import Link from "next/link";
-import { useSearchParams } from "next/navigation";
 import { useId, useState } from "react";
+import Link from "@/components/link";
 import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
 import { PageLayout } from "@/components/page-layout";
 import { Button } from "@/components/ui/button";
@@ -22,6 +21,7 @@ import {
   ownDesktopMcpServers,
 } from "@/lib/mcp/desktop-mcp";
 import { useMcpRegistryIssueIndex } from "@/lib/mcp/mcp-registry.query";
+import { useSearchParams } from "@/lib/navigation";
 
 export default function DeviceApprovalPage() {
   const requestId = useSearchParams().get("request") ?? "";

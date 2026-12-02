@@ -9,7 +9,10 @@ import {
 } from "@archestra/shared";
 import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
+import type {
+  FastifyPluginAsyncZod,
+  ZodTypeProvider,
+} from "fastify-type-provider-zod";
 import { RateLimiterRes } from "rate-limiter-flexible";
 import { z } from "zod";
 import { archestraMcpBranding } from "@/archestra-mcp-server";
@@ -28,7 +31,9 @@ import {
   sessionFromHeaders,
 } from "@/openappa/service";
 import { llmProxyTiming } from "@/server/llm-proxy-timing";
+import { isAgentRunGatewayToken } from "@/services/agent-runtime/runtime-contract";
 import {
+  isRuntimeWorkspaceSession,
   RUNTIME_BINDING_HEADER,
   resolveGatewayRuntimeSession,
   resolveRuntimeSessionForWorkspace,
@@ -57,6 +62,7 @@ import {
   readCapabilitySession,
 } from "./client-capabilities";
 import { isCursorClient } from "./cursor-forms";
+import { relayFileUpload } from "./files";
 import {
   dispatchLegacySseMessage,
   LEGACY_SSE_MESSAGES_SEGMENT,
@@ -98,6 +104,7 @@ import {
   runSubscriptionStream,
 } from "./subscriptions";
 import { handleTaskMethod, isTaskMethod } from "./tasks";
+import { FILE_UPLOAD_PATH_SEGMENT } from "./upload-store";
 import {
   authenticateMCPGatewayRequest,
   createAgentServer,
@@ -107,6 +114,7 @@ import {
   ensureRequestSocketDestroySoon,
   extractBearerToken,
   extractPassthroughHeaders,
+  type TokenAuthResult,
 } from "./utils";
 
 // =============================================================================
@@ -205,7 +213,7 @@ async function logHandshake(params: {
         agentId: profileId,
         version: config.api.version,
         revision,
-        // biome-ignore lint/suspicious/noExplicitAny: toolResult structure varies by method type
+        // oxlint-disable-next-line typescript/no-explicit-any -- toolResult structure varies by method type
       }) as any,
       userId: tokenAuthContext?.userId ?? null,
       runId: runId ?? null,
@@ -234,8 +242,8 @@ async function handleMcpPostRequest(
   profileId: string,
   tokenAuthContext: TokenAuthContext | undefined,
   resolution: ProtocolResolution,
-  /** Rounds already spent on this call, from a verified requestState. */
-  mrtrRound: number,
+  /** What a verified requestState carried: rounds spent, upload session. */
+  verifiedState: { round: number; uploadSessionId?: string },
   pendingRequests: PendingInboundRequests,
   lookups?: RequestLookups,
 ): Promise<unknown> {
@@ -397,7 +405,8 @@ async function handleMcpPostRequest(
         "OpenAPPA requires valid X-Appa-Session-ID and optional X-Appa-Parent-ID headers",
       );
     const runtimeSession =
-      tokenAuthContext?.organizationId && !tokenAuthContext.userId
+      tokenAuthContext?.organizationId &&
+      (!tokenAuthContext.userId || isAgentRunGatewayToken(tokenAuthContext))
         ? await resolveGatewayRuntimeSession({
             organizationId: tokenAuthContext.organizationId,
             agentId: profileId,
@@ -433,6 +442,24 @@ async function handleMcpPostRequest(
               scope: `user:${tokenAuthContext.userId}`,
             })
           : undefined;
+    // A user token vouches for no runtime: it may neither continue a family an
+    // Agent Runtime run opened nor open the one a run's workspace owns.
+    if (runtimeSession.kind !== "session" && openappaSession) {
+      // Only a tool call reaches a family; a handshake or listing opens none.
+      if (
+        (typeof body?.method !== "string" || body.method === "tools/call") &&
+        (await isRuntimeWorkspaceSession({
+          organizationId: openappaSession.organization_id,
+          sessionId: openappaSession.session_id,
+        }))
+      ) {
+        throw new ApiError(
+          409,
+          "This OpenAPPA session belongs to an Agent Runtime run; only a request carrying that run's binding opens it",
+        );
+      }
+      openappaSession = { ...openappaSession, presenter: "attended" };
+    }
     if (runtimeSession.kind === "session" && openappaEnabled()) {
       const workspace = await resolveRuntimeSessionForWorkspace({
         organizationId: runtimeSession.identity.organizationId,
@@ -447,7 +474,7 @@ async function handleMcpPostRequest(
           "The runtime gateway request has no bound workspace",
         );
       }
-      openappaSession = workspace.session;
+      openappaSession = { ...workspace.session, presenter: "runtime" };
     }
   } catch (error) {
     if (!(error instanceof ApiError)) throw error;
@@ -477,7 +504,8 @@ async function handleMcpPostRequest(
         // client keeps the in-band elicitation it has always used.
         enabled: revision === STATELESS_MCP_PROTOCOL_REVISION,
         inputResponses: mrtrParams.inputResponses,
-        round: mrtrRound,
+        round: verifiedState.round,
+        uploadSessionId: verifiedState.uploadSessionId,
         clientCapabilities,
       },
     });
@@ -1096,6 +1124,75 @@ const mcpGatewayRoutes: FastifyPluginAsyncZod<{
     },
   );
 
+  // Files extension: the target a caller uploads a relayed file to. The body
+  // is the file itself, streamed on to the upstream target without being
+  // parsed or buffered, so this route gets its own body handling.
+  await fastify.register(async (uploads) => {
+    uploads.removeAllContentTypeParsers();
+    uploads.addContentTypeParser("*", (_request, payload, done) =>
+      done(null, payload),
+    );
+    uploads.withTypeProvider<ZodTypeProvider>().route({
+      method: ["PUT", "POST"],
+      url: `${endpoint}/:profileId/${FILE_UPLOAD_PATH_SEGMENT}/:relayId`,
+      schema: {
+        operationId: "mcpGatewayFileUpload",
+        hide: true,
+        params: z.object({
+          profileId: UuidOrSlugSchema,
+          relayId: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+        }),
+      },
+      handler: async (request, reply) => {
+        const { token, profileId } = await extractRequestCredentials(
+          request,
+          reply,
+        );
+        if (!profileId || !token) throw new ApiError(401, "Unauthorized");
+        const { result: tokenAuth, reason } = await authenticate(
+          request,
+          reply,
+          profileId,
+          token,
+        );
+        if (!tokenAuth) {
+          if (reason === "no_gateway_access") {
+            throw new ApiError(403, describeGatewayAuthFailure(reason));
+          }
+          throw new ApiError(401, "Unauthorized");
+        }
+
+        const contentLength = request.headers["content-length"];
+        const controller = new AbortController();
+        request.raw.once("close", () => {
+          if (!request.raw.complete) controller.abort();
+        });
+        const outcome = await relayFileUpload({
+          relayId: request.params.relayId,
+          profileId,
+          tokenAuth: callerTokenAuthContext(tokenAuth, request),
+          principal: deriveStatePrincipal({
+            userId: tokenAuth.userId,
+            tokenId: tokenAuth.tokenId,
+            organizationId: tokenAuth.organizationId,
+          }),
+          method: request.method === "POST" ? "POST" : "PUT",
+          contentLength:
+            contentLength === undefined ? undefined : Number(contentLength),
+          body: request.raw,
+          signal: controller.signal,
+        });
+        if (outcome.status !== 200) {
+          throw new ApiError(
+            outcome.status,
+            outcome.message ?? "The upload failed.",
+          );
+        }
+        return reply.status(200).send();
+      },
+    });
+  });
+
   // POST endpoint for JSON-RPC requests with profile ID in URL
   // New auth: Validates a platform-managed token for the profile
   fastify.post(
@@ -1213,6 +1310,7 @@ const mcpGatewayRoutes: FastifyPluginAsyncZod<{
       // client, so it is verified — signature, principal, expiry, and the
       // originating request — before anything acts on it.
       let mrtrRound = 0;
+      let uploadSessionId: string | undefined;
       const retryState = extractMrtrParams(request.body).requestState;
       if (retryState) {
         const method = (request.body as { method?: string })?.method;
@@ -1241,6 +1339,7 @@ const mcpGatewayRoutes: FastifyPluginAsyncZod<{
 
         if (verified.ok) {
           mrtrRound = verified.payload.round;
+          uploadSessionId = verified.payload.upload;
         }
 
         if (!verified.ok) {
@@ -1447,24 +1546,7 @@ const mcpGatewayRoutes: FastifyPluginAsyncZod<{
             })
           : undefined);
       const tokenAuthContext: TokenAuthContext = {
-        tokenId: tokenAuth.tokenId,
-        teamId: tokenAuth.teamId,
-        isOrganizationToken: tokenAuth.isOrganizationToken,
-        organizationId: tokenAuth.organizationId,
-        ...(tokenAuth.isUserToken && { isUserToken: true }),
-        ...(tokenAuth.userId && { userId: tokenAuth.userId }),
-        // The account, not its team, is who acts: runtime binding and run
-        // ownership checks, call-time credentials, and tool permissions all
-        // read it.
-        ...(tokenAuth.serviceAccountId && {
-          serviceAccountId: tokenAuth.serviceAccountId,
-        }),
-        ...(tokenAuth.isExternalIdp && { isExternalIdp: true }),
-        ...(tokenAuth.rawToken && { rawToken: tokenAuth.rawToken }),
-        ...(tokenAuth.oauthClientId && {
-          oauthClientId: tokenAuth.oauthClientId,
-        }),
-        source: gatewayCallSource(request),
+        ...callerTokenAuthContext(tokenAuth, request),
         ...(runId && { runId }),
         ...(llmSessionId && { llmSessionId }),
         ...(llmToolCallId && { llmToolCallId }),
@@ -1493,7 +1575,7 @@ const mcpGatewayRoutes: FastifyPluginAsyncZod<{
         profileId,
         tokenAuthContext,
         resolution,
-        mrtrRound,
+        { round: mrtrRound, uploadSessionId },
         pendingRequests,
         lookups,
       );
@@ -1504,6 +1586,33 @@ const mcpGatewayRoutes: FastifyPluginAsyncZod<{
 /**
  * Only the built-in client can attest that a gateway request came from chat.
  */
+/** Who a gateway request acts as, in the form the MCP client takes. */
+function callerTokenAuthContext(
+  tokenAuth: TokenAuthResult,
+  request: FastifyRequest,
+): TokenAuthContext {
+  return {
+    tokenId: tokenAuth.tokenId,
+    teamId: tokenAuth.teamId,
+    isOrganizationToken: tokenAuth.isOrganizationToken,
+    organizationId: tokenAuth.organizationId,
+    ...(tokenAuth.isUserToken && { isUserToken: true }),
+    ...(tokenAuth.userId && { userId: tokenAuth.userId }),
+    // The account, not its team, is who acts: runtime binding and run
+    // ownership checks, call-time credentials, and tool permissions all
+    // read it.
+    ...(tokenAuth.serviceAccountId && {
+      serviceAccountId: tokenAuth.serviceAccountId,
+    }),
+    ...(tokenAuth.isExternalIdp && { isExternalIdp: true }),
+    ...(tokenAuth.rawToken && { rawToken: tokenAuth.rawToken }),
+    ...(tokenAuth.oauthClientId && {
+      oauthClientId: tokenAuth.oauthClientId,
+    }),
+    source: gatewayCallSource(request),
+  };
+}
+
 function gatewayCallSource(request: FastifyRequest): McpGatewayCallSource {
   return readHeader(request, SOURCE_HEADER) === "chat" &&
     internalCallProvenance(request).inProcess
@@ -1613,7 +1722,14 @@ function sharesCallerLookups(body: unknown): boolean {
     method?: unknown;
     params?: { name?: unknown };
   };
-  if (method === "tools/list") return true;
+  if (
+    method === "tools/list" ||
+    method === "resources/list" ||
+    method === "resources/templates/list" ||
+    method === "prompts/list"
+  ) {
+    return true;
+  }
   const name = params?.name;
   if (
     method === "tools/call" &&

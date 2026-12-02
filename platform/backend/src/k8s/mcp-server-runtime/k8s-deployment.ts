@@ -52,13 +52,13 @@ import {
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE state machine import
 import {
   assertActionTransition,
   deriveDeploymentState as deriveHibernationDeploymentState,
   MCP_FOREIGN_REPLICA_OWNER_ANNOTATION,
   MCP_HIBERNATED_ANNOTATION,
   MCP_PRE_HIBERNATION_REPLICAS_ANNOTATION,
-  // biome-ignore lint/style/noRestrictedImports: runtime-gated EE state machine import
 } from "./hibernation-state-machine.ee";
 // SPDX-SnippetEnd
 import { getMcpImagePullPolicy } from "./image-pull-policy";

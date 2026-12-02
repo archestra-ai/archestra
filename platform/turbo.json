@@ -1,13 +1,14 @@
 {
   "$schema": "https://turbo.build/schema.json",
-  "globalEnv": ["ARCHESTRA_*", "NEXT_PUBLIC_ARCHESTRA_*", "CODEGEN", "NODE_OPTIONS"],
-  "globalPassThroughEnv": ["TMPDIR", "GOMEMLIMIT", "GOMAXPROCS", "CARGO_BUILD_JOBS", "RAYON_NUM_THREADS", "CIRCLE_NODE_TOTAL"],
+  "globalEnv": ["ARCHESTRA_*", "VITE_*", "CODEGEN", "NODE_OPTIONS"],
+  "globalPassThroughEnv": ["TMPDIR", "GOMAXPROCS", "CARGO_BUILD_JOBS", "RAYON_NUM_THREADS", "CIRCLE_NODE_TOTAL"],
   "globalDependencies": [".env", "pnpm-workspace.yaml"],
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "outputs": [".next/**", "!.next/cache/**", "dist/**", "*.node"],
-      "env": ["VERSION"]
+      "outputs": ["dist/**", "*.node"],
+      "env": ["VERSION"],
+      "passThroughEnv": ["SENTRY_AUTH_TOKEN"]
     },
     "@archestra/app-runtime-rs#build": {
       "dependsOn": ["^build"],
@@ -39,13 +40,13 @@
       "cache": false
     },
     "lint": {
-      "inputs": ["$TURBO_DEFAULT$", "**/*.tsx", "**/*.ts", "./biome.json", "!**/.tsbuild/**"]
+      "inputs": ["$TURBO_DEFAULT$", "**/*.tsx", "**/*.ts", "$TURBO_ROOT$/.oxlintrc.json", "$TURBO_ROOT$/.oxfmtrc.json", "$TURBO_ROOT$/tools/oxlint-plugins/**", "!**/.tsbuild/**"]
     },
     "lint:fix": {
-      "inputs": ["$TURBO_DEFAULT$", "**/*.tsx", "**/*.ts", "./biome.json", "!**/.tsbuild/**"]
+      "inputs": ["$TURBO_DEFAULT$", "**/*.tsx", "**/*.ts", "$TURBO_ROOT$/.oxlintrc.json", "$TURBO_ROOT$/.oxfmtrc.json", "$TURBO_ROOT$/tools/oxlint-plugins/**", "!**/.tsbuild/**"]
     },
     "lint:fix:unsafe": {
-      "inputs": ["$TURBO_DEFAULT$", "**/*.tsx", "**/*.ts", "./biome.json", "!**/.tsbuild/**"]
+      "inputs": ["$TURBO_DEFAULT$", "**/*.tsx", "**/*.ts", "$TURBO_ROOT$/.oxlintrc.json", "$TURBO_ROOT$/.oxfmtrc.json", "$TURBO_ROOT$/tools/oxlint-plugins/**", "!**/.tsbuild/**"]
     },
     "check:ci": {
       "inputs": [
@@ -53,7 +54,9 @@
         "**/*.tsx",
         "**/*.ts",
         "!**/.tsbuild/**",
-        "./biome.json",
+        "$TURBO_ROOT$/.oxlintrc.json",
+        "$TURBO_ROOT$/.oxfmtrc.json",
+        "$TURBO_ROOT$/tools/oxlint-plugins/**",
         "**/knip.config.ts",
         "**/package.json",
         "src/database/migrations/**",
@@ -80,7 +83,9 @@
         "**/*.tsx",
         "**/*.ts",
         "!**/.tsbuild/**",
-        "./biome.json",
+        "$TURBO_ROOT$/.oxlintrc.json",
+        "$TURBO_ROOT$/.oxfmtrc.json",
+        "$TURBO_ROOT$/tools/oxlint-plugins/**",
         "**/knip.config.ts",
         "**/package.json",
         "src/database/migrations/**",
@@ -163,7 +168,9 @@
         "$TURBO_DEFAULT$",
         "**/*.tsx",
         "**/*.ts",
-        "./biome.json",
+        "$TURBO_ROOT$/.oxlintrc.json",
+        "$TURBO_ROOT$/.oxfmtrc.json",
+        "$TURBO_ROOT$/tools/oxlint-plugins/**",
         "**/knip.config.ts",
         "**/package.json",
         "$TURBO_ROOT$/backend/src/**",

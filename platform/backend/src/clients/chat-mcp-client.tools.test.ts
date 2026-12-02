@@ -47,7 +47,7 @@ import {
 const mockExecuteA2AMessage = vi.fn();
 
 vi.mock("@modelcontextprotocol/sdk/client/index.js", () => ({
-  // biome-ignore lint/complexity/useArrowFunction: mock constructor to satisfy Vitest class warning
+  // oxlint-disable-next-line prefer-arrow-callback -- mock constructor to satisfy Vitest class warning
   Client: vi.fn(function () {
     return { connect: vi.fn(), close: vi.fn(), ping: vi.fn() };
   }),

@@ -24,9 +24,7 @@ type CohereStreamChunk = Parameters<
   ReturnType<typeof cohereAdapterFactory.createStreamAdapter>["processChunk"]
 >[0];
 
-class CohereOpenaiResponseAdapter
-  implements LLMResponseAdapter<CohereResponse>
-{
+class CohereOpenaiResponseAdapter implements LLMResponseAdapter<CohereResponse> {
   readonly provider = "cohere" as const;
   private inner: LLMResponseAdapter<CohereResponse>;
   // The inner (logged-shape) response after a dispatch-mode repair, so
@@ -139,9 +137,10 @@ class CohereOpenaiResponseAdapter
   }
 }
 
-class CohereOpenaiStreamAdapter
-  implements LLMStreamAdapter<CohereStreamChunk, CohereResponse>
-{
+class CohereOpenaiStreamAdapter implements LLMStreamAdapter<
+  CohereStreamChunk,
+  CohereResponse
+> {
   readonly provider = "cohere" as const;
   private inner: LLMStreamAdapter<CohereStreamChunk, CohereResponse>;
   private ctx: CohereOpenaiContext;

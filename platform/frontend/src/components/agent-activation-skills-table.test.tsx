@@ -1,12 +1,12 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAgentActivationSkills } from "@/lib/agent-skills.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { AgentActivationSkillsTable } from "./agent-activation-skills-table";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/agent-skills.query", () => ({
   useAgentActivationSkills: vi.fn(),
 }));

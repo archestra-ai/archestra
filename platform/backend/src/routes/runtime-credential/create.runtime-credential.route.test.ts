@@ -2,7 +2,9 @@ import { DEFAULT_CREDENTIAL_GRANTS } from "@archestra/shared";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
 import { registerAuditLogHook } from "@/middleware/audit-log-hook";
+import AuditLogModel from "@/models/audit-log";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
+import RuntimeCredentialDefinitionModel from "@/models/runtime-credential-definition";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { registerRoutePermissions } from "@/test/route-permissions";
 import type { User } from "@/types";
@@ -193,5 +195,147 @@ describe("POST /api/credentials", () => {
       expect.arrayContaining(DEFAULT_CREDENTIAL_GRANTS),
     );
     expect(await listedKeys(otherMember)).toContain("team-token");
+  });
+
+  describe("names and keys", () => {
+    const named = (name: string, extra: Record<string, unknown> = {}) => {
+      const { key: _key, ...withoutKey } = personal;
+      return create({ ...withoutKey, name, ...extra });
+    };
+
+    test("derives the key from the name, and gives two names that reduce to one key a key each", async () => {
+      const first = await named("Deploy key");
+      const second = await named("Deploy key!");
+
+      expect(first.statusCode, first.body).toBe(200);
+      expect(first.json()).toMatchObject({
+        name: "Deploy key",
+        key: "credential-deploy-key",
+      });
+      expect(second.statusCode, second.body).toBe(200);
+      expect(second.json()).toMatchObject({
+        name: "Deploy key!",
+        key: "credential-deploy-key-2",
+      });
+
+      // A create without a key is audited with the key it was given.
+      const audit = await AuditLogModel.findPaginated({
+        organizationId,
+        resourceId: second.json().id,
+        offset: 0,
+        limit: 10,
+      });
+      expect(audit.data).toEqual([
+        expect.objectContaining({
+          action: "credential.created",
+          before: null,
+          after: expect.objectContaining({
+            name: "Deploy key!",
+            key: "credential-deploy-key-2",
+          }),
+        }),
+      ]);
+    });
+
+    test("accepts a name in any script and still stores an ASCII key", async () => {
+      const cyrillic = await named("ключ доступа");
+      const japanese = await named("日本語");
+
+      expect(cyrillic.statusCode, cyrillic.body).toBe(200);
+      expect(cyrillic.json()).toMatchObject({
+        name: "ключ доступа",
+        key: "credential-credential",
+      });
+      expect(japanese.json().key).toBe("credential-credential-2");
+    });
+
+    test("refuses a name another credential has, whatever the case or the key sent", async () => {
+      expect((await named("Deploy key")).statusCode).toBe(200);
+
+      // The sentence repeats the name as it was typed: the stored spelling
+      // may belong to a credential the caller cannot read.
+      for (const [typed, duplicate] of [
+        ["deploy  KEY", await named(" deploy  KEY ")],
+        ["Deploy key", await named("Deploy key", { key: "another-key" })],
+      ] as const) {
+        expect(duplicate.statusCode).toBe(409);
+        expect(duplicate.json().error.message).toBe(
+          `A credential named "${typed}" already exists`,
+        );
+      }
+    });
+
+    test("refuses a blank name, one without a letter or number, and one over 120 characters, in words", async () => {
+      const blank = await named("   ");
+      expect(blank.statusCode).toBe(400);
+      expect(blank.json().error.message).toBe("Name is required");
+
+      const symbols = await named("!!!");
+      expect(symbols.json().error.message).toBe(
+        "Name must include a letter or number",
+      );
+
+      const long = await named("L".repeat(121));
+      expect(long.statusCode).toBe(400);
+      expect(long.json().error.message).toBe(
+        "Name must be at most 120 characters",
+      );
+      expect((await named("L".repeat(120))).statusCode).toBe(200);
+    });
+
+    test("a rename applies the same rules, and a name stored before them is saved back as it is", async () => {
+      await named("Deploy key");
+      const other = (await named("Other key")).json();
+      const rename = (key: string, payload: Record<string, unknown>) =>
+        app.inject({
+          method: "PATCH",
+          url: `/api/credentials/${key}`,
+          payload,
+        });
+
+      const taken = await rename(other.key, { name: "DEPLOY key" });
+      expect(taken.statusCode).toBe(409);
+      expect(taken.json().error.message).toBe(
+        'A credential named "DEPLOY key" already exists',
+      );
+
+      const blank = await rename(other.key, { name: "   " });
+      expect(blank.statusCode).toBe(400);
+      expect(blank.json().error.message).toBe("Name is required");
+
+      const renamed = await rename(other.key, { name: "  Other key 2 " });
+      expect(renamed.statusCode, renamed.body).toBe(200);
+      expect(renamed.json()).toMatchObject({
+        name: "Other key 2",
+        key: other.key,
+      });
+
+      // Stored before the rules: a duplicate name, longer than the limit.
+      const legacyName = "D".repeat(125);
+      const [first, second] = await Promise.all(
+        ["legacy-one", "legacy-two"].map((key) =>
+          RuntimeCredentialDefinitionModel.create({
+            organizationId,
+            createdBy: caller.id,
+            definition: {
+              key,
+              name: legacyName,
+              kind: "secret",
+              description: "",
+              icon: null,
+              allowPersonal: true,
+              allowOrganization: false,
+            },
+          }),
+        ),
+      );
+      expect(first.name).toBe(second.name);
+      const unchanged = await rename("legacy-two", {
+        name: legacyName,
+        description: "Edited without a rename",
+      });
+      expect(unchanged.statusCode, unchanged.body).toBe(200);
+      expect(unchanged.json().description).toBe("Edited without a rename");
+    });
   });
 });

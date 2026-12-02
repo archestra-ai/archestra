@@ -171,14 +171,14 @@ ${client.windows.skillsDisconnectVerify}
 $DisconnectedKinds = @()
 if (Test-Path $SkipFile) { $DisconnectedKinds = @(Get-Content -Path $SkipFile | Where-Object { $_ }) }
 ${client.atomicDisconnect ? "$DisconnectedKinds = @()" : ""}${
-  ctx.mcp && ctx.skills?.connectionPlugin
-    ? `
+    ctx.mcp && ctx.skills?.connectionPlugin
+      ? `
 # Recheck skips saved by older launchers that could restore a removed plugin.
 if ($DisconnectedKinds -contains 'mcp' -and -not (Test-ArchDisconnected 'mcp')) {
   $DisconnectedKinds = @($DisconnectedKinds | Where-Object { $_ -ne 'mcp' })
 }`
-    : ""
-}
+      : ""
+  }
 $ActiveRemotes = @($Remotes | Where-Object { $DisconnectedKinds -notcontains $_.Kind })
 
 function Add-ArchDisconnected([string]$Kind) { ${client.atomicDisconnect ? "return;" : ""} try { Add-Content -Path $SkipFile -Value $Kind } catch { } }

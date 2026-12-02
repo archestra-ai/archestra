@@ -23,9 +23,8 @@ describe("POST /api/connection-setups/passthrough-key", () => {
       (request as typeof request & { user: User }).user = user;
     });
 
-    const { default: connectionSetupRoutes } = await import(
-      "./connection-setup.routes"
-    );
+    const { default: connectionSetupRoutes } =
+      await import("./connection-setup.routes");
     await app.register(connectionSetupRoutes);
   });
 

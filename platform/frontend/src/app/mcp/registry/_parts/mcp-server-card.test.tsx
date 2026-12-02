@@ -14,7 +14,7 @@ const { routerPush, nav } = vi.hoisted(() => ({
   nav: { search: new URLSearchParams() },
 }));
 
-vi.mock("next/navigation", () => ({
+vi.mock("@/lib/navigation", () => ({
   useRouter: () => ({ push: routerPush, replace: vi.fn() }),
   usePathname: () => "/mcp/registry",
   useSearchParams: () => nav.search,

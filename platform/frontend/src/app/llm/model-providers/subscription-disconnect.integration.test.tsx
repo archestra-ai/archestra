@@ -1,6 +1,7 @@
 import { archestraApiClient } from "@archestra/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -10,7 +11,6 @@ import {
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import {
   afterAll,
@@ -23,7 +23,9 @@ import {
   vi,
 } from "vitest";
 import { WithPagePermissions } from "@/app/_parts/with-page-permissions";
+import { PROVIDER_KEY_CONFIRM_DELAY_MS } from "@/components/llm-provider-key-delete";
 import { authClient } from "@/lib/clients/auth/auth-client";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { makeSession } from "@/mocks/data/auth";
 import { configSeed } from "@/mocks/data/config";
 import { makeLlmProviderApiKey } from "@/mocks/data/llm-keys";
@@ -33,7 +35,7 @@ import {
 } from "@/mocks/data/organization";
 import ApiKeysPage from "./page";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("sonner");
 vi.mock("@/lib/clients/auth/auth-client");
 
@@ -65,6 +67,12 @@ let queryClient: QueryClient;
 
 beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
 beforeEach(() => {
+  // The clock keeps running, so requests and renders take their real time;
+  // faking it lets a test step over the dialog's confirm delay.
+  vi.useFakeTimers({
+    shouldAdvanceTime: true,
+    toFake: ["setTimeout", "clearTimeout"],
+  });
   unhandledRequests.length = 0;
   vi.clearAllMocks();
   archestraApiClient.setConfig({ baseUrl: window.location.origin });
@@ -91,6 +99,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   queryClient.clear();
   server.resetHandlers();
   expect(unhandledRequests).toEqual([]);
@@ -100,64 +109,85 @@ afterAll(() => {
   archestraApiClient.setConfig({ baseUrl: "" });
 });
 
+function setupUser() {
+  return userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+}
+
+/**
+ * Lets the dialog's confirm delay pass without waiting it out. The delay has
+ * its own tests (delete-confirm-dialog.test.tsx); a dialog that stayed open
+ * after a failed attempt is already past it.
+ */
+async function passConfirmDelay(confirm: HTMLElement) {
+  act(() => {
+    vi.advanceTimersByTime(PROVIDER_KEY_CONFIRM_DELAY_MS);
+  });
+  await waitFor(() => expect(confirm).toBeEnabled());
+}
+
 describe("member subscription disconnect", () => {
   it.each([
     ["chatgpt", "openai"],
     ["github-copilot", "github-copilot"],
     ["microsoft-365-copilot", "microsoft-365-copilot"],
     ["x-premium", "xai"],
-  ] as const)("disconnects %s and refreshes the card to Connect", async (subscriptionKind, provider) => {
-    const user = userEvent.setup();
-    const key = makeLlmProviderApiKey({
-      id: "own-key",
-      provider,
-      subscriptionKind,
-      userId: memberId,
-      requiresReauthentication: true,
-    });
-    let connected = true;
-    const deletes: string[] = [];
-    server.use(
-      http.get("/api/llm-provider-api-keys", () =>
-        HttpResponse.json(connected ? [key] : []),
-      ),
-      http.delete("/api/llm-provider-api-keys/:id", ({ params }) => {
-        deletes.push(String(params.id));
-        connected = false;
-        return HttpResponse.json({ success: true });
-      }),
-    );
-    renderPage();
-    const card = within(
-      await screen.findByTestId(
-        `subscription-provider-card-${subscriptionKind}`,
-      ),
-    );
-    await user.click(
-      await card.findByRole(
-        "button",
-        { name: "Disconnect" },
-        { timeout: 5000 },
-      ),
-    );
-    const dialog = within(
-      screen.getByRole("dialog", { name: "Disconnect subscription" }),
-    );
-    await user.click(dialog.getByRole("button", { name: "Cancel" }));
-    expect(deletes).toEqual([]);
-    await user.click(card.getByRole("button", { name: "Disconnect" }));
-    const confirm = within(screen.getByRole("dialog")).getByRole("button", {
-      name: "Disconnect",
-    });
-    await waitFor(() => expect(confirm).toBeEnabled(), { timeout: 5000 });
-    await user.click(confirm);
-    expect(await card.findByRole("button", { name: "Connect" })).toBeEnabled();
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(deletes).toEqual([key.id]);
-  });
+  ] as const)(
+    "disconnects %s and refreshes the card to Connect",
+    async (subscriptionKind, provider) => {
+      const user = setupUser();
+      const key = makeLlmProviderApiKey({
+        id: "own-key",
+        provider,
+        subscriptionKind,
+        userId: memberId,
+        requiresReauthentication: true,
+      });
+      let connected = true;
+      const deletes: string[] = [];
+      server.use(
+        http.get("/api/llm-provider-api-keys", () =>
+          HttpResponse.json(connected ? [key] : []),
+        ),
+        http.delete("/api/llm-provider-api-keys/:id", ({ params }) => {
+          deletes.push(String(params.id));
+          connected = false;
+          return HttpResponse.json({ success: true });
+        }),
+      );
+      renderPage();
+      const card = within(
+        await screen.findByTestId(
+          `subscription-provider-card-${subscriptionKind}`,
+        ),
+      );
+      await user.click(
+        await card.findByRole(
+          "button",
+          { name: "Disconnect" },
+          { timeout: 5000 },
+        ),
+      );
+      const dialog = within(
+        screen.getByRole("dialog", { name: "Disconnect subscription" }),
+      );
+      await user.click(dialog.getByRole("button", { name: "Cancel" }));
+      expect(deletes).toEqual([]);
+      await user.click(card.getByRole("button", { name: "Disconnect" }));
+      const confirm = within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Disconnect",
+      });
+      await passConfirmDelay(confirm);
+      await user.click(confirm);
+      expect(
+        await card.findByRole("button", { name: "Connect" }),
+      ).toBeEnabled();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(deletes).toEqual([key.id]);
+    },
+  );
 
   it("disconnects after confirming the consequence for virtual keys that use it", async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const key = makeLlmProviderApiKey({
       name: "Copilot subscription",
       provider: "github-copilot",
@@ -214,7 +244,7 @@ describe("member subscription disconnect", () => {
       "The virtual key below will be deleted too.",
     );
     const confirm = dialog.getByRole("button", { name: "Disconnect" });
-    await waitFor(() => expect(confirm).toBeEnabled(), { timeout: 5000 });
+    await passConfirmDelay(confirm);
     await user.click(confirm);
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
@@ -224,7 +254,7 @@ describe("member subscription disconnect", () => {
   });
 
   it("disconnects and deletes an OAuth client that uses only the credential", async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const key = makeLlmProviderApiKey({
       name: "Copilot subscription",
       provider: "github-copilot",
@@ -281,7 +311,7 @@ describe("member subscription disconnect", () => {
       "The OAuth client below will be deleted too.",
     );
     const confirm = dialog.getByRole("button", { name: "Disconnect" });
-    await waitFor(() => expect(confirm).toBeEnabled(), { timeout: 5000 });
+    await passConfirmDelay(confirm);
     await user.click(confirm);
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
@@ -290,7 +320,7 @@ describe("member subscription disconnect", () => {
   });
 
   it("disconnects an owned subscription for a hidden provider without granting shared-key deletion", async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const subscription = makeLlmProviderApiKey({
       id: "hidden-subscription",
       name: "Hidden subscription",
@@ -337,7 +367,7 @@ describe("member subscription disconnect", () => {
     const confirm = within(
       screen.getByRole("dialog", { name: "Disconnect subscription" }),
     ).getByRole("button", { name: "Disconnect" });
-    await waitFor(() => expect(confirm).toBeEnabled(), { timeout: 5000 });
+    await passConfirmDelay(confirm);
     await user.click(confirm);
     await waitFor(() =>
       expect(
@@ -351,7 +381,7 @@ describe("member subscription disconnect", () => {
   });
 
   it("keeps a failed disconnect open and allows retry", async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const key = makeLlmProviderApiKey({
       provider: "github-copilot",
       userId: memberId,
@@ -392,7 +422,7 @@ describe("member subscription disconnect", () => {
     const confirm = within(screen.getByRole("dialog")).getByRole("button", {
       name: "Disconnect",
     });
-    await waitFor(() => expect(confirm).toBeEnabled(), { timeout: 5000 });
+    await passConfirmDelay(confirm);
     await user.click(confirm);
     await waitFor(() => expect(toast.error).toHaveBeenCalled());
     expect(screen.getByRole("dialog")).toBeInTheDocument();
@@ -402,7 +432,7 @@ describe("member subscription disconnect", () => {
   });
 
   it("says a subscription removed elsewhere was already disconnected", async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const key = makeLlmProviderApiKey({
       provider: "github-copilot",
       subscriptionKind: "github-copilot",
@@ -480,7 +510,7 @@ describe("enterprise plan disconnect", () => {
       },
     ],
   ] as const)("%s and refreshes the card", async (_, respond, expectToast) => {
-    const user = userEvent.setup();
+    const user = setupUser();
     let connected = true;
     server.use(
       http.get("/api/llm-provider-api-keys", () =>
@@ -512,7 +542,7 @@ describe("enterprise plan disconnect", () => {
   // retry finds nothing. The card must follow the server without a reload,
   // and the retry must not report a missing API key.
   it("follows a disconnect that failed after removing the plan", async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     let connected = true;
     server.use(
       http.get("/api/llm-provider-api-keys", () =>
@@ -564,7 +594,7 @@ describe("enterprise plan disconnect", () => {
 
 describe("API key delete", () => {
   it("says a key removed elsewhere was already deleted and drops its row", async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const key = makeLlmProviderApiKey({
       id: "shared-key",
       name: "Shared API key",
@@ -601,9 +631,9 @@ describe("API key delete", () => {
       ),
     );
     const confirm = within(screen.getByRole("dialog")).getByRole("button", {
-      name: "Delete API Key",
+      name: "Delete API key",
     });
-    await waitFor(() => expect(confirm).toBeEnabled(), { timeout: 5000 });
+    await passConfirmDelay(confirm);
     await user.click(confirm);
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
@@ -620,7 +650,7 @@ describe("API key delete", () => {
 
 describe("runtime-only custom role without provider-key grants", () => {
   it("opens Model Providers through WithPagePermissions and disconnects a personal Claude Code subscription", async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     let connected = true;
     let disconnectCalls = 0;
     let apiKeyListCalls = 0;
@@ -702,11 +732,11 @@ describe("runtime-only custom role without provider-key grants", () => {
   });
 });
 
-async function confirmDisconnect(user: ReturnType<typeof userEvent.setup>) {
+async function confirmDisconnect(user: ReturnType<typeof setupUser>) {
   const confirm = within(screen.getByRole("dialog")).getByRole("button", {
     name: "Disconnect",
   });
-  await waitFor(() => expect(confirm).toBeEnabled(), { timeout: 5000 });
+  await passConfirmDelay(confirm);
   await user.click(confirm);
 }
 

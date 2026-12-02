@@ -1,11 +1,11 @@
 "use client";
 
 import { render, renderHook, waitFor } from "@testing-library/react";
-import { usePathname, useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { usePathname, useSearchParams } from "@/lib/navigation";
 import { ListReturnUrlTracker, useListReturnHref } from "./use-list-return-url";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 function setLocation(pathname: string, query: string) {
   vi.mocked(usePathname).mockReturnValue(pathname);

@@ -233,21 +233,22 @@ describe("AnthropicRequestAdapter", () => {
     { content: "" },
     { content: " \n" },
     { content: [{ type: "text" as const, text: " \n" }] },
-  ])("drops an empty system placeholder after compaction (%j)", ({
-    content,
-  }) => {
-    const messages: Anthropic.Types.MessagesRequest["messages"] = [
-      { role: "user", content: "Before compaction" },
-      { role: "system", content },
-      { role: "user", content: "Continue after compaction" },
-    ];
-    const request = createMockRequest(messages);
-    const forwarded = anthropicAdapterFactory
-      .createRequestAdapter(request)
-      .toProviderRequest();
-    expect(forwarded.messages).toEqual([messages[0], messages[2]]);
-    expect(request.messages).toEqual(messages);
-  });
+  ])(
+    "drops an empty system placeholder after compaction (%j)",
+    ({ content }) => {
+      const messages: Anthropic.Types.MessagesRequest["messages"] = [
+        { role: "user", content: "Before compaction" },
+        { role: "system", content },
+        { role: "user", content: "Continue after compaction" },
+      ];
+      const request = createMockRequest(messages);
+      const forwarded = anthropicAdapterFactory
+        .createRequestAdapter(request)
+        .toProviderRequest();
+      expect(forwarded.messages).toEqual([messages[0], messages[2]]);
+      expect(request.messages).toEqual(messages);
+    },
+  );
 
   test("preserves real system instructions and conversational tool boundaries", () => {
     const messages: Anthropic.Types.MessagesRequest["messages"] = [
@@ -352,40 +353,43 @@ describe("AnthropicRequestAdapter", () => {
       ["true", { is_error: true }, true],
       ["false", { is_error: false }, false],
       ["absent", {}, false],
-    ] as const)("propagates is_error %s onto the common tool call", (_label, extension, isError) => {
-      const messages = [
-        {
-          role: "assistant",
-          content: [
-            { type: "tool_use", id: "tool_1", name: "read", input: {} },
-          ],
-        },
-        {
-          role: "user",
-          content: [
-            {
-              type: "tool_result",
-              tool_use_id: "tool_1",
-              content: "result body",
-              ...extension,
-            },
-          ],
-        },
-      ] as unknown as Anthropic.Types.MessagesRequest["messages"];
+    ] as const)(
+      "propagates is_error %s onto the common tool call",
+      (_label, extension, isError) => {
+        const messages = [
+          {
+            role: "assistant",
+            content: [
+              { type: "tool_use", id: "tool_1", name: "read", input: {} },
+            ],
+          },
+          {
+            role: "user",
+            content: [
+              {
+                type: "tool_result",
+                tool_use_id: "tool_1",
+                content: "result body",
+                ...extension,
+              },
+            ],
+          },
+        ] as unknown as Anthropic.Types.MessagesRequest["messages"];
 
-      const adapter = anthropicAdapterFactory.createRequestAdapter(
-        createMockRequest(messages),
-      );
+        const adapter = anthropicAdapterFactory.createRequestAdapter(
+          createMockRequest(messages),
+        );
 
-      const toolMessage = adapter
-        .getMessages()
-        .find((message) => message.toolCalls);
-      expect(toolMessage?.toolCalls?.[0]).toMatchObject({
-        id: "tool_1",
-        name: "read",
-        isError,
-      });
-    });
+        const toolMessage = adapter
+          .getMessages()
+          .find((message) => message.toolCalls);
+        expect(toolMessage?.toolCalls?.[0]).toMatchObject({
+          id: "tool_1",
+          name: "read",
+          isError,
+        });
+      },
+    );
   });
 
   describe("toProviderRequest - tool results handling", () => {

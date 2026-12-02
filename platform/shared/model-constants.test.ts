@@ -15,6 +15,7 @@ import {
   getProvidersWithOptionalApiKey,
   isClaudeCodeRuntimeCommand,
   isClaudeOnBedrock,
+  isClaudeOnGithubCopilot,
   isCodexRuntimeCommand,
   isCopilotRuntimeCommand,
   isGrokRuntimeCommand,
@@ -85,18 +86,17 @@ describe("anthropicSupportsThinkingEffort", () => {
 });
 
 describe("anthropicEffortForThinkingEffort", () => {
-  test.each([
-    "low",
-    "medium",
-    "high",
-  ] as const)("%s maps to itself, because the null default carries 'unchanged' instead", (effort) => {
-    // Anthropic's own default is `high`, but a conversation nobody has
-    // touched has no depth and never reaches here — so the levels mean what
-    // they say rather than being shifted to keep one standing in for it.
-    expect(anthropicEffortForThinkingEffort("claude-opus-5", effort)).toBe(
-      effort,
-    );
-  });
+  test.each(["low", "medium", "high"] as const)(
+    "%s maps to itself, because the null default carries 'unchanged' instead",
+    (effort) => {
+      // Anthropic's own default is `high`, but a conversation nobody has
+      // touched has no depth and never reaches here — so the levels mean what
+      // they say rather than being shifted to keep one standing in for it.
+      expect(anthropicEffortForThinkingEffort("claude-opus-5", effort)).toBe(
+        effort,
+      );
+    },
+  );
 
   test("sends nothing for a model without a selectable depth", () => {
     expect(
@@ -685,6 +685,18 @@ describe("isClaudeOnBedrock", () => {
       ),
     ).toBe(true);
     expect(isClaudeOnBedrock("us.zai.glm-5")).toBe(false);
+  });
+});
+
+describe("isClaudeOnGithubCopilot", () => {
+  test("reads Claude from Copilot's bare ids only", () => {
+    expect(isClaudeOnGithubCopilot("claude-sonnet-4.5")).toBe(true);
+    expect(isClaudeOnGithubCopilot("claude-opus-4.6")).toBe(true);
+    expect(isClaudeOnGithubCopilot("gpt-4.1")).toBe(false);
+    expect(isClaudeOnGithubCopilot("gemini-2.5-pro")).toBe(false);
+    expect(isClaudeOnGithubCopilot("us.anthropic.claude-haiku-4-5")).toBe(
+      false,
+    );
   });
 });
 

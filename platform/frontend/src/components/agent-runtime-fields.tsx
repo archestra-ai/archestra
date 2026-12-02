@@ -10,7 +10,6 @@ import {
   TOOL_TRANSFER_CREDENTIAL_SHORT_NAME,
 } from "@archestra/shared";
 import { LockKeyhole } from "lucide-react";
-import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import { ContainerDeploymentFields } from "@/components/container-deployment-fields";
 import { DeploymentEnvironmentVariablesEditor } from "@/components/deployment-environment-variables-editor";
@@ -18,12 +17,13 @@ import type {
   CredentialBindingOption,
   EnvVarDraft,
 } from "@/components/environment-variable-dialog";
-import { RuntimeCredentialDefinitionDialog } from "@/components/settings/runtime-credential-definition-dialog";
+import Link from "@/components/link";
 import { useCredentialsPageHref } from "@/components/settings-link";
 import {
   SettingsSection,
   SettingsSectionGroup,
 } from "@/components/settings-section";
+import { RuntimeCredentialDefinitionDialog } from "@/components/settings/runtime-credential-definition-dialog";
 import { FieldDescription } from "@/components/ui/field-description";
 import {
   InlineNotice,
@@ -905,27 +905,23 @@ function toCommand(commandValue: string, argumentsValue: string) {
 
 function toEnvironmentDrafts(config: AgentRuntimeConfig): EnvVarDraft[] {
   return [
-    ...(config.environment ?? []).map(
-      ({ key, value }): EnvVarDraft => ({
-        key,
-        type: "plain_text",
-        scope: "static",
-        required: false,
-        description: "",
-        value,
-      }),
-    ),
-    ...(config.credentials ?? []).map(
-      (credential): EnvVarDraft => ({
-        key: credential.key,
-        type: "secret",
-        scope: credential.scope === "per_user" ? "installation" : "static",
-        required: credential.required,
-        description: credential.description ?? "",
-        value: "",
-        credentialId: credential.credentialId,
-      }),
-    ),
+    ...(config.environment ?? []).map(({ key, value }): EnvVarDraft => ({
+      key,
+      type: "plain_text",
+      scope: "static",
+      required: false,
+      description: "",
+      value,
+    })),
+    ...(config.credentials ?? []).map((credential): EnvVarDraft => ({
+      key: credential.key,
+      type: "secret",
+      scope: credential.scope === "per_user" ? "installation" : "static",
+      required: credential.required,
+      description: credential.description ?? "",
+      value: "",
+      credentialId: credential.credentialId,
+    })),
   ];
 }
 

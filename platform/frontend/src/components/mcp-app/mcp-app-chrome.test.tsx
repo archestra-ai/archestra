@@ -9,7 +9,7 @@ import {
   McpAppStandaloneButton,
 } from "./mcp-app-chrome";
 
-vi.mock("next/link", () => ({
+vi.mock("@/components/link", () => ({
   default: ({ children, ...props }: { children: ReactNode }) => (
     <a {...props}>{children}</a>
   ),

@@ -1,5 +1,7 @@
 import {
   AzureBlobAuthMethodSchema,
+  BLOB_PROVIDER_KEY_PREFIX_MAX_LENGTH,
+  BLOB_PROVIDER_LOCATION_RULES,
   BlobProviderTypeSchema,
   GcsAuthMethodSchema,
   S3AuthMethodSchema,
@@ -60,17 +62,15 @@ const S3BlobProviderConfigInputSchema = z
     message: "The assume role auth method needs a role ARN",
     path: ["roleArn"],
   })
-  .transform(
-    (config): z.infer<typeof S3BlobProviderConfigSchema> => ({
-      ...config,
-      keyPrefix: normalizeKeyPrefix(config.keyPrefix),
-      endpoint: config.endpoint || null,
-      roleArn:
-        config.authMethod === "assume_role" ? config.roleArn || null : null,
-      externalId:
-        config.authMethod === "assume_role" ? config.externalId || null : null,
-    }),
-  );
+  .transform((config): z.infer<typeof S3BlobProviderConfigSchema> => ({
+    ...config,
+    keyPrefix: normalizeKeyPrefix(config.keyPrefix),
+    endpoint: config.endpoint || null,
+    roleArn:
+      config.authMethod === "assume_role" ? config.roleArn || null : null,
+    externalId:
+      config.authMethod === "assume_role" ? config.externalId || null : null,
+  }));
 
 /** Secret part of an S3 provider: a static access key. */
 export const S3BlobProviderCredentialsSchema = z.object({
@@ -100,18 +100,16 @@ const GcsBlobProviderConfigInputSchema = z
       .string()
       .trim()
       .regex(
-        /^[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]$/,
-        "Must be a Cloud Storage bucket name (lowercase letters, digits, dashes, dots, underscores)",
+        BLOB_PROVIDER_LOCATION_RULES.gcsBucket.pattern,
+        BLOB_PROVIDER_LOCATION_RULES.gcsBucket.message,
       ),
     keyPrefix: keyPrefixInput(),
     authMethod: GcsAuthMethodSchema,
   })
-  .transform(
-    (config): z.infer<typeof GcsBlobProviderConfigSchema> => ({
-      ...config,
-      keyPrefix: normalizeKeyPrefix(config.keyPrefix),
-    }),
-  );
+  .transform((config): z.infer<typeof GcsBlobProviderConfigSchema> => ({
+    ...config,
+    keyPrefix: normalizeKeyPrefix(config.keyPrefix),
+  }));
 
 /** Secret part of a GCS provider: a service account JSON key. */
 export const GcsBlobProviderCredentialsSchema = z.object({
@@ -160,15 +158,15 @@ const AzureBlobProviderConfigInputSchema = z
       .string()
       .trim()
       .regex(
-        /^[a-z0-9]{3,24}$/,
-        "Must be a storage account name (3-24 lowercase letters and digits)",
+        BLOB_PROVIDER_LOCATION_RULES.azureAccountName.pattern,
+        BLOB_PROVIDER_LOCATION_RULES.azureAccountName.message,
       ),
     container: z
       .string()
       .trim()
       .regex(
-        /^(?!.*--)[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/,
-        "Must be a container name (3-63 lowercase letters, digits and single dashes)",
+        BLOB_PROVIDER_LOCATION_RULES.azureContainer.pattern,
+        BLOB_PROVIDER_LOCATION_RULES.azureContainer.message,
       ),
     keyPrefix: keyPrefixInput(),
     endpoint: z
@@ -189,21 +187,19 @@ const AzureBlobProviderConfigInputSchema = z
       path: ["clientId"],
     },
   )
-  .transform(
-    (config): z.infer<typeof AzureBlobProviderConfigSchema> => ({
-      ...config,
-      keyPrefix: normalizeKeyPrefix(config.keyPrefix),
-      endpoint: config.endpoint ? config.endpoint.replace(/\/+$/, "") : null,
-      tenantId:
-        config.authMethod === "service_principal"
-          ? config.tenantId || null
-          : null,
-      clientId:
-        config.authMethod === "service_principal"
-          ? config.clientId || null
-          : null,
-    }),
-  );
+  .transform((config): z.infer<typeof AzureBlobProviderConfigSchema> => ({
+    ...config,
+    keyPrefix: normalizeKeyPrefix(config.keyPrefix),
+    endpoint: config.endpoint ? config.endpoint.replace(/\/+$/, "") : null,
+    tenantId:
+      config.authMethod === "service_principal"
+        ? config.tenantId || null
+        : null,
+    clientId:
+      config.authMethod === "service_principal"
+        ? config.clientId || null
+        : null,
+  }));
 
 /** Secret part of an Azure provider; which field depends on the auth method. */
 export const AzureBlobProviderCredentialsSchema = z.object({
@@ -338,7 +334,7 @@ export type UpdateBlobProviderRequest = z.infer<
 // =============================================================================
 
 function keyPrefixInput() {
-  return z.string().trim().max(512).default("");
+  return z.string().trim().max(BLOB_PROVIDER_KEY_PREFIX_MAX_LENGTH).default("");
 }
 
 function normalizeKeyPrefix(prefix: string): string {

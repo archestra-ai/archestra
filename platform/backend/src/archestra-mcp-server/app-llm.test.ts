@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noExplicitAny: test
+// oxlint-disable typescript/no-explicit-any -- test
 import {
   AUTO_ROUTER_ID_HEADER,
   BUILT_IN_AGENT_IDS,

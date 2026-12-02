@@ -123,195 +123,211 @@ test.describe("Orchestrator - MCP Server Installation and Execution", () => {
     });
   });
 
-  test.describe("Local MCP Server - internal-dev-test-server", {
-    tag: "@needs-kubernetes",
-  }, () => {
-    // The installation happens in beforeAll: skip the group before it runs.
-    skipWhenUnavailable("kubernetes");
-    // Run tests serially on the same worker to share beforeAll setup (MCP server installation)
-    // Also extend timeout since MCP server installation can take a while
-    test.describe.configure({ mode: "serial", timeout: 60_000 });
+  test.describe(
+    "Local MCP Server - internal-dev-test-server",
+    {
+      tag: "@needs-kubernetes",
+    },
+    () => {
+      // The installation happens in beforeAll: skip the group before it runs.
+      skipWhenUnavailable("kubernetes");
+      // Run tests serially on the same worker to share beforeAll setup (MCP server installation)
+      // Also extend timeout since MCP server installation can take a while
+      test.describe.configure({ mode: "serial", timeout: 60_000 });
 
-    let serverId: string;
+      let serverId: string;
 
-    test.beforeAll(
-      async ({
+      test.beforeAll(
+        async ({
+          request,
+          makeApiRequest,
+          createAgent,
+          installMcpServer,
+          uninstallMcpServer,
+          getTeamByName,
+        }) => {
+          // Create agent for testing (needed for cleanup)
+          await createAgent(request, "Orchestrator Test Agent");
+
+          // Get the Default Team (required for MCP server installation when Vault is enabled)
+          const defaultTeam = await getTeamByName(request, "Default Team");
+          if (!defaultTeam) {
+            throw new Error("Default Team not found");
+          }
+
+          const catalogItem =
+            await ensureInternalDevTestServerCatalogItem(request);
+
+          // Check if already installed for this team
+          let testServer = await findInstalledServer(
+            request,
+            catalogItem.id,
+            defaultTeam.id,
+          );
+
+          // Handle existing server based on its status
+          if (testServer) {
+            const statusResponse = await makeApiRequest({
+              request,
+              method: "get",
+              urlSuffix: `/api/mcp_server/${testServer.id}/installation-status`,
+            });
+            const status = await statusResponse.json();
+
+            if (status.localInstallationStatus === "error") {
+              // Only uninstall if in error state - don't interrupt pending installations
+              await uninstallMcpServer(request, testServer.id);
+              // Wait for K8s to clean up the deployment before reinstalling
+              await new Promise((resolve) => setTimeout(resolve, 5000));
+              testServer = undefined;
+            } else if (status.localInstallationStatus !== "success") {
+              // Server is still installing (pending/discovering-tools) - wait for it
+              await waitForServerInstallation(request, testServer.id);
+            }
+            // If already success, we'll use it as-is
+          }
+
+          if (!testServer) {
+            // Install the MCP server with team assignment
+            const installResponse = await installMcpServer(request, {
+              name: catalogItem.name,
+              catalogId: catalogItem.id,
+              scope: "team",
+              teamId: defaultTeam.id,
+              environmentValues: {
+                ARCHESTRA_TEST: "e2e-test-value",
+              },
+            });
+            testServer = await installResponse.json();
+          }
+
+          if (!testServer) {
+            throw new Error("MCP server should be installed at this point");
+          }
+
+          serverId = testServer.id;
+
+          // Wait for MCP server to be ready
+          await waitForServerInstallation(request, serverId);
+        },
+      );
+
+      test.afterAll(async ({ request, uninstallMcpServer }) => {
+        // Only uninstall the server, don't delete the catalog item (it's from internal catalog)
+        if (serverId) await uninstallMcpServer(request, serverId);
+      });
+
+      test("should install local MCP server and discover its tools", async ({
         request,
         makeApiRequest,
-        createAgent,
-        installMcpServer,
-        uninstallMcpServer,
-        getTeamByName,
       }) => {
-        // Create agent for testing (needed for cleanup)
-        await createAgent(request, "Orchestrator Test Agent");
-
-        // Get the Default Team (required for MCP server installation when Vault is enabled)
-        const defaultTeam = await getTeamByName(request, "Default Team");
-        if (!defaultTeam) {
-          throw new Error("Default Team not found");
-        }
-
-        const catalogItem =
-          await ensureInternalDevTestServerCatalogItem(request);
-
-        // Check if already installed for this team
-        let testServer = await findInstalledServer(
+        // Get tools directly from MCP server
+        const tools = await getMcpServerTools(
           request,
-          catalogItem.id,
-          defaultTeam.id,
+          makeApiRequest,
+          serverId,
         );
 
-        // Handle existing server based on its status
-        if (testServer) {
-          const statusResponse = await makeApiRequest({
-            request,
-            method: "get",
-            urlSuffix: `/api/mcp_server/${testServer.id}/installation-status`,
-          });
-          const status = await statusResponse.json();
+        // Should have discovered tools from the server
+        expect(tools.length).toBeGreaterThan(0);
 
-          if (status.localInstallationStatus === "error") {
-            // Only uninstall if in error state - don't interrupt pending installations
-            await uninstallMcpServer(request, testServer.id);
-            // Wait for K8s to clean up the deployment before reinstalling
-            await new Promise((resolve) => setTimeout(resolve, 5000));
-            testServer = undefined;
-          } else if (status.localInstallationStatus !== "success") {
-            // Server is still installing (pending/discovering-tools) - wait for it
-            await waitForServerInstallation(request, testServer.id);
+        // Verify the test tool is present (tool name from MCP server, without server prefix)
+        const testTool = tools.find((t: { name: string }) =>
+          t.name.includes("print_archestra_test"),
+        );
+        expect(testTool).toBeDefined();
+      });
+    },
+  );
+
+  test.describe(
+    "Local MCP Server - Docker Image",
+    {
+      tag: "@needs-kubernetes",
+    },
+    () => {
+      skipWhenUnavailable("kubernetes");
+      // Extend timeout for this describe block since Docker image pull and MCP server installation can take a while
+      test.describe.configure({ timeout: 60_000 });
+
+      let catalogId: string;
+      let serverId: string;
+
+      test.beforeAll(
+        async ({
+          request,
+          createAgent,
+          createMcpCatalogItem,
+          installMcpServer,
+          getTeamByName,
+        }) => {
+          // Create agent for testing (needed for cleanup)
+          await createAgent(request, "Orchestrator Test Agent - Docker");
+
+          // Get the Default Team (required for MCP server installation when Vault is enabled)
+          const defaultTeam = await getTeamByName(request, "Default Team");
+          if (!defaultTeam) {
+            throw new Error("Default Team not found");
           }
-          // If already success, we'll use it as-is
-        }
 
-        if (!testServer) {
-          // Install the MCP server with team assignment
-          const installResponse = await installMcpServer(request, {
-            name: catalogItem.name,
-            catalogId: catalogItem.id,
-            scope: "team",
-            teamId: defaultTeam.id,
-            environmentValues: {
-              ARCHESTRA_TEST: "e2e-test-value",
+          // Create a catalog item for context7 MCP server using Docker image
+          const catalogResponse = await createMcpCatalogItem(request, {
+            name: "Context7 - Docker Based",
+            description:
+              "Context7 MCP Server for testing Docker image installation",
+            serverType: "local",
+            localConfig: {
+              /**
+               * NOTE: we use this image instead of the mcp/context7 one as this one exposes stdio..
+               * the other one exposes SSE (which we don't support yet as a transport type)..
+               *
+               * https://github.com/dolasoft/stdio_context7_mcp
+               */
+              dockerImage: "dolasoft/stdio-context7-mcp",
+              transportType: "stdio",
+              environment: [],
             },
           });
-          testServer = await installResponse.json();
-        }
+          const catalogItem = await catalogResponse.json();
+          catalogId = catalogItem.id;
 
-        if (!testServer) {
-          throw new Error("MCP server should be installed at this point");
-        }
+          // Install the MCP server with team assignment
+          const installResponse = await installMcpServer(request, {
+            name: "Test Context7 Docker Server",
+            catalogId: catalogId,
+            scope: "team",
+            teamId: defaultTeam.id,
+          });
+          const server = await installResponse.json();
+          serverId = server.id;
 
-        serverId = testServer.id;
-
-        // Wait for MCP server to be ready
-        await waitForServerInstallation(request, serverId);
-      },
-    );
-
-    test.afterAll(async ({ request, uninstallMcpServer }) => {
-      // Only uninstall the server, don't delete the catalog item (it's from internal catalog)
-      if (serverId) await uninstallMcpServer(request, serverId);
-    });
-
-    test("should install local MCP server and discover its tools", async ({
-      request,
-      makeApiRequest,
-    }) => {
-      // Get tools directly from MCP server
-      const tools = await getMcpServerTools(request, makeApiRequest, serverId);
-
-      // Should have discovered tools from the server
-      expect(tools.length).toBeGreaterThan(0);
-
-      // Verify the test tool is present (tool name from MCP server, without server prefix)
-      const testTool = tools.find((t: { name: string }) =>
-        t.name.includes("print_archestra_test"),
+          // Wait for MCP server to be ready
+          await waitForServerInstallation(request, serverId);
+        },
       );
-      expect(testTool).toBeDefined();
-    });
-  });
 
-  test.describe("Local MCP Server - Docker Image", {
-    tag: "@needs-kubernetes",
-  }, () => {
-    skipWhenUnavailable("kubernetes");
-    // Extend timeout for this describe block since Docker image pull and MCP server installation can take a while
-    test.describe.configure({ timeout: 60_000 });
+      test.afterAll(
+        async ({ request, deleteMcpCatalogItem, uninstallMcpServer }) => {
+          // Clean up in reverse order
+          if (serverId) await uninstallMcpServer(request, serverId);
+          if (catalogId) await deleteMcpCatalogItem(request, catalogId);
+        },
+      );
 
-    let catalogId: string;
-    let serverId: string;
-
-    test.beforeAll(
-      async ({
+      test("should install a local MCP server via Docker and discover its tools", async ({
         request,
-        createAgent,
-        createMcpCatalogItem,
-        installMcpServer,
-        getTeamByName,
+        makeApiRequest,
       }) => {
-        // Create agent for testing (needed for cleanup)
-        await createAgent(request, "Orchestrator Test Agent - Docker");
+        // Get tools directly from MCP server
+        const tools = await getMcpServerTools(
+          request,
+          makeApiRequest,
+          serverId,
+        );
 
-        // Get the Default Team (required for MCP server installation when Vault is enabled)
-        const defaultTeam = await getTeamByName(request, "Default Team");
-        if (!defaultTeam) {
-          throw new Error("Default Team not found");
-        }
-
-        // Create a catalog item for context7 MCP server using Docker image
-        const catalogResponse = await createMcpCatalogItem(request, {
-          name: "Context7 - Docker Based",
-          description:
-            "Context7 MCP Server for testing Docker image installation",
-          serverType: "local",
-          localConfig: {
-            /**
-             * NOTE: we use this image instead of the mcp/context7 one as this one exposes stdio..
-             * the other one exposes SSE (which we don't support yet as a transport type)..
-             *
-             * https://github.com/dolasoft/stdio_context7_mcp
-             */
-            dockerImage: "dolasoft/stdio-context7-mcp",
-            transportType: "stdio",
-            environment: [],
-          },
-        });
-        const catalogItem = await catalogResponse.json();
-        catalogId = catalogItem.id;
-
-        // Install the MCP server with team assignment
-        const installResponse = await installMcpServer(request, {
-          name: "Test Context7 Docker Server",
-          catalogId: catalogId,
-          scope: "team",
-          teamId: defaultTeam.id,
-        });
-        const server = await installResponse.json();
-        serverId = server.id;
-
-        // Wait for MCP server to be ready
-        await waitForServerInstallation(request, serverId);
-      },
-    );
-
-    test.afterAll(
-      async ({ request, deleteMcpCatalogItem, uninstallMcpServer }) => {
-        // Clean up in reverse order
-        if (serverId) await uninstallMcpServer(request, serverId);
-        if (catalogId) await deleteMcpCatalogItem(request, catalogId);
-      },
-    );
-
-    test("should install a local MCP server via Docker and discover its tools", async ({
-      request,
-      makeApiRequest,
-    }) => {
-      // Get tools directly from MCP server
-      const tools = await getMcpServerTools(request, makeApiRequest, serverId);
-
-      // Should have discovered tools from the Docker server
-      expect(tools.length).toBeGreaterThan(0);
-    });
-  });
+        // Should have discovered tools from the Docker server
+        expect(tools.length).toBeGreaterThan(0);
+      });
+    },
+  );
 });

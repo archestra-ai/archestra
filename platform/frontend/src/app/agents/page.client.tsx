@@ -14,7 +14,6 @@ import type {
   SortingState,
 } from "@tanstack/react-table";
 import { Bot, Code, Plus, Trash2, Upload } from "lucide-react";
-import { useRouter } from "next/navigation";
 import {
   createContext,
   type ReactNode,
@@ -109,6 +108,10 @@ import {
   useExternalAgentCapabilities,
 } from "@/lib/a2a-remote-agents.query";
 import {
+  useAgentCatalog,
+  useAllMatchingAgentCatalog,
+} from "@/lib/agent-catalog.query";
+import {
   useBulkDeleteProfiles,
   useDefaultAgentId,
   useDeleteProfile,
@@ -119,10 +122,6 @@ import {
   useRestoreProfile,
   useUpdateDefaultAgentId,
 } from "@/lib/agent.query";
-import {
-  useAgentCatalog,
-  useAllMatchingAgentCatalog,
-} from "@/lib/agent-catalog.query";
 import {
   useHasPermissions,
   useScopedCapabilities,
@@ -140,6 +139,7 @@ import { useAppIconLogo, useAppName } from "@/lib/hooks/use-app-name";
 import { useControlledRowSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import { useQueryParamsAdapter } from "@/lib/hooks/use-query-params-adapter";
+import { useRouter } from "@/lib/navigation";
 import {
   useDefaultEnvironment,
   useOrganization,
@@ -921,6 +921,7 @@ function Agents() {
         pageFullySelected:
           selectablePageCount > 0 &&
           pageSelection.length === selectablePageCount,
+        pageCount: pageSelection.length,
         active: allMatchingSelected,
         onSelectAll: () => setEscalatedFor(filterSignature),
         matchDescription: nameFilter

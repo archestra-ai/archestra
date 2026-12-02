@@ -484,7 +484,7 @@ const agentToolRoutes: FastifyPluginAsyncZod = async (fastify) => {
     async ({ params: { agentId, toolId }, user, organizationId }, reply) => {
       // Check agent-type-specific modify permission based on scope
       const agent = await AgentModel.findById(agentId);
-      if (!agent) {
+      if (!agent || agent.organizationId !== organizationId) {
         throw new ApiError(404, "Agent tool not found");
       }
       const checker = await getAgentTypePermissionChecker({

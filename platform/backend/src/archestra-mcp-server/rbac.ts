@@ -143,8 +143,13 @@ export const TOOL_PERMISSIONS: Record<
   uninstall_mcp_server: { resource: "mcpServerInstallation", action: "delete" },
   // The service checks the delete grant on the entry it names.
   delete_mcp_registry_entry: null,
-  deploy_mcp_server: { resource: "mcpRegistry", action: "update" },
-  list_mcp_server_deployments: { resource: "mcpRegistry", action: "read" },
+  // As on the install route; the handler also needs the use grant on the
+  // catalog item.
+  deploy_mcp_server: { resource: "mcpServerInstallation", action: "create" },
+  list_mcp_server_deployments: {
+    resource: "mcpServerInstallation",
+    action: "read",
+  },
   get_mcp_server_logs: { resource: "mcpRegistry", action: "read" },
   // Same gate as the ReloadMcpServerTools route: a subset of reinstalling.
   reload_mcp_server_tools: {
@@ -719,7 +724,6 @@ const SCOPED_CATALOG_TOOLS: Partial<
 > = {
   edit_mcp_description: "update",
   edit_mcp_config: "update",
-  deploy_mcp_server: "use",
   search_private_mcp_registry: "read",
   get_mcp_servers: "read",
   get_mcp_server_tools: "read",

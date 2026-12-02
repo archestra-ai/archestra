@@ -16,6 +16,7 @@ import {
   EnvironmentModel,
   EnvironmentResourceDefaultModel,
   InternalMcpCatalogModel,
+  McpServerModel,
   OrganizationModel,
 } from "@/models";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
@@ -844,6 +845,37 @@ describe("deploy_mcp_server", () => {
     );
 
     expect(result.isError).toBe(false);
+  });
+
+  test("refuses an app catalog, as the install route does", async ({
+    makeAgent,
+    makeInternalMcpCatalog,
+    makeMember,
+    makeOrganization,
+    makeUser,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, org.id, { role: "admin" });
+    const agent = await makeAgent({ organizationId: org.id });
+    const catalog = await makeInternalMcpCatalog({
+      organizationId: org.id,
+      serverType: "app",
+    });
+
+    const result = await executeArchestraTool(
+      DEPLOY_TOOL,
+      { catalogId: catalog.id, scope: "personal" },
+      {
+        agent: { id: agent.id, name: agent.name },
+        userId: user.id,
+        organizationId: org.id,
+      },
+    );
+
+    expect(result.isError).toBe(true);
+    expect((result.content[0] as any).text).toContain("Apps API");
+    expect(await McpServerModel.findByCatalogId(catalog.id)).toEqual([]);
   });
 
   test("personal install: non-admin with create succeeds", async ({

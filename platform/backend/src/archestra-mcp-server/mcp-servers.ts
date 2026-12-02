@@ -33,6 +33,7 @@ import {
   AgentToolModel,
   InternalMcpCatalogModel,
   McpServerModel,
+  PlaywrightRuntimeModel,
   TeamModel,
   ToolModel,
 } from "@/models";
@@ -60,6 +61,7 @@ import {
 } from "@/services/mcp-catalog-secrets";
 import { assertInstallAllowedOrBlock } from "@/services/mcp-install-policy";
 import { recordInstallToolDescriptions } from "@/services/mcp-install-tool-descriptions";
+import { assertScopedLifecycleAuthorization } from "@/services/mcp-installation-access";
 import { reloadToolsForServer } from "@/services/mcp-reinstall";
 import { uninstallMcpServer } from "@/services/mcp-server-uninstall";
 import { mintCatalogToolNames } from "@/services/mcp-tool-names";
@@ -1469,6 +1471,19 @@ async function handleDeployMcpServer(
       // SPDX-SnippetEnd
     }
 
+    // As on the install route: app backings belong to the Apps API, and the
+    // Playwright browser runtime is managed by the platform.
+    if (catalogItem.serverType === "app") {
+      return errorResult(
+        "App servers are managed via the Apps API and cannot be installed here.",
+      );
+    }
+    if (await PlaywrightRuntimeModel.isManagedCatalog(catalogItem.id)) {
+      return errorResult(
+        "The Playwright browser runtime is managed automatically.",
+      );
+    }
+
     // A desktop MCP server runs on a user's own computer. The user adds it
     // there themselves, from the MCP registry: an agent does not start a
     // program on a person's computer.
@@ -1694,6 +1709,8 @@ async function handleListMcpServerDeployments(
       organizationId,
       environmentId,
       userIsPredefinedAdmin,
+      // As on the route: app backings are listed on the Apps surface.
+      { excludeServerTypes: ["app"] },
     );
 
     const lines = [
@@ -1831,6 +1848,14 @@ async function handleReloadMcpServerTools(
         "This server manages its tools in-process; there is nothing to reload.",
       );
     }
+    // As on the reload route: reloading changes the tools of everyone using
+    // the server, so it takes the same scope check as reinstalling it.
+    await assertScopedLifecycleAuthorization({
+      mcpServer: server,
+      userId: context.userId,
+      organizationId,
+      action: "reload tools for",
+    });
 
     const result = await reloadToolsForServer(server);
 
@@ -1839,6 +1864,7 @@ async function handleReloadMcpServerTools(
       `Reloaded tools for ${server.name}: ${result.created} added, ${result.updated} updated, ${result.deleted} removed, ${result.unchanged} unchanged.`,
     );
   } catch (error) {
+    if (error instanceof ApiError) return errorResult(error.message);
     return catchError(error, "reloading MCP server tools");
   }
 }
@@ -1909,6 +1935,7 @@ async function discoverLocalMcpServerTools(params: {
         agentIds: args.agentIds ?? [],
         toolIds: createdTools.map((tool) => tool.id),
         mcpServerId: mcpServer.id,
+        enterpriseManaged: catalogItem.enterpriseManagedConfig != null,
       });
     }
 
@@ -1982,6 +2009,7 @@ async function discoverRemoteMcpServerTools(params: {
         agentIds: args.agentIds ?? [],
         toolIds: createdTools.map((tool) => tool.id),
         mcpServerId: mcpServer.id,
+        enterpriseManaged: catalogItem.enterpriseManagedConfig != null,
       });
     }
     await refreshMcpSkillMetadata({
@@ -2005,6 +2033,7 @@ async function assignDiscoveredToolsToAgents(params: {
   agentIds: string[];
   toolIds: string[];
   mcpServerId: string;
+  enterpriseManaged: boolean;
 }): Promise<void> {
   const { agentIds, toolIds, mcpServerId } = params;
 
@@ -2012,8 +2041,13 @@ async function assignDiscoveredToolsToAgents(params: {
     return;
   }
 
+  // As on the install route: an enterprise-managed catalog's tools resolve
+  // their credentials through the identity provider.
   await AgentToolModel.bulkCreateForAgentsAndTools(agentIds, toolIds, {
     mcpServerId,
+    credentialResolutionMode: params.enterpriseManaged
+      ? "enterprise_managed"
+      : "static",
   });
 }
 

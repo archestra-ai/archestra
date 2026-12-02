@@ -689,7 +689,6 @@ export const SHOTS: Shot[] = [
       await page.getByTestId("validation-status").waitFor();
     },
   },
-  },
   {
     asset: "automated_screenshots/platform-openappa_yells",
     route: () => "/consults/logs",

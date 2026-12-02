@@ -195,7 +195,8 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
       tags: ["Auth"],
     },
     async handler(request, reply) {
-      const body = request.body as Record<string, unknown>;
+      // A request without a body still goes to better-auth, which answers it.
+      const body = (request.body ?? {}) as Record<string, unknown>;
       const memberIdOrEmail =
         (body.memberIdOrEmail as string) ||
         (body.memberIdOrUserId as string) ||

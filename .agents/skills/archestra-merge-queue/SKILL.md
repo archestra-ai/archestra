@@ -141,6 +141,11 @@ Confirm `state: MERGED` with `mergedAt` and `mergeCommit.oid` on the requested
 PR. Report its URL, merge commit, and any material unresolved non-gating failure.
 Do not equate a completed workflow or an empty queue with a merged PR.
 
+Once the merge is confirmed, tear down what you created for this PR in the
+same turn (enqueue or repair worktrees, their dev stack, the local branch),
+following `archestra-dev-resource-cleanup`. Keep them while the PR is still
+open or queued, and after a blocker that needs another attempt.
+
 For a blocker or user cancellation, report the PR/head and queue SHA, relevant
 run/job links, diagnosis, local reproduction/checks attempted, any pushed fix,
 current queue/auto-merge state, and the specific next action needed. Do not

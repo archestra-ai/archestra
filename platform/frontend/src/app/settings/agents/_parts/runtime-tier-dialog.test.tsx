@@ -5,7 +5,7 @@ import { agentRuntimeTiersSeed } from "@/mocks/data/organization";
 import { RuntimeTierDialog } from "./runtime-tier-dialog";
 
 describe("RuntimeTierDialog", () => {
-  it("saves the displayed name and numeric defaults when creation fields are blank", async () => {
+  it("opens a new tier with a suggested name as the field's own value, and saves it with the numeric defaults", async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
     const user = userEvent.setup();
     render(
@@ -18,10 +18,21 @@ describe("RuntimeTierDialog", () => {
       />,
     );
     const dialog = within(screen.getByRole("dialog", { name: "Create tier" }));
-    const name = dialog.getByLabelText("Name");
-    const suggestion = name.getAttribute("placeholder");
+    const name = dialog.getByLabelText<HTMLInputElement>("Name");
+    // The name is in the field, where it can be read and changed: nothing is
+    // created under a name that was only a placeholder.
+    const suggestion = name.value;
     expect(suggestion).toMatch(/^[A-Z][a-z]+ [A-Z][a-z]+$/);
-    expect(name).toHaveValue("");
+    expect(name).not.toHaveAttribute("placeholder");
+    expect(name).toHaveAccessibleDescription(
+      "A suggested name. Type over it to choose your own.",
+    );
+    // Selected on opening, so the first keystroke replaces it.
+    expect(name).toHaveFocus();
+    expect([name.selectionStart, name.selectionEnd]).toEqual([
+      0,
+      suggestion.length,
+    ]);
     expect(dialog.getByLabelText("CPU request")).toHaveAttribute(
       "placeholder",
       "4",
@@ -34,8 +45,6 @@ describe("RuntimeTierDialog", () => {
       "placeholder",
       "16",
     );
-    await user.type(name, "   ");
-    expect(name).toHaveAttribute("placeholder", suggestion);
     await user.click(dialog.getByRole("checkbox", { name: "Default tier" }));
     await user.click(dialog.getByRole("button", { name: "Create tier" }));
     expect(onSave).toHaveBeenCalledWith(
@@ -56,45 +65,90 @@ describe("RuntimeTierDialog", () => {
   });
 
   it.each([
-    "create",
-    "edit",
-  ] as const)("uses the displayed CPU default when blank on %s", async (mode) => {
-    const onSave = vi.fn().mockResolvedValue(undefined);
-    const user = userEvent.setup();
-    render(
-      <RuntimeTierDialog
-        open
-        onOpenChange={() => {}}
-        tier={mode === "edit" ? agentRuntimeTiersSeed.tiers[0] : null}
-        tiers={{ ...agentRuntimeTiersSeed, defaultTier: "S" }}
-        onSave={onSave}
-      />,
-    );
-    const dialog = within(screen.getByRole("dialog"));
-    const cpu = dialog.getByLabelText("CPU request");
-    await user.clear(cpu);
-    expect(cpu).toHaveAttribute("placeholder", "2");
-    expect(dialog.getByLabelText("Memory request (GiB)")).toHaveAttribute(
-      "placeholder",
-      "4",
-    );
-    expect(dialog.getByLabelText("Memory limit (GiB)")).toHaveAttribute(
-      "placeholder",
-      "8",
-    );
-    await user.click(
-      dialog.getByRole("button", {
-        name: mode === "edit" ? "Save changes" : "Create tier",
-      }),
-    );
-    expect(onSave).toHaveBeenCalledOnce();
-    const savedTiers = onSave.mock.calls[0][0].tiers;
-    const savedTier =
-      mode === "create"
-        ? savedTiers.at(-1)
-        : savedTiers.find((entry: { name: string }) => entry.name === "S");
-    expect(savedTier).toMatchObject({ cpuRequest: 2 });
-  });
+    ["an emptied name", ""],
+    ["a name of spaces", "   "],
+  ])(
+    "refuses %s for a new tier at the field instead of making one up",
+    async (_case, typed) => {
+      const onSave = vi.fn().mockResolvedValue(undefined);
+      const user = userEvent.setup();
+      render(
+        <RuntimeTierDialog
+          open
+          onOpenChange={() => {}}
+          tier={null}
+          tiers={agentRuntimeTiersSeed}
+          onSave={onSave}
+        />,
+      );
+      const dialog = within(
+        screen.getByRole("dialog", { name: "Create tier" }),
+      );
+      const name = dialog.getByLabelText("Name");
+      await user.clear(name);
+      if (typed) await user.type(name, typed);
+      // By the button and by Enter in the field.
+      await user.click(dialog.getByRole("button", { name: "Create tier" }));
+      await user.type(name, "{Enter}");
+
+      expect(name).toBeInvalid();
+      expect(name).toHaveAccessibleDescription("Enter a name");
+      expect(onSave).not.toHaveBeenCalled();
+
+      // A typed name saves under exactly that name.
+      await user.clear(name);
+      await user.type(name, "XL");
+      await user.click(dialog.getByRole("button", { name: "Create tier" }));
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tiers: expect.arrayContaining([
+            expect.objectContaining({ name: "XL" }),
+          ]),
+        }),
+      );
+    },
+  );
+
+  it.each(["create", "edit"] as const)(
+    "uses the displayed CPU default when blank on %s",
+    async (mode) => {
+      const onSave = vi.fn().mockResolvedValue(undefined);
+      const user = userEvent.setup();
+      render(
+        <RuntimeTierDialog
+          open
+          onOpenChange={() => {}}
+          tier={mode === "edit" ? agentRuntimeTiersSeed.tiers[0] : null}
+          tiers={{ ...agentRuntimeTiersSeed, defaultTier: "S" }}
+          onSave={onSave}
+        />,
+      );
+      const dialog = within(screen.getByRole("dialog"));
+      const cpu = dialog.getByLabelText("CPU request");
+      await user.clear(cpu);
+      expect(cpu).toHaveAttribute("placeholder", "2");
+      expect(dialog.getByLabelText("Memory request (GiB)")).toHaveAttribute(
+        "placeholder",
+        "4",
+      );
+      expect(dialog.getByLabelText("Memory limit (GiB)")).toHaveAttribute(
+        "placeholder",
+        "8",
+      );
+      await user.click(
+        dialog.getByRole("button", {
+          name: mode === "edit" ? "Save changes" : "Create tier",
+        }),
+      );
+      expect(onSave).toHaveBeenCalledOnce();
+      const savedTiers = onSave.mock.calls[0][0].tiers;
+      const savedTier =
+        mode === "create"
+          ? savedTiers.at(-1)
+          : savedTiers.find((entry: { name: string }) => entry.name === "S");
+      expect(savedTier).toMatchObject({ cpuRequest: 2 });
+    },
+  );
 
   it("requires a name when editing an existing tier", async () => {
     const onSave = vi.fn();
@@ -113,6 +167,44 @@ describe("RuntimeTierDialog", () => {
     await user.click(dialog.getByRole("button", { name: "Save changes" }));
     expect(dialog.getByText("Enter a name")).toBeVisible();
     expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it("saves another field of a tier whose stored memory is above the bound", async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    // Saved before the bound existed.
+    const huge = {
+      ...agentRuntimeTiersSeed.tiers[0],
+      name: "Huge",
+      memoryRequestMiB: 99999999 * 1024,
+      memoryLimitMiB: 99999999 * 2048,
+      memoryRequestMiBOverride: 99999999 * 1024,
+    };
+    render(
+      <RuntimeTierDialog
+        open
+        onOpenChange={() => {}}
+        tier={huge}
+        tiers={{
+          ...agentRuntimeTiersSeed,
+          tiers: [...agentRuntimeTiersSeed.tiers, huge],
+        }}
+        onSave={onSave}
+      />,
+    );
+    const dialog = within(screen.getByRole("dialog", { name: "Edit tier" }));
+    const cpu = dialog.getByLabelText("CPU request");
+    await user.clear(cpu);
+    await user.type(cpu, "3");
+    await user.click(dialog.getByRole("button", { name: "Save changes" }));
+
+    expect(dialog.queryByText(/Enter at most 1024 GiB/)).toBeNull();
+    expect(onSave).toHaveBeenCalledOnce();
+    expect(
+      onSave.mock.calls[0][0].tiers.find(
+        (entry: { name: string }) => entry.name === "Huge",
+      ),
+    ).toMatchObject({ cpuRequest: 3, memoryRequestMiB: 99999999 * 1024 });
   });
 
   it("creates a tier once its fields are valid, and names what is wrong until then", async () => {
@@ -137,6 +229,7 @@ describe("RuntimeTierDialog", () => {
     ).toBeVisible();
     expect(onSave).not.toHaveBeenCalled();
 
+    await user.clear(within(dialog).getByLabelText("Name"));
     await user.type(within(dialog).getByLabelText("Name"), "XL");
     await user.clear(within(dialog).getByLabelText("CPU request"));
     await user.type(within(dialog).getByLabelText("CPU request"), "8");
@@ -254,9 +347,10 @@ describe("RuntimeTierDialog", () => {
       />,
     );
     const dialog = screen.getByRole("dialog", { name: "Create tier" });
-    expect(
-      within(dialog).getByLabelText("Name").getAttribute("placeholder"),
-    ).toMatch(/^[A-Z][a-z]+ [A-Z][a-z]+$/);
+    // The name is a value, not an example: see the first test.
+    expect(within(dialog).getByLabelText("Name")).not.toHaveAttribute(
+      "placeholder",
+    );
     expect(within(dialog).getByLabelText("CPU request")).toHaveAttribute(
       "placeholder",
       "4",

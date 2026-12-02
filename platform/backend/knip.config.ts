@@ -43,12 +43,13 @@ const config: KnipConfig = {
   // not part of the backend module graph.
   ignore: ["src/static/**"],
   ignoreDependencies: [
-    // Provides tsc, which scripts/type-check.ts runs for `pnpm type-check`.
-    "typescript-7",
+    // Provides tsrs, which scripts/type-check.ts runs for `pnpm type-check`.
+    "tsrs",
   ],
   ignoreBinaries: [
-    // biome is in root package.json
-    "biome",
+    // oxlint and oxfmt are in root package.json
+    "oxlint",
+    "oxfmt",
     // System tools that tests run where the machine has them.
     "kubectl",
     "unshare",

@@ -36,7 +36,7 @@ export function SsoLoginEnabledField({ form }: SsoLoginEnabledFieldProps) {
             />
           </FormControl>
           <div className="space-y-1 leading-none">
-            <FormLabel>Use for Single Sign-On</FormLabel>
+            <FormLabel>Use for single sign-on</FormLabel>
             <FormDescription>
               When disabled, this provider is hidden from the sign-in page and
               role mapping and team sync never run for it. Disable this for

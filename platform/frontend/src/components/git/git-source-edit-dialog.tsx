@@ -154,10 +154,27 @@ export function GitSourceEditDialog({
           : `Where ${name} comes from, and how often it checks for changes.`
       }
       size="medium"
+      className="h-[min(36rem,85dvh)]"
+      headerClassName="min-h-[5.25rem] justify-center"
+      beforeBody={
+        started.current ? (
+          <div className="shrink-0 border-b px-4 py-3">
+            <SetupStepper
+              steps={[
+                "Host",
+                "Access",
+                source.provider === "gitlab" ? "Project" : "Repository",
+              ]}
+              current={GIT_SOURCE_STEP_INDEX[source.step]}
+            />
+          </div>
+        ) : undefined
+      }
       footer={
         <>
           {source.step === "repo" ? (
             <Button
+              key="back"
               type="button"
               variant="ghost"
               className="mr-auto"
@@ -168,6 +185,7 @@ export function GitSourceEditDialog({
             </Button>
           ) : null}
           <Button
+            key="cancel"
             type="button"
             variant="outline"
             onClick={() => onOpenChange(false)}
@@ -176,6 +194,7 @@ export function GitSourceEditDialog({
           </Button>
           {source.step === "access" ? (
             <Button
+              key="continue"
               type="button"
               disabled={!source.access}
               onClick={() => source.setStep("repo")}
@@ -184,6 +203,7 @@ export function GitSourceEditDialog({
             </Button>
           ) : (
             <Button
+              key="save"
               type="button"
               disabled={!resolved.ok || saving}
               onClick={save}
@@ -202,14 +222,6 @@ export function GitSourceEditDialog({
         </div>
       ) : (
         <div className="space-y-5">
-          <SetupStepper
-            steps={[
-              "Host",
-              "Access",
-              source.provider === "gitlab" ? "Project" : "Repository",
-            ]}
-            current={GIT_SOURCE_STEP_INDEX[source.step]}
-          />
           {source.step === "access" ? (
             <GitAccessStep
               provider={source.provider}

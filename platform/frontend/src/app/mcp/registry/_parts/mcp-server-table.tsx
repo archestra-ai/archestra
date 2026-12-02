@@ -20,12 +20,9 @@ import {
   Pencil,
   RefreshCw,
   Route,
-  Server,
   Trash2,
-  User,
   Users,
 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { memo, useState } from "react";
 import { RowClickShield } from "@/components/agent-pages/row-click-shield";
 import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
@@ -42,16 +39,17 @@ import { typeRole } from "@/lib/design/type-scale";
 import { DESKTOP_MCP_COPY } from "@/lib/mcp/desktop-mcp";
 import { useReinstallInternalMcpCatalogItem } from "@/lib/mcp/internal-mcp-catalog.query";
 import {
-  type McpDeploymentFeedState,
-  useRestoreMcpServerAlerts,
-} from "@/lib/mcp/mcp-server.query";
-import {
   canFixInstall,
   canReinstallInstall,
   facetIssues,
   type McpServerAttentionFacet,
   type McpServerIssue,
 } from "@/lib/mcp/mcp-server-issues";
+import {
+  type McpDeploymentFeedState,
+  useRestoreMcpServerAlerts,
+} from "@/lib/mcp/mcp-server.query";
+import { useRouter } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
 import { useCanModifyCatalogItem } from "./catalog-edit-access";
 import { shouldShowMcpCardChatButton } from "./chat-button-visibility";
@@ -737,11 +735,11 @@ const McpServerRowActions = memo(function McpServerRowActions({
       // serves the viewer, and for local items while the image awaits admin
       // approval (the card drops it too — the button would only fail the gate).
       actions.push({
-        icon: isLocal ? (
-          <Server className="h-4 w-4" />
-        ) : (
-          <User className="h-4 w-4" />
-        ),
+        // The row's primary action reads as a word: no glyph says "install".
+        // The padding sits on the word: the button's class also lands on the
+        // tooltip wrapper around it, where padding would open a gap in the group.
+        icon: <span className="px-2.5">Install</span>,
+        className: "w-auto",
         label: "Install",
         permissions: { mcpServerInstallation: ["create"] },
         disabled: (isLocal && !isLocalMcpEnabled) || installBlockers.length > 0,

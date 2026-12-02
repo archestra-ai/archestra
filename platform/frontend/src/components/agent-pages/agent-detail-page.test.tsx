@@ -1,7 +1,6 @@
 import { BUILT_IN_AGENT_IDS, getAgentCatalogImages } from "@archestra/shared";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -13,10 +12,11 @@ import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
 import { useEnvironments } from "@/lib/environment.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useDefaultEnvironment } from "@/lib/organization.query";
 import { AgentDetailPage } from "./agent-detail-page";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/hooks/use-app-name");
@@ -70,6 +70,11 @@ let preflight: unknown;
 vi.mock("@/lib/agent-runtime.query", () => ({
   useAgentRuns: () => ({ data: [{ id: "run-1" }], isError: false }),
   useAgentRuntimePreflight: () => ({ data: preflight }),
+}));
+// The account says whether a company option is open beside a sign-in.
+vi.mock("@/lib/agent-runtime-account.query", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useAgentRuntimeAccount: () => ({ data: undefined }),
 }));
 vi.mock("./agent-runs", () => ({
   AgentRuns: () => <div>run history</div>,
@@ -625,26 +630,26 @@ describe("AgentDetailPage", () => {
     ).toBe(true);
   });
 
-  it.each([
-    true,
-    false,
-  ])("keeps a Runs deep link while runtime configuration loads (enabled: %s)", (enabled) => {
-    vi.mocked(useFeature).mockReturnValue(undefined);
-    mockAgent({ ...baseAgent, runtime: savedRuntime });
-    mockSection("runs");
-    const { rerender } = render(<AgentDetailPage kind="agent" id="a1" />);
-    expect(replace).not.toHaveBeenCalled();
-
-    if (enabled) runtimeFeatureOn();
-    else vi.mocked(useFeature).mockReturnValue(false);
-    rerender(<AgentDetailPage kind="agent" id="a1" />);
-    if (enabled) {
-      expect(screen.getByText("run history")).toBeVisible();
+  it.each([true, false])(
+    "keeps a Runs deep link while runtime configuration loads (enabled: %s)",
+    (enabled) => {
+      vi.mocked(useFeature).mockReturnValue(undefined);
+      mockAgent({ ...baseAgent, runtime: savedRuntime });
+      mockSection("runs");
+      const { rerender } = render(<AgentDetailPage kind="agent" id="a1" />);
       expect(replace).not.toHaveBeenCalled();
-    } else {
-      expect(replace).toHaveBeenCalledWith("/agents/a1", { scroll: false });
-    }
-  });
+
+      if (enabled) runtimeFeatureOn();
+      else vi.mocked(useFeature).mockReturnValue(false);
+      rerender(<AgentDetailPage kind="agent" id="a1" />);
+      if (enabled) {
+        expect(screen.getByText("run history")).toBeVisible();
+        expect(replace).not.toHaveBeenCalled();
+      } else {
+        expect(replace).toHaveBeenCalledWith("/agents/a1", { scroll: false });
+      }
+    },
+  );
 
   it("offers Start run as a link, and as a disabled button with what to do while the reader's runs cannot start", async () => {
     runtimeFeatureOn();

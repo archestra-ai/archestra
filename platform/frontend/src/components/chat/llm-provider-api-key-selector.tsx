@@ -136,7 +136,7 @@ export function LlmProviderApiKeySelector({
       ),
     [fetchedAvailableKeys, session?.user.id],
   );
-  // A subscription the admins turned off is not connectable:
+  // A personal subscription the admins turned off is not connectable:
   // the sign-in dialog refuses a hidden provider, so offering it here would
   // only lead to a dead end. An already-connected credential keeps its entry
   // below — existing keys go on working when a provider is switched off.
@@ -145,9 +145,22 @@ export function LlmProviderApiKeySelector({
     () =>
       SUBSCRIPTION_CONNECT_OPTIONS.filter(
         (option) =>
-          providerCatalog.canAddKey(option.provider) &&
+          providerCatalog.canAddPersonalSubscription(option.provider) &&
           !availableKeys.some((key) => subscriptionMatchesKey(option, key)),
-      ),
+      ).map((option) => {
+        // A subscription the admins renamed is offered under that name.
+        const name = providerCatalog.personalSubscriptionLabel(
+          option.provider,
+          option.name,
+        );
+        return name === option.name
+          ? option
+          : {
+              ...option,
+              name,
+              defaultValues: { ...option.defaultValues, name },
+            };
+      }),
     [availableKeys, providerCatalog],
   );
   const displayedKeys = useMemo(
@@ -237,7 +250,6 @@ export function LlmProviderApiKeySelector({
 
   // Reset auto-select tracking when conversation changes so auto-selection
   // re-runs for the new conversation.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: intentionally only resetting on conversationId
   useEffect(() => {
     autoSelectedForProviderRef.current = null;
   }, [conversationId]);
@@ -246,7 +258,6 @@ export function LlmProviderApiKeySelector({
   // Uses provider-based tracking instead of a boolean flag to allow re-selection when the
   // provider genuinely changes (e.g., user picks a model from a different provider) while
   // preventing infinite loops from our own mutations causing provider changes.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: adding updateConversationMutation as a dependency would cause a infinite loop
   useEffect(() => {
     // Skip if loading or no keys available
     if (suppressAutoSelect || isLoading || availableKeys.length === 0) return;
@@ -307,6 +318,7 @@ export function LlmProviderApiKeySelector({
         onApiKeyChange(keyToSelect.id);
       }
     }
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- adding updateConversationMutation as a dependency would cause a infinite loop
   }, [
     availableKeys,
     currentConversationChatApiKeyId,
@@ -439,10 +451,12 @@ export function LlmProviderApiKeySelector({
         open={open}
         onOpenChange={handleOpenChange}
         onSelectKey={handleSelectKey}
-        // With every provider switched off there is no key left to add, and
-        // the create dialog would open on an empty picker.
+        // With every provider's API keys switched off there is no key left
+        // to add, and the create dialog would open on an empty picker.
         onAddApiKey={
-          providerCatalog.visibleIds.length > 0 ? onAddApiKey : undefined
+          providerCatalog.visibleIds.some(providerCatalog.canAddApiKey)
+            ? onAddApiKey
+            : undefined
         }
         currentProvider={currentProvider}
         searchPlaceholder="Search credentials..."

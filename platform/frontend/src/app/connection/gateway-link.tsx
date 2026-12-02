@@ -1,7 +1,7 @@
 "use client";
 
-import Link from "next/link";
 import { agentDetailHref } from "@/components/agent-pages/agent-page-config";
+import Link from "@/components/link";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { cn } from "@/lib/utils/tailwind";
 

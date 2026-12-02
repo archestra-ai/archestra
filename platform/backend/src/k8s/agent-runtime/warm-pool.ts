@@ -41,7 +41,10 @@ import {
   type KubernetesAgentRunLaunchSpec,
 } from "./manifests";
 import { AGENT_RUNTIME_WORKSPACE_LABEL, agentRuntimeLabels } from "./naming";
-import { resolveAgentRuntimeNodeSelector } from "./node-placement";
+import {
+  resolveAgentRuntimeClassName,
+  resolveAgentRuntimeNodeSelector,
+} from "./node-placement";
 import { resolveAgentRuntimeNamespace } from "./runtime-namespace";
 import { AGENT_SANDBOX_EXTENSIONS_API, agentSandboxApi } from "./sandbox-api";
 import { warmPoolTemplate } from "./warm-pool-template";
@@ -247,7 +250,9 @@ class AgentWarmPoolManager {
           nodeSelector: resolveAgentRuntimeNodeSelector({
             privileged: runtime.privileged,
           }),
-          runtimeClassName: config.agentRuntime.runtimeClassName,
+          runtimeClassName: resolveAgentRuntimeClassName({
+            privileged: runtime.privileged,
+          }),
           imagePullSecrets: [],
           effectiveNetworkPolicy,
           taskId: "",

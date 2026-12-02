@@ -229,130 +229,130 @@ describe("POST /api/chat turn outcome", () => {
     return run?.status;
   }
 
-  test.each([
-    "metadata_only",
-    "full",
-  ] as const)("%s logs a failed assistant insert without changing the streamed answer", async (contentMode) => {
-    const marker = "synthetic-private-failed-chat-insert";
-    const stdout: string[] = [];
-    const exported: string[] = [];
-    const retained: Record<string, unknown>[] = [];
-    const collector = createServer((request, response) => {
-      let body = "";
-      request.setEncoding("utf8");
-      request.on("data", (chunk) => {
-        body += chunk;
-      });
-      request.on("end", () => {
-        exported.push(body);
-        response.writeHead(200, { "Content-Type": "application/json" });
-        response.end("{}");
-      });
-    });
-    await new Promise<void>((resolve) =>
-      collector.listen(0, "127.0.0.1", resolve),
-    );
-    const { port } = collector.address() as AddressInfo;
-    const provider = new LoggerProvider({
-      processors: [
-        new SimpleLogRecordProcessor({
-          exporter: new OTLPLogExporter({
-            url: `http://127.0.0.1:${port}/v1/logs`,
-          }),
-        }),
-      ],
-    });
-    const capturingLogger = createLogger({
-      contentMode,
-      level: "error",
-      streams: [
-        { stream: { write: (record) => stdout.push(record) } },
-        {
-          stream: createLogObserverStream({
-            logger: provider.getLogger("pino"),
-            retain: (record) => retained.push(record),
-          }),
-        },
-      ],
-    });
-    const log = vi
-      .spyOn(logger, "error")
-      .mockImplementation(capturingLogger.error.bind(capturingLogger));
-    // Real PostgreSQL constraint rejection in this test's disposable PGlite.
-    // The user write succeeds; only the streamed assistant's final insert fails.
-    useModel(
-      new MockLanguageModelV3({
-        doStream: async () => textReply(marker, "stop"),
-      }),
-    );
-    try {
-      await db.execute(
-        sql`ALTER TABLE messages ADD CONSTRAINT synthetic_assistant_insert_failure CHECK (role <> 'assistant')`,
-      );
-      const chunks = await sendTurn("Synthetic user prompt");
-      expect(chunks).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({ type: "text-delta", delta: marker }),
-        ]),
-      );
-      await expect
-        .poll(() =>
-          retained.some(
-            (record) =>
-              record.msg === "Failed to persist messages during onFinish",
-          ),
-        )
-        .toBe(true);
-      await provider.forceFlush();
-      await expect.poll(() => exported.length).toBe(retained.length);
-      expect(exported.length).toBeGreaterThan(0);
-      expect(retained).toEqual(stdout.map((record) => JSON.parse(record)));
-      const record = retained.find(
-        (entry) => entry.msg === "Failed to persist messages during onFinish",
-      );
-      expect(record).toMatchObject({ conversationId });
-      const rows = await MessageModel.findByConversation(conversationId);
-      expect(rows.some((row) => row.role === "user")).toBe(true);
-      expect(rows.some((row) => row.role === "assistant")).toBe(false);
-      if (contentMode === "metadata_only") {
-        expect(JSON.stringify([stdout, retained, exported])).not.toContain(
-          marker,
-        );
-        expect(record).toMatchObject({
-          error: {
-            statement: "INSERT",
-            parameterCount: expect.any(Number),
-            cause: {
-              code: "23514",
-              severity: "ERROR",
-              constraint: "synthetic_assistant_insert_failure",
-            },
-          },
+  test.each(["metadata_only", "full"] as const)(
+    "%s logs a failed assistant insert without changing the streamed answer",
+    async (contentMode) => {
+      const marker = "synthetic-private-failed-chat-insert";
+      const stdout: string[] = [];
+      const exported: string[] = [];
+      const retained: Record<string, unknown>[] = [];
+      const collector = createServer((request, response) => {
+        let body = "";
+        request.setEncoding("utf8");
+        request.on("data", (chunk) => {
+          body += chunk;
         });
-        expect(exported.join("")).toContain("23514");
-        expect(exported.join("")).toContain("INSERT");
-      } else {
-        expect(stdout.join("")).toContain(marker);
-        expect(exported.join("")).toContain(marker);
-      }
-    } finally {
-      log.mockRestore();
+        request.on("end", () => {
+          exported.push(body);
+          response.writeHead(200, { "Content-Type": "application/json" });
+          response.end("{}");
+        });
+      });
+      await new Promise<void>((resolve) =>
+        collector.listen(0, "127.0.0.1", resolve),
+      );
+      const { port } = collector.address() as AddressInfo;
+      const provider = new LoggerProvider({
+        processors: [
+          new SimpleLogRecordProcessor({
+            exporter: new OTLPLogExporter({
+              url: `http://127.0.0.1:${port}/v1/logs`,
+            }),
+          }),
+        ],
+      });
+      const capturingLogger = createLogger({
+        contentMode,
+        level: "error",
+        streams: [
+          { stream: { write: (record) => stdout.push(record) } },
+          {
+            stream: createLogObserverStream({
+              logger: provider.getLogger("pino"),
+              retain: (record) => retained.push(record),
+            }),
+          },
+        ],
+      });
+      const log = vi
+        .spyOn(logger, "error")
+        .mockImplementation(capturingLogger.error.bind(capturingLogger));
+      // Real PostgreSQL constraint rejection in this test's disposable PGlite.
+      // The user write succeeds; only the streamed assistant's final insert fails.
+      useModel(
+        new MockLanguageModelV3({
+          doStream: async () => textReply(marker, "stop"),
+        }),
+      );
       try {
         await db.execute(
-          sql`ALTER TABLE messages DROP CONSTRAINT IF EXISTS synthetic_assistant_insert_failure`,
+          sql`ALTER TABLE messages ADD CONSTRAINT synthetic_assistant_insert_failure CHECK (role <> 'assistant')`,
         );
-      } finally {
-        try {
-          await provider.shutdown();
-        } finally {
-          collector.closeAllConnections();
-          await new Promise<void>((resolve) =>
-            collector.close(() => resolve()),
+        const chunks = await sendTurn("Synthetic user prompt");
+        expect(chunks).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ type: "text-delta", delta: marker }),
+          ]),
+        );
+        await expect
+          .poll(() =>
+            retained.some(
+              (record) =>
+                record.msg === "Failed to persist messages during onFinish",
+            ),
+          )
+          .toBe(true);
+        await provider.forceFlush();
+        await expect.poll(() => exported.length).toBe(retained.length);
+        expect(exported.length).toBeGreaterThan(0);
+        expect(retained).toEqual(stdout.map((record) => JSON.parse(record)));
+        const record = retained.find(
+          (entry) => entry.msg === "Failed to persist messages during onFinish",
+        );
+        expect(record).toMatchObject({ conversationId });
+        const rows = await MessageModel.findByConversation(conversationId);
+        expect(rows.some((row) => row.role === "user")).toBe(true);
+        expect(rows.some((row) => row.role === "assistant")).toBe(false);
+        if (contentMode === "metadata_only") {
+          expect(JSON.stringify([stdout, retained, exported])).not.toContain(
+            marker,
           );
+          expect(record).toMatchObject({
+            error: {
+              statement: "INSERT",
+              parameterCount: expect.any(Number),
+              cause: {
+                code: "23514",
+                severity: "ERROR",
+                constraint: "synthetic_assistant_insert_failure",
+              },
+            },
+          });
+          expect(exported.join("")).toContain("23514");
+          expect(exported.join("")).toContain("INSERT");
+        } else {
+          expect(stdout.join("")).toContain(marker);
+          expect(exported.join("")).toContain(marker);
+        }
+      } finally {
+        log.mockRestore();
+        try {
+          await db.execute(
+            sql`ALTER TABLE messages DROP CONSTRAINT IF EXISTS synthetic_assistant_insert_failure`,
+          );
+        } finally {
+          try {
+            await provider.shutdown();
+          } finally {
+            collector.closeAllConnections();
+            await new Promise<void>((resolve) =>
+              collector.close(() => resolve()),
+            );
+          }
         }
       }
-    }
-  });
+    },
+  );
 
   test("keeps the assistant reply when a tool's execute throws", async () => {
     mockGetChatMcpTools.mockResolvedValue({
@@ -402,39 +402,41 @@ describe("POST /api/chat turn outcome", () => {
     await expect.poll(runStatus).toBe("completed");
   });
 
-  test.each([
-    "length",
-    "other",
-  ] as const)("persists a notice with a reply that finished with %s", async (reason) => {
-    useModel(
-      new MockLanguageModelV3({
-        doStream: async () => textReply("Here is the first half", reason),
-      }),
-    );
-
-    const chunks = await sendTurn("Write a long answer");
-
-    const notice = chunks.find((chunk) => chunk.type === TURN_NOTICE_PART_TYPE);
-    expect(notice).toMatchObject({
-      data: { code: ChatErrorCode.IncompleteResponse, isRetryable: false },
-    });
-    expect(chunks.filter((chunk) => chunk.type === "error")).toEqual([]);
-
-    const parts = await persistedAssistantParts();
-    expect(parts).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          type: "text",
-          text: "Here is the first half",
+  test.each(["length", "other"] as const)(
+    "persists a notice with a reply that finished with %s",
+    async (reason) => {
+      useModel(
+        new MockLanguageModelV3({
+          doStream: async () => textReply("Here is the first half", reason),
         }),
-        expect.objectContaining({
-          type: TURN_NOTICE_PART_TYPE,
-          data: notice?.data,
-        }),
-      ]),
-    );
-    await expect.poll(runStatus).toBe("completed");
-  });
+      );
+
+      const chunks = await sendTurn("Write a long answer");
+
+      const notice = chunks.find(
+        (chunk) => chunk.type === TURN_NOTICE_PART_TYPE,
+      );
+      expect(notice).toMatchObject({
+        data: { code: ChatErrorCode.IncompleteResponse, isRetryable: false },
+      });
+      expect(chunks.filter((chunk) => chunk.type === "error")).toEqual([]);
+
+      const parts = await persistedAssistantParts();
+      expect(parts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: "text",
+            text: "Here is the first half",
+          }),
+          expect.objectContaining({
+            type: TURN_NOTICE_PART_TYPE,
+            data: notice?.data,
+          }),
+        ]),
+      );
+      await expect.poll(runStatus).toBe("completed");
+    },
+  );
 
   test("adds no notice to a reply that finished cleanly", async () => {
     useModel(

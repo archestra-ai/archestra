@@ -10,7 +10,7 @@ set -e
 #   appears at KUBECONFIG_PATH
 # - initializes or upgrades the bundled PostgreSQL data directory when using the internal DB
 # - exports the resolved DATABASE_URL for the processes it starts
-# - starts supervisor.mjs (PostgreSQL when bundled, the backend, the frontend)
+# - starts supervisor.mjs (PostgreSQL when bundled, the backend)
 #   in the background so container signals can trigger graceful cleanup
 # - stops the embedded KinD cluster on shutdown but keeps it, so the next start
 #   resumes it in seconds instead of creating a new one
@@ -277,7 +277,7 @@ configure_quickstart_backend() {
 
 # Brings up the embedded cluster, publishes its kubeconfig, then the Dagger
 # Engine and the Agent Sandbox controller. Runs in the background while
-# the supervisor starts PostgreSQL, the backend and the frontend.
+# the supervisor starts PostgreSQL and the backend.
 provision_cluster() {
     # Failures are handled explicitly: under set -e a stray failing command
     # would end this background job silently and leave the backend waiting.
@@ -602,15 +602,9 @@ fi
 # legal URL character survives verbatim.
 export DATABASE_URL="$EFFECTIVE_DATABASE_URL"
 
-# Normalize the keep-alive timeout before either server reads it.
-#
-# The backend validates this itself and falls back to the default on a bad
-# value, but the supervisor hands the raw string to the Next.js server as
-# KEEP_ALIVE_TIMEOUT, and that server treats anything unparsable as "unset" and
-# drops to Node's 5s default. Without this, one typo would leave the two servers
-# on wildly different windows — and silently put the *public-facing* one back on
-# the 5s window this setting exists to move it off. Validating once here keeps
-# both processes on the same number whatever the input was.
+# Normalize the keep-alive timeout before the server reads it. The backend
+# falls back to the default on a bad value itself; validating here says so in
+# the container's first log lines.
 KEEP_ALIVE_DEFAULT_MS=620000
 keep_alive_ms="$ARCHESTRA_HTTP_KEEP_ALIVE_TIMEOUT_MS"
 keep_alive_invalid=""

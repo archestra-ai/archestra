@@ -6,15 +6,7 @@ import {
 } from "@archestra/shared";
 import type { UseFormReturn } from "react-hook-form";
 import { SettingsBlock } from "@/components/settings/settings-block";
-import {
-  FormControl,
-  FormDescription,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from "@/components/ui/form";
-import { Input } from "@/components/ui/input";
+import { FormControl, FormField, FormItem } from "@/components/ui/form";
 import {
   Select,
   SelectContent,
@@ -28,6 +20,7 @@ import {
   NO_SESSION_LIMIT_VALUE,
   SESSION_LIFETIME_PRESETS,
 } from "./auth-settings-form";
+import { CustomLifetimeField } from "./custom-lifetime-field";
 
 /**
  * Absolute cap on session age, measured from sign-in. Distinct from the
@@ -101,48 +94,16 @@ export function SessionLifetimeSection({
             )}
           />
 
-          {isCustomLifetime ? (
-            <FormField
-              control={form.control}
+          {isCustomLifetime && (
+            <CustomLifetimeField
+              form={form}
               name="sessionCustomLifetimeSeconds"
-              rules={{
-                required: "Session lifetime is required",
-                min: {
-                  value: SESSION_MAX_AGE_MIN_SECONDS,
-                  message: `Session lifetime must be at least ${SESSION_MAX_AGE_MIN_SECONDS} seconds`,
-                },
-                max: {
-                  value: SESSION_MAX_AGE_MAX_SECONDS,
-                  message: `Session lifetime must be at most ${SESSION_MAX_AGE_MAX_SECONDS} seconds`,
-                },
-                validate: (value) =>
-                  Number.isInteger(value) ||
-                  "Session lifetime must be a whole number of seconds",
-              }}
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Custom lifetime in seconds</FormLabel>
-                  <FormDescription>
-                    Members are signed out this many seconds after sign-in.
-                  </FormDescription>
-                  <FormControl>
-                    <Input
-                      {...field}
-                      type="number"
-                      min={SESSION_MAX_AGE_MIN_SECONDS}
-                      max={SESSION_MAX_AGE_MAX_SECONDS}
-                      step={1}
-                      value={field.value}
-                      onChange={(event) =>
-                        field.onChange(Number(event.target.value))
-                      }
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
+              subject="Session lifetime"
+              description="Members are signed out this long after they sign in."
+              minSeconds={SESSION_MAX_AGE_MIN_SECONDS}
+              maxSeconds={SESSION_MAX_AGE_MAX_SECONDS}
             />
-          ) : null}
+          )}
         </div>
       }
     />

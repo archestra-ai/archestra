@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { type ReactNode, useEffect } from "react";
 import { ErrorBoundary } from "@/app/_parts/error-boundary";
 import { toConsultView } from "@/app/consults/logs/_parts/consult-details";
@@ -18,6 +17,7 @@ import { QueryLoadError } from "@/components/query-load-error";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { llmSessionConsultHref } from "@/lib/interactions/llm-log-links";
+import { useRouter } from "@/lib/navigation";
 import {
   type ExternalConsult,
   useExternalConsult,
@@ -104,7 +104,11 @@ function ConsultDetail({ id }: { id: string }) {
       }
       documentTitle={consult.externalName}
       stackHeaderOnMobile
-      backLink={<PageBackLink href="/logs">Back to Logs</PageBackLink>}
+      backLink={
+        <PageBackLink href="/consults/logs">
+          Back to Guardrails logs
+        </PageBackLink>
+      }
       description="Not part of a logged LLM session, so it has no trace to open in."
     >
       <div className="space-y-4">
@@ -170,7 +174,11 @@ function ConsultShell({ children }: { children: ReactNode }) {
     <PageLayout
       denseContent
       title="Consult"
-      backLink={<PageBackLink href="/logs">Back to Logs</PageBackLink>}
+      backLink={
+        <PageBackLink href="/consults/logs">
+          Back to Guardrails logs
+        </PageBackLink>
+      }
     >
       {children}
     </PageLayout>

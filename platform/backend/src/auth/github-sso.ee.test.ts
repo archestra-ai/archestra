@@ -182,12 +182,15 @@ test.each([
   { scopes: ["openid", "email"], userInfoEndpoint: "https://example.com/user" },
   { scopes: [], userInfoEndpoint: "https://example.com/user" },
   { scopes: ["read:user"], userInfoEndpoint: undefined },
-])("still requires discovery for OIDC or missing identity endpoints: %j", (config) => {
-  expect(
-    needsRuntimeDiscovery({
-      ...config,
-      authorizationEndpoint: "https://example.com/authorize",
-      tokenEndpoint: "https://example.com/token",
-    }),
-  ).toBe(true);
-});
+])(
+  "still requires discovery for OIDC or missing identity endpoints: %j",
+  (config) => {
+    expect(
+      needsRuntimeDiscovery({
+        ...config,
+        authorizationEndpoint: "https://example.com/authorize",
+        tokenEndpoint: "https://example.com/token",
+      }),
+    ).toBe(true);
+  },
+);

@@ -176,46 +176,48 @@ describe("EditConnectorDialog - GitHub repository settings", () => {
     await waitFor(() => expect(mockMutateAsync).toHaveBeenCalledTimes(1));
     return mockMutateAsync.mock.calls[0][0].body.config;
   }
-  it.each([
-    "all",
-    "selected",
-  ])("shows file filter errors inline in %s mode and saves after correction", async (mode) => {
-    const user = userEvent.setup();
-    const connector = legacyConnector();
-    if (mode === "all") {
-      connector.config = {
-        ...connector.config,
-        repos: [],
-      } as ConnectorFixture["config"];
-    }
-    renderDialog(connector);
-    await advanced(user);
-    const scope = mode === "selected" ? await openRow(user) : screen;
-    const input = scope.getByLabelText("File Types (optional)");
-    fireEvent.change(input, { target: { value: "docs/*.md" } });
-    if (mode === "selected") {
-      await user.click(
-        scope.getByRole("button", {
-          name: "Repository settings for example-org/repo-a",
-        }),
+  it.each(["all", "selected"])(
+    "shows file filter errors inline in %s mode and saves after correction",
+    async (mode) => {
+      const user = userEvent.setup();
+      const connector = legacyConnector();
+      if (mode === "all") {
+        connector.config = {
+          ...connector.config,
+          repos: [],
+        } as ConnectorFixture["config"];
+      }
+      renderDialog(connector);
+      await advanced(user);
+      const scope = mode === "selected" ? await openRow(user) : screen;
+      const input = scope.getByLabelText("File Types (optional)");
+      fireEvent.change(input, { target: { value: "docs/*.md" } });
+      if (mode === "selected") {
+        await user.click(
+          scope.getByRole("button", {
+            name: "Repository settings for example-org/repo-a",
+          }),
+        );
+      }
+      await user.click(screen.getByRole("button", { name: /General/ }));
+      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+      await waitFor(() => expect(input).toBeVisible());
+      expect(input).toHaveAttribute("aria-invalid", "true");
+      expect(scope.getByText(/Use a file extension/)).toBeVisible();
+      expect(mockMutateAsync).not.toHaveBeenCalled();
+      fireEvent.change(input, {
+        target: { value: ".md, *.yaml, Dockerfile, *" },
+      });
+      await waitFor(() =>
+        expect(
+          scope.queryByText(/Use a file extension/),
+        ).not.toBeInTheDocument(),
       );
-    }
-    await user.click(screen.getByRole("button", { name: /General/ }));
-    await user.click(screen.getByRole("button", { name: "Save Changes" }));
-    await waitFor(() => expect(input).toBeVisible());
-    expect(input).toHaveAttribute("aria-invalid", "true");
-    expect(scope.getByText(/Use a file extension/)).toBeVisible();
-    expect(mockMutateAsync).not.toHaveBeenCalled();
-    fireEvent.change(input, {
-      target: { value: ".md, *.yaml, Dockerfile, *" },
-    });
-    await waitFor(() =>
-      expect(scope.queryByText(/Use a file extension/)).not.toBeInTheDocument(),
-    );
-    const config = await save(user);
-    const settings = mode === "all" ? config : config.repositoryOverrides[0];
-    expect(settings.fileTypes).toEqual([".md", "*.yaml", "Dockerfile", "*"]);
-  });
+      const config = await save(user);
+      const settings = mode === "all" ? config : config.repositoryOverrides[0];
+      expect(settings.fileTypes).toEqual([".md", "*.yaml", "Dockerfile", "*"]);
+    },
+  );
   it("keeps invalid saved filters actionable when repository files are disabled", async () => {
     const user = userEvent.setup();
     renderDialog(legacyConnector());
@@ -302,44 +304,44 @@ describe("EditConnectorDialog - GitHub repository settings", () => {
       },
     ]);
   });
-  it.each([
-    "mode",
-    "owner",
-  ])("keeps settings attached through a blank rename and %s change", async (boundary) => {
-    const user = userEvent.setup();
-    renderDialog(loadedOverridesConnector());
-    await advanced(user);
-    const row = await openRow(user);
-    fireEvent.change(row.getByLabelText("Repository"), {
-      target: { value: "" },
-    });
-    if (boundary === "mode") {
-      await user.click(
-        screen.getByRole("radio", { name: "All accessible repositories" }),
-      );
-      await user.click(
-        screen.getByRole("radio", { name: "Selected repositories" }),
-      );
-    } else {
-      await user.click(screen.getByRole("button", { name: /General/ }));
-      fireEvent.change(screen.getByLabelText(/^Owner$/), {
-        target: { value: "other-owner" },
-      });
+  it.each(["mode", "owner"])(
+    "keeps settings attached through a blank rename and %s change",
+    async (boundary) => {
+      const user = userEvent.setup();
+      renderDialog(loadedOverridesConnector());
       await advanced(user);
-    }
-    const draft = within(
-      screen.getByRole("group", { name: "Repository New repository" }),
-    );
-    fireEvent.change(draft.getByLabelText("Repository"), {
-      target: { value: "example-org/renamed" },
-    });
-    const config = await save(user);
-    expect(config.repositoryOverrides[0]).toMatchObject({
-      repository: "example-org/renamed",
-      includeIssues: false,
-      includePaths: ["custom-docs"],
-    });
-  });
+      const row = await openRow(user);
+      fireEvent.change(row.getByLabelText("Repository"), {
+        target: { value: "" },
+      });
+      if (boundary === "mode") {
+        await user.click(
+          screen.getByRole("radio", { name: "All accessible repositories" }),
+        );
+        await user.click(
+          screen.getByRole("radio", { name: "Selected repositories" }),
+        );
+      } else {
+        await user.click(screen.getByRole("button", { name: /General/ }));
+        fireEvent.change(screen.getByLabelText(/^Owner$/), {
+          target: { value: "other-owner" },
+        });
+        await advanced(user);
+      }
+      const draft = within(
+        screen.getByRole("group", { name: "Repository New repository" }),
+      );
+      fireEvent.change(draft.getByLabelText("Repository"), {
+        target: { value: "example-org/renamed" },
+      });
+      const config = await save(user);
+      expect(config.repositoryOverrides[0]).toMatchObject({
+        repository: "example-org/renamed",
+        includeIssues: false,
+        includePaths: ["custom-docs"],
+      });
+    },
+  );
   it("keeps displayed identities and settings when Owner changes without retargeting bare names", async () => {
     const user = userEvent.setup();
     renderDialog(legacyConnector());
@@ -416,30 +418,28 @@ describe("EditConnectorDialog - GitHub repository settings", () => {
       },
     ]);
   });
-  it.each([
-    "",
-    "repo-a",
-    "invalid/owner/repo",
-    "org/a,org/b",
-  ])("keeps invalid repository %s visible on save", async (name) => {
-    const user = userEvent.setup();
-    renderDialog(legacyConnector());
-    await advanced(user);
-    await user.click(screen.getByRole("button", { name: "Add repository" }));
-    const row = within(
-      screen.getByRole("group", { name: "Repository New repository" }),
-    );
-    fireEvent.change(row.getByLabelText("Repository"), {
-      target: { value: name },
-    });
-    await user.click(screen.getByRole("button", { name: "Save Changes" }));
-    expect(
-      await screen.findByText(
-        name ? "Use owner/repo" : "Repository is required",
-      ),
-    ).toBeVisible();
-    expect(mockMutateAsync).not.toHaveBeenCalled();
-  });
+  it.each(["", "repo-a", "invalid/owner/repo", "org/a,org/b"])(
+    "keeps invalid repository %s visible on save",
+    async (name) => {
+      const user = userEvent.setup();
+      renderDialog(legacyConnector());
+      await advanced(user);
+      await user.click(screen.getByRole("button", { name: "Add repository" }));
+      const row = within(
+        screen.getByRole("group", { name: "Repository New repository" }),
+      );
+      fireEvent.change(row.getByLabelText("Repository"), {
+        target: { value: name },
+      });
+      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+      expect(
+        await screen.findByText(
+          name ? "Use owner/repo" : "Repository is required",
+        ),
+      ).toBeVisible();
+      expect(mockMutateAsync).not.toHaveBeenCalled();
+    },
+  );
   it("rejects duplicate qualified names ignoring case", async () => {
     const user = userEvent.setup();
     renderDialog(legacyConnector());
@@ -1186,40 +1186,38 @@ describe("EditConnectorDialog - SharePoint publication status", () => {
     mockMutateAsync.mockResolvedValue({ id: "conn-sharepoint-1" });
   });
 
-  it.each([
-    undefined,
-    "draft",
-    "published",
-    "both",
-  ] as const)("preserves %s on an unrelated edit", async (status) => {
-    const user = userEvent.setup();
-    renderDialog({
-      ...makeAsanaConnector(),
-      id: "conn-sharepoint-1",
-      connectorType: "sharepoint",
-      config: {
-        type: "sharepoint",
-        tenantId: "test-tenant",
-        siteUrl: "https://tenant.sharepoint.com",
-        pagePublicationStatus: status,
-      },
-    });
-    await user.click(screen.getByRole("button", { name: /Advanced/ }));
-    expect(
-      screen.getByRole("combobox", { name: "Page publication status" }),
-    ).toHaveTextContent(
-      status === "draft"
-        ? "Draft only"
-        : status === "published"
-          ? "Published only"
-          : "Both",
-    );
-    await user.click(screen.getByRole("button", { name: "Save Changes" }));
-    await waitFor(() => expect(mockMutateAsync).toHaveBeenCalledTimes(1));
-    expect(
-      mockMutateAsync.mock.calls[0][0].body.config.pagePublicationStatus,
-    ).toBe(status);
-  });
+  it.each([undefined, "draft", "published", "both"] as const)(
+    "preserves %s on an unrelated edit",
+    async (status) => {
+      const user = userEvent.setup();
+      renderDialog({
+        ...makeAsanaConnector(),
+        id: "conn-sharepoint-1",
+        connectorType: "sharepoint",
+        config: {
+          type: "sharepoint",
+          tenantId: "test-tenant",
+          siteUrl: "https://tenant.sharepoint.com",
+          pagePublicationStatus: status,
+        },
+      });
+      await user.click(screen.getByRole("button", { name: /Advanced/ }));
+      expect(
+        screen.getByRole("combobox", { name: "Page publication status" }),
+      ).toHaveTextContent(
+        status === "draft"
+          ? "Draft only"
+          : status === "published"
+            ? "Published only"
+            : "Both",
+      );
+      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+      await waitFor(() => expect(mockMutateAsync).toHaveBeenCalledTimes(1));
+      expect(
+        mockMutateAsync.mock.calls[0][0].body.config.pagePublicationStatus,
+      ).toBe(status);
+    },
+  );
 
   it("saves a changed selection and preserves it while pages are disabled", async () => {
     const user = userEvent.setup();

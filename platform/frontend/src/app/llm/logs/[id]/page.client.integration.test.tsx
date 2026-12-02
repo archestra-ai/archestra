@@ -11,7 +11,6 @@ import {
 import userEvent from "@testing-library/user-event";
 import { delay, HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 import {
   afterAll,
@@ -25,13 +24,19 @@ import {
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
 import {
+  useParams,
+  usePathname,
+  useRouter,
+  useSearchParams,
+} from "@/lib/navigation";
+import {
   makeInteraction,
   makeSessionSummary,
   paginated,
 } from "@/mocks/data/interactions";
 import SessionDetailPage from "./page.client";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/hooks/use-app-name");
 vi.mock("sonner");
 // Signed out here, so the config never loads and every flag reads as unset;
@@ -96,9 +101,9 @@ it("replaces authorization-filtered session details with access guidance and a w
   );
   expect(screen.getByText(/ask an administrator/)).toBeVisible();
   for (const link of screen.getAllByRole("link", {
-    name: "Back to Logs",
+    name: "Back to Sessions",
   })) {
-    expect(link).toHaveAttribute("href", "/logs");
+    expect(link).toHaveAttribute("href", "/llm/logs");
   }
   expect(screen.queryByText("Requests")).not.toBeInTheDocument();
   expect(screen.queryByRole("table")).not.toBeInTheDocument();
@@ -1235,10 +1240,11 @@ async function renderPage(id = "test-session") {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
+  vi.mocked(useParams).mockReturnValue({ id });
   const tree = () => (
     <QueryClientProvider client={client}>
       <Suspense>
-        <SessionDetailPage paramsPromise={Promise.resolve({ id })} />
+        <SessionDetailPage />
       </Suspense>
     </QueryClientProvider>
   );

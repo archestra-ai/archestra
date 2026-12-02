@@ -107,9 +107,8 @@ describe("GET /api/apps/:appId", () => {
     const other = await makeUser();
     await makeMember(other.id, organizationId, { role: "member" });
 
-    const { default: ResourcePermissionPolicyModel } = await import(
-      "@/models/resource-permission-policy"
-    );
+    const { default: ResourcePermissionPolicyModel } =
+      await import("@/models/resource-permission-policy");
     const key = {
       organizationId,
       resource: "app" as const,
@@ -151,9 +150,8 @@ describe("GET /api/apps/:appId", () => {
     const other = await makeUser();
     await makeMember(other.id, organizationId, { role: "member" });
 
-    const { default: McpCatalogUserModel } = await import(
-      "@/models/mcp-catalog-user"
-    );
+    const { default: McpCatalogUserModel } =
+      await import("@/models/mcp-catalog-user");
     const { McpServerModel } = await import("@/models");
     const server = await McpServerModel.findById(
       personal.mcpServerId as string,

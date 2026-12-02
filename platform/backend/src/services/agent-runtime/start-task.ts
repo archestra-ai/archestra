@@ -28,7 +28,9 @@ export async function startDetachedAgentTask(params: {
   /** Persist the caller's durable task association before execution starts. */
   onTaskCreated?: (taskId: string) => Promise<void>;
 }): Promise<A2ATask> {
-  const response = await (await taskManager.get()).sendMessage({
+  const response = await (
+    await taskManager.get()
+  ).sendMessage({
     actor: params.actor,
     agentId: params.agentId,
     request: {
@@ -63,7 +65,9 @@ export async function cancelDetachedAgentTask(params: {
   agentId: string;
   taskId: string;
 }): Promise<A2AProtocolTask> {
-  return await (await taskManager.get()).cancelTask({
+  return await (
+    await taskManager.get()
+  ).cancelTask({
     actor: params.actor,
     agentId: params.agentId,
     request: { id: params.taskId },

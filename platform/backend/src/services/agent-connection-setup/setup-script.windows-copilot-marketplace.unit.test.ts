@@ -155,14 +155,17 @@ describe.skipIf(!powershellBin)(
     test.each([
       ["current", []],
       ["missing", [`plugin marketplace add ${CLONE_URL}`]],
-    ] as const)("a %s registration ends on this setup's source", async (initialSource, commands) => {
-      const result = await runMarketplaceStep(initialSource);
+    ] as const)(
+      "a %s registration ends on this setup's source",
+      async (initialSource, commands) => {
+        const result = await runMarketplaceStep(initialSource);
 
-      expect(result.commands).toEqual(commands);
-      expect(result.settings.extraKnownMarketplaces[NAME]).toEqual({
-        source: { source: "git", url: CLONE_URL },
-      });
-      expect(result.output).not.toContain("may already be registered");
-    });
+        expect(result.commands).toEqual(commands);
+        expect(result.settings.extraKnownMarketplaces[NAME]).toEqual({
+          source: { source: "git", url: CLONE_URL },
+        });
+        expect(result.output).not.toContain("may already be registered");
+      },
+    );
   },
 );

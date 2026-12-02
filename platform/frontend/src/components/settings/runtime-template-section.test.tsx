@@ -37,7 +37,7 @@ vi.mock("sonner");
 // The list's Permissions button reads the URL for its deep link, and a link
 // can name the runtime whose editor opens on load.
 const navigation = vi.hoisted(() => ({ search: "", replace: vi.fn() }));
-vi.mock("next/navigation", () => ({
+vi.mock("@/lib/navigation", () => ({
   usePathname: () => "/settings/agents/runtimes",
   useRouter: () => ({ replace: navigation.replace, push: vi.fn() }),
   useSearchParams: () => new URLSearchParams(navigation.search),
@@ -239,7 +239,11 @@ function mount() {
 /** Each change saves at once; the list takes the next one when that is done. */
 const saved = () =>
   waitFor(() =>
-    expect(screen.getByRole("button", { name: "Add runtime" })).toBeEnabled(),
+    expect(
+      screen.getByRole("button", {
+        name: /^(Add runtime|Create custom runtime)$/,
+      }),
+    ).toBeEnabled(),
   );
 
 const subscriptionCard = (dialog: HTMLElement) =>
@@ -247,17 +251,18 @@ const subscriptionCard = (dialog: HTMLElement) =>
     name: /Each person's Claude subscription/,
   });
 const companyCard = (dialog: HTMLElement) =>
-  within(dialog).getByRole("checkbox", { name: /A company API key/ });
+  within(dialog).getByRole("checkbox", { name: /Provider API key/ });
 const BOTH =
-  "Each agent chooses between personal subscriptions and a company API key.";
-const NOTHING_FIXED = "Each agent picks its connection and model.";
+  "People who create or edit an agent on this runtime choose whether it allows personal subscriptions, an API key, or both.";
+// Nothing fixed: the empty field says who picks, and no sentence follows.
+const NOTHING_FIXED = { name: "Key Each agent chooses its own key" };
 const CONNECTION_FIXED =
-  "Every agent uses this connection. Each agent picks its model.";
-const BOTH_FIXED = "Every agent uses this connection and model.";
+  "Every agent on this runtime uses this API key. Set the model in each agent's settings, or choose one here.";
+const BOTH_FIXED = "Every agent on this runtime uses this API key and model.";
 const accountsGroup = (dialog: HTMLElement) =>
-  within(dialog).getByRole("group", { name: "Accounts that can run it" });
+  within(dialog).getByRole("group", { name: "Credentials to use" });
 const connectionField = (dialog: HTMLElement) =>
-  within(dialog).getByRole("button", { name: /^Which connection pays/ });
+  within(dialog).getByRole("button", { name: /^Key/ });
 const modelField = (dialog: HTMLElement) =>
   within(dialog).getByRole("button", { name: /^Model/ });
 /** Opens a field's list and picks one of its options. */
@@ -282,7 +287,9 @@ const openBuiltIn = async (
     await screen.findByRole("button", { name: `Actions for ${name}` }),
   );
   await user.click(screen.getByRole("menuitem", { name: "Edit runtime" }));
-  const dialog = screen.getByRole("dialog", { name: `Edit ${name}` });
+  const dialog = screen.getByRole("dialog", {
+    name: `Edit ${name} runtime`,
+  });
   await user.click(
     within(dialog).getByRole("button", { name: "Runtime settings" }),
   );
@@ -343,25 +350,44 @@ describe("RuntimeTemplateSection", () => {
         await screen.findByRole("button", { name: "Actions for Claude Code" }),
       );
       await user.click(screen.getByRole("menuitem", { name: "Edit runtime" }));
-      const dialog = screen.getByRole("dialog", { name: "Edit Claude Code" });
+      const dialog = screen.getByRole("dialog", {
+        name: "Edit Claude Code runtime",
+      });
       await user.click(
         within(dialog).getByRole("button", { name: "Runtime settings" }),
       );
       return dialog;
     };
     const dialog = await openClaudeCode();
+    // The section's nav names what it holds, not the image it runs.
+    expect(
+      within(dialog).getByRole("button", { name: /Runtime settings/ }),
+    ).toHaveTextContent(/^Runtime settingsAccounts and limits$/);
     // With nothing stored the maintained runtime names no account: both
     // cards are ticked. Unticking one names the other.
     expect(subscriptionCard(dialog)).toBeChecked();
     expect(companyCard(dialog)).toBeChecked();
     await user.click(subscriptionCard(dialog));
-    expect(
-      within(dialog).getByText("Locked to a company API key"),
-    ).toBeVisible();
-    // Accounts reach every agent on save; the update is for the rest.
+    expect(within(dialog).getByText("Locked to an API key")).toBeVisible();
+    // Each section explains its own scope in place.
     expect(
       within(dialog).getByText(
-        "Accounts apply to every agent as soon as you save. Other changes only apply to agents created afterwards.",
+        "Updates automatically for every agent with each Test Platform release. It can't be changed.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(
+        "Which credentials agents on this runtime may allow. Changes apply to every agent as soon as you save.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(
+        "Default run time, spend, and tiers for new agents.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(
+        "Apply saved limits to agents already on this runtime.",
       ),
     ).toBeInTheDocument();
     await user.type(
@@ -398,13 +424,15 @@ describe("RuntimeTemplateSection", () => {
         "2 agents on Claude Code still use older settings",
       ),
     ).toBeInTheDocument();
-    expect(screen.getByRole("dialog", { name: "Edit Claude Code" })).toBe(
-      dialog,
-    );
-    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
-    // The update names the other settings, and not the accounts.
     expect(
-      within(dialog).getByText(/^Updating gives them the saved limits\./),
+      screen.getByRole("dialog", { name: "Edit Claude Code runtime" }),
+    ).toBe(dialog);
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    // The update names the limits it brings.
+    expect(
+      within(dialog).getByText(
+        "Updating gives them the saved limits: idle timeout, maximum duration, metered LLM budget, default tier and scaleup tier.",
+      ),
     ).toBeInTheDocument();
     await user.click(
       within(dialog).getByRole("button", { name: "Update 2 agents" }),
@@ -430,7 +458,9 @@ describe("RuntimeTemplateSection", () => {
       await screen.findByRole("button", { name: "Actions for Claude Code" }),
     );
     await user.click(screen.getByRole("menuitem", { name: "Edit runtime" }));
-    const dialog = screen.getByRole("dialog", { name: "Edit Claude Code" });
+    const dialog = screen.getByRole("dialog", {
+      name: "Edit Claude Code runtime",
+    });
     await user.click(
       within(dialog).getByRole("button", { name: "Runtime settings" }),
     );
@@ -448,9 +478,9 @@ describe("RuntimeTemplateSection", () => {
 
     // Still the same settings, on the section the save was made from, with
     // what was saved. No agent is on older settings, and the block says so.
-    expect(screen.getByRole("dialog", { name: "Edit Claude Code" })).toBe(
-      dialog,
-    );
+    expect(
+      screen.getByRole("dialog", { name: "Edit Claude Code runtime" }),
+    ).toBe(dialog);
     expect(duration()).toHaveValue(8);
     expect(
       await within(dialog).findByText(
@@ -529,10 +559,9 @@ describe("RuntimeTemplateSection", () => {
     settings.popularAgentOverrides = { codex: { hidden: true, position: 3 } };
     // The organization query deliberately holds an older snapshot.
     const view = mount();
-    const add = await screen.findByRole("button", {
-      name: "Add runtime",
-    });
-    await waitFor(() => expect(add).toBeEnabled());
+    // Loaded, Add runtime turns into a menu of the removed runtimes.
+    await saved();
+    const add = screen.getByRole("button", { name: "Add runtime" });
     await user.click(add);
     await user.click(
       screen.getByRole("menuitem", { name: "Create custom runtime…" }),
@@ -552,9 +581,7 @@ describe("RuntimeTemplateSection", () => {
       }),
     );
     // A typed-in runtime asks before it is thrown away.
-    await user.click(
-      await screen.findByRole("button", { name: "Discard changes" }),
-    );
+    await user.click(await screen.findByRole("button", { name: "Discard" }));
     await user.click(add);
     await user.click(
       screen.getByRole("menuitem", { name: "Create custom runtime…" }),
@@ -622,7 +649,7 @@ describe("RuntimeTemplateSection", () => {
     );
     await user.click(screen.getByRole("menuitem", { name: "Edit runtime" }));
     const editor = screen.getByRole("dialog", {
-      name: "Edit Engineering workspace",
+      name: "Edit Engineering workspace runtime",
     });
     const name = screen.getByRole("textbox", { name: "Name" });
     await user.clear(name);
@@ -630,7 +657,7 @@ describe("RuntimeTemplateSection", () => {
     await saveRuntime(user, editor);
     expect(settings.templates[0].name).toBe("Review workspace");
     // The open settings carry the saved name.
-    expect(editor).toHaveAccessibleName("Edit Review workspace");
+    expect(editor).toHaveAccessibleName("Edit Review workspace runtime");
     await closeRuntime(user, editor);
     await user.click(screen.getByRole("button", { name: "Actions for Codex" }));
     expect(
@@ -662,8 +689,8 @@ describe("RuntimeTemplateSection", () => {
     );
     view.unmount();
     mount();
-    const add = await screen.findByRole("button", { name: "Add runtime" });
-    await waitFor(() => expect(add).toBeEnabled());
+    await saved();
+    const add = screen.getByRole("button", { name: "Add runtime" });
     expect(
       screen.queryByRole("button", { name: "Actions for Review workspace" }),
     ).not.toBeInTheDocument();
@@ -694,8 +721,8 @@ describe("RuntimeTemplateSection", () => {
     );
     mount();
     const user = userEvent.setup();
-    const add = await screen.findByRole("button", { name: "Add runtime" });
-    await waitFor(() => expect(add).toBeEnabled());
+    await saved();
+    const add = screen.getByRole("button", { name: "Add runtime" });
     expect(
       screen.getByText("No runtimes offered. Add a runtime to get started."),
     ).toBeInTheDocument();
@@ -724,12 +751,19 @@ describe("RuntimeTemplateSection", () => {
       expect(overrides?.["custom-image"]).toEqual({ hidden: true }),
     );
     await saved();
-    // Not a runtime, so it is not offered beside the removed ones.
-    await user.click(screen.getByRole("button", { name: "Add runtime" }));
+    // Not a runtime, so it is nothing to restore: Create custom runtime still
+    // goes straight to the custom runtime form.
+    await user.click(
+      screen.getByRole("button", { name: "Create custom runtime" }),
+    );
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("menuitem", { name: /Custom image/ }),
-    ).not.toBeInTheDocument();
+      screen.getByRole("dialog", { name: "Add custom runtime" }),
+    ).toBeInTheDocument();
     await user.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
     screen.getByRole("button", { name: "Reorder Codex" }).focus();
     await user.keyboard("{ArrowDown}");
     await waitFor(() => expect(overrides?.codex?.position).toBeGreaterThan(0));
@@ -745,6 +779,76 @@ describe("RuntimeTemplateSection", () => {
     await waitFor(() =>
       expect(overrides?.["custom-image"]).toEqual({ hidden: false }),
     );
+  });
+
+  it("names the button Create custom runtime and opens the form directly while nothing is removed", async () => {
+    mount();
+    const user = userEvent.setup();
+    const create = await screen.findByRole("button", {
+      name: "Create custom runtime",
+    });
+    await waitFor(() => expect(create).toBeEnabled());
+    expect(
+      screen.queryByRole("button", { name: "Add runtime" }),
+    ).not.toBeInTheDocument();
+    await user.click(create);
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("dialog", { name: "Add custom runtime" }),
+    ).toBeInTheDocument();
+  });
+
+  it("offers removed runtimes from Add runtime, and returns to Create custom runtime once the last is restored", async () => {
+    mount();
+    const user = userEvent.setup();
+    const actions = await screen.findByRole("button", {
+      name: "Actions for Codex",
+    });
+    await waitFor(() => expect(actions).toBeEnabled());
+    await user.click(actions);
+    await user.click(
+      screen.getByRole("menuitem", { name: "Remove from list" }),
+    );
+    await saved();
+    await user.click(screen.getByRole("button", { name: "Add runtime" }));
+    expect(
+      screen.getByRole("menuitem", { name: "Create custom runtime…" }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("menuitem", { name: /Codex/ }));
+    await waitFor(() => expect(overrides?.codex?.hidden).toBe(false));
+    await saved();
+    expect(
+      screen.queryByRole("button", { name: "Add runtime" }),
+    ).not.toBeInTheDocument();
+    await user.click(
+      screen.getByRole("button", { name: "Create custom runtime" }),
+    );
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("dialog", { name: "Add custom runtime" }),
+    ).toBeInTheDocument();
+  });
+
+  it("does not add a custom runtime past the limit of 100", async () => {
+    settings.templates = Array.from({ length: 100 }, (_, index) => ({
+      id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+      name: `Workspace ${index}`,
+      description: "",
+      icon: null,
+      hidden: false,
+      position: index,
+      runtime: {
+        ...buildCustomAgentRuntime({ image: "registry.example.com/dev:v1" }),
+        privileged: false as const,
+      },
+    }));
+    mount();
+    expect(
+      await screen.findByRole("button", { name: "Actions for Workspace 99" }),
+    ).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "Create custom runtime" }),
+    ).toBeDisabled();
   });
 
   it("appends new templates after existing choices when saved positions contain gaps", async () => {
@@ -764,14 +868,11 @@ describe("RuntimeTemplateSection", () => {
     }));
     mount();
     const user = userEvent.setup();
-    const add = await screen.findByRole("button", {
-      name: "Add runtime",
+    const create = await screen.findByRole("button", {
+      name: "Create custom runtime",
     });
-    await waitFor(() => expect(add).toBeEnabled());
-    await user.click(add);
-    await user.click(
-      screen.getByRole("menuitem", { name: "Create custom runtime…" }),
-    );
+    await waitFor(() => expect(create).toBeEnabled());
+    await user.click(create);
     await user.type(
       screen.getByRole("textbox", { name: "Name" }),
       "New workspace",
@@ -825,7 +926,7 @@ describe("the accounts a custom runtime gives its agents", () => {
     );
     await user.click(screen.getByRole("menuitem", { name: "Edit runtime" }));
     const dialog = screen.getByRole("dialog", {
-      name: "Edit Claude workspace",
+      name: "Edit Claude workspace runtime",
     });
     await user.click(
       within(dialog).getByRole("button", { name: "Runtime settings" }),
@@ -841,10 +942,10 @@ describe("the accounts a custom runtime gives its agents", () => {
     const dialog = await openRuntimeSettings(user);
     // A runtime with one account shows it as always on: nothing to tick.
     expect(
-      within(dialog).getByRole("heading", { name: "Accounts that can run it" }),
+      within(dialog).getByRole("heading", { name: "Credentials to use" }),
     ).toBeVisible();
     expect(
-      within(accountsGroup(dialog)).getByText("A company API key"),
+      within(accountsGroup(dialog)).getByText("Provider API key"),
     ).toBeVisible();
     expect(within(dialog).queryByRole("checkbox")).toBeNull();
     expect(within(dialog).queryByText(/Each person's/)).toBeNull();
@@ -932,9 +1033,7 @@ describe("the accounts a custom runtime gives its agents", () => {
     expect(within(dialog).getByText(BOTH)).toBeVisible();
     // The line under the heading follows the cards.
     await user.click(subscriptionCard(dialog));
-    expect(
-      within(dialog).getByText("Locked to a company API key"),
-    ).toBeVisible();
+    expect(within(dialog).getByText("Locked to an API key")).toBeVisible();
     await save(user, dialog);
     await waitFor(() => expect(templateAccounts()).toEqual({ kind: "key" }));
     // The runtime's Claude account follows the kind the rule names.
@@ -948,31 +1047,35 @@ describe("the accounts a custom runtime gives its agents", () => {
   it.for([
     { command: ["archestra-claude-code"] },
     { command: ["my-agent"] },
-  ] as const)("show a runtime saved with no account as both, and leave it so on an unrelated save ($command)", async ({
-    command,
-  }) => {
-    settings.templates = [
-      customTemplate({ command: [...command], inferenceProtocol: "anthropic" }),
-    ];
-    mount();
-    const user = userEvent.setup();
-    const dialog = await openRuntimeSettings(user);
-    expect(subscriptionCard(dialog)).toBeChecked();
-    expect(companyCard(dialog)).toBeChecked();
-    expect(within(dialog).getByText(BOTH)).toBeVisible();
-    await user.click(within(dialog).getByRole("button", { name: "General" }));
-    await user.type(
-      within(dialog).getByRole("textbox", { name: "Description" }),
-      "Reviews",
-    );
-    await save(user, dialog);
-    await waitFor(() =>
-      expect(settings.templates[0].description).toBe("Reviews"),
-    );
-    expect(settings.templates[0].runtime).not.toHaveProperty("claudeCode");
-    expect(settings.templates[0].runtime).not.toHaveProperty("accountLock");
-    expect(settings.templates[0]).not.toHaveProperty("accounts");
-  });
+  ] as const)(
+    "show a runtime saved with no account as both, and leave it so on an unrelated save ($command)",
+    async ({ command }) => {
+      settings.templates = [
+        customTemplate({
+          command: [...command],
+          inferenceProtocol: "anthropic",
+        }),
+      ];
+      mount();
+      const user = userEvent.setup();
+      const dialog = await openRuntimeSettings(user);
+      expect(subscriptionCard(dialog)).toBeChecked();
+      expect(companyCard(dialog)).toBeChecked();
+      expect(within(dialog).getByText(BOTH)).toBeVisible();
+      await user.click(within(dialog).getByRole("button", { name: "General" }));
+      await user.type(
+        within(dialog).getByRole("textbox", { name: "Description" }),
+        "Reviews",
+      );
+      await save(user, dialog);
+      await waitFor(() =>
+        expect(settings.templates[0].description).toBe("Reviews"),
+      );
+      expect(settings.templates[0].runtime).not.toHaveProperty("claudeCode");
+      expect(settings.templates[0].runtime).not.toHaveProperty("accountLock");
+      expect(settings.templates[0]).not.toHaveProperty("accounts");
+    },
+  );
 
   it("write no kind once both are selected again, and leave the runtime's Claude account as it was", async () => {
     settings.templates = [
@@ -1046,31 +1149,33 @@ describe("the accounts a custom runtime gives its agents", () => {
     {
       keep: "provider" as const,
       untick: subscriptionCard,
-      meaning: "Locked to a company API key",
+      meaning: "Locked to an API key",
     },
-  ])("save $keep for a custom image once the other card is unticked", async ({
-    keep,
-    untick,
-    meaning,
-  }) => {
-    settings.templates = [
-      customTemplate({ command: ["my-agent"], inferenceProtocol: "anthropic" }),
-    ];
-    mount();
-    const user = userEvent.setup();
-    const dialog = await openRuntimeSettings(user);
-    await user.click(untick(dialog));
-    expect(within(dialog).getByText(meaning)).toBeVisible();
-    await save(user, dialog);
-    await waitFor(() =>
-      expect(settings.templates[0].runtime.claudeCode).toEqual({
-        authentication: keep,
-      }),
-    );
-    expect(templateAccounts()).toEqual({
-      kind: keep === "provider" ? "key" : "subscription",
-    });
-  });
+  ])(
+    "save $keep for a custom image once the other card is unticked",
+    async ({ keep, untick, meaning }) => {
+      settings.templates = [
+        customTemplate({
+          command: ["my-agent"],
+          inferenceProtocol: "anthropic",
+        }),
+      ];
+      mount();
+      const user = userEvent.setup();
+      const dialog = await openRuntimeSettings(user);
+      await user.click(untick(dialog));
+      expect(within(dialog).getByText(meaning)).toBeVisible();
+      await save(user, dialog);
+      await waitFor(() =>
+        expect(settings.templates[0].runtime.claudeCode).toEqual({
+          authentication: keep,
+        }),
+      );
+      expect(templateAccounts()).toEqual({
+        kind: keep === "provider" ? "key" : "subscription",
+      });
+    },
+  );
 
   it("cannot be saved with no account selected", async () => {
     settings.templates = [
@@ -1118,7 +1223,9 @@ describe("the accounts the built-in Claude Code runtime gives its agents", () =>
       await screen.findByRole("button", { name: "Actions for Claude Code" }),
     );
     await user.click(screen.getByRole("menuitem", { name: "Edit runtime" }));
-    const dialog = screen.getByRole("dialog", { name: "Edit Claude Code" });
+    const dialog = screen.getByRole("dialog", {
+      name: "Edit Claude Code runtime",
+    });
     await user.click(
       within(dialog).getByRole("button", { name: "Runtime settings" }),
     );
@@ -1137,7 +1244,7 @@ describe("the accounts the built-in Claude Code runtime gives its agents", () =>
     expect(within(dialog).getByText(BOTH)).toBeVisible();
     // The company card's connection is optional: left empty, each agent
     // picks its own.
-    expect(within(dialog).getByText(NOTHING_FIXED)).toBeVisible();
+    expect(within(dialog).getByRole("button", NOTHING_FIXED)).toBeVisible();
     await user.type(
       within(dialog).getByRole("spinbutton", { name: /Maximum duration/ }),
       "8",
@@ -1160,23 +1267,21 @@ describe("the accounts the built-in Claude Code runtime gives its agents", () =>
       untick: subscriptionCard,
       kind: "key" as const,
       authentication: "provider" as const,
-      meaning: "Locked to a company API key",
+      meaning: "Locked to an API key",
     },
-  ])("writes the kind $kind into the rule once one card is left, with the Claude account of that kind", async ({
-    untick,
-    kind,
-    authentication,
-    meaning,
-  }) => {
-    mount();
-    const user = userEvent.setup();
-    const dialog = await open(user);
-    await user.click(untick(dialog));
-    expect(within(dialog).getByText(meaning)).toBeVisible();
-    await save(user, dialog);
-    await waitFor(() => expect(stored()?.accounts).toEqual({ kind }));
-    expect(stored()?.claudeCode).toEqual({ authentication });
-  });
+  ])(
+    "writes the kind $kind into the rule once one card is left, with the Claude account of that kind",
+    async ({ untick, kind, authentication, meaning }) => {
+      mount();
+      const user = userEvent.setup();
+      const dialog = await open(user);
+      await user.click(untick(dialog));
+      expect(within(dialog).getByText(meaning)).toBeVisible();
+      await save(user, dialog);
+      await waitFor(() => expect(stored()?.accounts).toEqual({ kind }));
+      expect(stored()?.claudeCode).toEqual({ authentication });
+    },
+  );
 
   it("shows a runtime that stores a Claude account and no rule as both, and writes nothing about the accounts on an unrelated save", async () => {
     // What every save of this runtime's settings once wrote: a Claude
@@ -1271,7 +1376,9 @@ describe("a link that names a runtime", () => {
     navigation.search = "edit=codex";
     mount();
     const user = userEvent.setup();
-    const dialog = await screen.findByRole("dialog", { name: "Edit Codex" });
+    const dialog = await screen.findByRole("dialog", {
+      name: "Edit Codex runtime",
+    });
     await user.click(closeButton(dialog));
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
@@ -1291,7 +1398,7 @@ describe("a link that names a runtime", () => {
     mount();
     const user = userEvent.setup();
     const dialog = await screen.findByRole("dialog", {
-      name: "Edit Team workspace",
+      name: "Edit Team workspace runtime",
     });
     await user.click(closeButton(dialog));
     expect(navigation.replace).toHaveBeenCalledWith(
@@ -1354,7 +1461,9 @@ describe("the company connection and model a runtime fixes for its agents", () =
       await screen.findByRole("button", { name: "Actions for Team workspace" }),
     );
     await user.click(screen.getByRole("menuitem", { name: "Edit runtime" }));
-    const dialog = screen.getByRole("dialog", { name: "Edit Team workspace" });
+    const dialog = screen.getByRole("dialog", {
+      name: "Edit Team workspace runtime",
+    });
     await user.click(
       within(dialog).getByRole("button", { name: "Runtime settings" }),
     );
@@ -1366,11 +1475,11 @@ describe("the company connection and model a runtime fixes for its agents", () =
     mount();
     const user = userEvent.setup();
     const dialog = await open(user);
-    expect(within(dialog).getByText(NOTHING_FIXED)).toBeVisible();
+    expect(within(dialog).getByRole("button", NOTHING_FIXED)).toBeVisible();
     // The model waits for a connection.
     expect(modelField(dialog)).toBeDisabled();
     expect(modelField(dialog)).toHaveAccessibleName(
-      "Model Choose a connection first",
+      "Model Choose an API key first",
     );
     expect(within(dialog).queryByRole("button", { name: /^Clear/ })).toBeNull();
 
@@ -1401,9 +1510,7 @@ describe("the company connection and model a runtime fixes for its agents", () =
     const user = userEvent.setup();
     let dialog = await open(user);
     await pick(user, connectionField(dialog), /Company OpenAI/);
-    expect(connectionField(dialog)).toHaveAccessibleName(
-      "Which connection pays Company OpenAI",
-    );
+    expect(connectionField(dialog)).toHaveAccessibleName("Key Company OpenAI");
     expect(within(dialog).getByText(CONNECTION_FIXED)).toBeVisible();
     expect(modelField(dialog)).toBeEnabled();
     await saveRuntime(user, dialog);
@@ -1433,10 +1540,8 @@ describe("the company connection and model a runtime fixes for its agents", () =
     await saveRuntime(user, dialog);
     expect(templateAccounts()).toEqual({ llmApiKeyId: "key-openai" });
 
-    await user.click(
-      within(dialog).getByRole("button", { name: "Clear connection" }),
-    );
-    expect(within(dialog).getByText(NOTHING_FIXED)).toBeVisible();
+    await user.click(within(dialog).getByRole("button", { name: "Clear key" }));
+    expect(within(dialog).getByRole("button", NOTHING_FIXED)).toBeVisible();
     expect(modelField(dialog)).toBeDisabled();
     await saveRuntime(user, dialog);
     expect(settings.templates[0]).not.toHaveProperty("accounts");
@@ -1458,9 +1563,7 @@ describe("the company connection and model a runtime fixes for its agents", () =
     expect(within(dialog).getByRole("alert")).toHaveTextContent(
       "This connection no longer exists. Choose another or clear it.",
     );
-    await user.click(
-      within(dialog).getByRole("button", { name: "Clear connection" }),
-    );
+    await user.click(within(dialog).getByRole("button", { name: "Clear key" }));
     expect(within(dialog).queryByRole("alert")).toBeNull();
     await saveRuntime(user, dialog);
     expect(settings.templates[0]).not.toHaveProperty("accounts");
@@ -1472,7 +1575,7 @@ describe("the company connection and model a runtime fixes for its agents", () =
     const dialog = await openBuiltIn(user, "OpenCode");
     // One always-on card: nothing to tick, and no meaning line to follow.
     expect(
-      within(accountsGroup(dialog)).getByText("A company API key"),
+      within(accountsGroup(dialog)).getByText("Provider API key"),
     ).toBeVisible();
     expect(within(dialog).queryByRole("checkbox")).toBeNull();
     await pick(user, connectionField(dialog), /Company Anthropic/);
@@ -1503,12 +1606,10 @@ describe("the company connection and model a runtime fixes for its agents", () =
     await closeRuntime(user, dialog);
     dialog = await openBuiltIn(user, "Claude Code");
     expect(connectionField(dialog)).toHaveAccessibleName(
-      "Which connection pays Company Anthropic",
+      "Key Company Anthropic",
     );
     await user.click(companyCard(dialog));
-    expect(
-      within(dialog).queryByRole("button", { name: /^Which connection pays/ }),
-    ).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: /^Key/ })).toBeNull();
     await saveRuntime(user, dialog);
     expect(builtInAccounts("claude-code")).toEqual({ kind: "subscription" });
   });
@@ -1538,7 +1639,7 @@ describe("the company connection and model a runtime fixes for its agents", () =
     const user = userEvent.setup();
     const dialog = await open(user);
     expect(connectionField(dialog)).toHaveAccessibleName(
-      "Which connection pays Platform team OpenAI",
+      "Key Platform team OpenAI",
     );
     await user.click(connectionField(dialog));
     expect(
@@ -1595,9 +1696,7 @@ describe("the kind of account a runtime with a subscription of its own names", (
     await user.keyboard("{Escape}");
 
     await user.click(chatGptCard(dialog));
-    expect(
-      within(dialog).getByText("Locked to a company API key"),
-    ).toBeVisible();
+    expect(within(dialog).getByText("Locked to an API key")).toBeVisible();
     await pick(user, connectionField(dialog), /Company OpenAI/);
     await saveRuntime(user, dialog);
     expect(builtInAccounts("codex")).toEqual({
@@ -1683,15 +1782,15 @@ describe("the kind of account a runtime with a subscription of its own names", (
     expect(plan).toBeChecked();
     expect(
       within(dialog).getByText(
-        "Each agent chooses between personal subscriptions and the company's enterprise plan.",
+        "People who create or edit an agent on this runtime choose whether it allows personal subscriptions, the company's enterprise plan, or both.",
       ),
     ).toBeVisible();
     // The plan is the connection: only its model is picked.
+    expect(within(dialog).queryByRole("button", { name: /^Key/ })).toBeNull();
     expect(
-      within(dialog).queryByRole("button", { name: /^Which connection pays/ }),
-    ).toBeNull();
-    expect(
-      within(dialog).getByText("Each agent picks its model."),
+      within(dialog).getByText(
+        "Optional. Leave the model empty to set it in each agent's settings.",
+      ),
     ).toBeVisible();
 
     await user.click(personal);
@@ -1700,7 +1799,7 @@ describe("the kind of account a runtime with a subscription of its own names", (
     ).toBeVisible();
     await pick(user, modelField(dialog), /Copilot GPT-5/);
     expect(
-      within(dialog).getByText("Every agent uses this model."),
+      within(dialog).getByText("Every agent on this runtime uses this model."),
     ).toBeVisible();
     await saveRuntime(user, dialog);
     expect(builtInAccounts("copilot")).toEqual({
@@ -1732,14 +1831,14 @@ describe("the kind of account a runtime with a subscription of its own names", (
     for (const organization of ["Example Org", "Second Org"]) {
       expect(
         within(planCard(organization)).getByText(
-          "Each agent picks the model for this plan.",
+          "Optional. Leave the model empty to set it in each agent's settings.",
         ),
       ).toBeVisible();
     }
     await pick(user, modelOf("Second Org"), /Copilot GPT-5/);
     expect(
       within(planCard("Second Org")).getByText(
-        "Every agent runs this model on this plan.",
+        "Every agent on this runtime uses this model on this plan.",
       ),
     ).toBeVisible();
     await saveRuntime(user, dialog);

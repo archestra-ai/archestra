@@ -77,6 +77,7 @@ import {
 } from "@/services/agent-network-policy";
 import { transferAgentOwnership } from "@/services/agent-ownership";
 import {
+  agentPairToCheck,
   assertAgentConnectionModels,
   assertAgentRuntimeModelCompatibility,
   assertAgentRuntimeTiersExist,
@@ -84,6 +85,7 @@ import {
   canStoreAgentModelSelection,
   requireAgentRuntimePermission,
 } from "@/services/agent-runtime/agent-config-validation";
+import { populateAgentListSubscriptionAccounts } from "@/services/agent-runtime/agent-list-account";
 import {
   agentCopyAccountLock,
   applyAgentAccountWrite,
@@ -428,6 +430,10 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
           userId: user.id,
         });
       }
+      await populateAgentListSubscriptionAccounts({
+        agents: result.data,
+        organizationId,
+      });
       return reply.send(result);
     },
   );
@@ -1591,6 +1597,8 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
       const { tools, catalogIdsByName } = await buildAgentMcpToolList({
         agent,
         tokenAuth: { userId: user.id, organizationId },
+        // A harness that takes files is offered every tool.
+        includeFileTools: true,
       });
       const organization = await OrganizationModel.getById(organizationId);
       const serverName = resolveMcpClientServerName({
@@ -2349,14 +2357,11 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
         await assertAgentRuntimeModelCompatibility({
           runtime:
             body.runtime !== undefined ? body.runtime : existingAgent.runtime,
-          agent: {
-            llmApiKeyId:
-              body.llmApiKeyId !== undefined
-                ? body.llmApiKeyId
-                : existingAgent.llmApiKeyId,
-            modelId:
-              body.modelId !== undefined ? body.modelId : existingAgent.modelId,
-          },
+          agent: agentPairToCheck({
+            sent: body,
+            stored: existingAgent,
+            runtimeConnection,
+          }),
           organizationId,
           userId: user.id,
           // A body that names neither keeps the agent's pair: an image or
@@ -2497,6 +2502,7 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
           }
           await MemberModel.clearDefaultAgent(id);
           await ProjectModel.clearDefaultAgent(id);
+          await OrganizationModel.clearDefaultAgent(id);
         },
         audit: {
           target: request,
@@ -2583,9 +2589,11 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // owners who were last told the pin was gone. Neither blocks the delete:
       // every chat still resolves (organization default, then the member's own
       // personal chat agent), which is what made the old "Cannot delete a
-      // default agent" refusal a dead end.
+      // default agent" refusal a dead end. The organization's own default is
+      // cleared the same way, or Settings would keep a deleted agent's id.
       await MemberModel.clearDefaultAgent(id);
       await ProjectModel.clearDefaultAgent(id);
+      await OrganizationModel.clearDefaultAgent(id);
 
       return reply.send({ success: true });
     },

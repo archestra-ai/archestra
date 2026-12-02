@@ -2,8 +2,9 @@
 title: Access Control
 description: Share resources and assign organization roles
 order: 2
-lastUpdated: 2026-11-17
 ---
+
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Give people **Can use** on an agent to let them run it without changing it. Give them **Can edit** when they need to change it.
 
@@ -49,7 +50,7 @@ Give people **Can use** on an agent to let them run it without changing it. Give
 
 ## Share a Resource
 
-Resource sharing is an [Enterprise feature](/pricing).
+:::enterprise resource sharing:::
 
 1. Open the item's **Permissions** control.
 2. Add a person, team, role, service account, OAuth client (on Knowledge Bases, knowledge connectors, and files), or **Everyone in the organization**.
@@ -108,6 +109,8 @@ What to know:
 <span id="no-privilege-escalation"></span>
 
 ## Create a Custom Role
+
+:::enterprise custom roles:::
 
 1. With [`ac:create`](/docs/reference/permissions#ac:create), open **Settings → Roles** and create a role.
 2. Select only the [permissions](/docs/reference/permissions#available-permissions) the job needs.

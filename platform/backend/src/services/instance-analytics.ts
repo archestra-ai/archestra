@@ -1,10 +1,14 @@
 import config from "@/config";
 import logger from "@/logging";
 import { InstanceUsageModel, OrganizationModel } from "@/models";
+import {
+  instanceEventProperties,
+  postToPostHog,
+} from "@/observability/posthog";
+import { telemetryPreference } from "@/observability/telemetry-preference";
 import type { InstanceEntityCounts } from "@/types";
 
 const HEARTBEAT_INTERVAL_MS = 60 * 60 * 1000;
-const CAPTURE_TIMEOUT_MS = 10_000;
 const INSTANCE_STARTED_EVENT = "instance_started";
 const INSTANCE_HEARTBEAT_EVENT = "instance_heartbeat";
 
@@ -64,6 +68,9 @@ class InstanceAnalyticsService {
   private async captureHeartbeat(): Promise<void> {
     const analyticsConfig = this.getAnalyticsConfig();
     if (!analyticsConfig.enabled || !analyticsConfig.posthog.key) return;
+    // The admin turned telemetry off in the first-run setup dialog. Checked
+    // on every beat, so the hourly timer follows a later change.
+    if (!(await telemetryPreference.isOptedIn())) return;
 
     const state = await OrganizationModel.getAnalyticsState();
 
@@ -88,9 +95,7 @@ class InstanceAnalyticsService {
   }
 
   // Best effort: a failed count query must not cost us the heartbeat itself.
-  private async collectEntityCountProperties(): Promise<
-    Record<string, number>
-  > {
+  private async collectEntityCountProperties(): Promise<EntityCountProperties> {
     try {
       return getEntityCountProperties(
         await InstanceUsageModel.getEntityCounts(),
@@ -113,43 +118,29 @@ class InstanceAnalyticsService {
     analyticsConfig: InstanceAnalyticsConfig;
     event: string;
     distinctId: string;
-    extraProperties?: Record<string, number>;
+    extraProperties?: EntityCountProperties;
   }): Promise<void> {
-    const response = await this.getFetch()(getCaptureUrl(analyticsConfig), {
-      method: "POST",
-      signal: AbortSignal.timeout(CAPTURE_TIMEOUT_MS),
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
+    await postToPostHog({
+      host: analyticsConfig.posthog.host,
+      path: "/capture/",
+      fetchFn: this.options.fetch,
+      body: {
         api_key: analyticsConfig.posthog.key,
         event,
         distinct_id: distinctId,
         properties: {
-          app_version: this.options.appVersion ?? config.api.version,
-          instance_id: distinctId,
-          source: "backend",
           ...extraProperties,
-          $groups: {
-            instance: distinctId,
-          },
+          ...instanceEventProperties({
+            instanceId: distinctId,
+            appVersion: this.options.appVersion ?? config.api.version,
+          }),
         },
-      }),
+      },
     });
-
-    if (!response.ok) {
-      throw new Error(
-        `PostHog capture failed with status ${response.status} ${response.statusText}`,
-      );
-    }
   }
 
   private getAnalyticsConfig(): InstanceAnalyticsConfig {
     return this.options.analyticsConfig ?? config.analytics;
-  }
-
-  private getFetch(): Fetch {
-    return this.options.fetch ?? fetch;
   }
 
   private getNow(): Date {
@@ -159,13 +150,12 @@ class InstanceAnalyticsService {
 
 export const instanceAnalyticsService = new InstanceAnalyticsService();
 
-function getCaptureUrl(analyticsConfig: InstanceAnalyticsConfig): string {
-  return new URL("/capture/", analyticsConfig.posthog.host).toString();
-}
+/** Gauges, plus which providers and connector types are in use. */
+type EntityCountProperties = Record<string, number | string[]>;
 
 function getEntityCountProperties(
   counts: InstanceEntityCounts,
-): Record<string, number> {
+): EntityCountProperties {
   return {
     user_count: counts.users,
     team_count: counts.teams,
@@ -180,5 +170,23 @@ function getEntityCountProperties(
     skill_count: counts.skills,
     app_count: counts.apps,
     knowledge_base_count: counts.knowledgeBases,
+    project_count: counts.projects,
+    knowledge_base_connector_count: counts.knowledgeBaseConnectors,
+    schedule_trigger_count: counts.scheduleTriggers,
+    chatops_binding_count: counts.chatopsBindings,
+    cost_export_count: counts.costExports,
+    plugin_count: counts.plugins,
+    environment_count: counts.environments,
+    model_pool_count: counts.modelPools,
+    auto_router_count: counts.autoRouters,
+    agent_run_count: counts.agentRuns,
+    service_account_count: counts.serviceAccounts,
+    a2a_remote_agent_count: counts.a2aRemoteAgents,
+    identity_provider_count: counts.identityProviders,
+    limit_count: counts.limits,
+    hook_count: counts.hooks,
+    llm_providers: counts.llmProviderNames,
+    knowledge_base_connector_types: counts.knowledgeBaseConnectorTypes,
+    chatops_providers: counts.chatopsProviders,
   };
 }

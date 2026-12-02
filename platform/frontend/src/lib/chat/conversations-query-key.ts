@@ -2,7 +2,9 @@
  * Recent conversations the sidebar loads: it shows up to 15 and the rest go
  * through search, so this leaves a margin without paying for 250 rows.
  */
-export const SIDEBAR_CONVERSATION_LIMIT = 50;
+import { SIDEBAR_CONVERSATION_LIMIT } from "@archestra/shared/document-seed";
+
+export { SIDEBAR_CONVERSATION_LIMIT };
 
 /**
  * The cache key of one conversation list read. Mutations update every list

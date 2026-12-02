@@ -1,8 +1,8 @@
 # Lite Agent Runtime image
 
 A runtime image for Archestra work that runs the dev stack as plain processes:
-PostgreSQL, the backend server and the frontend (a production build by default,
-the Next.js dev server on request). No Docker, kind,
+PostgreSQL and the backend server, which also serves the frontend (a production
+build by default, the Vite dev server behind it on request). No Docker, kind,
 Helm or Tilt inside the pod, so the pod needs no privilege and no Docker volume,
 starts in half the time of the full stack and idles at a tenth of its CPU (see
 "Lite and full stacks side by side" below).
@@ -53,19 +53,12 @@ publishes for main's `platform/archestra-rs` tree (`scripts/napi-prebuilt.mjs`,
 about a second) and builds them with cargo only for a changed tree (about 6
 minutes at 16 CPUs, longer at 2 or 4).
 
-The production frontend works the same way. CI builds it for every main
-commit that changes it, exactly as `up` builds it in an Agent Runtime
-(`.github/workflows/frontend-dev-cache.yml`), and publishes the standalone
-server (about 40 MB) and that build's Turbopack cache (about 420 MB). On a
-clean checkout of a published commit, `up` installs the server in a few
-seconds instead of building for minutes at about 3.5 GiB. After an edit, or on
-a commit CI has not published, the build starts from the cache of the newest
-published commit with the same Next configuration, dependencies and platform
-version. A small change then rebuilds in about 1.2 to 1.8 GiB. A cache from
-another configuration does not help: Turbopack drops it whole.
-`scripts/frontend-prebuilt.mjs` holds the key, which covers the frontend's
-sources, its configuration, the build recipe and the environment the build
-reads. `ARCHESTRA_DEV_FRONTEND_PREBUILT=false` turns both off.
+The frontend needs nothing published: `up` builds it with Vite, and the
+backend serves the build.
+
+> The memory and time figures for the frontend further down were measured
+> with the earlier Next.js frontend (dated where they appear). They are kept
+> as a record and have not been measured again for the Vite build.
 
 ## Use
 
@@ -73,7 +66,7 @@ In a checkout inside the runtime:
 
 ```bash
 archestra-dev-lite prepare       # dependencies, prebuilt addons, PostgreSQL, migrations; no build, no server (a pod's bootstrap runs this)
-archestra-dev-lite up            # also builds the backend and frontend, one after the other, then serves :9000 and :3000
+archestra-dev-lite up            # also builds the backend and frontend, one after the other, then serves the app and the API on :3000 (the API also on :9000, deprecated)
 archestra-dev-lite pause         # stop the backend and frontend servers, keep PostgreSQL and the builds
 archestra-dev-lite resume        # start them again from their builds
 archestra-dev-lite status        # processes with RSS, cgroup memory, disk, URLs
@@ -85,9 +78,8 @@ archestra-dev-lite restart       # down, then up
 archestra-dev-lite down          # stop; data and caches stay
 ```
 
-The builds run one after the other and before either server starts: a cold
-frontend build holds about 3.5 GiB, and the backend's build or server next to
-it took a 4 GiB pod past its limit. A server that is already running stops for
+The builds run one after the other and before the server starts, so their
+memory peaks do not add up in a small pod. A server that is already running stops for
 them, and comes back if `up` fails. Native addons without a prebuilt binary
 for the checkout's `archestra-rs` tree are built the same way, one crate at a
 time. In an Agent Runtime the bootstrap only prepares; the first `up` builds
@@ -98,8 +90,8 @@ memory (about 0.8 GiB after use) to one command that cannot fit beside them;
 `platform/scripts/dev-lite.sh --help` lists every option. Each component runs
 in its own tmux session (`tmux -L archestra-dev-lite ls`), so a shell tool's
 process-group cleanup cannot stop the stack. The backend and frontend run
-their commands directly (`tsdown` and `node dist/server.mjs`; `next build` and
-the standalone `server.js`, or `next dev`), not through `pnpm dev --filter`:
+their commands directly (`tsdown` and `node dist/server.mjs`; `vite build`,
+or `vite` as the dev server), not through `pnpm dev --filter`:
 the pnpm and turbo wrappers cost eight extra Node processes and about 1 GB of
 RSS.
 
@@ -110,8 +102,8 @@ exits, it restarts after a second; five exits within 60 s of starting stop the
 loop until the next reload. `ARCHESTRA_DEV_BACKEND_WATCH=true` brings the watcher
 back.
 
-Inside an Agent Runtime the frontend is a production build served by its
-standalone server, not the Next dev server, and neither the backend server
+Inside an Agent Runtime the frontend is a production build served by the
+backend, not a dev server, and neither the backend server
 nor the frontend build carries source maps. Nothing watches files: after frontend edits run
 `archestra-dev-lite reload frontend`, which rebuilds it, before you run tests
 against the stack or share a preview. `ARCHESTRA_DEV_LITE_FRONTEND=dev` brings
@@ -264,7 +256,7 @@ At 2 CPU and 8 GiB the Playwright suite against the Next dev server first
 timed out on pages compiling for the first time, and once the specs had
 opened their pages the dev server held about 5 GB, so Chromium and the dev
 server were killed for memory. With `--e2e` the frontend is therefore a
-production build served by its standalone server, as CI and the released image
+production build served by the backend, as CI and the released image
 serve it: it compiles nothing while the specs run and holds a few hundred MB.
 After frontend edits in e2e mode, `reload frontend` rebuilds it; `restart`
 without `--e2e` starts the configured mode, a production build inside an Agent
@@ -272,7 +264,7 @@ Runtime unless `ARCHESTRA_DEV_LITE_FRONTEND=dev`. On 4 CPUs or fewer `e2e` also 
 workers with scaled timeouts (`E2E_WORKERS`, `E2E_TIMEOUT_SCALE`): one worker
 and timeouts ×4 at 1 CPU, two and ×3 at 2, three and ×2 at 3 or 4. It runs
 Playwright in the heavy lane, so it never overlaps a type check or a build.
-The build runs one Next worker per CPU. At 1 CPU in a 4 GiB pod, the chat and
+At 1 CPU in a 4 GiB pod, the chat and
 agents specs (23 tests) took 5.5 minutes and the container peaked at 3.3 GiB.
 
 Measured on 2026-10-30 on the same VM, held to 2 CPU and 8 GiB, on a clean

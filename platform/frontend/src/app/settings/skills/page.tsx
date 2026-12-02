@@ -1,12 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { WithPermissions } from "@/components/roles/with-permissions";
 import {
   SettingsBlock,
   SettingsSaveBar,
   SettingsSectionStack,
 } from "@/components/settings/settings-block";
+import { useSettingDraft } from "@/components/settings/use-setting-draft";
 import {
   Select,
   SelectContent,
@@ -14,15 +16,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import {
   useOrganization,
   useUpdateSkillsSettings,
 } from "@/lib/organization.query";
-
-const CATALOG_OPTION_LABELS = {
-  enabled: "Enabled",
-  disabled: "Disabled",
-} as const;
 
 const MARKETPLACE_ACCESS_LABELS = {
   authenticated: "Require a token",
@@ -36,34 +34,44 @@ export default function SkillsSettingsPage() {
     "Failed to update Skills settings",
   );
 
-  const serverCatalogEnabled = organization?.onlineSkillCatalogEnabled ?? true;
-  const serverAnonymousAccess =
-    organization?.skillMarketplaceAnonymousAccess ?? false;
-  const [catalogEnabled, setCatalogEnabled] = useState(serverCatalogEnabled);
-  const [anonymousAccess, setAnonymousAccess] = useState(serverAnonymousAccess);
-
-  useEffect(() => {
-    if (!organization) return;
-    setCatalogEnabled(organization.onlineSkillCatalogEnabled);
-    setAnonymousAccess(organization.skillMarketplaceAnonymousAccess);
-  }, [organization]);
+  const catalogEnabled = useSettingDraft(
+    organization?.onlineSkillCatalogEnabled ?? true,
+  );
+  const anonymousAccess = useSettingDraft(
+    organization?.skillMarketplaceAnonymousAccess ?? false,
+  );
+  const [confirmingAnonymousAccess, setConfirmingAnonymousAccess] =
+    useState(false);
 
   const hasChanges =
-    !isPending &&
-    (catalogEnabled !== serverCatalogEnabled ||
-      anonymousAccess !== serverAnonymousAccess);
+    !isPending && (catalogEnabled.changed || anonymousAccess.changed);
 
-  const handleSave = async () => {
-    if (!hasChanges) return;
+  // Only what the person changed: a setting they left alone is not theirs to
+  // write, whatever this page last showed for it.
+  const save = async () => {
     await updateSkillsSettingsMutation.mutateAsync({
-      onlineSkillCatalogEnabled: catalogEnabled,
-      skillMarketplaceAnonymousAccess: anonymousAccess,
+      ...(catalogEnabled.changed
+        ? { onlineSkillCatalogEnabled: catalogEnabled.value }
+        : {}),
+      ...(anonymousAccess.changed
+        ? { skillMarketplaceAnonymousAccess: anonymousAccess.value }
+        : {}),
     });
   };
 
+  const handleSave = async () => {
+    if (!hasChanges) return;
+    // Opening the organization's skills to anyone is confirmed first.
+    if (anonymousAccess.changed && anonymousAccess.value) {
+      setConfirmingAnonymousAccess(true);
+      return;
+    }
+    await save();
+  };
+
   const handleCancel = () => {
-    setCatalogEnabled(serverCatalogEnabled);
-    setAnonymousAccess(serverAnonymousAccess);
+    catalogEnabled.reset();
+    anonymousAccess.reset();
   };
 
   if (isPending) {
@@ -81,28 +89,14 @@ export default function SkillsSettingsPage() {
             noPermissionHandle="tooltip"
           >
             {({ hasPermission }) => (
-              <Select
-                value={catalogEnabled ? "enabled" : "disabled"}
-                onValueChange={(value) =>
-                  setCatalogEnabled(value === "enabled")
-                }
+              <Switch
+                aria-label="Online skill catalog"
+                checked={catalogEnabled.value}
+                onCheckedChange={catalogEnabled.set}
                 disabled={
                   updateSkillsSettingsMutation.isPending || !hasPermission
                 }
-              >
-                <SelectTrigger className="w-48">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {Object.entries(CATALOG_OPTION_LABELS).map(
-                    ([value, label]) => (
-                      <SelectItem key={value} value={value}>
-                        {label}
-                      </SelectItem>
-                    ),
-                  )}
-                </SelectContent>
-              </Select>
+              />
             )}
           </WithPermissions>
         }
@@ -117,15 +111,18 @@ export default function SkillsSettingsPage() {
           >
             {({ hasPermission }) => (
               <Select
-                value={anonymousAccess ? "anonymous" : "authenticated"}
+                value={anonymousAccess.value ? "anonymous" : "authenticated"}
                 onValueChange={(value) =>
-                  setAnonymousAccess(value === "anonymous")
+                  anonymousAccess.set(value === "anonymous")
                 }
                 disabled={
                   updateSkillsSettingsMutation.isPending || !hasPermission
                 }
               >
-                <SelectTrigger className="w-48">
+                <SelectTrigger
+                  className="w-56"
+                  aria-label="Skills marketplace access"
+                >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -148,6 +145,19 @@ export default function SkillsSettingsPage() {
         permissions={{ organizationSettings: ["update"] }}
         onSave={handleSave}
         onCancel={handleCancel}
+      />
+      <DeleteConfirmDialog
+        open={confirmingAnonymousAccess}
+        onOpenChange={setConfirmingAnonymousAccess}
+        title="Allow anonymous clones?"
+        description="Anyone who can reach this deployment will be able to clone the organization-wide skills without signing in. Personal and team skills stay private."
+        confirmLabel="Allow anonymous clones"
+        pendingLabel="Saving..."
+        isPending={updateSkillsSettingsMutation.isPending}
+        onConfirm={async () => {
+          await save();
+          setConfirmingAnonymousAccess(false);
+        }}
       />
     </SettingsSectionStack>
   );

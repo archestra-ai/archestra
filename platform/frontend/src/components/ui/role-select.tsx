@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 "use client";
 
+import { type PredefinedRoleName, roleDisplayNames } from "@archestra/shared";
 import { findUngrantablePermissions } from "@archestra/shared/access-control";
 import { ShieldAlert } from "lucide-react";
 import type * as React from "react";
@@ -9,7 +10,6 @@ import { RoleOptionLabel } from "@/components/role-type-icon";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { useAllPermissions } from "@/lib/auth/auth.query";
 import { useRoles } from "@/lib/role.query";
-import { formatRoleName } from "@/lib/utils/role";
 import { RolePicker } from "./role-picker";
 
 interface RoleSelectProps {
@@ -103,7 +103,11 @@ export function RoleSelect({
 
   const items = roles.map((role) => {
     const missing = ungrantableFor(role.permission);
-    const label = formatRoleName(role.name);
+    // The same rule as the grouped picker: a preset by its curated name, any
+    // other role by the name it carries. A custom role's name is what its
+    // author typed, so it is not re-capitalised ("iOS devs").
+    const label =
+      roleDisplayNames[role.role as PredefinedRoleName] ?? role.name;
     return {
       value: role.role,
       label,
@@ -111,7 +115,7 @@ export function RoleSelect({
       // The identifier is what an admin sees in the API and in IdP mappings,
       // so a search for it should find the role even when the display name
       // has been edited away from it.
-      searchText: `${label} ${role.name} ${role.role} ${role.description ?? ""}`,
+      searchText: `${label} ${role.role} ${role.description ?? ""}`,
       disabled: missing.length > 0,
       content: (
         <span className="flex flex-col items-start">

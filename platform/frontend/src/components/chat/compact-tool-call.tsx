@@ -4,6 +4,7 @@ import {
   ARCHESTRA_MCP_CATALOG_ID,
   type ArchestraToolShortName,
   extractMcpExecutedAs,
+  isRequiredOpenAppaToolShortName,
   parseFullToolName,
   TOOL_GET_REMEDY_PLANS_SHORT_NAME,
   TOOL_LOAD_SKILL_SHORT_NAME,
@@ -11,17 +12,18 @@ import {
 } from "@archestra/shared";
 import type { DynamicToolUIPart, ToolUIPart } from "ai";
 import { BotIcon, CheckCircleIcon, ClockIcon, WebhookIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  SectionLabel,
   Tool,
   ToolContent,
-  ToolErrorDetails,
   ToolHeader,
   ToolInput,
   ToolOutput,
 } from "@/components/ai-elements/tool";
 import { ExecutedAsBadge } from "@/components/executed-as-badge";
 import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
+import { OpenAppaIcon } from "@/components/openappa-icon";
 import {
   Tooltip,
   TooltipContent,
@@ -34,8 +36,8 @@ import {
   type CompactToolState,
   getCompactToolState,
   getHumanRulingDisplay,
-  getToolErrorText,
   getToolHeaderState,
+  hasToolRequest,
   withParsedArguments,
 } from "@/lib/chat/chat-tools-display.utils";
 import { useArchestraMcpIdentity } from "@/lib/mcp/archestra-mcp-server";
@@ -61,23 +63,24 @@ import {
   useElapsedSince,
 } from "./mcp-task-status";
 import {
+  BLOCKED_ATTEMPT_LABEL,
+  getBlockedAttempt,
+} from "./openappa-blocked-attempt";
+import { BlockedAttemptCard } from "./openappa-blocked-attempt-card";
+import {
   getOpenAppaSaveResult,
   isOpenAppaPolicyChange,
   isOpenAppaPreview,
-  OpenAppaPolicyArguments,
   OpenAppaPolicyChange,
   OpenAppaPolicyCompletion,
   OpenAppaValidationCompletion,
 } from "./openappa-policy-change";
 import { isPolicyChangeTool } from "./openappa-policy-change.utils";
 import {
-  RemedyChainCard,
-  RemedyGuardrailsSteps,
-} from "./openappa-remedy-chain-card";
-import {
-  getRemedyChainStatus,
-  type RemedyChain,
-} from "./openappa-remedy-chains";
+  collectRemedyTargetsFromCalls,
+  linearizeGuardedCalls,
+  useRemedyTargetsContext,
+} from "./openappa-remedy-target";
 import {
   PreviewedChangeReview,
   proposalApprovalText,
@@ -101,8 +104,6 @@ type CompactToolEntry = {
   /** A delegation call's surfaced subagent tool calls, rendered between its
    * Request and Result once the circle is expanded. */
   nestedToolCalls?: React.ReactNode;
-  /** The whole guarded call this circle stands for. */
-  remedyChain?: RemedyChain;
 };
 
 type CompactAppEntry = {
@@ -115,8 +116,6 @@ type CompactAppEntry = {
   errorText: string | undefined;
   /** Never set for app entries; present so ExpandedToolCard can take either. */
   nestedToolCalls?: React.ReactNode;
-  /** Set when the app call is the released attempt of a guarded call. */
-  remedyChain?: RemedyChain;
 };
 
 type CompactHookEntry = {
@@ -161,12 +160,12 @@ function CompactCircle({
   onClick,
   icon,
   catalogId,
-  title,
+  isGuardrailsTool = false,
 }: {
   toolName: string;
-  /** Replaces the tool's own name in the label. */
-  title?: string;
   toolCallId?: string;
+  /** A call to one of the Guardrails runtime's own tools. */
+  isGuardrailsTool?: boolean;
   state: CompactToolState;
   /** Displays specific status text, such as a user review decision. */
   stateLabel?: string;
@@ -179,27 +178,40 @@ function CompactCircle({
   // A call that detached into a background task reads as running, but is worth
   // distinguishing: it is no longer bounded by the usual wait, and it can be
   // cancelled from the expanded card.
-  const { task } = useMcpTaskFor(toolCallId);
-  const isBackground = task?.status === "working" && state === "running";
+  const { task, isQueued: waitsForItsTurn } = useMcpTaskFor(toolCallId);
+  // A call a background task still runs outlives its turn, so the turn's end
+  // does not make it a stopped call.
+  const isWorkingTask =
+    task?.status === "working" &&
+    (state === "running" || state === "cancelled");
   // A cancelled task still reports a tool result, so the underlying state
   // reads as completed. It wasn't — the user stopped it.
-  const isCancelled = task?.status === "cancelled";
+  const isCancelled =
+    task?.status === "cancelled" || (state === "cancelled" && !isWorkingTask);
+  // A server runs a few calls at a time. The rest of a batch waits, and must
+  // not read as running while it does. A waiting call can become a background
+  // task before it starts (the task's clock covers the wait): it still waits.
+  const isQueued = waitsForItsTurn && state === "running";
+  const isBackground = isWorkingTask && !isQueued;
   const elapsed = useElapsedSince(task?.startedAt ?? 0, Boolean(isBackground));
-  const stateSuffix = isBackground
-    ? " (running in the background)"
-    : stateLabel
-      ? ` (${stateLabel.toLowerCase()})`
-      : state === "approval-requested"
-        ? " (approval required)"
-        : state === "running"
-          ? " (running)"
-          : state === "error"
-            ? " (error)"
-            : state === "denied"
-              ? " (denied)"
-              : "";
+  const stateSuffix = isCancelled
+    ? " (cancelled)"
+    : isBackground
+      ? " (running in the background)"
+      : isQueued
+        ? " (queued)"
+        : stateLabel
+          ? ` (${stateLabel.toLowerCase()})`
+          : state === "approval-requested"
+            ? " (approval required)"
+            : state === "running"
+              ? " (running)"
+              : state === "error"
+                ? " (error)"
+                : state === "denied"
+                  ? " (denied)"
+                  : "";
   const label =
-    title ??
     getToolCardTitle(toolName) ??
     parseFullToolName(toolName).toolName.replace(/_/g, " ");
   const accessibleName = `${label}${stateSuffix}`;
@@ -224,7 +236,9 @@ function CompactCircle({
                 : "bg-background",
             )}
           >
-            {icon || catalogId ? (
+            {isGuardrailsTool ? (
+              <OpenAppaIcon className="size-4" />
+            ) : icon || catalogId ? (
               <McpCatalogIcon icon={icon} catalogId={catalogId} size={16} />
             ) : (
               <BotIcon className="size-3.5 text-muted-foreground" />
@@ -237,13 +251,15 @@ function CompactCircle({
                 !isCancelled &&
                   state === "approval-requested" &&
                   "bg-amber-500 animate-pulse",
+                !isCancelled && isBackground && "bg-amber-500 animate-pulse",
+                !isCancelled && isQueued && "bg-blue-500/40",
                 !isCancelled &&
+                  !isBackground &&
+                  !isQueued &&
                   state === "running" &&
-                  (isBackground
-                    ? "bg-amber-500 animate-pulse"
-                    : "bg-blue-500 animate-pulse"),
-                state === "error" && "bg-destructive",
-                state === "denied" && "bg-orange-500",
+                  "bg-blue-500 animate-pulse",
+                !isCancelled && state === "error" && "bg-destructive",
+                !isCancelled && state === "denied" && "bg-orange-500",
               )}
             />
           </UnstyledButton>
@@ -254,6 +270,8 @@ function CompactCircle({
             <span>{" (cancelled)"}</span>
           ) : isBackground ? (
             <span>{` (running in the background · ${formatElapsed(elapsed)})`}</span>
+          ) : isQueued ? (
+            <span>{" (queued)"}</span>
           ) : stateLabel ? (
             <span>{` (${stateLabel.toLowerCase()})`}</span>
           ) : state === "approval-requested" ? (
@@ -413,18 +431,16 @@ export function findLatestPolicyChangeKey(params: {
   const { entries, getToolShortName } = params;
   return entries.findLast((entry) => {
     if (entry.kind === "hook") return false;
-    const call = releasedCall(entry);
-    if (!call) return false;
     const shortName = getToolShortName(
-      resolveRunToolTargetName(call.part, call.toolName, {
+      resolveRunToolTargetName(entry.part, entry.toolName, {
         getToolShortName,
       }),
     );
-    const output = call.toolResultPart?.output ?? call.part.output;
+    const output = entry.toolResultPart?.output ?? entry.part.output;
     return (
-      !call.errorText &&
+      !entry.errorText &&
       (getOpenAppaSaveResult({ shortName, output }) !== null ||
-        isOpenAppaPreview({ shortName, output, input: call.part.input }))
+        isOpenAppaPreview({ shortName, output, input: entry.part.input }))
     );
   })?.key;
 }
@@ -438,9 +454,10 @@ export function CompactToolGroup({
   turnActive = false,
   autoOpenPolicyKey,
   renderAuthCard,
+  onBeforeToggle,
 }: {
   tools: CompactEntry[];
-  /** The row's turn is still running, so guarded calls read as running. */
+  /** The row's turn is still running, so a call without a result reads as running. */
   turnActive?: boolean;
   toolIconMap?: ToolIconMap;
   canExpandToolCalls?: boolean;
@@ -465,6 +482,11 @@ export function CompactToolGroup({
     toolResultPart: ToolUIPart | DynamicToolUIPart | null;
     errorText: string | undefined;
   }) => React.ReactNode;
+  /**
+   * Called when a circle is clicked, before its card opens or closes. The
+   * chat uses it to stop following its own bottom, so the row stays put.
+   */
+  onBeforeToggle?: () => void;
 }) {
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const [dismissedApprovalKeys, setDismissedApprovalKeys] = useState<
@@ -483,6 +505,16 @@ export function CompactToolGroup({
   // see, not a detail of how the agent worked.
   const userToggledRef = useRef(false);
   const autoOpenedRef = useRef(new Set<string>());
+  const remedyContext = useRemedyTargetsContext();
+  const localRemedyTargets = useMemo(
+    () =>
+      collectRemedyTargetsFromCalls(
+        tools.flatMap((entry) => (entry.kind === "hook" ? [] : [entry])),
+        getToolShortName,
+      ),
+    [tools, getToolShortName],
+  );
+  const remedyTargets = remedyContext ?? localRemedyTargets;
   const policyChangeKey =
     autoOpenPolicyKey !== undefined
       ? autoOpenPolicyKey &&
@@ -514,14 +546,12 @@ export function CompactToolGroup({
   // above") stay open even when a newer preview arrives in this or a later row.
   const pinnedPreviewKeys = new Set(
     tools
-      .filter((entry) => {
-        if (entry.kind === "hook") return false;
-        const call = releasedCall(entry);
-        return (
-          call?.part.toolCallId !== undefined &&
-          pinnedPreviewToolCallIds.has(call.part.toolCallId)
-        );
-      })
+      .filter(
+        (entry) =>
+          entry.kind !== "hook" &&
+          entry.part.toolCallId !== undefined &&
+          pinnedPreviewToolCallIds.has(entry.part.toolCallId),
+      )
       .map((entry) => entry.key),
   );
 
@@ -533,6 +563,7 @@ export function CompactToolGroup({
         : expandedKey === key;
 
   const handleToggle = (key: string) => {
+    onBeforeToggle?.();
     if (approvalPendingKeys.has(key)) {
       setDismissedApprovalKeys((prev) => {
         const next = new Set(prev);
@@ -578,18 +609,6 @@ export function CompactToolGroup({
     setExpandedKey((prev) => (prev === key ? null : key));
   };
 
-  const openEntries = tools.filter((entry) => isEntryExpanded(entry.key));
-
-  const authCards = renderAuthCard
-    ? tools.flatMap((entry) => {
-        if (entry.kind === "hook") return [];
-        const call = releasedCall(entry);
-        if (!call) return [];
-        const card = renderAuthCard(call);
-        return card ? [{ key: entry.key, card }] : [];
-      })
-    : [];
-
   // Resolve each app entry's render once: the pill needs the app identity, the
   // content below the row needs the full mount props. A `null` render (e.g. a
   // still-streaming scaffold/edit call) degrades to a plain tool circle.
@@ -609,6 +628,28 @@ export function CompactToolGroup({
     }
   }
 
+  const orderedTools = linearizeGuardedCalls(
+    tools,
+    (entry) => {
+      if (entry.kind === "hook") return undefined;
+      if (entry.kind === "app" && appRenders.has(entry.key)) return undefined;
+      return entry.part.toolCallId;
+    },
+    remedyTargets,
+  );
+
+  const openEntries = orderedTools.filter((entry) =>
+    isEntryExpanded(entry.key),
+  );
+
+  const authCards = renderAuthCard
+    ? orderedTools.flatMap((entry) => {
+        if (entry.kind === "hook") return [];
+        const card = renderAuthCard(entry);
+        return card ? [{ key: entry.key, card }] : [];
+      })
+    : [];
+
   const circleIconProps = (displayToolName: string) => {
     const iconInfo = toolIconMap?.get(displayToolName);
     return {
@@ -622,7 +663,7 @@ export function CompactToolGroup({
   return (
     <div className="mb-4">
       <div className="flex flex-wrap gap-1.5 items-center">
-        {tools.map((entry) => {
+        {orderedTools.map((entry) => {
           const entryExpanded = isEntryExpanded(entry.key);
           const entryExpandable =
             canExpandToolCalls || approvalPendingKeys.has(entry.key);
@@ -638,32 +679,10 @@ export function CompactToolGroup({
               />
             );
           }
-          // A guarded call reads as one call of its target tool; the
-          // Guardrails negotiation shows only once it is expanded.
-          if (
-            entry.remedyChain &&
-            !(entry.kind === "app" && appRenders.has(entry.key))
-          ) {
-            const status = getRemedyChainStatus(entry.remedyChain, {
-              turnActive,
-            });
-            return (
-              <CompactCircle
-                key={entry.key}
-                toolName={entry.remedyChain.targetToolName}
-                toolCallId={entry.remedyChain.finalAttempt?.part.toolCallId}
-                state={status.state}
-                stateLabel={status.label}
-                isExpanded={entryExpanded}
-                isExpandable={entryExpandable}
-                onClick={() => handleToggle(entry.key)}
-                {...circleIconProps(entry.remedyChain.targetToolName)}
-              />
-            );
-          }
           const state = getCompactToolState({
             part: entry.part,
             toolResultPart: entry.toolResultPart,
+            turnActive,
           });
           if (entry.kind === "app") {
             const render = appRenders.get(entry.key);
@@ -742,8 +761,18 @@ export function CompactToolGroup({
           // name) instead of the generic Archestra built-in icon. Approval
           // prompts also fall back to the raw short name so branded prefixes
           // unwrap before identity data resolves.
-          const displayToolName =
-            state === "approval-requested"
+          // A denial notice stands for the call the model tried, which the
+          // policy blocked: one circle, under that tool's name and icon. It
+          // reads as blocked once the notice call has delivered the ruling.
+          const blockedAttempt = getBlockedAttempt({
+            part: entry.part,
+            toolName: entry.toolName,
+            getToolShortName,
+          });
+          const isBlocked = blockedAttempt !== null && state === "completed";
+          const displayToolName = blockedAttempt
+            ? blockedAttempt.toolName
+            : state === "approval-requested"
               ? getApprovalToolDisplay({
                   toolName: entry.toolName,
                   input: entry.part.input,
@@ -763,59 +792,56 @@ export function CompactToolGroup({
             <CompactCircle
               key={entry.key}
               toolName={displayToolName}
-              title={getToolCardTitle(
-                displayToolName,
-                getToolShortName(displayToolName),
-              )}
               toolCallId={entry.part.toolCallId}
-              state={state}
+              state={isBlocked ? "denied" : state}
               stateLabel={
-                getHumanRulingDisplay({
-                  part: entry.part,
-                  toolResultPart: entry.toolResultPart,
-                })?.label
+                isBlocked
+                  ? BLOCKED_ATTEMPT_LABEL
+                  : getHumanRulingDisplay({
+                      part: entry.part,
+                      toolResultPart: entry.toolResultPart,
+                    })?.label
               }
               isExpanded={entryExpanded}
               isExpandable={entryExpandable}
               onClick={() => handleToggle(entry.key)}
               icon={iconInfo?.icon}
               catalogId={fallbackCatalogId}
+              isGuardrailsTool={isRequiredOpenAppaToolShortName(
+                getToolShortName(displayToolName) ?? displayToolName,
+              )}
             />
           );
         })}
       </div>
       {tools.map((entry) => {
-        if (entry.kind === "hook") return null;
-        const call = releasedCall(entry);
-        if (!call || call.errorText) return null;
-        const name = resolveRunToolTargetName(call.part, call.toolName, {
+        if (entry.kind === "hook" || entry.errorText) return null;
+        const name = resolveRunToolTargetName(entry.part, entry.toolName, {
           getToolShortName,
         });
         if (
           getToolShortName(name) !== "request_runtime_credential_setup" ||
-          (call.part.state !== "output-available" && !call.toolResultPart)
+          (entry.part.state !== "output-available" && !entry.toolResultPart)
         )
           return null;
         return (
           <RuntimeCredentialSetupTool
             key={entry.key}
             ready
-            toolCallId={call.part.toolCallId}
+            toolCallId={entry.part.toolCallId}
             onSendMessage={appContext?.onSendMessage}
           />
         );
       })}
       {tools.map((entry) => {
-        if (entry.kind === "hook") return null;
-        const call = releasedCall(entry);
-        if (!call || call.errorText) return null;
-        const name = resolveRunToolTargetName(call.part, call.toolName, {
+        if (entry.kind === "hook" || entry.errorText) return null;
+        const name = resolveRunToolTargetName(entry.part, entry.toolName, {
           getToolShortName,
         });
         const request =
           getToolShortName(name) === TOOL_REQUEST_BATTERY_CREDENTIALS_SHORT_NAME
             ? parseBatteryCredentialRequest(
-                call.toolResultPart?.output ?? call.part.output,
+                entry.toolResultPart?.output ?? entry.part.output,
               )
             : null;
         if (!request) return null;
@@ -823,7 +849,7 @@ export function CompactToolGroup({
           <BatteryCredentialsTool
             key={entry.key}
             request={request}
-            toolCallId={call.part.toolCallId}
+            toolCallId={entry.part.toolCallId}
             onSendMessage={appContext?.onSendMessage}
           />
         );
@@ -837,23 +863,40 @@ export function CompactToolGroup({
       )}
       {openEntries.length > 0 && (
         <div className="mt-2 flex flex-col gap-2">
-          {openEntries.map((entry) =>
-            entry.kind === "hook" ? (
-              <HookRunChip
+          {openEntries.map((entry) => {
+            if (entry.kind === "hook") {
+              return (
+                <HookRunChip
+                  key={entry.key}
+                  data={entry.data}
+                  defaultOpen
+                  className="mb-0"
+                />
+              );
+            }
+            // A denial notice opens as the call it blocked.
+            const blockedAttempt = getBlockedAttempt({
+              part: entry.part,
+              toolName: entry.toolName,
+              getToolShortName,
+            });
+            return blockedAttempt ? (
+              <BlockedAttemptCard
                 key={entry.key}
-                data={entry.data}
-                defaultOpen
+                attempt={blockedAttempt}
+                notice={entry}
+                turnActive={turnActive}
                 className="mb-0"
               />
             ) : (
-              <EntryToolCard
+              <ExpandedToolCard
                 key={entry.key}
-                entry={entry}
+                tool={entry}
                 turnActive={turnActive}
                 onToolApprovalResponse={onToolApprovalResponse}
               />
-            ),
-          )}
+            );
+          })}
         </div>
       )}
       {appContext?.agentId
@@ -889,8 +932,8 @@ export function CompactToolGroup({
                 // Surfaced only when the app renders nothing to display, so the
                 // call stays inspectable instead of the section going blank.
                 toolDetails={
-                  <EntryToolCard
-                    entry={entry}
+                  <ExpandedToolCard
+                    tool={entry}
                     turnActive={turnActive}
                     onToolApprovalResponse={onToolApprovalResponse}
                   />
@@ -904,61 +947,19 @@ export function CompactToolGroup({
   );
 }
 
-/**
- * Whether an entry is waiting on a user approval decision (either directly or
- * in any step / final attempt of a guarded remedy chain).
- */
+/** Whether an entry is waiting on a user approval decision. */
 function isApprovalPendingEntry(entry: CompactEntry): boolean {
   if (entry.kind === "hook") return false;
-  if (entry.remedyChain) {
-    if (
-      entry.remedyChain.finalAttempt &&
-      !entry.remedyChain.finalAttempt.toolResultPart &&
-      entry.remedyChain.finalAttempt.part.state === "approval-requested"
-    ) {
-      return true;
-    }
-    return entry.remedyChain.steps.some(
-      (step) =>
-        !step.toolResultPart && step.part.state === "approval-requested",
-    );
-  }
   return !entry.toolResultPart && entry.part.state === "approval-requested";
 }
 
-/**
- * The call a tool entry stands for: the entry itself, or for a guarded call
- * its released attempt (null until the model released it).
- */
-function releasedCall(
-  entry: CompactToolEntry | CompactAppEntry,
-): Pick<
-  CompactToolEntry,
-  "toolName" | "part" | "toolResultPart" | "errorText"
-> | null {
-  if (!entry.remedyChain) return entry;
-  const { finalAttempt } = entry.remedyChain;
-  if (!finalAttempt) return null;
-  return {
-    toolName: finalAttempt.toolName,
-    part: finalAttempt.part,
-    toolResultPart: finalAttempt.toolResultPart,
-    errorText: getToolErrorText(finalAttempt),
-  };
-}
-
-/**
- * The expanded card for a tool entry. A released guarded call is its
- * attempt's own card, with the Guardrails negotiation (and the attempt's
- * subagent calls) between Request and Result; an unreleased one is the
- * chain card.
- */
-function EntryToolCard({
-  entry,
+function ExpandedToolCard({
+  tool,
   turnActive,
   onToolApprovalResponse,
 }: {
-  entry: CompactToolEntry | CompactAppEntry;
+  tool: CompactToolEntry | CompactAppEntry;
+  /** The call's turn is still running. */
   turnActive: boolean;
   onToolApprovalResponse?: (params: {
     id: string;
@@ -966,65 +967,15 @@ function EntryToolCard({
     reason?: string;
   }) => void;
 }) {
-  const chain = entry.remedyChain;
-  const call = releasedCall(entry);
-  if (!chain) {
-    return (
-      <ExpandedToolCard
-        tool={entry}
-        onToolApprovalResponse={onToolApprovalResponse}
-      />
-    );
-  }
-  if (!call) {
-    return (
-      <RemedyChainCard
-        chain={chain}
-        turnActive={turnActive}
-        onToolApprovalResponse={onToolApprovalResponse}
-        className="mb-0"
-      />
-    );
-  }
-  return (
-    <ExpandedToolCard
-      tool={{
-        kind: "tool",
-        key: entry.key,
-        ...call,
-        nestedToolCalls: (
-          <>
-            <RemedyGuardrailsSteps
-              steps={chain.steps}
-              onToolApprovalResponse={onToolApprovalResponse}
-            />
-            {entry.nestedToolCalls}
-          </>
-        ),
-      }}
-      onToolApprovalResponse={onToolApprovalResponse}
-    />
-  );
-}
-
-function ExpandedToolCard({
-  tool,
-  onToolApprovalResponse,
-}: {
-  tool: CompactToolEntry | CompactAppEntry;
-  onToolApprovalResponse?: (params: {
-    id: string;
-    approved: boolean;
-    reason?: string;
-  }) => void;
-}) {
-  const { part, toolResultPart, toolName, errorText, nestedToolCalls } = tool;
+  const { part, toolResultPart, errorText, toolName, nestedToolCalls } = tool;
   const { data: session } = useSession();
   const { getToolShortName } = useArchestraMcpIdentity();
+  const toolShortName = getToolShortName(toolName);
   const {
     task,
     cancel: cancelTask,
     isCancelling: isCancellingTask,
+    isQueued,
   } = useMcpTaskFor(part.toolCallId);
   const isApprovalRequested = part.state === "approval-requested";
   const approvalDisplay = getApprovalToolDisplay({
@@ -1035,7 +986,6 @@ function ExpandedToolCard({
   });
   const displayToolName = approvalDisplay.toolName;
   const displayShortName = getToolShortName(displayToolName);
-  const toolShortName = getToolShortName(toolName);
   const policyOutput = toolResultPart?.output ?? part.output;
   const resolvedPolicyToolName = resolveRunToolTargetName(part, toolName, {
     getToolShortName,
@@ -1072,7 +1022,6 @@ function ExpandedToolCard({
           ? approvalDisplay.input
           : part.input,
   });
-  const hasInput = input && Object.keys(input).length > 0;
   // Whose credential the gateway used against the upstream server.
   const executedAs = extractMcpExecutedAs(
     toolResultPart ? toolResultPart.output : part.output,
@@ -1082,7 +1031,7 @@ function ExpandedToolCard({
     <ToolErrorLogsButton toolName={displayToolName} />
   ) : null;
   const humanRuling = getHumanRulingDisplay({ part, toolResultPart });
-  const headerState =
+  const settledHeaderState =
     task?.status === "cancelled"
       ? ("output-cancelled" as const)
       : humanRuling?.ruling === "deny"
@@ -1091,13 +1040,21 @@ function ExpandedToolCard({
             state: part.state || "input-available",
             toolResultPart,
             errorText,
+            output: toolResultPart?.output ?? part.output,
+            // A call a background task still runs outlives its turn.
+            turnActive: turnActive || task?.status === "working",
           });
+  // Waiting for a free place on its server: the call has not started.
+  const headerState =
+    isQueued && settledHeaderState === "input-available"
+      ? ("input-queued" as const)
+      : settledHeaderState;
 
   return (
     <Tool open className="mb-0">
       <ToolHeader
         type={`tool-${displayToolName}`}
-        title={getToolCardTitle(displayToolName, displayShortName)}
+        title={getToolCardTitle(displayToolName)}
         state={headerState}
         statusLabel={humanRuling?.label}
         isCollapsible={false}
@@ -1122,9 +1079,7 @@ function ExpandedToolCard({
             isCancelling={isCancellingTask}
           />
         ) : null}
-        {hasInput && !policyChange && !saveResult && !previewedChange ? (
-          <ToolInput input={input} defaultOpen />
-        ) : null}
+        {hasToolRequest(input) ? <ToolInput input={input} defaultOpen /> : null}
         {previewedChange ? (
           <PreviewedChangeReview previewed={previewedChange} input={input} />
         ) : null}
@@ -1167,7 +1122,12 @@ function ExpandedToolCard({
               ]}
             />
           )}
-        {errorText ? <ToolErrorDetails errorText={errorText} /> : null}
+        {/* A policy change's result reads as its diff, a save's as one line. */}
+        {policyChange || saveResult ? (
+          <div className="px-3 pt-2">
+            <SectionLabel accent="bg-emerald-400">Result</SectionLabel>
+          </div>
+        ) : null}
         {policyChange && (
           <OpenAppaPolicyChange
             output={policyOutput}
@@ -1180,26 +1140,21 @@ function ExpandedToolCard({
         ) : saveResult === "policy" ? (
           <OpenAppaPolicyCompletion output={policyOutput} />
         ) : null}
-        {toolResultPart && !policyChange && !saveResult && (
-          <ToolOutput
-            label={errorText ? "Error" : "Result"}
-            output={toolResultPart.output}
-            errorText={errorText}
-          />
-        )}
-        {!toolResultPart &&
-          !policyChange &&
+        {/* One section for the outcome. A failed call shows its error here
+            once, with or without a result beside it. */}
+        {!policyChange &&
           !saveResult &&
-          Boolean(part.output) && (
+          (toolResultPart || Boolean(part.output) || errorText) && (
             <ToolOutput
               label={errorText ? "Error" : "Result"}
-              output={part.output}
+              output={toolResultPart ? toolResultPart.output : part.output}
               errorText={errorText}
+              // A Guardrails tool answers in prose: wrap it to the card.
+              wrapLongLines={isRequiredOpenAppaToolShortName(
+                toolShortName ?? "",
+              )}
             />
           )}
-        {hasInput && (policyChange || saveResult) ? (
-          <OpenAppaPolicyArguments input={input} />
-        ) : null}
       </ToolContent>
     </Tool>
   );

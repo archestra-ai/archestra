@@ -2,7 +2,6 @@
 
 import type { archestraApiTypes } from "@archestra/shared";
 import { AppWindow, Plus, Trash2 } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useMemo, useState } from "react";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { EmptyState } from "@/components/empty-state";
@@ -55,6 +54,7 @@ import { BulkRangeSelectionScope } from "@/lib/bulk-range-selection-context";
 import { useBulkSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDialogUrlParam } from "@/lib/hooks/use-dialog-url-param";
 import { getAppRowKey } from "@/lib/hooks/use-open-app";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { AppCreateDialog } from "./_parts/app-create-dialog";
 import { AppPinnedTiles } from "./_parts/app-pinned-tiles";
 import { AppsTable } from "./_parts/apps-table";

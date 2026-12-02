@@ -3,13 +3,15 @@
 import {
   type CompanyAccountWords,
   companyAccountWords,
+  personalSubscriptionTurnedOffMessage,
+  SUBSCRIPTION_CREDENTIALS,
 } from "@archestra/shared";
 import { AlertTriangle, CircleCheck, Lock } from "lucide-react";
-import Link from "next/link";
 import { useEffect, useId, useState } from "react";
 import type { UseFormReturn } from "react-hook-form";
 import type { AccountWay } from "@/components/agent-account-ways-field";
 import { ClaudeCodeAccount } from "@/components/claude-code-account";
+import Link from "@/components/link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
@@ -28,6 +30,7 @@ import {
   type CompanyAccount,
   useAgentRuntimeAccount,
 } from "@/lib/agent-runtime-account.query";
+import { useModelProviderCatalog } from "@/lib/integration-overrides";
 import { cn } from "@/lib/utils/tailwind";
 
 type Option = AccountWay;
@@ -41,6 +44,7 @@ export function AgentRuntimeAccountChoice({
   agentId,
   form,
   saving,
+  savingChoice,
   saveError,
   onPendingChange,
 }: {
@@ -48,12 +52,24 @@ export function AgentRuntimeAccountChoice({
   /** The setup dialog's form; it owns the selection and the save. */
   form: UseFormReturn<AccountFormValues>;
   saving: boolean;
+  /** The account choice's own save is in flight. */
+  savingChoice: boolean;
   /** Why the last account save failed, shown in this section. */
   saveError: string | null;
   /** Told what the dialog's one Save has to store for the account. */
   onPendingChange: (change: PendingAccountChange | null) => void;
 }) {
   const account = useAgentRuntimeAccount(agentId);
+  // The form mounts once per stored choice and starts on it. A save shows
+  // its choice at once and puts the stored one back if it fails, so the
+  // form stays mounted while that save is in flight: a failed save keeps
+  // the person's selection, and a saved one becomes the new start as soon
+  // as it settles, whatever else the dialog still saves.
+  const storedChoice = account.data
+    ? JSON.stringify(account.data.choice)
+    : null;
+  const [formKey, setFormKey] = useState(storedChoice);
+  if (!savingChoice && storedChoice !== formKey) setFormKey(storedChoice);
   if (!account.data) {
     return account.isError ? (
       <InlineNotice variant="error">
@@ -87,7 +103,7 @@ export function AgentRuntimeAccountChoice({
   }
   return (
     <AccountChoiceForm
-      key={JSON.stringify(account.data.choice)}
+      key={formKey ?? ""}
       agentId={agentId}
       account={account.data}
       form={form}
@@ -188,15 +204,6 @@ export function companyAccountInUse(
  * them. Switching needs nothing more from them: `clear` drops their choice
  * for the agent's default, the others store that way as their choice.
  */
-export function alternativeLabels(
-  account: AgentRuntimeAccount,
-): readonly [subscription: string, company: string] {
-  return [
-    "Use personal subscription instead",
-    `Use ${companyAccountWordsOf(account).short} instead`,
-  ];
-}
-
 export function accountAlternative(account: AgentRuntimeAccount): {
   way: AccountWay;
   label: string;
@@ -231,7 +238,17 @@ export function accountAlternative(account: AgentRuntimeAccount): {
 
 // ===
 
-const COMPANY_API_KEY = "A company API key";
+/** The alternative button labels: to the subscription, to the company account. */
+function alternativeLabels(
+  account: AgentRuntimeAccount,
+): readonly [subscription: string, company: string] {
+  return [
+    "Use personal subscription instead",
+    `Use ${companyAccountWordsOf(account).short} instead`,
+  ];
+}
+
+const COMPANY_API_KEY = "Provider API key";
 const COMPANY_ENTERPRISE_PLAN = "The company's enterprise plan";
 
 /** The way the viewer's runs use: the lock's, their choice, or the default. */
@@ -257,13 +274,14 @@ function AccountChoiceForm({
   onPendingChange: (change: PendingAccountChange | null) => void;
 }) {
   const id = useId();
+  const providerCatalog = useModelProviderCatalog();
   const defaultOption = agentDefault(account);
   // This section mounts once per stored choice: the form starts on it, and
   // a saved choice becomes the new baseline, so the form is not dirty.
   const [start] = useState(() => startingSelection(account, defaultOption));
-  // biome-ignore lint/correctness/useExhaustiveDependencies: on mount only
   useEffect(() => {
     form.reset({ ...form.getValues(), account: start });
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- on mount only
   }, []);
   const { option } = form.watch("account") ?? start;
   const setOption = (next: Option) =>
@@ -314,7 +332,6 @@ function AccountChoiceForm({
     selectsDefault || !option ? null : { authentication: option };
   // Nothing selected and nothing in effect still waits for a choice.
   const pending = !inEffect;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the choice follows the option
   useEffect(() => {
     onPendingChange({
       pending,
@@ -322,8 +339,9 @@ function AccountChoiceForm({
       choice: pendingChoice,
       option,
     });
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- the choice follows the option
   }, [pending, selectsDefault, option, onPendingChange]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: on unmount only
+  // oxlint-disable-next-line react-hooks/exhaustive-deps -- on unmount only
   useEffect(() => () => onPendingChange(null), []);
 
   return (
@@ -382,6 +400,16 @@ function AccountChoiceForm({
         !subscription.connected &&
         (subscription.kind === "claude" ? (
           <ClaudeCodeAccount agentId={agentId} variant="compact" />
+        ) : !providerCatalog.canAddPersonalSubscription(
+            SUBSCRIPTION_CREDENTIALS[subscription.kind].provider,
+          ) ? (
+          // Turned off by an admin: a sign-in would be refused.
+          <p className="text-sm text-muted-foreground">
+            {personalSubscriptionTurnedOffMessage(
+              providerCatalog.overrides,
+              SUBSCRIPTION_CREDENTIALS[subscription.kind].provider,
+            )}
+          </p>
         ) : (
           <Button type="button" size="xs" variant="outline" asChild>
             <Link
@@ -442,7 +470,8 @@ function companyOptionDescription(
     : modelOpen
       ? `The agent's ${connection}, with a model you pick on its page.`
       : `The agent's ${connection} and model.`;
-  return `${runsOn} Billed to the company.`;
+  // A plan is the organization's; an API key can be the person's own.
+  return copilot ? `${runsOn} Billed to the company.` : runsOn;
 }
 
 /** What the form starts on: the stored choice, else the agent's default. */

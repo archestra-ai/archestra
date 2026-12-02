@@ -999,7 +999,7 @@ describe("KnowledgeBaseConnectorModel", () => {
       });
 
       expect(updated?.checkpoint).toBeNull();
-      expect((updated?.config as Record<string, unknown>).jiraBaseUrl).toBe(
+      expect((updated?.config as Record<string, unknown>)?.jiraBaseUrl).toBe(
         "https://new-instance.atlassian.net",
       );
     });

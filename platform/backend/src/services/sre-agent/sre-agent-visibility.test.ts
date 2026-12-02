@@ -9,7 +9,7 @@ import {
 } from "@archestra/shared";
 import { eq } from "drizzle-orm";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
-import { beforeEach } from "vitest";
+import { beforeEach, vi } from "vitest";
 import { executeA2AMessage } from "@/agents/a2a-executor";
 import { executeArchestraTool } from "@/archestra-mcp-server";
 import { canUseAgent, mayUseCatalog } from "@/auth/permission-gated";
@@ -24,6 +24,7 @@ import {
   ToolModel,
 } from "@/models";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
+import TeamModel from "@/models/team";
 import agentRoutes from "@/routes/agent";
 import agentToolRoutes from "@/routes/agent-tool";
 import chatRoutes from "@/routes/chat/routes";
@@ -63,7 +64,25 @@ describe("the SRE agent and its tools follow object grants", () => {
       organizationId,
     };
     expect(await canUseAgent(SRE_AGENT_ID, caller)).toBe(true);
-    expect(await mayUseCatalog(SRE_CATALOG_ID, caller)).toBe(true);
+    const queries = vi.spyOn(db.$client, "query");
+    try {
+      expect(await mayUseCatalog(SRE_CATALOG_ID, caller)).toBe(true);
+      const statements = queries.mock.calls.flatMap(([statement]) =>
+        typeof statement === "string" ? [statement] : [],
+      );
+      expect(
+        statements.filter((statement) =>
+          statement.includes('from "resource_permission_policies"'),
+        ),
+      ).toHaveLength(2);
+      expect(
+        statements.filter((statement) =>
+          statement.includes('from "team_member"'),
+        ),
+      ).toHaveLength(1);
+    } finally {
+      queries.mockRestore();
+    }
 
     const key = {
       organizationId,
@@ -100,292 +119,370 @@ describe("the SRE agent and its tools follow object grants", () => {
     expect(await mayUseCatalog(SRE_CATALOG_ID, caller)).toBe(false);
   });
 
+  test("combines grants from matching subjects and reloads membership on the next check", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeTeam,
+    makeTeamMember,
+  }) => {
+    const { organizationId, admin } = await seedSreAgent({
+      makeOrganization,
+      makeUser,
+      makeMember,
+    });
+    const member = await makeUser();
+    await makeMember(member.id, organizationId);
+    const team = await makeTeam(organizationId, admin.id);
+    await makeTeamMember(team.id, member.id);
+    for (const target of [
+      { resource: "agent" as const, scope: SRE_AGENT_ID },
+      { resource: "mcpRegistry" as const, scope: SRE_CATALOG_ID },
+    ]) {
+      const key = { organizationId, ...target };
+      const policy = mustExist(await ResourcePermissionPolicyModel.find(key));
+      await ResourcePermissionPolicyModel.replace({
+        ...key,
+        revision: policy.revision,
+        grants:
+          target.resource === "agent"
+            ? [
+                {
+                  subject: { type: "user", id: member.id },
+                  actions: ["read"],
+                },
+                { subject: { type: "team", id: team.id }, actions: ["use"] },
+              ]
+            : [
+                {
+                  subject: { type: "user", id: member.id },
+                  actions: ["read", "use"],
+                },
+              ],
+      });
+    }
+    const caller = {
+      kind: "caller" as const,
+      userId: member.id,
+      organizationId,
+    };
+    expect(await mayUseCatalog(SRE_CATALOG_ID, caller)).toBe(true);
+    await TeamModel.removeMember(team.id, member.id);
+    expect(await canUseAgent(SRE_AGENT_ID, caller)).toBe(true);
+    expect(await mayUseCatalog(SRE_CATALOG_ID, caller)).toBe(false);
+    await makeTeamMember(team.id, member.id);
+    expect(await mayUseCatalog(SRE_CATALOG_ID, caller)).toBe(true);
+    expect(
+      await mayUseCatalog(SRE_CATALOG_ID, {
+        ...caller,
+        organizationId: (await makeOrganization()).id,
+      }),
+    ).toBe(false);
+  });
+
   test.for([
     { caller: "platform admin", canSee: false },
     { caller: "member", canSee: false },
     { caller: "admin", canSee: true },
     { caller: "custom role with grants", canSee: true },
-  ] as const)("$caller", async ({ caller, canSee }, {
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeAgent,
-    makeCustomRole,
-    seedAndAssignArchestraTools,
-  }) => {
-    const { organizationId, admin, tools, envAgent } = await seedSre({
-      makeOrganization,
-      makeUser,
-      makeMember,
-      makeAgent,
-      seedAndAssignArchestraTools,
-    });
-    const [podsLog] = tools;
+  ] as const)(
+    "$caller",
+    async (
+      { caller, canSee },
+      {
+        makeOrganization,
+        makeUser,
+        makeMember,
+        makeAgent,
+        makeCustomRole,
+        seedAndAssignArchestraTools,
+      },
+    ) => {
+      const { organizationId, admin, tools, envAgent } = await seedSre({
+        makeOrganization,
+        makeUser,
+        makeMember,
+        makeAgent,
+        seedAndAssignArchestraTools,
+      });
+      const [podsLog] = tools;
 
-    const user = await userAs(caller, {
-      organizationId,
-      admin,
-      makeUser,
-      makeMember,
-      makeCustomRole,
-    });
-    const app = await appAs(user, organizationId, [
-      agentRoutes,
-      agentToolRoutes,
-      chatRoutes,
-    ]);
-    const body = async (url: string) => {
-      const response = await app.inject({ method: "GET", url });
-      expect(response.statusCode, response.body).toBe(200);
-      return response.body;
-    };
+      const user = await userAs(caller, {
+        organizationId,
+        admin,
+        makeUser,
+        makeMember,
+        makeCustomRole,
+      });
+      const app = await appAs(user, organizationId, [
+        agentRoutes,
+        agentToolRoutes,
+        chatRoutes,
+      ]);
+      const body = async (url: string) => {
+        const response = await app.inject({ method: "GET", url });
+        expect(response.statusCode, response.body).toBe(200);
+        return response.body;
+      };
 
-    try {
-      for (const url of [
-        "/api/agents/chat-roster/page?limit=100",
-        `/api/agents/chat-roster?ids=${SRE_AGENT_ID}`,
-      ]) {
-        expect((await body(url)).includes(SRE_AGENT_ID), url).toBe(canSee);
+      try {
+        for (const url of [
+          "/api/agents/chat-roster/page?limit=100",
+          `/api/agents/chat-roster?ids=${SRE_AGENT_ID}`,
+        ]) {
+          expect((await body(url)).includes(SRE_AGENT_ID), url).toBe(canSee);
+        }
+        expect(
+          (
+            await app.inject({
+              method: "GET",
+              url: `/api/agents/${SRE_AGENT_ID}`,
+            })
+          ).statusCode,
+        ).toBe(canSee ? 200 : 404);
+        expect(
+          (
+            await app.inject({
+              method: "POST",
+              url: "/api/chat/conversations",
+              payload: { agentId: SRE_AGENT_ID },
+            })
+          ).statusCode,
+        ).toBe(canSee ? 200 : 404);
+        expect(
+          await ResourcePermissions.allows({
+            organizationId,
+            userId: user.id,
+            resource: "agent",
+            scope: SRE_AGENT_ID,
+            action: "use",
+          }),
+        ).toBe(canSee);
+
+        for (const url of [
+          `/api/agents/${envAgent.id}/tools`,
+          `/api/agent-tools?agentId=${envAgent.id}&skipPagination=true`,
+        ]) {
+          expect((await body(url)).includes(podsLog.id), url).toBe(canSee);
+        }
+        const search = await executeArchestraTool(
+          TOOL_SEARCH_TOOLS_FULL_NAME,
+          { query: "Kubernetes pods", limit: 50 },
+          {
+            agent: { id: envAgent.id, name: envAgent.name },
+            agentId: envAgent.id,
+            organizationId,
+            userId: user.id,
+          },
+        );
+        const found = (
+          search.structuredContent as { tools: { toolName: string }[] }
+        ).tools.map(({ toolName }) => toolName);
+        const sreToolNames = new Set(tools.map(({ name }) => name));
+        expect(found.some((name) => sreToolNames.has(name))).toBe(canSee);
+        expect(await AgentModel.findById(SRE_AGENT_ID)).not.toBeNull();
+      } finally {
+        await app.close();
       }
-      expect(
-        (
-          await app.inject({
-            method: "GET",
-            url: `/api/agents/${SRE_AGENT_ID}`,
-          })
-        ).statusCode,
-      ).toBe(canSee ? 200 : 404);
-      expect(
-        (
-          await app.inject({
-            method: "POST",
-            url: "/api/chat/conversations",
-            payload: { agentId: SRE_AGENT_ID },
-          })
-        ).statusCode,
-      ).toBe(canSee ? 200 : 404);
-      expect(
-        await ResourcePermissions.allows({
-          organizationId,
-          userId: user.id,
-          resource: "agent",
-          scope: SRE_AGENT_ID,
-          action: "use",
-        }),
-      ).toBe(canSee);
-
-      for (const url of [
-        `/api/agents/${envAgent.id}/tools`,
-        `/api/agent-tools?agentId=${envAgent.id}&skipPagination=true`,
-      ]) {
-        expect((await body(url)).includes(podsLog.id), url).toBe(canSee);
-      }
-      const search = await executeArchestraTool(
-        TOOL_SEARCH_TOOLS_FULL_NAME,
-        { query: "Kubernetes pods", limit: 50 },
-        {
-          agent: { id: envAgent.id, name: envAgent.name },
-          agentId: envAgent.id,
-          organizationId,
-          userId: user.id,
-        },
-      );
-      const found = (
-        search.structuredContent as { tools: { toolName: string }[] }
-      ).tools.map(({ toolName }) => toolName);
-      const sreToolNames = new Set(tools.map(({ name }) => name));
-      expect(found.some((name) => sreToolNames.has(name))).toBe(canSee);
-      expect(await AgentModel.findById(SRE_AGENT_ID)).not.toBeNull();
-    } finally {
-      await app.close();
-    }
-  });
+    },
+  );
 
   test.for([
     { caller: "platform admin", canUse: false },
     { caller: "member", canUse: false },
     { caller: "admin", canUse: true },
-  ] as const)("$caller: server inspection, tool rows, delegation and OAuth clients", async ({
-    caller,
-    canUse,
-  }, {
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeAgent,
-    makeCustomRole,
-    seedAndAssignArchestraTools,
-  }) => {
-    const { organizationId, admin, server, tools, envAgent } = await seedSre({
-      makeOrganization,
-      makeUser,
-      makeMember,
-      makeAgent,
-      seedAndAssignArchestraTools,
-    });
-    const user = await userAs(caller, {
-      organizationId,
-      admin,
-      makeUser,
-      makeMember,
-      makeCustomRole,
-    });
-    const app = await appAs(user, organizationId, [
-      agentToolRoutes,
-      mcpServerRoutes,
-      toolRoutes,
-      oauthClientsRoutes,
-      agentRoutes,
-    ]);
-    const send = (method: "GET" | "POST", url: string, payload?: object) =>
-      app.inject({ method, url, payload });
-    const lists = async (url: string, id: string) => {
-      const response = await send("GET", url);
-      return response.statusCode === 200 && response.body.includes(id);
-    };
+  ] as const)(
+    "$caller: server inspection, tool rows, delegation and OAuth clients",
+    async (
+      { caller, canUse },
+      {
+        makeOrganization,
+        makeUser,
+        makeMember,
+        makeAgent,
+        makeCustomRole,
+        seedAndAssignArchestraTools,
+      },
+    ) => {
+      const { organizationId, admin, server, tools, envAgent } = await seedSre({
+        makeOrganization,
+        makeUser,
+        makeMember,
+        makeAgent,
+        seedAndAssignArchestraTools,
+      });
+      const user = await userAs(caller, {
+        organizationId,
+        admin,
+        makeUser,
+        makeMember,
+        makeCustomRole,
+      });
+      const app = await appAs(user, organizationId, [
+        agentToolRoutes,
+        mcpServerRoutes,
+        toolRoutes,
+        oauthClientsRoutes,
+        agentRoutes,
+      ]);
+      const send = (method: "GET" | "POST", url: string, payload?: object) =>
+        app.inject({ method, url, payload });
+      const lists = async (url: string, id: string) => {
+        const response = await send("GET", url);
+        return response.statusCode === 200 && response.body.includes(id);
+      };
 
-    try {
-      for (const payload of [
-        { method: "tools/list" },
-        { method: "tools/call", toolName: "pods_log", toolArguments: {} },
-      ]) {
-        const { statusCode } = await send(
-          "POST",
-          `/api/mcp_server/${server.id}/inspect`,
-          payload,
+      try {
+        for (const payload of [
+          { method: "tools/list" },
+          { method: "tools/call", toolName: "pods_log", toolArguments: {} },
+        ]) {
+          const { statusCode } = await send(
+            "POST",
+            `/api/mcp_server/${server.id}/inspect`,
+            payload,
+          );
+          // Past the gate the inspection fails only because no server runs.
+          expect(statusCode === 404, payload.method).toBe(!canUse);
+        }
+        expect(
+          await lists(`/api/mcp_server/${server.id}/tools`, tools[0].id),
+        ).toBe(canUse);
+        const listedTools: string[] = [];
+        for (let offset = 0; ; offset += 100) {
+          const page = (
+            await send("GET", `/api/tools?limit=100&offset=${offset}`)
+          ).json();
+          listedTools.push(...page.data.map(({ id }: { id: string }) => id));
+          if (!page.pagination.hasNext) break;
+        }
+        expect(listedTools.includes(tools[0].id)).toBe(canUse);
+        if (caller === "member") return;
+        expect(
+          await lists(
+            "/api/tools/with-assignments?search=kubernetes&limit=100&offset=0",
+            tools[0].id,
+          ),
+        ).toBe(canUse);
+        await AgentToolModel.syncDelegations(envAgent.id, [SRE_AGENT_ID]);
+        const delegation = mustExist(
+          await ToolModel.findDelegationTool(SRE_AGENT_ID),
         );
-        // Past the gate the inspection fails only because no server runs.
-        expect(statusCode === 404, payload.method).toBe(!canUse);
+        expect(
+          await lists(
+            `/api/agent-tools?agentId=${envAgent.id}&skipPagination=true`,
+            delegation.id,
+          ),
+        ).toBe(canUse);
+        const assigned = (
+          await send("GET", `/api/agents/${envAgent.id}`)
+        ).json().tools as { id: string; delegateToAgentId: string | null }[];
+        expect(assigned.some(({ id }) => id === tools[0].id)).toBe(canUse);
+        expect(
+          assigned.some(
+            ({ delegateToAgentId }) => delegateToAgentId === SRE_AGENT_ID,
+          ),
+        ).toBe(canUse);
+        for (const url of [
+          `/api/agents/${SRE_AGENT_ID}/default-suggested-prompts`,
+          `/api/agents/${SRE_AGENT_ID}/mcp-tool-preview`,
+          `/api/agents/${SRE_AGENT_ID}/tools`,
+          `/api/agents/${SRE_AGENT_ID}/delegations`,
+        ]) {
+          expect((await send("GET", url)).statusCode === 404, url).toBe(
+            !canUse,
+          );
+        }
+        expect(await lists("/api/agent-delegations", SRE_AGENT_ID)).toBe(
+          canUse,
+        );
+        expect(
+          (
+            await send("POST", `/api/agents/${envAgent.id}/delegations`, {
+              targetAgentIds: [SRE_AGENT_ID],
+            })
+          ).statusCode,
+        ).toBe(canUse ? 200 : 404);
+        expect(
+          (
+            await send("POST", "/api/oauth-clients", {
+              name: "sre",
+              scopes: ["mcp"],
+              grantType: "authorization_code",
+              redirectUris: ["https://app.example.com/callback"],
+              allowedGatewayIds: [SRE_AGENT_ID],
+            })
+          ).statusCode,
+        ).toBe(canUse ? 200 : 404);
+      } finally {
+        await app.close();
       }
-      expect(
-        await lists(`/api/mcp_server/${server.id}/tools`, tools[0].id),
-      ).toBe(canUse);
-      const listedTools: string[] = [];
-      for (let offset = 0; ; offset += 100) {
-        const page = (
-          await send("GET", `/api/tools?limit=100&offset=${offset}`)
-        ).json();
-        listedTools.push(...page.data.map(({ id }: { id: string }) => id));
-        if (!page.pagination.hasNext) break;
-      }
-      expect(listedTools.includes(tools[0].id)).toBe(canUse);
-      if (caller === "member") return;
-      expect(
-        await lists(
-          "/api/tools/with-assignments?search=kubernetes&limit=100&offset=0",
-          tools[0].id,
-        ),
-      ).toBe(canUse);
-      await AgentToolModel.syncDelegations(envAgent.id, [SRE_AGENT_ID]);
-      const delegation = mustExist(
-        await ToolModel.findDelegationTool(SRE_AGENT_ID),
-      );
-      expect(
-        await lists(
-          `/api/agent-tools?agentId=${envAgent.id}&skipPagination=true`,
-          delegation.id,
-        ),
-      ).toBe(canUse);
-      const assigned = (await send("GET", `/api/agents/${envAgent.id}`)).json()
-        .tools as { id: string; delegateToAgentId: string | null }[];
-      expect(assigned.some(({ id }) => id === tools[0].id)).toBe(canUse);
-      expect(
-        assigned.some(
-          ({ delegateToAgentId }) => delegateToAgentId === SRE_AGENT_ID,
-        ),
-      ).toBe(canUse);
-      for (const url of [
-        `/api/agents/${SRE_AGENT_ID}/default-suggested-prompts`,
-        `/api/agents/${SRE_AGENT_ID}/mcp-tool-preview`,
-        `/api/agents/${SRE_AGENT_ID}/tools`,
-        `/api/agents/${SRE_AGENT_ID}/delegations`,
-      ]) {
-        expect((await send("GET", url)).statusCode === 404, url).toBe(!canUse);
-      }
-      expect(await lists("/api/agent-delegations", SRE_AGENT_ID)).toBe(canUse);
-      expect(
-        (
-          await send("POST", `/api/agents/${envAgent.id}/delegations`, {
-            targetAgentIds: [SRE_AGENT_ID],
-          })
-        ).statusCode,
-      ).toBe(canUse ? 200 : 404);
-      expect(
-        (
-          await send("POST", "/api/oauth-clients", {
-            name: "sre",
-            scopes: ["mcp"],
-            grantType: "authorization_code",
-            redirectUris: ["https://app.example.com/callback"],
-            allowedGatewayIds: [SRE_AGENT_ID],
-          })
-        ).statusCode,
-      ).toBe(canUse ? 200 : 404);
-    } finally {
-      await app.close();
-    }
-  });
+    },
+  );
 
   test.for([
     { caller: "platform admin", canSee: false },
     { caller: "admin", canSee: true },
-  ] as const)("$caller: SRE chats and built-in tool assignments", async ({
-    caller,
-    canSee,
-  }, {
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeAgent,
-    makeConversation,
-    makeCustomRole,
-    seedAndAssignArchestraTools,
-  }) => {
-    const { organizationId, admin } = await seedSre({
-      makeOrganization,
-      makeUser,
-      makeMember,
-      makeAgent,
-      seedAndAssignArchestraTools,
-    });
-    await seedAndAssignArchestraTools(SRE_AGENT_ID);
-    const user = await userAs(caller, {
-      organizationId,
-      admin,
-      makeUser,
-      makeMember,
-      makeCustomRole,
-    });
-    const [conversation, deleted] = await Promise.all(
-      [1, 2].map(() =>
-        makeConversation(SRE_AGENT_ID, { userId: user.id, organizationId }),
-      ),
-    );
-    await db
-      .update(schema.conversationsTable)
-      .set({ deletedAt: new Date() })
-      .where(eq(schema.conversationsTable.id, deleted.id));
-    const app = await appAs(user, organizationId, [
-      chatRoutes,
-      internalMcpCatalogRoutes,
-    ]);
+  ] as const)(
+    "$caller: SRE chats and built-in tool assignments",
+    async (
+      { caller, canSee },
+      {
+        makeOrganization,
+        makeUser,
+        makeMember,
+        makeAgent,
+        makeConversation,
+        makeCustomRole,
+        seedAndAssignArchestraTools,
+      },
+    ) => {
+      const { organizationId, admin } = await seedSre({
+        makeOrganization,
+        makeUser,
+        makeMember,
+        makeAgent,
+        seedAndAssignArchestraTools,
+      });
+      await seedAndAssignArchestraTools(SRE_AGENT_ID);
+      const user = await userAs(caller, {
+        organizationId,
+        admin,
+        makeUser,
+        makeMember,
+        makeCustomRole,
+      });
+      const [conversation, deleted] = await Promise.all(
+        [1, 2].map(() =>
+          makeConversation(SRE_AGENT_ID, { userId: user.id, organizationId }),
+        ),
+      );
+      await db
+        .update(schema.conversationsTable)
+        .set({ deletedAt: new Date() })
+        .where(eq(schema.conversationsTable.id, deleted.id));
+      const app = await appAs(user, organizationId, [
+        chatRoutes,
+        internalMcpCatalogRoutes,
+      ]);
 
-    try {
-      for (const url of [
-        `/api/chat/conversations/${conversation.id}`,
-        "/api/chat/conversations",
-        "/api/chat/conversations?search=Test",
-        "/api/chat/conversations/deleted",
-        `/api/internal_mcp_catalog/${ARCHESTRA_MCP_CATALOG_ID}/tools`,
-      ]) {
-        const response = await app.inject({ method: "GET", url });
-        expect(response.statusCode, response.body).toBe(200);
-        expect(response.body.includes(SRE_AGENT_ID), url).toBe(canSee);
+      try {
+        for (const url of [
+          `/api/chat/conversations/${conversation.id}`,
+          "/api/chat/conversations",
+          "/api/chat/conversations?search=Test",
+          "/api/chat/conversations/deleted",
+          `/api/internal_mcp_catalog/${ARCHESTRA_MCP_CATALOG_ID}/tools`,
+        ]) {
+          const response = await app.inject({ method: "GET", url });
+          expect(response.statusCode, response.body).toBe(200);
+          expect(response.body.includes(SRE_AGENT_ID), url).toBe(canSee);
+        }
+      } finally {
+        await app.close();
       }
-    } finally {
-      await app.close();
-    }
-  });
+    },
+  );
 
   test("A2A refuses the SRE agent to an unbound client and to the system caller", async ({
     makeOrganization,

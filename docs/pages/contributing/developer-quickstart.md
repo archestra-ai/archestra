@@ -2,10 +2,10 @@
 title: Developer Quickstart
 description: Run Archestra from source with Tilt and a local Kubernetes cluster
 order: 1
-lastUpdated: 2026-11-04
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 One command runs all of Archestra from source, with hot reload. The backend and frontend run on your machine. PostgreSQL and MCP servers run in a local Kubernetes cluster. [Tilt](https://tilt.dev) starts everything and rebuilds what you change.
 
@@ -27,7 +27,7 @@ cd archestra/platform
 tilt up
 ```
 
-Tilt creates `.env` from `.env.example` if it is missing. Then it installs dependencies and the git pre-commit hook, builds the Rust addons, deploys PostgreSQL, runs migrations, and starts the backend on port 9000 and the frontend on port 3000. The first start takes several minutes. Press the space bar to follow each resource in the Tilt UI at <http://localhost:10350>.
+Tilt creates `.env` from `.env.example` if it is missing. Then it installs dependencies and the git pre-commit hook, builds the Rust addons, deploys PostgreSQL, runs migrations, and starts Archestra on port 3000. The first start takes several minutes. Press the space bar to follow each resource in the Tilt UI at <http://localhost:10350>.
 
 When `pnpm-dev-backend` and `pnpm-dev-frontend` are green, open <http://localhost:3000> and sign in as `admin@example.com` with the password `password`.
 

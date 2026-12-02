@@ -2,6 +2,7 @@ import {
   archestraApiSdk,
   type archestraApiTypes,
   type ResourceAccessRelation,
+  RESOURCE_NAME_TAKEN_MESSAGE,
 } from "@archestra/shared";
 import {
   keepPreviousData,
@@ -18,7 +19,19 @@ import {
 import { holdsItemGrant } from "@/lib/auth/auth.utils";
 import { rememberGitHubConnectionReturn } from "@/lib/github-connection-return";
 import { PERSISTED_QUERY_META } from "@/lib/query-persistence";
-import { reportApiError, throwOnApiError } from "@/lib/utils/api";
+import {
+  getApiErrorType,
+  reportApiError,
+  throwOnApiError,
+} from "@/lib/utils/api";
+
+/** Thrown when create/update is refused because another credential holds the name. */
+export class RuntimeCredentialNameTakenError extends Error {
+  constructor(message = RESOURCE_NAME_TAKEN_MESSAGE) {
+    super(message);
+    this.name = "RuntimeCredentialNameTakenError";
+  }
+}
 
 const {
   createRuntimeCredential,
@@ -93,11 +106,23 @@ export function useRuntimeCredentials(enabled = true) {
 }
 
 /** `silent` skips the success toast, for a caller that shows the result itself. */
-export function useCreateRuntimeCredential({ silent = false } = {}) {
+export function useCreateRuntimeCredential({
+  silent = false,
+  inlineNameConflict = false,
+} = {}) {
   return useCredentialMutation(
     async (body: archestraApiTypes.CreateRuntimeCredentialData["body"]) => {
-      const { data, error } = await createRuntimeCredential({ body });
-      if (error) throw reportApiError(error);
+      const { data, error, response } = await createRuntimeCredential({ body });
+      if (error) {
+        if (
+          inlineNameConflict &&
+          (response?.status === 409 ||
+            getApiErrorType(error) === "api_conflict_error")
+        ) {
+          throw new RuntimeCredentialNameTakenError();
+        }
+        throw reportApiError(error);
+      }
       return data;
     },
     (_, body) => {
@@ -124,24 +149,37 @@ export function useRuntimeCredentialUsage(key: string | null, enabled = true) {
   });
 }
 
-export function useUpdateRuntimeCredential() {
+export function useUpdateRuntimeCredential({
+  inlineNameConflict = false,
+} = {}) {
   return useCredentialMutation(
     async ({
       key,
       body,
     }: {
       key: string;
+      /** The credential's name before this update. */
       name: string;
       body: archestraApiTypes.UpdateRuntimeCredentialData["body"];
     }) => {
-      const { data, error } = await updateRuntimeCredential({
+      const { data, error, response } = await updateRuntimeCredential({
         path: { key },
         body,
       });
-      if (error) throw reportApiError(error);
+      if (error) {
+        if (
+          inlineNameConflict &&
+          (response?.status === 409 ||
+            getApiErrorType(error) === "api_conflict_error")
+        ) {
+          throw new RuntimeCredentialNameTakenError();
+        }
+        throw reportApiError(error);
+      }
       return data;
     },
-    (_, input) => toast.success(`${input.name} updated`),
+    // The saved name: after a rename, `input.name` is the name it had before.
+    (saved, input) => toast.success(`${saved?.name ?? input.name} updated`),
   );
 }
 

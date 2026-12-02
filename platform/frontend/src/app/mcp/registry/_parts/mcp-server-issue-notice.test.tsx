@@ -8,7 +8,7 @@ import { McpServerIssueNotice } from "./mcp-server-issue-notice";
 
 const { routerPush } = vi.hoisted(() => ({ routerPush: vi.fn() }));
 
-vi.mock("next/navigation", () => ({
+vi.mock("@/lib/navigation", () => ({
   useRouter: () => ({ replace: vi.fn(), push: routerPush }),
 }));
 

@@ -6,15 +6,7 @@ import {
 } from "@archestra/shared";
 import type { UseFormReturn } from "react-hook-form";
 import { SettingsBlock } from "@/components/settings/settings-block";
-import {
-  FormControl,
-  FormDescription,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from "@/components/ui/form";
-import { Input } from "@/components/ui/input";
+import { FormControl, FormField, FormItem } from "@/components/ui/form";
 import {
   Select,
   SelectContent,
@@ -31,6 +23,7 @@ import {
   getServerOauthLifetimeSeconds,
   OAUTH_LIFETIME_PRESETS,
 } from "./auth-settings-form";
+import { CustomLifetimeField } from "./custom-lifetime-field";
 
 /**
  * OAuth token lifetime controls, registered into the auth page's shared form.
@@ -111,46 +104,18 @@ export function OAuthTokenLifetimeSection({
           />
 
           {isCustomLifetime && (
-            <FormField
-              control={form.control}
+            <CustomLifetimeField
+              form={form}
               name="oauthCustomLifetimeSeconds"
-              rules={{
-                required: "Token lifetime is required",
-                min: {
-                  value: OAUTH_ACCESS_TOKEN_MIN_LIFETIME_SECONDS,
-                  message: `Token lifetime must be at least ${OAUTH_ACCESS_TOKEN_MIN_LIFETIME_SECONDS} seconds`,
-                },
-                max: {
-                  value: OAUTH_ACCESS_TOKEN_MAX_LIFETIME_SECONDS,
-                  message: `Token lifetime must be at most ${OAUTH_ACCESS_TOKEN_MAX_LIFETIME_SECONDS} seconds`,
-                },
-                validate: (value) =>
-                  Number.isInteger(value) ||
-                  "Token lifetime must be a whole number of seconds",
-              }}
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Custom lifetime in seconds</FormLabel>
-                  <FormDescription>
-                    This value is returned in OAuth token responses as{" "}
-                    <code>expires_in</code>.
-                  </FormDescription>
-                  <FormControl>
-                    <Input
-                      {...field}
-                      type="number"
-                      min={OAUTH_ACCESS_TOKEN_MIN_LIFETIME_SECONDS}
-                      max={OAUTH_ACCESS_TOKEN_MAX_LIFETIME_SECONDS}
-                      step={1}
-                      value={field.value}
-                      onChange={(event) =>
-                        field.onChange(Number(event.target.value))
-                      }
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
+              subject="Token lifetime"
+              description={
+                <>
+                  OAuth token responses return it as <code>expires_in</code>, in
+                  seconds.
+                </>
+              }
+              minSeconds={OAUTH_ACCESS_TOKEN_MIN_LIFETIME_SECONDS}
+              maxSeconds={OAUTH_ACCESS_TOKEN_MAX_LIFETIME_SECONDS}
             />
           )}
         </div>

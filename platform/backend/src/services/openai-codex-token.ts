@@ -234,8 +234,8 @@ class OpenAiCodexTokenManager {
         const stored = decodeOpenAiCodexCredential(value);
         return Boolean(
           stored &&
-            stored.accountId === credential.accountId &&
-            lineage.includes(hashToken(stored.refreshToken)),
+          stored.accountId === credential.accountId &&
+          lineage.includes(hashToken(stored.refreshToken)),
         );
       },
     });

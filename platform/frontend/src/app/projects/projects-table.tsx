@@ -7,7 +7,6 @@ import type {
   RowSelectionState,
 } from "@tanstack/react-table";
 import { ArchiveRestore, FolderKanban, Pencil, Trash2 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { AgentIcon } from "@/components/agent-icon";
 import { AgentNameCell } from "@/components/agent-name-cell";
 import { permanentDeleteRowAction } from "@/components/permanent-delete";
@@ -21,6 +20,7 @@ import { createSelectColumn } from "@/components/ui/bulk-select-column";
 import { DataTable } from "@/components/ui/data-table";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import type { BulkRangeSelectionController } from "@/lib/bulk-range-selection";
+import { useRouter } from "@/lib/navigation";
 import { useIsGlobalAdmin } from "@/lib/organization.query";
 import {
   canDeleteProject,

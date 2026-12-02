@@ -3,7 +3,6 @@
 
 import type { ScopedResource } from "@archestra/shared";
 import { MoreHorizontal, Shield } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, useState } from "react";
 import { ResourcePermissionsDialog } from "@/components/resource-permissions";
 import { Button } from "@/components/ui/button";
@@ -13,6 +12,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 
 /**
  * Secondary list actions, with the same permission editor for every resource.

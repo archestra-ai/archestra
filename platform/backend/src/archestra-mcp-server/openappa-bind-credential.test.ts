@@ -95,26 +95,26 @@ describe("the deployment hint a policy read suggests", () => {
   test.for([
     ["a public host", "https://archestra.example.com"],
     ["a loopback host", "http://localhost:3000"],
-  ] as const)("under %s, it is the hint the starting policy carries", async ([
-    ,
-    url,
-  ]) => {
-    config.frontendBaseUrl = url;
-    const [block] = (await call("get_guardrails_policy", {})).content;
-    const read = JSON.parse(block?.type === "text" ? block.text : "null") as {
-      content: string;
-      suggestedDeploymentHint: string | null;
-    };
-    const starter = parseToml(read.content) as {
-      policy: { deployment: { hint?: string } };
-    };
-    expect(read.suggestedDeploymentHint).toBe(
-      starter.policy.deployment.hint ?? null,
-    );
-    expect(read.suggestedDeploymentHint === null).toBe(
-      url.includes("localhost"),
-    );
-  });
+  ] as const)(
+    "under %s, it is the hint the starting policy carries",
+    async ([, url]) => {
+      config.frontendBaseUrl = url;
+      const [block] = (await call("get_guardrails_policy", {})).content;
+      const read = JSON.parse(block?.type === "text" ? block.text : "null") as {
+        content: string;
+        suggestedDeploymentHint: string | null;
+      };
+      const starter = parseToml(read.content) as {
+        policy: { deployment: { hint?: string } };
+      };
+      expect(read.suggestedDeploymentHint).toBe(
+        starter.policy.deployment.hint ?? null,
+      );
+      expect(read.suggestedDeploymentHint === null).toBe(
+        url.includes("localhost"),
+      );
+    },
+  );
 
   test("a revision saved without a hint keeps none and still gets the suggestion", async () => {
     config.frontendBaseUrl = "https://archestra.example.com";

@@ -1,12 +1,12 @@
 "use client";
 
-import Link from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
 import { useState } from "react";
+import Link from "@/components/link";
 import { SettingsSection } from "@/components/settings-section";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useCatalogTools } from "@/lib/mcp/internal-mcp-catalog.query";
+import { usePathname, useSearchParams } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
 
 /**

@@ -10,7 +10,6 @@ import {
   TOOL_TRANSFER_CREDENTIAL_SHORT_NAME,
 } from "@archestra/shared";
 import { LockKeyhole } from "lucide-react";
-import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import { ContainerDeploymentFields } from "@/components/container-deployment-fields";
 import { DeploymentEnvironmentVariablesEditor } from "@/components/deployment-environment-variables-editor";
@@ -18,12 +17,13 @@ import type {
   CredentialBindingOption,
   EnvVarDraft,
 } from "@/components/environment-variable-dialog";
-import { RuntimeCredentialDefinitionDialog } from "@/components/settings/runtime-credential-definition-dialog";
+import Link from "@/components/link";
 import { useCredentialsPageHref } from "@/components/settings-link";
 import {
   SettingsSection,
   SettingsSectionGroup,
 } from "@/components/settings-section";
+import { RuntimeCredentialDefinitionDialog } from "@/components/settings/runtime-credential-definition-dialog";
 import { FieldDescription } from "@/components/ui/field-description";
 import {
   InlineNotice,
@@ -139,11 +139,17 @@ export function AgentRuntimeFields({
   value,
   onChange,
   locked = false,
+  keepsRuntime = false,
 }: {
   value: AgentRuntimeConfig | null;
   onChange: (value: AgentRuntimeConfig | null) => void;
   /** Its Agent Runtime sets the container and limits: shown read-only. */
   locked?: boolean;
+  /**
+   * The agent was saved with a dedicated runtime and keeps it: the switch
+   * cannot turn it into a regular chat agent.
+   */
+  keepsRuntime?: boolean;
 }) {
   const enabledId = useId();
   const credentialsHref = useCredentialsPageHref();
@@ -163,7 +169,10 @@ export function AgentRuntimeFields({
               aria-label="Dedicated Agent runtime"
               className="mt-0.5 shrink-0"
               checked={value !== null}
-              disabled={runtimeEnabled !== true && value === null}
+              disabled={
+                (runtimeEnabled !== true && value === null) ||
+                (keepsRuntime && value !== null)
+              }
               onCheckedChange={(checked) =>
                 onChange(checked ? defaultAgentRuntime() : null)
               }
@@ -176,8 +185,12 @@ export function AgentRuntimeFields({
                 {runtimeEnabled === false
                   ? value === null
                     ? "Unavailable: this cluster does not have the Agent Sandbox controller installed."
-                    : "Agent Runtime is off on this deployment, so runs fail. Turn this off to answer in regular conversations instead."
-                  : "Selecting this agent in Chat starts a run in the container instead of a foreground conversation."}
+                    : keepsRuntime
+                      ? "Agent Runtime is off on this deployment, so runs fail until it is on again."
+                      : "Agent Runtime is off on this deployment, so runs fail. Turn this off to answer in regular conversations instead."
+                  : keepsRuntime && value !== null
+                    ? "Selecting this agent in Chat starts a run in its container. It keeps its runtime: to answer in regular conversations, create another agent."
+                    : "Selecting this agent in Chat starts a run in the container instead of a foreground conversation."}
               </FieldDescription>
             </div>
           </div>
@@ -892,27 +905,23 @@ function toCommand(commandValue: string, argumentsValue: string) {
 
 function toEnvironmentDrafts(config: AgentRuntimeConfig): EnvVarDraft[] {
   return [
-    ...(config.environment ?? []).map(
-      ({ key, value }): EnvVarDraft => ({
-        key,
-        type: "plain_text",
-        scope: "static",
-        required: false,
-        description: "",
-        value,
-      }),
-    ),
-    ...(config.credentials ?? []).map(
-      (credential): EnvVarDraft => ({
-        key: credential.key,
-        type: "secret",
-        scope: credential.scope === "per_user" ? "installation" : "static",
-        required: credential.required,
-        description: credential.description ?? "",
-        value: "",
-        credentialId: credential.credentialId,
-      }),
-    ),
+    ...(config.environment ?? []).map(({ key, value }): EnvVarDraft => ({
+      key,
+      type: "plain_text",
+      scope: "static",
+      required: false,
+      description: "",
+      value,
+    })),
+    ...(config.credentials ?? []).map((credential): EnvVarDraft => ({
+      key: credential.key,
+      type: "secret",
+      scope: credential.scope === "per_user" ? "installation" : "static",
+      required: credential.required,
+      description: credential.description ?? "",
+      value: "",
+      credentialId: credential.credentialId,
+    })),
   ];
 }
 

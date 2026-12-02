@@ -358,7 +358,7 @@ export function PivotChart({
             />
             {segs.map((_, j) => (
               <Bar
-                // biome-ignore lint/suspicious/noArrayIndexKey: series slot
+                // oxlint-disable-next-line react/no-array-index-key -- series slot
                 key={j}
                 dataKey={`p${j}`}
                 onMouseEnter={() => setHovered(`p${j}`)}
@@ -464,7 +464,8 @@ export function PivotChart({
       <YAxis
         tickLine={false}
         axisLine={false}
-        width={52}
+        // Fits an 8-character sub-cent label at 12px in a monospace theme.
+        width={60}
         tickFormatter={(v: number) => formatCell(metric, v)}
       />
       <ChartTooltip

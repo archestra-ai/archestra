@@ -43,7 +43,7 @@ function verify(
 describe("runtime tool origin proofs", () => {
   it("retains the native child source instead of the gateway's root", () => {
     expect(verify()).toEqual({
-      session,
+      session: { ...session, presenter: "delegated" },
       toolCallId: "call-start",
       spawn: true,
     });
@@ -61,7 +61,7 @@ describe("runtime tool origin proofs", () => {
         secret: request.secret,
       }),
     ).toEqual({
-      session,
+      session: { ...session, presenter: "delegated" },
       toolCallId: "call-start",
       spawn: false,
       observed: true,
@@ -108,9 +108,12 @@ describe("runtime tool origin proofs", () => {
     { secret: "another-key" },
     { arguments: { ...request.arguments, agent_id: "another-worker" } },
     { proof: "malformed" },
-  ])("refuses a proof replayed with different authority or data: %j", (change) => {
-    expect(verify(change)).toBeNull();
-  });
+  ])(
+    "refuses a proof replayed with different authority or data: %j",
+    (change) => {
+      expect(verify(change)).toBeNull();
+    },
+  );
 
   it("cannot authorize modified arguments beyond a log truncation boundary", () => {
     const prefix = "x".repeat(200_000);

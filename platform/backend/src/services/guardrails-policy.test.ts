@@ -146,56 +146,61 @@ describe("initialPolicy", () => {
   test.each([
     ["the default branding", null],
     ["a white-labeled deployment", "Acme Hub"],
-  ])("under %s, run_command goes to the archestra annotator, control tools carry no label, and other tools go to the default model", (_, appName) => {
-    config.enterpriseFeatures.fullWhiteLabeling = appName !== null;
-    archestraMcpBranding.syncFromOrganization({ appName, iconLogo: null });
+  ])(
+    "under %s, run_command goes to the archestra annotator, control tools carry no label, and other tools go to the default model",
+    (_, appName) => {
+      config.enterpriseFeatures.fullWhiteLabeling = appName !== null;
+      archestraMcpBranding.syncFromOrganization({ appName, iconLogo: null });
 
-    const { policy } = parse(initialPolicy()) as unknown as {
-      policy: {
-        annotator: Array<{ name: string; builtin?: string }>;
-        tool: Array<{
-          name: string;
-          annotator?: string;
-          delta?: Record<string, unknown>;
-          requires?: Record<string, unknown>;
-        }>;
+      const { policy } = parse(initialPolicy()) as unknown as {
+        policy: {
+          annotator: Array<{ name: string; builtin?: string }>;
+          tool: Array<{
+            name: string;
+            annotator?: string;
+            delta?: Record<string, unknown>;
+            requires?: Record<string, unknown>;
+          }>;
+        };
       };
-    };
-    // The runtime picks the first rule that matches a call.
-    const rule = (tool: string) =>
-      policy.tool.find((r) => r.name === tool || r.name === "*");
-    const governing = (tool: string) =>
-      policy.annotator.find((a) => a.name === rule(tool)?.annotator);
+      // The runtime picks the first rule that matches a call.
+      const rule = (tool: string) =>
+        policy.tool.find((r) => r.name === tool || r.name === "*");
+      const governing = (tool: string) =>
+        policy.annotator.find((a) => a.name === rule(tool)?.annotator);
 
-    expect(
-      governing(archestraMcpBranding.getToolName(TOOL_RUN_COMMAND_SHORT_NAME)),
-    ).toEqual(expect.objectContaining({ builtin: "archestra" }));
-    expect(
-      rule(archestraMcpBranding.getToolName(TOOL_ASK_USER_SHORT_NAME)),
-    ).toEqual({
-      name: archestraMcpBranding.getToolName(TOOL_ASK_USER_SHORT_NAME),
-      delta: {},
-    });
-    expect(rule("host/archestra/mcp__ccd_turn__wrap_up")).toEqual({
-      name: "host/archestra/mcp__ccd_turn__wrap_up",
-      delta: {},
-    });
-    expect(rule("host/archestra/mcp__ccd_turn__update_plan")).toEqual({
-      name: "host/archestra/mcp__ccd_turn__update_plan",
-      delta: {},
-    });
-    expect(
-      governing(archestraMcpBranding.getToolName(TOOL_TODO_WRITE_SHORT_NAME)),
-    ).toEqual(
-      expect.objectContaining({
-        name: UNDECLARED_TOOL_ANNOTATOR,
-        builtin: "archestra",
-        // The model may narrow who reads the result, never ask a person.
-        audiences: ["self", "internal"],
-        marks: [],
-      }),
-    );
-  });
+      expect(
+        governing(
+          archestraMcpBranding.getToolName(TOOL_RUN_COMMAND_SHORT_NAME),
+        ),
+      ).toEqual(expect.objectContaining({ builtin: "archestra" }));
+      expect(
+        rule(archestraMcpBranding.getToolName(TOOL_ASK_USER_SHORT_NAME)),
+      ).toEqual({
+        name: archestraMcpBranding.getToolName(TOOL_ASK_USER_SHORT_NAME),
+        delta: {},
+      });
+      expect(rule("host/archestra/mcp__ccd_turn__wrap_up")).toEqual({
+        name: "host/archestra/mcp__ccd_turn__wrap_up",
+        delta: {},
+      });
+      expect(rule("host/archestra/mcp__ccd_turn__update_plan")).toEqual({
+        name: "host/archestra/mcp__ccd_turn__update_plan",
+        delta: {},
+      });
+      expect(
+        governing(archestraMcpBranding.getToolName(TOOL_TODO_WRITE_SHORT_NAME)),
+      ).toEqual(
+        expect.objectContaining({
+          name: UNDECLARED_TOOL_ANNOTATOR,
+          builtin: "archestra",
+          // The model may narrow who reads the result, never ask a person.
+          audiences: ["self", "internal"],
+          marks: [],
+        }),
+      );
+    },
+  );
 
   test("the claude-code battery's model annotators answer through the archestra builtin under the battery's own mandate", async () => {
     const battery = (await openappaDeclarations.bundledBatteries()).find(

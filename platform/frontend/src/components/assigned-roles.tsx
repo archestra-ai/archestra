@@ -1,11 +1,9 @@
 "use client";
 
-import { getRoleDisplayName } from "@archestra/shared";
-import { getFixedRole } from "@archestra/shared/fixed-roles";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
-import { useRoles } from "@/lib/role.query";
+import { useRoleNames } from "@/lib/hooks/use-role-names";
 
 /**
  * The roles someone holds, in a table cell: the first two by name and a count
@@ -13,25 +11,11 @@ import { useRoles } from "@/lib/role.query";
  * depends on a hover and nothing floats over the table.
  */
 export function AssignedRoles({ role }: { role: string }) {
-  const { data: roles } = useRoles();
+  const roleNames = useRoleNames();
   const [expanded, setExpanded] = useState(false);
 
   // A custom role is stored by identifier; its name is what its author wrote.
-  const customNames = new Map(
-    (roles ?? [])
-      .filter((entry) => !entry.predefined)
-      .map((entry) => [entry.role, entry.name]),
-  );
-  const names = role
-    .split(",")
-    .map((value) => value.trim())
-    .filter(Boolean)
-    .map(
-      (value) =>
-        getFixedRole(value)?.name ??
-        customNames.get(value) ??
-        getRoleDisplayName(value),
-    );
+  const names = roleNames(role);
   const hidden = names.length - MAX_SHOWN;
   const shown = expanded || hidden <= 0 ? names : names.slice(0, MAX_SHOWN);
 

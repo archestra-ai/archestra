@@ -60,7 +60,6 @@ const native = vi.hoisted(() => ({
 vi.mock("@archestra/openappa-rs", () => native);
 vi.mock("@/cache-manager");
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper.
 const server = useMswServer();
 const geminiOrigin = "https://gemini.example.test";
 const bedrockOrigin = "https://bedrock.example.test";
@@ -433,49 +432,49 @@ describe("OpenAPPA on Model Router translated wires", () => {
     expect(forwarded()).not.toContain("delegated trajectory");
   });
 
-  test.for([
-    false,
-    true,
-  ])("admits a foreground subagent's crossed result and gives the model the crossed value (stream=%s)", async (streamed) => {
-    stream = streamed;
-    const { spawn, child } = await runForegroundSubagent({
-      root: "ses_root_b",
-      child: "ses_child_b",
-      value: "CHILD-ANSWER-2",
-    });
-    // Gemini's call ids carry the thought signature on the client's wire.
-    // The streamed Responses translation does not carry it (yet).
-    if (!streamed) expect(spawn.call_id).toMatch(/^gemsig-/);
-    providerRequests.length = 0;
-    script.push(() => ({ text: "Parent done" }));
-    const parent = await responses({
-      session: "ses_root_b",
-      input: [
-        ...spawnHistory(spawn),
-        {
-          type: "function_call_output",
-          call_id: spawn.call_id,
-          output: taskResult(
-            "ses_child_b",
-            carrierFrom(child.body, "CHILD-ANSWER-2"),
-          ),
-        },
-      ],
-    });
-    expect(parent.statusCode, parent.body).toBe(200);
-    expect(outputText(parent.body)).toContain("Parent done");
-    expect(forwarded()).toContain("CHILD-ANSWER-2");
-    expect(forwarded()).not.toContain("UNTRUSTED SUMMARY");
-    expect(forwarded()).not.toContain("finished subagent");
-    expect(events).toContainEqual(
-      expect.objectContaining({
-        event: "tool_result",
-        session_id: `user:${userId}|ses_root_b`,
-        spawned_id: `user:${userId}|ses_root_b:ses_child_b`,
-        output: "CHILD-ANSWER-2",
-      }),
-    );
-  });
+  test.for([false, true])(
+    "admits a foreground subagent's crossed result and gives the model the crossed value (stream=%s)",
+    async (streamed) => {
+      stream = streamed;
+      const { spawn, child } = await runForegroundSubagent({
+        root: "ses_root_b",
+        child: "ses_child_b",
+        value: "CHILD-ANSWER-2",
+      });
+      // Gemini's call ids carry the thought signature on the client's wire.
+      // The streamed Responses translation does not carry it (yet).
+      if (!streamed) expect(spawn.call_id).toMatch(/^gemsig-/);
+      providerRequests.length = 0;
+      script.push(() => ({ text: "Parent done" }));
+      const parent = await responses({
+        session: "ses_root_b",
+        input: [
+          ...spawnHistory(spawn),
+          {
+            type: "function_call_output",
+            call_id: spawn.call_id,
+            output: taskResult(
+              "ses_child_b",
+              carrierFrom(child.body, "CHILD-ANSWER-2"),
+            ),
+          },
+        ],
+      });
+      expect(parent.statusCode, parent.body).toBe(200);
+      expect(outputText(parent.body)).toContain("Parent done");
+      expect(forwarded()).toContain("CHILD-ANSWER-2");
+      expect(forwarded()).not.toContain("UNTRUSTED SUMMARY");
+      expect(forwarded()).not.toContain("finished subagent");
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          event: "tool_result",
+          session_id: `user:${userId}|ses_root_b`,
+          spawned_id: `user:${userId}|ses_root_b:ses_child_b`,
+          output: "CHILD-ANSWER-2",
+        }),
+      );
+    },
+  );
 
   test("admits a background subagent's start acknowledgement and then its crossed result", async () => {
     const { spawn, child } = await runForegroundSubagent({

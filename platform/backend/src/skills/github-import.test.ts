@@ -595,9 +595,12 @@ describe("repository URL parsing", () => {
     "gitlab.com/some-owner/skills",
     "https://gitlab.com/some-owner/skills",
     "www.github.com/some-owner/skills",
-  ])("rejects the non-GitHub host in %s with a clear error", async (repoUrl) => {
-    await expect(discoverSkills({ repoUrl })).rejects.toThrow(
-      /Repository URL must belong to https:\/\/github\.com/,
-    );
-  });
+  ])(
+    "rejects the non-GitHub host in %s with a clear error",
+    async (repoUrl) => {
+      await expect(discoverSkills({ repoUrl })).rejects.toThrow(
+        /Repository URL must belong to https:\/\/github\.com/,
+      );
+    },
+  );
 });

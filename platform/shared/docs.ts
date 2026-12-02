@@ -2,16 +2,9 @@ import { WEBSITE_URL } from "./consts";
 
 export function getDocsBaseUrl(): string {
   if (typeof process !== "undefined" && process.env) {
-    const customDocsUrl =
-      process.env.NEXT_PUBLIC_ARCHESTRA_DOCS_URL ||
-      process.env.ARCHESTRA_DOCS_URL;
+    const customDocsUrl = process.env.ARCHESTRA_DOCS_URL;
     if (customDocsUrl) {
       return customDocsUrl.replace(/\/+$/, "");
-    }
-    const websiteUrl = process.env.NEXT_PUBLIC_WEBSITE_URL;
-    if (websiteUrl) {
-      const base = websiteUrl.replace(/\/+$/, "");
-      return base.endsWith("/docs") ? base : `${base}/docs`;
     }
     if (process.env.NODE_ENV === "test" || process.env.VITEST) {
       return `${WEBSITE_URL}/docs`;
@@ -21,10 +14,7 @@ export function getDocsBaseUrl(): string {
   if (typeof window !== "undefined" && window.location) {
     const host = window.location.hostname || "";
     if (host.startsWith("stack") && host.includes(".localhost")) {
-      const port =
-        (typeof process !== "undefined" &&
-          process.env?.NEXT_PUBLIC_ARCHESTRA_DOCS_PORT) ||
-        `305${host.replace(/^stack(\d+)\..*/, "$1")}`;
+      const port = `305${host.replace(/^stack(\d+)\..*/, "$1")}`;
       return `${window.location.protocol}//${host}:${port}/docs`;
     }
   }
@@ -94,7 +84,7 @@ export const DocsPage = {
   PlatformLlmProxyModelPools: "llm-proxy/model-pools",
   PlatformMastraExample: "integrations/sdks-and-frameworks",
   PlatformMcpGateway: "mcp/gateway",
-  PlatformMigrateYourAgents: "get-started/migrate",
+  PlatformMigrateYourAgents: "agents/migrate-from-openclaw",
   PlatformMsTeams: "agents/triggers-and-channels/ms-teams",
   PlatformN8nExample: "integrations/web-ui-and-automation",
   PlatformObservability: "admin/observability",

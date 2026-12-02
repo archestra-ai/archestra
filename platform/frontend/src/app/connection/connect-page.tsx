@@ -33,9 +33,6 @@ import {
   SlidersHorizontal,
   Wrench,
 } from "lucide-react";
-import dynamic from "next/dynamic";
-import Link from "next/link";
-import { useSearchParams } from "next/navigation";
 import {
   type ComponentProps,
   type ReactNode,
@@ -46,6 +43,7 @@ import {
   useRef,
   useState,
 } from "react";
+import Link from "@/components/link";
 import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -58,7 +56,9 @@ import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useConnectedSignal } from "@/lib/connect-signal";
 import { getFrontendDocsUrl } from "@/lib/docs/docs";
+import dynamic from "@/lib/dynamic";
 import { usePageTitle } from "@/lib/hooks/use-page-title";
+import { useSearchParams } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
 import {
   AfterConnect,
@@ -130,9 +130,8 @@ import { useUpdateUrlParams } from "./use-update-url-params";
 
 // The approval panel is large; the page only needs it for Claude Desktop's
 // installer download, so it loads on demand.
-const ConnectCommandPanel = dynamic(
-  () => import("./connect-command-panel").then((m) => m.ConnectCommandPanel),
-  { ssr: false },
+const ConnectCommandPanel = dynamic(() =>
+  import("./connect-command-panel").then((m) => m.ConnectCommandPanel),
 );
 
 type DialogKind = "servers" | "skills" | "plugins" | "include";
@@ -155,9 +154,9 @@ export function ConnectPage() {
   // the switches below.
   const [picks, setPicks] = useState<ConnectPicks>(DEFAULT_PICKS);
   const connected = useConnectedAgents();
-  // Same access as the Adoption page it links to.
+  // Same access as the Agent connections log it links to.
   const { data: canSeeStatistics } = useHasPermissions(
-    requiredPagePermissionsMap["/adoption"] ?? {},
+    requiredPagePermissionsMap["/connections/logs"] ?? {},
   );
   // Links (connect.md, docs) can open the page on an app. Picks are written
   // back.
@@ -243,7 +242,7 @@ export function ConnectPage() {
                 size="sm"
                 className="shadow-xs dark:bg-background"
               >
-                <Link href="/adoption">
+                <Link href="/connections/logs">
                   <ChartColumn />
                   Statistics
                 </Link>
@@ -1286,14 +1285,24 @@ function guardrailsStatus(
   /** Setup connects this agent to the MCP gateway. */
   gateway: boolean,
 ): {
-  tone?: "ok" | "warn" | "block";
+  tone?: "ok" | "observe" | "warn" | "block";
   label: string;
   detail: string;
 } | null {
-  const { state } = data.guardrails;
+  const { state, observing } = data.guardrails;
   if (state === null) return null;
-  // Three states: Enforced, Not enforced (requests bypass the guardrails and
-  // run without checks) and Blocked.
+  // A reached agent's calls are checked; under Observe they still run.
+  const checked = (detail: string) =>
+    observing
+      ? {
+          tone: "observe" as const,
+          label: "Observe only",
+          detail: `${detail} Under Observe each call is checked and recorded, but not blocked.`,
+        }
+      : { tone: "ok" as const, label: "Enforced", detail };
+  // Four states: Enforced, Observe only (checked and recorded, not blocked),
+  // Not enforced (requests bypass the guardrails and run without checks) and
+  // Blocked.
   if (state === "off")
     return {
       tone: "warn",
@@ -1305,11 +1314,9 @@ function guardrailsStatus(
   // gateway, which approvals also go through: a setup without it adds none.
   if (client.id === "cursor" && !routed)
     return gateway
-      ? {
-          tone: "ok",
-          label: "Enforced",
-          detail: `Each of ${client.label}'s tool calls is checked against your organization's policy, through hooks that setup adds to ${client.label}. ${client.label} keeps its own models and your ${client.label} plan.`,
-        }
+      ? checked(
+          `Each of ${client.label}'s tool calls is checked against your organization's policy, through hooks that setup adds to ${client.label}. ${client.label} keeps its own models and your ${client.label} plan.`,
+        )
       : {
           tone: "warn",
           label: "Not enforced",
@@ -1325,18 +1332,13 @@ function guardrailsStatus(
           : `Guardrails work through the LLM proxy, and it's off for ${client.label}, so its tool calls aren't checked against the policy.`,
     };
   if (client.id === "chatgpt")
-    return {
-      tone: "ok",
-      label: "Enforced",
-      detail:
-        "Each tool call in the desktop app's Work and Codex tabs is checked against your organization's policy. Chats and dots run on OpenAI's servers, so they aren't checked.",
-    };
+    return checked(
+      "Each tool call in the desktop app's Work and Codex tabs is checked against your organization's policy. Chats and dots run on OpenAI's servers, so they aren't checked.",
+    );
   if (GUARDRAILS_NATIVE.has(client.id))
-    return {
-      tone: "ok",
-      label: "Enforced",
-      detail: `Each of ${client.label}'s tool calls is checked against your organization's policy.`,
-    };
+    return checked(
+      `Each of ${client.label}'s tool calls is checked against your organization's policy.`,
+    );
   return state === "block"
     ? {
         tone: "block",
@@ -1479,6 +1481,8 @@ function ProfileCard({
       icon:
         guard.tone === "ok" ? (
           <ShieldCheck className="text-emerald-600 dark:text-emerald-400" />
+        ) : guard.tone === "observe" ? (
+          <ShieldCheck className="text-amber-600 dark:text-amber-400" />
         ) : (
           <ShieldOff
             className={cn(

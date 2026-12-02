@@ -4,21 +4,35 @@ import { ExternalDocsLink } from "@/components/external-docs-link";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { InlineNoticeDetails } from "@/components/ui/inline-notice-details";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import { useFeature } from "@/lib/config/config.query";
 import { getFrontendDocsUrl } from "@/lib/docs/docs";
 import { useK8sCapabilities } from "@/lib/environment.query";
+import { useAppName } from "@/lib/hooks/use-app-name";
 
-/** Shared runtime availability notice for the agent catalog and settings. */
+/**
+ * Shared runtime availability notice for the agent catalog and settings.
+ *
+ * Agent Runtime can be unavailable for two different reasons, and each has
+ * its own fix. With Kubernetes connected, the Agent Sandbox controller is
+ * missing: install it. Without Kubernetes at all there is no cluster to
+ * install anything into, so the notice says that instead, and links to
+ * connecting one.
+ */
 export function AgentRuntimeUnavailableNotice({
   className,
 }: {
   className?: string;
 }) {
+  const appName = useAppName();
   // Capability inspection requires environment:update.
   const { data: canInspectCluster } = useHasPermissions({
     environment: ["update"],
   });
   const { data: capabilities } = useK8sCapabilities(canInspectCluster === true);
   const missingResources = capabilities?.agentSandbox?.missingResources ?? [];
+  const noKubernetes =
+    useFeature("orchestratorK8sRuntime") === false &&
+    missingResources.length === 0;
   const setupDocsUrl = getFrontendDocsUrl(
     `${DocsPage.PlatformAgentRuntime}/setup`,
     "cluster-prerequisites",
@@ -31,11 +45,19 @@ export function AgentRuntimeUnavailableNotice({
     <InlineNotice variant="info" mobileLayout="stacked" className={className}>
       <Info />
       <InlineNoticeText>
-        <span className="font-medium">Some agent options are unavailable.</span>{" "}
+        <span className="font-medium">
+          {noKubernetes
+            ? "Agent Runtime is unavailable."
+            : "Some agent options are unavailable."}
+        </span>{" "}
         <span>
-          {canInspectCluster
-            ? "The Agent Sandbox controller is not installed."
-            : "Ask an administrator to install the Agent Sandbox controller."}
+          {noKubernetes
+            ? canInspectCluster
+              ? `${appName} is not connected to a Kubernetes cluster.`
+              : `Ask an administrator to connect ${appName} to a Kubernetes cluster.`
+            : canInspectCluster
+              ? "The Agent Sandbox controller is not installed."
+              : "Ask an administrator to install the Agent Sandbox controller."}
         </span>
       </InlineNoticeText>
       {canInspectCluster && (
@@ -44,7 +66,7 @@ export function AgentRuntimeUnavailableNotice({
             href={setupDocsUrl}
             className="underline underline-offset-2"
           >
-            Install controller
+            {noKubernetes ? "Set up Kubernetes" : "Install controller"}
           </ExternalDocsLink>
         </span>
       )}

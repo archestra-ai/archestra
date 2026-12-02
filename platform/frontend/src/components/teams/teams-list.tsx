@@ -7,8 +7,15 @@ import {
 } from "@archestra/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Eye, GitBranch, Pencil, Plus, Trash2, Users } from "lucide-react";
-import { usePathname, useRouter } from "next/navigation";
+import {
+  Eye,
+  GitBranch,
+  Info,
+  Pencil,
+  Plus,
+  Trash2,
+  Users,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { useSetSettingsAction } from "@/app/settings/layout";
@@ -35,13 +42,17 @@ import {
 import { BulkActions } from "@/components/ui/bulk-actions-bar";
 import { BulkActionsScope } from "@/components/ui/bulk-actions-context";
 import { createSelectColumn } from "@/components/ui/bulk-select-column";
+import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
+import { InlineNotice } from "@/components/ui/inline-notice";
 import { PermissionButton } from "@/components/ui/permission-button";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { reportBulkOutcome, toBulkOutcome } from "@/lib/bulk-action";
 import { useBulkSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import { useDialogUrlParam } from "@/lib/hooks/use-dialog-url-param";
+import { usePathname, useRouter } from "@/lib/navigation";
+import { describeSubTeamsLeftBehind } from "@/lib/teams/team-hierarchy";
 import {
   useTeam,
   useTeamLabelKeys,
@@ -56,14 +67,17 @@ type Team = archestraApiTypes.GetTeamsResponses["200"]["data"][number];
 type ManagedTeam = archestraApiTypes.GetTeamResponses["200"];
 
 export function TeamsList() {
-  const { searchParams, updateQueryParams } = useDataTableQueryParams();
+  const { searchParams, updateQueryParams, setFilters } =
+    useDataTableQueryParams();
   const router = useRouter();
   const pathname = usePathname();
   const setActionButton = useSetSettingsAction();
   const queryClient = useQueryClient();
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const teamId = searchParams.get("team");
-  const { data: teamFromUrl } = useTeam(teamId ?? undefined);
+  const { data: teamFromUrl, isSuccess: teamFromUrlSettled } = useTeam(
+    teamId ?? undefined,
+  );
   const {
     entity: managedTeam,
     open: openManagementDialog,
@@ -73,6 +87,10 @@ export function TeamsList() {
     entityFromUrl: teamFromUrl ?? null,
     alsoClearOnClose: ["section"],
   });
+  // A link to a team that is gone (or was never visible to this person) has
+  // nothing to open, so the page says so instead of staying silent.
+  const linkedTeamMissing =
+    !!teamId && teamFromUrlSettled && !teamFromUrl && !managedTeam;
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [teamToDelete, setTeamToDelete] = useState<Team | null>(null);
 
@@ -94,6 +112,12 @@ export function TeamsList() {
     includeRelations: false,
     enabled: Boolean(search || labelsParam),
   });
+  // Every team, whatever the filters show: a team's sub-teams count even when
+  // the search hides them.
+  const allTeams = useMemo(
+    () => (search || labelsParam ? hierarchyTeams : (teams ?? [])),
+    [search, labelsParam, hierarchyTeams, teams],
+  );
   const { data: labelKeys } = useTeamLabelKeys();
   const { data: canUpdateTeams = false } = useHasPermissions({
     team: ["update"],
@@ -140,7 +164,7 @@ export function TeamsList() {
       queryClient.invalidateQueries({ queryKey: ["tokens"] });
       setDeleteDialogOpen(false);
       setTeamToDelete(null);
-      toast.success("Team deleted successfully");
+      toast.success("Team deleted");
     },
     onError: (error: Error) => {
       toast.error(error.message || "Failed to delete team");
@@ -159,7 +183,7 @@ export function TeamsList() {
     rows: teams ?? [],
     getId: (team) => team.id,
     filterSignature: JSON.stringify({ search, hasLabelFilters }),
-    matchDescription: search || hasLabelFilters ? "match the filters" : "exist",
+    matchDescription: search || hasLabelFilters ? "match the filters" : null,
   });
 
   // Fans out over the single-item route. Deliberately separate from
@@ -186,21 +210,28 @@ export function TeamsList() {
     }
   };
 
-  useEffect(() => {
-    setActionButton(
+  const createTeamButton = useMemo(
+    () => (
       <PermissionButton
         permissions={{ team: ["create"] }}
         size="sm"
         onClick={() => setCreateDialogOpen(true)}
       >
         <Plus className="h-4 w-4" />
-        Create Team
-      </PermissionButton>,
-    );
+        <span>Create team</span>
+      </PermissionButton>
+    ),
+    [],
+  );
+
+  useEffect(() => {
+    setActionButton(createTeamButton);
 
     return () => setActionButton(null);
-  }, [setActionButton]);
+  }, [setActionButton, createTeamButton]);
 
+  // `DataTable` keeps the fixed columns at these widths and gives the name
+  // the rest, so a long name is cut short instead of widening the table.
   const columns: ColumnDef<Team>[] = [
     createSelectColumn<Team>({
       rowLabel: (team) => `Select ${team.name}`,
@@ -210,19 +241,25 @@ export function TeamsList() {
       id: "name",
       accessorKey: "name",
       header: "Name",
+      size: 220,
+      minSize: 128,
       enableSorting: false,
       cell: ({ row }) => {
         const team = row.original;
         return (
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="font-medium">{team.name}</span>
+          // min-w-0 + truncate: a long name without spaces would otherwise
+          // widen the table and paint over the other columns.
+          <div className="min-w-0">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="min-w-0 truncate font-medium" title={team.name}>
+                {team.name}
+              </span>
               {team.labels && team.labels.length > 0 && (
                 <LabelTags labels={team.labels} />
               )}
             </div>
             {team.description && (
-              <div className="text-xs text-muted-foreground truncate max-w-md">
+              <div className="truncate text-xs text-muted-foreground">
                 {team.description}
               </div>
             )}
@@ -233,19 +270,26 @@ export function TeamsList() {
     {
       id: "parent",
       header: "Parent team",
+      size: 128,
       enableSorting: false,
       cell: ({ row }) => {
         const parentId = row.original.parentId;
         if (!parentId) {
-          return <span className="text-sm text-muted-foreground">Root</span>;
+          return (
+            <span className="text-sm text-muted-foreground">
+              No parent team
+            </span>
+          );
         }
         const parent = [...(teams ?? []), ...hierarchyTeams].find(
           (candidate) => candidate.id === parentId,
         );
         return (
-          <div className="flex items-center gap-2 text-sm">
-            <GitBranch className="h-3.5 w-3.5 text-muted-foreground" />
-            <span className="truncate">{parent?.name ?? "Nested team"}</span>
+          <div className="flex min-w-0 items-center gap-2 text-sm">
+            <GitBranch className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            <span className="min-w-0 truncate" title={parent?.name}>
+              {parent?.name ?? "Nested team"}
+            </span>
           </div>
         );
       },
@@ -253,6 +297,7 @@ export function TeamsList() {
     {
       id: "members",
       header: "Members",
+      size: 88,
       enableSorting: false,
       cell: ({ row }) => {
         // During a rolling update an older backend can answer without
@@ -270,6 +315,7 @@ export function TeamsList() {
       id: "createdAt",
       accessorKey: "createdAt",
       header: "Created",
+      size: 108,
       enableSorting: false,
       cell: ({ row }) => {
         const createdAt = row.original.createdAt;
@@ -284,6 +330,7 @@ export function TeamsList() {
     {
       id: "actions",
       header: "Actions",
+      size: 88,
       enableSorting: false,
       cell: ({ row }) => {
         const team = row.original;
@@ -316,16 +363,25 @@ export function TeamsList() {
           },
         ];
 
-        return <TableRowActions actions={actions} />;
+        // The name makes each button its own: "Edit Platform", not a
+        // column of "Edit"s.
+        return <TableRowActions itemName={team.name} actions={actions} />;
       },
     },
   ];
+
+  const hasActiveFilters = Boolean(search) || hasLabelFilters;
+  const clearFilters = useCallback(
+    () => setFilters({ search: null, labels: null }),
+    [setFilters],
+  );
 
   return (
     <>
       <BulkActionsScope>
         <CollectionFilters>
           <FilterBar
+            onClearFilters={hasActiveFilters ? clearFilters : undefined}
             search={
               <SearchInput
                 isLoading={isLoading}
@@ -347,6 +403,23 @@ export function TeamsList() {
           )}
         </CollectionFilters>
 
+        {linkedTeamMissing && (
+          <InlineNotice variant="info" className="mb-4">
+            <Info />
+            <span className="font-medium">
+              This team doesn&apos;t exist, or was deleted.
+            </span>
+            <Button
+              type="button"
+              variant="link"
+              className="ml-auto h-auto p-0"
+              onClick={() => updateQueryParams({ team: null, section: null })}
+            >
+              <span>Dismiss</span>
+            </Button>
+          </InlineNotice>
+        )}
+
         <BulkActions
           count={selectedTeams.length}
           noun="team"
@@ -366,6 +439,7 @@ export function TeamsList() {
         </BulkActions>
 
         <DataTable
+          urlPagination
           columns={columns}
           data={teams ?? []}
           getRowId={(row) => row.id}
@@ -373,13 +447,15 @@ export function TeamsList() {
           onRowSelectionChange={setRowSelection}
           onPageRowIdsChange={onPageRowIdsChange}
           isLoading={isLoading}
-          hasActiveFilters={Boolean(search) || hasLabelFilters}
-          onClearFilters={() =>
-            updateQueryParams({ search: null, labels: null, page: "1" })
-          }
+          hasActiveFilters={hasActiveFilters}
+          onClearFilters={clearFilters}
           emptyIcon={Users}
-          emptyMessage="No teams found"
+          emptyMessage="No teams yet"
+          filteredEmptyMessage="No teams match your filters"
+          emptyDescription="Teams group people so you can give them access to resources together."
           hideSelectedCount
+          fixedWidthColumnIds={["parent", "members", "createdAt", "actions"]}
+          flexibleColumnIds={["name"]}
         />
       </BulkActionsScope>
 
@@ -394,9 +470,17 @@ export function TeamsList() {
           open={bulkDeleteOpen}
           onOpenChange={setBulkDeleteOpen}
           title="Delete teams"
-          description={`Delete ${selectedTeams.length} ${
-            selectedTeams.length === 1 ? "team" : "teams"
-          }? Members stay in the organization; only the teams go.`}
+          description={[
+            `Delete ${selectedTeams.length} ${
+              selectedTeams.length === 1 ? "team" : "teams"
+            }? Members stay in the organization; only the teams go.`,
+            describeSubTeamsLeftBehind({
+              teams: allTeams,
+              deletedIds: selectedTeams.map((team) => team.id),
+            }),
+          ]
+            .filter(Boolean)
+            .join(" ")}
           isPending={bulkDelete.isPending}
           onConfirm={() => {
             bulkDelete.mutate(selectedTeams, {
@@ -430,8 +514,23 @@ export function TeamsList() {
             setTeamToDelete(null);
           }
         }}
-        title="Delete Team"
-        description={`Are you sure you want to delete "${teamToDelete?.name ?? ""}"? This action cannot be undone.`}
+        title="Delete team"
+        description={
+          <span className="break-words">
+            {[
+              `Are you sure you want to delete "${teamToDelete?.name ?? ""}"?`,
+              teamToDelete
+                ? describeSubTeamsLeftBehind({
+                    teams: allTeams,
+                    deletedIds: [teamToDelete.id],
+                  })
+                : null,
+              "This action cannot be undone.",
+            ]
+              .filter(Boolean)
+              .join(" ")}
+          </span>
+        }
         isPending={deleteMutation.isPending}
         onConfirm={handleDeleteTeam}
       />

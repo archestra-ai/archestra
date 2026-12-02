@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noConsole: standalone script uses console for logging
+// oxlint-disable no-console -- standalone script uses console for logging
 /**
  * Vault Environment Injector
  *

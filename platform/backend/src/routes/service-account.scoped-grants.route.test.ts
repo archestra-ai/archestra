@@ -349,9 +349,8 @@ describe("service account object grants", () => {
    * otherwise refuse the create for the wrong reason.
    */
   async function makeCreateOnlyRole() {
-    const { default: OrganizationRoleModel } = await import(
-      "@/models/organization-role"
-    );
+    const { default: OrganizationRoleModel } =
+      await import("@/models/organization-role");
     const role = await OrganizationRoleModel.create({
       organizationId,
       role: "service-account-creator",

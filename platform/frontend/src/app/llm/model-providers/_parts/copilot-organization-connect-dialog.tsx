@@ -1,7 +1,6 @@
 "use client";
 
 import { ArrowLeft, CircleAlert, ExternalLink } from "lucide-react";
-import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { SetupStepper } from "@/components/git/git-setup-chrome";
 import { AccessNote } from "@/components/github-app-setup/access-summary";
@@ -25,6 +24,7 @@ import { ManifestRow } from "@/components/github-app-setup/manifest-row";
 import type { PrivateKeyStatus } from "@/components/github-app-setup/private-key-drop";
 import { shortGithubAppError } from "@/components/github-app-setup/short-error";
 import { GitHubConnectButton } from "@/components/github-connect-button";
+import Link from "@/components/link";
 import { ResourceAccessSection } from "@/components/resource-access-section";
 import { StandardDialog } from "@/components/standard-dialog";
 import { Button } from "@/components/ui/button";
@@ -608,10 +608,10 @@ export function CopilotOrganizationConnectDialog({
           <AccessNote>
             {`The App can only make Copilot requests, billed to ${organization}. Set a spending cap in `}
             <Link
-              href="/llm/limits"
+              href="/llm/costs"
               className="underline underline-offset-4 hover:text-foreground"
             >
-              Cost Controls
+              Costs & Limits
             </Link>
             .
           </AccessNote>

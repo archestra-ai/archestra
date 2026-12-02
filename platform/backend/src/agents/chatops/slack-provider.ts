@@ -752,7 +752,7 @@ class SlackProvider implements ChatOpsProvider {
       // Slack rejects an empty `markdown` block, so a chunk left blank (a reply
       // that was nothing but an echoed footer) contributes no body block and
       // renders as the footer alone.
-      // biome-ignore lint/suspicious/noExplicitAny: Block Kit types are complex; shape is correct
+      // oxlint-disable-next-line typescript/no-explicit-any -- Block Kit types are complex; shape is correct
       const blocks: any[] = chunkText.trim()
         ? [{ type: "markdown", text: chunkText }]
         : [];
@@ -1160,7 +1160,7 @@ class SlackProvider implements ChatOpsProvider {
       const postArgs = {
         channel: params.message.channelId,
         text: fallbackText,
-        // biome-ignore lint/suspicious/noExplicitAny: Block Kit types are complex; shape is correct
+        // oxlint-disable-next-line typescript/no-explicit-any -- Block Kit types are complex; shape is correct
         blocks: blocks as any,
         ...(params.message.threadId
           ? { thread_ts: params.message.threadId }
@@ -1176,7 +1176,7 @@ class SlackProvider implements ChatOpsProvider {
         channel: params.message.channelId,
         user: params.message.senderId,
         text: fallbackText,
-        // biome-ignore lint/suspicious/noExplicitAny: Block Kit types are complex; shape is correct
+        // oxlint-disable-next-line typescript/no-explicit-any -- Block Kit types are complex; shape is correct
         blocks: blocks as any,
       });
     }
@@ -1828,7 +1828,7 @@ class SlackProvider implements ChatOpsProvider {
       }
     }
 
-    // biome-ignore lint/suspicious/noExplicitAny: Block Kit types are complex; shape is correct
+    // oxlint-disable-next-line typescript/no-explicit-any -- Block Kit types are complex; shape is correct
     const blocks: any[] = [
       {
         type: "section",

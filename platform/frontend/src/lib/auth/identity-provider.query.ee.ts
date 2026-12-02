@@ -1,5 +1,11 @@
 import { archestraApiSdk, type archestraApiTypes } from "@archestra/shared";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  type Query,
+  type QueryClient,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   useEnterpriseFeature,
@@ -126,7 +132,9 @@ export function useIdentityProviderLatestIdTokenClaims(id: string | undefined) {
 /**
  * Create identity provider
  */
-export function useCreateIdentityProvider() {
+export function useCreateIdentityProvider(
+  showFieldError?: (error: unknown) => boolean,
+) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (
@@ -137,7 +145,7 @@ export function useCreateIdentityProvider() {
           body: data,
         });
       if (error) {
-        handleApiError(error);
+        handleApiError(error, { toastOnError: !showFieldError?.(error) });
         return null;
       }
       return createdProvider;
@@ -145,7 +153,7 @@ export function useCreateIdentityProvider() {
     onSuccess: (data) => {
       if (!data) return;
       queryClient.invalidateQueries({ queryKey: identityProviderKeys.all });
-      toast.success("Identity provider created successfully");
+      toast.success("Identity provider created");
     },
   });
 }
@@ -180,7 +188,7 @@ export function useUpdateIdentityProvider() {
       queryClient.invalidateQueries({
         queryKey: identityProviderKeys.details(),
       });
-      toast.success("Identity provider updated successfully");
+      toast.success("Identity provider updated");
     },
   });
 }
@@ -201,10 +209,53 @@ export function useDeleteIdentityProvider() {
       }
       return data;
     },
-    onSuccess: (data) => {
+    onSuccess: (data, id) => {
       if (!data) return;
-      queryClient.invalidateQueries({ queryKey: identityProviderKeys.all });
-      toast.success("Identity provider deleted successfully");
+      // Everything under the key except the deleted provider's own queries.
+      // Its edit dialog is still mounted at this point, so refetching them
+      // only fetches two 404s, one of which was shown as "Identity provider
+      // not found" beside the success toast.
+      queryClient.invalidateQueries({
+        queryKey: identityProviderKeys.all,
+        predicate: (query) => !query.queryKey.includes(id),
+      });
+      removeQueriesOnceUnobserved(
+        queryClient,
+        (query) =>
+          query.queryKey[0] === identityProviderKeys.all[0] &&
+          query.queryKey.includes(id),
+      );
+      toast.success("Identity provider deleted");
     },
+  });
+}
+
+/**
+ * Drops queries of a record that no longer exists as soon as nothing reads
+ * them. Removing them while a component still does (the edit dialog, for the
+ * moment it takes to close) would only make that component ask again, for a
+ * record that answers 404.
+ */
+function removeQueriesOnceUnobserved(
+  queryClient: QueryClient,
+  matches: (query: Query) => boolean,
+) {
+  const cache = queryClient.getQueryCache();
+  const removeUnobserved = () => {
+    const left = cache.findAll({ predicate: matches });
+    for (const query of left) {
+      if (query.getObserversCount() === 0) cache.remove(query);
+    }
+    return left.every((query) => query.getObserversCount() === 0);
+  };
+  if (removeUnobserved()) return;
+  const unsubscribe = cache.subscribe((event) => {
+    if (
+      event.type === "observerRemoved" &&
+      matches(event.query) &&
+      removeUnobserved()
+    ) {
+      unsubscribe();
+    }
   });
 }

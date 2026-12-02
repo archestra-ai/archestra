@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
 import type { Exec } from "@kubernetes/client-node";
 import { afterEach, expect, test, vi } from "vitest";
 import type WebSocket from "ws";
@@ -19,20 +20,20 @@ test("returns the full successful output, without leaking stderr", async () => {
   expect(boundary.terminate).toHaveBeenCalledOnce();
 });
 
-test.each([
-  "stdout",
-  "stderr",
-])("bounds %s even before connection resolves", async (stream) => {
-  const boundary = connection();
-  boundary.exec.mockImplementation(async (...args) => {
-    args[stream === "stdout" ? 4 : 5]?.write("12345");
-    return boundary.socket;
-  });
-  await expect(run(boundary, { maxOutputBytes: 4 })).rejects.toThrow(
-    "output limit",
-  );
-  expect(boundary.terminate).toHaveBeenCalledOnce();
-});
+test.each(["stdout", "stderr"])(
+  "bounds %s even before connection resolves",
+  async (stream) => {
+    const boundary = connection();
+    boundary.exec.mockImplementation(async (...args) => {
+      args[stream === "stdout" ? 4 : 5]?.write("12345");
+      return boundary.socket;
+    });
+    await expect(run(boundary, { maxOutputBytes: 4 })).rejects.toThrow(
+      "output limit",
+    );
+    expect(boundary.terminate).toHaveBeenCalledOnce();
+  },
+);
 
 test("times out an exec handshake and closes a late connection", async () => {
   vi.useFakeTimers();
@@ -82,13 +83,16 @@ test.each([
     error: { code: "SYNTHETIC_PRIVATE_VALUE" },
     target: { authorization: "synthetic-token" },
   },
-])("bounds unknown connection rejections without reporting success", async (error) => {
-  const boundary = connection();
-  boundary.exec.mockRejectedValue(error);
-  await expect(run(boundary)).rejects.toThrow(
-    /^Agent Runtime exec connection failed$/,
-  );
-});
+])(
+  "bounds unknown connection rejections without reporting success",
+  async (error) => {
+    const boundary = connection();
+    boundary.exec.mockRejectedValue(error);
+    await expect(run(boundary)).rejects.toThrow(
+      /^Agent Runtime exec connection failed$/,
+    );
+  },
+);
 
 test("preserves existing Error rejections", async () => {
   const boundary = connection();
@@ -156,6 +160,44 @@ test("bounds a streaming transfer that never finishes", async () => {
   const result = expect(completed).rejects.toThrow("timed out");
   await vi.advanceTimersByTimeAsync(100);
   await result;
+});
+
+test("input that fails mid-stream ends the command with that failure", async () => {
+  const boundary = connection();
+  const stdin = new PassThrough();
+  const result = expect(
+    execAgentRuntimeCommand({
+      exec: boundary,
+      namespace: "test",
+      podName: "workspace",
+      container: "agent-runtime",
+      command: ["cat"],
+      stdin,
+    }),
+  ).rejects.toThrow("digest mismatch");
+  await Promise.resolve();
+  stdin.destroy(new Error("digest mismatch"));
+  await result;
+  expect(boundary.terminate).toHaveBeenCalledOnce();
+});
+
+test("input that failed before the command started ends it with that failure", async () => {
+  const boundary = connection();
+  const stdin = new PassThrough();
+  stdin.on("error", () => {});
+  stdin.destroy(new Error("caller went away"));
+  // The failure has been emitted and is gone by the time the command starts.
+  await new Promise((resolve) => setImmediate(resolve));
+  await expect(
+    execAgentRuntimeCommand({
+      exec: boundary,
+      namespace: "test",
+      podName: "workspace",
+      container: "agent-runtime",
+      command: ["cat"],
+      stdin,
+    }),
+  ).rejects.toThrow("caller went away");
 });
 
 function connection() {

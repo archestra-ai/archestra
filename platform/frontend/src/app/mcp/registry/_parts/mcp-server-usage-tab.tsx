@@ -11,7 +11,6 @@ import {
   Search,
   Users,
 } from "lucide-react";
-import Link from "next/link";
 import {
   type RefObject,
   useCallback,
@@ -25,6 +24,7 @@ import {
   agentDetailHref,
   agentPageKindForType,
 } from "@/components/agent-pages/agent-page-config";
+import Link from "@/components/link";
 import { QueryLoadError } from "@/components/query-load-error";
 import { scopeLabel } from "@/components/scope-vocabulary";
 import { Button } from "@/components/ui/button";
@@ -597,7 +597,6 @@ function useScrollEdges(
         : { atStart, atEnd },
     );
   }, [ref]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure when the card count changes
   useEffect(() => {
     const el = ref.current;
     if (!el) return;

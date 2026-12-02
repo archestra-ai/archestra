@@ -88,14 +88,14 @@ export function AgentAccountOptions({
   const only = options.length === 1 ? options[0] : null;
   const noneSelected = !only && options.every((option) => !option.checked);
   return (
-    <div className="space-y-2">
+    <div className="space-y-3">
       {meaning && !only && (
         <FieldDescription id={`${id}-meaning`}>{meaning}</FieldDescription>
       )}
       {/* One card per option. The card's head is the option itself; while it
           is on, what it needs set up sits in the same card, under a hairline,
           so nothing belonging to one option reads as another's. */}
-      {/* biome-ignore lint/a11y/useSemanticElements: a fieldset would nest inside the form's own fieldsets, which disable their descendants. */}
+      {/* oxlint-disable-next-line archestra/use-semantic-elements -- a fieldset would nest inside the form's own fieldsets, which disable their descendants. */}
       <div role="group" aria-label={label} className="flex flex-col gap-3">
         {options.map((option) => {
           const text = (
@@ -251,8 +251,8 @@ export function AgentAccountWays({
 
 /**
  * Who chooses while both ways are open. On an agent each person chooses for
- * their own runs. On a runtime's settings each agent does: the runtime leaves
- * the accounts to whoever builds an agent on it.
+ * their own runs, on the agent's page. On a runtime's settings the people
+ * who create or edit an agent on it choose what that agent allows.
  */
 export type AccountChooser = "person" | "agent";
 
@@ -260,13 +260,13 @@ export type AccountChooser = "person" | "agent";
 export function accountWaysMeaning(
   ways: Record<AccountWay, boolean>,
   /** What the company's way is called where it is not an API key. */
-  company = "a company API key",
+  company = "an API key",
   chooser: AccountChooser = "person",
 ): string {
   return ways.subscription && ways.provider
     ? chooser === "agent"
-      ? `Each agent chooses between personal subscriptions and ${company}.`
-      : `Each person chooses between their own subscription and ${company}.`
+      ? `People who create or edit an agent on this runtime choose whether it allows personal subscriptions, ${company}, or both.`
+      : `If both ${company} and a subscription are selected, each person can choose what to use.`
     : ways.subscription
       ? "Locked to each user's personal subscription"
       : ways.provider

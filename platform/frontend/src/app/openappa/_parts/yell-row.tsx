@@ -15,10 +15,10 @@ import {
   ShieldOff,
   UserRound,
 } from "lucide-react";
-import Link from "next/link";
 import type { ReactNode } from "react";
 import { toast } from "sonner";
 import { CreatedByCell } from "@/components/created-by-cell";
+import Link from "@/components/link";
 import { TableRowActions } from "@/components/table-row-actions";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {

@@ -81,23 +81,26 @@ describe("createFastifyInstance", () => {
       [409, "Resource conflict", "api_conflict_error"],
       [429, "Slow down", "api_rate_limit_error"],
       [418, "I'm a teapot", "unknown_api_error"],
-    ])("maps ApiError %i to its error type", async (statusCode, message, type) => {
-      const app = createFastifyInstance();
+    ])(
+      "maps ApiError %i to its error type",
+      async (statusCode, message, type) => {
+        const app = createFastifyInstance();
 
-      app.get(`/test-${statusCode}`, async () => {
-        throw new ApiError(statusCode, message);
-      });
+        app.get(`/test-${statusCode}`, async () => {
+          throw new ApiError(statusCode, message);
+        });
 
-      const response = await app.inject({
-        method: "GET",
-        url: `/test-${statusCode}`,
-      });
+        const response = await app.inject({
+          method: "GET",
+          url: `/test-${statusCode}`,
+        });
 
-      expect(response.statusCode).toBe(statusCode);
-      expect(response.json()).toEqual({
-        error: { message, type },
-      });
-    });
+        expect(response.statusCode).toBe(statusCode);
+        expect(response.json()).toEqual({
+          error: { message, type },
+        });
+      },
+    );
 
     // Without this the client only knows it was throttled, not for how long, so
     // it falls back to its own escalating backoff — minutes of waiting for a
@@ -208,41 +211,41 @@ describe("createFastifyInstance", () => {
       });
     });
 
-    test.each([
-      "/v1/ollama",
-      "/v1/ollama-native",
-    ])("returns 503 when the real passthrough proxy at %s cannot connect", async (prefix) => {
-      const fastifyHttpProxy = (await import("@fastify/http-proxy")).default;
-      const { errors } = await import("undici");
-      const app = createFastifyInstance();
-      try {
-        await app.register(fastifyHttpProxy, {
-          upstream: "http://provider.example",
-          prefix,
-          undici: {
-            connect: (_options, callback) => {
-              queueMicrotask(() =>
-                callback(new errors.ConnectTimeoutError(), null),
-              );
+    test.each(["/v1/ollama", "/v1/ollama-native"])(
+      "returns 503 when the real passthrough proxy at %s cannot connect",
+      async (prefix) => {
+        const fastifyHttpProxy = (await import("@fastify/http-proxy")).default;
+        const { errors } = await import("undici");
+        const app = createFastifyInstance();
+        try {
+          await app.register(fastifyHttpProxy, {
+            upstream: "http://provider.example",
+            prefix,
+            undici: {
+              connect: (_options, callback) => {
+                queueMicrotask(() =>
+                  callback(new errors.ConnectTimeoutError(), null),
+                );
+              },
             },
-          },
-        });
-        const response = await app.inject({
-          method: "GET",
-          url: `${prefix}/models`,
-        });
-        expect(response.statusCode).toBe(503);
-        expect(response.json()).toEqual({
-          error: {
-            message:
-              "Could not connect to the model provider. Check its base URL and network access, then retry.",
-            type: "api_service_unavailable_error",
-          },
-        });
-      } finally {
-        await app.close();
-      }
-    });
+          });
+          const response = await app.inject({
+            method: "GET",
+            url: `${prefix}/models`,
+          });
+          expect(response.statusCode).toBe(503);
+          expect(response.json()).toEqual({
+            error: {
+              message:
+                "Could not connect to the model provider. Check its base URL and network access, then retry.",
+              type: "api_service_unavailable_error",
+            },
+          });
+        } finally {
+          await app.close();
+        }
+      },
+    );
 
     test("reports a connect timeout outside the provider routes as an upstream failure", async () => {
       const app = createFastifyInstance();
@@ -272,19 +275,22 @@ describe("createFastifyInstance", () => {
         "FST_REPLY_FROM_INTERNAL_SERVER_ERROR",
         "Unexpected failure",
       ],
-    ])("keeps unrelated errors as internal failures at %s", async (url, code, message) => {
-      const app = createFastifyInstance();
-      try {
-        app.get(url, async () => {
-          throw Object.assign(new Error(message), { code, statusCode: 500 });
-        });
-        const response = await app.inject({ method: "GET", url });
-        expect(response.statusCode).toBe(500);
-        expect(response.json().error.type).toBe("api_internal_server_error");
-      } finally {
-        await app.close();
-      }
-    });
+    ])(
+      "keeps unrelated errors as internal failures at %s",
+      async (url, code, message) => {
+        const app = createFastifyInstance();
+        try {
+          app.get(url, async () => {
+            throw Object.assign(new Error(message), { code, statusCode: 500 });
+          });
+          const response = await app.inject({ method: "GET", url });
+          expect(response.statusCode).toBe(500);
+          expect(response.json().error.type).toBe("api_internal_server_error");
+        } finally {
+          await app.close();
+        }
+      },
+    );
 
     test("maps transient database connectivity errors to a retryable 503", async () => {
       const app = createFastifyInstance();
@@ -336,26 +342,29 @@ describe("createFastifyInstance", () => {
         "203.0.113.10:443",
         " (ECONNREFUSED)",
       ],
-    ])("names the unreachable host instead of blaming the database for %s", async (_kind, thrown, host, code) => {
-      const app = createFastifyInstance();
-      app.get("/test-outbound-unreachable", async () => {
-        throw thrown;
-      });
+    ])(
+      "names the unreachable host instead of blaming the database for %s",
+      async (_kind, thrown, host, code) => {
+        const app = createFastifyInstance();
+        app.get("/test-outbound-unreachable", async () => {
+          throw thrown;
+        });
 
-      const response = await app.inject({
-        method: "GET",
-        url: "/test-outbound-unreachable",
-      });
+        const response = await app.inject({
+          method: "GET",
+          url: "/test-outbound-unreachable",
+        });
 
-      expect(response.statusCode).toBe(503);
-      expect(response.json()).toEqual({
-        error: {
-          message: `Could not connect to ${host}${code}. Check that the network egress policy allows this host and that the service is reachable, then retry.`,
-          type: "api_service_unavailable_error",
-        },
-      });
-      await app.close();
-    });
+        expect(response.statusCode).toBe(503);
+        expect(response.json()).toEqual({
+          error: {
+            message: `Could not connect to ${host}${code}. Check that the network egress policy allows this host and that the service is reachable, then retry.`,
+            type: "api_service_unavailable_error",
+          },
+        });
+        await app.close();
+      },
+    );
 
     test("names the host of a native fetch whose connection was reset", async () => {
       // A peer (or an egress policy) that resets the socket: fetch's cause is a
@@ -500,26 +509,29 @@ describe("createFastifyInstance", () => {
         "canceling statement due to statement timeout",
         "Database query timed out. Retry; if it continues, ask an administrator to check database load.",
       ],
-    ])("gives an actionable response for database %s without exposing SQL", async (_kind, cause, message) => {
-      const app = createFastifyInstance();
-      app.get("/test-db-capacity", async () => {
-        throw new Error('Failed query: select "secret" from "secrets"', {
-          cause: new Error(cause),
+    ])(
+      "gives an actionable response for database %s without exposing SQL",
+      async (_kind, cause, message) => {
+        const app = createFastifyInstance();
+        app.get("/test-db-capacity", async () => {
+          throw new Error('Failed query: select "secret" from "secrets"', {
+            cause: new Error(cause),
+          });
         });
-      });
 
-      const response = await app.inject({
-        method: "GET",
-        url: "/test-db-capacity",
-      });
+        const response = await app.inject({
+          method: "GET",
+          url: "/test-db-capacity",
+        });
 
-      expect(response.statusCode).toBe(503);
-      expect(response.json()).toEqual({
-        error: { message, type: "api_service_unavailable_error" },
-      });
-      expect(response.body).not.toContain("select");
-      await app.close();
-    });
+        expect(response.statusCode).toBe(503);
+        expect(response.json()).toEqual({
+          error: { message, type: "api_service_unavailable_error" },
+        });
+        expect(response.body).not.toContain("select");
+        await app.close();
+      },
+    );
 
     test("handles standard Error objects correctly", async () => {
       const app = createFastifyInstance();
@@ -936,6 +948,30 @@ describe("createFastifyInstance", () => {
       );
 
       loggerInfoSpy.mockRestore();
+    });
+
+    test("logs a 401 at debug level", async () => {
+      const app = createFastifyInstance();
+      const loggerInfoSpy = vi.spyOn(app.log, "info");
+      const loggerDebugSpy = vi.spyOn(app.log, "debug");
+
+      app.get("/test-401-logging", async () => {
+        throw new ApiError(401, "Unauthenticated");
+      });
+
+      await app.inject({ method: "GET", url: "/test-401-logging" });
+
+      expect(loggerDebugSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ error: "Unauthenticated", statusCode: 401 }),
+        "HTTP 40x request error occurred",
+      );
+      expect(loggerInfoSpy).not.toHaveBeenCalledWith(
+        expect.anything(),
+        "HTTP 40x request error occurred",
+      );
+
+      loggerInfoSpy.mockRestore();
+      loggerDebugSpy.mockRestore();
     });
 
     test("logs unknown 4xx status codes at info level", async () => {

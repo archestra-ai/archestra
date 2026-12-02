@@ -3,10 +3,10 @@ title: LLM Proxy Authentication
 sidebarTitle: Authentication
 description: How apps, agents, and people sign in to the LLM Proxy, and whose provider key each call uses
 order: 1
-lastUpdated: 2026-11-19
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Every call to the proxy carries an Archestra credential, so each request in the logs names an app or a person. A call with only a provider key is rejected.
 
@@ -134,7 +134,9 @@ For an app where people sign in. Each call uses that person's provider keys, cos
 
 ## Identity Provider JWT
 
-Already signed in to Okta or Entra ID? Send that token. Each call uses that person's provider keys. Identity providers are an Enterprise feature. See [Pricing](/pricing).
+Already signed in to Okta or Entra ID? Send that token. Each call uses that person's provider keys.
+
+:::enterprise identity providers:::
 
 1. Add your OIDC provider under **Settings → Identity Providers**.
 2. On **LLM Proxy**, under **Identity provider**, pick it. You need [`llmProxy:update`](/docs/reference/permissions#llmProxy:update).

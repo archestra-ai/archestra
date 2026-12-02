@@ -14,9 +14,13 @@ import {
   vi,
 } from "vitest";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import { useFeature } from "@/lib/config/config.query";
+import { useAppName } from "@/lib/hooks/use-app-name";
 import { AgentRuntimeUnavailableNotice } from "./agent-runtime-unavailable-notice";
 
 vi.mock("@/lib/auth/auth.query");
+vi.mock("@/lib/config/config.query");
+vi.mock("@/lib/hooks/use-app-name");
 
 const API_ORIGIN = "http://localhost:9000";
 const inspectCluster = vi.fn();
@@ -40,6 +44,9 @@ beforeEach(() => {
   vi.mocked(useHasPermissions).mockReturnValue({ data: true } as ReturnType<
     typeof useHasPermissions
   >);
+  vi.mocked(useAppName).mockReturnValue("Acme");
+  // Kubernetes is connected unless a test says otherwise.
+  vi.mocked(useFeature).mockReturnValue(true);
 });
 afterEach(() => server.resetHandlers());
 afterAll(() => {
@@ -87,6 +94,55 @@ describe("Agent Runtime unavailable notice", () => {
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
     expect(inspectCluster).not.toHaveBeenCalled();
+  });
+
+  it("names the missing cluster, not a missing controller, when there is no Kubernetes at all", async () => {
+    // Nothing can be installed into a cluster that is not there, so
+    // "Install controller" was the wrong fix and "some options" the wrong
+    // extent: the whole page is unavailable.
+    vi.mocked(useFeature).mockImplementation((feature) =>
+      feature === "orchestratorK8sRuntime" ? false : undefined,
+    );
+    server.use(
+      http.get(`${API_ORIGIN}/api/k8s/capabilities`, () =>
+        HttpResponse.json({
+          agentSandbox: {
+            installed: false,
+            missingResources: [],
+            message:
+              "Kubernetes capabilities could not be inspected. Agent Runtime is unavailable until Kubernetes access is configured.",
+          },
+        }),
+      ),
+    );
+    renderNotice();
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Agent Runtime is unavailable. Acme is not connected to a Kubernetes cluster.",
+    );
+    expect(
+      screen.getByRole("link", { name: /Set up Kubernetes/ }),
+    ).toHaveAttribute(
+      "href",
+      expect.stringContaining("agents/runtime/setup#cluster-prerequisites"),
+    );
+    expect(screen.getByRole("alert")).not.toHaveTextContent("controller");
+    await screen.findByRole("button", { name: "Show details" });
+  });
+
+  it("tells a member to ask for Kubernetes when there is none", () => {
+    vi.mocked(useFeature).mockImplementation((feature) =>
+      feature === "orchestratorK8sRuntime" ? false : undefined,
+    );
+    vi.mocked(useHasPermissions).mockReturnValue({ data: false } as ReturnType<
+      typeof useHasPermissions
+    >);
+    renderNotice();
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Agent Runtime is unavailable. Ask an administrator to connect Acme to a Kubernetes cluster.",
+    );
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 
   it("shows the inspection failure without inventing missing resources", async () => {

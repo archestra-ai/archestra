@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noExplicitAny: test
+// oxlint-disable typescript/no-explicit-any -- test
 import * as fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";

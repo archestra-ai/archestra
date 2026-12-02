@@ -2,7 +2,6 @@
 
 import type { SupportedProvider } from "@archestra/shared";
 import { Info, Plus, X } from "lucide-react";
-import Link from "next/link";
 import { type ReactNode, useMemo, useState } from "react";
 import {
   isSubscriptionKey,
@@ -12,6 +11,7 @@ import {
   useKeyOwnerLabel,
   useModelIdsByKey,
 } from "@/components/credential-billing/provider-key-data";
+import Link from "@/components/link";
 import type { LlmProviderApiKeyResponse } from "@/components/llm-provider-api-key-form";
 import { ProviderIcon } from "@/components/provider-icon";
 import type { ProviderApiKeyMappings } from "@/components/provider-key-mappings-field";
@@ -489,7 +489,7 @@ function NoModelsInfo({ label }: { label: string }) {
   );
 }
 
-function PrimaryBadge() {
+export function PrimaryBadge() {
   return (
     <span className="shrink-0 rounded bg-muted px-1.5 py-px font-semibold text-[10px] text-muted-foreground uppercase tracking-wide">
       Primary
@@ -513,7 +513,7 @@ function PrimaryNote({ notPrimaryCount }: { notPrimaryCount: number }) {
 }
 
 /** No provider key the caller can use yet: where to get one. */
-function NoProviderKeys() {
+export function NoProviderKeys() {
   return (
     <div className="space-y-3">
       <p className="text-sm text-muted-foreground">

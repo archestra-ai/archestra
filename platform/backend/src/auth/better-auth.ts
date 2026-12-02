@@ -9,6 +9,7 @@ import {
   DEFAULT_APP_NAME,
   emailMatchesAllowedIdentityProviderDomains,
   getEmailDomain,
+  getEmailLengthProblem,
   OAUTH_PAGES,
   OAUTH_SCOPES,
 } from "@archestra/shared";
@@ -58,6 +59,7 @@ import InvitationModel from "@/models/invitation";
 import McpServerModel from "@/models/mcp-server";
 import MemberModel from "@/models/member";
 import OrganizationRoleModel from "@/models/organization-role";
+import { port } from "@/models/ports";
 import SessionModel from "@/models/session";
 import SkillModel from "@/models/skill";
 import UserModel from "@/models/user";
@@ -75,15 +77,15 @@ import { devAutoLoginPlugin } from "./dev-auto-login";
 // SSO config is always loaded. The middleware in src/middleware.ts and the
 // runtime checks below gate access via enterpriseTier so the small-team free
 // tier can enable SSO without the license env var.
-// biome-ignore lint/style/noRestrictedImports: dual-licensed at request time
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed at request time
 import { ssoConfig, syncSsoRole, syncSsoTeams } from "./idp.ee";
 import { linkedIdentityProviderPlugin } from "./linked-idp";
 import { hashOauthClientSecret } from "./oauth-client-secret";
-// biome-ignore lint/style/noRestrictedImports: runtime-gated EE callback adapter
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE callback adapter
 import { withSsoEmailReconciliation } from "./sso-email-reconciliation.ee";
-// biome-ignore lint/style/noRestrictedImports: runtime-gated EE callback adapter
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE callback adapter
 import { withSsoSoftDeletedBlock } from "./sso-soft-deleted.ee";
-// biome-ignore lint/style/noRestrictedImports: runtime-gated EE callback adapter
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE callback adapter
 import { withSsoSubjectBinding } from "./sso-subject-binding.ee";
 
 // SPDX-SnippetEnd
@@ -482,6 +484,23 @@ export const auth = betterAuth({
       },
       delete: {
         before: async (user: { id: string }) => {
+          // Shared resources go to an admin before anything below deletes the
+          // personal ones and `author_id` nulls on the rest.
+          try {
+            const handoff = await port("ownedResourceHandoff");
+            for (const organizationId of await MemberModel.findOrganizationIdsByUserId(
+              user.id,
+            ))
+              await handoff.handOffSharedResources({
+                userId: user.id,
+                organizationId,
+              });
+          } catch (error) {
+            logger.error(
+              { err: error, userId: user.id },
+              "[databaseHooks:user] Failed to hand off shared resources",
+            );
+          }
           // The agents.author_id FK uses ON DELETE SET NULL so non-personal agents
           // keep their authorship history. Personal MCP gateways must NOT survive
           // the user — the deletion guard in routes/agent.ts blocks DELETE while
@@ -1328,10 +1347,9 @@ export async function handleBeforeHook(ctx: HookEndpointContext) {
       requestUrl: beforeRequest?.url,
     });
     if (providerId) {
-      const { default: IdentityProviderModel } = await import(
-        // biome-ignore lint/style/noRestrictedImports: runtime-gated EE model import
-        "@/models/identity-provider.ee"
-      );
+      const { default: IdentityProviderModel } =
+        // oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
+        await import("@/models/identity-provider.ee");
       const provider = await IdentityProviderModel.findByProviderId(providerId);
       if (provider && !provider.organizationId) {
         throw new APIError("FORBIDDEN", {
@@ -1596,6 +1614,13 @@ export async function handleBeforeHook(ctx: HookEndpointContext) {
       throw new APIError("BAD_REQUEST", {
         message: "Invalid email format",
       });
+    }
+
+    // An address no mail server accepts would sit in the list as an
+    // invitation nobody can receive.
+    const emailLengthProblem = getEmailLengthProblem(body.email);
+    if (emailLengthProblem) {
+      throw new APIError("BAD_REQUEST", { message: emailLengthProblem });
     }
 
     // Same no-escalation subset rule as update-member: the invited role is
@@ -2179,9 +2204,12 @@ export async function handleAfterHook(ctx: HookEndpointContext) {
     // otherwise a failed removal would still write a member.deleted audit row
     // and purge a member's personal resources.
     if (stash && !(await membershipStillExists(stash))) {
+      // The admin who removed the member receives their shared resources.
+      let actorUserId: string | null = null;
       try {
         const headers = new Headers(request.headers as HeadersInit);
         const resolved = await auth.api.getSession({ headers });
+        actorUserId = resolved?.user?.id ?? null;
         if (resolved?.user && resolved?.session) {
           await AuditLogModel.create({
             organizationId: stash.organizationId,
@@ -2228,7 +2256,10 @@ export async function handleAfterHook(ctx: HookEndpointContext) {
           "[auth] failed to sync system role after member removal",
         );
       }
-      await cleanupAfterMembershipRemoval(stash);
+      await cleanupAfterMembershipRemoval({
+        ...stash,
+        recipientId: actorUserId,
+      });
       await openappaBatteriesService.recompileOrganizations([
         stash.organizationId,
       ]);
@@ -2701,10 +2732,9 @@ async function assertSsoEmailDomainAllowed(params: {
   userId: string;
   sessionId: string;
 }) {
-  const { default: IdentityProviderModel } = await import(
-    // biome-ignore lint/style/noRestrictedImports: runtime-gated EE model import
-    "@/models/identity-provider.ee"
-  );
+  const { default: IdentityProviderModel } =
+    // oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
+    await import("@/models/identity-provider.ee");
   const provider = await IdentityProviderModel.findByProviderId(
     params.providerId,
   );

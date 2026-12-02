@@ -2,10 +2,10 @@
 title: Knowledge (RAG)
 description: Give agents and MCP clients cited answers from connected sources and uploaded documents
 order: 5
-lastUpdated: 2026-11-05
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Agents and MCP clients answer from your company's documents, and cite the page each answer came from. Ask "How do we roll back a deploy?" and the answer quotes the runbook in Confluence, even when the page is titled "Release reversal".
 
@@ -114,4 +114,4 @@ Set **Can use** in the permissions of each connector, file, or Knowledge Base. G
 - Grant changes apply at once. Source permission changes apply at the connector's next permission sync.
 - An [OAuth application](/docs/mcp/authentication/applications#oauth-client-credentials-applications) without a service-account binding searches sources shared with **Everyone in the organization** or granted to that **OAuth client** at **Can use**, through MCP or A2A. For connectors with **Sync permissions from the source** on, source document access follows the user who created the OAuth client.
 
-Granular access and permission sync are Enterprise features. See [Pricing](/pricing).
+:::enterprise granular access and permission sync:::

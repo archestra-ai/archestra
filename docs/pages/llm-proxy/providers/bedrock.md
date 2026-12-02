@@ -2,10 +2,10 @@
 title: Amazon Bedrock
 description: Connect Amazon Bedrock with an API key, AWS access keys, or the IAM identity of your Archestra deployment.
 order: 1
-lastUpdated: 2026-11-18
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Use every model in your Amazon Bedrock account through Archestra. Connect with a Bedrock API key or AWS access keys. On AWS, Archestra can use its own IAM role, so it stores no key.
 

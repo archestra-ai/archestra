@@ -1,7 +1,6 @@
 "use client";
 
 import { Check, CircleCheck, Info, Lock } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, useEffect, useState } from "react";
 import { type UseFormReturn, useForm } from "react-hook-form";
 import {
@@ -11,7 +10,6 @@ import {
 } from "@/components/agent-runtime-account-choice";
 import type { AgentRuntimeConfig } from "@/components/agent-runtime-fields";
 import { ClaudeCodeAccount } from "@/components/claude-code-account";
-
 import { GitHubConnectButton } from "@/components/github-connect-button";
 import { QueryLoadError } from "@/components/query-load-error";
 import { RuntimeCredentialConnectionDialog } from "@/components/runtime-credential-connection-dialog";
@@ -35,17 +33,18 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
-import { useProfile } from "@/lib/agent.query";
-import {
-  useAgentRuntimePreflight,
-  useSetMissingAgentRuntimeCredentials,
-} from "@/lib/agent-runtime.query";
 import {
   useAgentRuntimeAccount,
   useSaveAgentRuntimeAccount,
 } from "@/lib/agent-runtime-account.query";
+import {
+  useAgentRuntimePreflight,
+  useSetMissingAgentRuntimeCredentials,
+} from "@/lib/agent-runtime.query";
+import { useProfile } from "@/lib/agent.query";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useConfig } from "@/lib/config/config.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import {
   type RuntimeCredentialDefinition,
   useRuntimeCredentials,
@@ -241,22 +240,29 @@ export function AgentRuntimeCredentialsDialog({
     !complete && !credentialsHidden && editable.length > 0;
   const savePending = accountPending || credentialsEditable;
   const saving = save.isPending || saveAccountChoice.isPending;
+  const [savedOption, setSavedOption] = useState<string | null>(null);
   const saveAccount = () => {
     if (!accountChange) return;
     const { option } = accountChange;
     // A failure is reported by the mutation and shows in the account
     // section; the selection stays.
     saveAccountChoice.mutate(accountChange.choice, {
-      // The section remounts on the saved choice; focus moves to the chosen
-      // option instead of falling to the page.
-      onSuccess: () =>
-        requestAnimationFrame(() =>
-          document
-            .querySelector<HTMLElement>(`[data-account-option="${option}"]`)
-            ?.focus({ preventScroll: true }),
-        ),
+      onSuccess: () => setSavedOption(option),
     });
   };
+  // The section remounts on the saved choice; focus moves to the chosen
+  // option instead of falling to the page. The options are disabled while
+  // anything is saving, and a disabled one takes no focus, so this waits
+  // for a credential saved alongside the account.
+  useEffect(() => {
+    if (saving || !savedOption) return;
+    setSavedOption(null);
+    requestAnimationFrame(() =>
+      document
+        .querySelector<HTMLElement>(`[data-account-option="${savedOption}"]`)
+        ?.focus({ preventScroll: true }),
+    );
+  }, [saving, savedOption]);
 
   // One credential asked for by name: the dialog is about it, so its name is
   // the title and its field needs no second label.
@@ -482,6 +488,7 @@ export function AgentRuntimeCredentialsDialog({
             agentId={agentId}
             form={form as unknown as UseFormReturn<AccountFormValues>}
             saving={saving}
+            savingChoice={saveAccountChoice.isPending}
             saveError={
               saveAccountChoice.isError ? saveAccountChoice.error.message : null
             }

@@ -15,7 +15,6 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { forwardRef, useImperativeHandle } from "react";
 import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -32,6 +31,7 @@ import {
   useKnowledgeBases,
   useKnowledgeBasesByIds,
 } from "@/lib/knowledge/knowledge-base.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import {
   type AgentFormFooterState,
   type AgentFormProps,
@@ -56,7 +56,8 @@ global.ResizeObserver = class ResizeObserver {
 // Legacy behavior fixtures remain local; real HTTP paging is covered by the
 // remote-selector integration suite.
 vi.mock("@/lib/agent-options.query", () => ({
-  useAgentOptionsByIds: () => useDelegationTargetAgentsMock(),
+  useAgentOptionsByIds: (params?: { ids?: readonly string[] }) =>
+    useDelegationTargetAgentsMock(params),
   useAgentOptionIds: () => ({
     data: (
       useDelegationTargetAgentsMock()
@@ -100,6 +101,13 @@ vi.mock("@/lib/agent-options.query", () => ({
 
 vi.mock("@/lib/agent-runtime-templates.query", () => ({
   useRuntimeTemplateCatalog: () => ({
+    data: [],
+    isFetching: false,
+    isPending: false,
+    isError: false,
+    refetch: vi.fn(),
+  }),
+  useRuntimeTemplateCatalogShared: () => ({
     data: [],
     isFetching: false,
     isPending: false,
@@ -167,7 +175,7 @@ beforeEach(() => {
     readOnlyBy: null,
   };
 });
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 const {
   pendingSaveChanges,
@@ -214,7 +222,9 @@ const {
   ),
   saveChannelChangesMock: vi.fn(async () => true),
   useDelegationTargetAgentsMock: vi.fn(
-    (): { data: unknown[]; isFetching?: boolean } => ({
+    (_params?: {
+      ids?: readonly string[];
+    }): { data: unknown[]; isFetching?: boolean } => ({
       data: [],
     }),
   ),
@@ -237,6 +247,7 @@ const {
         isGithubAppKey?: boolean;
         githubOrganizationName?: string | null;
       }>;
+      isFetched?: boolean;
     } => ({ data: [] }),
   ),
   useLlmModelsByProviderMock: vi.fn(() => ({ modelsByProvider: {} })),
@@ -611,7 +622,10 @@ vi.mock("@/lib/llm-models.query", () => ({
 }));
 
 vi.mock("@/lib/llm-provider-api-keys.query", () => ({
-  useAvailableLlmProviderApiKeys: useAvailableLlmProviderApiKeysMock,
+  // The list has answered unless a test says otherwise.
+  useAvailableLlmProviderApiKeys: (
+    ...args: Parameters<typeof useAvailableLlmProviderApiKeysMock>
+  ) => ({ isFetched: true, ...useAvailableLlmProviderApiKeysMock(...args) }),
 }));
 
 vi.mock("@/lib/hooks/use-app-name");
@@ -909,7 +923,11 @@ vi.mock("@/components/claude-connection-pickers", () => ({
     models,
     onApiKeyClear,
     onModelClear,
+    emptyConnection,
+    keys = [],
   }: {
+    emptyConnection?: string;
+    keys?: Array<{ provider: SupportedProvider }>;
     onAddApiKey?: () => void;
     onApiKeyChange: (keyId: string) => void;
     runsOn: (provider: SupportedProvider) => boolean;
@@ -939,6 +957,13 @@ vi.mock("@/components/claude-connection-pickers", () => ({
           Pick API key
         </button>
       )}
+      {/* Like the real fields, none where no connection can run the agent. */}
+      {!connectionFixed &&
+        !apiKeyId &&
+        !lockedConnection &&
+        keys.some((key) => runsOn(key.provider)) && (
+          <output data-testid="empty-connection">{emptyConnection}</output>
+        )}
       {lockedConnection && (
         <output data-testid="locked-connection">{lockedConnection.name}</output>
       )}
@@ -970,7 +995,7 @@ vi.mock("@/components/claude-connection-pickers", () => ({
       )}
       {onApiKeyClear && apiKeyId && !connectionFixed && !lockedConnection && (
         <button type="button" disabled={disabled} onClick={onApiKeyClear}>
-          Clear connection
+          Clear API key
         </button>
       )}
       {onModelClear && apiKeyId && modelId && !modelLocked && (
@@ -1050,10 +1075,6 @@ vi.mock("@/components/create-llm-provider-api-key-dialog", () => ({
         </button>
       </div>
     ) : null,
-}));
-
-vi.mock("@/components/share-personal-credentials-dialog", () => ({
-  SharePersonalCredentialsDialog: () => null,
 }));
 
 vi.mock("@/components/environment-selector", () => ({
@@ -1140,7 +1161,13 @@ vi.mock("@/components/ui/button", () => ({
   }) =>
     // `asChild` hands the button's place to the caller's element, as the real
     // Slot does, so a link stays a link instead of nesting inside a button.
-    asChild ? children : <button {...props}>{children}</button>,
+    asChild ? (
+      children
+    ) : (
+      <button type="button" {...props}>
+        {children}
+      </button>
+    ),
 }));
 
 vi.mock("@/components/ui/collapsible", () => ({
@@ -1249,9 +1276,8 @@ vi.mock("@/components/ui/popover", () => ({
 vi.mock("@/components/ui/select", async () => {
   // Options are reachable only after the trigger opens the list, and the
   // trigger shows the chosen item's label, so a broken trigger or value fails.
-  const { createContext, useContext, useLayoutEffect, useState } = await import(
-    "react"
-  );
+  const { createContext, useContext, useLayoutEffect, useState } =
+    await import("react");
   const SelectContext = createContext<{
     value?: string;
     onValueChange?: (value: string) => void;
@@ -1479,6 +1505,7 @@ const baseAgent = {
   missingCredentialBehavior: "allow" as const,
   accessAllTools: false,
   accessAllSubagents: false,
+  progressiveSubagentLoading: false,
   accessAllSkills: false,
   activationSkillMode: "all" as const,
   activationSkillPolicyRevision: 0,
@@ -1560,19 +1587,23 @@ describe("AgentForm delegation state", () => {
 
   // A gateway advertises its subagents as delegation tools on every
   // `tools/list` it answers, so it configures them here like an agent does.
-  it.each([
-    "mcp_gateway",
-    "profile",
-  ] as const)("offers Subagents on %s forms, seeded from that record's sets", (agentType) => {
-    render(
-      <AgentForm agentType={agentType} agent={{ ...baseAgent, agentType }} />,
-    );
+  it.each(["mcp_gateway", "profile"] as const)(
+    "offers Agents, not Subagents, on %s forms, seeded from that record's sets",
+    (agentType) => {
+      render(
+        <AgentForm agentType={agentType} agent={{ ...baseAgent, agentType }} />,
+      );
 
-    expect(
-      screen.getByRole("heading", { name: "Subagents" }),
-    ).toBeInTheDocument();
-    expect(useAgentDelegationsMock).toHaveBeenCalledWith(baseAgent.id);
-  });
+      // A gateway's agents are called by its clients, not by another agent.
+      expect(
+        screen.getByRole("heading", { name: "Agents" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("heading", { name: "Subagents" }),
+      ).not.toBeInTheDocument();
+      expect(useAgentDelegationsMock).toHaveBeenCalledWith(baseAgent.id);
+    },
+  );
 
   it("marks only the experimental subagent options as Beta", () => {
     useDelegationTargetAgentsMock.mockReturnValue({
@@ -1620,15 +1651,16 @@ describe("AgentForm delegation state", () => {
     render(<AgentForm agentType="mcp_gateway" agent={gateway} />);
 
     const section = screen
-      .getByRole("heading", { name: "Subagents" })
+      .getByRole("heading", { name: "Agents" })
       .closest("section") as HTMLElement;
+    expect(within(section).getByText("No agents assigned")).toBeInTheDocument();
     expect(
       within(section).getByText(
         "No delegation tools appear in this gateway's tool list.",
       ),
     ).toBeInTheDocument();
     await user.click(
-      within(section).getByRole("combobox", { name: "Add subagent" }),
+      within(section).getByRole("combobox", { name: "Add agent" }),
     );
     await user.click(screen.getByRole("option", { name: /Target Agent/ }));
     await user.click(screen.getByRole("button", { name: /update/i }));
@@ -1725,36 +1757,36 @@ describe("AgentForm delegation state", () => {
     expect(useAgentA2aDelegationsMock).toHaveBeenCalledWith(undefined);
   });
 
-  it.each([
-    "create",
-    "edit",
-  ])("uses canonical subagent details in the %s flow", async (flow) => {
-    const user = userEvent.setup();
-    useDelegationTargetAgentsMock.mockReturnValue({
-      data: [
-        {
-          ...targetAgent,
-          icon: "🔭",
-          scope: "personal",
-          authorName: "Agent Owner",
-        },
-      ],
-    });
+  it.each(["create", "edit"])(
+    "uses canonical subagent details in the %s flow",
+    async (flow) => {
+      const user = userEvent.setup();
+      useDelegationTargetAgentsMock.mockReturnValue({
+        data: [
+          {
+            ...targetAgent,
+            icon: "🔭",
+            scope: "personal",
+            authorName: "Agent Owner",
+          },
+        ],
+      });
 
-    render(
-      <AgentForm
-        agentType="agent"
-        agent={flow === "edit" ? baseAgent : undefined}
-      />,
-    );
+      render(
+        <AgentForm
+          agentType="agent"
+          agent={flow === "edit" ? baseAgent : undefined}
+        />,
+      );
 
-    await user.click(subagentMode("Manual"));
-    await user.click(screen.getByRole("combobox", { name: "Add subagent" }));
+      await user.click(subagentMode("Manual"));
+      await user.click(screen.getByRole("combobox", { name: "Add subagent" }));
 
-    const option = screen.getByRole("option", { name: /Target Agent/ });
-    expect(within(option).getByText("🔭")).toBeInTheDocument();
-    expect(within(option).getByText("Agent Owner")).toBeInTheDocument();
-  });
+      const option = screen.getByRole("option", { name: /Target Agent/ });
+      expect(within(option).getByText("🔭")).toBeInTheDocument();
+      expect(within(option).getByText("Agent Owner")).toBeInTheDocument();
+    },
+  );
 
   it("adds a subagent in Manual mode and only excludes one in All mode", async () => {
     const user = userEvent.setup();
@@ -1844,29 +1876,29 @@ describe("AgentForm delegation state", () => {
     ).toBeInTheDocument();
   });
 
-  it.each([
-    "create",
-    "edit",
-  ])("offers creation of a missing subagent only in Manual mode in the %s flow", async (flow) => {
-    const user = userEvent.setup();
-    useDelegationTargetAgentsMock.mockReturnValue({ data: [] });
-    render(
-      <AgentForm
-        agentType="agent"
-        agent={flow === "edit" ? baseAgent : undefined}
-      />,
-    );
+  it.each(["create", "edit"])(
+    "offers creation of a missing subagent only in Manual mode in the %s flow",
+    async (flow) => {
+      const user = userEvent.setup();
+      useDelegationTargetAgentsMock.mockReturnValue({ data: [] });
+      render(
+        <AgentForm
+          agentType="agent"
+          agent={flow === "edit" ? baseAgent : undefined}
+        />,
+      );
 
-    await user.click(subagentMode("Manual"));
-    await user.click(screen.getByRole("combobox", { name: "Add subagent" }));
-    expect(
-      screen.getByRole("link", { name: "Create a New Agent" }),
-    ).toHaveAttribute("href", "/agents/new");
-    await user.click(subagentMode("All agents"));
-    expect(
-      screen.queryByRole("link", { name: "Create a New Agent" }),
-    ).not.toBeInTheDocument();
-  });
+      await user.click(subagentMode("Manual"));
+      await user.click(screen.getByRole("combobox", { name: "Add subagent" }));
+      expect(
+        screen.getByRole("link", { name: "Create a New Agent" }),
+      ).toHaveAttribute("href", "/agents/new");
+      await user.click(subagentMode("All agents"));
+      expect(
+        screen.queryByRole("link", { name: "Create a New Agent" }),
+      ).not.toBeInTheDocument();
+    },
+  );
 
   it("shows local and outbound A2A assignments in their separate sections", async () => {
     const customAgent = { ...baseAgent, accessAllSubagents: false };
@@ -1919,6 +1951,279 @@ describe("AgentForm delegation state", () => {
     expect(
       within(subagentAccess()).getByText("1 assigned"),
     ).toBeInTheDocument();
+  });
+
+  it("shows the runtime badge on assigned Agent Runtime subagent pills and Local on regular ones", async () => {
+    const customAgent = { ...baseAgent, accessAllSubagents: false };
+    const runtimeTargetAgent = {
+      ...targetAgent,
+      id: "agent-runtime-target-1",
+      name: "Lobster Claude Code",
+      runtime: {
+        image: "ghcr.io/archestra-ai/agent-claude-code:latest",
+        command: ["archestra-claude-code"],
+      },
+    };
+    useProfileMock.mockReturnValue({ data: customAgent, refetch: vi.fn() });
+    useDelegationTargetAgentsMock.mockReturnValue({
+      data: [runtimeTargetAgent, targetAgent],
+    });
+    useAgentDelegationsMock.mockReturnValue({
+      data: [runtimeTargetAgent, targetAgent],
+      isSuccess: true,
+    });
+
+    render(<AgentForm agentType="agent" agent={customAgent} />);
+
+    const runtimePill = await screen.findByRole("button", {
+      name: /Lobster Claude Code.*Agent Runtime: Claude Code/,
+    });
+    expect(runtimePill).toBeInTheDocument();
+    expect(runtimePill).not.toHaveTextContent(/Local/);
+    expect(
+      screen.getByRole("img", { name: "Agent Runtime: Claude Code" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Target AgentLocal/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows top progress bars on assigned runtime badges in Weighted mode and edits weight inside the subagent popover", async () => {
+    const user = userEvent.setup();
+    const weightedAgent = {
+      ...baseAgent,
+      accessAllSubagents: false,
+      subagentLoadBalancing: {
+        enabled: true,
+        algorithm: "weighted" as const,
+      },
+    };
+    const runtimeA = {
+      ...targetAgent,
+      id: "00000000-0000-4000-8000-00000000001a",
+      name: "Lobster Claude Code",
+      runtime: {
+        image: "ghcr.io/archestra-ai/agent-claude-code:latest",
+        command: ["archestra-claude-code"],
+      },
+    };
+    const runtimeB = {
+      ...targetAgent,
+      id: "00000000-0000-4000-8000-00000000001b",
+      name: "Lobster Codex",
+      runtime: {
+        image: "ghcr.io/archestra-ai/agent-codex:latest",
+        command: ["archestra-codex"],
+      },
+    };
+    useProfileMock.mockReturnValue({ data: weightedAgent, refetch: vi.fn() });
+    useDelegationTargetAgentsMock.mockReturnValue({
+      data: [runtimeA, runtimeB, targetAgent],
+    });
+    useAgentDelegationsMock.mockReturnValue({
+      data: [runtimeA, runtimeB, targetAgent],
+      isSuccess: true,
+    });
+
+    render(<AgentForm agentType="agent" agent={weightedAgent} />);
+
+    // Runtime badges show a thin top progress bar with no percentage text on the badge itself.
+    const claudeProgress = await screen.findByRole("progressbar", {
+      name: "Traffic share for Lobster Claude Code",
+    });
+    const codexProgress = screen.getByRole("progressbar", {
+      name: "Traffic share for Lobster Codex",
+    });
+    expect(claudeProgress).toHaveAttribute("aria-valuenow", "50");
+    expect(codexProgress).toHaveAttribute("aria-valuenow", "50");
+
+    const claudePill = screen.getByRole("button", {
+      name: /^Lobster Claude Code/,
+    });
+    const codexPill = screen.getByRole("button", {
+      name: /^Lobster Codex/,
+    });
+    expect(claudePill).not.toHaveTextContent(/%/);
+    expect(codexPill).not.toHaveTextContent(/%/);
+    expect(
+      screen.queryByRole("progressbar", {
+        name: `Traffic share for ${targetAgent.name}`,
+      }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Target AgentLocal/ }),
+    ).toBeInTheDocument();
+
+    // Popover shows the hoverable/clickable runtime icon beside the heading
+    // and the load balancing weight controls inside.
+    await user.click(claudePill);
+    expect(
+      screen.getByRole("link", {
+        name: "Runtime: Claude Code, open its settings",
+      }),
+    ).toHaveAttribute("href", "/settings/agents/runtimes?edit=claude-code");
+
+    const claudeWeight = screen.getByLabelText(
+      "Weight for Lobster Claude Code",
+    );
+    expect(claudeWeight).toHaveValue(1);
+    expect(screen.getAllByText("50%")).toHaveLength(2);
+    fireEvent.change(claudeWeight, { target: { value: "" } });
+    expect(claudeWeight).toHaveValue(null);
+    fireEvent.change(claudeWeight, { target: { value: "3" } });
+
+    expect(claudeProgress).toHaveAttribute("aria-valuenow", "75");
+    expect(codexProgress).toHaveAttribute("aria-valuenow", "25");
+    expect(screen.getByText("75%")).toBeInTheDocument();
+    expect(screen.getByText("25%")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        (_, element) =>
+          element?.tagName === "P" &&
+          element.textContent ===
+            "75% of runs will be delegated to this subagent.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("normalizes legacy All-agents weighted policies to round_robin on display and persists round_robin on save", async () => {
+    const user = userEvent.setup();
+    const updateAgent = vi.fn().mockResolvedValue(baseAgent);
+    const legacyWeights = {
+      "00000000-0000-4000-8000-00000000001a": 10,
+      "00000000-0000-4000-8000-00000000001b": 1,
+    };
+    const legacyWeightedAllAgents = {
+      ...baseAgent,
+      accessAllSubagents: true,
+      subagentLoadBalancing: {
+        enabled: true,
+        algorithm: "weighted" as const,
+        weights: legacyWeights,
+      },
+    };
+    useProfileMock.mockReturnValue({
+      data: legacyWeightedAllAgents,
+      refetch: vi.fn(),
+    });
+    useUpdateProfileMock.mockReturnValue({
+      mutateAsync: updateAgent,
+      isPending: false,
+    });
+    useDelegationTargetAgentsMock.mockReturnValue({ data: [] });
+    useAgentDelegationsMock.mockReturnValue({ data: [], isSuccess: true });
+
+    render(<AgentForm agentType="agent" agent={legacyWeightedAllAgents} />);
+
+    const delegationSelect = await screen.findByRole("combobox", {
+      name: "Agent Runtime Delegation",
+    });
+    expect(delegationSelect).toHaveTextContent("Round robin");
+
+    // Edit an unrelated field and save; the normalized round_robin policy must
+    // be included in the update payload so backend routing matches the UI.
+    const nameInput = screen.getByDisplayValue(legacyWeightedAllAgents.name);
+    await user.type(nameInput, " Renamed");
+    await user.click(screen.getByRole("button", { name: /update/i }));
+
+    await waitFor(() => expect(updateAgent).toHaveBeenCalled());
+    expect(updateAgent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: legacyWeightedAllAgents.id,
+        data: expect.objectContaining({
+          subagentLoadBalancing: {
+            enabled: true,
+            algorithm: "round_robin",
+            weights: legacyWeights,
+          },
+        }),
+      }),
+    );
+  });
+
+  it("calculates weighted shares over the full assigned runtime pool beyond 20 pills and allows expanding to edit hidden weights", async () => {
+    const user = userEvent.setup();
+    const runtimeAgents = Array.from({ length: 21 }, (_, index) => ({
+      ...targetAgent,
+      id: `00000000-0000-4000-8000-000000001${String(index + 1).padStart(3, "0")}`,
+      name: `Runtime Subagent ${index + 1}`,
+      runtime: {
+        image: "ghcr.io/archestra-ai/agent-claude-code:latest",
+        command: ["archestra-claude-code"],
+      },
+    }));
+    const hiddenHeavyAgent = runtimeAgents[20];
+    const weightedLargePoolAgent = {
+      ...baseAgent,
+      accessAllSubagents: false,
+      subagentLoadBalancing: {
+        enabled: true,
+        algorithm: "weighted" as const,
+        weights: {
+          [hiddenHeavyAgent.id]: 100,
+        },
+      },
+    };
+    useProfileMock.mockReturnValue({
+      data: weightedLargePoolAgent,
+      refetch: vi.fn(),
+    });
+    useDelegationTargetAgentsMock.mockImplementation(
+      (params?: { ids?: readonly string[] }) => ({
+        data: params?.ids
+          ? runtimeAgents.filter((agent) => params.ids?.includes(agent.id))
+          : runtimeAgents,
+      }),
+    );
+    useAgentDelegationsMock.mockReturnValue({
+      data: runtimeAgents,
+      isSuccess: true,
+    });
+
+    render(<AgentForm agentType="agent" agent={weightedLargePoolAgent} />);
+
+    // First 20 have weight 1 and hidden #21 has weight 100 (total = 120 -> 1% each, not 5%).
+    const firstProgress = await screen.findByRole("progressbar", {
+      name: "Traffic share for Runtime Subagent 1",
+    });
+    expect(firstProgress).toHaveAttribute("aria-valuenow", "1");
+    expect(
+      screen.queryByRole("button", { name: /^Runtime Subagent 21/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByText("Showing 20 of 21 selections."),
+    ).toBeInTheDocument();
+
+    // Expand all pills to inspect and edit the 21st runtime subagent's weight.
+    await user.click(screen.getByRole("button", { name: "Show all 21" }));
+    const heavyProgress = await screen.findByRole("progressbar", {
+      name: "Traffic share for Runtime Subagent 21",
+    });
+    expect(heavyProgress).toHaveAttribute("aria-valuenow", "83");
+
+    await user.click(
+      screen.getByRole("button", { name: /^Runtime Subagent 21/ }),
+    );
+    const heavyWeightInput = screen.getByLabelText(
+      "Weight for Runtime Subagent 21",
+    );
+    expect(heavyWeightInput).toHaveValue(100);
+    fireEvent.change(heavyWeightInput, { target: { value: "20" } });
+
+    // Total weight is now 20 * 1 + 20 = 40 -> #21 is 50%, #1 is 3%.
+    expect(heavyProgress).toHaveAttribute("aria-valuenow", "50");
+    expect(firstProgress).toHaveAttribute("aria-valuenow", "3");
+
+    // Collapsing back to 20 pills keeps the full-pool share accurate.
+    await user.click(screen.getByRole("button", { name: "Show fewer" }));
+    expect(
+      screen.queryByRole("button", { name: /^Runtime Subagent 21/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("progressbar", {
+        name: "Traffic share for Runtime Subagent 1",
+      }),
+    ).toHaveAttribute("aria-valuenow", "3");
   });
 
   it("does not replace external assignments after their read fails", async () => {
@@ -2496,7 +2801,7 @@ describe("AgentForm knowledge in Auto mode", () => {
     const before = (first: HTMLElement, second: HTMLElement) =>
       Boolean(
         first.compareDocumentPosition(second) &
-          Node.DOCUMENT_POSITION_FOLLOWING,
+        Node.DOCUMENT_POSITION_FOLLOWING,
       );
 
     // Auto mode: the exclusion pickers, in the same order. Both mode panels
@@ -2631,23 +2936,23 @@ describe("AgentForm progressive tool loading", () => {
   const progressiveSwitch = (section: HTMLElement) =>
     section.querySelector<HTMLInputElement>("#load-tools-when-needed");
 
-  it.each([
-    "agent",
-    "mcp_gateway",
-  ] as const)("defaults new Manual %s to progressive loading and allows an opt-out", async (agentType) => {
-    const user = userEvent.setup();
-    render(<AgentForm agentType={agentType} />);
-    const tools = await screen.findByTestId(E2eTestId.AgentToolsSection);
-    await user.click(within(tools).getByRole("radio", { name: /^Manual/ }));
-    const section = await screen.findByTestId(
-      E2eTestId.AgentToolLoadingSection,
-    );
-    const toggle = progressiveSwitch(section);
-    expect(toggle?.checked).toBe(true);
-    expect(toggle?.disabled).toBe(false);
-    if (toggle) await user.click(toggle);
-    expect(progressiveSwitch(section)?.checked).toBe(false);
-  });
+  it.each(["agent", "mcp_gateway"] as const)(
+    "defaults new Manual %s to progressive loading and allows an opt-out",
+    async (agentType) => {
+      const user = userEvent.setup();
+      render(<AgentForm agentType={agentType} />);
+      const tools = await screen.findByTestId(E2eTestId.AgentToolsSection);
+      await user.click(within(tools).getByRole("radio", { name: /^Manual/ }));
+      const section = await screen.findByTestId(
+        E2eTestId.AgentToolLoadingSection,
+      );
+      const toggle = progressiveSwitch(section);
+      expect(toggle?.checked).toBe(true);
+      expect(toggle?.disabled).toBe(false);
+      if (toggle) await user.click(toggle);
+      expect(progressiveSwitch(section)?.checked).toBe(false);
+    },
+  );
 
   it("hides both settings in All mode, where the record decides neither", async () => {
     // All pins progressive loading on and the connection prompt to asking when
@@ -3346,37 +3651,37 @@ describe("AgentForm save payload and failure handling", () => {
     });
   });
 
-  it.each([
-    "agent",
-    "mcp_gateway",
-  ] as const)("submits the progressive default or an explicit Manual opt-out for a new %s", async (agentType) => {
-    const user = userEvent.setup();
-    render(
-      <AgentForm
-        agentType={agentType}
-        initialValues={{ accessAllTools: false }}
-      />,
-    );
-    await user.type(screen.getByLabelText("Name *"), "Manual Resource");
-    await user.click(screen.getByRole("button", { name: /create/i }));
-    await waitFor(() => expect(createAgent).toHaveBeenCalled());
-    expect(createAgent.mock.calls[0][0]).toMatchObject({
-      agentType,
-      accessAllTools: false,
-      toolExposureMode: "search_and_run_only",
-    });
-    const toggle = screen
-      .getByTestId(E2eTestId.AgentToolLoadingSection)
-      .querySelector<HTMLInputElement>("#load-tools-when-needed");
-    expect(toggle).not.toBeNull();
-    if (toggle) await user.click(toggle);
-    await user.click(screen.getByRole("button", { name: /create/i }));
-    await waitFor(() => expect(createAgent).toHaveBeenCalledTimes(2));
-    expect(createAgent.mock.calls[1][0]).toMatchObject({
-      accessAllTools: false,
-      toolExposureMode: "full",
-    });
-  });
+  it.each(["agent", "mcp_gateway"] as const)(
+    "submits the progressive default or an explicit Manual opt-out for a new %s",
+    async (agentType) => {
+      const user = userEvent.setup();
+      render(
+        <AgentForm
+          agentType={agentType}
+          initialValues={{ accessAllTools: false }}
+        />,
+      );
+      await user.type(screen.getByLabelText("Name *"), "Manual Resource");
+      await user.click(screen.getByRole("button", { name: /create/i }));
+      await waitFor(() => expect(createAgent).toHaveBeenCalled());
+      expect(createAgent.mock.calls[0][0]).toMatchObject({
+        agentType,
+        accessAllTools: false,
+        toolExposureMode: "search_and_run_only",
+      });
+      const toggle = screen
+        .getByTestId(E2eTestId.AgentToolLoadingSection)
+        .querySelector<HTMLInputElement>("#load-tools-when-needed");
+      expect(toggle).not.toBeNull();
+      if (toggle) await user.click(toggle);
+      await user.click(screen.getByRole("button", { name: /create/i }));
+      await waitFor(() => expect(createAgent).toHaveBeenCalledTimes(2));
+      expect(createAgent.mock.calls[1][0]).toMatchObject({
+        accessAllTools: false,
+        toolExposureMode: "full",
+      });
+    },
+  );
 
   /**
    * `canSubmit` clears while `isSaving` is true, so a second click cannot start
@@ -3569,7 +3874,7 @@ describe("AgentForm save payload and failure handling", () => {
 
     await user.click(screen.getByRole("button", { name: "Add provider key" }));
 
-    expect(screen.getByText("Add API Key")).toBeInTheDocument();
+    expect(screen.getByText("Add API key")).toBeInTheDocument();
     expect(
       screen.getByText("Add an LLM provider API key."),
     ).toBeInTheDocument();
@@ -4010,7 +4315,7 @@ describe("AgentForm save payload and failure handling", () => {
     expect(screen.getByRole("button", { name: /update/i })).toBeEnabled();
   });
 
-  it("enables Save after disabling a runtime with a stale preflight incompatibility", async () => {
+  it("keeps a saved agent's dedicated runtime when it is switched off", async () => {
     vi.mocked(useFeature).mockImplementation(
       ((flag: string) =>
         flag === "agentRuntime") as unknown as typeof useFeature,
@@ -4066,15 +4371,11 @@ describe("AgentForm save payload and failure handling", () => {
     await screen.findByText("Choose a compatible model or runtime to save.");
     await user.click(screen.getByRole("button", { name: "Disable runtime" }));
 
-    await waitFor(() =>
-      expect(
-        screen.queryByText("Choose a compatible model or runtime to save."),
-      ).not.toBeInTheDocument(),
-    );
-    expect(screen.getByRole("button", { name: /update/i })).toBeEnabled();
-    await user.click(screen.getByRole("button", { name: /update/i }));
-    await waitFor(() => expect(updateAgent).toHaveBeenCalled());
-    expect(savedBody()).toEqual({ runtime: null });
+    // Nothing changed: the runtime stays, and so does what it needs.
+    expect(
+      screen.getByText("Choose a compatible model or runtime to save."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /update/i })).toBeDisabled();
   });
 
   it("requires an image and a command before saving a runtime newly enabled on an existing agent", async () => {
@@ -4151,54 +4452,56 @@ describe("AgentForm save payload and failure handling", () => {
     expect(screen.getByRole("button", { name: /update/i })).toBeDisabled();
   });
 
-  test.each([
-    "tools",
-    "advanced",
-  ] as const)("shows recovery guidance beside Save on the %s-only form", async (section) => {
-    useLlmModelsByProviderMock.mockReturnValue({
-      modelsByProvider: {
-        gemini: [
-          {
-            dbId: "gemini-model",
-            id: "gemini-2.5-pro",
-            displayName: "Gemini 2.5 Pro",
-            provider: "gemini",
-            isFree: false,
-          },
-        ],
-      },
-    });
-    render(
-      <AgentForm
-        agentType="agent"
-        agent={{
-          ...baseAgent,
-          llmApiKeyId: "gemini-key",
-          modelId: "gemini-model",
-          runtime: {
-            image: "example.com/coding-agent:latest",
-            command: null,
-            inferenceProtocol: "anthropic",
-            backend: "kubernetes",
-            steerMode: "pipe",
-            privileged: false,
-            environment: null,
-            credentials: null,
-            ttlHours: null,
-            maxCostUsd: null,
-            idleTimeoutMinutes: null,
-          },
-        }}
-        sections={[section]}
-        activeSection={section}
-      />,
-    );
+  test.each(["tools", "advanced"] as const)(
+    "shows recovery guidance beside Save on the %s-only form",
+    async (section) => {
+      useLlmModelsByProviderMock.mockReturnValue({
+        modelsByProvider: {
+          gemini: [
+            {
+              dbId: "gemini-model",
+              id: "gemini-2.5-pro",
+              displayName: "Gemini 2.5 Pro",
+              provider: "gemini",
+              isFree: false,
+            },
+          ],
+        },
+      });
+      render(
+        <AgentForm
+          agentType="agent"
+          agent={{
+            ...baseAgent,
+            llmApiKeyId: "gemini-key",
+            modelId: "gemini-model",
+            runtime: {
+              image: "example.com/coding-agent:latest",
+              command: null,
+              inferenceProtocol: "anthropic",
+              backend: "kubernetes",
+              steerMode: "pipe",
+              privileged: false,
+              environment: null,
+              credentials: null,
+              ttlHours: null,
+              maxCostUsd: null,
+              idleTimeoutMinutes: null,
+            },
+          }}
+          sections={[section]}
+          activeSection={section}
+        />,
+      );
 
-    expect(
-      await screen.findByText("Choose a compatible model or runtime to save."),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /update/i })).toBeDisabled();
-  });
+      expect(
+        await screen.findByText(
+          "Choose a compatible model or runtime to save.",
+        ),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /update/i })).toBeDisabled();
+    },
+  );
 
   it("shows recovery guidance on a standalone advanced page", async () => {
     useLlmModelsByProviderMock.mockReturnValue({
@@ -4391,14 +4694,14 @@ describe("AgentForm save payload and failure handling", () => {
 
     // Until someone chooses, the creator's own subscription is taken.
     expect(
-      screen.getByRole("button", { name: /^Accounts that can run it/ }),
-    ).toHaveTextContent("Connected");
+      screen.getByRole("button", { name: /^Credentials to use/ }),
+    ).toHaveTextContent(/^Credentials to use$/);
     // The company key's connection is picked in its card, once it is ticked.
     expect(
       screen.queryByRole("button", { name: "Pick API key" }),
     ).not.toBeInTheDocument();
     await user.click(
-      screen.getByRole("checkbox", { name: /A company API key/ }),
+      screen.getByRole("checkbox", { name: /Provider API key/ }),
     );
     expect(screen.getByTestId("selected-model")).toBeEmptyDOMElement();
     await user.click(screen.getByRole("button", { name: "Pick API key" }));
@@ -4436,7 +4739,7 @@ describe("AgentForm save payload and failure handling", () => {
     // one is taken for it.
     expect(
       await screen.findByText(
-        "Every run uses this connection. Each person picks their model.",
+        "Every run uses this API key. Each person picks a model on the agent's page unless you choose one here.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByTestId("selected-model")).toBeEmptyDOMElement();
@@ -4469,12 +4772,13 @@ describe("AgentForm save payload and failure handling", () => {
         />,
       );
     const companyKeyWay = () =>
-      screen.getByRole("checkbox", { name: /A company API key/ });
+      screen.getByRole("checkbox", { name: /Provider API key/ });
     const user = userEvent.setup();
 
-    // Codex runs its company key on OpenAI, beside ChatGPT subscriptions.
+    // Codex runs its company key on OpenAI, beside ChatGPT subscriptions. A
+    // creator with no ChatGPT of their own starts with both ways open.
     const codex = renderRuntime("codex");
-    await user.click(companyKeyWay());
+    await waitFor(() => expect(companyKeyWay()).toBeChecked());
     expect(screen.getByTestId("runtime-provider-filter")).toHaveTextContent(
       '{"gemini":false,"openai":true,"anthropic":false,"bedrock":false,"xai":false}',
     );
@@ -4781,6 +5085,7 @@ describe("AgentForm save payload and failure handling", () => {
       "connectorIds",
       "knowledgeBaseIds",
       "missingCredentialBehavior",
+      "progressiveSubagentLoading",
       "toolExposureMode",
     ]);
   });
@@ -4954,11 +5259,17 @@ describe("AgentForm save payload and failure handling", () => {
     await user.clear(instructions);
     await user.paste("Start with the failing build logs.");
 
+    // Without a ChatGPT subscription of their own the creator starts with
+    // both ways open; subscriptions alone wait for theirs.
     await user.click(screen.getByRole("radio", { name: /Codex/ }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("checkbox", { name: /Provider API key/ }),
+      ).toBeChecked(),
+    );
+    expect(screen.getByRole("button", { name: "Create" })).toBeEnabled();
     await user.click(
-      screen.getByRole("checkbox", {
-        name: /Each person's ChatGPT subscription/,
-      }),
+      screen.getByRole("checkbox", { name: /Provider API key/ }),
     );
     expect(screen.getByRole("button", { name: "Create" })).toBeDisabled();
     expect(
@@ -4973,8 +5284,11 @@ describe("AgentForm save payload and failure handling", () => {
         name: "Connect your ChatGPT subscription before creating the agent",
       }),
     ).not.toBeInTheDocument();
+    // Back on Codex the start is applied again: both ways open.
     await user.click(screen.getByRole("radio", { name: /Codex/ }));
-    expect(screen.getByRole("button", { name: "Create" })).toBeDisabled();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Create" })).toBeEnabled(),
+    );
     await user.click(screen.getByRole("radio", { name: "OpenCode" }));
 
     expect(name).toHaveValue("Incident helper");
@@ -5018,10 +5332,14 @@ describe("AgentForm save payload and failure handling", () => {
       />,
     );
     await user.click(screen.getByRole("radio", { name: /Codex/ }));
+    // Subscriptions alone, which wait for the creator's own ChatGPT.
+    await waitFor(() =>
+      expect(
+        screen.getByRole("checkbox", { name: /Provider API key/ }),
+      ).toBeChecked(),
+    );
     await user.click(
-      screen.getByRole("checkbox", {
-        name: /Each person's ChatGPT subscription/,
-      }),
+      screen.getByRole("checkbox", { name: /Provider API key/ }),
     );
     expect(screen.getByRole("button", { name: "Create" })).toBeDisabled();
     expect(
@@ -5068,7 +5386,7 @@ describe("AgentForm save payload and failure handling", () => {
 
   describe("a new Claude agent starts on the account its runtime names", () => {
     const companyKeyWay = () =>
-      screen.getByRole("checkbox", { name: /A company API key/ });
+      screen.getByRole("checkbox", { name: /Provider API key/ });
     const subscriptionWay = () =>
       screen.getByRole("checkbox", {
         name: /Each person's Claude subscription/,
@@ -5399,12 +5717,12 @@ describe("AgentForm save payload and failure handling", () => {
       />,
     );
 
-    expect(screen.getByText("Accounts that can run it")).toBeVisible();
+    expect(screen.getByText("Credentials to use")).toBeVisible();
     // Saved before people could choose: it runs only the way it always ran.
     // A custom image ran every agent on its company API key, whatever Claude
     // account the agent stored.
     expect(
-      screen.getByRole("checkbox", { name: /A company API key/ }),
+      screen.getByRole("checkbox", { name: /Provider API key/ }),
     ).toBeChecked();
     expect(
       screen.getByRole("checkbox", {
@@ -5517,14 +5835,14 @@ describe("AgentForm save payload and failure handling", () => {
 
       expect(
         screen.getByText(
-          "Every run uses this connection. Each person picks their model.",
+          "Every run uses this API key. Each person picks a model on the agent's page unless you choose one here.",
         ),
       ).toBeVisible();
       expect(screen.queryByText(/This connection is not used/)).toBeNull();
     });
   });
 
-  it("starts a custom Claude command without Claude settings on a company API key", () => {
+  it("starts a custom Claude command without Claude settings on an API key", () => {
     vi.mocked(useFeature).mockImplementation((flag) => flag === "agentRuntime");
     render(
       <AgentForm
@@ -5551,7 +5869,7 @@ describe("AgentForm save payload and failure handling", () => {
 
     // An image that does not declare Claude Code has only the company key.
     expect(
-      screen.getByRole("checkbox", { name: /A company API key/ }),
+      screen.getByRole("checkbox", { name: /Provider API key/ }),
     ).toBeChecked();
     expect(
       screen.getByRole("checkbox", {
@@ -5632,9 +5950,9 @@ describe("AgentForm save payload and failure handling", () => {
     // Its accounts are a runtime's, not Claude Code's: the company key alone,
     // with no Claude subscription to allow and nothing said about its image.
     const accounts = screen.getByRole("group", {
-      name: "Accounts that can run it",
+      name: "Credentials to use",
     });
-    expect(within(accounts).getByText("A company API key")).toBeVisible();
+    expect(within(accounts).getByText("Provider API key")).toBeVisible();
     expect(
       screen.queryByText(/Each person's Claude subscription/),
     ).not.toBeInTheDocument();
@@ -6172,7 +6490,7 @@ describe("AgentForm save payload and failure handling", () => {
         name: /Each person's SuperGrok subscription/,
       });
     const companyKeyWay = () =>
-      screen.getByRole("checkbox", { name: /A company API key/ });
+      screen.getByRole("checkbox", { name: /Provider API key/ });
 
     beforeEach(() => {
       vi.mocked(useFeature).mockImplementation(
@@ -6206,7 +6524,7 @@ describe("AgentForm save payload and failure handling", () => {
           sections={["configuration"]}
         />,
       );
-      expect(await screen.findByText("Accounts that can run it")).toBeVisible();
+      expect(await screen.findByText("Credentials to use")).toBeVisible();
       expect(subscriptionWay()).toBeChecked();
       expect(companyKeyWay()).toBeChecked();
       // The company key's two fields sit in its card; nothing else picks a
@@ -6219,14 +6537,14 @@ describe("AgentForm save payload and failure handling", () => {
       expect(screen.getAllByTestId("selected-model")).toHaveLength(1);
       expect(
         screen.getByText(
-          "Each person chooses between their own subscription and a company API key.",
+          "If both an API key and a subscription are selected, each person can choose what to use.",
         ),
       ).toBeVisible();
 
       await user.click(subscriptionWay());
       expect(subscriptionWay()).not.toBeChecked();
       expect(companyKeyWay()).toBeChecked();
-      expect(screen.getByText("Locked to a company API key")).toBeVisible();
+      expect(screen.getByText("Locked to an API key")).toBeVisible();
       // The agent has a company key and model, so nothing is left to set up.
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
       expect(screen.getByRole("button", { name: /update/i })).toBeEnabled();
@@ -6242,7 +6560,7 @@ describe("AgentForm save payload and failure handling", () => {
           sections={["configuration"]}
         />,
       );
-      await screen.findByText("Accounts that can run it");
+      await screen.findByText("Credentials to use");
       // Everyone runs on its own connection today, so that is what is ticked.
       expect(superGrokWay()).not.toBeChecked();
       expect(companyKeyWay()).toBeChecked();
@@ -6262,7 +6580,7 @@ describe("AgentForm save payload and failure handling", () => {
           sections={["configuration"]}
         />,
       );
-      await screen.findByText("Accounts that can run it");
+      await screen.findByText("Credentials to use");
       expect(subscriptionWay()).not.toBeChecked();
       await user.click(companyKeyWay());
       expect(companyKeyWay()).not.toBeChecked();
@@ -6280,19 +6598,46 @@ describe("AgentForm save payload and failure handling", () => {
       expect(companyKeyWay()).not.toBeChecked();
     });
 
-    it("locks an agent to personal subscriptions while it keeps a company key of its own", async () => {
+    it("locks an agent with an incompatible company key to personal subscriptions and drops the unused pair", async () => {
       // The runtime has a subscription of its own, so the lock does not
       // depend on what the agent's own connection is.
-      withGrokKeys();
+      useAvailableLlmProviderApiKeysMock.mockReturnValue({
+        data: [companyKey, xaiKey, superGrokKey],
+      });
+      useLlmModelsByProviderMock.mockReturnValue({
+        modelsByProvider: {
+          openai: [
+            {
+              dbId: "openai-model",
+              id: "gpt-5",
+              displayName: "GPT-5",
+              provider: "openai",
+              isFree: false,
+            },
+          ],
+          xai: [
+            {
+              dbId: "grok-model",
+              id: "grok-4",
+              displayName: "Grok 4",
+              provider: "xai",
+              isFree: false,
+            },
+          ],
+        },
+      });
       const user = userEvent.setup();
       render(
         <AgentForm
           agentType="agent"
-          agent={grokAgent({})}
+          agent={{
+            ...grokAgent({ llmApiKeyId: "openai-key" }),
+            modelId: "openai-model",
+          }}
           sections={["configuration"]}
         />,
       );
-      await screen.findByText("Accounts that can run it");
+      await screen.findByText("Credentials to use");
       await user.click(companyKeyWay());
       expect(superGrokWay()).toBeChecked();
       expect(companyKeyWay()).not.toBeChecked();
@@ -6306,11 +6651,67 @@ describe("AgentForm save payload and failure handling", () => {
       expect(savedBody().runtime).toMatchObject({
         accountLock: "subscription",
       });
-      // Its company key stays stored: unticking the way does not clear it.
-      expect(savedBody()).not.toHaveProperty("llmApiKeyId");
+      // SuperGrok does not serve OpenAI models, so neither the company key nor
+      // its model is used by any run and both are cleared.
+      expect(savedBody()).toMatchObject({ llmApiKeyId: null, modelId: null });
     });
 
-    it("lifts the ChatGPT requirement when a new Codex agent runs only on a company API key", async () => {
+    it("keeps a subscription-served model when locking a company-key agent to personal subscriptions", async () => {
+      withGrokKeys();
+      const user = userEvent.setup();
+      render(
+        <AgentForm
+          agentType="agent"
+          agent={grokAgent({})}
+          sections={["configuration"]}
+        />,
+      );
+      await screen.findByText("Credentials to use");
+      await user.click(companyKeyWay());
+      expect(superGrokWay()).toBeChecked();
+      expect(companyKeyWay()).not.toBeChecked();
+
+      await user.click(screen.getByRole("button", { name: /update/i }));
+      await waitFor(() => expect(updateAgent).toHaveBeenCalledTimes(1));
+      expect(savedBody().runtime).toMatchObject({
+        accountLock: "subscription",
+      });
+      // SuperGrok serves xAI models (`grok-4`), so saving preserves the model
+      // instead of clearing it (runs bind each person's SuperGrok and ignore
+      // the stored company key).
+      expect(savedBody().llmApiKeyId).toBeUndefined();
+      expect(savedBody().modelId).toBeUndefined();
+    });
+
+    it("does not clear a stored personal subscription on an unrelated edit when keys are unreadable or still loading", async () => {
+      useAvailableLlmProviderApiKeysMock.mockReturnValue({
+        data: [],
+        isFetched: false,
+      });
+      const user = userEvent.setup();
+      render(
+        <AgentForm
+          agentType="agent"
+          agent={grokAgent({
+            lock: "subscription",
+            llmApiKeyId: "supergrok-key",
+          })}
+          sections={["configuration"]}
+        />,
+      );
+      await screen.findByText("Credentials to use");
+      const descriptionInput = screen.getByLabelText("Description");
+      await user.clear(descriptionInput);
+      await user.type(descriptionInput, "Updated description");
+
+      await user.click(screen.getByRole("button", { name: /update/i }));
+      await waitFor(() => expect(updateAgent).toHaveBeenCalledTimes(1));
+      expect(savedBody().description).toBe("Updated description");
+      expect(savedBody().llmApiKeyId).toBeUndefined();
+      expect(savedBody().modelId).toBeUndefined();
+    });
+
+    it("lifts the ChatGPT requirement when a new Codex agent runs only on an API key", async () => {
       useAvailableLlmProviderApiKeysMock.mockReturnValue({
         data: [companyKey],
       });
@@ -6326,22 +6727,11 @@ describe("AgentForm save payload and failure handling", () => {
           }}
         />,
       );
-      expect(
-        await screen.findByText("ChatGPT Subscription required"),
-      ).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: /create/i })).toBeDisabled();
-
-      await user.click(companyKeyWay());
-      await waitFor(() =>
-        expect(
-          screen.queryByText("ChatGPT Subscription required"),
-        ).not.toBeInTheDocument(),
-      );
-      // Beside subscriptions the company key is still what the agent's own
-      // setting runs on, so the creator needs no subscription either.
-      await user.click(subscriptionWay());
+      // The creator has no ChatGPT of their own: the agent starts with both
+      // ways open. Beside subscriptions the company key is still what the
+      // agent's own setting runs on, so the creator needs no subscription.
+      await waitFor(() => expect(companyKeyWay()).toBeChecked());
       expect(subscriptionWay()).toBeChecked();
-      expect(companyKeyWay()).toBeChecked();
       expect(
         screen.queryByText("ChatGPT Subscription required"),
       ).not.toBeInTheDocument();
@@ -6351,46 +6741,57 @@ describe("AgentForm save payload and failure handling", () => {
         screen.getByText("ChatGPT Subscription required"),
       ).toBeInTheDocument();
       expect(screen.getByRole("button", { name: /create/i })).toBeDisabled();
+      // The company key alone needs no subscription either.
+      await user.click(companyKeyWay());
+      await user.click(subscriptionWay());
+      expect(subscriptionWay()).not.toBeChecked();
+      expect(companyKeyWay()).toBeChecked();
+      expect(
+        screen.queryByText("ChatGPT Subscription required"),
+      ).not.toBeInTheDocument();
     });
 
     it.each([
       ["OpenCode", ["archestra-opencode"]],
       ["a custom image", ["my-agent"]],
-    ])("shows %s one company API key card with nothing to tick, and no subscription for its OpenAI key", async (_name, command) => {
-      render(
-        <AgentForm
-          agentType="agent"
-          agent={lockedAgent({ command })}
-          sections={["configuration"]}
-        />,
-      );
-      // The section is the accounts one for every runtime, never "Model".
-      expect(await screen.findByText("Accounts that can run it")).toBeVisible();
-      expect(screen.queryByText("Model")).not.toBeInTheDocument();
-      const accounts = screen.getByRole("group", {
-        name: "Accounts that can run it",
-      });
-      expect(within(accounts).getByText("A company API key")).toBeVisible();
-      // The runtime has no subscription of its own, and an OpenAI key does
-      // not bring ChatGPT's along.
-      expect(screen.queryByText(/Each person's/)).not.toBeInTheDocument();
-      // One account is always on: nothing to tick, and no line on what the
-      // ticks amount to.
-      expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
-      expect(
-        screen.queryByText("Locked to a company API key"),
-      ).not.toBeInTheDocument();
-      // Its connection and model are picked in the card, and nowhere else.
-      expect(
-        within(accounts).getByRole("button", { name: "Pick API key" }),
-      ).toBeEnabled();
-      expect(within(accounts).getByTestId("selected-model")).toHaveTextContent(
-        "openai-model",
-      );
-      expect(
-        screen.getAllByRole("button", { name: "Pick API key" }),
-      ).toHaveLength(1);
-    });
+    ])(
+      "shows %s one company API key card with nothing to tick, and no subscription for its OpenAI key",
+      async (_name, command) => {
+        render(
+          <AgentForm
+            agentType="agent"
+            agent={lockedAgent({ command })}
+            sections={["configuration"]}
+          />,
+        );
+        // The section is the accounts one for every runtime, never "Model".
+        expect(await screen.findByText("Credentials to use")).toBeVisible();
+        expect(screen.queryByText("Model")).not.toBeInTheDocument();
+        const accounts = screen.getByRole("group", {
+          name: "Credentials to use",
+        });
+        expect(within(accounts).getByText("Provider API key")).toBeVisible();
+        // The runtime has no subscription of its own, and an OpenAI key does
+        // not bring ChatGPT's along.
+        expect(screen.queryByText(/Each person's/)).not.toBeInTheDocument();
+        // One account is always on: nothing to tick, and no line on what the
+        // ticks amount to.
+        expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+        expect(
+          screen.queryByText("Locked to an API key"),
+        ).not.toBeInTheDocument();
+        // Its connection and model are picked in the card, and nowhere else.
+        expect(
+          within(accounts).getByRole("button", { name: "Pick API key" }),
+        ).toBeEnabled();
+        expect(
+          within(accounts).getByTestId("selected-model"),
+        ).toHaveTextContent("openai-model");
+        expect(
+          screen.getAllByRole("button", { name: "Pick API key" }),
+        ).toHaveLength(1);
+      },
+    );
 
     it("sends the key lock when the subscription is unticked and null when it is ticked again", async () => {
       const user = userEvent.setup();
@@ -6401,7 +6802,7 @@ describe("AgentForm save payload and failure handling", () => {
           sections={["configuration"]}
         />,
       );
-      await screen.findByText("Accounts that can run it");
+      await screen.findByText("Credentials to use");
       await user.click(subscriptionWay());
       await user.click(screen.getByRole("button", { name: /update/i }));
       await waitFor(() => expect(updateAgent).toHaveBeenCalledTimes(1));
@@ -6416,7 +6817,7 @@ describe("AgentForm save payload and failure handling", () => {
           sections={["configuration"]}
         />,
       );
-      await screen.findByText("Accounts that can run it");
+      await screen.findByText("Credentials to use");
       expect(subscriptionWay()).not.toBeChecked();
       await user.click(subscriptionWay());
       await user.click(screen.getByRole("button", { name: /update/i }));
@@ -6433,7 +6834,7 @@ describe("AgentForm save payload and failure handling", () => {
           sections={["configuration"]}
         />,
       );
-      await screen.findByText("Accounts that can run it");
+      await screen.findByText("Credentials to use");
       await user.click(companyKeyWay());
       expect(
         screen.getByText("Locked to each user's personal subscription"),
@@ -6445,36 +6846,54 @@ describe("AgentForm save payload and failure handling", () => {
       });
     });
 
-    it.each([
-      ["is turned off", "Disable runtime"],
-      ["becomes one with a single account", "Set runtime image and command"],
-    ])("forgets that both options were unticked when the runtime %s", async (_change, button) => {
+    it("keeps a Codex agent's own ChatGPT subscription once it allows subscriptions alone", async () => {
       const user = userEvent.setup();
       render(
         <AgentForm
           agentType="agent"
-          agent={lockedAgent({ command: codex })}
-          sections={["configuration", "runtime"]}
+          agent={lockedAgent({ command: codex, llmApiKeyId: "chatgpt-key" })}
+          sections={["configuration"]}
         />,
       );
-      await screen.findByText("Accounts that can run it");
-      await user.click(subscriptionWay());
+      await screen.findByText("Credentials to use");
       await user.click(companyKeyWay());
-      expect(screen.getByRole("alert")).toHaveTextContent(
-        "Select at least one option.",
-      );
-      expect(screen.getByRole("button", { name: /update/i })).toBeDisabled();
-
-      // No boxes are left to tick, so nothing may go on waiting for one.
-      await user.click(screen.getByRole("button", { name: button }));
-      await waitFor(() =>
-        expect(screen.queryByRole("checkbox")).not.toBeInTheDocument(),
-      );
-      expect(
-        screen.queryByText("Select at least one option."),
-      ).not.toBeInTheDocument();
-      expect(screen.getByRole("button", { name: /update/i })).toBeEnabled();
+      await user.click(screen.getByRole("button", { name: /update/i }));
+      await waitFor(() => expect(updateAgent).toHaveBeenCalledTimes(1));
+      expect(savedBody()).not.toHaveProperty("llmApiKeyId");
     });
+
+    it.each([
+      ["becomes one with a single account", "Set runtime image and command"],
+    ])(
+      "forgets that both options were unticked when the runtime %s",
+      async (_change, button) => {
+        const user = userEvent.setup();
+        render(
+          <AgentForm
+            agentType="agent"
+            agent={lockedAgent({ command: codex })}
+            sections={["configuration", "runtime"]}
+          />,
+        );
+        await screen.findByText("Credentials to use");
+        await user.click(subscriptionWay());
+        await user.click(companyKeyWay());
+        expect(screen.getByRole("alert")).toHaveTextContent(
+          "Select at least one option.",
+        );
+        expect(screen.getByRole("button", { name: /update/i })).toBeDisabled();
+
+        // No boxes are left to tick, so nothing may go on waiting for one.
+        await user.click(screen.getByRole("button", { name: button }));
+        await waitFor(() =>
+          expect(screen.queryByRole("checkbox")).not.toBeInTheDocument(),
+        );
+        expect(
+          screen.queryByText("Select at least one option."),
+        ).not.toBeInTheDocument();
+        expect(screen.getByRole("button", { name: /update/i })).toBeEnabled();
+      },
+    );
 
     it("leaves a Claude agent's own account as it was when the subscription is unticked and ticked again", async () => {
       useAvailableLlmProviderApiKeysMock.mockReturnValue({
@@ -6533,7 +6952,7 @@ describe("AgentForm save payload and failure handling", () => {
         screen.getByRole("checkbox", {
           name: /Each person's Claude subscription/,
         });
-      await screen.findByText("Accounts that can run it");
+      await screen.findByText("Credentials to use");
       expect(claudeSubscriptionWay()).toBeChecked();
       expect(companyKeyWay()).toBeChecked();
 
@@ -6689,7 +7108,7 @@ describe("AgentForm save payload and failure handling", () => {
           sections={["configuration"]}
         />,
       );
-      await screen.findByText("Accounts that can run it");
+      await screen.findByText("Credentials to use");
       expect(
         screen.queryByText(/^To allow only personal subscriptions/),
       ).not.toBeInTheDocument();
@@ -6928,7 +7347,7 @@ describe("AgentForm save payload and failure handling", () => {
         return savedBody();
       };
       const row = () =>
-        screen.getByRole("button", { name: /^Accounts that can run it/ });
+        screen.getByRole("button", { name: /^Credentials to use/ });
 
       it("shows a fixed connection and model as two disabled fields with their note", async () => {
         useOnly("OpenCode", fixed(true));
@@ -6953,8 +7372,14 @@ describe("AgentForm save payload and failure handling", () => {
         expect(
           screen.getByText("An admin locked this connection and model."),
         ).toBeVisible();
-        // The row's summary names them as the fields do.
-        expect(row()).toHaveTextContent("Runtime OpenAI, Runtime GPT");
+        // The row's bar carries no summary: the fields name them.
+        expect(row()).toHaveTextContent(/^Credentials to use$/);
+        expect(screen.getByTestId("locked-connection")).toHaveTextContent(
+          "Runtime OpenAI",
+        );
+        expect(screen.getByTestId("selected-model-name")).toHaveTextContent(
+          "Runtime GPT",
+        );
         expect(
           screen.getByText("Set by the OpenCode runtime").parentElement,
         ).toHaveTextContent(
@@ -6985,9 +7410,14 @@ describe("AgentForm save payload and failure handling", () => {
         ).toBeInTheDocument();
         // The line speaks only of what is left to the agent: the model.
         expect(
-          screen.getByText("Each person picks their model."),
+          screen.getByText(
+            "Each person picks their model on the agent's page, unless you set one here.",
+          ),
         ).toBeInTheDocument();
-        expect(row()).toHaveTextContent("Runtime OpenAI, each person's model");
+        expect(row()).toHaveTextContent(/^Credentials to use$/);
+        expect(screen.getByTestId("locked-connection")).toHaveTextContent(
+          "Runtime OpenAI",
+        );
         // The notice names the connection, and not the model, as the
         // runtime's to change.
         expect(
@@ -7007,8 +7437,11 @@ describe("AgentForm save payload and failure handling", () => {
           screen.getByText("Every run uses this model."),
         ).toBeInTheDocument();
         await waitFor(() =>
-          expect(row()).toHaveTextContent("Runtime OpenAI, GPT-5"),
+          expect(screen.getByTestId("selected-model-name")).toHaveTextContent(
+            "GPT-5",
+          ),
         );
+        expect(row()).toHaveTextContent(/^Credentials to use$/);
         await user.click(screen.getByRole("button", { name: "Create" }));
         await waitFor(() => expect(createAgent).toHaveBeenCalled());
         // The connection is the runtime's: only the agent's model is sent.
@@ -7047,7 +7480,9 @@ describe("AgentForm save payload and failure handling", () => {
         ).toBeInTheDocument();
         await user.click(screen.getByRole("button", { name: "Clear model" }));
         expect(
-          screen.getByText("Each person picks their model."),
+          screen.getByText(
+            "Each person picks their model on the agent's page, unless you set one here.",
+          ),
         ).toBeInTheDocument();
         await user.click(screen.getByRole("button", { name: /update/i }));
         await waitFor(() => expect(updateAgent).toHaveBeenCalledTimes(1));
@@ -7095,7 +7530,9 @@ describe("AgentForm save payload and failure handling", () => {
         ).toHaveTextContent("Runtime OpenAI");
         expect(screen.getByTestId("selected-model")).toBeEmptyDOMElement();
         expect(
-          screen.getByText("Each person picks their model."),
+          screen.getByText(
+            "Each person picks their model on the agent's page, unless you set one here.",
+          ),
         ).toBeInTheDocument();
         const body = await renameAndUpdate(user);
         expect(body).not.toHaveProperty("llmApiKeyId");
@@ -7104,13 +7541,13 @@ describe("AgentForm save payload and failure handling", () => {
 
       describe("under a kind the rule names: the one card of that kind", () => {
         const accounts = () =>
-          screen.getByRole("group", { name: "Accounts that can run it" });
+          screen.getByRole("group", { name: "Credentials to use" });
         const TITLES = {
           "claude-code": "Each person's Claude subscription",
           codex: "Each person's ChatGPT subscription",
           grok: "Each person's SuperGrok subscription",
         };
-        const COMPANY = "A company API key";
+        const COMPANY = "Provider API key";
         /**
          * One card, always on, as a runtime with one kind of account shows
          * it: no box to tick, no card for the other kind, and nothing said
@@ -7146,80 +7583,88 @@ describe("AgentForm save payload and failure handling", () => {
           ["grok", "key"],
         ] as const;
 
-        it.each(
-          CASES,
-        )("shows a new %s agent only the %s card, with no box, and names no lock of its own", async (id, kind) => {
-          configurer({ kind });
-          if (id === "grok") withGrokKeys();
-          const user = userEvent.setup();
-          renderNew(id);
+        it.each(CASES)(
+          "shows a new %s agent only the %s card, with no box, and names no lock of its own",
+          async (id, kind) => {
+            configurer({ kind });
+            if (id === "grok") withGrokKeys();
+            const user = userEvent.setup();
+            renderNew(id);
 
-          await waitFor(() => expectOneCard(id, kind));
-          if (kind === "key") {
-            // Its fields follow the same rule as anywhere: both optional.
-            expect(
-              screen.getByText("Each person picks their connection and model."),
-            ).toBeInTheDocument();
-          }
-          const body = await create(user);
-          // The rule is the runtime's: the agent names no lock, and stores
-          // nothing of the kind that is not shown.
-          expect(body.runtime).not.toHaveProperty("accountLock");
-          if (kind === "key") {
-            expect(body).toMatchObject({ llmApiKeyId: null, modelId: null });
-          }
-        });
+            await waitFor(() => expectOneCard(id, kind));
+            // Its fields follow the same rule as anywhere: both optional. No
+            // company connection here runs Claude, and then the fields say
+            // only that.
+            const nothingSet = screen.queryByText(
+              "User chooses key themselves",
+            );
+            if (kind === "key" && id !== "claude-code") {
+              expect(nothingSet).toBeInTheDocument();
+            } else {
+              expect(nothingSet).toBeNull();
+            }
+            const body = await create(user);
+            // The rule is the runtime's: the agent names no lock, and stores
+            // nothing of the kind that is not shown.
+            expect(body.runtime).not.toHaveProperty("accountLock");
+            if (kind === "key") {
+              expect(body).toMatchObject({ llmApiKeyId: null, modelId: null });
+            }
+          },
+        );
 
-        it.each(
-          CASES,
-        )("shows a saved %s agent that stores the other kind only the %s card, and saves no account change", async (id, kind) => {
-          useOnly("Its runtime", { kind });
-          if (id === "grok") withGrokKeys();
-          const other = kind === "key" ? "subscription" : "key";
-          const saved =
-            id === "grok"
-              ? grokAgent({
-                  lock: other,
-                  llmApiKeyId: other === "key" ? "xai-key" : "supergrok-key",
-                })
-              : id === "codex"
-                ? lockedAgent({
-                    command: codex,
+        it.each(CASES)(
+          "shows a saved %s agent that stores the other kind only the %s card, and saves no account change",
+          async (id, kind) => {
+            useOnly("Its runtime", { kind });
+            if (id === "grok") withGrokKeys();
+            const other = kind === "key" ? "subscription" : "key";
+            const saved =
+              id === "grok"
+                ? grokAgent({
                     lock: other,
-                    llmApiKeyId: other === "key" ? "openai-key" : "chatgpt-key",
+                    llmApiKeyId: other === "key" ? "xai-key" : "supergrok-key",
                   })
-                : {
-                    ...lockedAgent({
-                      llmApiKeyId: other === "key" ? "openai-key" : null,
-                    }),
-                    modelId: other === "key" ? "openai-model" : null,
-                    runtime: {
-                      ...lockRuntime(["archestra-claude-code"], other),
-                      inferenceProtocol: "anthropic" as const,
-                      claudeCode: {
-                        authentication:
-                          other === "key"
-                            ? ("provider" as const)
-                            : ("subscription" as const),
+                : id === "codex"
+                  ? lockedAgent({
+                      command: codex,
+                      lock: other,
+                      llmApiKeyId:
+                        other === "key" ? "openai-key" : "chatgpt-key",
+                    })
+                  : {
+                      ...lockedAgent({
+                        llmApiKeyId: other === "key" ? "openai-key" : null,
+                      }),
+                      modelId: other === "key" ? "openai-model" : null,
+                      runtime: {
+                        ...lockRuntime(["archestra-claude-code"], other),
+                        inferenceProtocol: "anthropic" as const,
+                        claudeCode: {
+                          authentication:
+                            other === "key"
+                              ? ("provider" as const)
+                              : ("subscription" as const),
+                        },
                       },
-                    },
-                  };
-          const user = userEvent.setup();
-          render(
-            <AgentForm
-              agentType="agent"
-              agent={saved}
-              sections={["configuration"]}
-            />,
-          );
+                    };
+            const user = userEvent.setup();
+            render(
+              <AgentForm
+                agentType="agent"
+                agent={saved}
+                sections={["configuration"]}
+              />,
+            );
 
-          await waitFor(() => expectOneCard(id, kind));
-          const body = await renameAndUpdate(user);
-          expect(body).toMatchObject({ name: "Existing Agent renamed" });
-          expect(body).not.toHaveProperty("llmApiKeyId");
-          expect(body).not.toHaveProperty("modelId");
-          expect(body).not.toHaveProperty("runtime");
-        });
+            await waitFor(() => expectOneCard(id, kind));
+            const body = await renameAndUpdate(user);
+            expect(body).toMatchObject({ name: "Existing Agent renamed" });
+            expect(body).not.toHaveProperty("llmApiKeyId");
+            expect(body).not.toHaveProperty("modelId");
+            expect(body).not.toHaveProperty("runtime");
+          },
+        );
 
         it("leaves the notice as the place that says the runtime decides, for someone who may only use it", async () => {
           useOnly("Codex", { kind: "subscription" });
@@ -7233,46 +7678,46 @@ describe("AgentForm save payload and failure handling", () => {
           );
         });
 
-        it.each([
-          "subscription",
-          "key",
-        ] as const)("shows someone who may configure the runtime no notice under the %s kind: nothing is set over their head", async (kind) => {
-          configurer({ kind });
-          renderNew("codex");
+        it.each(["subscription", "key"] as const)(
+          "shows someone who may configure the runtime no notice under the %s kind: nothing is set over their head",
+          async (kind) => {
+            configurer({ kind });
+            renderNew("codex");
 
-          await waitFor(() => expectOneCard("codex", kind));
-          expect(screen.queryByText(/^Set by the /)).toBeNull();
-          expect(screen.queryByText(/agentRuntime:configure/)).toBeNull();
-        });
+            await waitFor(() => expectOneCard("codex", kind));
+            expect(screen.queryByText(/^Set by the /)).toBeNull();
+            expect(screen.queryByText(/agentRuntime:configure/)).toBeNull();
+          },
+        );
 
-        it.each([
-          "subscription",
-          "key",
-        ] as const)("names the accounts as the runtime's on a saved agent's runtime settings, under the %s kind", async (kind) => {
-          useOnly("Team Codex", { kind });
-          const other = kind === "key" ? "subscription" : "key";
-          render(
-            <AgentForm
-              agentType="agent"
-              // It stores the other kind, from before the rule.
-              agent={lockedAgent({
-                command: codex,
-                lock: other,
-                llmApiKeyId: other === "key" ? "openai-key" : "chatgpt-key",
-              })}
-              sections={["configuration", "runtime"]}
-            />,
-          );
+        it.each(["subscription", "key"] as const)(
+          "names the accounts as the runtime's on a saved agent's runtime settings, under the %s kind",
+          async (kind) => {
+            useOnly("Team Codex", { kind });
+            const other = kind === "key" ? "subscription" : "key";
+            render(
+              <AgentForm
+                agentType="agent"
+                // It stores the other kind, from before the rule.
+                agent={lockedAgent({
+                  command: codex,
+                  lock: other,
+                  llmApiKeyId: other === "key" ? "openai-key" : "chatgpt-key",
+                })}
+                sections={["configuration", "runtime"]}
+              />,
+            );
 
-          await waitFor(() => expectOneCard("codex", kind));
-          // The accounts are the runtime's to change, and not among what
-          // stays the agent's own.
-          expect(
-            screen.getByText("Set by the Team Codex runtime").parentElement,
-          ).toHaveTextContent(
-            "Changing its launch command, protocol, follow-up delivery, limits, tiers or accounts needs agentRuntime:configure on it. Environment, credentials and ports stay this agent's own.",
-          );
-        });
+            await waitFor(() => expectOneCard("codex", kind));
+            // The accounts are the runtime's to change, and not among what
+            // stays the agent's own.
+            expect(
+              screen.getByText("Set by the Team Codex runtime").parentElement,
+            ).toHaveTextContent(
+              "Changing its launch command, protocol, follow-up delivery, limits, tiers or accounts needs agentRuntime:configure on it. Environment, credentials and ports stay this agent's own.",
+            );
+          },
+        );
 
         it("shows someone who may configure the runtime no notice on a saved agent either", async () => {
           configurer({ kind: "key" });
@@ -7337,7 +7782,7 @@ describe("AgentForm save payload and failure handling", () => {
           renderNew("codex");
 
           expect(
-            await screen.findByRole("checkbox", { name: /A company API key/ }),
+            await screen.findByRole("checkbox", { name: /Provider API key/ }),
           ).toBeInTheDocument();
           expect(subscriptionWay()).toBeInTheDocument();
           expect(within(accounts()).getAllByRole("checkbox")).toHaveLength(2);
@@ -7424,7 +7869,10 @@ describe("AgentForm save payload and failure handling", () => {
         expect(
           screen.getByText("An admin locked this connection and model."),
         ).toBeVisible();
-        expect(row()).toHaveTextContent("Runtime OpenAI, Runtime GPT");
+        expect(row()).toHaveTextContent(/^Credentials to use$/);
+        expect(screen.getByTestId("selected-model-name")).toHaveTextContent(
+          "Runtime GPT",
+        );
         const body = await create(user);
         expect(body).not.toHaveProperty("llmApiKeyId");
         expect(body).not.toHaveProperty("modelId");
@@ -7555,8 +8003,11 @@ describe("AgentForm save payload and failure handling", () => {
         renderNew("opencode");
 
         await waitFor(() =>
-          expect(row()).toHaveTextContent("Runtime OpenAI, Runtime GPT"),
+          expect(screen.getByTestId("selected-model-name")).toHaveTextContent(
+            "Runtime GPT",
+          ),
         );
+        expect(row()).toHaveTextContent(/^Credentials to use$/);
       });
 
       it("sends no connection or model of its own on update, whatever the form took up before the rule answered", async () => {
@@ -7620,11 +8071,12 @@ describe("AgentForm save payload and failure handling", () => {
         return createAgent.mock.calls[0][0];
       };
       const row = () =>
-        screen.getByRole("button", { name: /^Accounts that can run it/ });
-      const NOTHING_SET = "Each person picks their connection and model.";
+        screen.getByRole("button", { name: /^Credentials to use/ });
+      // Nothing set: the empty field says who picks, and no sentence follows.
+      const NOTHING_SET = "User chooses key themselves";
       const CONNECTION_SET =
-        "Every run uses this connection. Each person picks their model.";
-      const BOTH_SET = "Every run uses this connection and model.";
+        "Every run uses this API key. Each person picks a model on the agent's page unless you choose one here.";
+      const BOTH_SET = "Every run uses this API key and model.";
       /** The creator's own default connection, which the picker also offers. */
       const ownDefault = { ...companyKey, id: "key-1", isPrimary: true };
 
@@ -7644,7 +8096,7 @@ describe("AgentForm save payload and failure handling", () => {
         expect(
           screen.queryByRole("button", { name: "Pick manual model" }),
         ).toBeNull();
-        expect(row()).toHaveTextContent("Each person's connection and model");
+        expect(row()).toHaveTextContent(/^Credentials to use$/);
         expect(
           screen.queryByRole("img", { name: /Select a/ }),
         ).not.toBeInTheDocument();
@@ -7668,7 +8120,7 @@ describe("AgentForm save payload and failure handling", () => {
         // A connection brings no model with it.
         expect(screen.getByText(CONNECTION_SET)).toBeInTheDocument();
         expect(screen.getByTestId("selected-model")).toBeEmptyDOMElement();
-        expect(row()).toHaveTextContent("Company OpenAI, each person's model");
+        expect(row()).toHaveTextContent(/^Credentials to use$/);
 
         await user.click(
           screen.getByRole("button", { name: "Pick manual model" }),
@@ -7681,9 +8133,7 @@ describe("AgentForm save payload and failure handling", () => {
         await user.click(
           screen.getByRole("button", { name: "Pick manual model" }),
         );
-        await user.click(
-          screen.getByRole("button", { name: "Clear connection" }),
-        );
+        await user.click(screen.getByRole("button", { name: "Clear API key" }));
         expect(screen.getByText(NOTHING_SET)).toBeInTheDocument();
         expect(screen.getByTestId("selected-model")).toBeEmptyDOMElement();
       });
@@ -7700,22 +8150,25 @@ describe("AgentForm save payload and failure handling", () => {
           ["Pick API key", "Pick manual model"],
           { llmApiKeyId: "key-1", modelId: "manual-model" },
         ],
-      ] as const)("creates an agent with %s set on its company card", async (_state, clicks, payload) => {
-        const user = userEvent.setup();
-        renderNew("opencode");
-        await screen.findByRole("button", { name: "Pick API key" });
-        for (const name of clicks) {
-          await user.click(screen.getByRole("button", { name }));
-        }
-        expect(await create(user)).toMatchObject(payload);
-      });
+      ] as const)(
+        "creates an agent with %s set on its company card",
+        async (_state, clicks, payload) => {
+          const user = userEvent.setup();
+          renderNew("opencode");
+          await screen.findByRole("button", { name: "Pick API key" });
+          for (const name of clicks) {
+            await user.click(screen.getByRole("button", { name }));
+          }
+          expect(await create(user)).toMatchObject(payload);
+        },
+      );
 
       it.each([
         [
           "nothing",
-          "Clear connection",
+          "Clear API key",
           { llmApiKeyId: null, modelId: null },
-          NOTHING_SET,
+          null,
         ],
         [
           "its connection alone",
@@ -7729,41 +8182,53 @@ describe("AgentForm save payload and failure handling", () => {
           { llmApiKeyId: "key-1", modelId: null },
           CONNECTION_SET,
         ],
-      ] as const)("saves a saved agent's company card left with %s", async (_state, click, payload, line) => {
-        const user = userEvent.setup();
-        render(
-          <AgentForm
-            agentType="agent"
-            // It stores a connection and a model.
-            agent={lockedAgent({ command: ["archestra-opencode"] })}
-            sections={["configuration"]}
-          />,
-        );
-        expect(await screen.findByText(BOTH_SET)).toBeInTheDocument();
-        await user.click(screen.getByRole("button", { name: click }));
-        expect(screen.getByText(line)).toBeInTheDocument();
-        await user.click(screen.getByRole("button", { name: /update/i }));
-        await waitFor(() => expect(updateAgent).toHaveBeenCalledTimes(1));
-        expect(savedBody()).toMatchObject(payload);
-      });
+      ] as const)(
+        "saves a saved agent's company card left with %s",
+        async (_state, click, payload, line) => {
+          const user = userEvent.setup();
+          render(
+            <AgentForm
+              agentType="agent"
+              // It stores a connection and a model.
+              agent={lockedAgent({ command: ["archestra-opencode"] })}
+              sections={["configuration"]}
+            />,
+          );
+          expect(await screen.findByText(BOTH_SET)).toBeInTheDocument();
+          await user.click(screen.getByRole("button", { name: click }));
+          if (line) expect(screen.getByText(line)).toBeInTheDocument();
+          else {
+            expect(screen.getByText(NOTHING_SET)).toBeInTheDocument();
+          }
+          await user.click(screen.getByRole("button", { name: /update/i }));
+          await waitFor(() => expect(updateAgent).toHaveBeenCalledTimes(1));
+          expect(savedBody()).toMatchObject(payload);
+        },
+      );
 
-      it("asks who pays for a new Codex agent whatever default connection its creator has, and needs no connection for the company API key", async () => {
+      it("starts a new Codex agent on its creator's ChatGPT subscription, and needs no connection for the company API key", async () => {
         const user = userEvent.setup();
         renderNew("codex");
 
-        // Two kinds of account and no rule: neither starts ticked.
-        expect(
-          await screen.findByText("Select at least one option."),
-        ).toBeInTheDocument();
+        // Two kinds of account and no rule: the creator has ChatGPT, so the
+        // agent starts on subscriptions, like Claude Code, and can be
+        // created at once.
+        await waitFor(() => expect(subscriptionWay()).toBeChecked());
         expect(companyKeyWay()).not.toBeChecked();
-        expect(subscriptionWay()).not.toBeChecked();
+        expect(screen.queryByText("Select at least one option.")).toBeNull();
 
         await user.click(companyKeyWay());
+        await user.click(subscriptionWay());
         expect(screen.getByText(NOTHING_SET)).toBeInTheDocument();
         // The company key runs it, so their own ChatGPT is not asked for,
         // and is not kept as the company option's connection.
         expect(
           screen.queryByText("ChatGPT Subscription required"),
+        ).not.toBeInTheDocument();
+        expect(
+          screen.queryByText(
+            "Each person using this agent must connect their own subscription account. No credential is shared.",
+          ),
         ).not.toBeInTheDocument();
         expect(await create(user)).toMatchObject({
           llmApiKeyId: null,
@@ -7772,13 +8237,42 @@ describe("AgentForm save payload and failure handling", () => {
         });
       });
 
+      it("hides the personal subscription notice and shows only the inline error when subscription is deselected", async () => {
+        const user = userEvent.setup();
+        renderNew("codex");
+        await waitFor(() => expect(subscriptionWay()).toBeChecked());
+        expect(
+          screen.getByText(
+            "Each person using this agent must connect their own subscription account. No credential is shared.",
+          ),
+        ).toBeVisible();
+
+        await user.click(subscriptionWay());
+        expect(subscriptionWay()).not.toBeChecked();
+        expect(companyKeyWay()).not.toBeChecked();
+        expect(
+          screen.queryByText(
+            "Each person using this agent must connect their own subscription account. No credential is shared.",
+          ),
+        ).not.toBeInTheDocument();
+        expect(screen.getByRole("alert")).toHaveTextContent(
+          "Select at least one option.",
+        );
+        expect(
+          screen.queryByRole("img", {
+            name: "Choose credentials for its runs",
+          }),
+        ).not.toBeInTheDocument();
+      });
+
       it("takes the creator's ChatGPT subscription again once a new Codex agent is left on subscriptions alone", async () => {
         const user = userEvent.setup();
         renderNew("codex");
-        await screen.findByText("Select at least one option.");
+        await waitFor(() => expect(subscriptionWay()).toBeChecked());
 
         // The company card alone, then both, then the subscription alone.
         await user.click(companyKeyWay());
+        await user.click(subscriptionWay());
         await user.click(subscriptionWay());
         await user.click(companyKeyWay());
         expect(subscriptionWay()).toBeChecked();
@@ -7792,8 +8286,7 @@ describe("AgentForm save payload and failure handling", () => {
       it("opens the company API key beside subscriptions on Codex with nothing set for it", async () => {
         const user = userEvent.setup();
         renderNew("codex");
-        await screen.findByText("Select at least one option.");
-        await user.click(subscriptionWay());
+        await waitFor(() => expect(subscriptionWay()).toBeChecked());
         await user.click(companyKeyWay());
 
         expect(subscriptionWay()).toBeChecked();
@@ -7835,7 +8328,8 @@ describe("AgentForm save payload and failure handling", () => {
             name: /Each person's Claude subscription/,
           }),
         ).not.toBeChecked();
-        expect(screen.getByText(NOTHING_SET)).toBeInTheDocument();
+        // No company connection here runs Claude: the fields say only that.
+        expect(screen.queryByText(NOTHING_SET)).toBeNull();
         expect(
           screen.queryByRole("img", { name: /Select a provider/ }),
         ).not.toBeInTheDocument();
@@ -7861,9 +8355,10 @@ describe("AgentForm save payload and failure handling", () => {
         await user.click(companyKeyWay());
         expect(claudeSubscriptionWay()).toBeChecked();
         expect(companyKeyWay()).toBeChecked();
-        expect(screen.getByText(NOTHING_SET)).toBeInTheDocument();
+        // No company connection here runs Claude: the fields say only that.
+        expect(screen.queryByText(NOTHING_SET)).toBeNull();
         // Nothing is asked for the company card.
-        expect(screen.queryByText(/^Choose a connection and model/)).toBeNull();
+        expect(screen.queryByText(/^Choose an API key and model/)).toBeNull();
         expect(await create(user)).toMatchObject({
           llmApiKeyId: null,
           modelId: null,
@@ -7911,13 +8406,27 @@ describe("AgentForm save payload and failure handling", () => {
               onCreated={onCreated}
             />,
           );
-          await screen.findByText("Select at least one option.");
+          await waitFor(() => expect(subscriptionWay()).toBeChecked());
           // The fields are not shown yet: nothing is said about them.
           expect(screen.queryByText(NOTE)).toBeNull();
 
+          // Beside each person's own subscription their runs need no
+          // connection: nothing is said yet.
           await user.click(companyKeyWay());
           expect(screen.getByText(NOTHING_SET)).toBeInTheDocument();
-          expect(screen.getByText(NOTE)).toBeInTheDocument();
+          expect(screen.queryByText(NOTE)).toBeNull();
+          // The company API key alone: each person needs a connection.
+          await user.click(subscriptionWay());
+          const noticeText = screen.getByText(NOTE);
+          expect(noticeText).toBeInTheDocument();
+          const notice = noticeText.closest('[data-slot="inline-notice"]');
+          expect(notice).toHaveAttribute("role", "status");
+          expect(notice).toHaveClass(
+            "[&>svg]:text-[#A25E07]",
+            "dark:[&>svg]:text-amber-400",
+            "text-muted-foreground",
+          );
+          expect(notice).not.toHaveClass("border");
           // What the API resolves for each person is the API's to say: the
           // form holds no save back for it.
           await user.type(screen.getByLabelText(/Name/), "Their agent");
@@ -7958,9 +8467,10 @@ describe("AgentForm save payload and failure handling", () => {
           organizationDefault("openai", "GPT-5");
           const user = userEvent.setup();
           renderNew("codex");
-          await screen.findByText("Select at least one option.");
+          await waitFor(() => expect(subscriptionWay()).toBeChecked());
 
           await user.click(companyKeyWay());
+          await user.click(subscriptionWay());
           expect(screen.getByText(NOTHING_SET)).toBeInTheDocument();
           expect(screen.queryByText(/cannot run on this runtime/)).toBeNull();
         });
@@ -7980,7 +8490,8 @@ describe("AgentForm save payload and failure handling", () => {
           );
 
           await user.click(companyKeyWay());
-          expect(screen.getByText(NOTHING_SET)).toBeInTheDocument();
+          // No company connection here runs Claude: the fields say only that.
+          expect(screen.queryByText(NOTHING_SET)).toBeNull();
           expect(screen.queryByText(/cannot run on this runtime/)).toBeNull();
         });
       });
@@ -8036,7 +8547,7 @@ describe("AgentForm save payload and failure handling", () => {
       const cardOf = (checkbox: HTMLElement) =>
         checkbox.closest("label")?.parentElement as HTMLElement;
       const accounts = () =>
-        screen.getByRole("group", { name: "Accounts that can run it" });
+        screen.getByRole("group", { name: "Credentials to use" });
 
       const renderNewCopilot = () =>
         render(
@@ -8047,6 +8558,19 @@ describe("AgentForm save payload and failure handling", () => {
             initialValues={copilot?.initialValues}
           />,
         );
+      /**
+       * A new Copilot agent starts on each person's own Copilot, like Claude
+       * Code on Claude; unticking it leaves nothing ticked.
+       */
+      const untickCopilot = async (
+        user: ReturnType<typeof userEvent.setup>,
+      ) => {
+        await waitFor(() => expect(copilotWay()).toBeChecked());
+        await user.click(copilotWay());
+        expect(
+          await screen.findByText("Select at least one option."),
+        ).toBeInTheDocument();
+      };
       const createCopilot = async (
         user: ReturnType<typeof userEvent.setup>,
       ) => {
@@ -8063,11 +8587,7 @@ describe("AgentForm save payload and failure handling", () => {
         withPlans(plan("plan-a", "Example Org"), plan("plan-b", "Second Org"));
         const user = userEvent.setup();
         renderNewCopilot();
-
-        // Two kinds of account: neither starts ticked.
-        expect(
-          await screen.findByText("Select at least one option."),
-        ).toBeInTheDocument();
+        await untickCopilot(user);
         // One plan ticked alone is fixed for every run.
         await user.click(planWay("Example Org"));
         expect(planWay("Example Org")).toBeChecked();
@@ -8075,7 +8595,7 @@ describe("AgentForm save payload and failure handling", () => {
         expect(copilotWay()).not.toBeChecked();
         expect(
           within(cardOf(planWay("Example Org"))).getByText(
-            "Each person picks their model.",
+            "Each person picks their model on the agent's page, unless you set one here.",
           ),
         ).toBeInTheDocument();
         // Ticking the other opens the company's way on every plan: none is
@@ -8119,7 +8639,7 @@ describe("AgentForm save payload and failure handling", () => {
         withPlans(plan("plan-a", "Example Org"), plan("plan-b", "Second Org"));
         const user = userEvent.setup();
         renderNewCopilot();
-        await screen.findByText("Select at least one option.");
+        await untickCopilot(user);
 
         // Fixed with its model, then every plan opened: the model is now
         // the one set for that plan.
@@ -8158,7 +8678,7 @@ describe("AgentForm save payload and failure handling", () => {
         withPlans(plan("plan-a", "Example Org"), plan("plan-b", "Second Org"));
         const user = userEvent.setup();
         renderNewCopilot();
-        await screen.findByText("Select at least one option.");
+        await untickCopilot(user);
 
         await user.click(planWay("Second Org"));
         await user.click(
@@ -8191,7 +8711,7 @@ describe("AgentForm save payload and failure handling", () => {
         withPlans(plan("plan-a", "Example Org"), plan("plan-b", "Second Org"));
         const user = userEvent.setup();
         renderNewCopilot();
-        await screen.findByText("Select at least one option.");
+        await untickCopilot(user);
         await user.click(planWay("Example Org"));
         await user.click(planWay("Second Org"));
 
@@ -8238,7 +8758,9 @@ describe("AgentForm save payload and failure handling", () => {
         ).not.toBeInTheDocument();
         // The lone plan is the connection: its model is optional.
         expect(
-          screen.getByText("Each person picks their model."),
+          screen.getByText(
+            "Each person picks their model on the agent's page, unless you set one here.",
+          ),
         ).toBeInTheDocument();
         const body = await createCopilot(user);
         expect(body).toMatchObject({ llmApiKeyId: null, modelId: null });
@@ -8297,7 +8819,9 @@ describe("AgentForm save payload and failure handling", () => {
           screen.queryByText("Select at least one option."),
         ).not.toBeInTheDocument();
         expect(
-          screen.queryByRole("img", { name: "Choose who pays for its runs" }),
+          screen.queryByRole("img", {
+            name: "Choose credentials for its runs",
+          }),
         ).not.toBeInTheDocument();
 
         await user.type(screen.getByLabelText(/Name/), "Copilot agent");

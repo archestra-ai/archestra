@@ -1,7 +1,15 @@
-import { GuardrailsPolicyEditor } from "../guardrails-policy-editor";
+import { useSearchParams } from "@/lib/navigation";
+import { PolicyPage } from "./page.client";
 
-// The open file, a focused line and the view live in the URL's query, which
-// the editor reads on the client so that switching files needs no round trip.
 export default function OpenAppaPolicyPage() {
-  return <GuardrailsPolicyEditor />;
+  const searchParams = useSearchParams();
+  const focusLine = Number(searchParams.get("line"));
+  return (
+    <PolicyPage
+      sourceEntry={searchParams.get("entry") ?? undefined}
+      focusLine={
+        Number.isSafeInteger(focusLine) && focusLine > 0 ? focusLine : undefined
+      }
+    />
+  );
 }

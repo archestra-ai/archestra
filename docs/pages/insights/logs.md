@@ -2,10 +2,10 @@
 title: Logs
 description: Investigate model requests, tool calls, and admin changes
 order: 1
-lastUpdated: 2026-11-21
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Know what every agent did, as whom, and what it cost. Archestra logs every model request, tool call, and admin change, from Chat, messaging channels, and connected clients. You do not turn anything on.
 
@@ -66,8 +66,15 @@ With [`clientConnection:read`](/docs/reference/permissions#clientConnection:read
 
 Sharing an agent or a gateway with someone does not let them read its logs.
 
+## Delete Old Logs
+
+Logs stay forever by default. To delete old records automatically, set a retention window. See [Data Retention](/docs/admin/deployment/configuration#data-retention).
+
+:::enterprise-only retention windows, which delete old logs automatically:::
+
+Viewing and searching logs needs no license.
+
 ## What to Know
 
-- Logs stay forever by default. To delete old records, set a retention window. Retention is an [Enterprise feature](/pricing). See [Data Retention](/docs/admin/deployment/configuration#data-retention).
 - Behind a load balancer, set [`ARCHESTRA_TRUST_PROXY`](/docs/admin/deployment/configuration#ARCHESTRA_TRUST_PROXY). Otherwise audit records show the load balancer's IP, not the client's.
 - To send data to your own tools, use [metrics](/docs/admin/observability/metrics) and [traces](/docs/admin/observability/tracing).

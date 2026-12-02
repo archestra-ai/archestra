@@ -95,7 +95,7 @@ export function ModelCostBackfillSection({
     since: ALL_HISTORY,
     enabled: visible && queryPrices !== null,
   });
-  const start = useStartModelCostBackfill();
+  const { mutateAsync: startBackfill } = useStartModelCostBackfill();
 
   // Each range is checked on its own: per-key prices may need a cache price
   // for the whole history but not for a recent window.
@@ -127,7 +127,7 @@ export function ModelCostBackfillSection({
   useEffect(() => {
     registerStart(async () => {
       if (effectiveMode === "new") return true;
-      const started = await start.mutateAsync({
+      const started = await startBackfill({
         modelId,
         since: effectiveMode === "since" ? sinceDate : null,
         // Refused when another edit changed the prices after this save.
@@ -142,7 +142,7 @@ export function ModelCostBackfillSection({
     pricesKey,
     registerStart,
     sinceDate,
-    start.mutateAsync,
+    startBackfill,
   ]);
 
   const pickSince = (date: Date, preset: string | null = null) => {

@@ -1,6 +1,6 @@
 import { archestraApiSdk } from "@archestra/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { handleApiError, throwOnApiError } from "./utils";
+import { handleApiError, throwOnApiError } from "./utils/api";
 
 const { getUserToken, getUserTokenValue, rotateUserToken } = archestraApiSdk;
 

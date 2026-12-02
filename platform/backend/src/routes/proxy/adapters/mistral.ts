@@ -55,9 +55,10 @@ type MistralStreamChunk = Mistral.Types.ChatCompletionChunk;
  * Mistral request adapter - wraps OpenAI adapter with Mistral provider name.
  * Uses composition to delegate all logic to OpenAI since APIs are identical.
  */
-class MistralRequestAdapter
-  implements LLMRequestAdapter<MistralRequest, MistralMessages>
-{
+class MistralRequestAdapter implements LLMRequestAdapter<
+  MistralRequest,
+  MistralMessages
+> {
   readonly provider = "mistral" as const;
   private delegate: OpenAIRequestAdapter;
 
@@ -154,9 +155,10 @@ class MistralResponseAdapter implements LLMResponseAdapter<MistralResponse> {
 /**
  * Mistral stream adapter - wraps OpenAI adapter with Mistral provider name.
  */
-class MistralStreamAdapter
-  implements LLMStreamAdapter<MistralStreamChunk, MistralResponse>
-{
+class MistralStreamAdapter implements LLMStreamAdapter<
+  MistralStreamChunk,
+  MistralResponse
+> {
   readonly provider = "mistral" as const;
   private delegate: OpenAIStreamAdapter;
 

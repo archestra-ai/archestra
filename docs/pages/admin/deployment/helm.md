@@ -2,8 +2,9 @@
 title: Helm
 description: Install, verify, scale, and upgrade Archestra on Kubernetes
 order: 1
-lastUpdated: 2026-11-20
 ---
+
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Install Archestra's web and worker pods, database, and workload permissions with the Helm chart. You need a Kubernetes cluster, Helm 3 or later, and `kubectl` access. Check [Production](/docs/admin/deployment/production) before exposing a shared instance.
 
@@ -28,7 +29,7 @@ Keep deployment-specific settings in `values.yaml` so upgrades use the same conf
 1. Choose an exact version from [GitHub Releases](https://github.com/archestra-ai/archestra/releases) and download its chart defaults. Tags ending in `-rc.N` are release candidates:
 
    ```bash
-   export ARCHESTRA_VERSION="1.5.0-rc.44" # x-release-please-version
+   export ARCHESTRA_VERSION="1.5.0-rc.47" # x-release-please-version
    helm show values \
      oci://ghcr.io/archestra-ai/helm-charts/archestra-platform \
      --version "$ARCHESTRA_VERSION" > values.yaml
@@ -83,14 +84,14 @@ On EKS Auto Mode, check that workload DNS lookups succeed after deployment. If n
 
 ### Verify the Installation
 
-Confirm the rollout completes, then forward the service ports for a local check before configuring ingress:
+Confirm the rollout completes, then forward the service port for a local check before configuring ingress:
 
 ```bash
 kubectl --namespace archestra rollout status deployment/archestra-platform
-kubectl --namespace archestra port-forward svc/archestra-platform 9000:9000 3000:3000
+kubectl --namespace archestra port-forward svc/archestra-platform 3000:3000
 ```
 
-Open <http://localhost:3000> and [connect a client](/docs/get-started/connect). Send a model request and find it in **Logs → LLM Proxy**. The backend readiness endpoint, <http://localhost:9000/ready>, returns HTTP 503 until the API is ready.
+Open <http://localhost:3000> and [connect a client](/docs/get-started/connect). Send a model request and find it in **Logs → LLM Proxy**. The readiness endpoint, <http://localhost:3000/ready>, returns HTTP 503 until the API is ready.
 
 ## Scale Web and Worker Pods
 

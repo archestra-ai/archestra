@@ -22,7 +22,7 @@ const archestraApiConfig = await defineConfig({
     clean: false,
     indexFile: true,
     tsConfigPath: "./tsconfig.json",
-    format: "biome",
+    postProcess: ["oxfmt"],
   },
   /**
    * We need to define the following so that we can support setting the baseUrl of the API client AT RUNTIME
@@ -43,7 +43,7 @@ const archestraCatalogConfig = await defineConfig({
     clean: false,
     indexFile: true,
     tsConfigPath: "./tsconfig.json",
-    format: "biome",
+    postProcess: ["oxfmt"],
   },
   plugins: [
     {

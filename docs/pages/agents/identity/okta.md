@@ -2,11 +2,11 @@
 title: "Okta AI Agents"
 description: "Give each agent its own Okta AI agent, so Okta's delegation rules and logs apply per agent"
 order: 2
-lastUpdated: 2026-11-14
 beta: "Preview. Okta for AI Agents is in early access at Okta, and your Okta plan must include it."
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Give every agent its own AI agent in Okta, so Okta can tell your agents apart. Okta then decides which people each agent may act for and which resources it may reach, and its System Log names the agent on every token. Deactivate one AI agent in Okta, and only that agent stops.
 

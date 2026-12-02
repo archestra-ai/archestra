@@ -18,13 +18,13 @@ import {
 const API_ORIGIN = "http://localhost:9000";
 const PROVIDER_KEY_ID = "11111111-2222-4333-8444-555555555555";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/organization.query");
 vi.mock("sonner");
 vi.mock("@/lib/hooks/use-app-name");
 
-vi.mock("next/image", () => ({
+vi.mock("@/components/image", () => ({
   default: ({
     alt,
     ...props
@@ -33,9 +33,9 @@ vi.mock("next/image", () => ({
   ),
 }));
 
-import { useRouter, useSearchParams } from "next/navigation";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
 import VirtualKeysPage from "./page";
 
@@ -177,6 +177,83 @@ describe("VirtualKeysPage provider-key filter", () => {
     expect(
       await screen.findByRole("button", { name: "Filter by provider key" }),
     ).toHaveTextContent("All provider keys");
+  });
+
+  it("opens the key a link names with ?edit=", async () => {
+    virtualKeys = [
+      {
+        id: "22222222-3333-4444-8555-666666666666",
+        name: "Regional key",
+        keyType: "standard",
+        tokenStart: "arch_abc",
+        authorId: "user-1",
+        authorName: "Current User",
+        scope: "personal",
+        teams: [],
+        providerApiKeys: [],
+        expiresAt: null,
+        lastUsedAt: null,
+        labels: [],
+      },
+    ];
+
+    // Editing a key is granted per key, not organization-wide.
+    vi.mocked(useHasPermissions).mockImplementation(
+      (permissions, scope) =>
+        ({
+          data:
+            !(
+              "llmVirtualKey" in permissions &&
+              permissions.llmVirtualKey?.includes("update")
+            ) || scope === "22222222-3333-4444-8555-666666666666",
+          isPending: false,
+        }) as unknown as ReturnType<typeof useHasPermissions>,
+    );
+
+    renderPage(
+      "keyType=standard&search=Regional%20key&edit=22222222-3333-4444-8555-666666666666",
+    );
+
+    expect(
+      await screen.findByRole("dialog", { name: "Regional key" }),
+    ).toBeInTheDocument();
+  });
+
+  it("only filters to the key a link names without the right to edit it", async () => {
+    virtualKeys = [
+      {
+        id: "22222222-3333-4444-8555-666666666666",
+        name: "Regional key",
+        keyType: "standard",
+        tokenStart: "arch_abc",
+        authorId: "user-1",
+        authorName: "Current User",
+        scope: "personal",
+        teams: [],
+        providerApiKeys: [],
+        expiresAt: null,
+        lastUsedAt: null,
+        labels: [],
+      },
+    ];
+
+    vi.mocked(useHasPermissions).mockImplementation(
+      (permissions) =>
+        ({
+          data: !(
+            "llmVirtualKey" in permissions &&
+            permissions.llmVirtualKey?.includes("update")
+          ),
+          isPending: false,
+        }) as unknown as ReturnType<typeof useHasPermissions>,
+    );
+
+    renderPage(
+      "keyType=standard&search=Regional%20key&edit=22222222-3333-4444-8555-666666666666",
+    );
+
+    expect(await screen.findByText("Regional key")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("keeps identity, access, and activity scannable without separate metadata columns", async () => {

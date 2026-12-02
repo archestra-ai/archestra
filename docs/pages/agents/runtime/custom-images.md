@@ -3,10 +3,10 @@ title: Custom Images
 description: Run your own coding agent image in Agent Runtime
 order: 3
 beta: "Agent Runtime is in Beta and requires the [Agent Sandbox controller](/docs/agents/runtime/setup#cluster-prerequisites)."
-lastUpdated: 2026-11-23
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Run any coding agent in [Agent Runtime](/docs/agents/runtime), not only the built-in ones. Bring a container image with your agent in it. Archestra supplies the rest:
 
@@ -31,7 +31,7 @@ Requires [`organizationSettings:update`](/docs/reference/permissions#organizatio
 
 1. Go to **Settings → Agents → Runtimes** and choose **Add runtime → Create custom runtime…**.
 2. Enter a **Name** and **Description**, and optionally choose a **Display icon**.
-3. Under **Container**, set the **Container image** and **Command**. Open **Inference API**, **Follow-up messages**, **Environment**, and **Limits** to change those settings; each row shows its current value while closed. Under [**Accounts that can run it**](/docs/agents/runtime#set-the-accounts-of-a-runtimes-agents), optionally fix the connection and model every agent on it runs on. A runtime that runs Claude Code, through the Anthropic protocol, starts with both cards ticked, which leaves the choice to whoever builds an agent. Leave only **A company API key** ticked for an image that does not meet the [subscription contract](#run-on-personal-claude-subscriptions).
+3. Under **Container**, set the **Container image** and **Command**. Open **Inference API**, **Follow-up messages**, **Environment**, and **Limits** to change those settings; each row shows its current value while closed. To fix which account, connection, or model every agent on this runtime bills, set [Credentials to use](/docs/agents/runtime#choose-the-account-a-run-uses). For an Anthropic-protocol image that does not support [personal Claude subscriptions](#run-on-personal-claude-subscriptions), restrict it to a provider API key.
 4. Click **Add runtime**. The runtime is saved and appears among the choices when creating an agent.
 
 Drag runtime rows to order the choices, or focus a drag handle and press the arrow keys. Use a runtime’s **… → Remove from list** action to hide it. Choose **Add runtime** to add it back at the end of the list. Each change saves as you make it. Built-in configurations cannot be edited; custom templates can be edited from their **…** menu. Existing agents keep their saved configuration when a template changes or disappears.
@@ -95,27 +95,23 @@ What to know:
 
 ## Run on Personal Claude Subscriptions
 
-Let each person run your Claude Code image on their own Pro or Max plan, with no company API key. Each person signs in once, and their token never enters the container.
+If your custom image wraps Claude Code - for example, with your own compilers or build tools added on top - people can still run it on their own Claude Pro or Max plan instead of a company API key. Each person signs in once, and their OAuth token stays inside Archestra. The container only sees a short-lived run key that the LLM Proxy swaps for their real token on each request.
 
-Turn it on in one of two places:
+Allow personal Claude subscriptions in the runtime's or agent's [account settings](/docs/agents/runtime#choose-the-account-a-run-uses). Until you allow it, a custom image always bills a company API key. Only turn this on for images that actually run Claude Code.
 
-- **One agent:** in the agent's settings, under **Accounts that can run it**, tick **Each person's Claude subscription**.
-- **Every agent of a runtime:** in the runtime's settings, under **Accounts that can run it**, tick only **Each person's Claude subscription**.
-
-A subscription run gets these variables instead of `ANTHROPIC_API_KEY`:
+During a subscription run, Archestra omits `ANTHROPIC_API_KEY` and passes these environment variables instead:
 
 | Variable | What It Holds |
 | --- | --- |
-| `CLAUDE_CODE_OAUTH_TOKEN` | A short-lived run key. The LLM Proxy swaps it for the person's Claude token. |
-| `ANTHROPIC_BASE_URL` | The agent's LLM Proxy endpoint. |
-| `ANTHROPIC_CUSTOM_HEADERS` | The run headers Claude Code must send, including the run key. |
+| `CLAUDE_CODE_OAUTH_TOKEN` | Short-lived run key that the LLM Proxy swaps for the person's Claude token. |
+| `ANTHROPIC_BASE_URL` | Agent's LLM Proxy endpoint. |
+| `ANTHROPIC_CUSTOM_HEADERS` | Run headers Claude Code must send, including the run key. |
 | `ARCHESTRA_AGENT_RUNTIME_CLAUDE_AUTH` | `subscription`. |
 
 What to know:
 
-- Pass `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_BASE_URL` to Claude Code unchanged. A launcher that replaces them, or that sets its own `ANTHROPIC_API_KEY`, fails to authenticate.
-- Keep the lines `ANTHROPIC_CUSTOM_HEADERS` holds, and append the session and binding [run headers](#send-the-run-headers), one `Name: value` per line. With Guardrails on, a run without the binding header gets every model request refused.
-- Choose this only for an image that runs Claude Code. Until it is turned on, a custom image bills the agent's API key, and people cannot [choose their own](/docs/agents/runtime#choose-your-own-account) Claude subscription for it.
+- Pass `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_BASE_URL` through to Claude Code unchanged, and do not set `ANTHROPIC_API_KEY`.
+- Keep the existing lines in `ANTHROPIC_CUSTOM_HEADERS` and append the session and binding [run headers](#send-the-run-headers), one `Name: value` per line. With Guardrails on, requests without the binding header are rejected.
 
 ## Send the Run Headers
 

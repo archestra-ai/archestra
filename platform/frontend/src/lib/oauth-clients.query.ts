@@ -1,8 +1,47 @@
-import { archestraApiSdk, type archestraApiTypes } from "@archestra/shared";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  archestraApiSdk,
+  type archestraApiTypes,
+  RESOURCE_NAME_TAKEN_MESSAGE,
+} from "@archestra/shared";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { toast } from "sonner";
 import { toBulkOutcome } from "@/lib/bulk-action";
-import { handleApiError, throwOnApiError, toApiError } from "@/lib/utils/api";
+import {
+  getApiErrorType,
+  handleApiError,
+  throwOnApiError,
+  toApiError,
+} from "@/lib/utils/api";
+
+/** Thrown when create/update is refused because another OAuth client holds the name. */
+export class OAuthClientNameTakenError extends Error {
+  constructor(message = RESOURCE_NAME_TAKEN_MESSAGE) {
+    super(message);
+    this.name = "OAuthClientNameTakenError";
+  }
+}
+
+/** OAuth clients already loaded in the query cache, for instant duplicate-name checks. */
+export function useCachedOauthClients(): Array<{ id: string; name: string }> {
+  const queryClient = useQueryClient();
+  const seen = new Map<string, { id: string; name: string }>();
+  for (const [, value] of queryClient.getQueriesData<{
+    data?: Array<{ id: string; name: string }>;
+  }>({ queryKey: ["oauth-clients"] })) {
+    if (!Array.isArray(value?.data)) continue;
+    for (const item of value.data) {
+      if (item?.id && typeof item.name === "string") {
+        seen.set(item.id, { id: item.id, name: item.name });
+      }
+    }
+  }
+  return [...seen.values()];
+}
 
 const {
   getOauthClient,
@@ -46,6 +85,7 @@ export function useOauthClients(params?: OauthClientsParams) {
       labels,
       { access, sharedWith, owner },
     ],
+    placeholderData: keepPreviousData,
     queryFn: async () => {
       const { data, error } = await getOauthClients({
         query: {
@@ -81,10 +121,12 @@ export function useOauthClients(params?: OauthClientsParams) {
 }
 
 /** One client, for its own page. `null` when it does not exist (or is hidden). */
-export function useOauthClient(id: string) {
+export function useOauthClient(id: string | null | undefined) {
   return useQuery({
     queryKey: ["oauth-clients", "detail", id],
+    enabled: Boolean(id),
     queryFn: async () => {
+      if (!id) return null;
       const { data, error } = await getOauthClient({ path: { id } });
       // The page renders its own QueryLoadError panel.
       throwOnApiError(error, { toastOnError: false, allowNotFound: true });
@@ -93,14 +135,23 @@ export function useOauthClient(id: string) {
   });
 }
 
-export function useCreateOauthClient() {
+export function useCreateOauthClient(options?: {
+  inlineNameConflict?: boolean;
+}) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (
       body: archestraApiTypes.CreateOauthClientData["body"],
     ) => {
-      const { data, error } = await createOauthClient({ body });
+      const { data, error, response } = await createOauthClient({ body });
       if (error) {
+        if (
+          options?.inlineNameConflict &&
+          (response?.status === 409 ||
+            getApiErrorType(error) === "api_conflict_error")
+        ) {
+          throw new OAuthClientNameTakenError();
+        }
         handleApiError(error);
         throw toApiError(error);
       }
@@ -113,7 +164,9 @@ export function useCreateOauthClient() {
   });
 }
 
-export function useUpdateOauthClient() {
+export function useUpdateOauthClient(options?: {
+  inlineNameConflict?: boolean;
+}) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async ({
@@ -123,11 +176,18 @@ export function useUpdateOauthClient() {
       id: string;
       body: archestraApiTypes.UpdateOauthClientData["body"];
     }) => {
-      const { data, error } = await updateOauthClient({
+      const { data, error, response } = await updateOauthClient({
         path: { id },
         body,
       });
       if (error) {
+        if (
+          options?.inlineNameConflict &&
+          (response?.status === 409 ||
+            getApiErrorType(error) === "api_conflict_error")
+        ) {
+          throw new OAuthClientNameTakenError();
+        }
         handleApiError(error);
         throw toApiError(error);
       }

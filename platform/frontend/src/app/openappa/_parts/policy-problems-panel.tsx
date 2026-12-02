@@ -144,9 +144,9 @@ export function PolicyProblemsPanel({
     setHeight(Math.min(460, Math.max(96, next)));
   };
 
-  const runs = suite.history.data ?? [];
+  const runs = suite.history.data;
   const summary = useMemo(
-    () => validationSuiteSummary(suite.files, runs),
+    () => validationSuiteSummary(suite.files, runs ?? []),
     [suite.files, runs],
   );
   const groups = useMemo(() => {
@@ -409,7 +409,7 @@ export function PolicyProblemsPanel({
               <pre className="min-w-0 flex-1 overflow-auto bg-muted/20 px-3 py-1.5 font-mono text-[11px] leading-[18px] text-muted-foreground">
                 {output.map((line, index) => (
                   <span
-                    // biome-ignore lint/suspicious/noArrayIndexKey: the lines of one run, in order
+                    // oxlint-disable-next-line react/no-array-index-key -- the lines of one run, in order
                     key={index}
                     className={cn(
                       "block whitespace-pre",
@@ -478,8 +478,8 @@ function ResizableOutput({ children }: { children: ReactNode }) {
       style={{ "--output-width": `${width}%` } as CSSProperties}
       className="relative flex w-full shrink-0 md:w-(--output-width) md:border-l"
     >
-      {/* biome-ignore lint/a11y/useSemanticElements: a draggable splitter, not a thematic break */}
       <div
+        // oxlint-disable-next-line archestra/use-semantic-elements -- a draggable splitter, not a thematic break
         role="separator"
         aria-orientation="vertical"
         aria-label="Resize the output"

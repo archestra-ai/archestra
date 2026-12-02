@@ -51,7 +51,6 @@ import {
 } from "@/components/ui/tooltip";
 import { useProfile } from "@/lib/agent.query";
 import { useHasPermissions } from "@/lib/auth/auth.query";
-import { useConversation, useToggleHooksDebug } from "@/lib/chat/chat.query";
 import {
   chatMessageQueue,
   type QueuedChatFile,
@@ -61,6 +60,7 @@ import {
   chatDraftStorageKey,
   migrateLegacyNewChatDraft,
 } from "@/lib/chat/chat-utils";
+import { useConversation, useToggleHooksDebug } from "@/lib/chat/chat.query";
 import { isActionAvailableForConversation } from "@/lib/chat/encrypted-chat";
 import { useChatPlaceholder } from "@/lib/chat/use-chat-placeholder";
 import { useFeature } from "@/lib/config/config.query";
@@ -150,11 +150,10 @@ export type ChatSubmitOptions = {
   sandboxCommand?: true;
 };
 
-export interface ArchestraPromptInputProps
-  extends Omit<
-    ChatPromptInputToolsProps,
-    "textareaRef" | "isNarrow" | "toolbarRef"
-  > {
+export interface ArchestraPromptInputProps extends Omit<
+  ChatPromptInputToolsProps,
+  "textareaRef" | "isNarrow" | "toolbarRef"
+> {
   /**
    * Handle a submit. The textarea and the saved draft are cleared only when
    * this resolves/returns without throwing. Throw (or reject) to reject the
@@ -345,6 +344,7 @@ const PromptInputContent = ({
   const internalTextareaRef = useRef<HTMLTextAreaElement>(null);
   const textareaRef = externalTextareaRef ?? internalTextareaRef;
   const controller = usePromptInputController();
+  const setTextInput = controller.textInput.setInput;
   const storageByteLimit = useChatAttachmentStorageByteLimit();
   const turnAttachmentBudget = useTurnAttachmentBudget();
   const [subscriptionConnectRequest, setSubscriptionConnectRequest] =
@@ -539,9 +539,9 @@ const PromptInputContent = ({
         ? typedBeforeHydration.current.text
         : getRestorableDraft(localStorage, storageKey);
     if (savedDraft) {
-      controller.textInput.setInput(savedDraft);
+      setTextInput(savedDraft);
     } else {
-      controller.textInput.setInput("");
+      setTextInput("");
     }
 
     // Set restored bit after a tick to ensure state update propagates
@@ -549,7 +549,7 @@ const PromptInputContent = ({
       isRestored.current = true;
     }, 0);
     return () => clearTimeout(timeout);
-  }, [storageKey, controller.textInput.setInput, textareaRef]);
+  }, [storageKey, setTextInput, textareaRef]);
 
   // Save draft on change
   useEffect(() => {
@@ -569,15 +569,10 @@ const PromptInputContent = ({
   // deleting the text afterwards behaves exactly like typed input.
   useEffect(() => {
     if (prefillText == null) return;
-    controller.textInput.setInput(prefillText);
+    setTextInput(prefillText);
     onPrefillApplied?.();
     requestAnimationFrame(() => textareaRef.current?.focus());
-  }, [
-    prefillText,
-    onPrefillApplied,
-    controller.textInput.setInput,
-    textareaRef,
-  ]);
+  }, [prefillText, onPrefillApplied, setTextInput, textareaRef]);
 
   // Handle speech transcription by updating controller state
   const handleTranscriptionChange = useCallback(
@@ -1282,7 +1277,10 @@ const PromptInputContent = ({
               </span>
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <span tabIndex={interruptBlockedReason ? 0 : undefined}>
+                  <span
+                    // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a tab stop only while the button inside is disabled, so its reason stays reachable
+                    tabIndex={interruptBlockedReason ? 0 : undefined}
+                  >
                     <Button
                       size="xs"
                       variant="outline"
@@ -1655,7 +1653,7 @@ function QueuedMessageAttachments({ files }: { files: QueuedChatFile[] }) {
     >
       {shown.map((file, index) => (
         <span
-          // biome-ignore lint/suspicious/noArrayIndexKey: a queued message's files never change or reorder
+          // oxlint-disable-next-line react/no-array-index-key -- a queued message's files never change or reorder
           key={index}
           className="flex size-5 items-center justify-center overflow-hidden rounded bg-background"
         >

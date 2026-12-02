@@ -1,5 +1,4 @@
-// biome-ignore-all lint/suspicious/noExplicitAny: test
-// biome-ignore-all lint/style/noNonNullAssertion: test
+// oxlint-disable typescript/no-explicit-any -- test
 import {
   ARCHESTRA_MCP_SERVER_NAME,
   MCP_SERVER_TOOL_NAME_SEPARATOR,
@@ -1277,20 +1276,20 @@ describe("knowledge-management tool execution", () => {
       expect((result.content[0] as any).text).toContain("config:");
     });
 
-    test.each([
-      {},
-      { authMethod: "soap_legacy" },
-    ])("rejects creating Salesforce password connectors through MCP: %j", async (config) => {
-      const result = await executeArchestraTool(
-        t("create_knowledge_connector"),
-        { name: "Salesforce", connector_type: "salesforce", config },
-        mockContext,
-      );
-      expect(result.isError).toBe(true);
-      expect((result.content[0] as any).text).toContain(
-        "New Salesforce connectors require OAuth client credentials",
-      );
-    });
+    test.each([{}, { authMethod: "soap_legacy" }])(
+      "rejects creating Salesforce password connectors through MCP: %j",
+      async (config) => {
+        const result = await executeArchestraTool(
+          t("create_knowledge_connector"),
+          { name: "Salesforce", connector_type: "salesforce", config },
+          mockContext,
+        );
+        expect(result.isError).toBe(true);
+        expect((result.content[0] as any).text).toContain(
+          "New Salesforce connectors require OAuth client credentials",
+        );
+      },
+    );
     test("validates Salesforce OAuth configuration through MCP", async () => {
       const result = await executeArchestraTool(
         t("create_knowledge_connector"),

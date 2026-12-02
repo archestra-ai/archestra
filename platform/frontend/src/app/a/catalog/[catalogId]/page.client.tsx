@@ -1,9 +1,8 @@
 "use client";
 
 import { ArrowLeft, Loader2, MessageSquare } from "lucide-react";
-import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
+import Link from "@/components/link";
 import { LoadingState } from "@/components/loading";
 import { AppFrame } from "@/components/mcp-app/app-frame";
 import { QueryLoadError } from "@/components/query-load-error";
@@ -17,6 +16,7 @@ import {
 } from "@/components/ui/select";
 import { useExternalApp, useOpenExternalAppInChat } from "@/lib/app.query";
 import { setPendingProjectChatHandoff } from "@/lib/chat/pending-project-chat-handoff";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 
 type Install = {
   mcpServerId: string;

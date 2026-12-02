@@ -762,44 +762,46 @@ describe("LlmProviderApiKeyModelLinkModel", () => {
       },
     ];
 
-    test.for(cases)("$provider marks $expected as best for $catalog", async ({
-      provider,
-      catalog,
-      expected,
-    }, { makeOrganization, makeSecret, makeLlmProviderApiKey }) => {
-      const org = await makeOrganization();
-      const secret = await makeSecret();
-      const apiKey = await makeLlmProviderApiKey(org.id, secret.id, {
-        provider,
-      });
+    test.for(cases)(
+      "$provider marks $expected as best for $catalog",
+      async (
+        { provider, catalog, expected },
+        { makeOrganization, makeSecret, makeLlmProviderApiKey },
+      ) => {
+        const org = await makeOrganization();
+        const secret = await makeSecret();
+        const apiKey = await makeLlmProviderApiKey(org.id, secret.id, {
+          provider,
+        });
 
-      const models = [];
-      for (const modelId of catalog) {
-        models.push(
-          await ModelModel.create({
-            externalId: `${provider}/${modelId}`,
-            provider,
-            modelId,
-            description: modelId,
-            inputModalities: ["text"],
-            outputModalities: ["text"],
-            supportsToolCalling: true,
-            lastSyncedAt: new Date(),
-          }),
+        const models = [];
+        for (const modelId of catalog) {
+          models.push(
+            await ModelModel.create({
+              externalId: `${provider}/${modelId}`,
+              provider,
+              modelId,
+              description: modelId,
+              inputModalities: ["text"],
+              outputModalities: ["text"],
+              supportsToolCalling: true,
+              lastSyncedAt: new Date(),
+            }),
+          );
+        }
+
+        await LlmProviderApiKeyModelLinkModel.syncModelsForApiKey(
+          apiKey.id,
+          models.map((model) => ({ id: model.id, modelId: model.modelId })),
+          provider,
         );
-      }
 
-      await LlmProviderApiKeyModelLinkModel.syncModelsForApiKey(
-        apiKey.id,
-        models.map((model) => ({ id: model.id, modelId: model.modelId })),
-        provider,
-      );
-
-      const best = await LlmProviderApiKeyModelLinkModel.getBestModel(
-        apiKey.id,
-      );
-      expect(best?.modelId).toBe(expected);
-    });
+        const best = await LlmProviderApiKeyModelLinkModel.getBestModel(
+          apiKey.id,
+        );
+        expect(best?.modelId).toBe(expected);
+      },
+    );
   });
 });
 

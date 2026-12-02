@@ -27,7 +27,7 @@ vi.mock("@/k8s/mcp-server-runtime/manager", () => ({
 import { hasPermission } from "@/auth";
 import { daggerEnvironmentRuntimeManager } from "@/k8s/dagger-environment-runtime/manager";
 import mcpServerRuntimeManager from "@/k8s/mcp-server-runtime/manager";
-import { InternalMcpCatalogModel } from "@/models";
+import { EnvironmentModel, InternalMcpCatalogModel } from "@/models";
 
 const mockHasPermission = hasPermission as Mock;
 
@@ -100,6 +100,80 @@ describe("PATCH /api/organization/default-environment", () => {
       "Primary deployment target",
     );
     expect(reloaded?.defaultEnvironmentNamespace).toBe("primary-ns");
+  });
+
+  test("refuses to rename the Default environment onto another environment's name, and keeps a stored duplicate editable", async ({
+    makeUser,
+    makeOrganization,
+  }) => {
+    vi.clearAllMocks();
+    mockHasPermission.mockResolvedValue({ success: true, error: null });
+    const user = await makeUser();
+    const organization = await makeOrganization();
+    organizationId = organization.id;
+    app = await buildApp(user, organizationId);
+    await EnvironmentModel.create({ organizationId, name: "Staging" });
+    const rename = (payload: Record<string, unknown>) =>
+      app.inject({
+        method: "PATCH",
+        url: "/api/organization/default-environment",
+        payload,
+      });
+
+    const taken = await rename({ name: " staging " });
+    expect(taken.statusCode).toBe(409);
+    expect(taken.json().error.message).toBe(
+      "An environment with this name already exists.",
+    );
+    expect(
+      (await OrganizationModel.getById(organizationId))?.defaultEnvironmentName,
+    ).toBeNull();
+
+    // Saved before the rule: the Default environment shares a name.
+    await OrganizationModel.patch(organizationId, {
+      defaultEnvironmentName: "Staging",
+    });
+    const unchanged = await rename({
+      name: "Staging",
+      description: "Edited without a rename",
+    });
+    expect(unchanged.statusCode, unchanged.body).toBe(200);
+
+    // Resetting to the built-in label is a rename too.
+    await EnvironmentModel.create({ organizationId, name: "default" });
+    expect((await rename({ name: null })).statusCode).toBe(409);
+  });
+
+  // The Default environment's name is a column of the organization, so no
+  // index holds it apart from the other environments. An environment created
+  // between this request's check and its write must still be seen.
+  test("refuses a name an environment took after the first check", async ({
+    makeUser,
+    makeOrganization,
+  }) => {
+    vi.clearAllMocks();
+    mockHasPermission.mockResolvedValue({ success: true, error: null });
+    const user = await makeUser();
+    const organization = await makeOrganization();
+    organizationId = organization.id;
+    app = await buildApp(user, organizationId);
+    await EnvironmentModel.create({ organizationId, name: "Staging" });
+    // The first check runs as if "Staging" had not been committed yet.
+    vi.spyOn(EnvironmentModel, "listNames").mockResolvedValueOnce([]);
+
+    const response = await app.inject({
+      method: "PATCH",
+      url: "/api/organization/default-environment",
+      payload: { name: "staging" },
+    });
+
+    expect(response.statusCode, response.body).toBe(409);
+    expect(response.json().error.message).toBe(
+      "An environment with this name already exists.",
+    );
+    expect(
+      (await OrganizationModel.getById(organizationId))?.defaultEnvironmentName,
+    ).toBeNull();
   });
 
   test("rejects a namespace that is not a valid Kubernetes namespace", async ({

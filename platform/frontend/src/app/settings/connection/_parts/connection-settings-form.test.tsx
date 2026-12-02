@@ -221,6 +221,71 @@ describe("ConnectionSettingsForm", () => {
     expect(saved.connectionClientOrder.at(-1)).toBe("codex");
   });
 
+  it("clears a default client that is removed from the page, and offers only shown clients as the default", async () => {
+    const user = userEvent.setup();
+    vi.mocked(useOrganization).mockReturnValue({
+      data: {
+        connectionDefaultMcpGatewayId: null,
+        connectionDefaultClientId: "codex",
+        connectionShownClientIds: null,
+        connectionBaseUrls: null,
+        connectionClientProviderKeys: null,
+        connectionSkillsEnabled: true,
+        connectionLlmProxyEnabled: true,
+        connectionPluginsEnabled: true,
+      },
+    } as ReturnType<typeof useOrganization>);
+    render(<ConnectionSettingsForm />);
+
+    await user.click(
+      screen.getByRole("button", { name: "Remove Codex CLI from Connect" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    const saved = mutate.mock.lastCall?.[0];
+    expect(saved.connectionDefaultClientId).toBeNull();
+    expect(saved.connectionShownClientIds).not.toContain("codex");
+
+    // The picker no longer offers the removed client; a shown one and the
+    // generic tile stay.
+    const settingRow = screen.getByText("Default agent").closest("section");
+    await user.click(
+      within(settingRow as HTMLElement).getByRole("button", {
+        name: /Not selected/,
+      }),
+    );
+    expect(
+      screen.queryByRole("option", { name: /Codex CLI/ }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /Cursor/ })).toBeVisible();
+  });
+
+  it("reads a stored default whose client is no longer shown as not selected, without marking the page changed", async () => {
+    const user = userEvent.setup();
+    vi.mocked(useOrganization).mockReturnValue({
+      data: {
+        connectionDefaultMcpGatewayId: null,
+        connectionDefaultClientId: "amp",
+        connectionShownClientIds: ["cursor", "codex"],
+        connectionBaseUrls: null,
+        connectionClientProviderKeys: null,
+        connectionSkillsEnabled: true,
+        connectionLlmProxyEnabled: true,
+        connectionPluginsEnabled: true,
+      },
+    } as ReturnType<typeof useOrganization>);
+    render(<ConnectionSettingsForm />);
+
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    await user.click(screen.getByRole("switch", { name: "Hide Connect page" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(mutate.mock.lastCall?.[0]).toMatchObject({
+      connectionDefaultClientId: null,
+      connectionShownClientIds: ["cursor", "codex"],
+    });
+  });
+
   it("adds a hidden agent at the end, removes it, and discards back to the saved list", async () => {
     const user = userEvent.setup();
     const organization = vi.mocked(useOrganization)();
@@ -327,6 +392,41 @@ describe("ConnectionSettingsForm", () => {
       expect.objectContaining({
         connectionRuntimeHandoffEnabled: false,
         connectionRuntimeHandoffInstructions: null,
+      }),
+    );
+  });
+
+  it("moves to the empty instructions box when Save is refused, instead of doing nothing visible", async () => {
+    const user = userEvent.setup();
+    render(<ConnectionSettingsForm />);
+    const editor = screen.getByRole("textbox", {
+      name: "Instructions for connected agents",
+    });
+    // An edit far from the box, as on the real page, then the box emptied.
+    await user.click(
+      screen.getByRole("switch", { name: "Offer skills on the Connect page" }),
+    );
+    await user.clear(editor);
+    const scrollIntoView = vi.mocked(Element.prototype.scrollIntoView);
+    scrollIntoView.mockClear();
+    const save = screen.getByRole("button", { name: "Save" });
+    await user.click(save);
+
+    expect(mutate).not.toHaveBeenCalled();
+    expect(editor).toHaveFocus();
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "center" });
+    expect(editor).toBeInvalid();
+    expect(editor).toHaveAccessibleDescription(
+      "Enter instructions, or turn this setting off.",
+    );
+
+    await user.type(editor, "Offer overnight work.");
+    expect(editor).toBeValid();
+    await user.click(save);
+    expect(mutate).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        connectionSkillsEnabled: false,
+        connectionRuntimeHandoffInstructions: "Offer overnight work.",
       }),
     );
   });

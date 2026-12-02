@@ -8,7 +8,6 @@ import {
   Plus,
   Trash2,
 } from "lucide-react";
-import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { runHref } from "@/app/projects/[id]/schedules/[triggerId]/run-row.utils";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
@@ -29,6 +28,7 @@ import {
   useSession,
 } from "@/lib/auth/auth.query";
 import { useDialogUrlParam } from "@/lib/hooks/use-dialog-url-param";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import {
   type ScheduleTrigger,
   useDeleteScheduleTrigger,

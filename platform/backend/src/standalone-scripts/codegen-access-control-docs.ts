@@ -26,6 +26,13 @@ import { fixedRoleGroups } from "@archestra/shared/fixed-roles";
 import logger from "@/logging";
 import { assertPortsBound } from "@/models/ports";
 
+/**
+ * The pointer every docs page carries under its frontmatter. Generated pages
+ * carry it too: CI checks that codegen reproduces the committed pages exactly.
+ */
+const DOCS_WRITER_SKILL_COMMENT =
+  "<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->";
+
 // The composition module, imported first, bound the ports of the layers
 // below; stop here if one is unbound.
 assertPortsBound();
@@ -178,14 +185,12 @@ function generateCustomRolesPermissionsTable(): string {
 
 /**
  * Generate the frontmatter for the markdown file.
- * @param lastUpdated - The date string for the lastUpdated field
  */
-function generateFrontmatter(lastUpdated: string): string {
+function generateFrontmatter(): string {
   return `---
 title: "Permissions"
 description: "What each built-in role can do, and every permission a custom role can hold"
 order: 2
-lastUpdated: ${lastUpdated}
 ---`;
 }
 
@@ -194,6 +199,9 @@ lastUpdated: ${lastUpdated}
  */
 function generateMarkdownBody(): string {
   return `
+
+${DOCS_WRITER_SKILL_COMMENT}
+
 <!--
 GENERATED FILE — edit codegen-access-control-docs.ts, not this page.
 Run \`pnpm codegen:access-control-docs\` to regenerate.
@@ -222,51 +230,11 @@ ${generateCustomRolesPermissionsTable()}
 `;
 }
 
-/**
- * Extract the body content from a markdown file (everything after the frontmatter closing ---).
- */
-function extractBodyFromMarkdown(content: string): string {
-  // Find the closing --- of frontmatter
-  const frontmatterEnd = content.indexOf("---", 4); // Skip the opening ---
-  if (frontmatterEnd === -1) return content;
-  return content.slice(frontmatterEnd + 3).trim();
+function generateMarkdownContent(): string {
+  return `${generateFrontmatter()}${generateMarkdownBody()}`;
 }
 
-/**
- * Extract the lastUpdated value from existing frontmatter.
- */
-function extractLastUpdatedFromMarkdown(content: string): string | null {
-  const match = content.match(/lastUpdated:\s*(\d{4}-\d{2}-\d{2})/);
-  return match ? match[1] : null;
-}
-
-function generateMarkdownContent(existingContent: string | null): string {
-  const newBody = generateMarkdownBody();
-
-  // Determine the lastUpdated date
-  let lastUpdated: string;
-
-  if (existingContent) {
-    const existingBody = extractBodyFromMarkdown(existingContent);
-    const existingLastUpdated = extractLastUpdatedFromMarkdown(existingContent);
-
-    // Only update the date if the actual content changed
-    if (existingBody === newBody.trim() && existingLastUpdated) {
-      // Content unchanged, keep the existing date
-      lastUpdated = existingLastUpdated;
-    } else {
-      // Content changed, use today's date
-      lastUpdated = new Date().toISOString().split("T")[0];
-    }
-  } else {
-    // New file, use today's date
-    lastUpdated = new Date().toISOString().split("T")[0];
-  }
-
-  return `${generateFrontmatter(lastUpdated)}${newBody}`;
-}
-
-async function main() {
+export async function generateAccessControlDocs() {
   logger.info("📄 Generating access control documentation...");
 
   const docsFilePath = path.join(
@@ -280,13 +248,7 @@ async function main() {
     fs.mkdirSync(docsDir, { recursive: true });
   }
 
-  // Read existing content if file exists (to preserve lastUpdated if content unchanged)
-  let existingContent: string | null = null;
-  if (fs.existsSync(docsFilePath)) {
-    existingContent = fs.readFileSync(docsFilePath, "utf-8");
-  }
-
-  const markdownContent = generateMarkdownContent(existingContent);
+  const markdownContent = generateMarkdownContent();
 
   // Write the generated content
   fs.writeFileSync(docsFilePath, `${markdownContent.trimEnd()}\n`);
@@ -302,7 +264,7 @@ async function main() {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().catch((error) => {
+  generateAccessControlDocs().catch((error) => {
     logger.error("❌ Error generating documentation:", error);
     logger.error({ error }, "Full error details:");
     process.exit(1);

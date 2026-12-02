@@ -4,7 +4,6 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { useRouter, useSearchParams } from "next/navigation";
 import {
   afterAll,
   afterEach,
@@ -17,13 +16,14 @@ import {
 } from "vitest";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import type { AutoRouter, AutoRoutingState } from "@/lib/auto-routing.query";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import {
   useAppearanceSettings,
   useOrganization,
 } from "@/lib/organization.query";
 import AutoRoutersPage from "./page";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("sonner");
 vi.mock("@/lib/organization.query");
 vi.mock("@/lib/auth/auth.query");
@@ -56,7 +56,10 @@ function makeRouter(overrides: Partial<AutoRouter>): AutoRouter {
       smart: tier("claude-opus", 3),
     },
     decisionModel: { apiKeyId: null, model: "jev-1.13.0" },
-    usesPastSessions: true,
+    learnFromPastSessions: true,
+    readsPastSessions: true,
+    expectedTrafficFactor: 1,
+    traffic: { volumeSource: "live", pastBaseline: null },
     virtualApiKeyIds: [],
     usage: { agentCount: 0, organizationDefault: false },
     generation: 1,
@@ -67,6 +70,7 @@ function makeRouter(overrides: Partial<AutoRouter>): AutoRouter {
         scorerVersionId: "00000000-0000-4000-8000-000000000009",
         sessions: 12,
         required: 100,
+        pastSessions: 0,
       },
       lastFitError: null,
       scorer: "ready",
@@ -89,6 +93,7 @@ const state: AutoRoutingState = {
   enabled: true,
   eligibleApiKeyIds: [KEY.id],
   decisionProviders: [],
+  defaultDecisionModel: "jev-1.13.0",
 };
 
 const deleted: string[] = [];
@@ -184,6 +189,70 @@ describe("AutoRoutersPage", () => {
     expect(await screen.findByRole("dialog")).toHaveTextContent(
       "Create auto router",
     );
+  });
+
+  it("explains auto routing on a page with no routers, and creates the first from there", async () => {
+    server.use(
+      http.get(`${API_ORIGIN}/api/auto-routing/routers`, () =>
+        HttpResponse.json([]),
+      ),
+    );
+    const user = userEvent.setup();
+    renderPage();
+
+    expect(
+      await screen.findByText("Send each session to the right model"),
+    ).toBeVisible();
+    // The header keeps its description and button.
+    expect(
+      screen.getByRole("button", { name: /Create auto router/ }),
+    ).toBeEnabled();
+    expect(screen.getByText("Read more in the docs")).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: "Create an auto router" }),
+    );
+    expect(await screen.findByRole("dialog")).toHaveTextContent(
+      "Create auto router",
+    );
+  });
+
+  it("links to the setting that turns auto routing on before the first router exists", async () => {
+    server.use(
+      http.get(`${API_ORIGIN}/api/auto-routing/routers`, () =>
+        HttpResponse.json([]),
+      ),
+      http.get(`${API_ORIGIN}/api/auto-routing/state`, () =>
+        HttpResponse.json({ ...state, enabled: false }),
+      ),
+    );
+    renderPage();
+
+    expect(
+      await screen.findByRole("link", { name: "Settings" }),
+    ).toHaveAttribute("href", "/settings/llm");
+  });
+
+  it("tells a reader without permission who creates auto routers", async () => {
+    server.use(
+      http.get(`${API_ORIGIN}/api/auto-routing/routers`, () =>
+        HttpResponse.json([]),
+      ),
+    );
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: false,
+      isPending: false,
+    } as unknown as ReturnType<typeof useHasPermissions>);
+    renderPage();
+
+    expect(
+      await screen.findByText(
+        "Your admins haven't created an auto router yet.",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Create an auto router" }),
+    ).not.toBeInTheDocument();
   });
 
   it("deletes the router the admin confirms", async () => {

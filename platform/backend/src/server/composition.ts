@@ -41,12 +41,12 @@ const BINDINGS: PortBindings = {
   embeddingFinalization: () =>
     import("@/task-queue/handlers/batch-embedding-finalizer"),
   scopedPermissions: async () => {
-    const { ResourcePermissions } = await import(
-      "@/services/resource-permissions"
-    );
+    const { ResourcePermissions } =
+      await import("@/services/resource-permissions");
     return { allows: (params) => ResourcePermissions.allows(params) };
   },
   selfServiceInclude: () => import("@/services/openappa-server-rules"),
+  ownedResourceHandoff: () => import("@/services/owned-resource-handoff"),
 };
 
 bindPorts(BINDINGS);

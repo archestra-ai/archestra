@@ -25,6 +25,7 @@ import {
   normalizeTimezone,
 } from "@/utils/schedule-trigger";
 import { escapeLikePattern } from "@/utils/sql-search";
+import { ownerColumnValues } from "./principal-owner";
 import { belongsToLiveProject } from "./project";
 
 type ScheduleTriggerListFilters = {
@@ -146,11 +147,14 @@ class ScheduleTriggerModel {
   }
 
   static async create(data: InsertScheduleTrigger): Promise<ScheduleTrigger> {
-    const parsed = InsertScheduleTriggerSchema.parse(data);
+    const { actorUserId, ...parsed } = InsertScheduleTriggerSchema.parse(data);
+    const actor = ownerColumnValues(actorUserId);
     const [created] = await db
       .insert(schema.scheduleTriggersTable)
       .values({
         ...parsed,
+        actingUserId: actor.userId,
+        actingServiceAccountId: actor.serviceAccountId,
         cronExpression: normalizeCronExpression(parsed.cronExpression),
         timezone: normalizeTimezone(parsed.timezone),
       })

@@ -128,6 +128,7 @@ function PinReasonChip({ reason }: { reason: string }) {
     <span
       // Focusable when it explains itself, so keyboard users reach the
       // explanation too; above the tile's whole-card link either way.
+      // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a tab stop only when there is an explanation to reach
       tabIndex={PIN_REASON_EXPLANATION[reason] ? 0 : undefined}
       className="relative z-10 inline-flex cursor-default items-center whitespace-nowrap rounded-full border border-amber-300/70 bg-amber-50 px-2 py-px text-xs text-amber-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:border-amber-500/30 dark:bg-amber-950/40 dark:text-amber-200"
     >

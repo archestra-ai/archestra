@@ -2,8 +2,9 @@
 title: MCP Gateway
 description: Send MCP protocol requests and connect MCP Apps to clients
 order: 3
-lastUpdated: 2026-11-04
 ---
+
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Send MCP protocol requests through an agent's gateway or connect an MCP App to a client.
 

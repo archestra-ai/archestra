@@ -3,6 +3,7 @@ import type {
   IdpRoleMappingConfig,
 } from "@archestra/shared";
 import {
+  hasSamlSignOnTarget,
   MEMBER_ROLE_NAME,
   preserveIdentityProviderSecrets,
   TimeInMs,
@@ -11,10 +12,12 @@ import type { SSOOptions } from "@better-auth/sso";
 import { APIError } from "better-auth";
 import { and, eq } from "drizzle-orm";
 import { jwtDecode } from "jwt-decode";
+import { z } from "zod";
 import {
   cacheIdpGroups,
   extractGroupsFromClaims,
 } from "@/auth/idp-team-sync-cache.ee";
+import { isServiceAccountUserId } from "@/auth/service-account-user-id";
 import { LRUCacheManager } from "@/cache-manager";
 import db, { schema, withDbTransaction } from "@/database";
 import logger from "@/logging";
@@ -605,14 +608,39 @@ class IdentityProviderModel {
     headers: HeadersInit,
     auth: SsoProviderRegistrar,
   ): Promise<IdentityProvider> {
+    assertSamlSignOnTarget(data.samlConfig);
     const { betterAuthRegistrationData, body } =
       await buildSsoProviderRegistration(data, organizationId);
 
-    // Register with Better Auth
-    await auth.api.registerSSOProvider({
-      body,
-      headers: new Headers(headers),
-    });
+    /**
+     * Better Auth's registration endpoint needs a Better Auth session for a
+     * user who is an owner or admin member of the organization. A
+     * service-account caller (for example Terraform or Crossplane signed in
+     * through workload identity) has neither: its bearer token is not an API
+     * key, so the api-key hook rejects it with "Invalid API key", and its
+     * synthetic user id has no `users` or `member` row. The route already
+     * checked the caller's `identityProvider:create` permission, so write the
+     * row here instead, after the checks Better Auth would have made.
+     */
+    if (data.userId && isServiceAccountUserId(data.userId)) {
+      await insertSsoProviderForServiceAccount(body);
+    } else {
+      try {
+        await auth.api.registerSSOProvider({
+          body,
+          headers: new Headers(headers),
+        });
+      } catch (error) {
+        if (
+          error instanceof APIError &&
+          error.body?.message ===
+            "SSO provider with this providerId already exists"
+        ) {
+          throw duplicateProviderId();
+        }
+        throw error;
+      }
+    }
 
     // Better Auth automatically creates the database record, so we need to find it
     // The provider ID should be unique, so we can find by providerId and organizationId
@@ -722,6 +750,7 @@ class IdentityProviderModel {
         incoming: data,
         existing: existingProvider,
       });
+    assertSamlSignOnTarget(samlConfig, existingProvider.samlConfig?.entryPoint);
     const oidcConfigJson = serializeConfigValue(oidcConfig);
     const samlConfigJson = serializeConfigValue(samlConfig);
     const roleMappingJson = serializeConfigValue(roleMapping);
@@ -940,6 +969,28 @@ function serializeConfigValue(
   return JSON.stringify(value);
 }
 
+function duplicateProviderId(): ApiError {
+  return new ApiError(
+    422,
+    "An identity provider with this provider ID already exists.",
+    "idp_duplicate_provider_id",
+  );
+}
+
+function assertSamlSignOnTarget(
+  config: Parameters<typeof hasSamlSignOnTarget>[0] | null | undefined,
+  storedEntryPoint?: string,
+): void {
+  if (!config || (config.entryPoint && config.entryPoint === storedEntryPoint))
+    return;
+  if (!hasSamlSignOnTarget(config)) {
+    throw new ApiError(
+      400,
+      "Enter an HTTP or HTTPS SSO entry point URL, or supply the IdP metadata.",
+    );
+  }
+}
+
 /**
  * The registration Better Auth gets for a new SSO provider, and the data it is
  * built from: JSON configs parsed, OIDC mapping defaults filled in, discovery
@@ -995,6 +1046,60 @@ async function buildSsoProviderRegistration(
       }),
     },
   };
+}
+
+/**
+ * Provider ids Better Auth refuses for an SSO provider: its built-in account
+ * providers. Archestra configures no social or trusted providers, so these are
+ * the only reserved ids.
+ */
+const RESERVED_SSO_PROVIDER_IDS = new Set([
+  "credential",
+  "email-otp",
+  "magic-link",
+  "phone-number",
+  "anonymous",
+  "siwe",
+]);
+
+/**
+ * Inserts the SSO provider row Better Auth's `registerSSOProvider` would have
+ * created, for a caller that cannot hold a Better Auth session. It makes the
+ * same checks on the fields Better Auth stores (issuer, provider id, SAML entry
+ * point); `create` then writes every config column itself, as it does after a
+ * Better Auth registration. The owner stays empty because a service account has
+ * no `users` row for the foreign key.
+ */
+async function insertSsoProviderForServiceAccount(
+  body: SsoProviderRegistrationBody,
+): Promise<void> {
+  if (!z.url().safeParse(body.issuer).success) {
+    throw new ApiError(400, "Invalid issuer. Must be a valid URL");
+  }
+  if (RESERVED_SSO_PROVIDER_IDS.has(body.providerId)) {
+    throw new ApiError(
+      422,
+      "This providerId is reserved and cannot be used for an SSO provider",
+    );
+  }
+
+  const [existing] = await db
+    .select({ id: schema.identityProvidersTable.id })
+    .from(schema.identityProvidersTable)
+    .where(eq(schema.identityProvidersTable.providerId, body.providerId));
+  if (existing) {
+    throw duplicateProviderId();
+  }
+
+  await db.insert(schema.identityProvidersTable).values({
+    id: crypto.randomUUID(),
+    providerId: body.providerId,
+    issuer: body.issuer,
+    domain: body.domain,
+    domainVerified: false,
+    organizationId: body.organizationId,
+    userId: null,
+  });
 }
 
 async function hydrateOidcConfigForRegistration<
@@ -1081,7 +1186,8 @@ async function discoverOidcConfig(
       );
       throw new ApiError(
         400,
-        `OIDC discovery request to "${discoveryEndpoint}" failed with status ${response.status}.`,
+        `Could not load the sign-in settings for issuer "${oidcConfig.issuer}" (HTTP ${response.status}). Check the issuer and discovery endpoint.`,
+        "idp_discovery_unavailable",
       );
     }
 
@@ -1150,7 +1256,8 @@ async function discoverOidcConfig(
     );
     throw new ApiError(
       400,
-      `OIDC discovery request to "${discoveryEndpoint}" failed before registration could complete.`,
+      `Could not load the sign-in settings for issuer "${oidcConfig.issuer}". Check the issuer and discovery endpoint.`,
+      "idp_discovery_unavailable",
     );
   }
 }

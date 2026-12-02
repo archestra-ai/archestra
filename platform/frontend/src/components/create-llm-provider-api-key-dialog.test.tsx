@@ -101,7 +101,7 @@ describe("CreateLlmProviderApiKeyDialog", () => {
         open
         onOpenChange={onOpenChange}
         onSuccess={onSuccess}
-        title="Add API Key"
+        title="Add API key"
         description="Shared dialog"
       />,
     );
@@ -137,7 +137,7 @@ describe("CreateLlmProviderApiKeyDialog", () => {
       <CreateLlmProviderApiKeyDialog
         open
         onOpenChange={vi.fn()}
-        title="Add API Key"
+        title="Add API key"
         description="Shared dialog"
       />,
     );
@@ -156,7 +156,7 @@ describe("CreateLlmProviderApiKeyDialog", () => {
       <CreateLlmProviderApiKeyDialog
         open
         onOpenChange={vi.fn()}
-        title="Add API Key"
+        title="Add API key"
         description="Shared dialog"
         allowedProviders={["anthropic", "openai"]}
       />,
@@ -166,7 +166,7 @@ describe("CreateLlmProviderApiKeyDialog", () => {
       <CreateLlmProviderApiKeyDialog
         open
         onOpenChange={vi.fn()}
-        title="Add API Key"
+        title="Add API key"
         description="Shared dialog"
         allowedProviders={["anthropic", "openai"]}
       />,
@@ -187,7 +187,7 @@ describe("CreateLlmProviderApiKeyDialog", () => {
       <CreateLlmProviderApiKeyDialog
         open
         onOpenChange={vi.fn()}
-        title="Add API Key"
+        title="Add API key"
         description="Shared dialog"
         allowedProviders={["anthropic", "openai"]}
       />,
@@ -213,7 +213,7 @@ describe("CreateLlmProviderApiKeyDialog", () => {
       <CreateLlmProviderApiKeyDialog
         open
         onOpenChange={vi.fn()}
-        title="Add API Key"
+        title="Add API key"
         description="Shared dialog"
         allowedProviders={["openai"]}
       />,
@@ -224,7 +224,7 @@ describe("CreateLlmProviderApiKeyDialog", () => {
         "No compatible LLM providers are enabled for this agent.",
       ),
     ).toBeInTheDocument();
-    expect(screen.getByRole("dialog", { name: "Add API Key" })).toBeVisible();
+    expect(screen.getByRole("dialog", { name: "Add API key" })).toBeVisible();
     expect(
       screen.queryByRole("button", { name: /test & create/i }),
     ).not.toBeInTheDocument();
@@ -240,7 +240,7 @@ describe("CreateLlmProviderApiKeyDialog", () => {
       <CreateLlmProviderApiKeyDialog
         open
         onOpenChange={vi.fn()}
-        title="Add API Key"
+        title="Add API key"
         description="Shared dialog"
       />,
     );
@@ -260,7 +260,7 @@ describe("CreateLlmProviderApiKeyDialog", () => {
       <CreateLlmProviderApiKeyDialog
         open
         onOpenChange={vi.fn()}
-        title="Add API Key"
+        title="Add API key"
         description="Create a key"
         defaultValues={{
           name: "Build service",
@@ -323,7 +323,7 @@ describe("CreateLlmProviderApiKeyDialog", () => {
     ).toBeVisible();
 
     expect(
-      screen.queryByRole("button", { name: "Test & Create" }),
+      screen.queryByRole("button", { name: "Test & create" }),
     ).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Sign in" }));

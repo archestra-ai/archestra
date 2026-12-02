@@ -2,12 +2,12 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Check, Copy, Download, Loader2 } from "lucide-react";
-import Link from "next/link";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import QRCode from "react-qr-code";
 import { toast } from "sonner";
 import { z } from "zod";
+import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
 import {
   Form,

@@ -31,13 +31,11 @@ function browserCalls(
         function: { name: name ?? SNAPSHOT_TOOL, arguments: "{}" },
       })),
     },
-    ...calls.map(
-      ({ id, content }): TestMessage => ({
-        role: "tool",
-        content,
-        tool_call_id: id,
-      }),
-    ),
+    ...calls.map(({ id, content }): TestMessage => ({
+      role: "tool",
+      content,
+      tool_call_id: id,
+    })),
   ];
 }
 

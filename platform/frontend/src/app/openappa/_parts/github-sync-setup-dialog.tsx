@@ -236,13 +236,14 @@ export function GithubSyncSetupDialog({
   const selfService = selfServiceEnvironment
     ? selfServiceEnvironment.value === "enabled"
     : chosenSelfService;
-  // Whether the App merges each server's rules pull request once its check
-  // passes. On unless self-service was already set up, which keeps the saved
-  // choice; the environment variable, while set, decides instead.
+  // Whether the App merges each policy pull request Archestra opens, the
+  // APPA Keeper's and each server's self-served rules, once its checks pass.
+  // On for a new connection; editing keeps the saved choice. The environment
+  // variable, while set, decides instead.
   const [chosenAutoMerge, setAutoMerge] = useState(
-    editing?.selfService ? editing.selfServiceAutoMerge : true,
+    editing ? editing.selfServiceAutoMerge : true,
   );
-  const autoMergeEnvironment = syncStatus?.selfService?.autoMerge?.environment;
+  const autoMergeEnvironment = syncStatus?.autoMerge?.environment;
   const autoMerge = autoMergeEnvironment
     ? autoMergeEnvironment.value === "enabled"
     : chosenAutoMerge;
@@ -286,7 +287,9 @@ export function GithubSyncSetupDialog({
       ? apps.find((app) => app.id === pickedId)?.name
       : installed?.name;
   const repositories = useAppaGithubAppRepositories(
-    step === "repo" && !creatingProject ? appId : null,
+    (step === "selfService" || step === "repo") && !creatingProject
+      ? appId
+      : null,
   );
   // A fresh setup just created the repository; offer it without a search.
   const repo =
@@ -493,7 +496,8 @@ export function GithubSyncSetupDialog({
         ...credential,
         selfService: withSelfService,
         selfServiceDirectory: serversFolder || DEFAULT_SELF_SERVICE_FOLDER,
-        selfServiceAutoMerge: withSelfService && chosenAutoMerge,
+        // A GitHub App merges; a GitLab token never does.
+        selfServiceAutoMerge: !gitlab && chosenAutoMerge,
       };
       setOutcome(() => () => configure.mutateAsync(body).then(setupPullOf));
       return;
@@ -510,7 +514,7 @@ export function GithubSyncSetupDialog({
       ...(withSelfService && serversFolder !== DEFAULT_SELF_SERVICE_FOLDER
         ? { selfServiceDirectory: serversFolder }
         : {}),
-      ...(withSelfService ? { selfServiceAutoMerge: chosenAutoMerge } : {}),
+      ...(gitlab ? {} : { selfServiceAutoMerge: chosenAutoMerge }),
       existing: !creatingProject,
       // Editing moves the running sync to the new repository, created or not.
       ...((!creatingProject || editing) && { replace: !!editing }),
@@ -610,11 +614,35 @@ export function GithubSyncSetupDialog({
       title={header.title}
       description={header.description}
       size="medium"
+      className="h-[min(36rem,85dvh)]"
+      headerClassName="min-h-[5.25rem] justify-center"
+      beforeBody={
+        <div className="shrink-0 border-b px-4 py-3">
+          <SetupStepper
+            steps={wizardSteps.map((entry) => entry.label)}
+            current={wizardSteps.findIndex((entry) => entry.id === step)}
+            // Done steps open again; editing a source unlocks every step, the
+            // Finish step included. A connect that just ran ends the setup.
+            onSelect={(index) => {
+              const target = wizardSteps[index];
+              if (target && !saving) goTo(target.id);
+            }}
+            selectable={(index) =>
+              !saving &&
+              (editing
+                ? index < wizardSteps.length
+                : step !== "connect" &&
+                  index < wizardSteps.findIndex((entry) => entry.id === step))
+            }
+          />
+        </div>
+      }
       bodyClassName="space-y-5"
       footer={
         <>
           {step !== "connect" && step !== "provider" ? (
             <Button
+              key="back"
               type="button"
               variant="ghost"
               className="mr-auto"
@@ -625,11 +653,12 @@ export function GithubSyncSetupDialog({
             </Button>
           ) : null}
           {step === "connect" ? (
-            <Button type="button" disabled={saving} onClick={done}>
+            <Button key="done" type="button" disabled={saving} onClick={done}>
               <span>Done</span>
             </Button>
           ) : (
             <Button
+              key="cancel"
               type="button"
               variant="outline"
               onClick={() => onOpenChange(false)}
@@ -638,12 +667,17 @@ export function GithubSyncSetupDialog({
             </Button>
           )}
           {step === "start" && origin === "fresh" ? (
-            <Button type="button" onClick={() => setStep("app")}>
+            <Button
+              key="continue-start"
+              type="button"
+              onClick={() => setStep("app")}
+            >
               <span>Continue</span>
             </Button>
           ) : null}
           {step === "selfService" ? (
             <Button
+              key="continue-self-service"
               type="button"
               disabled={!serversFolderValid}
               onClick={() => setStep("repo")}
@@ -653,6 +687,7 @@ export function GithubSyncSetupDialog({
           ) : null}
           {step === "app" && (gitlab || mode !== "fork") ? (
             <Button
+              key="continue-app"
               type="button"
               disabled={!appId}
               onClick={() => setStep(gitlab ? "repo" : "selfService")}
@@ -662,6 +697,7 @@ export function GithubSyncSetupDialog({
           ) : null}
           {step === "repo" ? (
             <Button
+              key="connect"
               type="button"
               disabled={
                 creatingProject
@@ -686,24 +722,6 @@ export function GithubSyncSetupDialog({
         </>
       }
     >
-      <SetupStepper
-        steps={wizardSteps.map((entry) => entry.label)}
-        current={wizardSteps.findIndex((entry) => entry.id === step)}
-        // Done steps open again; editing a source unlocks every step, the
-        // Finish step included. A connect that just ran ends the setup.
-        onSelect={(index) => {
-          const target = wizardSteps[index];
-          if (target && !saving) goTo(target.id);
-        }}
-        selectable={(index) =>
-          !saving &&
-          (editing
-            ? index < wizardSteps.length
-            : step !== "connect" &&
-              index < wizardSteps.findIndex((entry) => entry.id === step))
-        }
-      />
-
       {step === "provider" ? (
         <GitProviderStep
           onPick={(picked) => {
@@ -858,36 +876,6 @@ export function GithubSyncSetupDialog({
                   Wildcards and <code>..</code> are not allowed.
                 </p>
               )}
-            </div>
-          ) : null}
-          {selfService ? (
-            // After the folder, at the same level as the self-service choice.
-            <div className="flex items-start gap-3">
-              <Checkbox
-                id="github-sync-self-service-auto-merge"
-                className="mt-0.5"
-                checked={autoMerge}
-                disabled={!!autoMergeEnvironment}
-                onCheckedChange={(checked) => setAutoMerge(checked === true)}
-              />
-              <div className="space-y-1">
-                <Label htmlFor="github-sync-self-service-auto-merge">
-                  Auto-merge pull requests
-                </Label>
-                <FieldDescription>
-                  MCP owners can manage their guardrails without GitHub access.
-                </FieldDescription>
-                {autoMergeEnvironment ? (
-                  <FieldDescription>
-                    Set with{" "}
-                    <code className="font-mono">
-                      {autoMergeEnvironment.variable}=
-                      {autoMergeEnvironment.value}
-                    </code>
-                    . Unset the environment variable to choose here.
-                  </FieldDescription>
-                ) : null}
-              </div>
             </div>
           ) : null}
         </div>
@@ -1358,6 +1346,36 @@ export function GithubSyncSetupDialog({
               onValueChange={setSyncInterval}
             />
           </div>
+          {gitlab ? null : (
+            <div className="flex items-start gap-3">
+              <Checkbox
+                id="github-sync-auto-merge"
+                className="mt-0.5"
+                checked={autoMerge}
+                disabled={!!autoMergeEnvironment}
+                onCheckedChange={(checked) => setAutoMerge(checked === true)}
+              />
+              <div className="space-y-1">
+                <Label htmlFor="github-sync-auto-merge">
+                  Auto-merge pull requests
+                </Label>
+                <FieldDescription>
+                  Guardrails changes made here merge once their checks pass,
+                  without GitHub access.
+                </FieldDescription>
+                {autoMergeEnvironment ? (
+                  <FieldDescription>
+                    Set with{" "}
+                    <code className="font-mono">
+                      {autoMergeEnvironment.variable}=
+                      {autoMergeEnvironment.value}
+                    </code>
+                    . Unset the environment variable to choose here.
+                  </FieldDescription>
+                ) : null}
+              </div>
+            </div>
+          )}
           <Collapsible open={advanced} onOpenChange={setAdvanced}>
             <CollapsibleTrigger className="group flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground">
               <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />

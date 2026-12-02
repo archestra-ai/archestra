@@ -1,8 +1,8 @@
 "use client";
 
-import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import { pluginEditHref } from "../../_parts/plugin-page-config";
 
 /**

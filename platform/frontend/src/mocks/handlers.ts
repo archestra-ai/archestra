@@ -2,7 +2,7 @@
 // barrel (`@archestra/shared`) transitively imports a JSON module without an
 // import attribute, which the Playwright integration-test ESM loader rejects.
 // `client.ts` depends only on zod.
-import { AGENT_CATALOG_IDS } from "@archestra/shared";
+import { AGENT_CATALOG_IDS, type archestraApiTypes } from "@archestra/shared";
 import { DEFAULT_INTERNAL_API_BASE_URL } from "@archestra/shared/consts";
 import {
   type ClientFilter,
@@ -65,6 +65,7 @@ import {
 } from "./data/skill-usage";
 import {
   catalogSkillSeed,
+  DEMO_SKILL_IDS,
   githubDiscoverSeed,
   githubPreviewSeed,
   makeImportedSkill,
@@ -185,7 +186,7 @@ export const handlers: HttpHandler[] = [
   // Detail pages for the events the unified Logs feed lists. Each answers
   // only for the feed's own ids and sessions and falls through otherwise.
   ...unifiedLogsDetailHandlers,
-  ...(process.env.NEXT_PUBLIC_SCHEDULE_REVIEW === "enabled"
+  ...(import.meta.env.VITE_SCHEDULE_REVIEW === "enabled"
     ? scheduledRunsHandlers
     : []),
   http.get("/api/skill-sandbox/artifacts/preview-fixture-wide.csv", () => {
@@ -356,6 +357,7 @@ export const handlers: HttpHandler[] = [
   ...getJson("/api/site-notification", null),
   ...getJson("/api/auth/default-credentials-status", { enabled: false }),
   ...getJson("/api/auth/organization/list", []),
+  ...getJson("/api/auth/organization/list-invitations", []),
   ...getJson("/api/auth/organization/get-full-organization", betterAuthOrgSeed),
   // The role behind `useIsGlobalAdmin` — admin, matching the session identity,
   // so admin-only affordances (permanent delete) render.
@@ -413,6 +415,7 @@ export const handlers: HttpHandler[] = [
   ...getJson("/api/user/permission-sources", [
     {
       role: sessionSeed.user.role,
+      roleName: "Admin",
       team: null,
       permissions: adminPermissionsSeed,
     },
@@ -425,6 +428,9 @@ export const handlers: HttpHandler[] = [
   ...getJson("/api/config", configSeed),
   ...getJson("/api/config/public", publicConfigSeed),
   ...getJson("/api/guardrails-deployment", {
+    mode: "off",
+    personApproval: "ask",
+    enforcedMarks: [],
     enabled: false,
     featureEnabled: false,
     active: false,
@@ -433,7 +439,9 @@ export const handlers: HttpHandler[] = [
     humanApprovalMode: "block",
     unapprovableBlockMode: "refuse",
     environmentOverrides: [],
-  }),
+    annotatorModelId: null,
+    annotatorLlmApiKeyId: null,
+  } satisfies archestraApiTypes.GetGuardrailsDeploymentResponses[200]),
   ...getJson("/health", healthSeed),
   ...getJson("/ready", {
     ...healthSeed,
@@ -456,6 +464,7 @@ export const handlers: HttpHandler[] = [
     templates: [],
     popularAgentOverrides: organizationSeed.popularAgentOverrides,
   }),
+  ...getJson("/api/limits", []),
   ...getJson("/api/default-user-limits", []),
   // Per-user limit usage on the Limits page: no members, nothing spent.
   ...getJson("/api/default-user-limits/users", {
@@ -485,7 +494,8 @@ export const handlers: HttpHandler[] = [
   }),
   ...getJson("/api/organization/appearance-settings", appearanceSettingsSeed),
   // Onboarding nudges: everything already seen / nothing eligible, so neither
-  // the red dots nor the survey/feedback dialogs interfere with other tests.
+  // the red dots nor the feedback dialog interfere with other tests.
+  ...getJson("/api/onboarding/first-run-setup", { show: false }),
   ...getJson("/api/onboarding/seen-nav-items", {
     items: [
       "nav:projects",
@@ -497,8 +507,6 @@ export const handlers: HttpHandler[] = [
     ],
   }),
   ...postJson("/api/onboarding/seen-nav-items", { items: [] }),
-  ...getJson("/api/onboarding/survey-eligibility", { eligible: false }),
-  ...postJson("/api/onboarding/survey", { ok: true }),
   ...getJson("/api/organization/mcp-preset-entries", []),
   ...getJson("/api/connected-clients", []),
   ...getJson("/api/connected-clients/disconnect-reference", {
@@ -757,6 +765,7 @@ export const handlers: HttpHandler[] = [
     enabled: false,
     eligibleApiKeyIds: [],
     decisionProviders: [],
+    defaultDecisionModel: "jev-1.13.0",
   }),
   ...getJson("/api/organization/agent-runtime-tiers", agentRuntimeTiersSeed),
   // The agent settings page checks which runtime agents run on the default.
@@ -1135,9 +1144,9 @@ const USAGE_STATISTICS_BY_SKILL: Record<
   string,
   typeof skillUsageStatisticsSeed
 > = {
-  "skill-jira-task": skillUsageStatisticsSeed,
-  "skill-release-checklist": skillUsageStatisticsQuietSeed,
-  "skill-incident-postmortem": skillUsageStatisticsEmptySeed,
+  [DEMO_SKILL_IDS.jiraTask]: skillUsageStatisticsSeed,
+  [DEMO_SKILL_IDS.releaseChecklist]: skillUsageStatisticsQuietSeed,
+  [DEMO_SKILL_IDS.incidentPostmortem]: skillUsageStatisticsEmptySeed,
 };
 
 /** A full log row for a seeded summary; a failed one stores `{ error }`. */

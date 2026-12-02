@@ -37,14 +37,12 @@ export const ToolConfigSchema = z.object({
 
 const GoogleSearchRetrievalSchema = z
   .object({
-    dynamicRetrievalConfig: z
-      .object({
-        mode: z
-          .enum(["MODE_UNSPECIFIED", "MODE_DYNAMIC"])
-          .describe(`https://ai.google.dev/api/caching#Mode`),
-        dynamicThreshold: z.number(),
-      })
-      .describe(`
+    dynamicRetrievalConfig: z.object({
+      mode: z
+        .enum(["MODE_UNSPECIFIED", "MODE_DYNAMIC"])
+        .describe(`https://ai.google.dev/api/caching#Mode`),
+      dynamicThreshold: z.number(),
+    }).describe(`
         Specifies the dynamic retrieval configuration for the given source.
 
         https://ai.google.dev/api/caching#DynamicRetrievalConfig
@@ -52,18 +50,16 @@ const GoogleSearchRetrievalSchema = z
   })
   .describe(`https://ai.google.dev/api/caching#GoogleSearchRetrieval`);
 
-export const ToolSchema = z
-  .object({
-    functionDeclarations: z.array(FunctionDeclarationSchema).optional(),
-    googleSearchRetrieval: GoogleSearchRetrievalSchema.optional(),
-    codeExecution: z.any().optional(),
-    googleSearch: z.any().optional(),
-    urlContext: z.any().optional(),
-    googleMaps: z.any().optional(),
-    enterpriseWebSearch: z.any().optional(),
-    fileSearch: z.any().optional(),
-  })
-  .describe(`
+export const ToolSchema = z.object({
+  functionDeclarations: z.array(FunctionDeclarationSchema).optional(),
+  googleSearchRetrieval: GoogleSearchRetrievalSchema.optional(),
+  codeExecution: z.any().optional(),
+  googleSearch: z.any().optional(),
+  urlContext: z.any().optional(),
+  googleMaps: z.any().optional(),
+  enterpriseWebSearch: z.any().optional(),
+  fileSearch: z.any().optional(),
+}).describe(`
 Tool details that the model may use to generate response.
 
 A Tool is a piece of code that enables the system to interact with external systems to perform an action, or set of actions, outside of knowledge and scope of the model.

@@ -129,11 +129,6 @@ check "outside an Agent Runtime the backend keeps source maps" gives " --enable-
 check "inside one it runs without them" gives "" inside backend_node_flags
 check "ARCHESTRA_DEV_LITE_SOURCE_MAPS chooses" gives " --enable-source-maps" inside with_maps true backend_node_flags
 check "an unknown source-maps value is refused" fails inside with_maps yes backend_node_flags
-check "inside an Agent Runtime the frontend builds without source maps" gives "ARCHESTRA_DEV_LITE_SOURCE_MAPS=false " inside frontend_build_env
-check "outside one the frontend build keeps them" gives "" outside frontend_build_env
-check "ARCHESTRA_DEV_LITE_SOURCE_MAPS chooses the frontend build's too" gives "" inside with_maps true frontend_build_env
-check "and turns them off outside an Agent Runtime" gives "ARCHESTRA_DEV_LITE_SOURCE_MAPS=false " outside with_maps false frontend_build_env
-check "an unknown source-maps value stops the frontend build" fails inside with_maps yes frontend_build_env
 # An Amp orb's snapshot drops what .agents/setup exports, so the script itself
 # gives an orb the Agent Runtime's defaults.
 check "in an Amp orb the frontend is a production build" gives build in_orb default_frontend_mode
@@ -163,62 +158,62 @@ check "--e2e finds the jar .agents/setup installs" test "$(wiremock_jar_used "$p
 check "but not a jar of another version" grep -q "needs a WireMock standalone jar at .*/wiremock-standalone-$pinned_wiremock.jar" <<<"$(wiremock_jar_used 0.0.1)"
 
 # start_frontend builds for every mode but dev, and records the mode, which
-# `reload frontend` starts again.
+# the backend reads when it starts. Only dev mode has a server of its own.
 frontend_start() {
   (
     ALIVE=""
     free_ports() { :; }
     build_frontend() { echo built; }
-    start_session() { echo "started in $2"; }
+    start_session() { echo "started $1 in $2"; }
     start_frontend "$1"
     echo "mode $(frontend_mode)"
   )
 }
 out="$(frontend_start build)"
-check "build mode builds, then serves the standalone server" grep -q "started in $STANDALONE_DIR" <<<"$out"
-check "build mode is recorded" grep -q "mode build" <<<"$(frontend_start build)"
-check "dev mode builds nothing" fails grep -qx built <<<"$(frontend_start dev)"
-check "dev mode is recorded" grep -q "mode dev" <<<"$(frontend_start dev)"
-# A build whose static files cannot be copied next to its server fails, also
-# under a caller's `if`, which switches errexit off inside build_frontend.
-uncopied_build() {
+check "build mode builds" grep -qx built <<<"$out"
+check "and starts no server: the backend serves the build" fails grep -q "^started" <<<"$out"
+check "build mode is recorded" grep -q "mode build" <<<"$out"
+out="$(frontend_start dev)"
+check "dev mode builds nothing" fails grep -qx built <<<"$out"
+check "dev mode starts the dev server" grep -q "^started frontend in $PLATFORM_DIR/frontend" <<<"$out"
+check "dev mode is recorded" grep -q "mode dev" <<<"$out"
+# The backend serves the frontend the way the recorded mode says.
+backend_start() {
   (
-    scratch="$ARCHESTRA_DEV_LITE_STATE_DIR/uncopied"
+    ALIVE=""
+    free_ports() { :; }
+    backend_watch() { return 0; }
+    start_session() { echo "$3"; }
+    echo "$1" > "$FRONTEND_MODE_FILE"
+    start_backend
+    echo "serves $(backend_serves)"
+  )
+}
+out="$(backend_start dev)"
+check "in dev mode the backend forwards pages to the dev server" grep -q "ARCHESTRA_FRONTEND_DEV_SERVER_URL=http://127.0.0.1:$VITE_PORT" <<<"$out"
+check "and records it" grep -qx "serves dev" <<<"$out"
+out="$(backend_start build)"
+check "in build mode it serves the build" fails grep -q "ARCHESTRA_FRONTEND_DEV_SERVER_URL" <<<"$out"
+check "and records that" grep -qx "serves built" <<<"$out"
+check "the backend listens on the app's port" grep -q "ARCHESTRA_PORT=$FRONTEND_PORT" <<<"$out"
+# vite empties its output directory first: a failed frontend build leaves the
+# last one, also under a caller's `if`, which switches errexit off.
+failed_frontend_build() {
+  (
+    scratch="$ARCHESTRA_DEV_LITE_STATE_DIR/frontend-build"
     PLATFORM_DIR="$scratch/platform"
-    STANDALONE_DIR="$scratch/standalone"
-    mkdir -p "$PLATFORM_DIR/frontend" "$STANDALONE_DIR" "$scratch/bin"
-    printf '#!/usr/bin/env bash\nexit 0\n' > "$scratch/bin/node"
-    chmod +x "$scratch/bin/node"
-    PATH="$scratch/bin:$PATH"
-    frontend_prebuilt() { return 1; }
+    FRONTEND_DIST_DIR="$PLATFORM_DIR/frontend/dist"
+    mkdir -p "$FRONTEND_DIST_DIR" "$PLATFORM_DIR/frontend/node_modules/.bin"
+    echo last > "$FRONTEND_DIST_DIR/index.html"
+    printf '#!/usr/bin/env bash\nmkdir -p "$3" && echo partial > "$3/index.html"\nexit 1\n' > "$PLATFORM_DIR/frontend/node_modules/.bin/vite"
+    chmod +x "$PLATFORM_DIR/frontend/node_modules/.bin/vite"
     if build_frontend; then echo "build reported success"; fi
   ) 2>&1 || true
+  cat "$ARCHESTRA_DEV_LITE_STATE_DIR/frontend-build/platform/frontend/dist/index.html" 2>/dev/null
 }
-out="$(uncopied_build)"
-check "a frontend build without its static files fails" grep -q "could not copy" <<<"$out"
-check "even inside an if" fails grep -q "reported success" <<<"$out"
-# A clean checkout whose build CI published installs it; anything else builds,
-# from CI's build cache when one is published for its configuration.
-prebuilt_build() {
-  (
-    scratch="$ARCHESTRA_DEV_LITE_STATE_DIR/prebuilt"
-    PLATFORM_DIR="$scratch/platform"
-    STANDALONE_DIR="$scratch/standalone"
-    mkdir -p "$PLATFORM_DIR/frontend/.next/static" "$PLATFORM_DIR/frontend/public" "$STANDALONE_DIR/.next"
-    frontend_prebuilt() { echo "prebuilt $1"; [ "$1" = install ] && [ "$PUBLISHED" = 1 ]; }
-    frontend_build_node() { echo "next build"; }
-    build_frontend
-    cat "$LOG_DIR/frontend-build.log"
-  ) 2>&1
-}
-: > "$LOG_DIR/frontend-build.log"
-out="$(PUBLISHED=1 prebuilt_build)"
-check "a published frontend is installed" grep -qx "prebuilt install" <<<"$out"
-check "instead of built" fails grep -q "next build\|install-cache" <<<"$out"
-: > "$LOG_DIR/frontend-build.log"
-out="$(PUBLISHED=0 prebuilt_build)"
-check "an unpublished one builds" grep -qx "next build" <<<"$out"
-check "after seeding the build cache" test "$(order_of "$out" "^prebuilt install-cache")" -lt "$(order_of "$out" "^next build")"
+out="$(failed_frontend_build)"
+check "a failed frontend build keeps the last build" grep -qx last <<<"$out"
+check "and fails, even inside an if" fails grep -q "reported success" <<<"$out"
 
 # tsdown empties dist/ first: a failed backend build leaves the last one.
 failed_backend_build() {
@@ -246,11 +241,13 @@ lifecycle() {
     unset ARCHESTRA_DEV_LITE_FRONTEND ARCHESTRA_DEV_BACKEND_WATCH
     scratch="$ARCHESTRA_DEV_LITE_STATE_DIR/scratch-${BUILT:-1}"
     PLATFORM_DIR="$scratch/platform"
-    STANDALONE_DIR="$scratch/standalone"
-    mkdir -p "$PLATFORM_DIR/backend/dist" "$STANDALONE_DIR"
+    FRONTEND_DIST_DIR="$PLATFORM_DIR/frontend/dist"
+    mkdir -p "$PLATFORM_DIR/backend/dist" "$FRONTEND_DIST_DIR"
     if [ "${BUILT:-1}" = 1 ]; then
-      touch "$PLATFORM_DIR/backend/dist/server.mjs" "$STANDALONE_DIR/server.js"
+      touch "$PLATFORM_DIR/backend/dist/server.mjs" "$FRONTEND_DIST_DIR/index.html"
     fi
+    # FRONTEND_BUILT=0: the backend's build is there, the frontend's is not.
+    if [ "${FRONTEND_BUILT:-1}" = 0 ]; then rm -f "$FRONTEND_DIST_DIR/index.html"; fi
     require_platform_dir() { :; }
     for step in ensure_env install_dependencies install_native_addons start_postgres wait_for_db migrate \
       build_native_addons build_frontend build_backend wait_ready; do
@@ -272,13 +269,13 @@ rm -f "$PAUSED_FILE" "$SERVERS_FILE"
 out="$(lifecycle cmd_start 1)"
 check "up builds the frontend before the backend" test "$(order_of "$out" "^build_frontend")" -lt "$(order_of "$out" "^build_backend")"
 check "up builds both before starting a server" test "$(order_of "$out" "^build_backend")" -lt "$(order_of "$out" "^server backend")"
-check "up starts the backend, then the frontend" test "$(order_of "$out" "^server backend")" -lt "$(order_of "$out" "^server frontend")"
+check "up starts one server: the backend, which serves the frontend's build" test "$(grep "^server" <<<"$out")" = "server backend"
 check "up builds the frontend once" test "$(grep -c "^build_frontend" <<<"$out")" -eq 1
-backend_running_up() { (session_alive() { [ "$1" = backend ]; }; lifecycle cmd_start 1); }
+backend_running_up() { (session_alive() { [ "$1" = backend ]; }; FRONTEND_BUILT=0 lifecycle cmd_start 1); }
 out="$(backend_running_up)"
 check "up stops a running backend before the frontend builds" test "$(order_of "$out" "^stop_session backend")" -lt "$(order_of "$out" "^build_frontend")"
 check "and does not rebuild that backend" fails grep -q "^build_backend" <<<"$out"
-out="$(NATIVE_MISSING=app-runtime-rs LIFE_ALIVE=" backend" lifecycle cmd_start 1)"
+out="$(NATIVE_MISSING=app-runtime-rs FRONTEND_BUILT=0 LIFE_ALIVE=" backend" lifecycle cmd_start 1)"
 check "up builds missing native addons first, with no server running" \
   test "$(order_of "$out" "^stop_session backend")" -lt "$(order_of "$out" "^build_native_addons")"
 check "then the frontend" test "$(order_of "$out" "^build_native_addons")" -lt "$(order_of "$out" "^build_frontend")"
@@ -293,7 +290,7 @@ check "prepare starts no server" fails grep -q "^server" <<<"$out"
 paused_lifecycle() { printf 'frontend=%s\nbackend=1\n' "${PAUSED_MODE:-build}" > "$PAUSED_FILE"; lifecycle "$@"; }
 out="$(paused_lifecycle cmd_start 1)"
 check "up after pause serves the builds it has" fails grep -q "^build_" <<<"$out"
-check "up after pause starts both servers" test "$(grep -c "^server" <<<"$out")" -eq 2
+check "up after pause starts the backend, which serves the build" test "$(grep "^server" <<<"$out")" = "server backend"
 check "up clears the pause" test ! -f "$PAUSED_FILE"
 out="$(BUILT=0 paused_lifecycle cmd_start 1)"
 check "up after pause builds what is missing, before any server starts" test "$(order_of "$out" "^build_frontend")" -lt "$(order_of "$out" "^server backend")"
@@ -309,34 +306,35 @@ resume_paused() { (db_ready() { return 0; }; lifecycle cmd_resume); }
 running_pause >/dev/null
 out="$(resume_paused)"
 check "resume builds nothing" fails grep -q "^build_" <<<"$out"
-check "resume starts both servers" test "$(grep -c "^server" <<<"$out")" -eq 2
+check "resume starts the backend, which serves the build" test "$(grep "^server" <<<"$out")" = "server backend"
 check "resume clears the pause" test ! -f "$PAUSED_FILE"
 check "resume without a pause does nothing" grep -q "not paused" <<<"$(resume_paused)"
 printf 'frontend=none\nbackend=1\n' > "$PAUSED_FILE"
 out="$(resume_paused)"
 check "resume of a backend-only pause starts only the backend" test "$(grep -c "^server" <<<"$out")" -eq 1
-printf 'frontend=build\nbackend=0\n' > "$PAUSED_FILE"
+printf 'frontend=dev\nbackend=0\n' > "$PAUSED_FILE"
 out="$(resume_paused)"
-check "resume of a frontend-only pause starts only the frontend" test "$(grep "^server" <<<"$out")" = "server frontend"
+check "resume of a pause that stopped only the dev server starts only it" test "$(grep "^server" <<<"$out")" = "server frontend"
 printf 'frontend=build\nbackend=1\n' > "$PAUSED_FILE"
 out="$( (BUILT=0; db_ready() { return 0; }; lifecycle cmd_resume) )"
 check "resume makes a missing build before either server starts" test "$(order_of "$out" "^build_frontend")" -lt "$(order_of "$out" "^server backend")"
 printf 'frontend=build\nbackend=1\n' > "$PAUSED_FILE"
 ( (db_ready() { return 0; }; start_backend() { return 1; }; lifecycle cmd_resume) >/dev/null 2>&1 ) || true
 check "a failed resume keeps the pause" grep -q "^frontend=build" "$PAUSED_FILE"
-printf 'frontend=build\nbackend=0\n' > "$PAUSED_FILE"
+printf 'frontend=dev\nbackend=0\n' > "$PAUSED_FILE"
 no_frontend_session() { start_session() { if [ "$1" = frontend ]; then return 1; fi; echo "server $1"; }; "$@"; }
 ( (db_ready() { return 0; }; lifecycle no_frontend_session cmd_resume) >/dev/null 2>&1 ) || true
-check "a resume whose frontend session does not start keeps the pause" grep -q "^frontend=build" "$PAUSED_FILE"
+check "a resume whose dev server does not start keeps the pause" grep -q "^frontend=dev" "$PAUSED_FILE"
 rm -f "$PAUSED_FILE"
 reload_beside_backend() { (frontend_mode() { echo build; }; LIFE_ALIVE=" backend" lifecycle cmd_reload frontend); }
 out="$(reload_beside_backend)"
 check "a production frontend reload stops the backend before it builds" test "$(order_of "$out" "^stop_session backend")" -lt "$(order_of "$out" "^build_frontend")"
-check "and starts it again before the frontend" test "$(order_of "$out" "^server backend")" -lt "$(order_of "$out" "^server frontend")"
-reload_backend_beside_frontend() { (frontend_mode() { echo build; }; LIFE_ALIVE=" frontend" lifecycle cmd_reload backend); }
+check "and starts it again to serve the new build" test "$(order_of "$out" "^build_frontend")" -lt "$(order_of "$out" "^server backend")"
+check "with no server for the frontend" fails grep -q "^server frontend" <<<"$out"
+reload_backend_beside_frontend() { (frontend_mode() { echo dev; }; LIFE_ALIVE=" frontend" lifecycle cmd_reload backend); }
 out="$(reload_backend_beside_frontend)"
-check "a backend reload stops the frontend before it builds" test "$(order_of "$out" "^stop_session frontend")" -lt "$(order_of "$out" "^build_backend")"
-check "and starts it again after the backend, from its build" test "$(order_of "$out" "^server backend")" -lt "$(order_of "$out" "^server frontend")"
+check "a backend reload stops the dev server before it builds" test "$(order_of "$out" "^stop_session frontend")" -lt "$(order_of "$out" "^build_backend")"
+check "and starts it again after the backend" test "$(order_of "$out" "^server backend")" -lt "$(order_of "$out" "^server frontend")"
 check "without building the frontend" fails grep -q "^build_frontend" <<<"$out"
 # A one-server resume waits only for that server, through the real readiness
 # check, in a shell of its own with the script's error-on-exit (a check's `if`
@@ -357,11 +355,11 @@ real_wait_resume() {
   ' real-wait "$SCRIPT_DIR" > "$ARCHESTRA_DEV_LITE_STATE_DIR/resume.out" 2>&1
 }
 touch "$SERVERS_FILE"
-printf 'frontend=build\nbackend=0\n' > "$PAUSED_FILE"
-check "a frontend-only resume is ready without the backend" real_wait_resume
+printf 'frontend=dev\nbackend=0\n' > "$PAUSED_FILE"
+check "a resume of the dev server alone is ready without the backend" real_wait_resume
 printf 'frontend=none\nbackend=1\n' > "$PAUSED_FILE"
 check "a backend-only resume is ready without the frontend" real_wait_resume
-check "and says only the backend is ready" grep -qx "dev stack ready: backend :9000" "$ARCHESTRA_DEV_LITE_STATE_DIR/resume.out"
+check "and says only the backend is ready" grep -qx "dev stack ready: API :3000 and :9000 (deprecated)" "$ARCHESTRA_DEV_LITE_STATE_DIR/resume.out"
 check "the pause ends once the resumed servers answer" test ! -f "$PAUSED_FILE"
 printf 'frontend=none\nbackend=1\n' > "$PAUSED_FILE"
 check "a resumed backend that exits fails the resume" fails env CRASHES=1 bash -c "$(declare -f real_wait_resume); SCRIPT_DIR=$SCRIPT_DIR real_wait_resume"
@@ -371,29 +369,29 @@ failing_frontend_reload() { (frontend_mode() { echo build; }; LIFE_FAIL=build_fr
 out="$(failing_frontend_reload)"
 check "a failed frontend build on reload brings the backend back" \
   test "$(order_of "$out" "^build_frontend failed")" -lt "$(order_of "$out" "^server backend")"
-failing_backend_start() { (frontend_mode() { echo build; }; start_backend() { return 1; }; LIFE_ALIVE=" frontend" lifecycle cmd_reload backend) || true; }
+failing_backend_start() { (frontend_mode() { echo dev; }; start_backend() { return 1; }; LIFE_ALIVE=" frontend" lifecycle cmd_reload backend) || true; }
 out="$(failing_backend_start)"
-check "a backend that does not start on reload brings the frontend back" grep -q "^server frontend" <<<"$out"
-up_beside_frontend() { (frontend_mode() { echo build; }; LIFE_ALIVE=" frontend" lifecycle cmd_start 1); }
+check "a backend that does not start on reload brings the dev server back" grep -q "^server frontend" <<<"$out"
+up_beside_frontend() { (frontend_mode() { echo dev; }; LIFE_ALIVE=" frontend" lifecycle cmd_start 1); }
 out="$(up_beside_frontend)"
-check "up stops a running frontend before the backend builds" test "$(order_of "$out" "^stop_session frontend")" -lt "$(order_of "$out" "^build_backend")"
-failing_up_build() { (LIFE_FAIL=build_frontend LIFE_ALIVE=" backend" lifecycle cmd_start 1) || true; }
+check "up stops a running dev server before the backend builds" test "$(order_of "$out" "^stop_session frontend")" -lt "$(order_of "$out" "^build_backend")"
+failing_up_build() { (LIFE_FAIL=build_frontend FRONTEND_BUILT=0 LIFE_ALIVE=" backend" lifecycle cmd_start 1) || true; }
 out="$(failing_up_build)"
 check "a failed frontend build on up brings the backend back" \
   test "$(order_of "$out" "^build_frontend failed")" -lt "$(order_of "$out" "^server backend")"
 check "and starts no frontend" fails grep -q "^server frontend" <<<"$out"
-failing_backend_after_builds() { (frontend_mode() { echo build; }; start_backend() { echo "start_backend failed"; return 1; }; LIFE_ALIVE=" frontend" lifecycle cmd_start 1) || true; }
+failing_backend_after_builds() { (frontend_mode() { echo dev; }; start_backend() { echo "start_backend failed"; return 1; }; LIFE_ALIVE=" frontend" lifecycle cmd_start 1) || true; }
 out="$(failing_backend_after_builds)"
-check "a backend that does not start after up's builds brings the frontend back" \
+check "a backend that does not start after up's builds brings the dev server back" \
   test "$(order_of "$out" "^start_backend failed")" -lt "$(order_of "$out" "^server frontend")"
-failing_addon_build() { (LIFE_FAIL=build_native_addons NATIVE_MISSING=image-rs LIFE_ALIVE=" backend" lifecycle cmd_start 1) || true; }
+failing_addon_build() { (LIFE_FAIL=build_native_addons NATIVE_MISSING=image-rs FRONTEND_BUILT=0 LIFE_ALIVE=" backend" lifecycle cmd_start 1) || true; }
 out="$(failing_addon_build)"
 check "a failed native addon build on up brings the backend back" \
   test "$(order_of "$out" "^build_native_addons failed")" -lt "$(order_of "$out" "^server backend")"
 check "and builds nothing after it" fails grep -q "^build_frontend" <<<"$out"
 failing_reload_restart() { (frontend_mode() { echo build; }; start_backend() { return 1; }; LIFE_ALIVE=" backend" lifecycle cmd_reload frontend) || true; }
 out="$(failing_reload_restart)"
-check "a frontend reload whose backend does not start again brings the frontend back" grep -q "^server frontend" <<<"$out"
+check "a frontend reload whose backend does not start again says so" grep -q "the backend did not start again" <<<"$out"
 gone="$ARCHESTRA_DEV_LITE_STATE_DIR/removed-checkout"
 echo "$gone" > "$SERVERS_FILE"
 check "pause refuses when the stack's checkout is gone" grep -q "has no scripts/dev-lite.sh any more" <<<"$( (lifecycle cmd_pause) 2>&1 || true)"

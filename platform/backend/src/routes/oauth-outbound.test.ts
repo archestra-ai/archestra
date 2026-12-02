@@ -186,79 +186,84 @@ describe("outbound OAuth integration", () => {
     "auth_override",
     "metadata_override",
     "token_override",
-  ])("refresh blocks denied %s and callback enforces its recorded token endpoint", async (variant, {
-    makeInternalMcpCatalog,
-  }) => {
-    let canary = 0;
-    const base = await serve((req, res) => {
-      if (req.url === "/canary") {
-        canary++;
-        res.end('{"access_token":"bad"}');
-        return;
-      }
-      const host = base.replace("127.0.0.1", "denied.example");
-      if (req.url?.includes("oauth-protected-resource"))
-        res.end(
-          JSON.stringify({
-            resource: base,
-            authorization_servers: [`${host}/canary`],
-          }),
-        );
-      else res.end(JSON.stringify(metadata(base)));
-    });
-    const env = await EnvironmentModel.create({
-      organizationId: ctx.organizationId,
-      name: "restricted",
-      networkPolicy: {
-        egressMode: "restricted",
-        domainPreset: "none",
-        allowedDomains: [],
-        allowedCidrs: ["127.0.0.0/8"],
-      },
-    });
-    const denied = `${base.replace("127.0.0.1", "denied.example")}/canary`;
-    const catalog = await makeInternalMcpCatalog({
-      organizationId: ctx.organizationId,
-      environmentId: env.id,
-      serverType: "local",
-      oauthConfig: {
-        ...oauth(base),
-        supports_resource_metadata: variant === "resource",
-        ...(variant === "auth_override" ? { auth_server_url: denied } : {}),
-        ...(variant === "metadata_override" ? { well_known_url: denied } : {}),
-        ...(variant === "token_override" ? { token_endpoint: denied } : {}),
-      },
-    });
-    const secret = await secretManager().createSecret(
-      {
+  ])(
+    "refresh blocks denied %s and callback enforces its recorded token endpoint",
+    async (variant, { makeInternalMcpCatalog }) => {
+      let canary = 0;
+      const base = await serve((req, res) => {
+        if (req.url === "/canary") {
+          canary++;
+          res.end('{"access_token":"bad"}');
+          return;
+        }
+        const host = base.replace("127.0.0.1", "denied.example");
+        if (req.url?.includes("oauth-protected-resource"))
+          res.end(
+            JSON.stringify({
+              resource: base,
+              authorization_servers: [`${host}/canary`],
+            }),
+          );
+        else res.end(JSON.stringify(metadata(base)));
+      });
+      const env = await EnvironmentModel.create({
+        organizationId: ctx.organizationId,
+        name: "restricted",
+        networkPolicy: {
+          egressMode: "restricted",
+          domainPreset: "none",
+          allowedDomains: [],
+          allowedCidrs: ["127.0.0.0/8"],
+        },
+      });
+      const denied = `${base.replace("127.0.0.1", "denied.example")}/canary`;
+      const catalog = await makeInternalMcpCatalog({
+        organizationId: ctx.organizationId,
+        environmentId: env.id,
+        serverType: "local",
+        oauthConfig: {
+          ...oauth(base),
+          supports_resource_metadata: variant === "resource",
+          ...(variant === "auth_override" ? { auth_server_url: denied } : {}),
+          ...(variant === "metadata_override"
+            ? { well_known_url: denied }
+            : {}),
+          ...(variant === "token_override" ? { token_endpoint: denied } : {}),
+        },
+      });
+      const secret = await secretManager().createSecret(
+        {
+          access_token: "still-valid",
+          refresh_token: "still-refresh",
+          client_secret: "stored-secret",
+        },
+        "synthetic-oauth",
+      );
+      await expect(
+        refreshOAuthToken({ secretId: secret.id, catalogId: catalog.id }),
+      ).rejects.toBeInstanceOf(McpOAuthOutboundError);
+      expect(
+        (await secretManager().getSecret(secret.id))?.secret,
+      ).toMatchObject({
         access_token: "still-valid",
         refresh_token: "still-refresh",
-        client_secret: "stored-secret",
-      },
-      "synthetic-oauth",
-    );
-    await expect(
-      refreshOAuthToken({ secretId: secret.id, catalogId: catalog.id }),
-    ).rejects.toBeInstanceOf(McpOAuthOutboundError);
-    expect((await secretManager().getSecret(secret.id))?.secret).toMatchObject({
-      access_token: "still-valid",
-      refresh_token: "still-refresh",
-    });
-    const state = await seedState(
-      catalog.id,
-      ctx.user.id,
-      ctx.organizationId,
-      denied,
-    );
-    const callback = await ctx.app.inject({
-      method: "POST",
-      url: OAUTH_CALLBACK_PATH,
-      payload: { code: "synthetic-code", state },
-    });
-    expect(callback.statusCode, callback.body).toBe(403);
-    expect(callback.body).not.toContain("synthetic-secret");
-    expect(canary).toBe(0);
-  });
+      });
+      const state = await seedState(
+        catalog.id,
+        ctx.user.id,
+        ctx.organizationId,
+        denied,
+      );
+      const callback = await ctx.app.inject({
+        method: "POST",
+        url: OAUTH_CALLBACK_PATH,
+        payload: { code: "synthetic-code", state },
+      });
+      expect(callback.statusCode, callback.body).toBe(403);
+      expect(callback.body).not.toContain("synthetic-secret");
+      expect(canary).toBe(0);
+    },
+  );
 
   test("scope discovery security refusal escapes before registration or authorization", async ({
     makeInternalMcpCatalog,
@@ -311,41 +316,45 @@ describe("outbound OAuth integration", () => {
     expect(canary).toBe(0);
   });
 
-  test.for([
-    false,
-    true,
-  ])("SDK exchangeAuthorization fetchFn enforces redirect policy with enforcement=%s", async (enforced, {
-    makeInternalMcpCatalog,
-  }) => {
-    config.mcpOAuth.enforceOutboundValidation = enforced;
-    let canary = 0;
-    let received = "";
-    const base = await serve(async (req, res) => {
-      if (req.url === "/token") {
-        res.writeHead(307, { location: "/canary" }).end();
-        return;
-      }
-      canary++;
-      for await (const chunk of req) received += chunk;
-      res.end(
-        JSON.stringify({ access_token: "sdk-token", token_type: "Bearer" }),
+  test.for([false, true])(
+    "SDK exchangeAuthorization fetchFn enforces redirect policy with enforcement=%s",
+    async (enforced, { makeInternalMcpCatalog }) => {
+      config.mcpOAuth.enforceOutboundValidation = enforced;
+      let canary = 0;
+      let received = "";
+      const base = await serve(async (req, res) => {
+        if (req.url === "/token") {
+          res.writeHead(307, { location: "/canary" }).end();
+          return;
+        }
+        canary++;
+        for await (const chunk of req) received += chunk;
+        res.end(
+          JSON.stringify({ access_token: "sdk-token", token_type: "Bearer" }),
+        );
+      });
+      const catalog = await makeInternalMcpCatalog({
+        organizationId: ctx.organizationId,
+        oauthConfig: { ...oauth(base), requires_proxy: true },
+      });
+      const state = await seedState(
+        catalog.id,
+        ctx.user.id,
+        ctx.organizationId,
       );
-    });
-    const catalog = await makeInternalMcpCatalog({
-      organizationId: ctx.organizationId,
-      oauthConfig: { ...oauth(base), requires_proxy: true },
-    });
-    const state = await seedState(catalog.id, ctx.user.id, ctx.organizationId);
-    const result = await ctx.app.inject({
-      method: "POST",
-      url: OAUTH_CALLBACK_PATH,
-      payload: { code: "synthetic-code", state },
-    });
-    expect(result.statusCode, result.body).toBe(enforced ? 403 : 200);
-    expect(canary).toBe(enforced ? 0 : 1);
-    if (!enforced)
-      expect(new URLSearchParams(received).get("code")).toBe("synthetic-code");
-  });
+      const result = await ctx.app.inject({
+        method: "POST",
+        url: OAUTH_CALLBACK_PATH,
+        payload: { code: "synthetic-code", state },
+      });
+      expect(result.statusCode, result.body).toBe(enforced ? 403 : 200);
+      expect(canary).toBe(enforced ? 0 : 1);
+      if (!enforced)
+        expect(new URLSearchParams(received).get("code")).toBe(
+          "synthetic-code",
+        );
+    },
+  );
 
   test("ordinary metadata transport failure tries a separately guarded fallback", async ({
     makeInternalMcpCatalog,

@@ -98,10 +98,29 @@ export function batteryPolicySourceQuery(
       entry,
     ],
     queryFn: async (): Promise<BatteryPolicySource> => {
-      const { data, error } = await (serverRules
-        ? archestraApiSdk.getOpenappaServerRulesSource
-        : archestraApiSdk.getOpenappaBatteryPolicySource)({
+      const { data, error } = await (
+        serverRules
+          ? archestraApiSdk.getOpenappaServerRulesSource
+          : archestraApiSdk.getOpenappaBatteryPolicySource
+      )({
         query: { entry },
+      });
+      throwOnApiError(error, { toastOnError: false });
+      return answered(data);
+    },
+  });
+}
+
+/**
+ * The policy text a battery adds once the policy includes it, for one the
+ * organization can include: a look at it before any install.
+ */
+export function useBatterySource(name: string) {
+  return useQuery({
+    queryKey: [...batteriesQueryKey, "source", name],
+    queryFn: async (): Promise<BatteryPolicySource> => {
+      const { data, error } = await archestraApiSdk.getOpenappaBatterySource({
+        path: { name },
       });
       throwOnApiError(error, { toastOnError: false });
       return answered(data);

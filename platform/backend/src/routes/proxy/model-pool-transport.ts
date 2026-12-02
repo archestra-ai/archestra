@@ -10,6 +10,7 @@
  */
 import {
   isClaudeOnBedrock,
+  isClaudeOnGithubCopilot,
   isModelPoolProvider,
   type ModelPoolProvider,
   type SupportedProvider,
@@ -30,6 +31,7 @@ import type {
   UsageView,
 } from "@/types";
 import { asRecord } from "@/utils/as-record";
+import { type PoolWire, providerChatWire } from "@/utils/model-pool-wire";
 import { ObservedProviderUsageError } from "@/utils/observed-provider-usage-error";
 import { UpstreamStreamIncompleteError } from "@/utils/upstream-stream-incomplete-error";
 import {
@@ -74,23 +76,23 @@ import {
   openaiResponseToGemini,
   openaiToGemini,
 } from "./adapters/gemini-openai-translator";
+import { githubCopilotMessagesAdapterFactory } from "./adapters/github-copilot-messages";
 import {
   anthropicToOpenai,
   createOpenaiToAnthropicStreamTranslator,
   openaiResponseToAnthropic,
 } from "./adapters/openai-anthropic-translator";
 import {
+  converseToOpenai,
+  createOpenaiToConverseStreamTranslator,
+  openaiResponseToConverse,
+} from "./adapters/openai-bedrock-translator";
+import {
   withOpenAiChatToolCallIds,
   withOpenAiResponsesToolCallIds,
 } from "./utils/tool-call-ids";
 
-/** The request formats a pool can carry a request in. */
-export type PoolWire =
-  | "openai-chat"
-  | "openai-responses"
-  | "anthropic"
-  | "bedrock-converse"
-  | "gemini";
+export { canReachMember, type PoolWire } from "@/utils/model-pool-wire";
 
 /** Sends a request in the client's shapes to one member, and answers in them. */
 export interface MemberTransport {
@@ -98,6 +100,8 @@ export interface MemberTransport {
   getUsage?: () => UsageView | null;
   /** Observed usage retained even when translation cannot emit a terminal event. */
   getStreamUsage?: () => UsageView | null;
+  /** A translated provider may distinguish a stop sequence from a natural stop. */
+  stoppedOnSequence?: () => boolean;
   execute(request: unknown): Promise<unknown>;
   /** `onAccepted` fires once the member's provider accepted the request. */
   executeStream(
@@ -121,33 +125,21 @@ export function inboundPoolWire(
     interactionType === "github-copilot:responses"
   )
     return "openai-responses";
-  if (interactionType === "anthropic:messages") return "anthropic";
+  if (
+    interactionType === "anthropic:messages" ||
+    interactionType === "github-copilot:messages"
+  )
+    return "anthropic";
   if (interactionType === "bedrock:converse") return "bedrock-converse";
   if (interactionType === "gemini:generateContent") return "gemini";
   const [provider, surface] = interactionType.split(":");
   if (
     surface === "chatCompletions" &&
-    wireOf(provider as SupportedProvider) === "openai-chat"
+    providerChatWire(provider as SupportedProvider) === "openai-chat"
   ) {
     return "openai-chat";
   }
   return null;
-}
-
-/** Whether a client on `inbound` can be answered by a member on `provider`. */
-export function canReachMember(
-  inbound: PoolWire,
-  provider: SupportedProvider,
-): boolean {
-  if (inbound === "openai-responses")
-    return (
-      provider === "openai" ||
-      provider === "azure" ||
-      provider === "github-copilot"
-    );
-  const target = wireOf(provider);
-  if (!target) return false;
-  return target === inbound || TRANSLATED.has(`${inbound}>${target}`);
 }
 
 /**
@@ -166,13 +158,15 @@ export function memberTransport(params: {
   provider: SupportedProvider;
   modelId: string;
   client: unknown;
+  /** The adapter that built `client`; `memberAdapter`'s choice when absent. */
+  adapter?: MemberAdapter;
   /** The client route's dialect; absent for routes that count it inside. */
   inboundReasoningOutsideCompletion?: boolean;
 }): MemberTransport {
   const transport = memberTransportOnWire(params);
   const inboundOutside = params.inboundReasoningOutsideCompletion ?? false;
   const memberOutside =
-    wireOf(params.provider) === "openai-chat" &&
+    providerChatWire(params.provider) === "openai-chat" &&
     reportsReasoningOutsideCompletion(params.provider);
   if (params.inbound !== "openai-chat" || inboundOutside === memberOutside) {
     return transport;
@@ -205,6 +199,7 @@ function memberTransportOnWire(params: {
   provider: SupportedProvider;
   modelId: string;
   client: unknown;
+  adapter?: MemberAdapter;
 }): MemberTransport {
   const { inbound, provider, modelId, client } = params;
   // Bedrock also serves Claude in Anthropic's own format (InvokeModel), as it
@@ -216,12 +211,15 @@ function memberTransportOnWire(params: {
     isClaudeOnBedrock(modelId);
   const adapter = claudeOnBedrock
     ? bedrockInvokeAdapterFactory
-    : memberAdapter(provider, inbound);
-  const target = claudeOnBedrock
-    ? "anthropic"
-    : inbound === "openai-responses" && adapter
-      ? "openai-responses"
-      : wireOf(provider);
+    : (params.adapter ?? memberAdapter(provider, inbound, modelId));
+  // So does GitHub Copilot (`/v1/messages`): its Messages adapter keeps
+  // thinking blocks and cache_control.
+  const target =
+    claudeOnBedrock || adapter === githubCopilotMessagesAdapterFactory
+      ? "anthropic"
+      : inbound === "openai-responses" && adapter
+        ? "openai-responses"
+        : providerChatWire(provider);
   if (!adapter || !target) {
     throw new Error(`Provider ${provider} cannot serve a model pool`);
   }
@@ -287,21 +285,21 @@ function memberTransportOnWire(params: {
 
   if (inbound === "openai-chat" && target === "anthropic") {
     let getUsage: (() => UsageView | null) | undefined;
+    let stoppedOnSequence = () => false;
     return {
       getStreamUsage: () => getUsage?.() ?? null,
+      stoppedOnSequence: () => stoppedOnSequence(),
       async execute(request) {
         const { anthropicBody, openaiContext } = openaiToAnthropic(
           request as OpenAi.Types.ChatCompletionsRequest,
         );
-        const response = await adapter.execute(client, {
+        const response = (await adapter.execute(client, {
           ...anthropicBody,
           model: modelId,
           messages: withAnthropicToolCallIds(anthropicBody.messages),
-        });
-        return anthropicResponseToOpenai(
-          response as Anthropic.Types.MessagesResponse,
-          openaiContext,
-        );
+        })) as Anthropic.Types.MessagesResponse;
+        stoppedOnSequence = () => response.stop_reason === "stop_sequence";
+        return anthropicResponseToOpenai(response, openaiContext);
       },
       async executeStream(request, onAccepted) {
         const { anthropicBody, openaiContext } = openaiToAnthropic(
@@ -319,6 +317,7 @@ function memberTransportOnWire(params: {
         );
         const translator = anthropicEventsToOpenAiChunks(openaiContext);
         getUsage = translator.getUsage;
+        stoppedOnSequence = translator.stoppedOnSequence;
         return mapStream(events, translator.translate, translator.finish);
       },
     };
@@ -441,16 +440,7 @@ function memberTransportOnWire(params: {
     });
     let usage: UsageView | null = null;
     const observe = (raw: OpenAi.Types.ChatCompletionChunk["usage"]) => {
-      if (!raw) return;
-      const tokens = openAIUsageTokens(raw);
-      usage = {
-        inputTokens: tokens.input,
-        outputTokens: tokens.output,
-        cacheReadTokens: tokens.cacheRead,
-        cacheWriteTokens: tokens.cacheWrite,
-        cacheWrite1hTokens: tokens.cacheWrite1h,
-        reasoningTokens: tokens.reasoning,
-      };
+      if (raw) usage = readOpenAiUsage(raw);
     };
     return {
       getUsage: () => usage,
@@ -490,6 +480,66 @@ function memberTransportOnWire(params: {
           (raw) => {
             const chunk = raw as OpenAi.Types.ChatCompletionChunk;
             observe(chunk.usage);
+            return translator.translate(chunk);
+          },
+          translator.finish,
+        );
+      },
+    };
+  }
+
+  if (
+    inbound === "bedrock-converse" &&
+    (target === "openai-chat" || target === "anthropic")
+  ) {
+    const viaOpenai = memberTransport({
+      inbound: "openai-chat",
+      provider,
+      modelId,
+      client,
+    });
+    let usage: UsageView | null = null;
+    return {
+      getUsage: () => usage,
+      getStreamUsage: () => viaOpenai.getStreamUsage?.() ?? usage,
+      async execute(request) {
+        const response = (await viaOpenai.execute(
+          converseToOpenai(request as Bedrock.Types.ConverseRequest),
+        )) as OpenAi.Types.ChatCompletionsResponse;
+        usage = readOpenAiUsage(response.usage);
+        try {
+          return openaiResponseToConverse(
+            response,
+            viaOpenai.stoppedOnSequence?.(),
+          );
+        } catch (error) {
+          if (!usage) throw error;
+          throw new ObservedProviderUsageError({
+            original: error,
+            usage,
+            response: {
+              error:
+                "Upstream Chat Completions response cannot be translated to Converse",
+            },
+          });
+        }
+      },
+      async executeStream(request, onAccepted) {
+        const chunks = await viaOpenai.executeStream(
+          {
+            ...converseToOpenai(request as Bedrock.Types.ConverseRequest),
+            stream: true,
+          },
+          onAccepted,
+        );
+        const translator = createOpenaiToConverseStreamTranslator(
+          viaOpenai.stoppedOnSequence,
+        );
+        return mapStream(
+          chunks,
+          (raw) => {
+            const chunk = raw as OpenAi.Types.ChatCompletionChunk;
+            if (chunk.usage) usage = readOpenAiUsage(chunk.usage);
             return translator.translate(chunk);
           },
           translator.finish,
@@ -564,23 +614,41 @@ export function requestedMaxOutputTokens(request: unknown): number | undefined {
     : undefined;
 }
 
-/** The adapter whose client and execute calls a member's provider uses. */
+export type MemberAdapter = LLMProvider<
+  unknown,
+  unknown,
+  unknown,
+  unknown,
+  unknown
+>;
+
+/**
+ * The adapter whose client and execute calls a member's provider uses. With
+ * the member's model id, an Anthropic client reaches a Claude model on GitHub
+ * Copilot through Copilot's own Messages endpoint instead of a translation.
+ */
 export function memberAdapter(
   provider: SupportedProvider,
   inbound?: PoolWire,
-): LLMProvider<unknown, unknown, unknown, unknown, unknown> | null {
+  modelId?: string,
+): MemberAdapter | null {
   if (!isModelPoolProvider(provider)) return null;
   const adapter =
-    inbound === "openai-responses"
-      ? provider === "openai"
-        ? openAiResponsesAdapterFactory
-        : provider === "azure"
-          ? azureResponsesAdapterFactory
-          : provider === "github-copilot"
-            ? githubCopilotResponsesAdapterFactory
-            : null
-      : MEMBER_ADAPTERS[provider];
-  return adapter as LLMProvider<unknown, unknown, unknown, unknown, unknown>;
+    inbound === "anthropic" &&
+    provider === "github-copilot" &&
+    modelId !== undefined &&
+    isClaudeOnGithubCopilot(modelId)
+      ? githubCopilotMessagesAdapterFactory
+      : inbound === "openai-responses"
+        ? provider === "openai"
+          ? openAiResponsesAdapterFactory
+          : provider === "azure"
+            ? azureResponsesAdapterFactory
+            : provider === "github-copilot"
+              ? githubCopilotResponsesAdapterFactory
+              : null
+        : MEMBER_ADAPTERS[provider];
+  return adapter as MemberAdapter;
 }
 
 // === Internal helpers ===
@@ -606,25 +674,19 @@ const MEMBER_ADAPTERS: Record<ModelPoolProvider, unknown> = {
   zhipuai: zhipuaiAdapterFactory,
 };
 
-/** Wire pairs a translator connects, as `inbound>member`. */
-const TRANSLATED = new Set([
-  "openai-chat>anthropic",
-  "openai-chat>bedrock-converse",
-  "openai-chat>gemini",
-  "anthropic>openai-chat",
-  "anthropic>bedrock-converse",
-  "anthropic>gemini",
-  "gemini>openai-chat",
-  "gemini>anthropic",
-  "gemini>bedrock-converse",
-]);
-
-function wireOf(provider: SupportedProvider): PoolWire | null {
-  if (!isModelPoolProvider(provider)) return null;
-  if (provider === "anthropic") return "anthropic";
-  if (provider === "bedrock") return "bedrock-converse";
-  if (provider === "gemini") return "gemini";
-  return "openai-chat";
+function readOpenAiUsage(
+  raw: OpenAi.Types.ChatCompletionChunk["usage"],
+): UsageView | null {
+  if (!raw) return null;
+  const tokens = openAIUsageTokens(raw);
+  return {
+    inputTokens: tokens.input,
+    outputTokens: tokens.output,
+    cacheReadTokens: tokens.cacheRead,
+    cacheWriteTokens: tokens.cacheWrite,
+    cacheWrite1hTokens: tokens.cacheWrite1h,
+    reasoningTokens: tokens.reasoning,
+  };
 }
 
 /** Only an empty, usage-free transient failure is safe to try elsewhere. */
@@ -717,8 +779,9 @@ function anthropicEventsToOpenAiChunks(ctx: {
   translate(event: unknown): unknown[];
   finish(): unknown[];
   getUsage(): UsageView | null;
+  stoppedOnSequence(): boolean;
 } {
-  // biome-ignore lint/suspicious/noExplicitAny: Anthropic SDK event union
+  // oxlint-disable-next-line typescript/no-explicit-any -- Anthropic SDK event union
   type Event = any;
   let nextToolIndex = 0;
   let toolIndexByBlock = new Map<number, number>();
@@ -737,6 +800,7 @@ function anthropicEventsToOpenAiChunks(ctx: {
     choices: [{ index: 0, delta, finish_reason: finish }],
   });
   return {
+    stoppedOnSequence: () => finishReason === "stop_sequence",
     getUsage: () =>
       observedUsage
         ? {

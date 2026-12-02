@@ -355,7 +355,9 @@ export function useInstallMcpServer() {
             ? "The MCP server rejected the connection (HTTP 401)."
             : errorMessage.includes("Upstream MCP server returned HTTP 403")
               ? "The MCP server denied access (HTTP 403)."
-              : "Check the server configuration and try again.",
+              : errorMessage.includes("Upstream MCP server returned HTTP 429")
+                ? "The MCP server is limiting requests. Try again in a minute."
+                : "Check the server configuration and try again.",
         });
         return {
           installedServer,
@@ -1532,7 +1534,6 @@ function useMcpServersForCatalogIds(params: {
   } | null>(null);
   if (servers) lastAnswer.current = { targetKey, servers };
   const requestedKey = sortedIds.join(",");
-  // biome-ignore lint/correctness/useExhaustiveDependencies: requestedKey stands for sortedIds
   return useMemo(() => {
     if (servers) return servers;
     const kept = lastAnswer.current;
@@ -1541,6 +1542,7 @@ function useMcpServersForCatalogIds(params: {
     return kept.servers.filter(
       (server) => server.catalogId && requested.has(server.catalogId),
     );
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- requestedKey stands for sortedIds
   }, [servers, requestedKey, targetKey]);
 }
 

@@ -165,10 +165,10 @@ export function SystemPromptEditor({
         {/* The corner grip a textarea has, in the same place, so the two
             fields of this form resize the same way. The arrow keys move it
             too, so it is not a mouse-only control. */}
-        {/* biome-ignore lint/a11y/useSemanticElements: a resize grip between
-            two regions is what `separator` names; <hr> is not focusable and
-            carries no orientation. */}
+        {/* A resize grip between two regions is what `separator` names; <hr>
+            is not focusable and carries no orientation. */}
         <div
+          // oxlint-disable-next-line archestra/use-semantic-elements -- see above
           role="separator"
           aria-orientation="horizontal"
           aria-label={`Resize ${title.toLowerCase()}`}
@@ -421,7 +421,7 @@ function registerSystemPromptCompletions(
   if (completionsProviderRegistered) return;
   completionsProviderRegistered = true;
 
-  // biome-ignore lint/suspicious/noExplicitAny: Monaco namespace types aren't directly indexable
+  // oxlint-disable-next-line typescript/no-explicit-any -- Monaco namespace types aren't directly indexable
   const provideCompletionItems = (model: any, position: any) => {
     const lineContent = model.getLineContent(position.lineNumber) as string;
     const col = position.column as number;

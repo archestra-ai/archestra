@@ -1,10 +1,10 @@
 "use client";
 
-import { DEFAULT_ADMIN_EMAIL, DocsPage } from "@archestra/shared";
+import { DEFAULT_ADMIN_EMAIL } from "@archestra/shared";
 import { AlertTriangle } from "lucide-react";
-import Link from "next/link";
 import { GuardrailsDisabledWarning } from "@/app/openappa/_parts/guardrails-deployment-toggle";
 import { IntentPrefetchLink } from "@/components/intent-prefetch-link";
+import Link from "@/components/link";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -25,9 +25,11 @@ import {
   useSession,
 } from "@/lib/auth/auth.query";
 import { useDisableBasicAuth, useFeature } from "@/lib/config/config.query";
-import { getFrontendDocsUrl } from "@/lib/docs/docs";
 import { useK8sCapabilities } from "@/lib/environment.query";
-import { useGuardrailsDeployment } from "@/lib/guardrails-deployment.query";
+import {
+  useCanEnableGuardrails,
+  useGuardrailsDeployment,
+} from "@/lib/guardrails-deployment.query";
 import { useShellReady } from "@/lib/shell-deferral";
 import { cn } from "@/lib/utils/tailwind";
 
@@ -51,6 +53,7 @@ export function SidebarWarningsAccordion({
   const disableBasicAuth = useDisableBasicAuth();
   const openappaEnabled = useFeature("openappaEnabled");
   const guardrailsDeployment = useGuardrailsDeployment();
+  const canEnableGuardrails = useCanEnableGuardrails();
   const { data: canUpdateOrg } = useHasPermissions({
     organization: ["update"],
   });
@@ -89,13 +92,6 @@ export function SidebarWarningsAccordion({
   const showNetworkPolicyWarning =
     capabilities?.networkPolicy?.enforcementStatus === "verified-not-enforced";
 
-  // Null under full white-labeling, where the environments screen carries the
-  // same explanation and stays reachable.
-  const networkPolicyDocsUrl = getFrontendDocsUrl(
-    DocsPage.PlatformDeploymentNetworking,
-    "enforce-workload-egress",
-  );
-
   const warnings = [
     showDefaultCredsWarning && {
       label: "Change default credentials",
@@ -103,9 +99,10 @@ export function SidebarWarningsAccordion({
       external: false,
     },
     showNetworkPolicyWarning && {
+      // The Environments page explains what this means and links the docs.
       label: "Network policy not enforced",
-      href: networkPolicyDocsUrl ?? "/settings/environments",
-      external: networkPolicyDocsUrl !== null,
+      href: "/settings/environments",
+      external: false,
     },
   ].filter((w): w is Warning => Boolean(w));
 
@@ -115,6 +112,7 @@ export function SidebarWarningsAccordion({
   const showGuardrails =
     openappaEnabled === true &&
     showGuardrailsStatus &&
+    canEnableGuardrails &&
     guardrailsDeployment.data?.enabled === false;
   if (warnings.length === 0 && !showGuardrails) {
     return null;

@@ -14,25 +14,25 @@ know the level, the mechanics live elsewhere:
 - `archestra-dev-e2e` — Playwright fixtures, WireMock, selectors.
 - `archestra-dev-frontend` — component/query-hook conventions.
 
-Frontend Vitest defaults to jsdom. For a test of pure logic whose runtime
+Frontend Vitest defaults to happy-dom, set up in `vitest-environment.ts`. For a test of pure logic whose runtime
 imports do not need browser APIs, put `// @vitest-environment node` at the top
 of the file. Check its dependency graph and run the file under Node before
 adding the directive; a `.test.ts` suffix alone does not establish that it is
 browser-free. This opt-in uses a shared worker module cache, so do not use
 `vi.mock` or leak mutable module/global state across files; the config rejects
 module mocks in this project. Keep UI, storage, canvas, and browser binary API
-tests on jsdom.
+tests on the DOM environment.
 
-A jsdom file without module mocks (`vi.mock`, `vi.doMock`, `vi.hoisted`) also
-runs in a shared worker, the `jsdom-shared` project: it keeps the modules and
-the jsdom window of the files before it. `vitest-setup.ts` cleans the DOM after
+A DOM file without module mocks (`vi.mock`, `vi.doMock`, `vi.hoisted`) also
+runs in a shared worker, the `dom-shared` project: it keeps the modules and
+the window of the files before it. `vitest-setup.ts` cleans the DOM after
 each test and, after each file, restores globals, DOM prototypes, timers, spies,
 storage, cookies and the URL. Module-level state is not restored, so a module
 cache or singleton that a test fills must be reset by the test. Define globals
 with `configurable: true` (or `vi.stubGlobal`); the reset fails a file that
 leaves one it cannot remove.
 
-A jsdom file with module mocks (the `jsdom` project) shares a worker the same
+A DOM file with module mocks (the `dom` project) shares a worker the same
 way, but gets a fresh module graph: after each file the setup also drops the
 app's evaluated modules and the mock registry, so the next file imports the
 app again under its own mocks. Mock the module that defines what you replace:

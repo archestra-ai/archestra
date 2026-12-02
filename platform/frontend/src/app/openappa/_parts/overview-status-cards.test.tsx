@@ -115,8 +115,8 @@ beforeEach(() => {
       enabled: false,
       setting: false,
       directory: "mcp",
-      autoMerge: { enabled: false, setting: false },
     },
+    autoMerge: { enabled: false, setting: false },
   };
   server.use(
     http.get(`${api}/guardrails-deployment`, () =>
@@ -204,7 +204,7 @@ test("the dashboard summarizes the latest run time and validation count with a d
   expect(screen.getByText("Failed", statusBadge)).toBeVisible();
   expect(
     screen.getByRole("link", { name: "View Validations" }),
-  ).toHaveAttribute("href", "/openappa/policy");
+  ).toHaveAttribute("href", "/openappa/validation");
 });
 
 test.each([
@@ -240,15 +240,6 @@ test.each([
   );
   show();
   expect(await screen.findByText(status, statusBadge)).toBeVisible();
-});
-
-test("the Yells card lists the Break the glass settings that let calls through", async () => {
-  show();
-  expect(await screen.findByText("Human approval:")).toBeInTheDocument();
-  expect(screen.getByText("waived in unattended sessions")).toBeInTheDocument();
-  expect(screen.getByText("Yell:")).toBeInTheDocument();
-  // Other blocked calls keep the block by default, so it says nothing.
-  expect(screen.queryByText("Other blocked calls:")).toBeNull();
 });
 
 test("unavailable runs show cannot run without detailed errors or invented counts", async () => {

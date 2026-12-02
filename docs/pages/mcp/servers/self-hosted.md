@@ -2,10 +2,10 @@
 title: Self-Hosted Servers
 description: Run MCP server processes in Kubernetes and manage their runtime
 order: 4
-lastUpdated: 2026-11-17
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Run any MCP server for your whole team, even one built to run on a laptop. Many MCP servers only run as a local process, from npm, PyPI, or a Docker image. Archestra runs them in your Kubernetes cluster and shares them like any remote server.
 
@@ -53,7 +53,9 @@ Find the symptom, then open the server in MCP Registry to fix it. Its **Logs**, 
 
 ## Idle Hibernation
 
-Servers nobody uses sleep, so they free their share of the cluster. The next tool call wakes them. It is an [Enterprise feature](/pricing). Turn it on in **Settings → MCP**.
+Servers nobody uses sleep, so they free their share of the cluster. The next tool call wakes them. Turn it on in **Settings → MCP**.
+
+:::enterprise idle hibernation:::
 
 A server sleeps after 30 minutes with no calls. To change that, set [`ARCHESTRA_ORCHESTRATOR_MCP_IDLE_HIBERNATION_SECONDS`](/docs/admin/deployment/configuration#ARCHESTRA_ORCHESTRATOR_MCP_IDLE_HIBERNATION_SECONDS).
 

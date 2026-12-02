@@ -10,10 +10,9 @@ import {
   LockKeyhole,
   TriangleAlert,
 } from "lucide-react";
-import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
-import { use, useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { sessionTitleOf } from "@/app/llm/logs/_parts/logs-table-format";
+import Link from "@/components/link";
 import { PageBackLink } from "@/components/page-back-link";
 import { PageLayout } from "@/components/page-layout";
 import { QueryLoadError } from "@/components/query-load-error";
@@ -31,6 +30,7 @@ import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
+import { usePageTitle } from "@/lib/hooks/use-page-title";
 import { useModelProviderCatalog } from "@/lib/integration-overrides";
 import {
   useExportSessionInteractions,
@@ -48,6 +48,7 @@ import {
 } from "@/lib/interactions/llm-log-links";
 import { useMcpServerDisplayByName } from "@/lib/mcp-logs/use-mcp-server-display";
 import { useModelPools } from "@/lib/model-pools.query";
+import { useParams, useRouter, useSearchParams } from "@/lib/navigation";
 import {
   GuardrailsProvider,
   TraceDetails,
@@ -74,13 +75,9 @@ import { DETAILS_PANE_DEFAULT_HEIGHT } from "./_parts/split-handle";
 import { useLinkedRequest } from "./_parts/use-linked-request";
 import { useSessionToolCalls } from "./_parts/use-session-tool-calls";
 
-export default function SessionDetailPage({
-  paramsPromise,
-}: {
-  paramsPromise: Promise<{ id: string }>;
-}) {
+export default function SessionDetailPage() {
   // The session key: a session id, or a sessionless request's own id.
-  const sessionId = decodeURIComponent(use(paramsPromise).id);
+  const { id: sessionId } = useParams<{ id: string }>();
   const appName = useAppName();
   const openappaEnabled = useFeature("openappaEnabled") === true;
   const { pageIndex, pageSize, offset, setPagination } =
@@ -403,7 +400,9 @@ export default function SessionDetailPage({
       <PageLayout
         denseContent
         title="Session"
-        backLink={<PageBackLink href="/logs">Back to Logs</PageBackLink>}
+        backLink={
+          <PageBackLink href="/llm/logs">Back to Sessions</PageBackLink>
+        }
       >
         <QueryLoadError
           title="Couldn't load this session"
@@ -414,39 +413,7 @@ export default function SessionDetailPage({
   }
 
   if (unavailableSession) {
-    return (
-      <div className="flex h-full min-h-0 w-full items-center justify-center overflow-y-auto p-6">
-        <title>{`Session unavailable - ${appName}`}</title>
-        <Empty className="flex-none py-12 md:py-12">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <LockKeyhole aria-hidden="true" />
-            </EmptyMedia>
-            <div role="alert" className="space-y-2">
-              <h1 className="text-lg font-medium tracking-tight">
-                Session unavailable
-              </h1>
-              <EmptyDescription>
-                You may not have permission to view this session, or it may no
-                longer exist.
-              </EmptyDescription>
-            </div>
-          </EmptyHeader>
-          <EmptyContent>
-            <p className="text-sm text-muted-foreground">
-              If someone shared this link with you, ask an administrator to
-              check your log access.
-            </p>
-            <Button variant="outline" asChild>
-              <Link href="/logs">
-                <ArrowLeft aria-hidden="true" />
-                <span>Back to Logs</span>
-              </Link>
-            </Button>
-          </EmptyContent>
-        </Empty>
-      </div>
-    );
+    return <UnavailableSessionView appName={appName} />;
   }
 
   const conversationRowId = sessionData?.lastInteractionId ?? null;
@@ -507,7 +474,9 @@ export default function SessionDetailPage({
         }
         documentTitle={sessionTitle || "Session"}
         stackHeaderOnMobile
-        backLink={<PageBackLink href="/logs">Back to Logs</PageBackLink>}
+        backLink={
+          <PageBackLink href="/llm/logs">Back to Sessions</PageBackLink>
+        }
         description={<SessionIdentityLine session={sessionData} />}
       >
         <div className="space-y-4">
@@ -930,5 +899,47 @@ function capHandoffs(
 function byCreatedAt<T extends { createdAt: string }>(records: T[]): T[] {
   return [...records].sort(
     (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt),
+  );
+}
+
+function UnavailableSessionView({ appName }: { appName: string }) {
+  usePageTitle("Session unavailable");
+  useEffect(() => {
+    if (appName) {
+      document.title = `Session unavailable - ${appName}`;
+    }
+  }, [appName]);
+
+  return (
+    <div className="flex h-full min-h-0 w-full items-center justify-center overflow-y-auto p-6">
+      <Empty className="flex-none py-12 md:py-12">
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <LockKeyhole aria-hidden="true" />
+          </EmptyMedia>
+          <div role="alert" className="space-y-2">
+            <h1 className="text-lg font-medium tracking-tight">
+              Session unavailable
+            </h1>
+            <EmptyDescription>
+              You may not have permission to view this session, or it may no
+              longer exist.
+            </EmptyDescription>
+          </div>
+        </EmptyHeader>
+        <EmptyContent>
+          <p className="text-sm text-muted-foreground">
+            If someone shared this link with you, ask an administrator to check
+            your log access.
+          </p>
+          <Button variant="outline" asChild>
+            <Link href="/llm/logs">
+              <ArrowLeft aria-hidden="true" />
+              <span>Back to Sessions</span>
+            </Link>
+          </Button>
+        </EmptyContent>
+      </Empty>
+    </div>
   );
 }

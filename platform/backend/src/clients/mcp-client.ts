@@ -51,6 +51,17 @@ import {
 } from "@/auth/permission-gated";
 import { serviceAccountUserId } from "@/auth/service-account-user-id";
 import { LRUCacheManager } from "@/cache-manager";
+import {
+  redactFileArguments,
+  schemaDeclaresFileInput,
+} from "@/clients/mcp-files/file-input";
+import {
+  discoverUpstreamFilesSupport,
+  GATEWAY_UPSTREAM_FILES_CAPABILITIES,
+  listStatelessTools,
+  StatelessUpstreamError,
+  type UpstreamHttpTarget,
+} from "@/clients/mcp-files/stateless-upstream";
 import config from "@/config";
 import type { EncryptedChatAuditContext } from "@/content-encryption/encrypted-chat";
 import { browserStorageSync } from "@/features/browser-stream/services/browser-storage-sync";
@@ -120,7 +131,7 @@ import { findExternalIdentityProviderById } from "@/services/identity-providers/
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-// biome-ignore lint/style/noRestrictedImports: runtime-gated EE model import
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
 import { mcpActiveUseTracker } from "@/services/mcp-active-use.ee";
 // SPDX-SnippetEnd
 import {
@@ -165,15 +176,20 @@ import { ConnectionLimiter } from "./connection-limiter";
 import { DesktopTunnelTransport } from "./desktop-tunnel-transport";
 import { K8sAttachTransport } from "./k8s-attach-transport";
 import {
-  configureMcpElicitation,
   type McpElicitationHandler,
+  McpElicitationRouter,
   withMcpElicitationCapability,
 } from "./mcp-elicitation";
+import {
+  describeToolCallFailure,
+  withReadableHttpFailures,
+} from "./mcp-http-failure";
 import { mcpParamHeadersForCall } from "./mcp-param-headers";
 import {
   captureServerExtensions,
   type DirectServerSession,
 } from "./mcp-server-extensions";
+import { UpstreamHttpTransport } from "./mcp-upstream-http-transport";
 
 type PassiveMcpClient = {
   execute: <T>(operation: (client: Client) => Promise<T>) => Promise<
@@ -265,7 +281,9 @@ function describeMcpDiscoveryHttpFailure(
   const guidance =
     failure.status === 401 || failure.status === 403
       ? " Check the MCP server's credentials and provider configuration."
-      : " Check the MCP server URL and configuration.";
+      : failure.status === 429
+        ? " The MCP server is limiting requests. Try again in a minute."
+        : " Check the MCP server URL and configuration.";
   return `Upstream MCP server returned HTTP ${failure.status}${detail} while ${operation}.${guidance}`;
 }
 
@@ -323,6 +341,12 @@ const RESOURCE_READ_RETRY_DEADLINE_MS = 10_000;
 const TRANSIENT_RESOURCE_HTTP_STATUSES = new Set([
   408, 425, 429, 502, 503, 504,
 ]);
+// Tool discovery on a remote server: tried again only after a status above,
+// waiting 1 s, 2 s, then 4 s.
+const REMOTE_DISCOVERY_MAX_ATTEMPTS = 4;
+const REMOTE_DISCOVERY_RETRY_BASE_DELAY_MS = 1_000;
+const LOCAL_DISCOVERY_MAX_ATTEMPTS = 6;
+const LOCAL_DISCOVERY_RETRY_DELAY_MS = 5_000;
 
 /**
  * Resource reads are idempotent, so transport failures that occur around a
@@ -500,11 +524,61 @@ type CachedServerState = {
   credentialFingerprint: string | null;
 };
 
+/**
+ * A tool call made by the caller of {@link McpClient.executeToolCallForOwner}
+ * itself, once the server, its credentials and its address are resolved.
+ *
+ * Every failure must come back as an outcome; the only throw expected is the
+ * abort of `signal` by the caller's own abort signal.
+ */
+export type UpstreamHttpCall = (params: {
+  target: UpstreamHttpTarget;
+  /** The tool's name on its server. */
+  toolName: string;
+  /** Stable for one installation of one catalog item. */
+  installKey: string;
+  /** Which environment's egress policy governs addresses the server names. */
+  networkPolicyScope: {
+    environmentId: string | null;
+    organizationId: string | null | undefined;
+  };
+  /** Bounded by the tool-call timeout and the caller's abort signal. */
+  signal: AbortSignal;
+}) => Promise<UpstreamHttpCallOutcome>;
+
+export type UpstreamHttpCallPlan = {
+  run: UpstreamHttpCall;
+  /**
+   * The arguments the tool-call record keeps in place of the call's own: a
+   * file call's inline bytes have no place in the log.
+   */
+  recordedArguments: Record<string, unknown>;
+};
+
+export type UpstreamHttpCallOutcome =
+  | {
+      kind: "result";
+      result: {
+        content: ContentBlock[];
+        isError: boolean;
+        _meta?: Record<string, unknown>;
+        structuredContent?: Record<string, unknown>;
+      };
+    }
+  /** An interim step the caller handles itself: not a tool call to record. */
+  | { kind: "unrecorded" };
+
 /** Options for {@link McpClient.executeToolCallForOwner}. */
 interface ExecuteToolCallForOwnerOptions {
   conversationId?: string;
   identityProviderRedirectPath?: string;
   elicitationHandler?: McpElicitationHandler;
+  /**
+   * Told `true` when the call has to wait for a free place on its connection
+   * (a server runs a few calls at a time, a stdio server one), then `false`
+   * when it starts. Never called for a call that starts at once.
+   */
+  onQueueChange?: (queued: boolean) => void;
   /**
    * Cancels the in-flight upstream request (callTool / listTools /
    * readResource) when the caller's chat run is stopped. Without it a slow
@@ -512,6 +586,16 @@ interface ExecuteToolCallForOwnerOptions {
    * which rethrows an aborted call instead of retrying it.
    */
   abortSignal?: AbortSignal;
+  /**
+   * Given the input schema of the tool being called, decide whether to make
+   * the call as one 2026-07-28 request to the server's HTTP address instead of
+   * on the pooled connection: the File Uploads extension exists only in that
+   * revision (see mcp-files/stateless-upstream.ts). A call made that way is
+   * never retried.
+   */
+  upstreamHttpFor?: (
+    inputSchema: Record<string, unknown> | null,
+  ) => UpstreamHttpCallPlan | undefined;
   /**
    * Overrides the default upstream tool-call timeout. Set by the gateway
    * for task-eligible calls, whose bound is the task TTL rather than the
@@ -585,6 +669,7 @@ class McpClient {
   private clientsClosingWhenIdle = new Set<Client>();
   private connectionInitializationLocks = new Map<string, Promise<Client>>();
   private connectionLimiter = new ConnectionLimiter();
+  private elicitationRouter = new McpElicitationRouter();
   // Cache of actual tool names per connection key: lowercased name -> original cased name
   private toolNameCache = new LRUCacheManager<Map<string, string>>({
     maxSize: McpClient.TOOL_NAME_CACHE_MAX_ENTRIES,
@@ -787,6 +872,29 @@ class McpClient {
     // transport exactly where passthrough headers are, and the credential
     // fingerprint check discards a cached connection whose baked headers no
     // longer match, so per-call values cannot leak across pooled calls.
+    const upstreamHttp = options?.upstreamHttpFor?.(
+      (tool.parameters as Record<string, unknown> | null) ?? null,
+    );
+    // A tool that takes files is called only by a caller that handles the
+    // files extension (the gateway, through upstreamHttpFor). Any other path
+    // — run_tool, chat, apps — would send it over a connection that declares
+    // no files, and record any inline bytes it carried.
+    if (!upstreamHttp && schemaDeclaresFileInput(tool.parameters)) {
+      return this.createErrorResult({
+        toolCall: {
+          ...toolCall,
+          arguments: redactFileArguments(tool.parameters, toolCall.arguments),
+        },
+        owner,
+        error:
+          "This tool takes files, which only an MCP client calling it directly through the gateway with the files extension can send. The tool didn't run.",
+        mcpServerName: tool.catalogName || catalogItem.name,
+        authInfo,
+        encryptedChatContent,
+        startedAt,
+      });
+    }
+
     const mcpParamHeaders = mcpParamHeadersForCall({
       inputSchema: tool.parameters,
       args: toolCall.arguments,
@@ -808,6 +916,10 @@ class McpClient {
         { toolName: toolCall.name, headers: Object.keys(mcpParamHeaders) },
         "Skipping Mcp-Param headers: no token auth context to carry them",
       );
+    }
+    // From here on the call is recorded with what the file call says to keep.
+    if (upstreamHttp) {
+      toolCall = { ...toolCall, arguments: upstreamHttp.recordedArguments };
     }
 
     // App backing servers have no upstream to connect to: the `open` launch tool is
@@ -1126,6 +1238,8 @@ class McpClient {
         // cached client may already be a fresh one a sibling call is using.
         let attemptClient: Client | undefined;
         let attemptSessionId: string | undefined;
+        // Once a file call has gone out, nothing below may send it again.
+        let upstreamHttpStarted = false;
         try {
           const hasRefreshToken = !!(
             currentSecrets as { refresh_token?: string }
@@ -1168,8 +1282,79 @@ class McpClient {
             );
           }
 
+          // A file-bearing call is one 2026-07-28 exchange with the server's
+          // HTTP address, which only an HTTP server has.
+          if (
+            upstreamHttp &&
+            (await this.getTransportKind(catalogItem, targetMcpServerId)) !==
+              "http"
+          ) {
+            return await this.createErrorResult({
+              toolCall,
+              owner,
+              error: `"${mcpServerName}" is not reached over HTTP, so it cannot take files.`,
+              mcpServerName,
+              authInfo,
+              encryptedChatContent,
+              startedAt,
+            });
+          }
+
           // Get the appropriate transport
           const transport = await getTransport();
+
+          if (upstreamHttp) {
+            if (!(transport instanceof UpstreamHttpTransport)) {
+              throw new Error(
+                "An HTTP MCP server was given a transport without an HTTP target",
+              );
+            }
+            const timeoutMs =
+              options?.upstreamTimeoutMs ?? config.mcpGateway.toolCallTimeoutMs;
+            const timeoutSignal = AbortSignal.timeout(timeoutMs);
+            upstreamHttpStarted = true;
+            const outcome = await upstreamHttp.run({
+              target: transport.httpTarget,
+              toolName: this.storedUpstreamToolName(
+                tool,
+                toolCall.name,
+                mcpServerName,
+              ),
+              installKey: `${catalogItem.id}:${targetMcpServerId}`,
+              networkPolicyScope: {
+                environmentId: catalogItem.environmentId,
+                organizationId:
+                  catalogItem.organizationId ?? tokenAuth?.organizationId,
+              },
+              signal: options?.abortSignal
+                ? AbortSignal.any([options.abortSignal, timeoutSignal])
+                : timeoutSignal,
+            });
+            // Never re-run: unlike the pooled path, this call is not retried on
+            // an auth error or a dropped session. A file call whose outcome is
+            // unknown must not be sent twice.
+            if (outcome.kind === "unrecorded") {
+              return {
+                id: toolCall.id,
+                name: toolCall.name,
+                content: [],
+                isError: false,
+              };
+            }
+            await clearStaleOAuthRefreshError();
+            return await this.createSuccessResult({
+              toolCall,
+              owner,
+              mcpServerName,
+              content: outcome.result.content,
+              isError: outcome.result.isError,
+              _meta: outcome.result._meta,
+              authInfo,
+              encryptedChatContent,
+              startedAt,
+              structuredContent: outcome.result.structuredContent,
+            });
+          }
 
           // Get or create client
           const client = await this.getOrCreateClient(
@@ -1207,46 +1392,32 @@ class McpClient {
             await browserStorageSync.ensureRestored(browserStorageTarget);
           }
 
-          // Determine the actual upstream tool name. Prefer the stored raw name
-          // (tools.raw_name): it is exact even when the slug's server-prefix was
-          // truncated to fit the 64-char cap or the raw name itself contains the
-          // `__` separator. Fall back to prefix-stripping the slug for legacy rows
-          // whose raw_name has not been backfilled/re-synced yet.
-          let targetToolName: string;
-          if (tool.rawName) {
-            targetToolName = tool.rawName;
-          } else {
-            // We prioritize the `catalogName` prefix, which is standard for local
-            // MCP servers. If the tool name doesn't match the catalog prefix, we
-            // fall back to the resolved `mcpServerName`.
-            targetToolName = this.stripServerPrefix(
-              toolCall.name,
-              tool.catalogName || "",
-            );
+          let targetToolName = this.storedUpstreamToolName(
+            tool,
+            toolCall.name,
+            mcpServerName,
+          );
 
-            if (targetToolName === toolCall.name) {
-              // No prefix match with catalogName; attempt to strip using mcpServerName instead.
-              targetToolName = this.stripServerPrefix(
-                toolCall.name,
-                mcpServerName,
-              );
-            }
-
-            if (targetToolName === toolCall.name) {
-              // Neither prefix matched (e.g. server name contains MCP_SERVER_TOOL_NAME_SEPARATOR separator).
-              // Fall back to parseFullToolName which uses lastIndexOf to split correctly.
-              targetToolName = parseFullToolName(toolCall.name).toolName;
-            }
-          }
+          // The server's questions during this call go to this call's handler,
+          // whatever else runs on the connection. Every request the call makes
+          // for itself runs under it: a resource read can ask a question as a
+          // tool call can.
+          const elicitationHandler = options?.elicitationHandler;
+          const askingThisCall = <T>(request: () => Promise<T>): Promise<T> =>
+            elicitationHandler
+              ? this.elicitationRouter.run(client, elicitationHandler, request)
+              : request();
 
           const resourceUri = getSyntheticResourceToolUri(tool.meta);
           if (resourceUri) {
-            const result = await client.readResource(
-              { uri: resourceUri },
-              {
-                signal: options?.abortSignal,
-                timeout: config.mcpGateway.toolCallTimeoutMs,
-              },
+            const result = await askingThisCall(() =>
+              client.readResource(
+                { uri: resourceUri },
+                {
+                  signal: options?.abortSignal,
+                  timeout: config.mcpGateway.toolCallTimeoutMs,
+                },
+              ),
             );
             await clearStaleOAuthRefreshError();
             return await this.createSuccessResult({
@@ -1273,11 +1444,13 @@ class McpClient {
           // Resolve the actual tool name from the server (preserving original casing).
           // Tool names in the DB are lowercased by slugifyName(), but remote MCP servers
           // may use camelCase or mixed-case names (e.g., "atlassianUserInfo" vs "atlassianuserinfo").
-          targetToolName = await this.resolveActualToolName(
-            client,
-            connectionKey,
-            targetToolName,
-            options?.abortSignal,
+          targetToolName = await askingThisCall(() =>
+            this.resolveActualToolName(
+              client,
+              connectionKey,
+              targetToolName,
+              options?.abortSignal,
+            ),
           );
 
           // A detached task answers its client immediately, so the
@@ -1292,13 +1465,15 @@ class McpClient {
               timeoutMs: upstreamTimeoutMs,
               signal: options?.abortSignal,
               request: (signal) =>
-                client.callTool(
-                  {
-                    name: targetToolName,
-                    arguments: toolCall.arguments,
-                  },
-                  undefined,
-                  { signal, timeout: upstreamTimeoutMs },
+                askingThisCall(() =>
+                  client.callTool(
+                    {
+                      name: targetToolName,
+                      arguments: toolCall.arguments,
+                    },
+                    undefined,
+                    { signal, timeout: upstreamTimeoutMs },
+                  ),
                 ),
             }),
           );
@@ -1407,8 +1582,20 @@ class McpClient {
             throw error;
           }
 
+          if (upstreamHttpStarted) {
+            return await this.createErrorResult({
+              toolCall,
+              owner,
+              error: describeToolCallFailure(error),
+              mcpServerName,
+              authInfo,
+              encryptedChatContent,
+              startedAt,
+            });
+          }
+
           const stopped =
-            asMcpServerStoppedError(error) ??
+            asMcpServerStoppedError(error, attemptClient) ??
             // No client yet: the server never finished the handshake, as when
             // a call queued behind a wedged server reconnects to it.
             (!attemptClient &&
@@ -1690,7 +1877,7 @@ class McpClient {
           return await this.createErrorResult({
             toolCall,
             owner,
-            error: errorMessage,
+            error: describeToolCallFailure(error),
             mcpServerName,
             authInfo,
             encryptedChatContent,
@@ -1724,12 +1911,18 @@ class McpClient {
         catalogItem,
         targetMcpServerId,
       );
-      // The MCP SDK stores request handlers on the client by method. Serialize
-      // elicitation-capable calls so a cached client's elicitation handler is
-      // not replaced while another tool call on the same connection is active.
-      const concurrencyLimit = options?.elicitationHandler
-        ? 1
-        : this.getConcurrencyLimit(transportKind);
+      // Calls that can be asked a question share the connection only when
+      // one conversation owns it. A question the server sends outside its
+      // call's response stream cannot be tied to a call, so it goes to the
+      // oldest call in flight (see McpElicitationRouter). Inside one
+      // conversation that puts the question under a sibling call. A
+      // connection with no conversation is shared by every caller of the
+      // install, as on the MCP gateway, where it would hand one caller's
+      // question to another: those calls keep taking turns.
+      const concurrencyLimit =
+        options?.elicitationHandler && !options.conversationId
+          ? 1
+          : this.getConcurrencyLimit(transportKind);
 
       return this.connectionLimiter.runWithLimit(
         connectionKey,
@@ -1765,6 +1958,7 @@ class McpClient {
               awsIamIdentity,
             );
           }, secrets),
+        options?.onQueueChange,
       );
     };
 
@@ -1913,7 +2107,7 @@ class McpClient {
         // the session-terminating DELETE, so a stored session id is safe.
         this.closeDiscardedTransport(connectionKey, transport);
         if (elicitationHandler) {
-          configureMcpElicitation(reusableClient, elicitationHandler);
+          this.elicitationRouter.attach(reusableClient);
         }
         this.activeConnections.set(connectionKey, reusableClient);
         this.activeConnectionServerState.set(connectionKey, callerServerState);
@@ -1957,7 +2151,7 @@ class McpClient {
       capabilities,
     });
     if (elicitationHandler) {
-      configureMcpElicitation(client, elicitationHandler);
+      this.elicitationRouter.attach(client);
     }
     // The server announced a different tool list: re-sync its catalog's tool
     // snapshot (coalesced per catalog, never wakes a hibernated server). The
@@ -3068,12 +3262,19 @@ class McpClient {
           localHeaders.Authorization = `Bearer ${tokenAuth.rawToken}`;
         }
 
+        // Taken before passthrough headers join: those are the caller's, not
+        // the credential the gateway holds for this server.
+        const localCredentialHeaders = { ...localHeaders };
         mergePassthroughHeaders(localHeaders, tokenAuth?.passthroughHeaders);
         this.trackTransportCredentialFingerprint(connectionKey, localHeaders);
 
-        return new StreamableHTTPClientTransport(new URL(endpointUrl), {
+        return new UpstreamHttpTransport({
+          url: new URL(endpointUrl),
           sessionId,
-          requestInit: { headers: new Headers(localHeaders) },
+          headers: localHeaders,
+          credentialHeaders: localCredentialHeaders,
+          fetch: withReadableHttpFailures(),
+          signsRequests: false,
         });
       }
 
@@ -3122,41 +3323,45 @@ class McpClient {
           headers.Authorization = `Bearer ${tokenAuth.rawToken}`;
         }
 
+        // Taken before passthrough headers join: those are the caller's, not
+        // the credential the gateway holds for this server.
+        const credentialHeaders = { ...headers };
         mergePassthroughHeaders(headers, tokenAuth?.passthroughHeaders);
         this.trackTransportCredentialFingerprint(connectionKey, headers);
 
         // SPDX-SnippetBegin
         // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
         // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-        const baseFetch = catalogItem.awsIamConfig
+        const signingFetch = catalogItem.awsIamConfig
           ? awsIamMcpSigner.signingFetch({
               config: catalogItem.awsIamConfig,
               agentId: requireAwsIamIdentity(awsIamIdentity),
             })
           : undefined;
         // SPDX-SnippetEnd
-        return new StreamableHTTPClientTransport(
-          new URL(catalogItem.serverUrl),
-          {
-            requestInit: { headers: new Headers(headers) },
-            // Discovery diagnostics are deliberately limited to status and a
-            // known Bearer error code. Never retain an upstream body or header.
-            fetch: onHttpFailure
-              ? async (url, init) => {
-                  const response = await (baseFetch ?? fetch)(url, init);
-                  if (!response.ok) {
-                    onHttpFailure({
-                      status: response.status,
-                      authError: getMcpDiscoveryAuthError(
-                        response.headers.get("www-authenticate"),
-                      ),
-                    });
-                  }
-                  return response;
+        const baseFetch = withReadableHttpFailures(signingFetch);
+        return new UpstreamHttpTransport({
+          url: new URL(catalogItem.serverUrl),
+          headers,
+          credentialHeaders,
+          // Discovery diagnostics are deliberately limited to status and a
+          // known Bearer error code. Never retain an upstream body or header.
+          fetch: onHttpFailure
+            ? async (url, init) => {
+                const response = await baseFetch(url, init);
+                if (!response.ok) {
+                  onHttpFailure({
+                    status: response.status,
+                    authError: getMcpDiscoveryAuthError(
+                      response.headers.get("www-authenticate"),
+                    ),
+                  });
                 }
-              : baseFetch,
-          },
-        );
+                return response;
+              }
+            : baseFetch,
+          signsRequests: !!signingFetch,
+        });
       }
     }
 
@@ -3442,6 +3647,35 @@ class McpClient {
    * Strip server prefix from tool name
    * Slugifies the prefix using ToolModel.slugifyName to match how tool names are created
    */
+  /**
+   * The tool's name on its server, as far as the stored row tells it. Prefer
+   * the stored raw name (tools.raw_name): it is exact even when the slug's
+   * server-prefix was truncated to fit the 64-char cap or the raw name itself
+   * contains the `__` separator. Fall back to prefix-stripping the slug for
+   * legacy rows whose raw_name has not been backfilled/re-synced yet.
+   */
+  private storedUpstreamToolName(
+    tool: { rawName?: string | null; catalogName?: string | null },
+    toolName: string,
+    mcpServerName: string,
+  ): string {
+    if (tool.rawName) return tool.rawName;
+    // We prioritize the `catalogName` prefix, which is standard for local
+    // MCP servers. If the tool name doesn't match the catalog prefix, we
+    // fall back to the resolved `mcpServerName`.
+    let stripped = this.stripServerPrefix(toolName, tool.catalogName || "");
+    if (stripped === toolName) {
+      // No prefix match with catalogName; attempt to strip using mcpServerName instead.
+      stripped = this.stripServerPrefix(toolName, mcpServerName);
+    }
+    if (stripped === toolName) {
+      // Neither prefix matched (e.g. server name contains MCP_SERVER_TOOL_NAME_SEPARATOR separator).
+      // Fall back to parseFullToolName which uses lastIndexOf to split correctly.
+      stripped = parseFullToolName(toolName).toolName;
+    }
+    return stripped;
+  }
+
   private stripServerPrefix(toolName: string, prefixName: string): string {
     // Slugify the prefix the same way ToolModel.slugifyName does
     const slugifiedPrefix = ToolModel.slugifyName(prefixName, "");
@@ -3469,6 +3703,10 @@ class McpClient {
       try {
         const toolsResult = await client.listTools(undefined, {
           signal: abortSignal,
+          // The same patience as the call itself: a server that cannot list
+          // its tools in that time is not going to answer the call either,
+          // and the call's own liveness check takes over from here.
+          timeout: config.mcpGateway.toolCallTimeoutMs,
         });
         nameMap = new Map<string, string>();
         for (const tool of toolsResult.tools) {
@@ -3928,6 +4166,60 @@ class McpClient {
 
     this.oauthRefreshLocks.set(secretId, refreshPromise);
     return refreshPromise;
+  }
+
+  /**
+   * Refresh an OAuth install's token for tool discovery through the same
+   * per-secret lock tool calls use, and record the outcome on the install.
+   *
+   * @returns The refreshed secret, or null if refresh failed
+   */
+  private async refreshOAuthTokenForDiscovery(params: {
+    catalogItem: InternalMcpCatalog;
+    mcpServerId: string;
+    secretId: string;
+    staleSecrets: Record<string, unknown>;
+  }): Promise<Record<string, unknown> | null> {
+    const { catalogItem, mcpServerId, secretId, staleSecrets } = params;
+    const refreshResult = await this.refreshOAuthTokenWithLock({
+      secretId,
+      staleAccessToken: staleSecrets.access_token,
+      catalogId: catalogItem.id,
+      connectionKey: `${catalogItem.id}:${mcpServerId}`,
+      targetMcpServerId: mcpServerId,
+      organizationId: catalogItem.organizationId ?? undefined,
+    });
+
+    if (!refreshResult.refreshed || !refreshResult.updatedSecret) {
+      logger.warn(
+        {
+          secretId,
+          catalogId: catalogItem.id,
+          classification: refreshResult.outcome.ok
+            ? undefined
+            : refreshResult.outcome.kind,
+        },
+        "OAuth token refresh for tool discovery failed",
+      );
+      const failureFields = refreshFailureToServerFields(refreshResult.outcome);
+      if (failureFields) {
+        await McpServerModel.recordOAuthRefreshFailure(
+          mcpServerId,
+          failureFields,
+        );
+      }
+      return null;
+    }
+
+    await McpServerModel.update(mcpServerId, {
+      oauthRefreshError: null,
+      oauthRefreshErrorMessage: null,
+      oauthRefreshErrorDescription: null,
+      oauthRefreshFailedAt: null,
+    });
+    await McpServerAlertMuteModel.deleteForMcpServer(mcpServerId);
+
+    return refreshResult.updatedSecret;
   }
 
   /**
@@ -4503,10 +4795,10 @@ class McpClient {
     const {
       catalogItem,
       mcpServerId,
-      secrets,
       secretId,
       enterpriseTransportCredential,
     } = params;
+    let secrets = params.secrets;
 
     if (
       PlaywrightRuntimeModel.isManagedCatalogConfig(catalogItem) &&
@@ -4516,8 +4808,33 @@ class McpClient {
     }
     // Local stdio servers can report a ready pod before the MCP process accepts
     // JSON-RPC, especially while the runtime is still pulling or starting Node.
-    const maxRetries = catalogItem.serverType === "local" ? 6 : 1;
-    const retryDelayMs = 5000; // 5 seconds between retries
+    // A remote server is tried again only when its answer means "not now" (a
+    // rate limit, a gateway that is restarting): one refused request must not
+    // fail an install the person has just signed in for.
+    const isLocal = catalogItem.serverType === "local";
+    let maxRetries = isLocal
+      ? LOCAL_DISCOVERY_MAX_ATTEMPTS
+      : REMOTE_DISCOVERY_MAX_ATTEMPTS;
+
+    // An OAuth install's access token expires while its refresh token stays
+    // valid: refresh it the way tool calls do, before connecting when it is
+    // about to expire and once more when the server refuses it.
+    const canRefreshOAuthToken =
+      !!catalogItem.oauthConfig && !!secretId && !!secrets.refresh_token;
+    let refreshedAfterAuthFailure = false;
+    if (
+      canRefreshOAuthToken &&
+      secretId &&
+      shouldProactivelyRefreshOAuthToken(secrets)
+    ) {
+      secrets =
+        (await this.refreshOAuthTokenForDiscovery({
+          catalogItem,
+          mcpServerId,
+          secretId,
+          staleSecrets: secrets,
+        })) ?? secrets;
+    }
 
     let lastError: Error | undefined;
 
@@ -4569,13 +4886,30 @@ class McpClient {
           tools = await this.discoverToolsOrResourceTools(client);
         } catch (error) {
           // A Skills-only server may intentionally expose neither tools/list
-          // nor resources/list. Its declared extension is enough to keep the
-          // installation; the companion metadata pass will call skills/list.
-          if (Object.hasOwn(serverExtensions(), MCP_SKILLS_EXTENSION_ID)) {
+          // nor resources/list, and such servers refuse the two methods in
+          // more ways than method-not-found. A refusal with the declared
+          // extension is enough to keep the installation; the companion
+          // metadata pass will call skills/list. A rate limit, an outage, a
+          // timeout or a dropped connection is different: it says nothing
+          // about what the server offers, so it is a failed discovery, not a
+          // server without tools.
+          if (
+            isServerRefusal(error) &&
+            Object.hasOwn(serverExtensions(), MCP_SKILLS_EXTENSION_ID)
+          ) {
             tools = [];
           } else {
             throw error;
           }
+        }
+
+        if (transport instanceof UpstreamHttpTransport) {
+          tools = await this.addToolsListedWithFileSupport({
+            target: transport.httpTarget,
+            installKey: `${catalogItem.id}:${mcpServerId}`,
+            serverName: catalogItem.name,
+            tools,
+          });
         }
 
         // Close connection (we just needed the tools)
@@ -4618,8 +4952,41 @@ class McpClient {
           }
         }
 
+        const isAuthError =
+          error instanceof UnauthorizedError ||
+          httpStatus === 401 ||
+          isAuthRelatedError(lastError.message);
+        if (
+          isAuthError &&
+          canRefreshOAuthToken &&
+          secretId &&
+          !refreshedAfterAuthFailure
+        ) {
+          refreshedAfterAuthFailure = true;
+          const refreshedSecrets = await this.refreshOAuthTokenForDiscovery({
+            catalogItem,
+            mcpServerId,
+            secretId,
+            staleSecrets: secrets,
+          });
+          if (refreshedSecrets) {
+            secrets = refreshedSecrets;
+            // The retry with the new token is not a transient-failure retry.
+            maxRetries++;
+            continue;
+          }
+        }
+
+        const retryable =
+          isLocal ||
+          (httpStatus !== undefined &&
+            TRANSIENT_RESOURCE_HTTP_STATUSES.has(httpStatus));
+        const retryDelayMs = isLocal
+          ? LOCAL_DISCOVERY_RETRY_DELAY_MS
+          : REMOTE_DISCOVERY_RETRY_BASE_DELAY_MS * 2 ** (attempt - 1);
+
         // If this is not the last attempt, log and retry
-        if (attempt < maxRetries) {
+        if (retryable && attempt < maxRetries) {
           logger.warn(
             { attempt, maxRetries, err: error },
             `Failed to connect to MCP server ${catalogItem.name} (attempt ${attempt}/${maxRetries}). Retrying in ${retryDelayMs}ms...`,
@@ -4645,6 +5012,62 @@ class McpClient {
         lastError?.message || "Unknown error"
       }`,
     );
+  }
+
+  /**
+   * The server's tools as a client of the File Uploads extension sees them.
+   *
+   * A conforming server lists a tool that takes a file only to a 2026-07-28
+   * request declaring the extension, which the pooled 2025-11-25 listing is
+   * not. When the server supports the extension, list again that way and take
+   * its definitions: same-named tools are replaced, new ones added. A failure
+   * of this second listing keeps the first one, so a server whose newer
+   * revision misbehaves still installs with the tools it always had.
+   */
+  private async addToolsListedWithFileSupport(params: {
+    target: UpstreamHttpTarget;
+    installKey: string;
+    serverName: string;
+    tools: Tool[];
+  }): Promise<Tool[]> {
+    const signal = AbortSignal.timeout(30_000);
+    const support = await discoverUpstreamFilesSupport({
+      target: params.target,
+      cacheKey: params.installKey,
+      signal,
+    });
+    if (!support.upload && support.maxInlineBytes === 0) return params.tools;
+
+    let listed: Record<string, unknown>[];
+    try {
+      listed = await listStatelessTools({
+        target: params.target,
+        clientCapabilities: GATEWAY_UPSTREAM_FILES_CAPABILITIES,
+        signal,
+      });
+    } catch (error) {
+      if (!(error instanceof StatelessUpstreamError)) throw error;
+      logger.warn(
+        { server: params.serverName, error: error.message },
+        "Listing tools with file support failed; keeping the tools listed without it",
+      );
+      return params.tools;
+    }
+
+    const byName = new Map(params.tools.map((tool) => [tool.name, tool]));
+    for (const tool of listed) {
+      const { name, inputSchema } = tool;
+      if (
+        typeof name !== "string" ||
+        typeof inputSchema !== "object" ||
+        inputSchema === null ||
+        Array.isArray(inputSchema)
+      ) {
+        continue;
+      }
+      byName.set(name, tool as unknown as Tool);
+    }
+    return [...byName.values()];
   }
 
   private async discoverToolsOrResourceTools(client: Client): Promise<Tool[]> {
@@ -5073,9 +5496,8 @@ class McpClient {
           appId,
         )
       ) {
-        const { callerIsAppAdmin } = await import(
-          "@/services/apps/app-authorization"
-        );
+        const { callerIsAppAdmin } =
+          await import("@/services/apps/app-authorization");
         const app = await AppModel.findByIdForCaller({
           id: appId,
           action: "use",
@@ -5087,9 +5509,8 @@ class McpClient {
           ),
         });
         if (app) {
-          const { buildAppUiResource } = await import(
-            "@/routes/mcp-app-gateway.utils"
-          );
+          const { buildAppUiResource } =
+            await import("@/routes/mcp-app-gateway.utils");
           return buildAppUiResource(appId, uri, tokenAuth);
         }
       }
@@ -5492,9 +5913,8 @@ class McpClient {
     // even though the tool ran. Dynamic import avoids a static cycle with
     // archestra-mcp-server (which reaches this client through run_tool).
     if (!catalogId && tokenAuth?.userId && tokenAuth.organizationId) {
-      const { resolveDynamicToolByUiResource } = await import(
-        "@/archestra-mcp-server/dynamic-tools"
-      );
+      const { resolveDynamicToolByUiResource } =
+        await import("@/archestra-mcp-server/dynamic-tools");
       const dynamicTool = await resolveDynamicToolByUiResource({
         resourceUri: uri,
         agentId,
@@ -6510,7 +6930,7 @@ async function callWhileServerAnswers<T>(params: {
     } catch (error) {
       // An error reply (a server that does not implement ping) still proves
       // the server answers; only silence or a lost connection ends the call.
-      if (!pings.signal.aborted && !isErrorReply(error)) {
+      if (!pings.signal.aborted && !isErrorReply(error, client)) {
         serverStopped.abort(new McpServerStoppedError("not_answering"));
         return;
       }
@@ -6537,11 +6957,11 @@ async function callWhileServerAnswers<T>(params: {
 }
 
 /** A JSON-RPC error the server sent back, as opposed to one the SDK raised. */
-function isErrorReply(error: unknown): boolean {
+function isErrorReply(error: unknown, client: Client): boolean {
   return (
     error instanceof McpError &&
     error.code !== ErrorCode.RequestTimeout &&
-    error.code !== ErrorCode.ConnectionClosed
+    !isSdkConnectionClosedError(error, client)
   );
 }
 
@@ -6551,10 +6971,11 @@ function isErrorReply(error: unknown): boolean {
  */
 function asMcpServerStoppedError(
   error: unknown,
+  client: Client | undefined,
 ): McpServerStoppedError | undefined {
   if (error instanceof McpServerStoppedError) return error;
   if (
-    (error instanceof McpError && error.code === ErrorCode.ConnectionClosed) ||
+    isSdkConnectionClosedError(error, client) ||
     // The SDK's Protocol.request() raises this plain Error when the transport
     // is already gone; recheck the text after an SDK upgrade.
     (error instanceof Error && error.message === "Not connected")
@@ -6563,6 +6984,30 @@ function asMcpServerStoppedError(
   }
   return undefined;
 }
+
+/**
+ * Whether the SDK raised this error because the transport closed. The SDK
+ * uses -32000 for that, and -32000 is also the first code of the range
+ * JSON-RPC leaves to servers, so a server's own error reply can carry it. The
+ * code alone therefore says nothing. The SDK drops the client's transport
+ * before it raises its error, and gives the error a fixed text. Recheck the
+ * text after an SDK upgrade.
+ */
+function isSdkConnectionClosedError(
+  error: unknown,
+  client: Client | undefined,
+): boolean {
+  if (!(error instanceof McpError)) return false;
+  if (error.code !== ErrorCode.ConnectionClosed) return false;
+  // With the client at hand its transport decides: a server can send these
+  // exact words in its own error reply. The text is for a caller that has no
+  // client to look at.
+  return client !== undefined
+    ? !client.transport
+    : error.message === SDK_CONNECTION_CLOSED_MESSAGE;
+}
+
+const SDK_CONNECTION_CLOSED_MESSAGE = `MCP error ${ErrorCode.ConnectionClosed}: Connection closed`;
 
 /** Race `work` against the tool call's abort signal, if there is one. */
 async function raceWithAbort<T>(
@@ -6617,6 +7062,44 @@ function deploymentFailureCause(message: string): string {
   return message.replace(/^Deployment \S+ failed: /, "");
 }
 // SPDX-SnippetEnd
+
+/**
+ * Whether the server answered a request and said it does not serve it, as
+ * opposed to the request failing on its way or being turned away: a JSON-RPC
+ * error reply, or an HTTP status that turns the method down. A timeout, a lost
+ * connection and a status that means "not now" are failures, not answers. A
+ * refused credential is not an answer about the method either: the server
+ * never looked at the request.
+ */
+function isServerRefusal(error: unknown): boolean {
+  if (error instanceof Error && isAuthRelatedError(error.message)) return false;
+  if (error instanceof StreamableHTTPError) {
+    const status = error.code;
+    return (
+      status !== undefined &&
+      ((status >= 400 && status < 500) || status === 501) &&
+      !TRANSIENT_RESOURCE_HTTP_STATUSES.has(status) &&
+      !CREDENTIAL_HTTP_STATUSES.has(status)
+    );
+  }
+  if (isMethodNotFoundError(error)) return true;
+  // A JSON-RPC error carries a negative integer code. The two the SDK raises
+  // by itself are not the server's answer.
+  if (typeof error !== "object" || error === null || !("code" in error)) {
+    return false;
+  }
+  const { code } = error;
+  return (
+    typeof code === "number" &&
+    Number.isInteger(code) &&
+    code < 0 &&
+    code !== ErrorCode.RequestTimeout &&
+    code !== ErrorCode.ConnectionClosed
+  );
+}
+
+/** HTTP statuses that turn down who is asking, not what is asked. */
+const CREDENTIAL_HTTP_STATUSES = new Set([401, 403, 407]);
 
 function isMethodNotFoundError(error: unknown): boolean {
   if (error instanceof Error && error.message.includes("Method not found")) {
@@ -6681,7 +7164,7 @@ function buildStaticCredentialHeaders(params: {
   const headers: Record<string, string> = {};
   const tokenFieldUsesExplicitHeader = Boolean(
     catalogItem.userConfig?.access_token?.headerName ||
-      catalogItem.userConfig?.raw_access_token?.headerName,
+    catalogItem.userConfig?.raw_access_token?.headerName,
   );
 
   if (!catalogItem.userConfig) {

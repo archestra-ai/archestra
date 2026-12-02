@@ -81,10 +81,14 @@ export function CreateLlmProviderApiKeyDialog({
   const [labels, setLabels] = useState<ProfileLabel[]>([]);
   const labelsRef = useRef<ProfileLabelsRef>(null);
   const lastResetKeyRef = useRef<string | null>(null);
-  // Providers a person may add a key for: GitHub Copilot also needs its
-  // personal subscriptions on, since a key made here is a personal sign-in.
+  // Providers a person may add this kind of credential for: an API key needs
+  // the provider's API keys on, a sign-in its personal subscription.
   const visibleProviderIdsKey = providerCatalog.visibleIds
-    .filter(providerCatalog.canAddKey)
+    .filter(
+      credentialMode === "subscription"
+        ? providerCatalog.canAddPersonalSubscription
+        : providerCatalog.canAddApiKey,
+    )
     .join(",");
   const allowedProviderIdsKey = allowedProviders?.join(",") ?? null;
   const availableProviders = useMemo(() => {
@@ -106,8 +110,8 @@ export function CreateLlmProviderApiKeyDialog({
   const onlyAvailableProvider =
     availableProviders.length === 1 ? availableProviders[0] : undefined;
   const dialogTitle =
-    title === "Add API Key" && onlyAvailableProvider
-      ? `Add ${providerCatalog.label(onlyAvailableProvider)} API Key`
+    title === "Add API key" && onlyAvailableProvider
+      ? `Add ${providerCatalog.label(onlyAvailableProvider)} API key`
       : title;
   const defaultFormValues = useMemo(
     () =>
@@ -308,7 +312,7 @@ export function CreateLlmProviderApiKeyDialog({
             {createMutation.isPending && (
               <Loader2 className="h-4 w-4 animate-spin" />
             )}
-            <span>Test & Create</span>
+            <span>Test & create</span>
           </Button>
         </DialogStickyFooter>
       </DialogForm>
@@ -373,11 +377,11 @@ function getIsCreateFormValid(params: {
 
   return Boolean(
     values.apiKey !== LLM_PROVIDER_API_KEY_PLACEHOLDER &&
-      (isProviderApiKeyOptional({
-        provider: values.provider,
-        azureEntraIdEnabled: azureOpenAiEntraIdEnabled,
-        anthropicKeylessAuthEnabled,
-      }) ||
-        values.apiKey),
+    (isProviderApiKeyOptional({
+      provider: values.provider,
+      azureEntraIdEnabled: azureOpenAiEntraIdEnabled,
+      anthropicKeylessAuthEnabled,
+    }) ||
+      values.apiKey),
   );
 }

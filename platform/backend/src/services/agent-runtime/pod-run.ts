@@ -3,12 +3,13 @@ import {
   DEFAULT_APP_NAME,
   followAgentCatalogImage,
   nextLargerAgentRuntimeTier,
+  resolveAgentCatalogId,
   toPlaceholderTitle,
   withClaudeAccountItRuns,
 } from "@archestra/shared";
+import type { A2AExecuteResult } from "@/agents/a2a-executor";
 import type { A2AActor } from "@/agents/a2a/a2a-base";
 import { settleFailedA2ATask } from "@/agents/a2a/a2a-task-settlement";
-import type { A2AExecuteResult } from "@/agents/a2a-executor";
 import config from "@/config";
 import {
   describeK8sApiError,
@@ -32,6 +33,7 @@ import {
   reportAgentRuntimeStarted,
   reportAgentRuntimeTerminated,
 } from "@/observability/metrics/agent-runtime";
+import { productAnalytics } from "@/observability/product-analytics";
 import { updateActiveChatSpanAgent } from "@/observability/tracing/chat";
 import { resolveEffectiveNetworkPolicy } from "@/services/environments/network-policy";
 import type {
@@ -39,6 +41,7 @@ import type {
   AgentRunCompletionTarget,
   AgentRunLimitsRequest,
   AgentRunRecord,
+  AgentRunTrigger,
   AgentType,
   ResolvedAgentRuntime,
 } from "@/types";
@@ -49,7 +52,7 @@ import {
   resolveAgentRuntimeBackendDriver,
 } from "./backends";
 import { preflightAgentRuntimeCredentials } from "./credentials";
-import { buildAgentRunLaunchSpec } from "./launch-spec";
+import { type AgentRunLlmUsage, buildAgentRunLaunchSpec } from "./launch-spec";
 import { AgentRuntimeOutputCapture } from "./output-capture";
 import { canLaunchAgentRuntimeModel, runSetsOwnClaudeToken } from "./preflight";
 import {
@@ -61,6 +64,7 @@ import { constructStableRunName } from "./runtime-contract";
 import {
   admitRuntimeSteer,
   bindRuntimeChild,
+  isTransientCrossingRefusal,
   promptWithContract,
   type RuntimeCrossing,
 } from "./runtime-crossing";
@@ -137,6 +141,8 @@ async function startAgentRunSession(params: {
   replacePriorAttempt?: boolean;
   boundContract?: { resolved: boolean; contract?: string };
   abortSignal?: AbortSignal;
+  /** Called once the turn's sandbox session is running, with what it runs on. */
+  onSessionStarted?: (llmUsage: AgentRunLlmUsage) => void;
 }): Promise<AgentRunRecord> {
   const backend = await prepareAgentRuntimeBackendDriver(
     params.runtime.backend,
@@ -227,7 +233,7 @@ async function startAgentRunSession(params: {
       ? priorRun.runtimeLimits?.workspaceGiB
       : resolveRunWorkspaceGiB(chosen.tier, tiers),
   });
-  const { spec, virtualApiKeyId, gatewayTokenId, boundLlm } =
+  const { spec, virtualApiKeyId, gatewayTokenId, boundLlm, llmUsage } =
     await buildAgentRunLaunchSpec({
       runtime: params.runtime,
       limits,
@@ -486,6 +492,7 @@ async function startAgentRunSession(params: {
     throw launchFailure;
   }
 
+  params.onSessionStarted?.(llmUsage);
   return session;
 }
 
@@ -593,7 +600,33 @@ export async function runTaskInAgentRuntime(params: {
   onLaunchFailed?: () => Promise<void>;
   onTextDelta?: (delta: string) => void;
   abortSignal?: AbortSignal;
+  /** What started this turn, for product analytics. */
+  trigger?: AgentRunTrigger;
 }): Promise<A2AExecuteResult> {
+  // One product event per turn, for the attempt that got its session: a
+  // retry, an OOM escalation and a failover to another agent each start a
+  // new attempt for the same task.
+  let runStartReported = false;
+  const reportRunStarted = (
+    runtime: ResolvedAgentRuntime,
+    llmUsage: AgentRunLlmUsage,
+  ) => {
+    if (runStartReported) return;
+    runStartReported = true;
+    productAnalytics.capture("agent_run_started", {
+      userId: params.actor.kind === "user" ? params.actor.id : null,
+      properties: {
+        harness: resolveAgentCatalogId(runtime) ?? "custom",
+        llm_provider: llmUsage.provider,
+        authentication: llmUsage.authentication,
+        actor_kind: params.actor.kind,
+        run_mode: params.runMode,
+        is_continuation: Boolean(params.resumeFromTaskId),
+        in_project: Boolean(params.projectId),
+        trigger: params.trigger ?? "other",
+      },
+    });
+  };
   const notifyLaunchFailed = async () => {
     const callback =
       params.onLaunchFailed ?? params.subagentExecutionPolicy?.onLaunchFailed;
@@ -608,7 +641,11 @@ export async function runTaskInAgentRuntime(params: {
     const launchedAt = Date.now();
     let sessionLaunched = false;
     try {
-      const session = await startAgentRunSession(params);
+      const session = await startAgentRunSession({
+        ...params,
+        onSessionStarted: (llmUsage) =>
+          reportRunStarted(params.runtime, llmUsage),
+      });
       sessionLaunched = true;
       return await followAgentRun({
         session,
@@ -793,6 +830,8 @@ export async function runTaskInAgentRuntime(params: {
           llmApiKeyId: currentLlmApiKeyId,
           ephemeralCredentials: candidateEphemeralCredentials,
           replacePriorAttempt: isRetryAttempt,
+          onSessionStarted: (llmUsage) =>
+            reportRunStarted(currentRuntime, llmUsage),
           shouldSettleLaunchFailure: async (launchFailure) => {
             if (params.abortSignal?.aborted) return false;
             const classified = classifyAgentRunFailure(launchFailure);
@@ -1181,7 +1220,10 @@ async function recordLaunchFailure(params: {
         params.failure instanceof Error
           ? params.failure.message
           : String(params.failure),
-      failure: classifyAgentRunFailure(params.failure),
+      // Classified here, not on the error: the launch loop must not retry it.
+      failure: isTransientCrossingRefusal(params.failure)
+        ? agentRunFailure("launch.guardrails_unavailable")
+        : classifyAgentRunFailure(params.failure),
     });
   } catch (error) {
     // The run lifecycle settles the task from the rethrown error as well.

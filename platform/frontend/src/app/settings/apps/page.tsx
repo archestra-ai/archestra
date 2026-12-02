@@ -1,7 +1,6 @@
 "use client";
 
 import { DocsPage, getDocsUrl } from "@archestra/shared";
-import { useEffect, useRef, useState } from "react";
 import { ExternalDocsLink } from "@/components/external-docs-link";
 import { WithPermissions } from "@/components/roles/with-permissions";
 import {
@@ -9,6 +8,7 @@ import {
   SettingsSaveBar,
   SettingsSectionStack,
 } from "@/components/settings/settings-block";
+import { useSettingDraft } from "@/components/settings/use-setting-draft";
 import { Switch } from "@/components/ui/switch";
 import {
   useOrganization,
@@ -20,48 +20,51 @@ import {
  * only — an app that already exists is never retroactively disabled or locked.
  */
 export default function AppsSettingsPage() {
-  const { data: organization } = useOrganization();
+  const { data: organization, isPending } = useOrganization();
   const updateMutation = useUpdateSecuritySettings(
-    "App settings updated",
-    "Failed to update app settings",
+    "Apps settings updated",
+    "Failed to update Apps settings",
   );
 
-  const savedDisabled = organization?.newAppsDisabledByDefault ?? false;
-  const savedLocked = organization?.newAppsLockedByDefault ?? false;
-
-  const [disabledByDefault, setDisabledByDefault] = useState(savedDisabled);
-  const [lockedByDefault, setLockedByDefault] = useState(savedLocked);
-
-  // Adopt what the server holds once the organization arrives, and again
-  // after a save replaces it.
-  const savedKey = `${savedDisabled}:${savedLocked}`;
-  const lastSavedKey = useRef(savedKey);
-  useEffect(() => {
-    if (lastSavedKey.current === savedKey) return;
-    lastSavedKey.current = savedKey;
-    setDisabledByDefault(savedDisabled);
-    setLockedByDefault(savedLocked);
-  }, [savedKey, savedDisabled, savedLocked]);
+  const disabledByDefault = useSettingDraft(
+    organization?.newAppsDisabledByDefault ?? false,
+  );
+  const lockedByDefault = useSettingDraft(
+    organization?.newAppsLockedByDefault ?? false,
+  );
 
   const hasChanges =
-    disabledByDefault !== savedDisabled || lockedByDefault !== savedLocked;
+    !isPending && (disabledByDefault.changed || lockedByDefault.changed);
 
+  // Only what the person changed: a setting they left alone is not theirs to
+  // write, whatever this page last showed for it.
   const handleSave = async () => {
+    if (!hasChanges) return;
     await updateMutation.mutateAsync({
-      newAppsDisabledByDefault: disabledByDefault,
-      newAppsLockedByDefault: lockedByDefault,
+      ...(disabledByDefault.changed
+        ? { newAppsDisabledByDefault: disabledByDefault.value }
+        : {}),
+      ...(lockedByDefault.changed
+        ? { newAppsLockedByDefault: lockedByDefault.value }
+        : {}),
     });
   };
 
   const handleCancel = () => {
-    setDisabledByDefault(savedDisabled);
-    setLockedByDefault(savedLocked);
+    disabledByDefault.reset();
+    lockedByDefault.reset();
   };
+
+  // Switches drawn before the organization arrives would show "off" for a
+  // setting that is on.
+  if (isPending) {
+    return null;
+  }
 
   return (
     <SettingsSectionStack>
       <SettingsBlock
-        title="New Apps Are Disabled by Default"
+        title="Disable new apps by default"
         description={
           <>
             Create every new app disabled: author-only, invisible to agents and
@@ -73,7 +76,7 @@ export default function AppsSettingsPage() {
               className="text-primary hover:underline"
               showIcon={false}
             >
-              Learn more.
+              Learn more
             </ExternalDocsLink>
           </>
         }
@@ -84,8 +87,9 @@ export default function AppsSettingsPage() {
           >
             {({ hasPermission }) => (
               <Switch
-                checked={disabledByDefault}
-                onCheckedChange={setDisabledByDefault}
+                aria-label="Disable new apps by default"
+                checked={disabledByDefault.value}
+                onCheckedChange={disabledByDefault.set}
                 disabled={updateMutation.isPending || !hasPermission}
               />
             )}
@@ -93,7 +97,7 @@ export default function AppsSettingsPage() {
         }
       />
       <SettingsBlock
-        title="New Apps Are Locked by Default"
+        title="Lock new apps by default"
         description={
           <>
             Create every new app locked: immutable to agents until a user
@@ -105,7 +109,7 @@ export default function AppsSettingsPage() {
               className="text-primary hover:underline"
               showIcon={false}
             >
-              Learn more.
+              Learn more
             </ExternalDocsLink>
           </>
         }
@@ -116,8 +120,9 @@ export default function AppsSettingsPage() {
           >
             {({ hasPermission }) => (
               <Switch
-                checked={lockedByDefault}
-                onCheckedChange={setLockedByDefault}
+                aria-label="Lock new apps by default"
+                checked={lockedByDefault.value}
+                onCheckedChange={lockedByDefault.set}
                 disabled={updateMutation.isPending || !hasPermission}
               />
             )}

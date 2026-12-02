@@ -226,7 +226,7 @@ describe("an agent's account lock at run time", () => {
 
         if (ignored) {
           expect(choiceIgnored).toBe(
-            `This agent is locked to ${lock === "key" ? "a company API key" : "each person's own subscription"}, so your own choice is not used.`,
+            `This agent is locked to ${lock === "key" ? "an API key" : "each person's own subscription"}, so your own choice is not used.`,
           );
           expect(account.source).toBe("agent");
         } else {
@@ -334,7 +334,7 @@ describe("an agent's account lock at run time", () => {
       await expect(launch({ agent, runtime })).rejects.toMatchObject({
         statusCode: 409,
         message: expect.stringContaining(
-          "locked to a company API key, but this run would use another key than the one set for it, or none",
+          "locked to an API key, but this run would use another key than the one set for it, or none",
         ),
       });
     });
@@ -370,6 +370,49 @@ describe("an agent's account lock at run time", () => {
       await expect(
         ready({ agent: reloaded, runtime }),
       ).resolves.toBeUndefined();
+    });
+
+    test("once a key-locked agent's key is deleted, a person who had picked that connection must choose again, never the default", async ({
+      makeAgent,
+    }) => {
+      const { agent, own } = await agentWith({
+        makeAgent,
+        provider: "openai",
+        modelId: "gpt-5.4",
+      });
+      // Another usable company key, which the organization's default gives.
+      await makeKeyWithModel({
+        organizationId,
+        provider: "openai",
+        modelId: "gpt-5.4",
+      });
+      // They picked the connection before the agent set it: a pick of a
+      // connection the agent sets is refused when it is saved.
+      await AgentRuntimeUserAccountModel.upsert({
+        agentId: agent.id,
+        userId: author.id,
+        authentication: "provider",
+        llmApiKeyId: own.key.id,
+        modelId: null,
+      });
+      await LlmProviderApiKeyModel.delete(own.key.id);
+      const reloaded = await AgentModel.findById(agent.id);
+      assert(reloaded);
+      const runtime = {
+        ...genericRuntime(reloaded, "openai_chat"),
+        accountLock: "key" as const,
+      };
+
+      const refused =
+        "Your own account for this agent no longer works. The connection you chose no longer exists. Choose your account again.";
+      await expect(launch({ agent: reloaded, runtime })).rejects.toMatchObject({
+        statusCode: 409,
+        message: refused,
+      });
+      await expect(ready({ agent: reloaded, runtime })).rejects.toMatchObject({
+        statusCode: 409,
+        message: refused,
+      });
     });
 
     test("a key lock refuses the run where an unlocked run would swap keys", async ({
@@ -459,6 +502,15 @@ describe("an agent's account lock at run time", () => {
       expect(run.spec.env.ARCHESTRA_AGENT_RUNTIME_NATIVE_MODEL).toBe(
         "gpt-5.4-mini",
       );
+
+      // Once the model they picked is deleted too, the run names their own
+      // pick as what stopped working.
+      await ModelModel.delete(other.model.provider, other.model.modelId);
+      await expect(launch({ agent: reloaded, runtime })).rejects.toMatchObject({
+        statusCode: 409,
+        message:
+          "Your own account for this agent no longer works. The model you chose no longer exists. Choose your account again.",
+      });
     });
 
     test("a key lock refuses the agent's key once it holds a personal subscription", async ({
@@ -488,7 +540,7 @@ describe("an agent's account lock at run time", () => {
       await expect(launch({ agent, runtime })).rejects.toMatchObject({
         statusCode: 409,
         message: expect.stringContaining(
-          "locked to a company API key, but this run would use a personal subscription",
+          "locked to an API key, but this run would use a personal subscription",
         ),
       });
     });
@@ -778,27 +830,37 @@ describe("an agent's account lock at run time", () => {
   });
 
   describe("a subscription lock on an agent whose model is another provider's", () => {
-    // The runtime's subscription serves its own provider's models only, so
-    // the agent's company model cannot run on it: the person picks one.
-    for (const { name, command, label, provider, modelId, apiKeyValue } of [
+    // The lock came after the agent's company connection and model were
+    // picked. The runtime's subscription serves its own provider's models
+    // only, so that model is set aside with the connection: the run never
+    // resolves either, and takes a model the person's subscription serves,
+    // or waits for them to pick one.
+    for (const {
+      name,
+      command,
+      provider,
+      modelId,
+      apiKeyValue,
+      waitsForPick,
+    } of [
       {
         name: "Copilot",
         command: "archestra-copilot",
-        label: "GitHub Copilot",
         provider: "github-copilot",
         modelId: "gpt-5.4",
         apiKeyValue: "ghu_example_copilot_token",
+        waitsForPick: false,
       },
       {
         name: "Grok Build",
         command: "archestra-grok",
-        label: "SuperGrok",
         provider: "xai",
         modelId: "grok-4.3",
         apiKeyValue: "xai-subscription:example-subscription",
+        waitsForPick: true,
       },
     ] as const) {
-      test(`on ${name}, the run is refused until the person picks a model of their ${label}`, async ({
+      test(`on ${name}, the run never resolves the agent's company connection or its model`, async ({
         makeAgent,
       }) => {
         const { agent, own } = await agentWith({
@@ -811,7 +873,7 @@ describe("an agent's account lock at run time", () => {
           command: [command],
           accountLock: "subscription",
         };
-        // The person's own subscription is connected: only the model is wrong.
+        // The person's own subscription is connected.
         const personal = await makeKeyWithModel({
           organizationId,
           provider,
@@ -819,34 +881,35 @@ describe("an agent's account lock at run time", () => {
           userId: author.id,
           apiKeyValue,
         });
-        const refusal = {
-          statusCode: 409,
-          message: `This agent's model is not available through your ${label}. Choose a model on the agent's page.`,
-        };
-
-        await expect(launch({ agent, runtime })).rejects.toMatchObject(refusal);
-        await expect(ready({ agent, runtime })).rejects.toMatchObject(refusal);
-        expect(
-          await getResolvedAgentRuntimeModelCompatibility({
-            runtime,
-            agent,
-            agentId: agent.id,
-            organizationId,
-            userId: author.id,
-          }),
-        ).toMatchObject({
-          accountError: refusal.message,
-          // Picking a model fixes it, not choosing the account again.
-          accountErrorFromChoice: false,
-          accountErrorFromModel: true,
-        });
-
-        await AgentRuntimeUserAccountModel.upsert({
+        const resolved = await getResolvedAgentRuntimeModelCompatibility({
+          runtime,
+          agent,
           agentId: agent.id,
+          organizationId,
           userId: author.id,
-          authentication: "subscription",
-          modelId: personal.model.id,
         });
+        expect(resolved.companyConnectionId).toBeNull();
+        if (waitsForPick) {
+          // What resolves now is a model nobody set, which the subscription
+          // does not serve: it counts as none.
+          // Picking a model fixes it, not choosing the account again.
+          expect(resolved).toMatchObject({
+            accountErrorFromChoice: false,
+            accountErrorFromModel: true,
+          });
+          await expect(ready({ agent, runtime })).rejects.toMatchObject({
+            statusCode: 409,
+          });
+          await AgentRuntimeUserAccountModel.upsert({
+            agentId: agent.id,
+            userId: author.id,
+            authentication: "subscription",
+            modelId: personal.model.id,
+          });
+        } else {
+          expect(resolved.accountError).toBeNull();
+          expect(resolved.llm.selectedModel).toBe(modelId);
+        }
 
         await expect(ready({ agent, runtime })).resolves.toBeUndefined();
         const bound = await boundKeyId(
@@ -891,6 +954,21 @@ describe("an agent's account lock at run time", () => {
       const run = await launch({ agent, runtime });
 
       await expect(ready({ agent, runtime })).resolves.toBeUndefined();
+      // The agent's model runs, since SuperGrok serves it, but never on the
+      // company connection the agent still stores.
+      expect(
+        await getResolvedAgentRuntimeModelCompatibility({
+          runtime,
+          agent,
+          agentId: agent.id,
+          organizationId,
+          userId: author.id,
+        }),
+      ).toMatchObject({
+        llm: { chatApiKeyId: null, selectedModel: "grok-4.3" },
+        companyConnectionId: null,
+        accountError: null,
+      });
       const bound = await boundKeyId(run.virtualApiKeyId);
       expect(bound).toEqual([superGrok.key.id]);
       expect(bound).not.toContain(own.key.id);
@@ -1004,29 +1082,29 @@ describe("an agent's account lock at run time", () => {
     test.for([
       ["a ChatGPT subscription", CHATGPT],
       ["an API key", undefined],
-    ] as const)("a person whose only key is %s of their own is told to choose a connection", async ([
-      ,
-      ownApiKeyValue,
-    ], { makeAgent }) => {
-      await makeKeyWithModel({
-        organizationId,
-        provider: "openai",
-        modelId: "gpt-5.4",
-        userId: author.id,
-        apiKeyValue: ownApiKeyValue,
-      });
-      const agent = await agentThatStoresNone(makeAgent);
-      const runtime = { ...codexRuntime(agent), accountLock: "key" as const };
+    ] as const)(
+      "a person whose only key is %s of their own is told to choose a connection",
+      async ([, ownApiKeyValue], { makeAgent }) => {
+        await makeKeyWithModel({
+          organizationId,
+          provider: "openai",
+          modelId: "gpt-5.4",
+          userId: author.id,
+          apiKeyValue: ownApiKeyValue,
+        });
+        const agent = await agentThatStoresNone(makeAgent);
+        const runtime = { ...codexRuntime(agent), accountLock: "key" as const };
 
-      await expect(launch({ agent, runtime })).rejects.toMatchObject({
-        statusCode: 409,
-        message: CHOOSE_CONNECTION,
-      });
-      await expect(ready({ agent, runtime })).rejects.toMatchObject({
-        statusCode: 409,
-        message: CHOOSE_CONNECTION,
-      });
-    });
+        await expect(launch({ agent, runtime })).rejects.toMatchObject({
+          statusCode: 409,
+          message: CHOOSE_CONNECTION,
+        });
+        await expect(ready({ agent, runtime })).rejects.toMatchObject({
+          statusCode: 409,
+          message: CHOOSE_CONNECTION,
+        });
+      },
+    );
 
     test("a person runs on their own API key once they pick it themselves", async ({
       makeAgent,

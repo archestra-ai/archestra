@@ -12,6 +12,7 @@ import {
 import { z } from "zod";
 import { schema } from "@/database/schema";
 import { A2ATaskFailureSchema, A2ATaskStateSchema } from "./a2a-task";
+import { ChatOpsProviderTypeSchema } from "./chatops";
 import type { NetworkPolicy } from "./environment";
 
 /**
@@ -183,30 +184,109 @@ export const AgentRunStartedViaSchema = z.discriminatedUnion("kind", [
      */
     workflowRef: z.string().min(1),
   }),
+  z.object({
+    /** A message in a connected chat channel: Slack, Teams, Telegram, Jira. */
+    kind: z.literal("chat"),
+    provider: ChatOpsProviderTypeSchema,
+    bindingId: z.string().uuid(),
+    channelId: z.string().min(1),
+    /** As the channel was named when the run started. */
+    channelName: z.string().nullable(),
+    workspaceId: z.string().nullable(),
+    threadId: z.string().min(1),
+  }),
+  z.object({
+    kind: z.literal("email"),
+    fromAddress: z.string(),
+    subject: z.string().nullable(),
+  }),
+  z.object({
+    kind: z.literal("schedule"),
+    triggerId: z.string().uuid(),
+    /** As the schedule was named when the run started. */
+    triggerName: z.string(),
+    projectId: z.string().uuid().nullable(),
+  }),
 ]);
 export type AgentRunStartedVia = z.infer<typeof AgentRunStartedViaSchema>;
 
+const AgentRunCallerAgentSchema = z.object({
+  kind: z.literal("agent"),
+  agentId: z.string().uuid(),
+  agentName: z.string(),
+  /** The calling run's session id, as its Agent's Runs tab opens it. */
+  runId: z.string().uuid(),
+  runTitle: z.string(),
+});
+const AgentRunCallerGithubWorkflowSchema = z.object({
+  kind: z.literal("githubWorkflow"),
+  workflowRef: z.string(),
+  /** The workflow file on github.com; null when the ref is not one. */
+  url: z.string().url().nullable(),
+});
+const AgentRunCallerChatSchema = z.object({
+  kind: z.literal("chat"),
+  provider: ChatOpsProviderTypeSchema,
+  channelId: z.string(),
+  channelName: z.string().nullable(),
+  /** The thread in its chat app; null where the app has no stable link. */
+  url: z.string().url().nullable(),
+});
+const AgentRunCallerEmailSchema = z.object({
+  kind: z.literal("email"),
+  fromAddress: z.string(),
+  subject: z.string().nullable(),
+});
+const AgentRunCallerScheduleSchema = z.object({
+  kind: z.literal("schedule"),
+  triggerId: z.string().uuid(),
+  triggerName: z.string(),
+  projectId: z.string().uuid().nullable(),
+  /** The scheduled Agent, whose page lists schedules outside a project. */
+  agentId: z.string().uuid(),
+});
+
 /**
- * The most specific caller a run stored, ready to link to. Null when the run
- * stored nothing beyond the account that started it.
+ * The most specific caller a run's session stored, ready to link to. Null
+ * when it stored nothing beyond the account that started it.
  */
 export const AgentRunCallerSchema = z.discriminatedUnion("kind", [
-  z.object({
-    kind: z.literal("agent"),
-    agentId: z.string().uuid(),
-    agentName: z.string(),
-    /** The calling run's session id, as its Agent's Runs tab opens it. */
-    runId: z.string().uuid(),
-    runTitle: z.string(),
-  }),
-  z.object({
-    kind: z.literal("githubWorkflow"),
-    workflowRef: z.string(),
-    /** The workflow file on github.com; null when the ref is not one. */
-    url: z.string().url().nullable(),
-  }),
+  AgentRunCallerAgentSchema,
+  AgentRunCallerGithubWorkflowSchema,
+  AgentRunCallerChatSchema,
+  AgentRunCallerEmailSchema,
+  AgentRunCallerScheduleSchema,
 ]);
 export type AgentRunCaller = z.infer<typeof AgentRunCallerSchema>;
+
+/**
+ * Everything that led to a run, from what started the chain down to the run
+ * that started this one. Each Agent hop is a run the viewer can open; the
+ * walk stops at the first Agent they cannot read (`hidden`). The first step
+ * is the chain's start: a recorded start, the account behind its first run,
+ * or `hidden`.
+ */
+export const AgentRunTraceSchema = z.object({
+  steps: z.array(
+    z.discriminatedUnion("kind", [
+      AgentRunCallerAgentSchema,
+      AgentRunCallerGithubWorkflowSchema,
+      AgentRunCallerChatSchema,
+      AgentRunCallerEmailSchema,
+      AgentRunCallerScheduleSchema,
+      z.object({
+        kind: z.literal("account"),
+        actorKind: AgentRunActorKindSchema,
+        actorId: z.string(),
+        name: z.string().nullable(),
+      }),
+      z.object({ kind: z.literal("hidden") }),
+    ]),
+  ),
+  /** The chain went on past the steps shown. */
+  truncated: z.boolean(),
+});
+export type AgentRunTrace = z.infer<typeof AgentRunTraceSchema>;
 
 // ===================== Credential declarations =====================
 
@@ -598,6 +678,7 @@ export const GetAgentRunResponseSchema = AgentRunSessionResponseSchema.extend({
   canAttach: z.boolean().optional(),
   /** The run's most specific stored caller; null leaves it to its account. */
   caller: AgentRunCallerSchema.nullable().optional(),
+  trace: AgentRunTraceSchema.nullable().optional(),
   /** Present on the detail endpoint while an owned run is starting. */
   startupProgress: AgentRunStartupProgressSchema.nullable().optional(),
 });

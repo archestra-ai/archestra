@@ -1,46 +1,102 @@
+import { A2AContextModel, A2ATaskModel, AgentRunModel } from "@/models";
 import { describe, expect, test } from "@/test";
-import { resolveRunCallers } from "./run-caller";
+import type { AgentRunStartedVia } from "@/types";
+import { resolveRunCallers, resolveRunProvenance } from "./run-caller";
 
-/** The link a run gets for the workflow its start recorded. */
-async function workflowLink(workflowRef: string) {
+const slackThread: AgentRunStartedVia = {
+  kind: "chat",
+  provider: "slack",
+  bindingId: "00000000-0000-4000-8000-0000000000b1",
+  channelId: "C0TRIAGE",
+  channelName: "eng-triage",
+  workspaceId: "T0ACME",
+  threadId: "1764590400.000100",
+};
+
+/** The caller a run gets for what its start recorded, and nothing else. */
+async function callerFor(startedVia: AgentRunStartedVia) {
+  const agentId = "00000000-0000-4000-8000-0000000000a1";
   const [run] = await resolveRunCallers({
-    runs: [
-      { callerRun: null, startedVia: { kind: "githubWorkflow", workflowRef } },
-    ],
+    runs: [{ agentId, callerRun: null, startedVia }],
     userId: "viewer",
     organizationId: "org",
   });
-  return run.caller?.kind === "githubWorkflow" ? run.caller.url : undefined;
+  return run.caller;
 }
 
-describe("a GitHub workflow caller", () => {
-  test("opens the workflow file at the branch or tag the ref names", async () => {
-    expect(
-      await workflowLink(
-        "archestra-ai/archestra/.github/workflows/issue-triage.yml@refs/heads/main",
-      ),
-    ).toBe(
-      "https://github.com/archestra-ai/archestra/blob/main/.github/workflows/issue-triage.yml",
-    );
-    expect(
-      await workflowLink(
-        "acme/app/.github/workflows/release.yml@refs/tags/v1.2",
-      ),
-    ).toBe(
-      "https://github.com/acme/app/blob/v1.2/.github/workflows/release.yml",
-    );
+describe("a recorded start", () => {
+  test("links a GitHub workflow to its file at the branch or tag it names", async () => {
+    await expect(
+      callerFor({
+        kind: "githubWorkflow",
+        workflowRef:
+          "archestra-ai/archestra/.github/workflows/issue-triage.yml@refs/heads/main",
+      }),
+    ).resolves.toMatchObject({
+      url: "https://github.com/archestra-ai/archestra/blob/main/.github/workflows/issue-triage.yml",
+    });
+    await expect(
+      callerFor({
+        kind: "githubWorkflow",
+        workflowRef: "acme/app/.github/workflows/release.yml@refs/tags/v1.2",
+      }),
+    ).resolves.toMatchObject({
+      url: "https://github.com/acme/app/blob/v1.2/.github/workflows/release.yml",
+    });
+    for (const workflowRef of [
+      "not-a-workflow-ref",
+      "acme/app/.github/workflows/x.yml@refs/pull/1/merge",
+    ]) {
+      await expect(
+        callerFor({ kind: "githubWorkflow", workflowRef }),
+      ).resolves.toMatchObject({ url: null });
+    }
   });
 
-  test("gives no link for a ref it cannot read", async () => {
-    expect(await workflowLink("not-a-workflow-ref")).toBeNull();
-    expect(
-      await workflowLink("acme/app/.github/workflows/x.yml@refs/pull/1/merge"),
-    ).toBeNull();
+  test("links a Slack thread, and names other chats, emails and schedules", async () => {
+    await expect(callerFor(slackThread)).resolves.toEqual({
+      kind: "chat",
+      provider: "slack",
+      channelId: "C0TRIAGE",
+      channelName: "eng-triage",
+      url: "https://app.slack.com/client/T0ACME/C0TRIAGE/thread/C0TRIAGE-1764590400.000100",
+    });
+    await expect(
+      callerFor({ ...slackThread, provider: "ms-teams" }),
+    ).resolves.toMatchObject({ kind: "chat", url: null });
+    await expect(
+      callerFor({ ...slackThread, workspaceId: null }),
+    ).resolves.toMatchObject({ kind: "chat", url: null });
+    await expect(
+      callerFor({
+        kind: "email",
+        fromAddress: "pat@example.com",
+        subject: "Billing export fails",
+      }),
+    ).resolves.toEqual({
+      kind: "email",
+      fromAddress: "pat@example.com",
+      subject: "Billing export fails",
+    });
+    await expect(
+      callerFor({
+        kind: "schedule",
+        triggerId: "00000000-0000-4000-8000-0000000000c1",
+        triggerName: "Nightly triage",
+        projectId: null,
+      }),
+    ).resolves.toEqual({
+      kind: "schedule",
+      triggerId: "00000000-0000-4000-8000-0000000000c1",
+      triggerName: "Nightly triage",
+      projectId: null,
+      agentId: "00000000-0000-4000-8000-0000000000a1",
+    });
   });
 });
 
 describe("resolveRunCallers", () => {
-  test("names a readable calling Agent first, else the recorded workflow, else nothing", async ({
+  test("names a readable calling Agent first, else what the start recorded, else nothing", async ({
     makeOrganization,
     makeUser,
     makeAgent,
@@ -50,36 +106,194 @@ describe("resolveRunCallers", () => {
     const viewer = await makeUser();
     const caller = await makeAgent({ organizationId: organization.id });
     const foreign = await makeAgent({ organizationId: otherOrganization.id });
-    const workflow = {
-      kind: "githubWorkflow" as const,
-      workflowRef: "acme/app/.github/workflows/triage.yml@refs/heads/main",
-    };
     const callerRun = (agentId: string) => ({
       agentId,
       agentName: "Issue Triage",
       runId: crypto.randomUUID(),
       runTitle: "Triage #1",
+      workloadName: "agent-run-issue-triage-1",
     });
+    const agentId = caller.id;
 
-    const [byAgent, byForeignAgent, byWorkflow, byAccount] =
+    const [byAgent, byForeignAgent, byChat, byAccount] =
       await resolveRunCallers({
         runs: [
-          { id: 1, callerRun: callerRun(caller.id), startedVia: workflow },
-          { id: 2, callerRun: callerRun(foreign.id), startedVia: null },
-          { id: 3, callerRun: null, startedVia: workflow },
-          { id: 4, callerRun: null, startedVia: null },
+          { agentId, callerRun: callerRun(caller.id), startedVia: slackThread },
+          { agentId, callerRun: callerRun(foreign.id), startedVia: null },
+          { agentId, callerRun: null, startedVia: slackThread },
+          { agentId, callerRun: null, startedVia: null },
         ],
         userId: viewer.id,
         organizationId: organization.id,
       });
 
-    expect(byAgent.caller).toMatchObject({ kind: "agent", agentId: caller.id });
-    expect(byForeignAgent.caller).toBeNull();
-    expect(byWorkflow.caller).toEqual({
-      kind: "githubWorkflow",
-      workflowRef: workflow.workflowRef,
-      url: "https://github.com/acme/app/blob/main/.github/workflows/triage.yml",
+    expect(byAgent.caller).toEqual({
+      kind: "agent",
+      agentId: caller.id,
+      agentName: "Issue Triage",
+      runId: expect.any(String),
+      runTitle: "Triage #1",
     });
-    expect(byAccount).toEqual({ id: 4, caller: null });
+    expect(byForeignAgent.caller).toBeNull();
+    expect(byChat.caller).toMatchObject({ kind: "chat", provider: "slack" });
+    expect(byAccount).toEqual({ agentId, caller: null });
   });
 });
+
+describe("resolveRunProvenance", () => {
+  test("walks every Agent run back to the Slack thread that started the chain, for any turn", async ({
+    makeOrganization,
+    makeUser,
+    makeAgent,
+  }) => {
+    const organization = await makeOrganization();
+    const viewer = await makeUser();
+    const agent = (name: string) =>
+      makeAgent({ organizationId: organization.id, name });
+    const concierge = await agent("Slack Concierge");
+    const triage = await agent("Issue Triage");
+    const fixer = await agent("Issue Fixer");
+    const start = turnStarter({ organizationId: organization.id, viewer });
+
+    const conciergeRun = await start({
+      agentId: concierge.id,
+      workloadName: "agent-run-concierge",
+      title: "Billing export fails",
+      startedVia: slackThread,
+    });
+    const triageRun = await start({
+      agentId: triage.id,
+      workloadName: "agent-run-triage",
+      title: "Triage billing export",
+      originLlmSessionId: "agent-run-concierge",
+    });
+    await start({
+      agentId: fixer.id,
+      workloadName: "agent-run-fixer",
+      title: "Fix billing export",
+      originLlmSessionId: "agent-run-triage",
+    });
+    // Someone followed up in the fixer's session: the chain is unchanged.
+    await start({
+      agentId: fixer.id,
+      workloadName: "agent-run-fixer",
+      title: "Fix billing export",
+    });
+
+    const { caller, trace } = await resolveRunProvenance({
+      workloadName: "agent-run-fixer",
+      userId: viewer.id,
+      organizationId: organization.id,
+    });
+
+    expect(trace).toEqual({
+      steps: [
+        expect.objectContaining({ kind: "chat", channelName: "eng-triage" }),
+        {
+          kind: "agent",
+          agentId: concierge.id,
+          agentName: "Slack Concierge",
+          runId: conciergeRun,
+          runTitle: "Billing export fails",
+        },
+        {
+          kind: "agent",
+          agentId: triage.id,
+          agentName: "Issue Triage",
+          runId: triageRun,
+          runTitle: "Triage billing export",
+        },
+      ],
+      truncated: false,
+    });
+    expect(caller).toEqual(trace.steps[2]);
+  });
+
+  test("ends at the account behind the first run, or at an Agent the viewer cannot read", async ({
+    makeOrganization,
+    makeUser,
+    makeAgent,
+  }) => {
+    const organization = await makeOrganization();
+    const otherOrganization = await makeOrganization();
+    const viewer = await makeUser({ name: "Sam Chen" });
+    const triage = await makeAgent({ organizationId: organization.id });
+    const fixer = await makeAgent({ organizationId: organization.id });
+    const foreign = await makeAgent({ organizationId: otherOrganization.id });
+    const start = turnStarter({ organizationId: organization.id, viewer });
+
+    await start({ agentId: triage.id, workloadName: "agent-run-by-hand" });
+    await start({
+      agentId: fixer.id,
+      workloadName: "agent-run-after-hand",
+      originLlmSessionId: "agent-run-by-hand",
+    });
+    await start({ agentId: foreign.id, workloadName: "agent-run-hidden" });
+    await start({
+      agentId: fixer.id,
+      workloadName: "agent-run-after-hidden",
+      originLlmSessionId: "agent-run-hidden",
+    });
+    const provenance = (workloadName: string) =>
+      resolveRunProvenance({
+        workloadName,
+        userId: viewer.id,
+        organizationId: organization.id,
+      });
+
+    const byHand = await provenance("agent-run-after-hand");
+    expect(byHand.trace.steps).toEqual([
+      {
+        kind: "account",
+        actorKind: "user",
+        actorId: viewer.id,
+        name: "Sam Chen",
+      },
+      expect.objectContaining({ kind: "agent", agentId: triage.id }),
+    ]);
+    const afterHidden = await provenance("agent-run-after-hidden");
+    expect(afterHidden).toEqual({
+      caller: null,
+      trace: { steps: [{ kind: "hidden" }], truncated: false },
+    });
+  });
+});
+
+/** Starts turns of runs in one organization, all by `viewer`. */
+function turnStarter(params: {
+  organizationId: string;
+  viewer: { id: string };
+}) {
+  return async (turn: {
+    agentId: string;
+    workloadName: string;
+    title?: string;
+    originLlmSessionId?: string;
+    startedVia?: AgentRunStartedVia;
+  }) => {
+    const context = await A2AContextModel.create({
+      actorKind: "user",
+      actorId: params.viewer.id,
+    });
+    const task = await A2ATaskModel.create({
+      contextId: context.id,
+      agentId: turn.agentId,
+      state: "TASK_STATE_WORKING",
+    });
+    await AgentRunModel.create({
+      organizationId: params.organizationId,
+      taskId: task.id,
+      agentId: turn.agentId,
+      actorKind: "user",
+      actorId: params.viewer.id,
+      actorUserId: params.viewer.id,
+      workloadName: turn.workloadName,
+      backend: "kubernetes",
+      runtimeScope: "test",
+      title: turn.title ?? "Run",
+      originLlmSessionId: turn.originLlmSessionId,
+      startedVia: turn.startedVia,
+    });
+    return task.id;
+  };
+}

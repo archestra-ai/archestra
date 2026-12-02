@@ -71,6 +71,7 @@ import {
   preflightAgentRuntimeModelReadiness,
   runSetsOwnClaudeToken,
 } from "@/services/agent-runtime/preflight";
+import { slackThreadUrl } from "@/services/agent-runtime/run-caller";
 import {
   mayAttachAgentRun,
   mayReadAgentRunOutput,
@@ -2833,8 +2834,12 @@ function buildRunThread(
   if (!row.threadProvider || !row.threadChannelId || !row.threadId) return null;
 
   const url =
-    row.threadProvider === "slack" && row.threadWorkspaceId
-      ? `https://app.slack.com/client/${encodeURIComponent(row.threadWorkspaceId)}/${encodeURIComponent(row.threadChannelId)}/thread/${encodeURIComponent(row.threadChannelId)}-${encodeURIComponent(row.threadId)}`
+    row.threadProvider === "slack"
+      ? slackThreadUrl({
+          workspaceId: row.threadWorkspaceId,
+          channelId: row.threadChannelId,
+          threadId: row.threadId,
+        })
       : null;
   return {
     provider: row.threadProvider,

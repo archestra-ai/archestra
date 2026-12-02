@@ -64,8 +64,8 @@ import {
   mayReadAgentRunOutput,
 } from "@/services/agent-runtime/run-access";
 import {
-  resolveRunCaller,
   resolveRunCallers,
+  resolveRunProvenance,
   startedViaForToken,
 } from "@/services/agent-runtime/run-caller";
 import {
@@ -1023,12 +1023,7 @@ const agentRuntimeRoutes: FastifyPluginAsyncZod = async (fastify) => {
             ? "one_shot"
             : "interactive",
           runtimeLimits: limits,
-          ...(startedVia
-            ? {
-                onRuntimeSessionCreated: ({ taskId }) =>
-                  AgentRunModel.setStartedVia({ taskId, startedVia }),
-              }
-            : {}),
+          startedVia: startedVia ?? undefined,
         },
       });
       request.auditResourceId = { value: task.id };
@@ -1156,11 +1151,11 @@ const agentRuntimeRoutes: FastifyPluginAsyncZod = async (fastify) => {
             : null,
           viewerRole: "owner" as const,
           canAttach: true,
-          caller: await resolveRunCaller({
-            taskId: owned.taskId,
+          ...(await resolveRunProvenance({
+            workloadName: owned.workloadName,
             userId: request.user.id,
             organizationId: request.organizationId,
-          }),
+          })),
           startupProgress: await inspectStartupProgress(owned),
         });
       }
@@ -1198,11 +1193,11 @@ const agentRuntimeRoutes: FastifyPluginAsyncZod = async (fastify) => {
             ),
             viewerRole: "shared" as const,
             canAttach,
-            caller: await resolveRunCaller({
-              taskId: shared.taskId,
+            ...(await resolveRunProvenance({
+              workloadName: shared.workloadName,
               userId: request.user.id,
               organizationId: request.organizationId,
-            }),
+            })),
             startupProgress: null,
           });
         }

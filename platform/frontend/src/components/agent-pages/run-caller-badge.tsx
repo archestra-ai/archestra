@@ -1,12 +1,18 @@
 "use client";
 
-import { EntityBadge } from "@/components/entity-badge";
+import type { archestraApiTypes } from "@archestra/shared";
+import { EntityBadge, type EntityKind } from "@/components/entity-badge";
 import type { AgentRunListItem } from "@/lib/agent-runtime.query";
 
 export type RunCallerFields = Pick<
   AgentRunListItem,
   "caller" | "actorKind" | "actorId" | "initiatorName"
 >;
+type RunCaller = NonNullable<AgentRunListItem["caller"]>;
+export type RunTrace = NonNullable<
+  archestraApiTypes.GetMyAgentRunResponses["200"]["trace"]
+>;
+type RunTraceStep = RunTrace["steps"][number];
 
 /**
  * What started a run, as one linked badge: the most specific caller the run
@@ -23,73 +29,171 @@ export function RunCallerBadge({
   isOwn?: boolean;
   compact?: boolean;
 }) {
-  const { caller } = run;
-  if (caller?.kind === "agent") {
-    return (
-      <EntityBadge
-        kind="agent"
-        name={caller.agentName}
-        href={`/agents/${caller.agentId}?${new URLSearchParams({ section: "runs", run: caller.runId })}`}
-        compact={compact}
-        details={
-          <span>
-            Started this from its run{" "}
-            <span className="font-medium text-foreground">
-              {caller.runTitle}
-            </span>
-            . Opens that run.
-          </span>
-        }
-      />
-    );
-  }
-  if (caller?.kind === "githubWorkflow") {
-    return (
-      <EntityBadge
-        kind="githubWorkflow"
-        name={workflowFileName(caller.workflowRef)}
-        href={caller.url ?? undefined}
-        external
-        compact={compact}
-        details={<span className="break-all">{caller.workflowRef}</span>}
-      />
-    );
-  }
-  if (run.actorKind === "serviceAccount") {
-    return (
-      <EntityBadge
-        kind="serviceAccount"
-        name={run.initiatorName ?? "Service account"}
-        href={`/settings/service-accounts/${run.actorId}`}
-        compact={compact}
-      />
-    );
-  }
-  if (run.actorKind === "user") {
-    return (
-      <EntityBadge
-        kind="person"
-        name={isOwn ? "You" : (run.initiatorName ?? "Unknown user")}
-        compact={compact}
-      />
-    );
-  }
-  const [kind, fallbackName] =
-    run.actorKind === "team"
-      ? (["team", "A team"] as const)
-      : run.actorKind === "organization"
-        ? (["organization", "Your organization"] as const)
-        : run.actorKind === "oauthClient"
-          ? (["oauthClient", "An OAuth client"] as const)
-          : (["system", "Automation"] as const);
+  if (run.caller) return <CallerBadge caller={run.caller} compact={compact} />;
   return (
-    <EntityBadge
-      kind={kind}
-      name={run.initiatorName ?? fallbackName}
+    <AccountBadge
+      actorKind={run.actorKind}
+      actorId={run.actorId}
+      name={isOwn ? "You" : run.initiatorName}
       compact={compact}
     />
   );
 }
+
+/** One step of a run's chain, linked like the run's own caller. */
+export function RunTraceStepBadge({ step }: { step: RunTraceStep }) {
+  if (step.kind === "account") {
+    return (
+      <AccountBadge
+        actorKind={step.actorKind}
+        actorId={step.actorId}
+        name={step.name}
+      />
+    );
+  }
+  if (step.kind === "hidden") {
+    return (
+      <EntityBadge
+        kind="hiddenAgent"
+        name="One you can't open"
+        details="You don't have access to this Agent, so what started it stays hidden too."
+      />
+    );
+  }
+  return <CallerBadge caller={step} />;
+}
+
+// ===
+
+const CHAT_KINDS = {
+  slack: "slack",
+  "ms-teams": "msTeams",
+  telegram: "telegram",
+  jira: "jira",
+} as const satisfies Record<
+  Extract<RunCaller, { kind: "chat" }>["provider"],
+  EntityKind
+>;
+
+function CallerBadge({
+  caller,
+  compact = false,
+}: {
+  caller: RunCaller;
+  compact?: boolean;
+}) {
+  switch (caller.kind) {
+    case "agent":
+      return (
+        <EntityBadge
+          kind="agent"
+          name={caller.agentName}
+          href={`/agents/${caller.agentId}?${new URLSearchParams({ section: "runs", run: caller.runId })}`}
+          compact={compact}
+          details={
+            <span>
+              Started this from its run{" "}
+              <span className="font-medium text-foreground">
+                {caller.runTitle}
+              </span>
+              . Opens that run.
+            </span>
+          }
+        />
+      );
+    case "githubWorkflow":
+      return (
+        <EntityBadge
+          kind="githubWorkflow"
+          name={workflowFileName(caller.workflowRef)}
+          href={caller.url ?? undefined}
+          external
+          compact={compact}
+          details={<span className="break-all">{caller.workflowRef}</span>}
+        />
+      );
+    case "chat": {
+      const channel = caller.channelName ?? caller.channelId;
+      return (
+        <EntityBadge
+          kind={CHAT_KINDS[caller.provider]}
+          name={caller.provider === "slack" ? `#${channel}` : channel}
+          // Without a stable link to the thread, open the channel's setup.
+          href={caller.url ?? `/settings/messaging-channels/${caller.provider}`}
+          external={Boolean(caller.url)}
+          compact={compact}
+          details={
+            caller.url
+              ? "A message in this channel started the chain. Opens its thread."
+              : "A message in this channel started the chain. Opens the channel's setup."
+          }
+        />
+      );
+    }
+    case "email":
+      return (
+        <EntityBadge
+          kind="email"
+          name={caller.subject ?? caller.fromAddress}
+          compact={compact}
+          details={<span className="break-all">From {caller.fromAddress}</span>}
+        />
+      );
+    case "schedule":
+      return (
+        <EntityBadge
+          kind="schedule"
+          name={caller.triggerName}
+          href={
+            caller.projectId
+              ? `/projects/${caller.projectId}/schedules/${caller.triggerId}`
+              : `/agents/${caller.agentId}#agent-schedules`
+          }
+          compact={compact}
+          details="Ran on this schedule. Opens the schedule and its runs."
+        />
+      );
+  }
+}
+
+function AccountBadge({
+  actorKind,
+  actorId,
+  name,
+  compact = false,
+}: {
+  actorKind: RunCallerFields["actorKind"];
+  actorId: string;
+  name: string | null;
+  compact?: boolean;
+}) {
+  if (actorKind === "serviceAccount") {
+    return (
+      <EntityBadge
+        kind="serviceAccount"
+        name={name ?? "Service account"}
+        href={`/settings/service-accounts/${actorId}`}
+        compact={compact}
+      />
+    );
+  }
+  const [kind, fallbackName] = ACCOUNT_KINDS[actorKind];
+  return (
+    <EntityBadge kind={kind} name={name ?? fallbackName} compact={compact} />
+  );
+}
+
+const ACCOUNT_KINDS = {
+  user: ["person", "Unknown user"],
+  team: ["team", "A team"],
+  organization: ["organization", "Your organization"],
+  oauthClient: ["oauthClient", "An OAuth client"],
+  system: ["system", "Automation"],
+  serviceAccount: ["serviceAccount", "Service account"],
+} as const satisfies Record<
+  RunCallerFields["actorKind"],
+  readonly [EntityKind, string]
+>;
 
 /** `owner/repo/.github/workflows/triage.yml@refs/heads/main` → `triage.yml`. */
 function workflowFileName(workflowRef: string): string {

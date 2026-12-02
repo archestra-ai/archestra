@@ -3133,7 +3133,11 @@ export class ChatOpsManager {
    */
   private async startAgentRuntimeRun(params: {
     agent: { id: string; name: string };
-    binding: { id: string; organizationId: string };
+    binding: {
+      id: string;
+      organizationId: string;
+      channelName?: string | null;
+    };
     message: IncomingChatMessage;
     provider: ChatOpsProvider;
     fullMessage: string;
@@ -3301,6 +3305,15 @@ export class ChatOpsManager {
           source: CHATOPS_PROVIDER_SOURCES[provider.providerId],
           routeCategory: RouteCategory.CHATOPS,
           completionTarget,
+          startedVia: {
+            kind: "chat",
+            provider: provider.providerId,
+            bindingId: binding.id,
+            channelId: message.channelId,
+            channelName: binding.channelName ?? null,
+            workspaceId: message.workspaceId,
+            threadId,
+          },
           ephemeralExecutionPrefix,
           ...(acknowledgeSession && {
             onRuntimeSessionCreated: async ({ taskId, workspaceId }) => {

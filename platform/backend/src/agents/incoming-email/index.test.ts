@@ -948,6 +948,11 @@ describe("processIncomingEmail with sendReply option", () => {
             toAddress: email.toAddress,
             subject: email.subject,
           },
+          startedVia: {
+            kind: "email",
+            fromAddress: email.fromAddress,
+            subject: email.subject,
+          },
         }),
       }),
     );

@@ -3,11 +3,24 @@ import ServiceAccountFederatedCredentialModel from "@/models/service-account-fed
 import type {
   AgentRunCaller,
   AgentRunStartedVia,
+  AgentRunTrace,
   SelectServiceAccountToken,
 } from "@/types";
 
 const GITHUB_ACTIONS_OIDC_ISSUER =
   "https://token.actions.githubusercontent.com";
+
+/** Deep enough for any real delegation chain; a longer one is cut short. */
+const MAX_TRACE_HOPS = 10;
+
+/** The Agent run whose session started another, as the run model reads it. */
+type CallerRun = {
+  agentId: string;
+  agentName: string;
+  runId: string;
+  runTitle: string;
+  workloadName: string;
+};
 
 /**
  * How a run start arrived, when it carried more than the account behind it.
@@ -33,18 +46,14 @@ export async function startedViaForToken(params: {
 }
 
 /**
- * Each run's most specific stored caller: the Agent run that started it when
- * the viewer can read that Agent, else how the start arrived. Null leaves the
- * run to the account that started it.
+ * Each run's most specific stored caller: the Agent run that started its
+ * session when the viewer can read that Agent, else what its start recorded.
+ * Null leaves the run to the account that started it.
  */
 export async function resolveRunCallers<
   T extends {
-    callerRun: {
-      agentId: string;
-      agentName: string;
-      runId: string;
-      runTitle: string;
-    } | null;
+    agentId: string;
+    callerRun: CallerRun | null;
     startedVia: AgentRunStartedVia | null;
   },
 >(params: {
@@ -56,27 +65,137 @@ export async function resolveRunCallers<
     caller: AgentRunCaller | null;
   })[]
 > {
-  const callerAgentIds = [
-    ...new Set(params.runs.flatMap((run) => run.callerRun?.agentId ?? [])),
-  ];
+  const canRead = agentReadabilityChecker(params);
   const readable = new Set<string>();
-  for (const agentId of callerAgentIds) {
-    const agent = await AgentModel.findById(agentId, params.userId, true);
-    if (agent?.organizationId === params.organizationId) readable.add(agentId);
+  for (const agentId of new Set(
+    params.runs.flatMap((run) => run.callerRun?.agentId ?? []),
+  )) {
+    if (await canRead(agentId)) readable.add(agentId);
   }
   return params.runs.map(({ callerRun, startedVia, ...run }) => ({
     ...run,
     caller:
       callerRun && readable.has(callerRun.agentId)
-        ? { kind: "agent" as const, ...callerRun }
+        ? agentCaller(callerRun)
         : startedVia
-          ? {
-              kind: "githubWorkflow" as const,
-              workflowRef: startedVia.workflowRef,
-              url: githubWorkflowUrl(startedVia.workflowRef),
-            }
+          ? startedViaCaller(startedVia, run.agentId)
           : null,
   }));
+}
+
+/**
+ * Everything that led to a run's session, walked up one session at a time:
+ * each Agent run that started the next, then what started the first of them.
+ * The walk stops at the first Agent the viewer cannot read, so a hidden
+ * Agent never reveals what started it.
+ */
+async function resolveRunTrace(params: {
+  workloadName: string;
+  userId: string;
+  organizationId: string;
+}): Promise<AgentRunTrace> {
+  const canRead = agentReadabilityChecker(params);
+  const steps: AgentRunTrace["steps"] = [];
+  const seen = new Set<string>();
+  let workloadName = params.workloadName;
+  for (let hop = 0; hop < MAX_TRACE_HOPS; hop++) {
+    seen.add(workloadName);
+    const session = await AgentRunModel.findSessionProvenance({
+      organizationId: params.organizationId,
+      workloadName,
+    });
+    if (!session) return { steps, truncated: false };
+    const { callerRun } = session;
+    if (!callerRun) {
+      steps.unshift(
+        session.startedVia
+          ? startedViaCaller(session.startedVia, session.agentId)
+          : { kind: "account", ...session.account },
+      );
+      return { steps, truncated: false };
+    }
+    if (!(await canRead(callerRun.agentId))) {
+      steps.unshift({ kind: "hidden" });
+      return { steps, truncated: false };
+    }
+    steps.unshift(agentCaller(callerRun));
+    // Sessions cannot start their own ancestors, but a loop must not spin.
+    if (seen.has(callerRun.workloadName)) return { steps, truncated: true };
+    workloadName = callerRun.workloadName;
+  }
+  return { steps, truncated: true };
+}
+
+/** One run's chain, and its caller: the step right before it. */
+export async function resolveRunProvenance(params: {
+  workloadName: string;
+  userId: string;
+  organizationId: string;
+}): Promise<{ caller: AgentRunCaller | null; trace: AgentRunTrace }> {
+  const trace = await resolveRunTrace(params);
+  const last = trace.steps.at(-1);
+  return {
+    caller:
+      last && last.kind !== "account" && last.kind !== "hidden" ? last : null,
+    trace,
+  };
+}
+
+/** The Slack thread a chat start names, in the browser. */
+export function slackThreadUrl(thread: {
+  workspaceId: string | null;
+  channelId: string;
+  threadId: string;
+}): string | null {
+  if (!thread.workspaceId) return null;
+  const channel = encodeURIComponent(thread.channelId);
+  return `https://app.slack.com/client/${encodeURIComponent(thread.workspaceId)}/${channel}/thread/${channel}-${encodeURIComponent(thread.threadId)}`;
+}
+
+// ===
+
+function agentCaller({
+  workloadName: _workloadName,
+  ...run
+}: CallerRun): AgentRunCaller {
+  return { kind: "agent", ...run };
+}
+
+function startedViaCaller(
+  startedVia: AgentRunStartedVia,
+  agentId: string,
+): AgentRunCaller {
+  switch (startedVia.kind) {
+    case "githubWorkflow":
+      return {
+        kind: "githubWorkflow",
+        workflowRef: startedVia.workflowRef,
+        url: githubWorkflowUrl(startedVia.workflowRef),
+      };
+    case "chat":
+      return {
+        kind: "chat",
+        provider: startedVia.provider,
+        channelId: startedVia.channelId,
+        channelName: startedVia.channelName,
+        url:
+          startedVia.provider === "slack" ? slackThreadUrl(startedVia) : null,
+      };
+    case "email":
+      return {
+        kind: "email",
+        fromAddress: startedVia.fromAddress,
+        subject: startedVia.subject,
+      };
+    case "schedule":
+      return {
+        kind: "schedule",
+        triggerId: startedVia.triggerId,
+        triggerName: startedVia.triggerName,
+        projectId: startedVia.projectId,
+        agentId,
+      };
+  }
 }
 
 /**
@@ -93,14 +212,20 @@ function githubWorkflowUrl(workflowRef: string): string | null {
   return `https://github.com/${owner}/${repo}/blob/${ref}/${path}`;
 }
 
-/** One run's caller, as `resolveRunCallers` names it. */
-export async function resolveRunCaller(params: {
-  taskId: string;
+/** Whether the viewer may open an Agent, as the run list decides it. */
+function agentReadabilityChecker(params: {
   userId: string;
   organizationId: string;
-}): Promise<AgentRunCaller | null> {
-  const facts = await AgentRunModel.findCallerFacts(params);
-  if (!facts) return null;
-  const [resolved] = await resolveRunCallers({ ...params, runs: [facts] });
-  return resolved.caller;
+}) {
+  const cache = new Map<string, Promise<boolean>>();
+  return (agentId: string) => {
+    let readable = cache.get(agentId);
+    if (!readable) {
+      readable = AgentModel.findById(agentId, params.userId, true).then(
+        (agent) => agent?.organizationId === params.organizationId,
+      );
+      cache.set(agentId, readable);
+    }
+    return readable;
+  };
 }

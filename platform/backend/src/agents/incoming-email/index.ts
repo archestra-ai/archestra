@@ -864,6 +864,11 @@ ${formattedHistory}
           sessionId: buildEmailSessionId(email.conversationId),
           source: "email",
           routeCategory: RouteCategory.EMAIL,
+          startedVia: {
+            kind: "email",
+            fromAddress: email.fromAddress,
+            subject: email.subject ?? null,
+          },
           completionTarget: shouldSendReply
             ? {
                 type: "email",

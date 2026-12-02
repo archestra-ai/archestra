@@ -27,6 +27,7 @@ import {
   RunCallerBadge,
   type RunCallerFields,
 } from "@/components/agent-pages/run-caller-badge";
+import { RunTrace } from "@/components/agent-pages/run-trace";
 import { AgentRunHeader } from "@/components/agent-run-header";
 import { AgentRunLiveness } from "@/components/agent-run-liveness";
 import {
@@ -593,6 +594,16 @@ export function AgentRunChatSession({
                     })}
                   </dd>
                 </div>
+                {run.trace && run.trace.steps.length > 1 && (
+                  <div className="col-span-2 min-w-0">
+                    <dt className="mb-2 text-xs text-muted-foreground">
+                      How it started
+                    </dt>
+                    <dd className="min-w-0">
+                      <RunTrace trace={run.trace} runTitle={run.title} />
+                    </dd>
+                  </div>
+                )}
                 <div className="col-span-2">
                   <dt className="mb-2 text-xs text-muted-foreground">Run ID</dt>
                   <dd>

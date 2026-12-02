@@ -23,6 +23,7 @@ import { PreparedQuery } from "@/database/prepared-query";
 import { createPaginatedResult } from "@/database/utils/pagination";
 import { agentRunLlmSessionId } from "@/services/agent-runtime/runtime-contract";
 import type {
+  AgentRunActorKind,
   AgentRunFailure,
   AgentRunListItem,
   AgentRunRecord,
@@ -148,42 +149,59 @@ class AgentRunModel {
    * later may re-point a run at another session.
    */
   /** What a run stored about its caller, for `resolveRunCallers`. */
-  static async findCallerFacts(params: {
-    taskId: string;
+  /**
+   * What started a run's session, read across its turns: the Agent run whose
+   * session started it, what its start recorded, and the account behind its
+   * first turn. A follow-up turn records none of this itself, so it belongs
+   * to the session, not the turn.
+   */
+  static async findSessionProvenance(params: {
     organizationId: string;
+    workloadName: string;
   }): Promise<{
+    /** The session's Agent. */
+    agentId: string;
     callerRun: AgentRunCallerRun | null;
     startedVia: AgentRunStartedVia | null;
+    account: {
+      actorKind: AgentRunActorKind;
+      actorId: string;
+      name: string | null;
+    };
   } | null> {
+    const runs = schema.agentRunsTable;
     const [row] = await db
       .select({
         callerRun: callerRunExpression(),
-        startedVia: schema.agentRunsTable.startedVia,
+        startedVia: sessionStartedViaExpression(),
+        agentId: runs.agentId,
+        actorKind: runs.actorKind,
+        actorId: runs.actorId,
+        name: sql<
+          string | null
+        >`coalesce(${schema.usersTable.name}, ${schema.serviceAccountsTable.name})`,
       })
-      .from(schema.agentRunsTable)
-      .where(
+      .from(runs)
+      .leftJoin(schema.usersTable, eq(runs.actorUserId, schema.usersTable.id))
+      .leftJoin(
+        schema.serviceAccountsTable,
         and(
-          eq(schema.agentRunsTable.taskId, params.taskId),
-          eq(schema.agentRunsTable.organizationId, params.organizationId),
+          eq(runs.actorKind, "serviceAccount"),
+          sql`${runs.actorId} = ${schema.serviceAccountsTable.id}::text`,
+          eq(runs.organizationId, schema.serviceAccountsTable.organizationId),
         ),
       )
-      .limit(1);
-    return row ?? null;
-  }
-
-  static async setStartedVia(params: {
-    taskId: string;
-    startedVia: AgentRunStartedVia;
-  }): Promise<void> {
-    await db
-      .update(schema.agentRunsTable)
-      .set({ startedVia: params.startedVia })
       .where(
         and(
-          eq(schema.agentRunsTable.taskId, params.taskId),
-          isNull(schema.agentRunsTable.startedVia),
+          eq(runs.organizationId, params.organizationId),
+          eq(runs.workloadName, params.workloadName),
         ),
-      );
+      )
+      .orderBy(asc(runs.startedAt), asc(runs.id))
+      .limit(1);
+    if (!row) return null;
+    const { agentId, callerRun, startedVia, ...account } = row;
+    return { agentId, callerRun, startedVia, account };
   }
 
   static async setOriginLlmSessionId(params: {
@@ -868,6 +886,7 @@ class AgentRunModel {
           string | null
         >`coalesce(${schema.usersTable.name}, ${schema.serviceAccountsTable.name})`,
         callerRun: callerRunExpression(),
+        startedVia: sessionStartedViaExpression(),
         // SPDX-SnippetBegin
         // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
         // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -1465,31 +1484,53 @@ type AgentRunCallerRun = {
   agentName: string;
   runId: string;
   runTitle: string;
+  /** The calling run's own LLM session, to look one hop further up. */
+  workloadName: string;
 };
 
+// Outer columns below are spelled out with their table: in a query without
+// joins Drizzle leaves `${column}` bare, which would bind inside the subquery.
+
 /**
- * The run whose LLM session started this one: the latest turn of that session
- * to begin before this run did. Null when the origin was no Agent run, such as
- * a laptop client's session.
+ * The run whose LLM session started this run's session: for the session's
+ * first turn that recorded an origin, the latest turn of the origin session
+ * to begin before it. Null when the origin was no Agent run, such as a laptop
+ * client's session.
  */
 function callerRunExpression() {
-  // Outer columns are spelled out with their table: in a query without joins
-  // Drizzle leaves `${column}` bare, which would bind to `caller` here.
   return sql<AgentRunCallerRun | null>`(
     SELECT json_build_object(
       'agentId', caller.agent_id,
       'agentName', caller_agent.name,
       'runId', coalesce(caller_workspace.id, caller.task_id),
-      'runTitle', caller.title
+      'runTitle', caller.title,
+      'workloadName', caller.workload_name
     )
-    FROM agent_runs caller
+    FROM agent_runs origin_turn
+    JOIN agent_runs caller
+      ON caller.organization_id = origin_turn.organization_id
+      AND caller.workload_name = origin_turn.origin_llm_session_id
+      AND caller.started_at <= origin_turn.started_at
     JOIN agents caller_agent ON caller_agent.id = caller.agent_id
     LEFT JOIN agent_workspaces caller_workspace
       ON caller_workspace.workload_name = caller.workload_name
-    WHERE caller.organization_id = agent_runs.organization_id
-      AND caller.workload_name = agent_runs.origin_llm_session_id
-      AND caller.started_at <= agent_runs.started_at
-    ORDER BY caller.started_at DESC
+    WHERE origin_turn.organization_id = agent_runs.organization_id
+      AND origin_turn.workload_name = agent_runs.workload_name
+      AND origin_turn.origin_llm_session_id IS NOT NULL
+    ORDER BY origin_turn.started_at ASC, caller.started_at DESC
+    LIMIT 1
+  )`;
+}
+
+/** What the session's first turn to record a start recorded. */
+function sessionStartedViaExpression() {
+  return sql<AgentRunStartedVia | null>`(
+    SELECT turn.started_via
+    FROM agent_runs turn
+    WHERE turn.organization_id = agent_runs.organization_id
+      AND turn.workload_name = agent_runs.workload_name
+      AND turn.started_via IS NOT NULL
+    ORDER BY turn.started_at ASC
     LIMIT 1
   )`;
 }

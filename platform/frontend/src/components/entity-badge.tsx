@@ -4,11 +4,18 @@ import {
   ArrowUpRight,
   Bot,
   Building2,
+  CalendarClock,
   Cpu,
+  EyeOff,
   Github,
   KeyRound,
   type LucideIcon,
+  Mail,
+  MessagesSquare,
+  Send,
   ServerCog,
+  Slack,
+  SquareKanban,
   User,
   Users,
 } from "lucide-react";
@@ -32,6 +39,13 @@ const ENTITY_KINDS = {
   oauthClient: { label: "OAuth client", icon: KeyRound },
   system: { label: "System", icon: Cpu },
   githubWorkflow: { label: "GitHub Actions", icon: Github },
+  slack: { label: "Slack", icon: Slack },
+  msTeams: { label: "Teams", icon: MessagesSquare },
+  telegram: { label: "Telegram", icon: Send },
+  jira: { label: "Jira", icon: SquareKanban },
+  email: { label: "Email", icon: Mail },
+  schedule: { label: "Schedule", icon: CalendarClock },
+  hiddenAgent: { label: "Agent", icon: EyeOff },
 } satisfies Record<string, { label: string; icon: LucideIcon }>;
 
 export type EntityKind = keyof typeof ENTITY_KINDS;

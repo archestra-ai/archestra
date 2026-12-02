@@ -22,7 +22,7 @@ import { useAppName } from "@/lib/hooks/use-app-name";
 import { useTeamLimitAccess } from "@/lib/limits-access";
 import { useProxyLabelKeys } from "@/lib/proxy-label-costs.query";
 import { cn } from "@/lib/utils/tailwind";
-import { useAgentUsageRows } from "./agent-usage.query";
+import { useAgentUsageTiles } from "./agent-usage.query";
 import {
   DIM_IDS,
   DIMS,
@@ -197,14 +197,8 @@ export default function CostExplorer() {
   // Sessions, tool calls and active agents come from the agent usage endpoint, which a
   // team admin without organization-wide access cannot read.
   const showAgentTiles = !teamScoped;
-  const agentUsageByDay = useAgentUsageRows({
+  const agentTiles = useAgentUsageTiles({
     timeframe,
-    groupBy: ["day"],
-    enabled: ready && showAgentTiles,
-  });
-  const activeAgents = useAgentUsageRows({
-    timeframe,
-    groupBy: ["agent"],
     enabled: ready && showAgentTiles,
   });
   const statistics = useCostStatistics({
@@ -513,18 +507,18 @@ export default function CostExplorer() {
           <>
             <KpiTile
               label="Agent sessions"
-              value={formatCompact(agentUsageByDay.data?.totals.sessions ?? 0)}
+              value={formatCompact(agentTiles.data?.totals.sessions ?? 0)}
               caption="Started with agents and external clients"
-              series={agentUsageByDay.data?.data.map((day) => day.sessions)}
-              pending={agentUsageByDay.isPending}
+              series={agentTiles.data?.sessionsSeries}
+              pending={agentTiles.isPending}
               colorClass="text-chart-5"
             />
             <KpiTile
               label="Tool calls"
-              value={formatCompact(agentUsageByDay.data?.totals.toolCalls ?? 0)}
+              value={formatCompact(agentTiles.data?.totals.toolCalls ?? 0)}
               caption="MCP tool calls in selected period"
-              series={agentUsageByDay.data?.data.map((day) => day.toolCalls)}
-              pending={agentUsageByDay.isPending}
+              series={agentTiles.data?.toolCallsSeries}
+              pending={agentTiles.isPending}
               colorClass="text-chart-4"
             />
           </>
@@ -533,8 +527,8 @@ export default function CostExplorer() {
           label="Active people"
           value={String(kpis.people.value)}
           caption={
-            showAgentTiles && activeAgents.data
-              ? `${activeAgents.data.data.length} agents and external clients in use`
+            showAgentTiles && agentTiles.data
+              ? `${agentTiles.data.activeAgents} agents and external clients in use`
               : `Using ${appName} in selected period`
           }
           pending={kpis.isPeoplePending}

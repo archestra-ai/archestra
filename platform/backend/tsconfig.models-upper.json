@@ -16,6 +16,7 @@
     "src/auth/plugin-permissions.ts",
     "src/auth/request-lookups.ts",
     "src/auth/skill-permissions.ts",
+    "src/models/agent-usage-statistics.ts",
     "src/models/app.ts",
     "src/models/conversation-enabled-tool.ts",
     "src/models/conversation.ts",

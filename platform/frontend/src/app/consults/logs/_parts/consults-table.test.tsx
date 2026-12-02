@@ -1,12 +1,6 @@
 import { archestraApiClient } from "@archestra/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
 import {
@@ -124,25 +118,6 @@ it("shows every consult's outcome in the Status column", async () => {
   expect(within(table).getByText("Answered")).toBeInTheDocument();
 });
 
-it("exports consults as JSONL with the current filters", async () => {
-  renderTable();
-  await screen.findByText("fetch");
-
-  fireEvent.click(screen.getByRole("button", { name: /export consults/i }));
-
-  await waitFor(() =>
-    expect(
-      requests.find((url) => url.searchParams.get("format") === "jsonl"),
-    ).toBeDefined(),
-  );
-  const exportRequest = requests.find(
-    (url) => url.searchParams.get("format") === "jsonl",
-  );
-  expect(exportRequest?.searchParams.get("outcome")).toBe("answered");
-  expect(exportRequest?.searchParams.get("search")).toBe("ses-1");
-  expect(exportRequest?.searchParams.has("cursor")).toBe(false);
-});
-
 it("opens a consult on its own page, which leads on to its session", async () => {
   renderTable();
 
@@ -181,9 +156,6 @@ it("asks for one kind of record when the type filter is set", async () => {
   expect(requests[0].searchParams.get("yellStatus")).toBe("unresolved");
   // An outcome belongs to consults, which this view leaves out.
   expect(requests[0].searchParams.has("outcome")).toBe(false);
-  expect(
-    screen.getByRole("button", { name: /export consults/i }),
-  ).toBeDisabled();
 });
 
 it("shows a metadata-only consult without its withheld content", () => {

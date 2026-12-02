@@ -611,11 +611,11 @@ describe("CopilotOrganizationConnectDialog", () => {
         /The App can only make Copilot requests, billed to my-org/,
       ),
     ).toHaveTextContent(
-      "The App can only make Copilot requests, billed to my-org. Set a spending cap in Costs & Limits.",
+      "The App can only make Copilot requests, billed to my-org. Set a spending cap in Cost Management.",
     );
     expect(
-      screen.getByRole("link", { name: "Costs & Limits" }),
-    ).toHaveAttribute("href", "/llm/costs");
+      screen.getByRole("link", { name: "Cost Management" }),
+    ).toHaveAttribute("href", "/llm/limits");
     await user.click(
       screen.getByRole("button", { name: /Use an App I already have/ }),
     );

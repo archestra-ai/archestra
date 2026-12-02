@@ -168,6 +168,48 @@ class BackportTests(unittest.TestCase):
         self.assertIn("conflicts", self.bot.comments[0]["body"])
         self.assertEqual(self.git("ls-remote", "--heads", "origin", "refs/heads/backport/*"), "")
 
+    def diverge_stable(self):
+        self.git("checkout", "-b", "stable", "origin/release/1.3")
+        (self.repo / "feature.txt").write_text("stable changed independently\n")
+        self.commit("fix: stable divergence")
+        self.git("push", "origin", "HEAD:release/1.3")
+        self.git("checkout", "main")
+
+    def test_conflict_is_handed_to_the_agent_once(self):
+        self.diverge_stable()
+        self.bot.agent_enabled = True
+        self.bot.poll()
+        self.assertEqual(self.bot.agent_requests, [{
+            "pull_request": 42, "target": "release/1.3", "commit": self.pr["merge_commit_sha"],
+            "merge_commit": False, "comment_id": 1}])
+        # backport-fixer.py claims the comment once the run starts; later scans
+        # leave the agent's progress alone and request no second run.
+        claimed = self.bot.comments[0]["body"].replace("\n", f"\n{backport.AGENT_MARKER}\n", 1)
+        self.bot.comments[0]["body"] = claimed
+        self.bot.agent_requests = []
+        self.bot.poll()
+        self.bot.run(42)
+        self.assertEqual(self.bot.agent_requests, [])
+        self.assertEqual(self.bot.comments[0]["body"], claimed)
+        self.assertEqual(len(self.bot.comments), 1)
+
+    def test_restart_replaces_the_agent_run(self):
+        self.diverge_stable()
+        self.bot.agent_enabled = True
+        self.bot.run(42)
+        self.bot.comments[0]["body"] += f"\n{backport.AGENT_MARKER}"
+        self.bot.agent_requests = []
+        self.bot.restart_agent = True
+        self.bot.run(42)
+        self.assertEqual(len(self.bot.agent_requests), 1)
+        self.assertNotIn(backport.AGENT_MARKER, self.bot.comments[0]["body"])
+
+    def test_conflict_requests_no_agent_when_disabled(self):
+        self.diverge_stable()
+        self.bot.poll()
+        self.assertEqual(self.bot.agent_requests, [])
+        self.assertIn("conflicts", self.bot.comments[0]["body"])
+
     def test_schema_changes_are_not_automatically_backported(self):
         schema = self.repo / "platform/backend/src/database/migrations/0001_change.sql"
         schema.parent.mkdir(parents=True)

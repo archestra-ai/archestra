@@ -6,6 +6,8 @@ workflows:
     '.github/workflows/backport.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/create-github-app-token@v3.4.0'
+        - 'archestra-ai/.github@v1.32.0'
+        - 'google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db'
     '.github/workflows/benchmark.yml':
         - 'actions/checkout@v7.0.1'
         - 'archestra-ai/.github@v1.32.0'

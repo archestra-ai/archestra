@@ -190,6 +190,10 @@ export const TOOL_PERMISSIONS: Record<
   delete_limit: { resource: "llmLimit", action: "delete" },
   get_agent_token_usage: { resource: "llmLimit", action: "read" },
   get_llm_proxy_token_usage: { resource: "llmLimit", action: "read" },
+  // auditLog:read shows the caller their own actions; the service widens
+  // the view for auditLog:admin, as the routes do.
+  list_audit_logs: { resource: "auditLog", action: "read" },
+  get_audit_log: { resource: "auditLog", action: "read" },
   list_llm_interactions: { resource: "log", action: "read" },
   get_llm_interaction: { resource: "log", action: "read" },
   list_llm_sessions: { resource: "log", action: "read" },

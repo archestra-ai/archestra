@@ -27,6 +27,8 @@ export const TOOL_ROUTE_TWINS: Partial<
   create_service_account: [RouteId.CreateServiceAccount],
   update_service_account: [RouteId.UpdateServiceAccount],
   delete_service_account: [RouteId.DeleteServiceAccount],
+  list_audit_logs: [RouteId.GetAuditLogs],
+  get_audit_log: [RouteId.GetAuditLog],
   list_hooks: [RouteId.GetHooks],
   create_hook: [RouteId.CreateHook],
   update_hook: [RouteId.UpdateHook],

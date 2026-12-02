@@ -91,6 +91,8 @@ export const TOOL_DELETE_LIMIT_SHORT_NAME = "delete_limit";
 export const TOOL_GET_AGENT_TOKEN_USAGE_SHORT_NAME = "get_agent_token_usage";
 export const TOOL_GET_LLM_PROXY_TOKEN_USAGE_SHORT_NAME =
   "get_llm_proxy_token_usage";
+export const TOOL_LIST_AUDIT_LOGS_SHORT_NAME = "list_audit_logs";
+export const TOOL_GET_AUDIT_LOG_SHORT_NAME = "get_audit_log";
 export const TOOL_LIST_LLM_INTERACTIONS_SHORT_NAME = "list_llm_interactions";
 export const TOOL_GET_LLM_INTERACTION_SHORT_NAME = "get_llm_interaction";
 export const TOOL_LIST_LLM_SESSIONS_SHORT_NAME = "list_llm_sessions";
@@ -353,6 +355,8 @@ export const ARCHESTRA_TOOL_SHORT_NAMES = [
   TOOL_DELETE_LIMIT_SHORT_NAME,
   TOOL_GET_AGENT_TOKEN_USAGE_SHORT_NAME,
   TOOL_GET_LLM_PROXY_TOKEN_USAGE_SHORT_NAME,
+  TOOL_LIST_AUDIT_LOGS_SHORT_NAME,
+  TOOL_GET_AUDIT_LOG_SHORT_NAME,
   TOOL_LIST_LLM_INTERACTIONS_SHORT_NAME,
   TOOL_GET_LLM_INTERACTION_SHORT_NAME,
   TOOL_LIST_LLM_SESSIONS_SHORT_NAME,
@@ -603,6 +607,8 @@ export const ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME: Record<
   delete_limit: "limits",
   get_agent_token_usage: "limits",
   get_llm_proxy_token_usage: "limits",
+  list_audit_logs: "logs",
+  get_audit_log: "logs",
   list_llm_interactions: "logs",
   get_llm_interaction: "logs",
   list_llm_sessions: "logs",

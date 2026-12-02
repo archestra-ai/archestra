@@ -64,6 +64,10 @@ import {
 } from "./app-llm";
 import { toolEntries as appToolEntries, tools as appTools } from "./apps";
 import { captureToolAuditBefore, recordToolAudit } from "./audit";
+import {
+  toolEntries as auditLogToolEntries,
+  tools as auditLogTools,
+} from "./audit-logs";
 import { archestraMcpBranding } from "./branding";
 import { toolEntries as chatToolEntries, tools as chatTools } from "./chat";
 import {
@@ -217,6 +221,7 @@ function getToolEntries(): Partial<
       ...roleToolEntries,
       ...serviceAccountToolEntries,
       ...limitToolEntries,
+      ...auditLogToolEntries,
       ...logToolEntries,
       ...toolAssignmentToolEntries,
       ...knowledgeManagementToolEntries,
@@ -259,6 +264,7 @@ function getAllTools(): (typeof identityTools)[number][] {
       ...roleTools,
       ...serviceAccountTools,
       ...limitTools,
+      ...auditLogTools,
       ...logTools,
       ...toolAssignmentTools,
       ...knowledgeManagementTools,

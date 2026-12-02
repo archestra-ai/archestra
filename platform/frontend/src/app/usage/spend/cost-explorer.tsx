@@ -774,6 +774,7 @@ export default function CostExplorer() {
             ) : view === "summary" ? (
               <SummaryTable
                 group={q.group}
+                split={hasSplit ? q.split : undefined}
                 timeframe={timeframe}
                 cube={cube}
                 metric={q.metric}
@@ -786,6 +787,7 @@ export default function CostExplorer() {
             ) : (
               <PivotTable
                 group={q.group}
+                split={hasSplit ? q.split : undefined}
                 cube={cube}
                 metric={q.metric}
                 dimLabel={q.group === "time" ? "Scope" : dim.label}

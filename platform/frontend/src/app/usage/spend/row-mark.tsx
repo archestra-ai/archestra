@@ -123,20 +123,39 @@ const initialsOf = (name: string) =>
     .join("")
     .toUpperCase() || "?";
 
-/** A row's mark at swatch scale. */
-export function RowMarkIcon({ mark }: { mark: RowMark }) {
+/** Dimensions whose rows can carry a mark. */
+export const MARKED_DIMS = new Set([
+  "person",
+  "provider",
+  "model",
+  "client",
+  "agent",
+]);
+
+/**
+ * A row's mark at swatch scale; `sm` for the smaller text of split rows and
+ * column headers.
+ */
+export function RowMarkIcon({
+  mark,
+  size = "md",
+}: {
+  mark: RowMark;
+  size?: "sm" | "md";
+}) {
+  const px = size === "sm" ? 13 : 16;
   if (mark.type === "provider")
-    return <ProviderIcon provider={mark.provider} size={16} />;
+    return <ProviderIcon provider={mark.provider} size={px} />;
   if (mark.type === "client")
-    return <ClientIcon client={mark.client} size={16} />;
+    return <ClientIcon client={mark.client} size={px} />;
   if (mark.type === "agent")
     return (
-      <AgentIcon icon={mark.icon} size={16} fallbackType={mark.fallback} />
+      <AgentIcon icon={mark.icon} size={px} fallbackType={mark.fallback} />
     );
   return (
-    <Avatar className="size-5">
+    <Avatar className={size === "sm" ? "size-4" : "size-5"}>
       {mark.image && <AvatarImage src={mark.image} alt={mark.name} />}
-      <AvatarFallback className="text-[9px]">
+      <AvatarFallback className={size === "sm" ? "text-[7px]" : "text-[9px]"}>
         {initialsOf(mark.name)}
       </AvatarFallback>
     </Avatar>

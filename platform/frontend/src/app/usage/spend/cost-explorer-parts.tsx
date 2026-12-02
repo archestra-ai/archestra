@@ -58,7 +58,12 @@ import {
   encodeExplorerTable,
 } from "./explorer-url-state";
 
-import { type RowMark, RowMarkIcon, useRowMarks } from "./row-mark";
+import {
+  MARKED_DIMS,
+  type RowMark,
+  RowMarkIcon,
+  useRowMarks,
+} from "./row-mark";
 import { useExplorerUrlState } from "./use-explorer-url-state";
 
 export const PALETTE = [
@@ -705,10 +710,13 @@ export function SummaryTable({
   onDrilldown,
   timeframe,
   group,
+  split,
 }: {
   cube: Cube;
   /** The dimension rows stand for, to show its logo or avatar. */
   group?: string;
+  /** The dimension split rows stand for, likewise. */
+  split?: string;
   timeframe: StatisticsTimeFrame;
   metric: MetricId;
   dimLabel: string;
@@ -719,6 +727,8 @@ export function SummaryTable({
   onDrilldown?: (model: string) => void;
 }) {
   const markOf = useRowMarks(group);
+  const splitMarkOf = useRowMarks(split);
+  const splitMarked = !!split && MARKED_DIMS.has(split);
   const [table, setTable] = useExplorerUrlState({
     keys: EXPLORER_TABLE_URL_KEYS,
     decode: decodeExplorerTable,
@@ -949,8 +959,9 @@ export function SummaryTable({
                   r.children.slice(0, 12).map((c) => (
                     <tr key={c.key} className="border-b bg-muted/20 text-xs">
                       <td className="max-w-0 py-1.5 pr-3 pl-12 max-sm:sticky max-sm:left-0 max-sm:z-10 max-sm:bg-card">
-                        <span className="block truncate text-muted-foreground">
-                          {c.label}
+                        <span className="flex min-w-0 items-center gap-2 text-muted-foreground">
+                          {splitMarked && <SplitMark mark={splitMarkOf(c)} />}
+                          <span className="truncate">{c.label}</span>
                         </span>
                       </td>
                       {cube.extraCols.map((x) => (
@@ -1008,10 +1019,13 @@ export function PivotTable({
   focus,
   onToggle,
   group,
+  split,
 }: {
   cube: Cube;
   /** The dimension rows stand for, to show its logo or avatar. */
   group?: string;
+  /** The dimension split columns stand for, likewise. */
+  split?: string;
   metric: MetricId;
   dimLabel: string;
   bySplit: boolean;
@@ -1019,6 +1033,8 @@ export function PivotTable({
   onToggle: (key: string) => void;
 }) {
   const markOf = useRowMarks(group);
+  const colMarkOf = useRowMarks(bySplit ? split : undefined);
+  const colsMarked = bySplit && !!split && MARKED_DIMS.has(split);
   const cols = pivotColumns(cube, bySplit);
   const matrix = cube.rows.map((r) => pivotValues(r, cube, bySplit));
   const max = Math.max(1e-9, ...matrix.flat().map(Math.abs));
@@ -1043,7 +1059,14 @@ export function PivotTable({
                 title={c.label}
                 className="min-w-14 max-w-24 truncate border-b px-1.5 py-2 text-right font-medium whitespace-nowrap"
               >
-                {c.label}
+                {colsMarked ? (
+                  <span className="flex items-center justify-end gap-1">
+                    <SplitMark mark={colMarkOf(c)} />
+                    <span className="truncate">{c.label}</span>
+                  </span>
+                ) : (
+                  c.label
+                )}
               </th>
             ))}
             <th className="border-b border-l bg-card px-3 py-2 text-right font-medium sm:sticky sm:right-0 sm:z-10">
@@ -1499,5 +1522,16 @@ export function Segmented<T extends string>({
         </UnstyledButton>
       ))}
     </div>
+  );
+}
+
+/** A split value's mark, or a blank of its size so labels stay aligned. */
+function SplitMark({ mark }: { mark: RowMark | undefined }) {
+  return mark ? (
+    <span className="flex shrink-0">
+      <RowMarkIcon mark={mark} size="sm" />
+    </span>
+  ) : (
+    <span className="size-4 shrink-0" />
   );
 }

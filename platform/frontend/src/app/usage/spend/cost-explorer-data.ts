@@ -315,9 +315,9 @@ export const SAVED_VIEWS: { id: string; label: string; q: PivotQuery }[] = [
     q: { metric: "sessions", group: "agent", split: "none", chart: "bars" },
   },
   {
-    id: "sessions-agent-source",
-    label: "Sessions by agent and source",
-    q: { metric: "sessions", group: "agent", split: "source", chart: "bars" },
+    id: "sessions-agent-person",
+    label: "Sessions by agent and person",
+    q: { metric: "sessions", group: "agent", split: "person", chart: "bars" },
   },
   {
     id: "who",

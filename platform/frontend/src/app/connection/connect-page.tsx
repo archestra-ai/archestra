@@ -242,7 +242,7 @@ export function ConnectPage() {
                 size="sm"
                 className="shadow-xs dark:bg-background"
               >
-                <Link href="/usage?timeframe=30d&metric=sessions&group=agent&split=source">
+                <Link href="/usage?timeframe=30d&metric=sessions&group=agent&split=person&chart=bars&view=summary&columns=split&sort=total&direction=desc&rows=15">
                   <ChartColumn />
                   Statistics
                 </Link>

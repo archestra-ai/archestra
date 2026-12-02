@@ -864,7 +864,7 @@ describe("ConnectPage (no connect request)", () => {
       if (allowed) {
         expect(link).toHaveAttribute(
           "href",
-          "/usage?timeframe=30d&metric=sessions&group=agent&split=source",
+          "/usage?timeframe=30d&metric=sessions&group=agent&split=person&chart=bars&view=summary&columns=split&sort=total&direction=desc&rows=15",
         );
       } else {
         expect(link).not.toBeInTheDocument();

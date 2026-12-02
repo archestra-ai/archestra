@@ -90,14 +90,14 @@
 
   <!-- Top status pill: BEFORE -->
   <g class="phase-before">
-    <rect x="28" y="22" width="184" height="28" rx="14" fill="#f0e6dc" stroke="#e8d1c4"/>
+    <rect x="28" y="22" width="218" height="28" rx="14" fill="#f0e6dc" stroke="#e8d1c4"/>
     <circle cx="44" cy="36" r="4" fill="#877a72"/>
     <text x="56" y="40" font-size="11.5" font-weight="600" fill="#574f4a" letter-spacing="0.03em">WITHOUT AUTO ROUTING</text>
   </g>
 
   <!-- Top status pill: AFTER -->
   <g class="phase-after">
-    <rect x="28" y="22" width="228" height="28" rx="14" fill="#ffffff" stroke="#d97757" stroke-width="1.2"/>
+    <rect x="28" y="22" width="268" height="28" rx="14" fill="#ffffff" stroke="#d97757" stroke-width="1.2"/>
     <circle cx="44" cy="36" r="4" fill="#d97757"/>
     <text x="56" y="40" font-size="11.5" font-weight="600" fill="#d97757" letter-spacing="0.03em">WITH ARCHESTRA AUTO ROUTING</text>
   </g>
@@ -116,7 +116,7 @@
     <path d="M 244 316 C 370 316, 440 326, 562 326" stroke="#c8b4a9" stroke-width="2" class="flow-gray"/>
 
     <!-- Subtle label in the middle explaining the problem -->
-    <rect x="330" y="188" width="166" height="44" rx="10" fill="#f4e8e0" stroke="#e8d1c4"/>
+    <rect x="320" y="188" width="186" height="44" rx="10" fill="#f4e8e0" stroke="#e8d1c4"/>
     <text x="413" y="207" text-anchor="middle" font-size="12" font-weight="600" fill="#574f4a">Every session hardcoded</text>
     <text x="413" y="223" text-anchor="middle" font-size="11" fill="#877a72">to the frontier model</text>
   </g>
@@ -147,8 +147,8 @@
   <!-- Card 1: Easy -->
   <g filter="url(#cardShadow)">
     <rect x="28" y="92" width="216" height="72" rx="12" fill="#ffffff" stroke="#e8d1c4"/>
-    <rect x="42" y="106" width="44" height="18" rx="9" fill="#f0e6dc"/>
-    <text x="64" y="118.5" text-anchor="middle" font-size="10" font-weight="600" fill="#574f4a">SIMPLE</text>
+    <rect x="42" y="106" width="56" height="18" rx="9" fill="#f0e6dc"/>
+    <text x="70" y="118.5" text-anchor="middle" font-size="10" font-weight="600" fill="#574f4a">SIMPLE</text>
     <text x="42" y="140" font-size="13" font-weight="600" fill="#1e1c1a">"Fix a typo in README"</text>
     <text x="42" y="155" font-size="11" fill="#877a72">Quick edit · short session</text>
   </g>
@@ -156,8 +156,8 @@
   <!-- Card 2: Normal -->
   <g filter="url(#cardShadow)">
     <rect x="28" y="182" width="216" height="72" rx="12" fill="#ffffff" stroke="#e8d1c4"/>
-    <rect x="42" y="196" width="62" height="18" rx="9" fill="#f0e6dc"/>
-    <text x="73" y="208.5" text-anchor="middle" font-size="10" font-weight="600" fill="#574f4a">STANDARD</text>
+    <rect x="42" y="196" width="74" height="18" rx="9" fill="#f0e6dc"/>
+    <text x="79" y="208.5" text-anchor="middle" font-size="10" font-weight="600" fill="#574f4a">STANDARD</text>
     <text x="42" y="230" font-size="13" font-weight="600" fill="#1e1c1a">"Summarize Slack thread"</text>
     <text x="42" y="245" font-size="11" fill="#877a72">Everyday work · multi-turn</text>
   </g>
@@ -165,8 +165,8 @@
   <!-- Card 3: Smart -->
   <g filter="url(#cardShadow)">
     <rect x="28" y="280" width="216" height="72" rx="12" fill="#ffffff" stroke="#e8d1c4"/>
-    <rect x="42" y="294" width="54" height="18" rx="9" fill="#f0e6dc"/>
-    <text x="69" y="306.5" text-anchor="middle" font-size="10" font-weight="600" fill="#574f4a">COMPLEX</text>
+    <rect x="42" y="294" width="68" height="18" rx="9" fill="#f0e6dc"/>
+    <text x="76" y="306.5" text-anchor="middle" font-size="10" font-weight="600" fill="#574f4a">COMPLEX</text>
     <text x="42" y="328" font-size="13" font-weight="600" fill="#1e1c1a">"Refactor auth middleware"</text>
     <text x="42" y="343" font-size="11" fill="#877a72">Deep reasoning · heavy tools</text>
   </g>

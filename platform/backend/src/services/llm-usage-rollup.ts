@@ -16,37 +16,47 @@ import { LlmUsageRollupModel } from "@/models";
  *
  * With neither to do, it refreshes an hour rolled before the rollup kept
  * `run`, newest first, until none is left; Adoption reads those hours from raw
- * rows meanwhile.
+ * rows meanwhile. Last, it fills in the agent usage rows (session starts and
+ * tool calls) of hours rolled before those existed, newest first; agent usage
+ * reads those hours from raw rows meanwhile.
  */
 class LlmUsageRollupService {
   async run(
     params: { timeBudgetMs?: number; throttleRatio?: number } = {},
-  ): Promise<{ recomputed: number; rolled: number; refreshed: number }> {
+  ): Promise<{
+    recomputed: number;
+    rolled: number;
+    refreshed: number;
+    backfilled: number;
+  }> {
     const deadline = Date.now() + (params.timeBudgetMs ?? RUN_TIME_BUDGET_MS);
     const throttleRatio = params.throttleRatio ?? THROTTLE_RATIO;
     let recomputed = 0;
     let rolled = 0;
     let refreshed = 0;
+    let backfilled = 0;
 
     // Alternate the two kinds of work, so a stream of changes to rolled hours
     // cannot hold back rolling, nor rolling the changes.
     let rollFirst = false;
     while (Date.now() < deadline) {
       const started = Date.now();
-      const done: "rolled" | "recomputed" | "refreshed" | null =
+      const done: "rolled" | "recomputed" | "refreshed" | "backfilled" | null =
         (rollFirst
           ? (await this.roll()) || (await this.recompute())
           : (await this.recompute()) || (await this.roll())) ||
-        (await this.refresh());
+        (await this.refresh()) ||
+        (await this.backfill());
       if (!done) break;
       if (done === "rolled") rolled++;
       else if (done === "recomputed") recomputed++;
-      else refreshed++;
+      else if (done === "refreshed") refreshed++;
+      else backfilled++;
       rollFirst = done === "recomputed";
       const pause = (Date.now() - started) * throttleRatio;
       if (pause > 0) await sleep(pause);
     }
-    return { recomputed, rolled, refreshed };
+    return { recomputed, rolled, refreshed, backfilled };
   }
 
   private async recompute(): Promise<"recomputed" | null> {
@@ -61,6 +71,13 @@ class LlmUsageRollupService {
     if (!hour) return null;
     await LlmUsageRollupModel.refreshHour(hour);
     return "refreshed";
+  }
+
+  private async backfill(): Promise<"backfilled" | null> {
+    const hour = await LlmUsageRollupModel.nextHourWithoutAgentUsage();
+    if (!hour) return null;
+    await LlmUsageRollupModel.backfillAgentUsageHour(hour);
+    return "backfilled";
   }
 
   private async roll(): Promise<"rolled" | null> {

@@ -4,7 +4,16 @@ import {
   OAUTH_AGENTS,
 } from "@archestra/shared/connection-setup";
 import { clientForExternalAgentIds } from "@archestra/shared/interactions/client";
-import { and, desc, eq, isNotNull, isNull, type SQL, sql } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  isNotNull,
+  isNull,
+  type SQL,
+  type SQLWrapper,
+  sql,
+} from "drizzle-orm";
 import db, { schema, type Transaction } from "@/database";
 import { connectClientForOAuthClient } from "@/services/connected-client-oauth";
 import type {
@@ -235,11 +244,16 @@ function timestampSql(date: Date): SQL {
  * from before the gateway recorded the sender count only when signed in with
  * OAuth, the one way outside agents could be told apart then.
  */
-export function agentGatewayTraffic() {
-  const toolCalls = schema.mcpToolCallsTable;
-  return sql`${toolCalls.runId} IS NULL
-    AND (${toolCalls.source} = 'api'
-      OR (${toolCalls.source} IS NULL AND ${toolCalls.authMethod} = 'oauth'))`;
+export function agentGatewayTraffic(
+  calls: { notRun: SQL; source: SQLWrapper; authMethod: SQLWrapper } = {
+    notRun: sql`${schema.mcpToolCallsTable.runId} IS NULL`,
+    source: schema.mcpToolCallsTable.source,
+    authMethod: schema.mcpToolCallsTable.authMethod,
+  },
+) {
+  return sql`${calls.notRun}
+    AND (${calls.source} = 'api'
+      OR (${calls.source} IS NULL AND ${calls.authMethod} = 'oauth'))`;
 }
 
 /**

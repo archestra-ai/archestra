@@ -201,10 +201,12 @@ export { default as llmProviderApiKeysTable } from "./llm-provider-api-key";
 export { default as llmProviderApiKeyLabelsTable } from "./llm-provider-api-key-label";
 export { default as llmProviderApiKeyModelsTable } from "./llm-provider-api-key-model";
 export {
+  llmSessionHourlyTable,
   llmUsageDailyTable,
   llmUsageHourlyTable,
   llmUsageRollupDirtyTable,
   llmUsageRollupStateTable,
+  mcpToolCallHourlyTable,
 } from "./llm-usage-hourly";
 export { default as mcpCatalogLabelsTable } from "./mcp-catalog-label";
 export { default as mcpCatalogSkillsTable } from "./mcp-catalog-skill";

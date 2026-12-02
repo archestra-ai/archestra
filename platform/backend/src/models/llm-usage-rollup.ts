@@ -6,6 +6,7 @@ import {
 import {
   and,
   eq,
+  getTableColumns,
   gte,
   isNotNull,
   isNull,
@@ -15,7 +16,7 @@ import {
   type SQLWrapper,
   sql,
 } from "drizzle-orm";
-import { union, unionAll } from "drizzle-orm/pg-core";
+import { type PgColumn, union, unionAll } from "drizzle-orm/pg-core";
 import db, { schema, type Transaction, withDbTransaction } from "@/database";
 import type { AttributionLabels } from "@/types/attribution-label";
 
@@ -30,6 +31,11 @@ import type { AttributionLabels } from "@/types/attribution-label";
  * hours, hours not rolled yet, hours marked for recompute). Both halves come
  * from {@link usageFactsQuery}, so a statistic is the same whichever half a
  * request lands in.
+ *
+ * Agent usage reads {@link LlmUsageRollupModel.sessionStarts} and
+ * {@link LlmUsageRollupModel.toolCallFacts} the same way, from
+ * `llm_session_hourly` and `mcp_tool_call_hourly`, which every computation of
+ * an hour fills along with `llm_usage_hourly`.
  *
  * The `llm_usage_rollup` periodic task (`services/llm-usage-rollup.ts`) keeps
  * the rollup current with {@link LlmUsageRollupModel.rollHour} and
@@ -55,6 +61,7 @@ class LlmUsageRollupModel {
       served_to: string | null;
       days_from: string | null;
       days_to: string | null;
+      agent_usage_from: string | null;
     }>(sql`
       WITH bounds AS (
         SELECT (${bounds.start})::timestamp AS start, (${bounds.end})::timestamp AS "end"
@@ -63,7 +70,8 @@ class LlmUsageRollupModel {
           CASE WHEN date_trunc('hour', bounds.start) = bounds.start THEN bounds.start
             ELSE date_trunc('hour', bounds.start) + interval '1 hour' END AS served_from,
           CASE WHEN state.rolled_through IS NULL THEN NULL
-            ELSE LEAST(state.rolled_through, date_trunc('hour', bounds."end")) END AS served_to
+            ELSE LEAST(state.rolled_through, date_trunc('hour', bounds."end")) END AS served_to,
+          state.agent_usage_from
         FROM bounds
         LEFT JOIN ${schema.llmUsageRollupStateTable} AS state ON state.id = ${STATE_ID}
       )
@@ -71,7 +79,9 @@ class LlmUsageRollupModel {
         served.served_from::text AS served_from, served.served_to::text AS served_to,
         (CASE WHEN date_trunc('day', served.served_from) = served.served_from THEN served.served_from
           ELSE date_trunc('day', served.served_from) + interval '1 day' END)::text AS days_from,
-        date_trunc('day', served.served_to)::text AS days_to
+        date_trunc('day', served.served_to)::text AS days_to,
+        (CASE WHEN served.agent_usage_from IS NOT NULL
+          THEN GREATEST(served.served_from, served.agent_usage_from) END)::text AS agent_usage_from
       FROM bounds, served`);
     const [row] = result.rows;
     // Minute buckets need raw rows: the rollup only has hours.
@@ -88,6 +98,12 @@ class LlmUsageRollupModel {
       row.days_from !== null &&
       row.days_to !== null &&
       row.days_from < row.days_to;
+    // Hours rolled before the agent usage rollups existed have no rows there
+    // until the backfill reaches them.
+    const servesAgentUsage =
+      serves &&
+      row.agent_usage_from !== null &&
+      row.agent_usage_from < (row.served_to as string);
     return {
       start: row.start,
       end: row.end,
@@ -98,6 +114,9 @@ class LlmUsageRollupModel {
             to: row.served_to as string,
             days: servesDays
               ? { from: row.days_from as string, to: row.days_to as string }
+              : null,
+            agentUsageFrom: servesAgentUsage
+              ? (row.agent_usage_from as string)
               : null,
           }
         : null,
@@ -201,7 +220,7 @@ class LlmUsageRollupModel {
       .offset(0)
       .as("marked_usage");
     const remarked = db
-      .select(columnsOf(markedHour))
+      .select(columnsOf(markedHour, rollupSelection))
       .from(marked)
       .innerJoinLateral(markedHour, sql`true`);
     const [first, ...others] = rolled;
@@ -209,9 +228,60 @@ class LlmUsageRollupModel {
   }
 
   /**
+   * Session start rows of a window, one per hour, session and agent (see
+   * `llm_session_hourly`): rolled rows for the hours the agent usage rollups
+   * serve, and the same rows computed from `interactions` for the rest. Not
+   * summable: take each session's earliest row.
+   */
+  static sessionStarts(window: UsageWindow | null) {
+    const parts = agentUsageParts(window, schema.interactionsTable.createdAt);
+    if (!parts.served)
+      return sessionStartsQuery(parts.raw).as("session_starts");
+    const { head, tail, marked, inMarkedHour, rolled } = parts.served;
+    const s = schema.llmSessionHourlyTable;
+    const markedRows = sessionStartsQuery(inMarkedHour)
+      .offset(0)
+      .as("marked_session_starts");
+    return unionAll(
+      db.select(sessionStartColumns).from(s).where(rolled(s.hour)),
+      sessionStartsQuery(head),
+      sessionStartsQuery(tail),
+      db
+        .select(columnsOf(markedRows, sessionStartColumns))
+        .from(marked)
+        .innerJoinLateral(markedRows, sql`true`),
+    ).as("session_starts");
+  }
+
+  /**
+   * MCP `tools/call` counts of a window, one row per hour and key (see
+   * `mcp_tool_call_hourly`), served like {@link LlmUsageRollupModel.sessionStarts}.
+   * Aggregate them with `SUM(calls)`.
+   */
+  static toolCallFacts(window: UsageWindow | null) {
+    const parts = agentUsageParts(window, schema.mcpToolCallsTable.createdAt);
+    if (!parts.served)
+      return toolCallFactsQuery(parts.raw).as("tool_call_facts");
+    const { head, tail, marked, inMarkedHour, rolled } = parts.served;
+    const t = schema.mcpToolCallHourlyTable;
+    const markedRows = toolCallFactsQuery(inMarkedHour)
+      .offset(0)
+      .as("marked_tool_call_facts");
+    return unionAll(
+      db.select(toolCallColumns).from(t).where(rolled(t.hour)),
+      toolCallFactsQuery(head),
+      toolCallFactsQuery(tail),
+      db
+        .select(columnsOf(markedRows, toolCallColumns))
+        .from(marked)
+        .innerJoinLateral(markedRows, sql`true`),
+    ).as("tool_call_facts");
+  }
+
+  /**
    * The next hour to roll for the first time, if it ended at least
    * {@link ROLL_DELAY} ago: the hour after the last rolled one, or the hour of
-   * the oldest interaction when nothing is rolled yet.
+   * the oldest interaction or tool call when nothing is rolled yet.
    */
   static async nextUnrolledHour(): Promise<string | null> {
     const result = await db.execute<{ hour: string | null }>(sql`
@@ -219,7 +289,7 @@ class LlmUsageRollupModel {
       FROM (
         SELECT COALESCE(
           (SELECT rolled_through FROM ${schema.llmUsageRollupStateTable} WHERE id = ${STATE_ID}),
-          (SELECT date_trunc('hour', min(${schema.interactionsTable.createdAt})) FROM ${schema.interactionsTable})
+          ${oldestHour}
         ) AS hour
       ) AS next
       WHERE next.hour + interval '1 hour' <= (now() - ${sql.raw(`interval '${ROLL_DELAY}'`)})::timestamp`);
@@ -234,11 +304,13 @@ class LlmUsageRollupModel {
   static async rollHour(hour: string): Promise<void> {
     await withDbTransaction(async (tx) => {
       await lockRollup(tx);
-      // No state row means nothing is rolled yet.
+      // No state row means nothing is rolled yet. The first hour rolled
+      // starts the agent usage rollups too.
       const advanced = await tx.execute(sql`
-        INSERT INTO ${schema.llmUsageRollupStateTable} AS state (id, rolled_through)
-        VALUES (${STATE_ID}, ${hour}::timestamp + interval '1 hour')
-        ON CONFLICT (id) DO UPDATE SET rolled_through = excluded.rolled_through
+        INSERT INTO ${schema.llmUsageRollupStateTable} AS state (id, rolled_through, agent_usage_from)
+        VALUES (${STATE_ID}, ${hour}::timestamp + interval '1 hour', ${hour}::timestamp)
+        ON CONFLICT (id) DO UPDATE SET rolled_through = excluded.rolled_through,
+          agent_usage_from = COALESCE(state.agent_usage_from, excluded.agent_usage_from)
         WHERE state.rolled_through = ${hour}::timestamp OR state.rolled_through IS NULL`);
       if (advanced.rowCount === 0) return;
       const settleAfter = await recompute(tx, hour);
@@ -313,6 +385,43 @@ class LlmUsageRollupModel {
   }
 
   /**
+   * The newest rolled hour without agent usage rows: the hour before
+   * `agent_usage_from`, down to the hour of the oldest interaction or tool
+   * call. Newest first, since recent hours are the ones read most.
+   */
+  static async nextHourWithoutAgentUsage(): Promise<string | null> {
+    const result = await db.execute<{ hour: string }>(sql`
+      SELECT (state.agent_usage_from - interval '1 hour')::text AS hour
+      FROM ${schema.llmUsageRollupStateTable} AS state
+      WHERE state.id = ${STATE_ID}
+        AND state.agent_usage_from - interval '1 hour' >= ${oldestHour}`);
+    return result.rows[0]?.hour ?? null;
+  }
+
+  /**
+   * Compute the agent usage rows of an hour rolled before they existed, and
+   * move `agent_usage_from` to it. A no-op when another run already did.
+   *
+   * No settle pass is needed, unlike {@link LlmUsageRollupModel.rollHour}:
+   * the hour was rolled, so its settle pass ran, or its mark is still there,
+   * readers take it from raw rows and its recompute fills these rows too. A
+   * row written into it since is stamped with its transaction's start, so it
+   * is backdated, and the insert trigger marks the hour.
+   */
+  static async backfillAgentUsageHour(hour: string): Promise<void> {
+    await withDbTransaction(async (tx) => {
+      await lockRollup(tx);
+      const moved = await tx.execute(sql`
+        UPDATE ${schema.llmUsageRollupStateTable}
+        SET agent_usage_from = ${hour}::timestamp
+        WHERE id = ${STATE_ID}
+          AND agent_usage_from = ${hour}::timestamp + interval '1 hour'`);
+      if (moved.rowCount === 0) return;
+      await recomputeAgentUsage(tx, hour);
+    });
+  }
+
+  /**
    * Recompute a marked hour. A settled hour's mark is removed; a changed
    * hour's mark becomes a settle mark. Either only while the mark is the one
    * that was read: a change committed meanwhile bumped its version and keeps
@@ -358,6 +467,11 @@ export type UsageWindow = {
     from: string;
     to: string;
     days: { from: string; to: string } | null;
+    /**
+     * Start of the served hours `[agentUsageFrom, to)` that also have agent
+     * usage rows (see `agent_usage_from`); null when none do.
+     */
+    agentUsageFrom: string | null;
   } | null;
 };
 
@@ -518,6 +632,7 @@ async function recompute(tx: Transaction, hour: string): Promise<string> {
       ),
     );
   await recomputeDay(tx, hour);
+  await recomputeAgentUsage(tx, hour);
   const horizon = await tx.execute<{ xmax: string }>(
     sql`SELECT pg_snapshot_xmax(pg_current_snapshot())::text AS xmax`,
   );
@@ -565,6 +680,165 @@ async function recomputeDay(tx: Transaction, hour: string): Promise<void> {
       )
       .groupBy(sql`date_trunc('day', ${h.hour})`, ...keys),
   );
+}
+
+/**
+ * Replace an hour's agent usage rows (`llm_session_hourly`,
+ * `mcp_tool_call_hourly`) with rows computed from `interactions` and
+ * `mcp_tool_calls`.
+ */
+async function recomputeAgentUsage(tx: Transaction, hour: string) {
+  const inHour = (createdAt: PgColumn) =>
+    and(
+      gte(createdAt, sql`${hour}::timestamp`),
+      lt(createdAt, sql`${hour}::timestamp + interval '1 hour'`),
+    ) as SQL;
+  const s = schema.llmSessionHourlyTable;
+  const t = schema.mcpToolCallHourlyTable;
+  await tx.delete(s).where(eq(s.hour, sql`${hour}::timestamp`));
+  await tx
+    .insert(s)
+    .select(sessionStartsQuery(inHour(schema.interactionsTable.createdAt), tx));
+  await tx.delete(t).where(eq(t.hour, sql`${hour}::timestamp`));
+  await tx
+    .insert(t)
+    .select(toolCallFactsQuery(inHour(schema.mcpToolCallsTable.createdAt), tx));
+}
+
+/**
+ * How an agent usage read splits a window. With hours the agent usage
+ * rollups serve (`[agentUsageFrom, to)`): their unmarked hours from rolled
+ * rows (`rolled`), and raw rows for the rest: `head` and `tail` of the
+ * window, and each hour of `marked` (`inMarkedHour`, for a lateral over it).
+ * Without: the whole window (`raw`) from raw rows.
+ */
+function agentUsageParts(window: UsageWindow | null, createdAt: PgColumn) {
+  // An unparseable range matches nothing, as in timeframeConditions.
+  if (!window) return { raw: sql`FALSE`, served: null };
+  const end = (column: PgColumn) =>
+    window.end === null
+      ? undefined
+      : lte(column, sql`${window.end}::timestamp`);
+  const inWindow = and(
+    gte(createdAt, sql`${window.start}::timestamp`),
+    end(createdAt),
+  ) as SQL;
+  const from = window.served?.agentUsageFrom;
+  if (!window.served || !from) return { raw: inWindow, served: null };
+  const { to } = window.served;
+  const d = schema.llmUsageRollupDirtyTable;
+  // Rolled and raw parts test the same marks: one statement, one snapshot.
+  const marked = db
+    .select({ hour: sql<Date>`${d.hour}`.as("marked_hour") })
+    .from(d)
+    .where(
+      and(
+        gte(d.hour, sql`${from}::timestamp`),
+        lt(d.hour, sql`${to}::timestamp`),
+      ),
+    )
+    .as("marked");
+  return {
+    raw: inWindow,
+    served: {
+      rolled: (hour: PgColumn) =>
+        and(
+          gte(hour, sql`${from}::timestamp`),
+          lt(hour, sql`${to}::timestamp`),
+          notMarked(hour),
+        ) as SQL,
+      head: and(
+        gte(createdAt, sql`${window.start}::timestamp`),
+        lt(createdAt, sql`${from}::timestamp`),
+      ) as SQL,
+      tail: and(gte(createdAt, sql`${to}::timestamp`), end(createdAt)) as SQL,
+      marked,
+      inMarkedHour: and(
+        inWindow,
+        gte(createdAt, marked.hour),
+        lt(createdAt, sql`${marked.hour} + interval '1 hour'`),
+      ) as SQL,
+    },
+  };
+}
+
+/**
+ * `llm_session_hourly` rows computed from `interactions` matching `where`:
+ * per hour, session and agent, the first request (by time, then id). Both
+ * the rollup writer and the raw half of
+ * {@link LlmUsageRollupModel.sessionStarts} use it. Selects every column in
+ * the table's order, as an INSERT … SELECT needs.
+ */
+function sessionStartsQuery(
+  where: SQL,
+  executor: typeof db | Transaction = db,
+) {
+  const i = schema.interactionsTable;
+  const s = schema.llmSessionHourlyTable;
+  const hour = sql<Date>`date_trunc('hour', ${i.createdAt})`;
+  return executor
+    .selectDistinctOn([hour, i.sessionId, i.profileId], {
+      hour: hour.mapWith(s.hour).as("hour"),
+      sessionId: sql<string>`${i.sessionId}`
+        .mapWith(s.sessionId)
+        .as("session_id"),
+      profileId: i.profileId,
+      interactionId: sql<string>`${i.id}`
+        .mapWith(s.interactionId)
+        .as("interaction_id"),
+      startedAt: sql<Date>`${i.createdAt}`
+        .mapWith(s.startedAt)
+        .as("started_at"),
+      source: i.source,
+      externalAgentId: i.externalAgentId,
+      userId: i.userId,
+      passthroughVirtualKeyId: i.passthroughVirtualKeyId,
+    })
+    .from(i)
+    .where(and(isNotNull(i.sessionId), where))
+    .orderBy(hour, i.sessionId, i.profileId, i.createdAt, i.id);
+}
+
+/**
+ * `mcp_tool_call_hourly` rows computed from the `tools/call` rows of
+ * `mcp_tool_calls` matching `where`. Both the rollup writer and the raw half
+ * of {@link LlmUsageRollupModel.toolCallFacts} use it. Selects every column in
+ * the table's order, as an INSERT … SELECT needs.
+ */
+function toolCallFactsQuery(
+  where: SQL,
+  executor: typeof db | Transaction = db,
+) {
+  const c = schema.mcpToolCallsTable;
+  const t = schema.mcpToolCallHourlyTable;
+  const hour = sql<Date>`date_trunc('hour', ${c.createdAt})`;
+  const run = sql<boolean>`(${c.runId} IS NOT NULL)`;
+  return executor
+    .select({
+      hour: hour.mapWith(t.hour).as("hour"),
+      agentId: c.agentId,
+      appId: c.appId,
+      ownerType: c.ownerType,
+      userId: c.userId,
+      oauthClientId: c.oauthClientId,
+      source: c.source,
+      authMethod: c.authMethod,
+      run: run.mapWith(t.run).as("run"),
+      calls: sql<number>`COUNT(*)::integer`.mapWith(t.calls).as("calls"),
+    })
+    .from(c)
+    .where(and(eq(c.method, "tools/call"), where))
+    .groupBy(
+      hour,
+      c.agentId,
+      c.appId,
+      c.ownerType,
+      c.userId,
+      c.oauthClientId,
+      c.source,
+      c.authMethod,
+      run,
+    );
 }
 
 /**
@@ -633,7 +907,7 @@ function hoursOfMarkedDays(days: { from: string; to: string }) {
     .offset(0)
     .as("marked_day_hours");
   return db
-    .select(columnsOf(dayHours))
+    .select(columnsOf(dayHours, rollupSelection))
     .from(markedDay)
     .innerJoinLateral(dayHours, sql`true`);
 }
@@ -644,16 +918,17 @@ function notMarked(hour: SQLWrapper) {
   return sql`${hour} NOT IN (SELECT ${d.hour} FROM ${d})`;
 }
 
-/** The rollup columns of a subquery, in {@link rollupSelection}'s order. */
-function columnsOf<S extends Record<keyof typeof rollupSelection, unknown>>(
-  subquery: S,
-) {
+/** A subquery's columns named in `selection`, in its order. */
+function columnsOf<
+  Selection extends Record<string, unknown>,
+  S extends Record<keyof Selection, unknown>,
+>(subquery: S, selection: Selection) {
   return Object.fromEntries(
-    Object.keys(rollupSelection).map((key) => [
+    Object.keys(selection).map((key) => [
       key,
-      subquery[key as keyof typeof rollupSelection],
+      subquery[key as keyof Selection],
     ]),
-  ) as { [K in keyof typeof rollupSelection]: S[K] };
+  ) as { [K in keyof Selection]: S[K] };
 }
 
 function timeframeBounds(
@@ -888,6 +1163,13 @@ function rollupColumns(
 }
 
 const rollupSelection = rollupColumns(schema.llmUsageHourlyTable);
+const sessionStartColumns = getTableColumns(schema.llmSessionHourlyTable);
+const toolCallColumns = getTableColumns(schema.mcpToolCallHourlyTable);
+
+/** The hour of the oldest interaction or tool call; null with neither. */
+const oldestHour = sql`date_trunc('hour', LEAST(
+  (SELECT min(${schema.interactionsTable.createdAt}) FROM ${schema.interactionsTable}),
+  (SELECT min(${schema.mcpToolCallsTable.createdAt}) FROM ${schema.mcpToolCallsTable})))`;
 
 /** The columns a rollup row is keyed by (every column but the measures). */
 const KEY_COLUMNS = [

@@ -4691,6 +4691,13 @@
       "when": 1796224563546,
       "tag": "0669_usage-permission",
       "breakpoints": true
+    },
+    {
+      "idx": 670,
+      "version": "7",
+      "when": 1796238764949,
+      "tag": "0670_deep_spectrum",
+      "breakpoints": true
     }
   ]
 }

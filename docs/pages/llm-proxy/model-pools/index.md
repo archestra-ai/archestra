@@ -38,8 +38,6 @@ For example, a `claude-sonnet-5-5` pool with three members:
 
 Before you start, add provider keys or connect your subscriptions on [Model Providers](/docs/llm-proxy/providers). Creating a pool needs [`llmModel:update`](/docs/reference/permissions#llmModel:update).
 
-:::tabs
-@tab Archestra UI
 1. Go to **LLM → Model Pools** and click **Create pool**.
 2. Under **Model name**, pick or type the name clients ask for.
 3. Under **Members**, click **Add member**. Pick a **Provider key**, then the **Model** ID that key uses for this model. If the key has no synced models, type the ID.
@@ -47,36 +45,7 @@ Before you start, add provider keys or connect your subscriptions on [Model Prov
 5. Click **Create pool**.
 6. Add the pool to the virtual key or OAuth client your apps use, or their requests skip it. See [Who Can Use a Pool](#who-can-use-a-pool).
 
-@tab Terraform
-Use Terraform if your team already manages infrastructure with it: the pool lives in code, and changes go through review. Otherwise, use the UI.
-
-1. Set up the [Archestra Terraform provider](https://registry.terraform.io/providers/archestra-ai/archestra/latest/docs/guides/getting-started), with your Archestra URL in `ARCHESTRA_BASE_URL` and a [service account key](/docs/reference/api#service-accounts) in `ARCHESTRA_API_KEY`. The key's role needs [`llmModel:update`](/docs/reference/permissions#llmModel:update), plus [`llmVirtualKey:create`](/docs/reference/permissions#llmVirtualKey:create) if Terraform also creates the virtual key.
-2. Declare the pool, and add it to the virtual key your apps use:
-
-   ```hcl
-   resource "archestra_model_pool" "sonnet" {
-     name = "claude-sonnet-5-5" # the model clients ask for
-     members = [
-       {
-         # A shared provider key, such as archestra_model_provider.anthropic.id
-         provider_api_key_id = var.anthropic_key_id
-         model_id            = "claude-sonnet-5-5"
-         priority            = 1 # the member's order
-       },
-       {
-         provider_api_key_id = var.bedrock_key_id
-         model_id            = "us.anthropic.claude-sonnet-5-5" # Bedrock's ID for the same model
-         priority            = 2
-       },
-     ]
-   }
-
-   resource "archestra_virtual_key" "app" {
-     name           = "My app"
-     model_pool_ids = [archestra_model_pool.sonnet.id]
-   }
-   ```
-:::
+You can also manage model pools in code with the [Archestra Terraform provider](https://registry.terraform.io/providers/archestra-ai/archestra/latest/docs/resources/model_pool).
 
 ## Selection Strategy
 

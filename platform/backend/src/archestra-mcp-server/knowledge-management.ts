@@ -1448,6 +1448,20 @@ async function handleUnassignKnowledgeConnectorFromKnowledgeBase(params: {
     if (!connector) {
       return knowledgeConnectorNotFound(args.connector_id);
     }
+    // As on the unassign route: the caller must reach the knowledge base too.
+    const knowledgeBase = await KnowledgeBaseModel.findById(
+      args.knowledge_base_id,
+    );
+    if (
+      !knowledgeBase ||
+      !(await canAccessKnowledgeBase({
+        knowledgeBase,
+        organizationId: context.organizationId,
+        userId: context.userId,
+      }))
+    ) {
+      return knowledgeBaseNotFound(args.knowledge_base_id);
+    }
     const kbIds = await KnowledgeBaseConnectorModel.getKnowledgeBaseIds(
       args.connector_id,
     );

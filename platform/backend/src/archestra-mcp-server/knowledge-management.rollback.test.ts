@@ -2026,6 +2026,39 @@ describe("knowledge-management tool execution", () => {
       ).toContain(hidden.id);
     });
 
+    test("unassign of a connector leaves a knowledge base the caller cannot reach linked, as the route does", async ({
+      makeKnowledgeBase,
+      makeKnowledgeBaseConnector,
+      makeUser,
+      makeMember,
+    }) => {
+      const editor = await makeUser();
+      await makeMember(editor.id, mockContext.organizationId!, {
+        role: "editor",
+      });
+      const stranger = await makeUser();
+      const hidden = await makeKnowledgeBase(mockContext.organizationId!, {
+        createdBy: stranger.id,
+        access: "personal",
+      });
+      const linked = await makeKnowledgeBaseConnector(
+        hidden.id,
+        mockContext.organizationId!,
+      );
+
+      const result = await executeArchestraTool(
+        t("unassign_knowledge_connector_from_knowledge_base"),
+        { connector_id: linked.id, knowledge_base_id: hidden.id },
+        { ...mockContext, userId: editor.id },
+      );
+
+      expect(result.isError).toBe(true);
+      expect((result.content[0] as any).text).toContain(hidden.id);
+      expect(
+        await KnowledgeBaseConnectorModel.getKnowledgeBaseIds(linked.id),
+      ).toContain(hidden.id);
+    });
+
     test("unassign returns error for nonexistent assignment", async () => {
       // Unassign first
       await executeArchestraTool(

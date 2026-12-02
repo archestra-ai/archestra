@@ -899,7 +899,13 @@ export class OpenAIResponseAdapter implements LLMResponseAdapter<OpenAiResponse>
     }: OpenAiAdapterOptions = {},
   ) {
     assertResponseHasChoices(response, provider);
-    this.response = response;
+    // Some OpenAI-compatible servers leave `created` out. The route's
+    // response schema requires it, so the client would get a 500 for a
+    // completion that succeeded.
+    this.response =
+      typeof response.created === "number"
+        ? response
+        : { ...response, created: Math.floor(Date.now() / 1000) };
     this.provider = provider;
     this.reasoningOutsideCompletion = reasoningOutsideCompletion;
   }

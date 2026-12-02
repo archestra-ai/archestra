@@ -68,7 +68,7 @@ jobs:
       # The staging API is private: the action opens an IAP tunnel to it and
       # starts the run, signing in to both with this job's OIDC token.
       - name: Start the agent run
-        uses: $/.github/actions/start-staging-agent-run
+        uses: archestra-ai/.github/actions/start-staging-agent-run@v1.47.0
         with:
           gcp-service-account: ${{ vars.TERRAFORM_PROVIDER_SYNC_GCP_SERVICE_ACCOUNT }}
           workload-identity-provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}

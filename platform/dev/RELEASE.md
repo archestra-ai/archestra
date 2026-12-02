@@ -1,14 +1,26 @@
 # Release Checklist
 
-> **TL;DR**
-> - **Two tracks.** `main` ships release candidates (`1.5.0-rc.N`). `release/X.Y` ships stable patches (`1.4.Z`).
-> - **To release:** merge the Release Please PR on that branch, then a second Engineering member approves the publisher run (`stable-release` environment) within 6 hours. Publication is automatic after that.
-> - **Merging the release PR is the go button.** Test and qualify before you merge, not after.
-> - **One release at a time per branch.** The next release PR waits until the previous one publishes.
-> - **Stable fix:** land it on `main`, add the `backport release/X.Y` label, then review and queue the generated backport PR. Bug fixes only: no features, refactors, or migrations.
-> - **CVEs block releases.** Fixable critical/high findings stop publication. The nightly scan posts to #alerts; fix on `main` and backport before you release.
-> - **New stable line:** a repo admin runs `.github/scripts/stable-line.py` (`plan`, `cut`, `handoff`). See [Cut A New Stable Feature Line](#cut-a-new-stable-feature-line).
-> - **Something failed?** See [Troubleshooting](#troubleshooting). Use **Re-run all jobs**, not **Re-run failed jobs**. Never reuse a version number.
+## For Humans: How To Make A Release
+
+> [!NOTE]
+> Read only this section. Everything after it is detailed reference for agents (see the `managing-archestra-releases` skill). You don't need to read it; ask an agent instead.
+
+**Release candidate (from `main`)**
+
+1. Open the Release Please PR on `main`.
+2. Check the changelog and wait for checks to pass.
+3. Merge it.
+4. Ask a second Engineering member to approve the publisher run (`stable-release` environment) within 6 hours.
+
+**Stable patch (from `release/X.Y`)**
+
+1. Merge the fix to `main`.
+2. Add the `backport release/X.Y` label to that PR.
+3. Review the generated backport PR and add it to the merge queue.
+4. Test the release, then merge the Release Please PR on `release/X.Y`.
+5. Ask a second Engineering member to approve the publisher run within 6 hours.
+
+**Anything else** (new stable line, failed or held release): ask an agent.
 
 Archestra uses two release pipelines:
 - **Release candidate (RC):** Automatic prereleases from `main` (for example, `1.4.0-rc.14`).

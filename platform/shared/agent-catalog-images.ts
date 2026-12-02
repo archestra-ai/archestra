@@ -98,6 +98,9 @@ export function agentCatalogIdForImage(params: {
     if (
       repository === imageRepository(params.catalogImages[id]) ||
       repository === `${AGENT_CATALOG_IMAGE_REGISTRY}/${name}` ||
+      // Main-branch builds publish here; development installs (staging) that
+      // move to a mirror of it keep their Agents on the catalog.
+      repository === `${AGENT_CATALOG_IMAGE_REGISTRY}/ci/${name}` ||
       repository ===
         `europe-west1-docker.pkg.dev/friendly-path-465518-r6/archestra-public/${name}`
     ) {

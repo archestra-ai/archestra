@@ -41,6 +41,7 @@ import { catalogNameAudienceFromGrants } from "@/models/internal-mcp-catalog";
 import McpCatalogTeamModel from "@/models/mcp-catalog-team";
 import { openappaBatteriesService } from "@/openappa/batteries";
 import { isPredefinedAdmin } from "@/services/agent-tool-assignment";
+import { requireModifiableAgentIds } from "@/services/agent-tool-bulk-assignment";
 import {
   assertCanAssignEnvironment,
   assertRemoteServerUrlAllowedByNetworkPolicy,
@@ -1374,6 +1375,19 @@ async function handleDeployMcpServer(
   try {
     if (!context.userId || !organizationId) {
       return errorResult("user/organization context not available.");
+    }
+
+    // As on POST /api/mcp_server: the tools go to these agents, so each must
+    // be one the caller may update, in their organization.
+    try {
+      await requireModifiableAgentIds({
+        userId: context.userId,
+        organizationId,
+        agentIds: args.agentIds ?? [],
+      });
+    } catch (error) {
+      if (error instanceof ApiError) return errorResult(error.message);
+      throw error;
     }
 
     const isAdmin = await isMcpInstallationAdmin({

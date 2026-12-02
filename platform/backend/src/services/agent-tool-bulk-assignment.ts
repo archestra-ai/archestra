@@ -14,11 +14,12 @@ import {
 } from "@/models";
 import { validateAssignment } from "@/services/agent-tool-assignment";
 import type { PrefetchedMcpServer } from "@/services/mcp-server-assignability";
-import type {
-  BulkAgentToolAssignmentSchema,
-  InternalMcpCatalog,
-  Tool,
-  ToolOwnerContext,
+import {
+  ApiError,
+  type BulkAgentToolAssignmentSchema,
+  type InternalMcpCatalog,
+  type Tool,
+  type ToolOwnerContext,
 } from "@/types";
 
 /**
@@ -90,6 +91,28 @@ function normalizeBulkAssignmentCredentialResolutionMode(params: {
     ...assignment,
     credentialResolutionMode: "enterprise_managed",
   };
+}
+
+/**
+ * The agents an install may add its tools to: each must be in the caller's
+ * organization and one they may update. Shared by POST /api/mcp_server and
+ * deploy_mcp_server, which take agent ids straight from the caller.
+ */
+export async function requireModifiableAgentIds(params: {
+  userId: string;
+  organizationId: string;
+  agentIds: string[];
+}): Promise<string[]> {
+  const agentIds = [...new Set(params.agentIds)];
+  if (agentIds.length === 0) return agentIds;
+  const { existingAgentIds } = await assertCanModifyAgents({
+    ...params,
+    agentIds,
+  });
+  if (agentIds.some((id) => !existingAgentIds.has(id))) {
+    throw new ApiError(404, "Agent not found");
+  }
+  return agentIds;
 }
 
 /**

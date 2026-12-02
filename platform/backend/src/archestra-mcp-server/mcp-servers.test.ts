@@ -898,6 +898,37 @@ describe("deploy_mcp_server", () => {
     expect(result.isError).toBe(false);
   });
 
+  test("refuses to add tools to another organization's agent, as the install route does", async ({
+    makeAgent,
+    makeInternalMcpCatalog,
+    makeMember,
+    makeOrganization,
+    makeUser,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, org.id, { role: "admin" });
+    const agent = await makeAgent({ organizationId: org.id });
+    const foreign = await makeAgent({
+      organizationId: (await makeOrganization()).id,
+    });
+    const catalog = await makeInternalMcpCatalog({ organizationId: org.id });
+
+    const result = await executeArchestraTool(
+      DEPLOY_TOOL,
+      { catalogId: catalog.id, scope: "personal", agentIds: [foreign.id] },
+      {
+        agent: { id: agent.id, name: agent.name },
+        userId: user.id,
+        organizationId: org.id,
+      },
+    );
+
+    expect(result.isError).toBe(true);
+    expect((result.content[0] as any).text).toContain("Agent not found");
+    expect(await McpServerModel.findByCatalogId(catalog.id)).toEqual([]);
+  });
+
   test("refuses an app catalog, as the install route does", async ({
     makeAgent,
     makeInternalMcpCatalog,

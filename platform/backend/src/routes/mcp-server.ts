@@ -47,6 +47,7 @@ import McpCatalogTeamModel from "@/models/mcp-catalog-team";
 import { openappaBatteriesService } from "@/openappa/batteries";
 import { secretManager } from "@/secrets-manager";
 import { isPredefinedAdmin } from "@/services/agent-tool-assignment";
+import { requireModifiableAgentIds } from "@/services/agent-tool-bulk-assignment";
 import { resolveMcpCredentialValues } from "@/services/credentials";
 import { desktopMcpInstallService } from "@/services/desktop-mcp/desktop-mcp-install";
 import { assertValuesMatchEnvironmentRegex } from "@/services/environments/environment";
@@ -545,6 +546,17 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
           organizationId,
           headers,
         });
+
+        // The install adds its tools to these agents, so each must be one the
+        // caller may update, in their organization. A desktop install binds
+        // no agent of the request.
+        if (agentIds && catalogItem.serverType !== "desktop_mcp") {
+          agentIds = await requireModifiableAgentIds({
+            userId: user.id,
+            organizationId,
+            agentIds,
+          });
+        }
 
         // A shared install of an item that is not in front of the whole
         // organization becomes the connection other members resolve through,

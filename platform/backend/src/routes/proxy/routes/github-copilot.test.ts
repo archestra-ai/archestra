@@ -454,6 +454,10 @@ describe("GitHub Copilot chat completion compatibility", () => {
           if (status === 200) {
             expect(response.json()).toEqual({
               ...completion,
+              // A completion without `created` gets the time the proxy
+              // received it, as every OpenAI-compatible answer does.
+              created:
+                "created" in envelope ? envelope.created : expect.any(Number),
               choices: [{ ...completion.choices[0], index: 0 }],
             });
           } else {

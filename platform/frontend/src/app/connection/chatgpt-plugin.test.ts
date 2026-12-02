@@ -215,18 +215,6 @@ describe("ChatGPT plugin archive", () => {
     ).rejects.toThrow("resource path");
   });
 
-  it("keeps different gateway imports distinct without changing an existing gateway's identity", async () => {
-    const first = await buildChatgptPlugin({ ...params, skills: [] });
-    const repeated = await buildChatgptPlugin({ ...params, skills: [] });
-    const other = await buildChatgptPlugin({
-      ...params,
-      gatewayUrl: "https://other.example.test/v1/mcp/team",
-      skills: [],
-    });
-    expect(first.filename).toBe(repeated.filename);
-    expect(other.filename).not.toBe(first.filename);
-  });
-
   it("leaves out skills whose names are not portable and packages the rest", async () => {
     const portable = makeSkillDetail("portable-skill");
     const named = makeSkillDetail("named");

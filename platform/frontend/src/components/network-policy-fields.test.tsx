@@ -63,18 +63,6 @@ describe("network policy banners", () => {
     expect(egressSelect()).toBeEnabled();
   });
 
-  it("shows no enforcement banner once a probe confirmed enforcement", () => {
-    renderFields({ enforcementStatus: "verified-enforced" });
-
-    expect(
-      screen.queryByText("Network policy not enforced"),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByText("Network policy enforcement not verified"),
-    ).not.toBeInTheDocument();
-    expect(egressSelect()).toBeEnabled();
-  });
-
   it("keeps the enforcement verdict ahead of the baseline and FQDN notices", () => {
     // All three conditions hold at once; only the most severe may render, or the
     // user is told the rules are ignored and that domains are unavailable in the

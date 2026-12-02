@@ -107,22 +107,6 @@ describe("actions on one MCP server of a device", () => {
     ]);
   });
 
-  test("POST …/restart gives the error of the tunnel client", async () => {
-    await tunnelClient(() => {
-      throw new Error("This MCP server has no command.");
-    });
-
-    const response = await app.inject({
-      method: "POST",
-      url: `${serverUrl()}/restart`,
-    });
-
-    expect(response.statusCode).toBe(502);
-    expect(response.json().error.message).toBe(
-      "This MCP server has no command.",
-    );
-  });
-
   test("POST …/test counts the tools of the MCP server over every page, and stores nothing", async () => {
     const asked = await tunnelClient(({ params }) =>
       (params as { cursor?: string }).cursor

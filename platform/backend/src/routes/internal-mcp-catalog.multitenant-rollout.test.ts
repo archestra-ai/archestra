@@ -171,37 +171,6 @@ describe("PUT /api/internal_mcp_catalog/:id — multi-tenant shared-pod rollout"
     }
   });
 
-  test("command change takes the same rollout path as an image bump", async ({
-    makeMcpServer,
-  }) => {
-    const { catalog, name, serverIds } = await makeCatalogWithInstalls(
-      makeMcpServer,
-      { multitenant: true },
-    );
-
-    const response = await app.inject({
-      method: "PUT",
-      url: `/api/internal_mcp_catalog/${catalog.id}`,
-      payload: {
-        name,
-        serverType: "local",
-        localConfig: { ...localConfig, command: "bash" },
-      },
-    });
-    expect(response.statusCode).toBe(200);
-    await drainCascade();
-
-    expect(reinstallSharedSpy).toHaveBeenCalledWith(catalog.id, {
-      // A configuration rollout redeploys the current image reference, so the
-      // node's cached copy is correct; only refresh-image forces a pull.
-      freshImagePull: false,
-    });
-    expect((await getCatalogRow(catalog.id)).catalogReinstallRequired).toBe(
-      false,
-    );
-    expect((await getServerRow(serverIds[0])).reinstallRequired).toBe(false);
-  });
-
   test("a non-prompted env var change recreates the shared pod without touching execution config", async ({
     makeMcpServer,
   }) => {

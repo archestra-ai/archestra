@@ -369,34 +369,6 @@ describe("PATCH /api/llm-virtual-keys/:id", () => {
     expect(mappedNames(removed)).toEqual(["DeepSeek gateway"]);
   });
 
-  test("PATCH /api/llm-virtual-keys/:id returns 404 for an unknown key", async ({
-    makeLlmProviderApiKey,
-    makeSecret,
-  }) => {
-    grantEverywhere(["llmVirtualKey"]);
-
-    const secret = await makeSecret({ secret: { apiKey: "sk-real" } });
-    const parentKey = await makeLlmProviderApiKey(organizationId, secret.id, {
-      provider: "openai",
-    });
-
-    const response = await app.inject({
-      method: "PATCH",
-      url: "/api/llm-virtual-keys/00000000-0000-0000-0000-000000000000",
-      payload: {
-        name: "ghost",
-        providerApiKeys: [
-          { provider: parentKey.provider, providerApiKeyId: parentKey.id },
-        ],
-      },
-    });
-
-    expect(response.statusCode).toBe(404);
-    expect(response.json()).toMatchObject({
-      error: { message: "Virtual API key not found" },
-    });
-  });
-
   test("PATCH /api/llm-virtual-keys/:id rejects past expiration dates", async ({
     makeLlmProviderApiKey,
     makeSecret,

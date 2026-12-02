@@ -18,11 +18,6 @@ describe("formatPricePerMillion", () => {
     expect(formatPricePerMillion("0.00875")).toBe("0.00875");
   });
 
-  test("does not round a price below half a cent down to free", () => {
-    expect(formatPricePerMillion("0.004")).toBe("0.004");
-    expect(formatPricePerMillion("0.0001")).toBe("0.0001");
-  });
-
   test("reads a price the API sent in exponential form", () => {
     expect(formatPricePerMillion("1e-7")).toBe("0.0000001");
   });

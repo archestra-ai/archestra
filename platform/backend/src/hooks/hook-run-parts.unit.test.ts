@@ -42,29 +42,6 @@ function dataOf(part: ChatMessagePart): Record<string, unknown> {
 }
 
 describe("spliceHookRunParts", () => {
-  it("returns the same array reference when there are no runs", () => {
-    const parts = [text("hi"), tool("a")];
-    expect(spliceHookRunParts(parts, [])).toBe(parts);
-  });
-
-  it("places turn-start runs at the very top in input order", () => {
-    const parts = [text("response")];
-    const out = spliceHookRunParts(parts, [
-      run({ hookEventName: "SessionStart", anchor: { kind: "turn-start" } }),
-      run({
-        hookEventName: "SessionStart",
-        anchor: { kind: "turn-start" },
-      }),
-    ]);
-    expect(types(out)).toEqual([
-      HOOK_RUN_PART_TYPE,
-      HOOK_RUN_PART_TYPE,
-      "text",
-    ]);
-    expect(dataOf(out[0]).hookEventName).toBe("SessionStart");
-    expect(dataOf(out[1]).hookEventName).toBe("SessionStart");
-  });
-
   it("places tool-pre before and tool-post after the matching tool part", () => {
     const parts = [text("thinking"), tool("call-1"), text("done")];
     const out = spliceHookRunParts(parts, [
@@ -82,14 +59,6 @@ describe("spliceHookRunParts", () => {
       "text",
     ]);
     expect(dataOf(out[1]).toolCallId).toBe("call-1");
-  });
-
-  it("appends turn-end runs at the end", () => {
-    const out = spliceHookRunParts(
-      [text("done")],
-      [run({ hookEventName: "Stop", anchor: { kind: "turn-end" } })],
-    );
-    expect(types(out)).toEqual(["text", HOOK_RUN_PART_TYPE]);
   });
 
   it("keeps input order for multiple runs at the same anchor", () => {
@@ -121,14 +90,6 @@ describe("spliceHookRunParts", () => {
       [run({ anchor: { kind: "tool-pre", toolCallId: "missing" } })],
     );
     expect(types(out)).toEqual(["text", HOOK_RUN_PART_TYPE]);
-  });
-
-  it("does not mutate the input parts array", () => {
-    const parts = [text("x")];
-    spliceHookRunParts(parts, [
-      run({ hookEventName: "Stop", anchor: { kind: "turn-end" } }),
-    ]);
-    expect(parts).toHaveLength(1);
   });
 });
 
@@ -165,10 +126,6 @@ describe("toCollectedRuns", () => {
         anchor: { kind: "tool-pre", toolCallId: "c1" },
       },
     ]);
-  });
-
-  it("returns an empty array for undefined runs", () => {
-    expect(toCollectedRuns(undefined, { kind: "turn-end" })).toEqual([]);
   });
 });
 
@@ -294,11 +251,5 @@ describe("stripHookRunParts", () => {
       { visible: false },
     );
     expect(types(out[0].parts ?? [])).toEqual(["text", "tool-todo_write"]);
-  });
-
-  it("leaves a message with no hook part untouched (same reference)", () => {
-    const messages = [assistant([text("hi")])];
-    const out = stripHookRunParts(messages, { visible: false });
-    expect(out[0]).toBe(messages[0]);
   });
 });

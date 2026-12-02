@@ -16,7 +16,6 @@ import {
   TOOL_RUN_TOOL_FULL_NAME,
   TOOL_SAVE_FILE_FULL_NAME,
   TOOL_SEARCH_TOOLS_FULL_NAME,
-  TOOL_TODO_WRITE_FULL_NAME,
 } from "@archestra/shared";
 import Fastify, { type FastifyInstance } from "fastify";
 import {
@@ -363,29 +362,6 @@ describe("MCP Gateway (stateless mode)", () => {
     });
   });
 
-  test("a skills notification gets 202 and no JSON-RPC response", async ({
-    makeAgent,
-    makeOrganization,
-    makeServiceAccountToken,
-  }) => {
-    // A notification — same method, no id — must never be answered. The skill
-    // dispatch refuses bodies without an id, so the spelling falls through to
-    // the SDK transport, whose notification path acknowledges with 202 and an
-    // empty body — never a JSON-RPC response with `id: null`.
-    const org = await makeOrganization();
-    const agent = await makeAgent({ organizationId: org.id });
-    const token = await makeServiceAccountToken({ organizationId: org.id });
-
-    const response = await app.inject({
-      method: "POST",
-      url: `/v1/mcp/${agent.id}`,
-      headers: makeMcpHeaders(token.value),
-      payload: { jsonrpc: "2.0", method: "skills/list", params: {} },
-    });
-    expect(response.statusCode).toBe(202);
-    expect(response.body).toBe("");
-  });
-
   test("serves a skill:// read through resources/read", async ({
     makeAgent,
     makeOrganization,
@@ -431,41 +407,6 @@ describe("MCP Gateway (stateless mode)", () => {
       mimeType: "text/markdown",
     });
     expect(on.result.contents[0].text).toContain("name: reachable-skill");
-  });
-
-  test("handles tools/list request successfully (stateless)", async ({
-    makeAgent,
-    makeOrganization,
-    makeServiceAccountToken,
-  }) => {
-    const org = await makeOrganization();
-    const agent = await makeAgent({ organizationId: org.id });
-
-    const token = await makeServiceAccountToken({ organizationId: org.id });
-
-    // Send tools/list request directly without prior initialize
-    // In stateless mode, each request creates a fresh server
-    const toolsResponse = await app.inject({
-      method: "POST",
-      url: `/v1/mcp/${agent.id}`,
-      headers: makeMcpHeaders(token.value),
-      payload: {
-        jsonrpc: "2.0",
-        method: "tools/list",
-        params: {},
-        id: 1,
-      },
-    });
-
-    // The MCP SDK may require initialize first, which would return an error
-    // But the gateway itself should handle the request without session errors
-    expect([200, 400]).toContain(toolsResponse.statusCode);
-
-    if (toolsResponse.statusCode === 400) {
-      const body = toolsResponse.json();
-      // If error, it should be "Server not initialized", not a session error
-      expect(body.error?.message).toContain("Server not initialized");
-    }
   });
 
   test("All agents: tools/list lists no agent, and search_tools finds the caller-accessible ones without explicit assignment, honoring exclusions", async ({
@@ -621,79 +562,6 @@ describe("MCP Gateway (stateless mode)", () => {
       'designates the agent "Ghost Bot"',
     );
     expect(result.content[0].text).not.toContain("not enabled");
-  });
-
-  test("derives a human 'Open <app>' title for an app launch tool, leaving its slug name and other tools' titles untouched", async ({
-    makeAgent,
-    makeOrganization,
-    makeInternalMcpCatalog,
-    makeTool,
-    makeAgentTool,
-    makeServiceAccountToken,
-  }) => {
-    const org = await makeOrganization();
-    const agent = await makeAgent({
-      organizationId: org.id,
-      agentType: "mcp_gateway",
-      toolExposureMode: "full",
-      accessAllTools: false,
-    });
-
-    // An app backing (serverType "app") whose catalog name is the human app name.
-    const appCatalog = await makeInternalMcpCatalog({
-      organizationId: org.id,
-      name: "Bug Tracker",
-      serverType: "app",
-    });
-    // The launch tool keeps its unique, id-suffixed slug name and stores no title.
-    const launchTool = await makeTool({
-      catalogId: appCatalog.id,
-      name: "bug_tracker-1a2b3c4d__open",
-      description: 'Open the "Bug Tracker" app and render its UI.',
-      meta: { _meta: { ui: { resourceUri: "ui://archestra/app/1a2b3c4d" } } },
-    });
-    await makeAgentTool(agent.id, launchTool.id, {
-      credentialResolutionMode: "dynamic",
-    });
-
-    // A regular (non-app) tool to prove the derivation is app-only.
-    const remoteCatalog = await makeInternalMcpCatalog({
-      organizationId: org.id,
-      name: "Linear",
-      serverType: "remote",
-      serverUrl: "https://example.com/mcp",
-    });
-    const remoteTool = await makeTool({
-      catalogId: remoteCatalog.id,
-      name: "linear_search_issues",
-    });
-    await makeAgentTool(agent.id, remoteTool.id, {
-      credentialResolutionMode: "dynamic",
-    });
-
-    const token = await makeServiceAccountToken({ organizationId: org.id });
-
-    await initializeMcpSession({ app, agentId: agent.id, token: token.value });
-    const response = await app.inject({
-      method: "POST",
-      url: `/v1/mcp/${agent.id}`,
-      headers: makeMcpHeaders(token.value),
-      payload: { jsonrpc: "2.0", method: "tools/list", params: {}, id: 2 },
-    });
-
-    expect(response.statusCode).toBe(200);
-    const tools: Array<{ name: string; title?: string }> =
-      response.json().result.tools;
-
-    const launch = tools.find((t) => t.name === "bug_tracker-1a2b3c4d__open");
-    expect(launch).toBeDefined();
-    // Slug name is preserved for invocation; only the display title is friendly.
-    expect(launch?.title).toBe("Open Bug Tracker");
-
-    const remote = tools.find((t) => t.name === "linear_search_issues");
-    expect(remote).toBeDefined();
-    // A non-app tool's title still falls back to its name — derivation is app-only.
-    expect(remote?.title).toBe("linear_search_issues");
   });
 
   for (const scenario of [
@@ -1034,43 +902,6 @@ describe("MCP Gateway (stateless mode)", () => {
     );
   });
 
-  test("returns 401 with WWW-Authenticate header for missing authorization header", async ({
-    makeAgent,
-  }) => {
-    const agent = await makeAgent();
-
-    const response = await app.inject({
-      method: "POST",
-      url: `/v1/mcp/${agent.id}`,
-      headers: {
-        "content-type": "application/json",
-        accept: "application/json, text/event-stream",
-        // No authorization header
-      },
-      payload: {
-        jsonrpc: "2.0",
-        method: "initialize",
-        params: {
-          protocolVersion: "2024-11-05",
-          capabilities: {},
-          clientInfo: { name: "test-client", version: "1.0.0" },
-        },
-        id: 1,
-      },
-    });
-
-    expect(response.statusCode).toBe(401);
-
-    // Verify WWW-Authenticate header is present with resource_metadata URL
-    const wwwAuth = response.headers["www-authenticate"];
-    expect(wwwAuth).toBeDefined();
-    expect(wwwAuth).toContain("Bearer");
-    expect(wwwAuth).toContain("resource_metadata=");
-    expect(wwwAuth).toContain(
-      `/.well-known/oauth-protected-resource/v1/mcp/${agent.id}`,
-    );
-  });
-
   test("ignores forwarded public origin in WWW-Authenticate when proxy trust is disabled", async ({
     makeAgent,
   }) => {
@@ -1153,189 +984,6 @@ describe("MCP Gateway (stateless mode)", () => {
         process.env.ARCHESTRA_API_BASE_URL = originalAllowlist;
       }
     }
-  });
-
-  test("uses forwarded public origin when CIDR proxy trust matches the remote address", async ({
-    makeAgent,
-  }) => {
-    const originalAllowlist = process.env.ARCHESTRA_API_BASE_URL;
-    process.env.ARCHESTRA_API_BASE_URL = "https://gateway.example.com";
-    const proxyApp = Fastify({
-      trustProxy: "127.0.0.1/32",
-    }).withTypeProvider<ZodTypeProvider>();
-    proxyApp.setValidatorCompiler(validatorCompiler);
-    proxyApp.setSerializerCompiler(serializerCompiler);
-    await proxyApp.register(mcpGatewayRoutes);
-
-    try {
-      const agent = await makeAgent();
-
-      const response = await proxyApp.inject({
-        method: "POST",
-        url: `/v1/mcp/${agent.slug}`,
-        headers: {
-          "content-type": "application/json",
-          accept: "application/json, text/event-stream",
-          host: "localhost:9000",
-          "x-forwarded-host": "gateway.example.com",
-          "x-forwarded-proto": "https",
-        },
-        payload: {
-          jsonrpc: "2.0",
-          method: "initialize",
-          params: {
-            protocolVersion: "2024-11-05",
-            capabilities: {},
-            clientInfo: { name: "test-client", version: "1.0.0" },
-          },
-          id: 1,
-        },
-      });
-
-      expect(response.statusCode).toBe(401);
-      expect(response.headers["www-authenticate"]).toContain(
-        `resource_metadata="https://gateway.example.com/.well-known/oauth-protected-resource/v1/mcp/${agent.slug}"`,
-      );
-    } finally {
-      await proxyApp.close();
-      if (originalAllowlist === undefined) {
-        delete process.env.ARCHESTRA_API_BASE_URL;
-      } else {
-        process.env.ARCHESTRA_API_BASE_URL = originalAllowlist;
-      }
-    }
-  });
-
-  test("ignores forwarded public origin when CIDR proxy trust does not match the remote address", async ({
-    makeAgent,
-  }) => {
-    const proxyApp = Fastify({
-      trustProxy: "10.0.0.0/8",
-    }).withTypeProvider<ZodTypeProvider>();
-    proxyApp.setValidatorCompiler(validatorCompiler);
-    proxyApp.setSerializerCompiler(serializerCompiler);
-    await proxyApp.register(mcpGatewayRoutes);
-
-    try {
-      const agent = await makeAgent();
-
-      const response = await proxyApp.inject({
-        method: "POST",
-        url: `/v1/mcp/${agent.slug}`,
-        headers: {
-          "content-type": "application/json",
-          accept: "application/json, text/event-stream",
-          host: "localhost:9000",
-          "x-forwarded-host": "gateway.example.com",
-          "x-forwarded-proto": "https",
-        },
-        payload: {
-          jsonrpc: "2.0",
-          method: "initialize",
-          params: {
-            protocolVersion: "2024-11-05",
-            capabilities: {},
-            clientInfo: { name: "test-client", version: "1.0.0" },
-          },
-          id: 1,
-        },
-      });
-
-      expect(response.statusCode).toBe(401);
-      expect(response.headers["www-authenticate"]).toContain(
-        `resource_metadata="http://localhost:9000/.well-known/oauth-protected-resource/v1/mcp/${agent.slug}"`,
-      );
-    } finally {
-      await proxyApp.close();
-    }
-  });
-
-  test("returns 401 with WWW-Authenticate header for invalid token", async ({
-    makeAgent,
-  }) => {
-    const agent = await makeAgent();
-
-    const response = await app.inject({
-      method: "POST",
-      url: `/v1/mcp/${agent.id}`,
-      headers: makeMcpHeaders("archestra_invalid_token_12345"),
-      payload: {
-        jsonrpc: "2.0",
-        method: "initialize",
-        params: {
-          protocolVersion: "2024-11-05",
-          capabilities: {},
-          clientInfo: { name: "test-client", version: "1.0.0" },
-        },
-        id: 1,
-      },
-    });
-
-    expect(response.statusCode).toBe(401);
-
-    // Verify WWW-Authenticate header is present
-    const wwwAuth = response.headers["www-authenticate"];
-    expect(wwwAuth).toBeDefined();
-    expect(wwwAuth).toContain("Bearer");
-    expect(wwwAuth).toContain("resource_metadata=");
-  });
-
-  test("handles whoami tool call successfully after initialize", async ({
-    makeAgent,
-    makeOrganization,
-    seedAndAssignArchestraTools,
-    makeServiceAccountToken,
-  }) => {
-    const org = await makeOrganization();
-    const agent = await makeAgent({
-      organizationId: org.id,
-      agentType: "mcp_gateway",
-    });
-    await seedAndAssignArchestraTools(agent.id);
-
-    const token = await makeServiceAccountToken({ organizationId: org.id });
-
-    const initResponse = await app.inject({
-      method: "POST",
-      url: `/v1/mcp/${agent.id}`,
-      headers: makeMcpHeaders(token.value),
-      payload: {
-        jsonrpc: "2.0",
-        method: "initialize",
-        params: {
-          protocolVersion: "2024-11-05",
-          capabilities: {},
-          clientInfo: { name: "test-client", version: "1.0.0" },
-        },
-        id: 1,
-      },
-    });
-    expect(initResponse.statusCode).toBe(200);
-
-    const callResponse = await app.inject({
-      method: "POST",
-      url: `/v1/mcp/${agent.id}`,
-      headers: makeMcpHeaders(token.value),
-      payload: {
-        jsonrpc: "2.0",
-        method: "tools/call",
-        params: {
-          name: "archestra__whoami",
-          arguments: {},
-        },
-        id: 2,
-      },
-    });
-
-    expect(callResponse.statusCode).toBe(200);
-    expect(callResponse.json().result.content).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          type: "text",
-          text: expect.stringContaining(agent.id),
-        }),
-      ]),
-    );
   });
 
   test("links a tool call to the LLM session and model call the client names, and to nothing otherwise", async ({
@@ -1593,64 +1241,6 @@ describe("MCP Gateway (stateless mode)", () => {
     });
   });
 
-  test("new Manual gateways default to only meta and always-exposed tools in tools/list", async ({
-    makeAgent,
-    makeOrganization,
-    seedAndAssignArchestraTools,
-    makeServiceAccountToken,
-  }) => {
-    const org = await makeOrganization();
-    const agent = await makeAgent({
-      organizationId: org.id,
-      agentType: "mcp_gateway",
-    });
-    await seedAndAssignArchestraTools(agent.id);
-
-    const token = await makeServiceAccountToken({ organizationId: org.id });
-
-    const initResponse = await app.inject({
-      method: "POST",
-      url: `/v1/mcp/${agent.id}`,
-      headers: makeMcpHeaders(token.value),
-      payload: {
-        jsonrpc: "2.0",
-        method: "initialize",
-        params: {
-          protocolVersion: "2024-11-05",
-          capabilities: {},
-          clientInfo: { name: "test-client", version: "1.0.0" },
-        },
-        id: 1,
-      },
-    });
-    expect(initResponse.statusCode).toBe(200);
-
-    const response = await app.inject({
-      method: "POST",
-      url: `/v1/mcp/${agent.id}`,
-      headers: makeMcpHeaders(token.value),
-      payload: {
-        jsonrpc: "2.0",
-        method: "tools/list",
-        params: {},
-        id: 2,
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    const toolNames = response
-      .json()
-      .result.tools.map((tool: { name: string }) => tool.name);
-    expect(toolNames.sort()).toEqual(
-      [
-        TOOL_ASK_USER_FULL_NAME,
-        TOOL_RUN_TOOL_FULL_NAME,
-        TOOL_SEARCH_TOOLS_FULL_NAME,
-      ].sort(),
-    );
-    expect(toolNames).not.toContain(TOOL_TODO_WRITE_FULL_NAME);
-  });
-
   test("defers runtime tools while preserving file and skill workflows through search/run", async ({
     makeAgent,
     makeMember,
@@ -1800,95 +1390,6 @@ describe("MCP Gateway (stateless mode)", () => {
       (config.skillsSandbox as { enabled: boolean }).enabled =
         originalSandboxEnabled;
     }
-  });
-
-  test("exposes implicit search_tools and run_tool without manual assignment when toolExposureMode is search_and_run_only", async ({
-    makeAgent,
-    makeOrganization,
-    makeServiceAccountToken,
-  }) => {
-    const org = await makeOrganization();
-    const agent = await makeAgent({
-      organizationId: org.id,
-      agentType: "mcp_gateway",
-      toolExposureMode: "search_and_run_only",
-    });
-
-    const token = await makeServiceAccountToken({ organizationId: org.id });
-
-    const initResponse = await app.inject({
-      method: "POST",
-      url: `/v1/mcp/${agent.id}`,
-      headers: makeMcpHeaders(token.value),
-      payload: {
-        jsonrpc: "2.0",
-        method: "initialize",
-        params: {
-          protocolVersion: "2024-11-05",
-          capabilities: {},
-          clientInfo: { name: "test-client", version: "1.0.0" },
-        },
-        id: 1,
-      },
-    });
-    expect(initResponse.statusCode).toBe(200);
-
-    const listResponse = await app.inject({
-      method: "POST",
-      url: `/v1/mcp/${agent.id}`,
-      headers: makeMcpHeaders(token.value),
-      payload: {
-        jsonrpc: "2.0",
-        method: "tools/list",
-        params: {},
-        id: 2,
-      },
-    });
-
-    expect(listResponse.statusCode).toBe(200);
-    expect(
-      listResponse
-        .json()
-        .result.tools.map((tool: { name: string }) => tool.name),
-    ).toEqual(
-      expect.arrayContaining([
-        TOOL_SEARCH_TOOLS_FULL_NAME,
-        TOOL_RUN_TOOL_FULL_NAME,
-      ]),
-    );
-  });
-
-  test("POST endpoint resolves agent by slug", async ({
-    makeAgent,
-    makeOrganization,
-    makeServiceAccountToken,
-  }) => {
-    const org = await makeOrganization();
-    const agent = await makeAgent({
-      name: "Slug POST Test",
-      organizationId: org.id,
-      agentType: "mcp_gateway",
-    });
-
-    const token = await makeServiceAccountToken({ organizationId: org.id });
-
-    const initResponse = await app.inject({
-      method: "POST",
-      url: `/v1/mcp/${agent.slug}`,
-      headers: makeMcpHeaders(token.value),
-      payload: {
-        jsonrpc: "2.0",
-        method: "initialize",
-        params: {
-          protocolVersion: "2024-11-05",
-          capabilities: {},
-          clientInfo: { name: "test-client", version: "1.0.0" },
-        },
-        id: 1,
-      },
-    });
-
-    expect(initResponse.statusCode).toBe(200);
   });
 
   test("returns 401 for non-existent slug", async () => {

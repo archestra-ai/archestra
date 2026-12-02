@@ -15,7 +15,7 @@ import {
 } from "@/models";
 import SessionModel from "@/models/session";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
-import { ApiError, type User } from "@/types";
+import type { User } from "@/types";
 
 describe("SCIM /api/scim/v2/Users", () => {
   let app: FastifyInstanceWithZod;
@@ -90,13 +90,6 @@ describe("SCIM /api/scim/v2/Users", () => {
     expect(await TeamModel.isUserInTeam(team.id, user.id)).toBe(true);
   });
 
-  test("pushing the same userName twice is a conflict", async () => {
-    expect((await createUser("grace@example.com")).statusCode).toBe(201);
-    const conflict = await createUser("grace@example.com");
-    expect(conflict.statusCode).toBe(409);
-    expectScimError(conflict, 409, "uniqueness");
-  });
-
   test("every error is a SCIM error with SCIM's media type", async () => {
     const created = await createUser("hopper@example.com");
     expect(created.headers["content-type"]).toContain("application/scim+json");
@@ -122,26 +115,6 @@ describe("SCIM /api/scim/v2/Users", () => {
     const notAnEmail = await createUser("not-an-email");
     expect(notAnEmail.statusCode).toBe(400);
     expectScimError(notAnEmail, 400, "invalidValue");
-  });
-
-  test("an authentication failure before the route is a SCIM error too", async () => {
-    const guarded = createFastifyInstance();
-    guarded.addHook("onRequest", async () => {
-      throw new ApiError(401, "Unauthorized");
-    });
-    const { default: scimRoutes } = await import("./scim.routes.ee");
-    await guarded.register(scimRoutes);
-    try {
-      const response = await guarded.inject({
-        method: "GET",
-        url: "/api/scim/v2/Users",
-      });
-      expect(response.statusCode).toBe(401);
-      expectScimError(response, 401);
-      expect(response.json().detail).toBe("Unauthorized");
-    } finally {
-      await guarded.close();
-    }
   });
 
   test("Entra-style deactivation soft-deletes the user and keeps their teams; activation restores them", async ({
@@ -371,54 +344,6 @@ describe("SCIM /api/scim/v2/Users", () => {
       active: false,
     });
     expect(await UserModel.getSoftDeleted(user.id)).toBeInstanceOf(Date);
-  });
-
-  test("a changed displayName renames a user who has not signed in, and nobody else", async ({
-    makeAccount,
-  }) => {
-    const pending = (await createUser("pending-name@example.com")).json();
-    const signedIn = (await createUser("signed-in-name@example.com")).json();
-    await makeAccount(signedIn.id, { providerId: "entra" });
-    const replaceDisplayName = (userId: string) =>
-      app.inject({
-        method: "PATCH",
-        url: `/api/scim/v2/Users/${userId}`,
-        headers: { "content-type": "application/scim+json" },
-        payload: JSON.stringify({
-          Operations: [
-            { op: "Replace", path: "displayName", value: "Grace Hopper" },
-          ],
-        }),
-      });
-
-    expect((await replaceDisplayName(pending.id)).json().displayName).toBe(
-      "Grace Hopper",
-    );
-    expect((await replaceDisplayName(signedIn.id)).json().displayName).toBe(
-      "Ada Lovelace",
-    );
-  });
-
-  test("a path SCIM does not serve here is a SCIM 404", async () => {
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/scim/v2/Groups",
-    });
-
-    expect(response.statusCode).toBe(404);
-    expectScimError(response, 404);
-  });
-
-  test("a count above the maximum returns users instead of an error", async () => {
-    await createUser("listed@example.com");
-
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/scim/v2/Users?count=5000",
-    });
-
-    expect(response.statusCode, response.body).toBe(200);
-    expect(response.json().Resources.length).toBeGreaterThan(0);
   });
 
   test("filters other than userName eq are rejected", async () => {

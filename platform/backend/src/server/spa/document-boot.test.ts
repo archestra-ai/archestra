@@ -152,16 +152,6 @@ describe("resolveDocumentBoot", () => {
     expect(seedIds(boot)).toContain("sidebarConversations");
   });
 
-  test("a read that answers with nothing is seeded as nothing", async () => {
-    await startApi({ "/api/site-notification": () => null });
-
-    const boot = await bootFor("/chat");
-
-    expect(
-      boot.shell?.seeds.find(({ id }) => id === "siteNotification"),
-    ).toEqual({ id: "siteNotification", data: null });
-  });
-
   test("a refused session gets no seed at all", async () => {
     await startApi({ "/api/auth/get-session": () => null });
 

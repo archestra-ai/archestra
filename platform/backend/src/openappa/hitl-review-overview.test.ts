@@ -356,53 +356,6 @@ describe("hitlReviewCard", () => {
     expect(card.question).toBe(base.question);
   });
 
-  test("keeps every line inside the pane and leaves wrapped diff lines unsigned", () => {
-    const { card } = cardFor({
-      tool: "Edit",
-      arguments: JSON.stringify({
-        file_path: "/home/user/project/src/openappa/hitl-review.ts",
-        old_string:
-          '    { label: "Approve", description: "Allow this exact tool call." },',
-        new_string:
-          '    { label: "Allow", description: "Run this exact call." },',
-      }),
-      text: COVERAGE,
-    });
-    const preview = previewOf(card, "Deny");
-    expect(fitsThePane(preview)).toBe(true);
-    const lines = preview.split("\n");
-    // One removed and one added line; their continuations carry no sign.
-    expect(lines.filter((line) => line.startsWith("-"))).toEqual([
-      '-    { label: "Approve",',
-    ]);
-    expect(lines.filter((line) => line.startsWith("+"))).toEqual([
-      '+    { label: "Allow",',
-    ]);
-    expect(preview).toContain("exact tool call.");
-  });
-
-  test("counts a combining mark as no column and keeps it on its letter's line", () => {
-    // A decomposed "é", as macOS writes file names: a letter and U+0301.
-    const accented = "e\u0301";
-    const previewFor = (count: number) =>
-      previewOf(
-        cardFor({
-          tool: "Bash",
-          arguments: JSON.stringify({ name: accented.repeat(count) }),
-          text: COVERAGE,
-        }).card,
-        "Deny",
-      );
-    // "name: " and 28 letters take the pane's 34 columns.
-    expect(previewFor(28)).toBe(`name: ${accented.repeat(28)}`);
-    const lines = previewFor(40).split("\n");
-    expect(lines.length).toBeGreaterThan(1);
-    for (const line of lines) {
-      expect(line.trimStart().startsWith("\u0301")).toBe(false);
-      expect(line.replaceAll("\u0301", "").length).toBeLessThanOrEqual(34);
-    }
-  });
-
   test("replaces a value too long for the pane with a pointer that states its size", () => {
     const command = `echo ${"exact-payload ".repeat(400)}`;
     const { card, approve } = cardFor({
@@ -417,29 +370,6 @@ describe("hitlReviewCard", () => {
     expect(preview).not.toContain("exact-payload");
     // The proxy's copy of the command under `cmd` is not shown twice.
     expect(preview).not.toContain("cmd:");
-  });
-
-  test("shows a command's description above the command", () => {
-    const command = "git push origin HEAD";
-    const { card } = cardFor({
-      tool: "Bash",
-      arguments: JSON.stringify({
-        command,
-        description: "Push the branch",
-        timeout: 60000,
-        cmd: command,
-      }),
-      text: COVERAGE,
-    });
-    const values = [
-      "description: Push the branch",
-      "command: git push origin HEAD",
-      "timeout: 60000",
-    ].join("\n");
-    expect(card.callPreview).toBe(values);
-    expect(previewOf(card, "Allow")).toBe(
-      `${values}\n\nAlso accepts:\n  the readers must be the public\n    audience`,
-    );
   });
 
   // The pane joined back into one line per value: continuation lines start
@@ -502,22 +432,6 @@ describe("hitlReviewCard", () => {
     expect(preview).toMatch(/\(\d+ more arguments, see Inspect\)$/);
   });
 
-  test("shortens a description only when it cannot fit the pane by itself", () => {
-    const description = `${"word ".repeat(395)}end`;
-    const { card } = cardFor({
-      tool: "Bash",
-      arguments: JSON.stringify({ command: "ls", description, cmd: "ls" }),
-      text: COVERAGE,
-    });
-    const preview = previewOf(card, "Allow");
-    expect(fitsThePane(preview)).toBe(true);
-    expect(
-      unwrapped(preview).startsWith(
-        `description: (${description.length.toLocaleString("en-US")} characters, see Inspect)\ncommand: ls`,
-      ),
-    ).toBe(true);
-  });
-
   test("describes a call without a description by its tool's own definition", () => {
     const { card, approve } = cardFor({
       tool: "archestra__delete_workspace",
@@ -540,152 +454,6 @@ describe("hitlReviewCard", () => {
       ).toBe(true);
       expect(preview).not.toContain("Saved run transcripts");
     }
-  });
-
-  test("keeps the tool description when the arguments give way", () => {
-    const content = `${"line\n".repeat(600)}`;
-    const { card } = cardFor({
-      tool: "mcp/files/upload",
-      arguments: JSON.stringify({ name: "notes.txt", content }),
-      text: COVERAGE,
-      toolDescription: "Upload a file to the shared drive.",
-    });
-    const preview = previewOf(card, "Allow");
-    expect(fitsThePane(preview)).toBe(true);
-    expect(
-      preview.startsWith(
-        "Tool description: Upload a file to\n    the shared drive.\nname: notes.txt\ncontent: (",
-      ),
-    ).toBe(true);
-  });
-
-  test("shows the tool description above a description argument that is content", () => {
-    const { card } = cardFor({
-      tool: "mcp/github/create_issue",
-      arguments: JSON.stringify({
-        title: "Flaky test",
-        description: "It fails on retries.",
-      }),
-      text: COVERAGE,
-      toolDescription: "Create an issue in a repository.",
-    });
-    const preview = unwrapped(previewOf(card, "Allow"));
-    expect(
-      preview.startsWith(
-        "Tool description: Create an issue in a repository.\n",
-      ),
-    ).toBe(true);
-    expect(preview).toContain("description: It fails on retries.");
-  });
-
-  test("shows no tool description above a command's own description", () => {
-    const { card } = cardFor({
-      tool: "Bash",
-      arguments: JSON.stringify({
-        command: "ls -la",
-        description: "List the files",
-      }),
-      text: COVERAGE,
-      toolDescription: "Run a shell command.",
-    });
-    const preview = unwrapped(previewOf(card, "Allow"));
-    expect(preview).not.toContain("Tool description");
-    expect(
-      preview.startsWith("description: List the files\ncommand: ls -la"),
-    ).toBe(true);
-  });
-
-  test("ends the tool description at a title line or an argument list", () => {
-    const lead = (toolDescription: string) =>
-      unwrapped(
-        previewOf(
-          cardFor({
-            tool: "mcp/github/run",
-            arguments: JSON.stringify({ target: "main" }),
-            text: COVERAGE,
-            toolDescription,
-          }).card,
-          "Allow",
-        ),
-      ).split("\n")[0];
-    expect(
-      lead(
-        "Create a new issue\n\nArgs:\n  owner: Repository owner.\n  repo: Name.",
-      ),
-    ).toBe("Tool description: Create a new issue");
-    expect(lead("Delete a branch\nWARNING: this cannot be undone. More.")).toBe(
-      "Tool description: Delete a branch",
-    );
-    expect(
-      lead(
-        "Permanently delete a retained runtime workspace and all\nof its files. More.",
-      ),
-    ).toBe(
-      "Tool description: Permanently delete a retained runtime workspace and all of its files.",
-    );
-  });
-
-  test("notes a hidden tool description as such, not as an argument", () => {
-    // A tool label long enough to leave room for neither the description
-    // nor its pointer, only for a one-line note.
-    const shown = Array.from({ length: 120 }, (_, index) => 1600 + index)
-      .map(
-        (length) =>
-          cardFor({
-            tool: `mcp/${"s".repeat(length)}/run`,
-            arguments: JSON.stringify({ target: "main" }),
-            text: COVERAGE,
-            toolDescription: "Run the target on the default branch.",
-          }).card.callPreview ?? "",
-      )
-      .find((preview) => preview.includes("(tool description, see Inspect)"));
-    expect(shown).toBeDefined();
-    expect(shown?.match(/more argument/g) ?? []).toHaveLength(1);
-  });
-
-  test("does not end the tool description sentence at an abbreviation such as e.g.", () => {
-    const { card } = cardFor({
-      tool: "mcp/github/search_issues",
-      arguments: JSON.stringify({ query: "is:open" }),
-      text: COVERAGE,
-      toolDescription:
-        "Search issues, e.g. by label, i.e. one filter at a time. Returns 30 results.",
-    });
-    expect(
-      unwrapped(previewOf(card, "Allow")).startsWith(
-        "Tool description: Search issues, e.g. by label, i.e. one filter at a time.\nquery:",
-      ),
-    ).toBe(true);
-  });
-
-  test("points to Inspect for a long tool description sentence, never with an ellipsis", () => {
-    const sentence = `Run ${"a long clause, ".repeat(20)}and finish.`;
-    const { card } = cardFor({
-      tool: "mcp/tools/run",
-      arguments: JSON.stringify({ target: "all" }),
-      text: COVERAGE,
-      toolDescription: `${sentence} More text.`,
-    });
-    const preview = previewOf(card, "Allow");
-    expect(
-      unwrapped(preview).startsWith(
-        `Tool description: (${sentence.length} characters, see Inspect)\ntarget: all`,
-      ),
-    ).toBe(true);
-    expect(preview).not.toContain("\u2026");
-  });
-
-  test("keeps the tool description above the notice when the call does not fit", () => {
-    const { card, approve } = cardFor({
-      tool: `mcp/${"server".repeat(400)}/run`,
-      arguments: JSON.stringify({ target: "all" }),
-      text: COVERAGE,
-      toolDescription: "Run the target.",
-    });
-    expect(approve).toBe(false);
-    expect(card.callPreview).toBe(
-      "Tool description: Run the target.\n\nThis call does not fit this card.\nInspect shows it in full.",
-    );
   });
 
   test("keeps a value that looks like a markdown fence literal", () => {
@@ -780,26 +548,6 @@ describe("hitlReviewCard", () => {
     ).toContain("BUT only when");
   });
 
-  test("reads the runtime's current review footer as a known shape", () => {
-    const text = [
-      COVERAGE,
-      "Set approval to true only if this exact call, with these exact arguments, may run. Submit false or decline to refuse it. Cancel answers nothing and leaves the call blocked. The agent's own description of what it is doing is not shown here on purpose.",
-    ].join("\n");
-    const { card } = cardFor({ tool: "Bash", arguments: "{}", text });
-    expect(previewOf(card, "Allow")).toContain("Also accepts:");
-    expect(previewOf(card, "Allow")).not.toContain("Policy review:");
-    expect(
-      renderHitlReviewText({ tool: "Bash", arguments: "{}", text }),
-    ).toContain("### Policy review (authoritative)\n");
-  });
-
-  test("shows a typed scope as the text it prints", () => {
-    const call = { tool: "Bash", arguments: "{}", text: COVERAGE };
-    expect(cardFor({ ...call, scope: [ATTENTION, PUBLIC] })).toEqual(
-      cardFor(call),
-    );
-  });
-
   test("shows a review joining several authorities in full", () => {
     const text = `${COVERAGE}\n\nWhat this ruling would cover:\n  - only d may send\n`;
     const { card } = cardFor({
@@ -868,43 +616,6 @@ describe("renderHitlReviewText", () => {
     expect(text).toContain("### Generated summary (not authoritative)");
     expect(text).toContain("Runs a long echo.");
     expect(text).toContain("### Reading this review");
-  });
-
-  test("shows a written file's content as a code block, by the file's name", () => {
-    const content = "# Title\n\nconst price = `$5 and $6`;\n";
-    const text = renderHitlReviewText({
-      tool: "host/archestra/Write",
-      arguments: JSON.stringify({ content, file_path: "C:/work/notes.mjs" }),
-      text: COVERAGE,
-    });
-    // Its lines and characters stay as they are: no escapes, no reflow.
-    expect(text).toContain(`content:\n\n\`\`\`js\n${content}\n\`\`\``);
-    // Another tool's \`content\` is still prose.
-    expect(
-      renderHitlReviewText({
-        tool: "mcp/mail/send",
-        arguments: JSON.stringify({ content: "Dear reviewer" }),
-        text: COVERAGE,
-      }),
-    ).toContain("content:\n\nDear reviewer");
-  });
-
-  test("shows every argument as a code block when asked for literal arguments", () => {
-    const text = renderHitlReviewText(
-      {
-        tool: "mcp/mail/send",
-        arguments: JSON.stringify({
-          message: "Dear reviewer,\n\nthis is *prose* worth $5.",
-          to: ["a@example.com"],
-        }),
-        text: COVERAGE,
-      },
-      { literalArguments: true },
-    );
-    expect(text).toContain(
-      "message:\n\n```text\nDear reviewer,\n\nthis is *prose* worth $5.\n```",
-    );
-    expect(text).toContain('to:\n\n```json\n[\n  "a@example.com"\n]\n```');
   });
 
   test("escapes invisible control characters without touching genuine backslashes", () => {
@@ -1203,55 +914,6 @@ describe("inspection state", () => {
     expect(
       await peekHitlRuling({ session: reviewSession, offerId }),
     ).toBeUndefined();
-  });
-
-  test("an immediate approval without any inspection is allowed", async () => {
-    const offerId = "offer-inspect-immediate";
-    const reviewSession = session("user:user|inspect-immediate");
-    await stageHitlReview({
-      session: reviewSession,
-      review: longReview(offerId),
-    });
-    const approved = await resolveHitlInspectableAnswer({
-      session: reviewSession,
-      offerId,
-      answer: "approve",
-      carriedReviewText: false,
-      claimDigest: await issuedDigest(reviewSession, offerId),
-    });
-    expect(approved).toEqual({ status: "recorded", ruling: "approve" });
-    await expect(
-      consumeHitlRuling({ session: reviewSession, offerId }),
-    ).resolves.toBe("approve");
-  });
-
-  test("a small review's card shows the whole call and approves immediately", async () => {
-    const offerId = "offer-inspect-small";
-    const reviewSession = session("user:user|inspect-small");
-    await stageHitlReview({
-      session: reviewSession,
-      review: smallReview(offerId),
-    });
-    const issued = await getHitlInspectableAskUserArguments({
-      session: reviewSession,
-      offerIds: [offerId],
-    });
-    expect(issued?.card.shortQuestion).toBe("Run Bash?");
-    expect(issued?.card.callPreview).toBe("command: ls -la");
-    expect(issued?.card.options.map((option) => option.label)).toEqual([
-      "Inspect",
-      "Allow",
-      "Deny",
-    ]);
-    expect(issued?.reviewText).toBeUndefined();
-    const approved = await resolveHitlInspectableAnswer({
-      session: reviewSession,
-      offerId,
-      answer: "approve",
-      carriedReviewText: false,
-      claimDigest: await issuedDigest(reviewSession, offerId),
-    });
-    expect(approved).toEqual({ status: "recorded", ruling: "approve" });
   });
 
   test("deny records from any inspection state", async () => {

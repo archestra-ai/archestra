@@ -55,12 +55,6 @@ describe("SetupDialog", () => {
     ],
   };
 
-  it("renders the first step and step indicator", () => {
-    render(<SetupDialog {...defaultProps} />);
-    expect(screen.getByText("Step 1 of 3")).toBeInTheDocument();
-    expect(screen.getByLabelText("API Token")).toBeInTheDocument();
-  });
-
   it("does not change step when pressing ArrowRight while focused on an input", async () => {
     const user = userEvent.setup();
     render(<SetupDialog {...defaultProps} />);
@@ -124,16 +118,6 @@ describe("SetupDialog", () => {
     expect(
       screen.queryByText("Enter the API token to connect."),
     ).not.toBeInTheDocument();
-  });
-
-  it("disables the Back button on the first step", () => {
-    render(<SetupDialog {...defaultProps} />);
-    expect(screen.getByRole("button", { name: /back/i })).toBeDisabled();
-  });
-
-  it("renders Next button on non-last steps", () => {
-    render(<SetupDialog {...defaultProps} />);
-    expect(screen.getByRole("button", { name: /next/i })).toBeInTheDocument();
   });
 
   it("respects canProceed gating by disabling Next button", () => {

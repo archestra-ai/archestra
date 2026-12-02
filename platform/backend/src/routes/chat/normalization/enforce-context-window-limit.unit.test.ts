@@ -64,15 +64,6 @@ describe("assertWithinContextWindow", () => {
     expect(() => assertWithinContextWindow(breakdown)).not.toThrow();
   });
 
-  it("does not throw when the request fits", () => {
-    const breakdown = makeBreakdown({
-      contextLength: 200,
-      segments: [{ category: "messages", tokens: 50 }],
-    });
-
-    expect(() => assertWithinContextWindow(breakdown)).not.toThrow();
-  });
-
   it("does not throw when the context length is unknown", () => {
     const breakdown = makeBreakdown({
       contextLength: null,

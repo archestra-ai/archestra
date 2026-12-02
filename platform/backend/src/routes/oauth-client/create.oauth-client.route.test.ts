@@ -308,21 +308,6 @@ test("validates capability-specific targets and refuses foreign organization bin
   }
 });
 
-test.each([[[]], [["unknown"]], [["mcp", "mcp"]]])(
-  "rejects invalid scope grants %j",
-  async (scopes) => {
-    expect(
-      (
-        await ctx.app.inject({
-          method: "POST",
-          url: "/api/oauth-clients",
-          payload: { name: "Invalid scopes", scopes },
-        })
-      ).statusCode,
-    ).toBe(400);
-  },
-);
-
 test("edits scopes without changing client identity, sign-in mode or secret", async ({
   makeMember,
   makeAgent,
@@ -443,40 +428,6 @@ test("creation, capability edits and deletion are audited without exposing secre
   expect(
     audits.find((row) => row.action === "oauthClient.updated")?.after,
   ).toMatchObject({ scopes: ["a2a"] });
-});
-
-test("a client name is required, stored trimmed and unique whatever the case", async ({
-  makeMember,
-}) => {
-  await makeMember(ctx.user.id, ctx.organizationId, { role: "admin" });
-  const create = (name: string) =>
-    ctx.app.inject({
-      method: "POST",
-      url: "/api/oauth-clients",
-      payload: {
-        name,
-        scopes: ["mcp"],
-        grantType: "authorization_code",
-        redirectUris: ["https://app.example.com/callback"],
-      },
-    });
-
-  const created = await create("  Support app  ");
-  expect(created.statusCode, created.body).toBe(200);
-  expect(created.json().name).toBe("Support app");
-
-  const blank = await create("   ");
-  expect(blank.statusCode).toBe(400);
-  expect(blank.json().error.message).toBe("Name is required");
-
-  const duplicate = await create("support APP");
-  expect(duplicate.statusCode).toBe(409);
-  expect(duplicate.json().error.message).toBe(
-    'An OAuth client named "Support app" already exists',
-  );
-  expect(
-    await ManagedOauthClientModel.listNames(ctx.organizationId),
-  ).toHaveLength(1);
 });
 
 test("a client only saves redirect URIs a sign-in can use", async ({

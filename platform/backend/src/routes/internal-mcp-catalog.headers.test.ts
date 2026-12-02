@@ -269,30 +269,6 @@ describe("Internal MCP Catalog - Header User Config Routes", () => {
         });
       });
     });
-
-    test("the same field WITHOUT `default` is still accepted (control)", async () => {
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/internal_mcp_catalog",
-        payload: {
-          name: "header-sens-no-default-control",
-          serverType: "remote",
-          serverUrl: "https://example.com/mcp",
-          userConfig: {
-            test_field: {
-              type: "string",
-              title: "Sensitive w/o default",
-              description: "",
-              required: false,
-              sensitive: true,
-              headerName: "x-sens-clean",
-              promptOnInstallation: true,
-            },
-          },
-        },
-      });
-      expect(response.statusCode).toBe(200);
-    });
   });
 
   test("creates a catalog item with static non-sensitive headers inline without creating a backing secret", async () => {

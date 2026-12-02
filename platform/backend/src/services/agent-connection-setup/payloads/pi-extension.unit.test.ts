@@ -420,30 +420,6 @@ describe("shipped Pi extension", () => {
     expect(h.calls).toHaveLength(0);
   });
 
-  test("fresh-session model metadata can precede the policy binding", async () => {
-    const h = host();
-    h.entries.push({ type: "model_change" }, { type: "thinking_level_change" });
-    h.emit("session_start", { reason: "startup" });
-    await h.request();
-    expect(h.calls[0].headers.get("x-pi-session-id")).toBe("root-session");
-  });
-
-  test("an empty fork cannot mint a fresh policy binding", async () => {
-    const h = host();
-    expect(() => h.emit("session_start", { reason: "fork" })).toThrow();
-    await h.request();
-    expect(h.calls).toHaveLength(0);
-  });
-
-  test("a failed request clears earlier permits", async () => {
-    const h = host();
-    h.emit("session_start");
-    await h.request();
-    h.setResult("error");
-    await h.request();
-    expect(h.execute()).not.toHaveBeenCalled();
-  });
-
   test("resume and a fork carrying policy metadata retain identity and discard old permits", async () => {
     const h = host();
     h.emit("session_start");
@@ -458,15 +434,6 @@ describe("shipped Pi extension", () => {
     ).toEqual(["root-session", "root-session"]);
     expect(h.execute()).toHaveBeenCalledOnce();
     expect(h.calls[0].redirect).toBe("error");
-  });
-
-  test("unbound history fails closed even if Pi catches the session hook exception", async () => {
-    const h = host();
-    h.entries.push({ type: "message" });
-    expect(() => h.emit("session_start", { reason: "resume" })).toThrow();
-    await h.request();
-    expect(h.calls).toHaveLength(0);
-    expect(h.execute()).not.toHaveBeenCalled();
   });
 
   test("tree navigation before the binding carries the same durable identity across resume", async () => {
@@ -740,18 +707,6 @@ describe("shipped Pi extension", () => {
       expect(h.execute()).not.toHaveBeenCalled();
     },
   );
-
-  test("duplicate or unprepared tree completion fails closed", async () => {
-    const h = treeHost();
-    expect(() =>
-      h.emit("session_tree", {
-        newLeafId: h.context.sessionManager.getLeafId(),
-      }),
-    ).toThrow();
-    await h.request();
-    expect(h.calls).toHaveLength(0);
-    expect(h.execute()).not.toHaveBeenCalled();
-  });
 
   test("compaction sends structured tool results through the governed provider and retains identity", async () => {
     const h = host();

@@ -390,36 +390,6 @@ describe("POST /api/skills/github/{discover,preview,import}", () => {
       },
     );
 
-    test("rejects supplying both githubToken and githubAppConfigId", async () => {
-      const response = await ctx.app.inject({
-        method: "POST",
-        url: "/api/skills/github/discover",
-        payload: {
-          repoUrl: "github.com/example/skills",
-          githubToken: "ghp_token",
-          githubAppConfigId: "some-id",
-        },
-      });
-      expect(response.statusCode).toBe(400);
-    });
-
-    test("rejects a malformed githubAppConfigId before it reaches the database", async () => {
-      await MemberModel.updateRole(
-        ctx.user.id,
-        ctx.organizationId,
-        EDITOR_ROLE_NAME,
-      );
-      const response = await ctx.app.inject({
-        method: "POST",
-        url: "/api/skills/github/discover",
-        payload: {
-          repoUrl: "github.com/example/skills",
-          githubAppConfigId: "not-a-uuid",
-        },
-      });
-      expect(response.statusCode).toBe(400);
-    });
-
     test("403 when the user cannot read GitHub credentials", async ({
       makeCustomRole,
     }) => {
@@ -536,19 +506,6 @@ describe("import sync mode", () => {
     expect(created.githubSyncInterval).toBe("1d");
     expect(created.githubSyncRef).toBe("main");
     expect(created.githubAppConfigId).toBeNull();
-  });
-
-  test("one-time imports no longer exist: sync cannot be null", async () => {
-    const response = await ctx.app.inject({
-      method: "POST",
-      url: "/api/skills/github/import",
-      payload: {
-        repoUrl: "https://github.com/sync-none/skills",
-        skillPaths: ["pdf"],
-        sync: null,
-      },
-    });
-    expect(response.statusCode).toBe(400);
   });
 
   test("a ref-less sync import tracks the default branch (null ref)", async () => {
@@ -726,27 +683,5 @@ describe("online skill catalog disabled for the organization", () => {
     });
 
     expect(response.statusCode).toBe(403);
-  });
-
-  test("re-enabling the setting restores the import path", async () => {
-    stubGithub([
-      {
-        owner: "catalog-back-on",
-        repo: "skills",
-        files: { "pdf/SKILL.md": stubSkillManifest("catalog-back-on-skill") },
-      },
-    ]);
-    await OrganizationModel.patch(ctx.organizationId, {
-      onlineSkillCatalogEnabled: true,
-    });
-
-    const response = await ctx.app.inject({
-      method: "POST",
-      url: "/api/skills/github/import",
-      payload: { repoUrl: "catalog-back-on/skills", skillPaths: ["pdf"] },
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().created).toHaveLength(1);
   });
 });

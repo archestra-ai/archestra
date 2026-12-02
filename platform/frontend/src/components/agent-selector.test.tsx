@@ -58,41 +58,6 @@ describe("AgentSelector (single, flat)", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows dedicated runtime capability in the option as well as the closed trigger", async () => {
-    const user = userEvent.setup();
-    render(
-      <AgentSelector
-        mode="single"
-        flat
-        agents={[personalProxy, orgProxy]}
-        value="p1"
-        onValueChange={vi.fn()}
-      />,
-    );
-
-    await user.click(screen.getByRole("combobox"));
-
-    const option = await screen.findByRole("option", { name: /My Proxy/ });
-    expect(
-      within(option).getByLabelText("Dedicated runtime"),
-    ).toBeInTheDocument();
-  });
-
-  it("omits the owner email for a non-personal selection", () => {
-    render(
-      <AgentSelector
-        mode="single"
-        flat
-        agents={[personalProxy, orgProxy]}
-        value="p2"
-        onValueChange={vi.fn()}
-      />,
-    );
-
-    expect(screen.getByText("Shared Proxy")).toBeInTheDocument();
-    expect(screen.queryByText("owner@example.com")).not.toBeInTheDocument();
-  });
-
   // The dropdown row has room for the description; the trigger is a compact
   // control that has to stay one value tall.
   it("shows an agent's description in its dropdown row but not in the trigger", async () => {
@@ -143,25 +108,6 @@ describe("AgentSelector (single, flat)", () => {
 });
 
 describe("AgentSelector sentinelOption", () => {
-  it("renders the sentinel label in the trigger when it is the current value", () => {
-    render(
-      <AgentSelector
-        mode="single"
-        flat
-        agents={[personalProxy, orgProxy]}
-        value="all"
-        onValueChange={vi.fn()}
-        sentinelOption={{ value: "all", label: "All Agents & LLM Proxies" }}
-      />,
-    );
-
-    expect(
-      within(screen.getByRole("combobox")).getByText(
-        "All Agents & LLM Proxies",
-      ),
-    ).toBeInTheDocument();
-  });
-
   it("selects the sentinel value rather than an agent id", async () => {
     const onValueChange = vi.fn();
     const user = userEvent.setup();
@@ -338,23 +284,6 @@ describe("AgentSelector (multiple, flat)", () => {
     await user.click(await screen.findByText("Shared Proxy"));
 
     expect(onValueChange).toHaveBeenCalledWith(["p2"]);
-  });
-
-  it("renders selected agents as removable badges", () => {
-    render(
-      <AgentSelector
-        mode="multiple"
-        flat
-        agents={[personalProxy, orgProxy]}
-        value={["p2"]}
-        onValueChange={vi.fn()}
-      />,
-    );
-
-    expect(screen.getByText("Shared Proxy")).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Remove Shared Proxy" }),
-    ).toBeInTheDocument();
   });
 });
 

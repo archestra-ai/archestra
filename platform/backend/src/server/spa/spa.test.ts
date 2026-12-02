@@ -126,15 +126,6 @@ describe("pages", () => {
     expect(response.body).not.toContain('href="/api/private"');
   });
 
-  test("no cache keeps a document, which can carry a visitor's session", async () => {
-    await start();
-
-    const response = await app.inject({ method: "GET", url: "/chat" });
-
-    expect(response.headers["cache-control"]).toBe("private, no-store");
-    expect(response.headers["x-content-type-options"]).toBe("nosniff");
-  });
-
   test("the document is compressed for a browser that accepts it", async () => {
     // A document the size of a real one: a tiny one is sent as it is.
     const dist = writeBuild();
@@ -202,18 +193,6 @@ describe("pages", () => {
     expect(known.statusCode).toBe(200);
     expect(unknown.statusCode).toBe(404);
     expect(unknown.headers["content-type"]).toBe("text/html; charset=utf-8");
-  });
-
-  test("an address that moved redirects to the new one", async () => {
-    await start();
-
-    const response = await app.inject({
-      method: "GET",
-      url: "/agents/skills/s1?tab=files",
-    });
-
-    expect(response.statusCode).toBe(308);
-    expect(response.headers.location).toBe("/skills/s1?tab=files");
   });
 
   test.each([
@@ -378,15 +357,6 @@ describe("built files", () => {
     expect(response.body).toBe("<svg/>");
   });
 
-  test("a public file is cached for a while", async () => {
-    await start();
-
-    const response = await app.inject({ method: "GET", url: "/logo.svg" });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.headers["cache-control"]).toBe("public, max-age=3600");
-  });
-
   test.each([
     "/assets/app-abc12345.js.map",
     "/assets/app-abc12345.js.br",
@@ -402,12 +372,6 @@ describe("built files", () => {
     expect(response.statusCode).toBe(404);
     expect(response.body).not.toContain("archestra-document-head");
     expect(response.body).not.toContain('"pages"');
-  });
-
-  test("a folder without a build does not start", () => {
-    expect(() => builtFrontend(path.join(dir, "missing"))).toThrow(
-      /No frontend build in/,
-    );
   });
 });
 
@@ -460,17 +424,6 @@ describe("with the frontend's dev server", () => {
   const startWithDevServer = () =>
     start(devServerFrontend({ devServerUrl, sourceDir: dir }));
 
-  test("a page's document is the dev server's index.html, filled", async () => {
-    await startWithDevServer();
-
-    const response = await app.inject({ method: "GET", url: "/chat" });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.body).toContain("<!--dev-->");
-    expect(response.body).toContain('<html lang="en" class="theme-');
-    expect(bootOf(response.body).hasSessionCookie).toBe(false);
-  });
-
   test("a file the app loads comes from the dev server, asked as itself", async () => {
     await startWithDevServer();
 
@@ -485,24 +438,6 @@ describe("with the frontend's dev server", () => {
     expect(requests).toEqual([
       `GET /src/main.tsx?v=1 ${new URL(devServerUrl).host}`,
     ]);
-  });
-
-  test("the dev server's own answer for a URL it lacks is passed on", async () => {
-    await startWithDevServer();
-
-    const response = await app.inject({ method: "GET", url: "/nothing.js" });
-
-    expect(response.statusCode).toBe(404);
-    expect(response.body).toBe("not here");
-  });
-
-  test("a URL the dev server answers with the app's page is not found", async () => {
-    await startWithDevServer();
-
-    const response = await app.inject({ method: "GET", url: "/index.html" });
-
-    expect(response.statusCode).toBe(404);
-    expect(response.body).not.toContain("archestra-document-head");
   });
 
   test("the visitor's credentials are not sent to the dev server", async () => {

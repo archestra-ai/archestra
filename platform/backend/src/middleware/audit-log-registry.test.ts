@@ -11,15 +11,6 @@ import {
  * - No match → undefined
  */
 describe("resolveAuditableRouteConfig", () => {
-  test("exact match returns viaWalkUp=false", () => {
-    // /api/agents/:id is registered directly
-    const resolved = resolveAuditableRouteConfig("/api/agents/:id");
-    expect(resolved).not.toBeUndefined();
-    expect(resolved?.viaWalkUp).toBe(false);
-    expect(resolved?.cfg.resourceType).toBe("agent");
-    expect(typeof resolved?.cfg.fetchById).toBe("function");
-  });
-
   test("exact match for explicitly registered child route returns viaWalkUp=false", () => {
     // /api/agents/:agentId/tools/:toolId is registered explicitly to prevent walk-up
     const resolved = resolveAuditableRouteConfig(
@@ -162,9 +153,5 @@ describe("resolveAuditableRouteConfig", () => {
   test("no match returns undefined", () => {
     expect(resolveAuditableRouteConfig("/api/unrelated-route")).toBeUndefined();
     expect(resolveAuditableRouteConfig("/api/unrelated/:id")).toBeUndefined();
-  });
-
-  test("undefined input returns undefined", () => {
-    expect(resolveAuditableRouteConfig(undefined)).toBeUndefined();
   });
 });

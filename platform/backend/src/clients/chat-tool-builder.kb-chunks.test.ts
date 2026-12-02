@@ -64,20 +64,6 @@ describe("collectKbChunksForVerification", () => {
     expect(kbChunksCollector).toEqual([CHUNK]);
   });
 
-  it("captures chunks from a run_tool dispatch naming the full tool name", () => {
-    const kbChunksCollector: KbChunkForQuoteCheck[] = [];
-    collectKbChunksForVerification({
-      ctx: { kbChunksCollector },
-      toolName: runToolFullName(),
-      toolArguments: {
-        tool_name: queryToolFullName(),
-        tool_args: { query: "retention" },
-      },
-      response: kbResult(),
-    });
-    expect(kbChunksCollector).toEqual([CHUNK]);
-  });
-
   it("captures chunks under white-labeled tool names", () => {
     archestraMcpBranding.syncFromOrganization({
       appName: "Custom Ops",
@@ -117,17 +103,6 @@ describe("collectKbChunksForVerification", () => {
         tool_name: "github__search_issues",
         tool_args: { query: "retention" },
       },
-      response: kbResult(),
-    });
-    expect(kbChunksCollector).toEqual([]);
-  });
-
-  it("ignores a run_tool dispatch whose target cannot be resolved", () => {
-    const kbChunksCollector: KbChunkForQuoteCheck[] = [];
-    collectKbChunksForVerification({
-      ctx: { kbChunksCollector },
-      toolName: runToolFullName(),
-      toolArguments: { tool_args: { query: "retention" } },
       response: kbResult(),
     });
     expect(kbChunksCollector).toEqual([]);

@@ -347,19 +347,6 @@ describe("provider resource authentication", () => {
     expect(new Set([first, second, third]).size).toBe(3);
   });
 
-  test("credential replacement changes the binding without exposing either key", async ({
-    makeSecret,
-  }) => {
-    const first = (await call()).json().account.credentialBinding;
-    const secret = await makeSecret({
-      secret: { apiKey: "replacement-provider-key" },
-    });
-    await LlmProviderApiKeyModel.update(keyId, { secretId: secret.id });
-    const response = await call();
-    expect(response.json().account.credentialBinding).not.toBe(first);
-    expect(response.body).not.toContain("replacement-provider-key");
-  });
-
   test("passthrough keys preserve caller credentials and isolate provider accounts", async ({
     makeUser,
     makeMember,

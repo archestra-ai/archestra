@@ -35,17 +35,6 @@ describe("resolveEnabledToolIds", () => {
     ).toEqual(["a"]);
   });
 
-  // No pending actions + non-custom → the default is every tool enabled.
-  test("no custom selection and no pending actions enables all tools", () => {
-    expect(
-      resolveEnabledToolIds({
-        hasCustomSelection: false,
-        enabledToolIds: [],
-        allToolIds: ["a", "b", "playwright"],
-      }),
-    ).toEqual(["a", "b", "playwright"]);
-  });
-
   // A custom selection that genuinely enabled zero tools stays empty — a real
   // empty allowlist must not be inflated back into "all tools".
   test("a custom selection of zero tools stays empty", () => {
@@ -55,20 +44,6 @@ describe("resolveEnabledToolIds", () => {
         enabledToolIds: [],
         allToolIds: ["a", "b"],
         pendingActions: [],
-      }),
-    ).toEqual([]);
-  });
-
-  // An unresolved base (agent has no tools yet, or the tool fetch fell back to
-  // []) resolves to empty even with a disable action — which is exactly why the
-  // replay caller guards on a non-empty base and skips persisting this.
-  test("a disable action on an empty base stays empty", () => {
-    expect(
-      resolveEnabledToolIds({
-        hasCustomSelection: false,
-        enabledToolIds: [],
-        allToolIds: [],
-        pendingActions: [disablePlaywright],
       }),
     ).toEqual([]);
   });

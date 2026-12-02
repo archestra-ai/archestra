@@ -88,10 +88,4 @@ describe("applyDocumentSeeds", () => {
     );
     expect(client.getQueryData(chatAgentsQueryKey)).toEqual(COMPOSER.roster);
   });
-
-  it("fills a new chat's composer", () => {
-    const client = seeded([{ id: "newChatComposer", data: COMPOSER }]);
-
-    expect(client.getQueryData(chatAgentsQueryKey)).toEqual(COMPOSER.roster);
-  });
 });

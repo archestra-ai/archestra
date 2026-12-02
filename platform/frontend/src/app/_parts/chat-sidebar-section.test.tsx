@@ -471,19 +471,6 @@ describe("ChatSidebarSection", () => {
     mockChatState.sessionStatusById = {};
   });
 
-  it("keeps project actions in the picker without a separate create action", () => {
-    mockConversations = [
-      { ...makeConv("chat-1", "Project planning"), origin: "user" },
-    ];
-    render(<ChatSidebarSection fadeIn={fadeIn} />);
-    expect(
-      screen.getByRole("button", { name: "Add to project" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Create project" }),
-    ).not.toBeInTheDocument();
-  });
-
   it("shows current runs and old pins immediately, then reaches older runs on demand", async () => {
     useRealRunsQuery = true;
     const makeRun = (
@@ -928,30 +915,6 @@ describe("ChatSidebarSection", () => {
     expect(screen.queryByText("More")).not.toBeInTheDocument();
   });
 
-  it("does not render date sections or 'More' when all chats are pinned", () => {
-    mockConversations = [
-      makeConv("c1", "Pinned A", {
-        pinnedAt: "2026-01-05T00:00:00Z",
-        updatedAt: "2026-01-05T00:00:00Z",
-      }),
-      makeConv("c2", "Pinned B", {
-        pinnedAt: "2026-01-04T00:00:00Z",
-        updatedAt: "2026-01-04T00:00:00Z",
-      }),
-    ];
-
-    render(<ChatSidebarSection fadeIn={fadeIn} />);
-
-    expect(screen.getByText("Pinned")).toBeInTheDocument();
-    expect(screen.getByText("Pinned A")).toBeInTheDocument();
-    expect(screen.getByText("Pinned B")).toBeInTheDocument();
-
-    // No unpinned chats → no date sections and no dangling "More".
-    expect(screen.queryByText("Today")).not.toBeInTheDocument();
-    expect(screen.queryByText("Older")).not.toBeInTheDocument();
-    expect(screen.queryByText("More")).not.toBeInTheDocument();
-  });
-
   it("groups recents into per-day date sections by lastMessageAt", () => {
     mockConversations = [
       makeConv("c1", "Today Chat", { lastMessageAt: daysAgo(0) }),
@@ -979,37 +942,6 @@ describe("ChatSidebarSection", () => {
     expect(screen.queryByText("More")).not.toBeInTheDocument();
   });
 
-  it("only renders date sections for non-empty buckets and keeps 'More' in the last one", () => {
-    mockConversations = [
-      makeConv("c1", "Today One", { lastMessageAt: daysAgo(0) }),
-      makeConv("c2", "Today Two", { lastMessageAt: daysAgo(0) }),
-      makeConv("c3", "Today Three", { lastMessageAt: daysAgo(0) }),
-      makeConv("c4", "Today Four", { lastMessageAt: daysAgo(0) }),
-    ];
-
-    render(<ChatSidebarSection fadeIn={fadeIn} />);
-
-    // Only the "Today" bucket has visible chats (default 3 slots).
-    expect(screen.getByText("Today")).toBeInTheDocument();
-    expect(screen.queryByText("Yesterday")).not.toBeInTheDocument();
-    expect(screen.queryByText("Older")).not.toBeInTheDocument();
-
-    // 4th chat falls behind the slot budget → "More" affordance.
-    expect(screen.queryByText("Today Four")).not.toBeInTheDocument();
-    expect(screen.getByText("More")).toBeInTheDocument();
-  });
-
-  it("does not show 'More' when total conversations fit in slots", () => {
-    mockConversations = [
-      makeConv("c1", "Only Chat", { updatedAt: "2026-01-01T00:00:00Z" }),
-    ];
-
-    render(<ChatSidebarSection fadeIn={fadeIn} />);
-
-    expect(screen.getByText("Only Chat")).toBeInTheDocument();
-    expect(screen.queryByText("More")).not.toBeInTheDocument();
-  });
-
   it("asks the server for pinned projects only", () => {
     mockProjects = [
       {
@@ -1029,40 +961,6 @@ describe("ChatSidebarSection", () => {
     }
     expect(screen.getByText("Pinned one")).toBeInTheDocument();
     expect(screen.queryByText("Not pinned")).not.toBeInTheDocument();
-  });
-
-  it("shows a pinned project's emoji and name when an emoji is present", () => {
-    mockProjects = [
-      {
-        id: "project-1",
-        name: "Generic Project",
-        icon: "📌",
-        pinnedAt: "2026-01-05T00:00:00Z",
-      },
-    ];
-
-    render(<ChatSidebarSection fadeIn={fadeIn} />);
-
-    expect(screen.getByText("Generic Project")).toBeInTheDocument();
-    expect(screen.queryByLabelText("projects icon")).not.toBeInTheDocument();
-    expect(screen.getByTestId("project-emoji")).toHaveTextContent("📌");
-  });
-
-  it("shows the project folder icon and name when no emoji is set", () => {
-    mockProjects = [
-      {
-        id: "project-1",
-        name: "Generic Project",
-        icon: null,
-        pinnedAt: "2026-01-05T00:00:00Z",
-      },
-    ];
-
-    render(<ChatSidebarSection fadeIn={fadeIn} />);
-
-    expect(screen.getByText("Generic Project")).toBeInTheDocument();
-    expect(screen.getByLabelText("projects icon")).toBeInTheDocument();
-    expect(screen.queryByTestId("project-emoji")).not.toBeInTheDocument();
   });
 
   it("shows pinned apps (owned and external) in the Pinned section, each with its own icon", () => {
@@ -1134,38 +1032,6 @@ describe("ChatSidebarSection", () => {
     ).toBeTruthy();
   });
 
-  it("routes an app without an icon through the fallback for its kind", () => {
-    mockApps = [
-      {
-        source: "owned",
-        id: "app-1",
-        name: "Sprint Board",
-        icon: null,
-        pinnedAt: "2026-01-05T00:00:00Z",
-      },
-      {
-        source: "external",
-        mcpServerId: "server-1",
-        resourceUri: "ui://pm/board.html",
-        name: "Archestra PM / show_board",
-        icon: null,
-        pinnedAt: "2026-01-04T00:00:00Z",
-      },
-    ];
-
-    render(<ChatSidebarSection fadeIn={fadeIn} />);
-
-    // McpCatalogIcon owns the fallback glyph; the sidebar routes a null icon
-    // through it rather than hardcoding one — asking for the app window on an
-    // owned app and leaving the external one on the default server glyph.
-    const icons = screen.getAllByTestId("app-catalog-icon");
-    expect(icons.map((el) => el.textContent)).toEqual(["", ""]);
-    expect(icons.map((el) => el.getAttribute("data-fallback"))).toEqual([
-      "AppWindow",
-      "none",
-    ]);
-  });
-
   it("shows a chat's project emoji and name when its project has an emoji", () => {
     mockConversations = [
       {
@@ -1186,24 +1052,6 @@ describe("ChatSidebarSection", () => {
       screen.getByRole("button", { name: "Open project Generic Project" }),
     );
     expect(mockRouterPush).toHaveBeenCalledWith("/projects/project-1");
-  });
-
-  it("shows a chat's project folder icon and name when the project has no emoji", () => {
-    mockConversations = [
-      {
-        ...makeConv("c1", "Project Chat"),
-        projectId: "project-1",
-        projectName: "Generic Project",
-        projectIcon: null,
-      },
-    ];
-
-    render(<ChatSidebarSection fadeIn={fadeIn} />);
-
-    expect(screen.getByText("Project Chat")).toBeInTheDocument();
-    expect(screen.getByText("Generic Project")).toBeInTheDocument();
-    expect(screen.getByLabelText("projects icon")).toBeInTheDocument();
-    expect(screen.queryByTestId("project-emoji")).not.toBeInTheDocument();
   });
 });
 

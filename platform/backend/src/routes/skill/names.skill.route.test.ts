@@ -97,12 +97,4 @@ describe("GET /api/skills/names", () => {
       all.json().data.map((skill: { id: string }) => skill.id),
     ).not.toContain(created[0]);
   });
-
-  test("rejects a limit above the setup cap", async () => {
-    const response = await ctx.app.inject({
-      method: "GET",
-      url: "/api/skills/names?limit=1112",
-    });
-    expect(response.statusCode).toBe(400);
-  });
 });

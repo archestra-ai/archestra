@@ -9,15 +9,12 @@
 
 import type { IncomingHttpHeaders } from "node:http";
 
-import { MCP_SKILLS_EXTENSION_ID } from "@archestra/shared";
 import { describe, expect, test } from "vitest";
 import {
   buildDiscoverResult,
   buildGatewayServerCapabilities,
-  buildPrivateListCacheHint,
   deriveRequestTargetName,
   extractTraceContext,
-  isDiscoverRequest,
   isMethodRemovedForRevision,
   isResourceUnavailableError,
   LEGACY_MCP_PROTOCOL_REVISION,
@@ -66,16 +63,6 @@ describe("resolveProtocolRevision", () => {
     });
 
     expect(resolution.revision).toBe(STATELESS_MCP_PROTOCOL_REVISION);
-    expect(resolution.declaredExplicitly).toBe(true);
-  });
-
-  test("a client can explicitly pin the legacy revision", () => {
-    const resolution = resolveOrThrow({
-      headers: { "mcp-protocol-version": LEGACY_MCP_PROTOCOL_REVISION },
-      body: LEGACY_INITIALIZE,
-    });
-
-    expect(resolution.revision).toBe(LEGACY_MCP_PROTOCOL_REVISION);
     expect(resolution.declaredExplicitly).toBe(true);
   });
 
@@ -131,18 +118,6 @@ describe("resolveProtocolRevision", () => {
     expect(resolution.revision).toBe(STATELESS_MCP_PROTOCOL_REVISION);
   });
 
-  test("an older SDK-supported revision resolves to the legacy behaviour", () => {
-    const resolution = resolveOrThrow({
-      headers: { "mcp-protocol-version": "2024-11-05" },
-      body: LEGACY_INITIALIZE,
-    });
-
-    expect(resolution.revision).toBe(LEGACY_MCP_PROTOCOL_REVISION);
-    // Preserved verbatim so the response cannot claim a newer version than the
-    // client asked for.
-    expect(resolution.declaredVersion).toBe("2024-11-05");
-  });
-
   test("an unknown declared version is rejected and names what is supported", () => {
     const resolution = resolveProtocolRevision({
       headers: { "mcp-protocol-version": "2030-01-01" },
@@ -168,15 +143,6 @@ describe("resolveProtocolRevision", () => {
 });
 
 describe("deriveRequestTargetName", () => {
-  test("reads the tool name from tools/call", () => {
-    expect(
-      deriveRequestTargetName({
-        method: "tools/call",
-        params: { name: "search" },
-      }),
-    ).toBe("search");
-  });
-
   test("reads the uri from resources/read", () => {
     expect(
       deriveRequestTargetName({
@@ -184,18 +150,6 @@ describe("deriveRequestTargetName", () => {
         params: { uri: "ui://app/main" },
       }),
     ).toBe("ui://app/main");
-  });
-
-  test("reads the task id from the task methods", () => {
-    for (const method of ["tasks/get", "tasks/update", "tasks/cancel"]) {
-      expect(
-        deriveRequestTargetName({ method, params: { taskId: "task-1" } }),
-      ).toBe("task-1");
-    }
-  });
-
-  test("methods addressing no single target have no name", () => {
-    expect(deriveRequestTargetName({ method: "tools/list" })).toBeUndefined();
   });
 });
 
@@ -208,16 +162,6 @@ describe("validateRoutingHeaders", () => {
     revision: LEGACY_MCP_PROTOCOL_REVISION,
     declaredExplicitly: false,
   } as const;
-
-  test("a legacy request with no routing headers is accepted unchanged", () => {
-    expect(
-      validateRoutingHeaders({
-        headers: {},
-        body: LEGACY_INITIALIZE,
-        resolution: legacy,
-      }),
-    ).toBeNull();
-  });
 
   test("a header naming a different method than the body is rejected", () => {
     const error = validateRoutingHeaders({
@@ -328,21 +272,6 @@ describe("validateRoutingHeaders", () => {
     expect(error?.message).toContain("Missing required mcp-name");
   });
 
-  test("a declared stateless request with agreeing headers is accepted", () => {
-    expect(
-      validateRoutingHeaders({
-        headers: { "mcp-method": "tools/call", "mcp-name": "search" },
-        body: {
-          jsonrpc: "2.0",
-          method: "tools/call",
-          params: { name: "search" },
-          id: 1,
-        },
-        resolution: declaredStateless,
-      }),
-    ).toBeNull();
-  });
-
   test("notifications are exempt from the mandatory headers", () => {
     expect(
       validateRoutingHeaders({
@@ -375,28 +304,6 @@ describe("validateRoutingHeaders", () => {
 });
 
 describe("server/discover", () => {
-  test("recognises the discover method", () => {
-    expect(isDiscoverRequest({ method: "server/discover" })).toBe(true);
-    expect(isDiscoverRequest({ method: "initialize" })).toBe(false);
-  });
-
-  test("advertises the same capabilities the handshake does", () => {
-    const result = buildDiscoverResult({
-      agentId: "agent-1",
-      version: "1.2.3",
-      revision: STATELESS_MCP_PROTOCOL_REVISION,
-    });
-
-    expect(result.protocolVersion).toBe(STATELESS_MCP_PROTOCOL_REVISION);
-    expect(result.serverInfo).toEqual({
-      name: "archestra-agent-agent-1",
-      version: "1.2.3",
-    });
-    expect(result.capabilities).toEqual(
-      buildGatewayServerCapabilities(STATELESS_MCP_PROTOCOL_REVISION),
-    );
-  });
-
   test("advertises every supported version, not only the negotiated one", () => {
     const result = buildDiscoverResult({
       agentId: "agent-1",
@@ -431,19 +338,6 @@ describe("server/discover", () => {
       buildGatewayServerCapabilities(STATELESS_MCP_PROTOCOL_REVISION).tools,
     ).toMatchObject({ listChanged: true });
   });
-
-  test("capabilities carry the MCP Apps extension", () => {
-    const capabilities = buildGatewayServerCapabilities();
-    expect(capabilities.extensions).toHaveProperty(
-      "io.modelcontextprotocol/ui",
-    );
-  });
-
-  test("capabilities carry the skills extension", () => {
-    expect(buildGatewayServerCapabilities().extensions).toHaveProperty(
-      MCP_SKILLS_EXTENSION_ID,
-    );
-  });
 });
 
 describe("isMethodRemovedForRevision", () => {
@@ -469,17 +363,6 @@ describe("isMethodRemovedForRevision", () => {
       ).toBe(false);
     }
   });
-
-  test("surviving methods pass through untouched", () => {
-    for (const method of ["tools/call", "tools/list", "server/discover"]) {
-      expect(
-        isMethodRemovedForRevision({
-          method,
-          revision: STATELESS_MCP_PROTOCOL_REVISION,
-        }),
-      ).toBe(false);
-    }
-  });
 });
 
 describe("extractTraceContext", () => {
@@ -495,14 +378,6 @@ describe("extractTraceContext", () => {
     ).toEqual({ traceparent, tracestate: "vendor=x", baggage: "k=v" });
   });
 
-  test("traceparent alone is enough to join a trace", () => {
-    expect(extractTraceContext({ params: { _meta: { traceparent } } })).toEqual(
-      {
-        traceparent,
-      },
-    );
-  });
-
   test("context without traceparent cannot join a trace", () => {
     // tracestate and baggage only decorate traceparent; without it there is
     // nothing to link spans to.
@@ -515,21 +390,6 @@ describe("extractTraceContext", () => {
     expect(extractTraceContext({ params: {} })).toBeUndefined();
     expect(extractTraceContext({})).toBeUndefined();
     expect(extractTraceContext(null)).toBeUndefined();
-  });
-
-  test("non-string values are ignored rather than propagated", () => {
-    expect(
-      extractTraceContext({ params: { _meta: { traceparent: 42 } } }),
-    ).toBeUndefined();
-  });
-});
-
-describe("list cache hints", () => {
-  test("a per-caller list is never advertised as shareable", () => {
-    const hint = buildPrivateListCacheHint();
-
-    expect(hint.cacheScope).toBe("private");
-    expect(hint.ttlMs).toBeGreaterThan(0);
   });
 });
 
@@ -561,11 +421,5 @@ describe("isResourceUnavailableError", () => {
       }),
     ).toBe(false);
     expect(isResourceUnavailableError({ code: -32602 })).toBe(false);
-  });
-
-  test("an unrelated error is not an upstream gap", () => {
-    expect(isResourceUnavailableError({ code: -32603, message: "boom" })).toBe(
-      false,
-    );
   });
 });

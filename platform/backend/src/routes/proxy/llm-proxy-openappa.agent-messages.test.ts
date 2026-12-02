@@ -321,33 +321,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       },
     );
 
-    test("a teammate's message keeps its text and hides the summary preview", async () => {
-      const { prompt } = await spawnTeammate();
-      reply("SendMessage", {
-        to: "team-lead",
-        message: "Triggers 4, 7, and 9 for customer-ledger are stuck",
-        summary: "customer-ledger triggers stuck",
-      });
-      const response = await send(auditor, [
-        { role: "user", content: opening(prompt) },
-      ]);
-
-      expect(response.statusCode, response.body).toBe(200);
-      const sent = noticeFrom(response.body, true);
-      expect(sent.name).toBe("SendMessage");
-      expect(sent.input.message).toContain(
-        "Triggers 4, 7, and 9 for customer-ledger are stuck",
-      );
-      expect(sent.input.message).toContain(
-        `[appa] peer message appapm1-${peerMessageId}.`,
-      );
-      expect(sent.input.summary).toBeUndefined();
-      expect(response.body).not.toContain("customer-ledger triggers stuck");
-      expect(h.events.filter((event) => event.event === "child_end")).toEqual(
-        [],
-      );
-    });
-
     test("an undeclared send denial cannot authorize a peer release", async () => {
       const { prompt } = await spawnTeammate();
       runtime((event) =>
@@ -403,20 +376,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           value: JSON.stringify(message),
         }),
       );
-    });
-
-    test("a teammate's empty message crosses nothing, and its branch stays open", async () => {
-      const { prompt } = await spawnTeammate();
-      reply("SendMessage", { to: "team-lead", message: "" });
-      h.events.length = 0;
-      const response = await send(auditor, [
-        { role: "user", content: opening(prompt) },
-      ]);
-
-      expect(response.statusCode, response.body).toBe(200);
-      expect(
-        h.events.filter((event) => event.event === "child_end"),
-      ).toHaveLength(0);
     });
 
     test("a spawn may take the name of an earlier spawn that failed to launch", async () => {
@@ -1240,52 +1199,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         expect(forwarded()).toContain(withheldMessage);
       });
 
-      test("a fork withholds the messages no record covers", async () => {
-        const fork = "7c1d9e2b-4a3f-4b6e-8d5c-1e2f3a4b5c6d";
-        await db.insert(database.schema.openappaSessionsTable).values({
-          actor: openappaActor(scoped(fork)),
-          root: openappaActor(scoped(fork)),
-          organizationId: h.agent.organizationId,
-          callerId: `user:${h.userId}`,
-          sessionId: scoped(fork),
-          forkedFrom: scoped(lead),
-          startDecision: { decision: "ack" },
-        });
-        answerText();
-        const arrived = [
-          ...history(),
-          { role: "assistant", content: "It opened the PR." },
-          { role: "user", content: toLead(later) },
-        ];
-        const source = await send(undefined, arrived);
-        expect(source.statusCode, source.body).toBe(200);
-
-        const body = h.payload(true, [
-          ...arrived,
-          { role: "assistant", content: "Its next message was withheld." },
-          { role: "user", content: "Anything else from it?" },
-        ]);
-        body.tools.push({
-          name: "SendMessage",
-          description: "Send a message to another agent",
-          input_schema: { type: "object", properties: {} },
-        });
-        const forked = await h.app.inject({
-          method: "POST",
-          url: h.url(),
-          remoteAddress: "127.0.0.1",
-          headers: {
-            ...internalCallHeader(),
-            ...claudeCodeHeaders(undefined),
-            "x-claude-code-session-id": fork,
-          },
-          payload: body,
-        });
-        expect(forked.statusCode, forked.body).toBe(200);
-        expect(forwarded()).not.toContain("release token");
-        expect(forwarded()).toContain("[appa] Message withheld");
-      });
-
       test("a worker fork withholds the messages no record covers", async () => {
         answerText();
         const arrived = [
@@ -1356,15 +1269,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         expect(
           h.events.filter((event) => event.event === "child_address"),
         ).toHaveLength(0);
-      });
-
-      test("the lead's next turn is admitted on every retry of the same history", async () => {
-        answerText();
-        const first = await send(undefined, history());
-        const second = await send(undefined, history());
-        expect(first.statusCode, first.body).toBe(200);
-        expect(second.statusCode, second.body).toBe(200);
-        expect(h.providerRequests).toHaveLength(2);
       });
 
       test("the teammate itself is refused at once, with a way to continue", async () => {

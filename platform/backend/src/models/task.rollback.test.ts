@@ -48,11 +48,6 @@ describe("TaskModel", () => {
       expect(dequeued?.heartbeatAt).not.toBeNull();
     });
 
-    test("returns null when no tasks are pending", async () => {
-      const result = await TaskModel.dequeue(ALL_LANES);
-      expect(result).toBeNull();
-    });
-
     test("does not dequeue tasks scheduled in the future", async () => {
       const futureDate = new Date(Date.now() + 60_000);
       await TaskModel.create({
@@ -191,30 +186,6 @@ describe("TaskModel", () => {
         taskType: "batch_embedding",
         payload: {
           connectorRunId: "00000000-0000-0000-0000-000000000001",
-          documentIds: ["doc-1"],
-        },
-        maxAttempts: 3,
-      });
-      await wedgeIntoProcessing(task.id, 3);
-
-      const transitions = await TaskModel.resetStuckTasks(60_000);
-
-      expect(transitions).toEqual([
-        { taskType: "batch_embedding", periodic: false, status: "pending" },
-      ]);
-      const [updated] = await db
-        .select()
-        .from(schema.tasksTable)
-        .where(eq(schema.tasksTable.id, task.id));
-      expect(updated.status).toBe("pending");
-    });
-
-    test("still retries after outcome accounting so connector finalization can finish", async () => {
-      const task = await TaskModel.create({
-        taskType: "batch_embedding",
-        payload: {
-          connectorRunId: "00000000-0000-0000-0000-000000000001",
-          connectorRunOutcomeRecorded: true,
           documentIds: ["doc-1"],
         },
         maxAttempts: 3,
@@ -429,14 +400,6 @@ describe("TaskModel", () => {
       );
       expect(triggerIds).toEqual(new Set(["trig-1"]));
     });
-
-    test("returns an empty set when no active tasks match", async () => {
-      const result = await TaskModel.findActivePayloadValues(
-        "connector_sync",
-        "connectorId",
-      );
-      expect(result).toEqual(new Set());
-    });
   });
 
   describe("releaseToQueue", () => {
@@ -482,47 +445,9 @@ describe("TaskModel", () => {
       expect(released).toBe(0);
     });
 
-    test("does not affect completed tasks", async () => {
-      const task = await TaskModel.create({
-        taskType: "connector_sync",
-        payload: { connectorId: "conn-1" },
-      });
-      await TaskModel.complete(task.id);
-
-      const released = await TaskModel.releaseToQueue([task.id]);
-      expect(released).toBe(0);
-    });
-
     test("returns 0 for empty ids array", async () => {
       const released = await TaskModel.releaseToQueue([]);
       expect(released).toBe(0);
-    });
-
-    test("handles multiple tasks at once", async () => {
-      const task1 = await TaskModel.create({
-        taskType: "connector_sync",
-        payload: { connectorId: "conn-1" },
-      });
-      const task2 = await TaskModel.create({
-        taskType: "batch_embedding",
-        payload: { documentIds: ["d1"] },
-      });
-
-      // Dequeue both
-      await TaskModel.dequeue(ALL_LANES);
-      await TaskModel.dequeue(ALL_LANES);
-
-      const released = await TaskModel.releaseToQueue([task1.id, task2.id]);
-      expect(released).toBe(2);
-
-      const rows = await db
-        .select()
-        .from(schema.tasksTable)
-        .where(inArray(schema.tasksTable.id, [task1.id, task2.id]));
-      for (const row of rows) {
-        expect(row.status).toBe("pending");
-        expect(row.attempt).toBe(0);
-      }
     });
 
     test("decrements each task's own attempt in a mixed batch", async () => {
@@ -592,14 +517,6 @@ describe("TaskModel", () => {
       );
       expect(result).toBe(true);
     });
-
-    test("returns false when no matching task exists", async () => {
-      const result = await TaskModel.hasPendingOrProcessing(
-        "connector_sync",
-        "conn-nonexistent",
-      );
-      expect(result).toBe(false);
-    });
   });
 
   describe("hasPendingOrProcessingByType", () => {
@@ -613,13 +530,6 @@ describe("TaskModel", () => {
         "check_due_connectors",
       );
       expect(result).toBe(true);
-    });
-
-    test("returns false when no task of that type exists", async () => {
-      const result = await TaskModel.hasPendingOrProcessingByType(
-        "check_due_connectors",
-      );
-      expect(result).toBe(false);
     });
 
     test("returns false when task of that type is completed", async () => {

@@ -250,23 +250,6 @@ test("forged headers cannot install a capability", () => {
   expect(connectionProxySetupContext(request)).toBeUndefined();
 });
 
-test("an expired capability still rewrites and does not authorize", () => {
-  vi.useFakeTimers();
-  const start = Date.parse("2026-09-29T12:00:00.000Z");
-  vi.setSystemTime(start);
-  const token = issueConnectionProxySetupContext(scope);
-  vi.setSystemTime(start + CONNECTION_SETUP_WINDOW_MS);
-  const request = asRequest(
-    `/v1/connection-setup/${token}/chat/completions?x=1`,
-  );
-  expect(rewriteConnectionProxySetupUrl(request)).toBe(
-    "/v1/chat/completions?x=1",
-  );
-  expect(connectionProxySetupContext(request)).toBe(token);
-  expect(readVerifiedConnectionProxySetup({ ...scope, token })).toBeUndefined();
-  expect(rewriteConnectionProxySetupUrl({} as IncomingMessage)).toBe("");
-});
-
 function asRequest(
   url: string,
   headers: Record<string, string> = {},

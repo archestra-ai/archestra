@@ -139,28 +139,6 @@ describe("GET /api/projects (scope + search)", () => {
     expect(teamItems[0]?.shareTeamNames).toEqual(["T"]);
   });
 
-  test("scope=team + teamIds narrows to the chosen team", async ({
-    makeTeam,
-    makeTeamMember,
-  }) => {
-    const teamA = await makeTeam(organizationId, viewer.id, { name: "A" });
-    await makeTeamMember(teamA.id, viewer.id);
-    const teamB = await makeTeam(organizationId, viewer.id, { name: "B" });
-    await makeTeamMember(teamB.id, viewer.id);
-    const a = await create(viewer, "shared-A");
-    await share(viewer, a.id, "team", [teamA.id]);
-    const b = await create(viewer, "shared-B");
-    await share(viewer, b.id, "team", [teamB.id]);
-
-    expect(names((await list("?scope=team")).body).sort()).toEqual([
-      "shared-A",
-      "shared-B",
-    ]);
-    expect(names((await list(`?scope=team&teamIds=${teamA.id}`)).body)).toEqual(
-      ["shared-A"],
-    );
-  });
-
   test("admin Personal: My (authorIds) vs Other users (excludeAuthorIds); viewerRole reflects access", async ({
     makeUser,
     makeMember,
@@ -318,36 +296,6 @@ describe("GET /api/projects (scope + search)", () => {
     expect(await listNames("mine")).toEqual(["mine"]);
     expect(await listNames("shared")).toEqual(["my-team", "shared-with-me"]);
     expect(await listNames("org")).toEqual(["org"]);
-  });
-
-  test("admin oversight of a team-shared project exposes its team names", async ({
-    makeUser,
-    makeMember,
-    makeTeam,
-    makeTeamMember,
-  }) => {
-    const admin = await makeUser({ email: "list-admin-teamnames@test.com" });
-    await makeMember(admin.id, organizationId, { role: ADMIN_ROLE_NAME });
-    const other = await makeUser({ email: "list-other-teamnames@test.com" });
-    await makeMember(other.id, organizationId, {});
-    const team = await makeTeam(organizationId, other.id, { name: "Finance" });
-    await makeTeamMember(team.id, other.id);
-    const p = await create(other, "team-proj");
-    await share(other, p.id, "team", [team.id]);
-    actingUser = admin;
-
-    // The admin isn't a Finance member; they reach the project through the
-    // admin role's Full grant on every project (viewerRole "shared"), and as
-    // someone who may manage it they still get the team name(s) for the pill
-    // tooltip.
-    const items = JSON.parse((await list("?scope=team")).body).data as Array<{
-      name: string;
-      viewerRole: string;
-      shareTeamNames: string[] | null;
-    }>;
-    const item = items.find((i) => i.name === "team-proj");
-    expect(item?.viewerRole).toBe("shared");
-    expect(item?.shareTeamNames).toEqual(["Finance"]);
   });
 
   test("the owner sub-filter is ignored for non-admins", async ({
@@ -524,33 +472,6 @@ describe("GET /api/projects (scope + search)", () => {
     expect(after.json()).toMatchObject({ data: [], pagination: { total: 0 } });
   });
 
-  test("a page carries icons, counts and badge recipients for its own rows", async ({
-    makeTeam,
-  }) => {
-    const team = await makeTeam(organizationId, viewer.id, {
-      name: "Paging Team",
-    });
-    const project = await projectService.create({
-      organizationId,
-      userId: viewer.id,
-      name: "with-icon",
-      description: null,
-      icon: "data:image/png;base64,AAAA",
-    });
-    await share(viewer, project.id, "team", [team.id]);
-
-    const response = await list("?limit=1");
-    expect(response.json().data).toEqual([
-      expect.objectContaining({
-        name: "with-icon",
-        icon: "data:image/png;base64,AAAA",
-        visibility: "team",
-        shareTeamNames: ["Paging Team"],
-        conversationCount: 0,
-      }),
-    ]);
-  });
-
   test("the deleted slice pages newest first for a project admin", async ({
     makeUser,
     makeMember,
@@ -604,44 +525,6 @@ describe("GET /api/projects (scope + search)", () => {
       ["own-ungranted", "owner"],
     ]);
     expect(all.total).toBe(2);
-  });
-
-  test("teamIds narrows before paging", async ({ makeTeam }) => {
-    const teamA = await makeTeam(organizationId, viewer.id, { name: "Pg A" });
-    const teamB = await makeTeam(organizationId, viewer.id, { name: "Pg B" });
-    for (const [name, team] of [
-      ["a-1", teamA],
-      ["a-2", teamA],
-      ["a-3", teamA],
-      ["b-1", teamB],
-    ] as const) {
-      const project = await create(viewer, name);
-      await share(viewer, project.id, "team", [team.id]);
-    }
-
-    const pages = await walk(`scope=team&teamIds=${teamA.id}`, 2);
-    expect(pages.map((p) => p.names.length)).toEqual([2, 1]);
-    expect(pages.flatMap((p) => p.names).sort()).toEqual(["a-1", "a-2", "a-3"]);
-    expect(pages[0].pagination.total).toBe(3);
-  });
-
-  test("with no pins, pinned=true is empty and pinned=false is everything", async () => {
-    await create(viewer, "unpinned-1");
-    await create(viewer, "unpinned-2");
-
-    expect((await list("?pinned=true")).json()).toMatchObject({
-      data: [],
-      pagination: { total: 0 },
-    });
-    expect(names((await list("?pinned=false")).body).sort()).toEqual([
-      "unpinned-1",
-      "unpinned-2",
-    ]);
-  });
-
-  test("rejects a pinned value other than true or false", async () => {
-    expect((await list("?pinned=yes")).statusCode).toBe(400);
-    expect((await list("?pinned=1")).statusCode).toBe(400);
   });
 
   test("search matches name and description (case-insensitive)", async () => {

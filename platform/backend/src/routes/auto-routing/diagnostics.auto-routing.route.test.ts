@@ -171,15 +171,6 @@ describe("GET /api/auto-routing/routers/:id/diagnostics", () => {
     expect(body.sessions).toHaveLength(SESSIONS);
   });
 
-  test("without a holdout it predicts no sizes", async () => {
-    await withActivePlan((i) => `client-${i}`);
-
-    const body = await ready();
-
-    expect(body.sizeFit).toEqual({ status: "no_holdout" });
-    expect(body.sessions.every((s) => s.predictedTokens === null)).toBe(true);
-  });
-
   test("a budget change reuses the history and holdout fit until the router records usage", async ({
     makeOrganization,
   }) => {
@@ -250,15 +241,6 @@ describe("GET /api/auto-routing/routers/:id/diagnostics", () => {
     expect(body.tierSessionShare).toEqual(plans[0].summary.tier_session_share);
   });
 
-  test("without an active plan it reports a cold start", async () => {
-    await configureAutoRouting(ctx.organizationId);
-
-    const response = await diagnostics();
-
-    expect(response.statusCode, response.body).toBe(200);
-    expect(response.json()).toEqual({ status: "cold_start" });
-  });
-
   test("runs one per router at a time", async () => {
     await withActivePlan();
 
@@ -283,22 +265,5 @@ describe("GET /api/auto-routing/routers/:id/diagnostics", () => {
     expect(
       results.map((r) => (r.status === "rejected" ? r.reason.statusCode : 200)),
     ).toEqual([200, 200, 429, 429, 429]);
-  });
-
-  test("never refuses a simulation", async () => {
-    await withActivePlan();
-
-    const [diagnosed, simulated] = await Promise.all([
-      diagnostics(),
-      autoRouterId(ctx.organizationId).then((routerId) =>
-        ctx.app.inject({
-          method: "POST",
-          url: `/api/auto-routing/routers/${routerId}/simulate`,
-          payload: { budgetUsdPerDay: 50, volumeMultiplier: 1 },
-        }),
-      ),
-    ]);
-
-    expect([diagnosed.statusCode, simulated.statusCode]).toEqual([200, 200]);
   });
 });

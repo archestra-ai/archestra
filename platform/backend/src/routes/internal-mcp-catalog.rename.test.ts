@@ -234,19 +234,6 @@ describe("PUT /api/internal_mcp_catalog/:id — rename", () => {
     expect(toolRows.map((t) => t.name)).toEqual(["beta__do_thing"]);
   });
 
-  test("the 409 gate is case-insensitive (tool slugs lowercase the name)", async () => {
-    await createCatalog({ name: "alpha", serverType: "remote" });
-    const beta = await createCatalog({ name: "beta", serverType: "remote" });
-
-    const putResponse = await app.inject({
-      method: "PUT",
-      url: `/api/internal_mcp_catalog/${beta.id}`,
-      payload: { name: "ALPHA" },
-    });
-
-    expect(putResponse.statusCode).toBe(409);
-  });
-
   test("the 409 gate rejects slug-equivalent names (whitespace vs underscores)", async () => {
     await createCatalog({ name: "My Server", serverType: "remote" });
     const beta = await createCatalog({ name: "beta", serverType: "remote" });

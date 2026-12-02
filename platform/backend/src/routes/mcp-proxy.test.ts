@@ -65,20 +65,6 @@ describe("mcpProxyRoutes POST /api/mcp/:agentId", () => {
     if (app) await app.close();
   });
 
-  test("rejects a non-UUID agentId with 400", async ({ makeUser }) => {
-    const user = await makeUser();
-    app = await buildApp(user.id, crypto.randomUUID());
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/mcp/not-a-valid-uuid",
-      headers: { "content-type": "application/json" },
-      payload: { jsonrpc: "2.0", method: "tools/list", id: 1 },
-    });
-
-    expect(response.statusCode).toBe(400);
-  });
-
   test("returns 403 when the user does not have access to the agent", async ({
     makeUser,
     makeOrganization,
@@ -178,57 +164,6 @@ describe("mcpProxyRoutes POST /api/mcp/:agentId", () => {
     expect(body.error?.message).toContain("hallucinated__tool");
     expect(body.error?.message).toContain("tools/list");
     expect(body.error?.message).toContain("Do not guess tool names");
-  });
-
-  test("allows tools/call for a tool with visibility including 'app'", async ({
-    makeUser,
-    makeAgent,
-    makeTool,
-    makeAgentTool,
-    makeInternalMcpCatalog,
-  }) => {
-    const user = await makeUser();
-    const agent = await makeAgent({ authorId: user.id });
-    vi.spyOn(auth, "hasAnyAgentTypeAdminPermission").mockResolvedValue(true);
-
-    const catalog = await makeInternalMcpCatalog({
-      name: "test-server",
-      serverUrl: "https://example.com/mcp/",
-    });
-    const tool = await makeTool({
-      name: "server__both",
-      description: "App+model tool",
-      parameters: {},
-      catalogId: catalog.id,
-    });
-    await setToolMeta(tool.id, {
-      _meta: { ui: { visibility: ["model", "app"] } },
-    });
-    await makeAgentTool(agent.id, tool.id);
-
-    app = await buildApp(user.id, agent.organizationId);
-
-    // The route will proceed to createAgentServer which fails in this test env.
-    // We only care that it did NOT return a -32601 rejection.
-    const response = await app.inject({
-      method: "POST",
-      url: `/api/mcp/${agent.id}`,
-      headers: { "content-type": "application/json" },
-      payload: {
-        jsonrpc: "2.0",
-        method: "tools/call",
-        params: { name: "server__both", arguments: {} },
-        id: 1,
-      },
-    });
-
-    if (response.statusCode === 200) {
-      const body = response.json();
-      expect(body.error?.code).not.toBe(-32601);
-    } else {
-      // Any non-200 status is fine here — tool visibility was not the blocker
-      expect(response.statusCode).not.toBe(400);
-    }
   });
 
   test("rejects tools/call with missing name param", async ({

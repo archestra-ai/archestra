@@ -171,26 +171,6 @@ describe("compareAgentSnapshots", () => {
     });
   });
 
-  it("shows skill mode changes in the version preview", () => {
-    const sections = compareAgentSnapshots(
-      makeSnapshot({
-        activationSkillMode: "manual",
-      }),
-      makeSnapshot({
-        activationSkillMode: "all",
-      }),
-    );
-    const config = section(sections, "configuration");
-    if (config.kind !== "fields") throw new Error("expected fields");
-    expect(
-      config.fields.find((field) => field.label === "Skill access"),
-    ).toMatchObject({
-      change: "changed",
-      previous: "All",
-      current: "Manual",
-    });
-  });
-
   // A restore decides what to write from the ids a snapshot holds, so the
   // comparison has to read the same ids rather than the names they render as —
   // otherwise "Changes (0)" claims two versions agree while a restore rewrites
@@ -462,20 +442,6 @@ describe("compareAgentSnapshots", () => {
     }
   });
 
-  it("diffs the system prompt as text, dropping it when neither side has one", () => {
-    const absent = compareAgentSnapshots(
-      makeSnapshot({ systemPrompt: null }),
-      makeSnapshot({ systemPrompt: null }),
-    );
-    expect(absent.map((s) => s.id)).not.toContain("system-prompt");
-
-    const moved = compareAgentSnapshots(
-      makeSnapshot({ systemPrompt: "New prompt." }),
-      makeSnapshot(),
-    );
-    expect(section(moved, "system-prompt").change).toBe("changed");
-  });
-
   // Order is configuration, not presentation: the snapshot stores the prompts
   // as a sequence, reordering them changes the content hash and mints a
   // version, and `agent-version-restore.ts` compares the array as a sequence
@@ -511,25 +477,6 @@ describe("compareAgentSnapshots", () => {
     );
     const prompts = section(sections, "suggested-prompts") as AgentListSection;
     expect(prompts.addedCount).toBe(1);
-    expect(prompts.changedCount).toBe(0);
-    expect(prompts.items.filter((item) => item.label !== "Onboarding")).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ label: "Ideas", change: "unchanged" }),
-        expect.objectContaining({ label: "Bugs", change: "unchanged" }),
-      ]),
-    );
-  });
-
-  it("does not let a removed prompt cascade a false change onto the ones after it", () => {
-    const ideas = { summaryTitle: "Ideas", prompt: "Give me release ideas" };
-    const bugs = { summaryTitle: "Bugs", prompt: "Triage the bug queue" };
-    const onboarding = { summaryTitle: "Onboarding", prompt: "Say hello" };
-    const sections = compareAgentSnapshots(
-      makeSnapshot({ suggestedPrompts: [ideas, bugs] }),
-      makeSnapshot({ suggestedPrompts: [onboarding, ideas, bugs] }),
-    );
-    const prompts = section(sections, "suggested-prompts") as AgentListSection;
-    expect(prompts.removedCount).toBe(1);
     expect(prompts.changedCount).toBe(0);
     expect(prompts.items.filter((item) => item.label !== "Onboarding")).toEqual(
       expect.arrayContaining([

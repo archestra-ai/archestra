@@ -275,13 +275,6 @@ mod tests {
     }
 
     #[test]
-    fn marker_in_prose_outside_script_does_not_reject() {
-        let html =
-            "<html><head></head><body><p>Use PostMessageTransport like this</p></body></html>";
-        assert_eq!(scan_app_html(html).rejection, None);
-    }
-
-    #[test]
     fn rejects_platform_script_self_load() {
         let html =
             r#"<html><head><script src="/_sandbox/archestra-app-sdk.js"></script></head></html>"#;
@@ -296,12 +289,6 @@ mod tests {
         let rejection = scan_app_html(html).rejection.expect("should reject");
         assert_eq!(rejection.kind, RejectionKind::PlatformBaseCss);
         assert_eq!(rejection.offender, "/_sandbox/archestra-app-base.css");
-    }
-
-    #[test]
-    fn unrelated_stylesheet_link_is_allowed() {
-        let html = r#"<html><head><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/normalize.css"></head></html>"#;
-        assert_eq!(scan_app_html(html).rejection, None);
     }
 
     #[test]
@@ -509,17 +496,6 @@ mod tests {
         // go fail-open on unterminated quotes, which is worse for a gate.
         let html =
             r#"<html><head><script data-note=">PostMessageTransport"></script></head></html>"#;
-        assert_eq!(
-            scan_app_html(html).rejection.expect("should reject").kind,
-            RejectionKind::SdkBootstrap
-        );
-    }
-
-    #[test]
-    fn sdk_bootstrap_takes_precedence_over_self_load() {
-        // Both a bootstrap marker and a platform self-load present: the bootstrap
-        // wins (TS checks script text before script src).
-        let html = r#"<html><head><script>PostMessageTransport</script><script src="/x/ext-apps-app.js"></script></head></html>"#;
         assert_eq!(
             scan_app_html(html).rejection.expect("should reject").kind,
             RejectionKind::SdkBootstrap

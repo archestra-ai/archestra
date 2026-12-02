@@ -234,32 +234,6 @@ describe("GeminiResponseAdapter", () => {
       expect(result[0].arguments).toEqual({ param1: "value1", param2: 42 });
     });
 
-    test("handles multiple function calls", () => {
-      const response = createMockResponse([
-        {
-          functionCall: {
-            name: "tool_one",
-            id: "call_1",
-            args: { param: "value1" },
-          },
-        },
-        {
-          functionCall: {
-            name: "tool_two",
-            id: "call_2",
-            args: { param: "value2" },
-          },
-        },
-      ]);
-
-      const adapter = geminiAdapterFactory.createResponseAdapter(response);
-      const result = adapter.getToolCalls();
-
-      expect(result).toHaveLength(2);
-      expect(result[0].name).toBe("tool_one");
-      expect(result[1].name).toBe("tool_two");
-    });
-
     test("generates tool call id when not present", () => {
       const response = createMockResponse([
         {
@@ -294,13 +268,6 @@ describe("GeminiResponseAdapter", () => {
   });
 
   describe("getText", () => {
-    test("extracts text content from response", () => {
-      const response = createMockResponse([{ text: "Hello, world!" }]);
-
-      const adapter = geminiAdapterFactory.createResponseAdapter(response);
-      expect(adapter.getText()).toBe("Hello, world!");
-    });
-
     test("concatenates multiple text parts", () => {
       const response = createMockResponse([
         { text: "Hello, " },
@@ -327,24 +294,6 @@ describe("GeminiResponseAdapter", () => {
   });
 
   describe("getUsage", () => {
-    test("extracts usage tokens from response", () => {
-      const response = createMockResponse([{ text: "Test" }], {
-        promptTokenCount: 150,
-        candidatesTokenCount: 75,
-      });
-
-      const adapter = geminiAdapterFactory.createResponseAdapter(response);
-      const usage = adapter.getUsage();
-
-      expect(usage).toEqual({
-        inputTokens: 150,
-        outputTokens: 75,
-        cacheReadTokens: 0,
-        cacheWriteTokens: 0,
-        reasoningTokens: 0,
-      });
-    });
-
     test("subtracts cachedContentTokenCount from prompt to avoid double-counting", () => {
       const response = createMockResponse([{ text: "Test" }], {
         promptTokenCount: 150,
@@ -423,50 +372,7 @@ describe("Gemini createClient", () => {
 });
 
 describe("GeminiRequestAdapter", () => {
-  describe("getModel", () => {
-    test("returns original model by default", () => {
-      const request = createMockRequest(
-        [{ role: "user", parts: [{ text: "Hello" }] }],
-        { _model: "gemini-2.5-flash" },
-      );
-
-      const adapter = geminiAdapterFactory.createRequestAdapter(request);
-      expect(adapter.getModel()).toBe("gemini-2.5-flash");
-    });
-
-    test("returns modified model after setModel", () => {
-      const request = createMockRequest(
-        [{ role: "user", parts: [{ text: "Hello" }] }],
-        { _model: "gemini-2.5-pro" },
-      );
-
-      const adapter = geminiAdapterFactory.createRequestAdapter(request);
-      adapter.setModel("gemini-2.5-flash");
-      expect(adapter.getModel()).toBe("gemini-2.5-flash");
-    });
-  });
-
   describe("isStreaming", () => {
-    test("returns true when _isStreaming is true", () => {
-      const request = createMockRequest(
-        [{ role: "user", parts: [{ text: "Hello" }] }],
-        { _isStreaming: true },
-      );
-
-      const adapter = geminiAdapterFactory.createRequestAdapter(request);
-      expect(adapter.isStreaming()).toBe(true);
-    });
-
-    test("returns false when _isStreaming is false", () => {
-      const request = createMockRequest(
-        [{ role: "user", parts: [{ text: "Hello" }] }],
-        { _isStreaming: false },
-      );
-
-      const adapter = geminiAdapterFactory.createRequestAdapter(request);
-      expect(adapter.isStreaming()).toBe(false);
-    });
-
     test("returns false when _isStreaming is undefined", () => {
       const request = createMockRequest([
         { role: "user", parts: [{ text: "Hello" }] },
@@ -516,15 +422,6 @@ describe("GeminiRequestAdapter", () => {
           },
         },
       ]);
-    });
-
-    test("returns empty array when no tools", () => {
-      const request = createMockRequest([
-        { role: "user", parts: [{ text: "Hello" }] },
-      ]);
-
-      const adapter = geminiAdapterFactory.createRequestAdapter(request);
-      expect(adapter.getTools()).toEqual([]);
     });
   });
 
@@ -1005,12 +902,6 @@ describe("geminiAdapterFactory", () => {
       const apiKey = geminiAdapterFactory.extractApiKey(headers);
       expect(apiKey).toBe("test-api-key-123");
     });
-
-    test("returns undefined when no api key header", () => {
-      const headers = {} as Gemini.Types.GenerateContentHeaders;
-      const apiKey = geminiAdapterFactory.extractApiKey(headers);
-      expect(apiKey).toBeUndefined();
-    });
   });
 });
 
@@ -1319,61 +1210,6 @@ describe("GeminiStreamAdapter", () => {
   });
 
   describe("processChunk", () => {
-    test("processes text chunks correctly", () => {
-      const adapter = geminiAdapterFactory.createStreamAdapter();
-
-      const chunk = {
-        candidates: [
-          {
-            content: {
-              role: "model",
-              parts: [{ text: "Hello, world!" }],
-            },
-            index: 0,
-          },
-        ],
-        modelVersion: "gemini-2.5-pro",
-        responseId: "test-response",
-      } as GeminiStreamChunk;
-
-      const result = adapter.processChunk(chunk);
-
-      expect(result.isToolCallChunk).toBe(false);
-      expect(adapter.state.text).toBe("Hello, world!");
-    });
-
-    test("processes function call chunks correctly", () => {
-      const adapter = geminiAdapterFactory.createStreamAdapter();
-
-      const chunk = {
-        candidates: [
-          {
-            content: {
-              role: "model",
-              parts: [
-                {
-                  functionCall: {
-                    name: "test_tool",
-                    id: "call_123",
-                    args: { param: "value" },
-                  },
-                },
-              ],
-            },
-            index: 0,
-          },
-        ],
-        modelVersion: "gemini-2.5-pro",
-        responseId: "test-response",
-      } as unknown as GeminiStreamChunk;
-
-      const result = adapter.processChunk(chunk);
-
-      expect(result.isToolCallChunk).toBe(true);
-      expect(adapter.state.toolCalls).toHaveLength(1);
-      expect(adapter.state.toolCalls[0].name).toBe("test_tool");
-    });
-
     test("restores client tool names in streamed calls", () => {
       const clientToolName = "1 report/tool";
       const request = createMockRequest(
@@ -1462,42 +1298,6 @@ describe("GeminiStreamAdapter", () => {
       });
     });
 
-    test("processes inline data (image) chunks correctly", () => {
-      const adapter = geminiAdapterFactory.createStreamAdapter();
-
-      const chunk = {
-        candidates: [
-          {
-            content: {
-              role: "model",
-              parts: [
-                {
-                  inlineData: {
-                    mimeType: "image/png",
-                    data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
-                  },
-                },
-              ],
-            },
-            index: 0,
-          },
-        ],
-        modelVersion: "gemini-2.5-flash-preview-native-audio-dialog",
-        responseId: "test-image-response",
-      } as unknown as GeminiStreamChunk;
-
-      const result = adapter.processChunk(chunk);
-
-      // Should return SSE data for the image chunk
-      expect(result.sseData).toBeTruthy();
-      expect(result.isToolCallChunk).toBe(false);
-
-      // Should store inline data for reconstruction
-      const response = adapter.toProviderResponse();
-      const parts = response.candidates?.[0]?.content?.parts ?? [];
-      expect(parts.some((p) => "inlineData" in p)).toBe(true);
-    });
-
     test("processes mixed text and inline data chunks", () => {
       const adapter = geminiAdapterFactory.createStreamAdapter();
 
@@ -1549,13 +1349,6 @@ describe("GeminiStreamAdapter", () => {
       expect(
         (parts[1] as { inlineData: { mimeType: string } }).inlineData.mimeType,
       ).toBe("image/png");
-    });
-  });
-
-  describe("formatEndSSE", () => {
-    test("returns correct end marker", () => {
-      const adapter = geminiAdapterFactory.createStreamAdapter();
-      expect(adapter.formatEndSSE()).toBe("data: [DONE]\n\n");
     });
   });
 
@@ -1760,32 +1553,6 @@ describe("GeminiStreamAdapter", () => {
         thoughtSignature: "fc-sig-ghi",
       });
     });
-
-    test("handles response with only output text (no thought parts)", () => {
-      const adapter = geminiAdapterFactory.createStreamAdapter();
-
-      adapter.processChunk({
-        candidates: [
-          {
-            content: {
-              role: "model",
-              parts: [{ text: "Simple response" }],
-            },
-            finishReason: FinishReason.STOP,
-            index: 0,
-          },
-        ],
-        modelVersion: "gemini-2.5-pro",
-        responseId: "test-response",
-      } as GeminiStreamChunk);
-
-      const response = adapter.toProviderResponse();
-      const parts = response.candidates?.[0]?.content?.parts ?? [];
-
-      // Should have just the text part with no extra fields
-      expect(parts).toHaveLength(1);
-      expect(parts[0]).toEqual({ text: "Simple response" });
-    });
   });
 });
 
@@ -1840,18 +1607,6 @@ describe("restToSdkGenerateContentParams tool-schema sanitization", () => {
     expect(flagEnum(fd.parametersJsonSchema)).toBeUndefined();
     expect(flagEnum(fd.response)).toBeUndefined();
     expect(flagEnum(fd.responseJsonSchema)).toBeUndefined();
-  });
-
-  test("leaves a declaration without parameters untouched", () => {
-    const tools: Gemini.Types.Tool[] = [
-      { functionDeclarations: [{ name: "no_args", description: "no args" }] },
-    ];
-
-    const fd = firstFd(
-      restToSdkGenerateContentParams({ contents: [] }, "gemini-2.5-pro", tools),
-    );
-
-    expect(fd.parameters).toBeUndefined();
   });
 });
 

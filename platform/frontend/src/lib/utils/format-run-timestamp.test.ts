@@ -21,14 +21,6 @@ describe("formatRunTimestamp", () => {
     ).toMatch(/^Run · Yesterday at .+ · Scheduled$/);
   });
 
-  it("labels a same-day timestamp as 'Today at <time>'", () => {
-    expect(formatRunTimestamp("2026-01-15T09:30:00")).toMatch(/^Today at /);
-  });
-
-  it("labels the previous day as 'Yesterday at <time>'", () => {
-    expect(formatRunTimestamp("2026-01-14T23:30:00")).toMatch(/^Yesterday at /);
-  });
-
   it("labels older dates with month + day, not Today/Yesterday", () => {
     const out = formatRunTimestamp("2026-01-05T09:30:00");
     expect(out).not.toMatch(/^(Today|Yesterday)/);

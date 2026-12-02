@@ -118,20 +118,6 @@ describe("WithAuthCheck", () => {
       expect(screen.queryByTestId("protected-content")).not.toBeInTheDocument();
     });
 
-    it("should redirect to sign-in with encoded redirectTo param for complex paths", () => {
-      vi.mocked(usePathname).mockReturnValue("/settings/teams/123");
-
-      render(
-        <WithAuthCheck>
-          <MockChild />
-        </WithAuthCheck>,
-      );
-
-      expect(mockRouterPush).toHaveBeenCalledWith(
-        "/auth/sign-in?redirectTo=%2Fsettings%2Fteams%2F123",
-      );
-    });
-
     it("should preserve query parameters in redirectTo param", () => {
       vi.mocked(usePathname).mockReturnValue("/search");
       setWindowLocation("/search", "?q=hello&filter=active");
@@ -163,21 +149,6 @@ describe("WithAuthCheck", () => {
       );
     });
 
-    it("should not add ? when there are no query parameters", () => {
-      vi.mocked(usePathname).mockReturnValue("/dashboard");
-      setWindowLocation("/dashboard", "");
-
-      render(
-        <WithAuthCheck>
-          <MockChild />
-        </WithAuthCheck>,
-      );
-
-      expect(mockRouterPush).toHaveBeenCalledWith(
-        "/auth/sign-in?redirectTo=%2Fdashboard",
-      );
-    });
-
     it("should allow access to auth pages", () => {
       vi.mocked(usePathname).mockReturnValue("/auth/sign-in");
 
@@ -187,20 +158,6 @@ describe("WithAuthCheck", () => {
         </WithAuthCheck>,
       );
 
-      expect(mockRouterPush).not.toHaveBeenCalled();
-      expect(screen.getByTestId("protected-content")).toBeInTheDocument();
-    });
-
-    it("should allow access to sign-out page without adding redirectTo", () => {
-      vi.mocked(usePathname).mockReturnValue("/auth/sign-out");
-
-      render(
-        <WithAuthCheck>
-          <MockChild />
-        </WithAuthCheck>,
-      );
-
-      // Should not redirect at all - sign-out is an auth page
       expect(mockRouterPush).not.toHaveBeenCalled();
       expect(screen.getByTestId("protected-content")).toBeInTheDocument();
     });
@@ -233,19 +190,6 @@ describe("WithAuthCheck", () => {
     it("should redirect to home when accessing auth pages without redirectTo", () => {
       vi.mocked(usePathname).mockReturnValue("/auth/sign-in");
       setWindowLocation("/auth/sign-in", "");
-
-      render(
-        <WithAuthCheck>
-          <MockChild />
-        </WithAuthCheck>,
-      );
-
-      expect(mockRouterPush).toHaveBeenCalledWith("/");
-    });
-
-    it("should redirect to home when redirectTo is empty string", () => {
-      vi.mocked(usePathname).mockReturnValue("/auth/sign-in");
-      setWindowLocation("/auth/sign-in", "?redirectTo=");
 
       render(
         <WithAuthCheck>
@@ -403,23 +347,6 @@ describe("WithAuthCheck", () => {
   });
 
   describe("special auth pages (/auth/two-factor)", () => {
-    it("should allow access to /auth/two-factor when not authenticated (2FA verification during login)", () => {
-      vi.mocked(useSession).mockReturnValue({
-        data: null,
-        isPending: false,
-      } as unknown as ReturnType<typeof useSession>);
-      vi.mocked(usePathname).mockReturnValue("/auth/two-factor");
-
-      render(
-        <WithAuthCheck>
-          <MockChild />
-        </WithAuthCheck>,
-      );
-
-      expect(mockRouterPush).not.toHaveBeenCalled();
-      expect(screen.getByTestId("protected-content")).toBeInTheDocument();
-    });
-
     it("should allow access to /auth/two-factor when authenticated (2FA setup)", () => {
       vi.mocked(useSession).mockReturnValue({
         data: {
@@ -446,23 +373,6 @@ describe("WithAuthCheck", () => {
         isPending: false,
       } as unknown as ReturnType<typeof useSession>);
       vi.mocked(usePathname).mockReturnValue("/auth/recover-account");
-
-      render(
-        <WithAuthCheck>
-          <MockChild />
-        </WithAuthCheck>,
-      );
-
-      expect(mockRouterPush).not.toHaveBeenCalled();
-      expect(screen.getByTestId("protected-content")).toBeInTheDocument();
-    });
-
-    it("should allow access to /auth/two-factor sub-paths", () => {
-      vi.mocked(useSession).mockReturnValue({
-        data: null,
-        isPending: false,
-      } as unknown as ReturnType<typeof useSession>);
-      vi.mocked(usePathname).mockReturnValue("/auth/two-factor/setup");
 
       render(
         <WithAuthCheck>

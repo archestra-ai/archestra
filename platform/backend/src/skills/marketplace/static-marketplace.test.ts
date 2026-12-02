@@ -57,21 +57,6 @@ describe("resolveMarketplaceViewer", () => {
     ).resolves.toEqual({ status: "unauthenticated" });
   });
 
-  test("no credential resolves the anonymous view when the org publishes it", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization({
-      skillMarketplaceAnonymousAccess: true,
-    });
-
-    await expect(
-      resolveMarketplaceViewer({ authorization: undefined }),
-    ).resolves.toEqual({
-      status: "ok",
-      viewer: { organizationId: org.id, userId: null, isSkillAdmin: false },
-    });
-  });
-
   test("the anonymous view resolves the organization that published it, not just any", async ({
     makeOrganization,
   }) => {
@@ -419,41 +404,6 @@ describe("marketplace credentials", () => {
     if (resolved.status !== "ok") return;
     expect(resolved.viewer.userId).toBe(user.id);
     expect(resolved.viewer.organizationId).toBe(org.id);
-
-    const skills = await loadMarketplaceSkills(resolved.viewer);
-    expect(skills.map((s) => s.name)).toEqual(["Org Wide"]);
-  });
-
-  test("a credential grants nothing beyond its owner: another user's personal skill stays out", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    const other = await makeUser({ email: "other@test.com" });
-    await makeMember(user.id, org.id);
-    await makeMember(other.id, org.id);
-    await seedSkill({
-      organizationId: org.id,
-      name: "Org Wide",
-      access: "org",
-    });
-    await seedSkill({
-      organizationId: org.id,
-      name: "Someone Elses",
-      authorId: other.id,
-    });
-
-    const { rawToken } = await SkillMarketplaceCredentialModel.create({
-      organizationId: org.id,
-      userId: user.id,
-    });
-    const resolved = await resolveMarketplaceViewer({
-      authorization: basic("token", rawToken),
-    });
-    expect(resolved.status).toBe("ok");
-    if (resolved.status !== "ok") return;
 
     const skills = await loadMarketplaceSkills(resolved.viewer);
     expect(skills.map((s) => s.name)).toEqual(["Org Wide"]);

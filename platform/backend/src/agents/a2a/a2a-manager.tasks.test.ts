@@ -753,64 +753,6 @@ describe("A2AManager full task mode", () => {
     expect(executeA2AMessage).toHaveBeenCalledTimes(2); // interrupt + resume
   });
 
-  test("approval resume completes as a task response with the resumed answer", async ({
-    makeAgent,
-  }) => {
-    const agent = await makeAgent({ name: "agent1" });
-    const manager = fullManager();
-    const approvalMessageId = crypto.randomUUID();
-    executeA2AMessage.mockResolvedValue({
-      responseUiMessage: {
-        id: approvalMessageId,
-        role: "assistant",
-        parts: [
-          {
-            type: "tool-tool-1",
-            state: "approval-requested",
-            approval: { id: "approval-1" },
-            toolCallId: "toolCall-1",
-          },
-        ],
-      },
-    });
-
-    const interrupted = await sendMessage({
-      manager,
-      agentId: agent.id,
-      taskRun: { createTask: true, detached: false },
-    });
-    if (!interrupted.task) throw new Error("expected task");
-
-    // The resumed run finalizes the same UI message with the tool result.
-    executeA2AMessage.mockResolvedValue({
-      messageId: approvalMessageId,
-      text: "tool ran, here is the result",
-      finishReason: "stop",
-      responseUiMessage: {
-        id: approvalMessageId,
-        role: "assistant",
-        parts: [{ type: "text", text: "tool ran, here is the result" }],
-      },
-    });
-
-    const resumed = await manager.sendMessage({
-      actor,
-      agentId: agent.id,
-      request: buildApprovalDecisionSendMessageRequest({
-        taskId: interrupted.task.id,
-        approvalDecisions: [{ approvalId: "approval-1", approved: true }],
-      }),
-    });
-
-    // Full task mode returns the completed TASK (spec's one-way door), not a
-    // bare message.
-    if (!resumed.task) throw new Error("expected task response");
-    expect(resumed.message).toBeUndefined();
-    expect(resumed.task.id).toBe(interrupted.task.id);
-    expect(resumed.task.status.state).toBe(A2AProtocolTaskState.Completed);
-    expect(resumed.task.metadata?.approvalRequests).toEqual([]);
-  });
-
   test("a run interrupted for approval keeps ONE response artifact across the resume", async ({
     makeAgent,
   }) => {

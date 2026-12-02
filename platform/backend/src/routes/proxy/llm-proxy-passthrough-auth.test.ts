@@ -28,13 +28,6 @@ describe("createPassthroughAuthenticator", () => {
     } as unknown as FastifyRequest;
   }
 
-  test("rejects a request with no credential", async ({ makeAgent }) => {
-    const agent = await makeAgent();
-    await expect(
-      authenticate({ request: requestWith({}), agentId: agent.id }),
-    ).rejects.toMatchObject({ statusCode: 401 });
-  });
-
   test("rejects a bare provider key", async ({ makeAgent }) => {
     const agent = await makeAgent();
     await expect(

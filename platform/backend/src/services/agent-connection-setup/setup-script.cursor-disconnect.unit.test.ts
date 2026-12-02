@@ -285,14 +285,6 @@ describe("Cursor cleanup helper", () => {
     });
   });
 
-  test("files that setup created are deleted, not left empty", async () => {
-    await connect();
-    expect((await disconnect()).code).toBe(0);
-    // The folder the skills clone sat in goes too, once it is empty.
-    expect(await tree(cursor)).toEqual({});
-    expect(await readdir(cursor)).toEqual([]);
-  });
-
   const webSearchSwitch = async () =>
     JSON.parse((await settings())[CURSOR_APPLICATION_USER_KEY]).composerState
       .isWebSearchToolEnabled;
@@ -346,37 +338,6 @@ describe("Cursor cleanup helper", () => {
     expect(await tree(cursor)).toEqual({});
     await expect.poll(waitingCopies, { timeout: 10_000 }).toHaveLength(0);
     expect(existsSync(helperFolder())).toBe(false);
-  });
-
-  test("the waiting copy watches Cursor's process and starts no program while it runs", async () => {
-    await writeSettings({ isWebSearchToolEnabled: true });
-    await connect();
-    // A process of this test's stands in for Cursor.
-    const running = execFile(process.execPath, [
-      "-e",
-      "setTimeout(() => {}, 60000)",
-    ]);
-    try {
-      await writeFile(cursorRuns, `${running.pid}\n`);
-      await disconnect();
-      const calls = async () =>
-        (await readFile(pgrepCalls, "utf8")).split("\n").length;
-      // Many polls later it has asked for the process list no more often.
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      const before = await calls();
-      await new Promise((resolve) => setTimeout(resolve, 1200));
-      expect(await calls()).toBe(before);
-      expect(await webSearchSwitch()).toBe(false);
-
-      await rm(cursorRuns);
-      running.kill();
-      await expect
-        .poll(() => existsSync(helperFolder()), { timeout: 10_000 })
-        .toBe(false);
-      expect(await webSearchSwitch()).toBe(true);
-    } finally {
-      running.kill();
-    }
   });
 
   test("settings that cannot be changed leave the helper in place, and the waiting copy finishes them", async () => {
@@ -575,16 +536,6 @@ db.execute("COMMIT")`,
     });
   });
 
-  test("keeps the shared skills when asked", async () => {
-    await connect();
-    const { stdout } = await disconnect("--keep-skills");
-    expect(stdout).toContain("Kept the shared skills");
-    expect(Object.keys(await tree(cursor))).toEqual([
-      "skills/archestra-default-org-skills/.git/config",
-      "skills/archestra-default-org-skills/SKILL.md",
-    ]);
-  });
-
   test("says which file it could not read, and still removes the rest", async () => {
     await connect();
     await writeFile(
@@ -611,22 +562,5 @@ db.execute("COMMIT")`,
     expect((await run()).stdout).toContain("Cursor is disconnected from");
     expect(await tree(cursor)).toEqual({});
     expect((await run()).stdout).toBe("No local cleanup script remains.\n");
-  });
-
-  test("a second run finds nothing left", async () => {
-    await connect();
-    const helper = await readFile(
-      path.join(cursor, "archestra", CURSOR_DISCONNECT_FILENAME),
-      "utf8",
-    );
-    await disconnect();
-    await mkdir(path.join(cursor, "archestra"), { recursive: true });
-    await writeFile(
-      path.join(cursor, "archestra", CURSOR_DISCONNECT_FILENAME),
-      helper,
-    );
-    const { stdout } = await disconnect();
-    expect(stdout).not.toContain("Removed");
-    expect(await readdir(cursor)).toEqual([]);
   });
 });

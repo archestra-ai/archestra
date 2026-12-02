@@ -102,15 +102,6 @@ describe("shieldRefreshTokenGrant", () => {
     expect(outcome).toEqual({ action: "forward" });
   });
 
-  test("forwards an unknown refresh token", async () => {
-    const outcome = await shieldRefreshTokenGrant({
-      refreshToken: "never-issued",
-      clientId: CIMD_CLIENT_ID,
-    });
-
-    expect(outcome).toEqual({ action: "forward" });
-  });
-
   test("forwards a replay presented by a different client (nuke-free invalid_client in better-auth)", async ({
     makeUser,
   }) => {

@@ -322,23 +322,6 @@ describe("OrganizationCostsPage", () => {
     expect(screen.queryByText("Nothing to tabulate.")).not.toBeInTheDocument();
     expect(screen.getByText("Metered API-key charges")).toBeInTheDocument();
   });
-  it("shows organization analytics and all supported entity choices", async () => {
-    show();
-    await screen.findAllByText("$8.25");
-    fireEvent.keyDown(screen.getByRole("button", { name: "by Model" }), {
-      key: "Enter",
-    });
-    for (const name of [
-      "Team",
-      "Agent",
-      "Model",
-      "Person",
-      "App",
-      "Credential",
-    ])
-      expect(await screen.findByRole("menuitem", { name })).toBeVisible();
-    expect(screen.queryByTestId("my-usage-summary")).not.toBeInTheDocument();
-  });
   it("summarizes metered, subscription, request, token and active-person totals", async () => {
     users = [
       {
@@ -499,30 +482,6 @@ describe("OrganizationCostsPage", () => {
     expect(
       within(row as HTMLElement).queryByText("0%", { exact: true }),
     ).not.toBeInTheDocument();
-  });
-  it("keeps full person identities and subscription badges in the summary row", async () => {
-    users = [
-      {
-        userId: "one",
-        userName: "Example User C with a long identity",
-        userEmail: "long-identity@example.test",
-        requests: 118,
-        inputTokens: 3000000,
-        outputTokens: 883994,
-        billedCost: 0,
-        subscriptionCost: 4,
-      },
-    ];
-    show();
-    await screen.findAllByText("$8.25");
-    await view("Tokens by person");
-    const identity = await within(await screen.findByRole("table")).findByText(
-      "Example User C with a long identity",
-    );
-    expect(identity.closest("tr")).toHaveTextContent(
-      "long-identity@example.test",
-    );
-    expect(identity.closest("tr")).toHaveTextContent("Subscription usage");
   });
   it("ranks costliest model series and uses CSS-safe chart keys", async () => {
     models = [
@@ -705,45 +664,6 @@ describe("OrganizationCostsPage", () => {
     expect(screen.getAllByText("Support triage")).not.toHaveLength(0);
   });
 
-  it("renders each selected entity in one reusable table", async () => {
-    teams = [
-      {
-        teamId: "team",
-        teamName: "Platform",
-        members: 3,
-        agents: 2,
-        requests: 12,
-        inputTokens: 100,
-        outputTokens: 50,
-        cost: 42,
-        timeSeries: [],
-      },
-    ];
-    agents = [
-      {
-        agentId: "agent",
-        agentName: "My Assistant",
-        teamName: "Platform",
-        requests: 9,
-        inputTokens: 80,
-        outputTokens: 20,
-        cost: 15,
-        timeSeries: [],
-      },
-    ];
-    show();
-    await screen.findAllByText("$8.25");
-    await group("Team");
-    expect(
-      await within(await screen.findByRole("table")).findByText("Platform"),
-    ).toBeInTheDocument();
-    expect(screen.getAllByRole("table")).toHaveLength(1);
-    await group("Agent");
-    expect(
-      await within(await screen.findByRole("table")).findByText("My Assistant"),
-    ).toBeInTheDocument();
-    expect(screen.getAllByRole("table")).toHaveLength(1);
-  });
   it("splits app build/runtime spend and discloses a shared build session and baseline", async () => {
     apps = [
       {

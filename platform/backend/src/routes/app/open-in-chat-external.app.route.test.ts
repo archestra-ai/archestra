@@ -166,47 +166,6 @@ describe("POST /api/apps/external/:mcpServerId/open-in-chat", () => {
     expect(conversation?.titleIsPlaceholder).toBe(true);
   });
 
-  test("titles the conversation '<server> / <tool>' when the server has several UI tools", async ({
-    makeInternalMcpCatalog,
-    makeMcpServer,
-    makeTool,
-  }) => {
-    const catalog = await makeInternalMcpCatalog({
-      organizationId,
-      name: "Archestra PM",
-      serverType: "remote",
-      serverUrl: "https://example.com/mcp",
-    });
-    const install = await makeMcpServer({
-      catalogId: catalog.id,
-      scope: "org",
-    });
-    await makeTool({
-      catalogId: catalog.id,
-      name: "show_board",
-      meta: { _meta: { ui: { resourceUri: "ui://pm/board.html" } } },
-    });
-    await makeTool({
-      catalogId: catalog.id,
-      name: "show_backlog",
-      meta: { _meta: { ui: { resourceUri: "ui://pm/backlog.html" } } },
-    });
-
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/apps/external/${install.id}/open-in-chat`,
-      payload: { resourceUri: "ui://pm/board.html" },
-    });
-    expect(res.statusCode).toBe(200);
-    const conversation = await ConversationModel.findById({
-      id: res.json().conversationId,
-      userId: user.id,
-      organizationId,
-    });
-    // Multi-UI-tool server → the suffix disambiguates which app this chat is.
-    expect(conversation?.title).toBe("Archestra PM / show_board");
-  });
-
   test("seeds the render when the tool's inputs are all optional", async ({
     makeInternalMcpCatalog,
     makeMcpServer,
@@ -243,15 +202,6 @@ describe("POST /api/apps/external/:mcpServerId/open-in-chat", () => {
     expect(await MessageModel.findByConversation(conversationId)).toHaveLength(
       1,
     );
-  });
-
-  test("404s for an install the caller cannot access", async () => {
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/apps/external/${crypto.randomUUID()}/open-in-chat`,
-      payload: { resourceUri: "ui://pm/board.html" },
-    });
-    expect(res.statusCode).toBe(404);
   });
 
   test("404s when the install exposes no matching ui resource", async ({

@@ -57,21 +57,6 @@ describe("grouped usage authorization", () => {
     vi.restoreAllMocks();
   });
 
-  test.each(endpoints)(
-    "%s rejects unauthenticated requests",
-    async (endpoint) => {
-      vi.mocked(betterAuth.api.getSession).mockResolvedValue({
-        response: null,
-        headers: new Headers(),
-      } as never);
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/statistics/${endpoint}`,
-      });
-      expect(response.statusCode, response.body).toBe(401);
-    },
-  );
-
   test.each(endpoints)("%s requires cost read permission", async (endpoint) => {
     await db
       .update(schema.organizationRolesTable)

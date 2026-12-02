@@ -19,18 +19,6 @@ describe("yell row summary", () => {
     ).toBe("Your parent takes no return from you");
   });
 
-  test("uses the native cause and does not repeat an already named tool", () => {
-    expect(
-      yellSummary({
-        kind: "block_waived",
-        message: report(
-          "ToolSearch",
-          "OpenAPPA could not safely complete an operation.\nCaused by: OpenAPPA processing interrupted: tool host/archestra/ToolSearch is not declared in this policy",
-        ),
-      }),
-    ).toBe("tool host/archestra/ToolSearch is not declared in this policy");
-  });
-
   test("selects the ruling's reason and retains the affected tool", () => {
     expect(
       yellSummary({

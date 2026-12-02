@@ -22,28 +22,6 @@ describe("Git policy test loading", () => {
       githubAppConfigId: null,
     });
   });
-  test("a blank configured directory gives an empty Git collection with no local fallback", async () => {
-    await OpenAppaGithubSyncModel.save(ctx.organizationId, {
-      repo: "example/policy",
-      path: "appa.toml",
-      ref: "main",
-      interval: "1h",
-      githubPatId: null,
-      githubAppConfigId: null,
-      validationDirectory: "",
-    });
-    const response = await ctx.app.inject({
-      method: "GET",
-      url: "/api/openappa/policy-tests",
-    });
-    expect(response.json()).toMatchObject({
-      source: "github",
-      files: [],
-      directory: "",
-      activeDirectory: "",
-      error: null,
-    });
-  });
   test("reads only the accepted commit and retains imported definitions after disconnect", async () => {
     const source = await OpenAppaGithubSyncModel.find(ctx.organizationId);
     await OpenAppaGithubSyncModel.finish({

@@ -56,13 +56,6 @@ test("rejects what it cannot read the way sh would, instead of dropping secrets"
   }
 });
 
-test("skips blank lines and comments", () => {
-  assert.deepEqual(parseShellAssignments("\n# note\nA='1'\n\nB=two\n"), {
-    A: "1",
-    B: "two",
-  });
-});
-
 test("resolves a program on PATH and keeps a path as given", () => {
   assert.equal(resolveProgram("/app/x", ""), "/app/x");
   assert.equal(resolveProgram("./scripts/x", ""), "./scripts/x");

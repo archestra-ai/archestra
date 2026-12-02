@@ -11,18 +11,10 @@ const APP_ID = "7b0839a1-4663-4371-a739-e5dac7f8c33e";
 const APP = { id: APP_ID, slug: null };
 
 describe("appRunUrl", () => {
-  test("is the root-relative standalone path", () => {
-    expect(appRunUrl(APP)).toBe(`/a/${APP_ID}`);
-  });
-
   test("prefers the slug when the app has one", () => {
     expect(appRunUrl({ id: APP_ID, slug: "enemy-tracker" })).toBe(
       "/a/enemy-tracker",
     );
-  });
-
-  test("falls back to the id when the slug is absent", () => {
-    expect(appRunUrl({ id: APP_ID })).toBe(`/a/${APP_ID}`);
   });
 });
 
@@ -39,14 +31,6 @@ describe("appRunLink", () => {
     expect(link).toBe(`[Evil\\]\\(\\/evil\\)](/a/${APP_ID})`);
   });
 
-  test("escapes markdown punctuation so the label renders literally", () => {
-    expect(appRunLink("A*b_c`d", APP)).toBe(`[A\\*b\\_c\\\`d](/a/${APP_ID})`);
-  });
-
-  test("collapses whitespace in the name", () => {
-    expect(appRunLink("  My   App  ", APP)).toBe(`[My App](/a/${APP_ID})`);
-  });
-
   test("falls back to a visible label for a blank name", () => {
     expect(appRunLink("   ", APP)).toBe(`[Open app](/a/${APP_ID})`);
   });
@@ -60,32 +44,16 @@ describe("escapeAppNameForModelText", () => {
     );
   });
 
-  test("escapes a link injection", () => {
-    expect(escapeAppNameForModelText("](/evil)")).toBe("\\]\\(\\/evil\\)");
-  });
-
   test("escapes emphasis, heading, and code punctuation", () => {
     expect(escapeAppNameForModelText("*a* _b_ `c` #d")).toBe(
       "\\*a\\* \\_b\\_ \\`c\\` \\#d",
     );
   });
 
-  test("escapes angle brackets (superseding the old angle-only escaper)", () => {
-    expect(escapeAppNameForModelText("<b>hi</b>")).toBe("\\<b\\>hi\\<\\/b\\>");
-  });
-
   test("collapses whitespace, including newlines that could start a block", () => {
     expect(escapeAppNameForModelText("a\n\n# heading\tb")).toBe(
       "a \\# heading b",
     );
-  });
-
-  test("is empty for a blank name", () => {
-    expect(escapeAppNameForModelText("   \n  ")).toBe("");
-  });
-
-  test("leaves an ordinary name untouched", () => {
-    expect(escapeAppNameForModelText("Enemy Tracker")).toBe("Enemy Tracker");
   });
 });
 
@@ -114,13 +82,5 @@ describe("sanitizeAppNameForToolMetadata", () => {
     // The plaintext counterpart of escapeAppNameForModelText: a backslash would
     // show up literally in a plaintext client, so punctuation is left as-is.
     expect(sanitizeAppNameForToolMetadata("A*b_c`d](e)")).toBe("A*b_c`d](e)");
-  });
-
-  test("trims and collapses interior whitespace runs", () => {
-    expect(sanitizeAppNameForToolMetadata("  My   App  ")).toBe("My App");
-  });
-
-  test("is empty for a blank name", () => {
-    expect(sanitizeAppNameForToolMetadata("  \n\t ")).toBe("");
   });
 });

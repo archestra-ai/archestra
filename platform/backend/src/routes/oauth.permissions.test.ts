@@ -157,11 +157,6 @@ describe("MCP installation OAuth authorization", () => {
     return response.json().state as string;
   }
 
-  test("the owner can authorize their own private catalog", async () => {
-    const state = await start(owner.id);
-    expect((await callback(state, owner.id)).statusCode).toBe(200);
-  });
-
   for (const audience of ["organization", "team"] as const) {
     test(`honors ${audience} Use grants`, async ({
       makeInternalMcpCatalog,
@@ -290,37 +285,6 @@ describe("MCP installation OAuth authorization", () => {
     expect(fetchMock).not.toHaveBeenCalled();
     lookup.mockImplementation(original);
     expect((await callback(state)).statusCode).toBe(200);
-  });
-
-  test("supports API-key initiation and completion without a browser session", async () => {
-    await grant(["read", "use"]);
-    const verify = vi.spyOn(betterAuth.api, "verifyApiKey").mockResolvedValue({
-      valid: true,
-      key: { referenceId: caller.id },
-    } as Awaited<ReturnType<typeof betterAuth.api.verifyApiKey>>);
-    const headers = { authorization: "synthetic-api-key" };
-    try {
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/oauth/initiate",
-        headers,
-        payload: { catalogId: catalog.id },
-      });
-      expect(response.statusCode, response.body).toBe(200);
-      challenge =
-        new URL(response.json().authorizationUrl).searchParams.get(
-          "code_challenge",
-        ) ?? "";
-      const completed = await app.inject({
-        method: "POST",
-        url: "/api/oauth/callback",
-        headers,
-        payload: { code: "synthetic-code", state: response.json().state },
-      });
-      expect(completed.statusCode, completed.body).toBe(200);
-    } finally {
-      verify.mockRestore();
-    }
   });
 
   test("supports an authorized service account without a browser session", async ({

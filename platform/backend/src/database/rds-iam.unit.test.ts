@@ -30,7 +30,6 @@ describe.each(MODULES)("rds-iam (%s)", (_moduleName, rdsIam) => {
     createRdsIamPasswordCallback,
     createRefreshingCredentialProvider,
     generateRdsIamAuthToken,
-    isRdsIamAuthEnabled,
     rdsRegionFromHostname,
     resolveDatabaseAwsRegion,
     resolvePgSslConfig,
@@ -120,16 +119,6 @@ describe.each(MODULES)("rds-iam (%s)", (_moduleName, rdsIam) => {
         env: {},
       }),
     ).toThrow(/Cannot determine AWS region/);
-  });
-
-  test("isRdsIamAuthEnabled checks ARCHESTRA_DATABASE_IAM_AUTH_ENABLED", () => {
-    expect(isRdsIamAuthEnabled({})).toBe(false);
-    expect(
-      isRdsIamAuthEnabled({ ARCHESTRA_DATABASE_IAM_AUTH_ENABLED: "false" }),
-    ).toBe(false);
-    expect(
-      isRdsIamAuthEnabled({ ARCHESTRA_DATABASE_IAM_AUTH_ENABLED: "true" }),
-    ).toBe(true);
   });
 
   test("generateRdsIamAuthToken produces a 15-minute presigned rds-db connect token without scheme", async () => {
@@ -577,7 +566,6 @@ describe.each(MODULES)("entra database auth (%s)", (_moduleName, dbAuth) => {
     buildPgConnectionConfig,
     configurePgDefaultsForRdsIam,
     entraTokenScopeForHostname,
-    isEntraDatabaseAuthEnabled,
   } = dbAuth;
 
   const originalPgDefaultPassword = pg.defaults.password;
@@ -588,15 +576,6 @@ describe.each(MODULES)("entra database auth (%s)", (_moduleName, dbAuth) => {
   afterEach(() => {
     pg.defaults.password = originalPgDefaultPassword;
     pg.defaults.ssl = originalPgDefaultSsl;
-  });
-
-  test("isEntraDatabaseAuthEnabled checks ARCHESTRA_DATABASE_ENTRA_AUTH_ENABLED", () => {
-    expect(
-      isEntraDatabaseAuthEnabled({
-        ARCHESTRA_DATABASE_ENTRA_AUTH_ENABLED: "true",
-      }),
-    ).toBe(true);
-    expect(isEntraDatabaseAuthEnabled({})).toBe(false);
   });
 
   test("entraTokenScopeForHostname picks the scope for the server's Azure cloud", () => {

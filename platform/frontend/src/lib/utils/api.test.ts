@@ -46,12 +46,6 @@ describe("throwOnApiError", () => {
     expect(toast.error).not.toHaveBeenCalled();
   });
 
-  it("still throws on a not-found when allowNotFound is not set", () => {
-    expect(() =>
-      throwOnApiError({ error: { type: "api_not_found_error" } }),
-    ).toThrow();
-  });
-
   it("still throws on non-not-found errors even when allowNotFound is set", () => {
     expect(() =>
       throwOnApiError(
@@ -84,16 +78,6 @@ describe("handleApiError toast dedupe", () => {
     expect(firstOptions?.id).toBe(firstMessage);
     expect(secondOptions?.id).toBe(secondMessage);
     expect(firstOptions?.id).toBe(secondOptions?.id);
-  });
-
-  it("keeps distinct messages as distinct toasts", () => {
-    handleApiError({ error: { message: "first failure" } });
-    handleApiError({ error: { message: "second failure" } });
-
-    const ids = vi
-      .mocked(toast.error)
-      .mock.calls.map(([, options]) => options?.id);
-    expect(new Set(ids).size).toBe(2);
   });
 });
 

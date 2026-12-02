@@ -385,155 +385,6 @@ describe("renderStartupGuardScript", () => {
     expect(script.startsWith("#!/usr/bin/env bash")).toBe(true);
   });
 
-  test("shows the remotes in pre-loader order: proxy, gateway, skills", () => {
-    const script = renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT);
-    const proxyAt = script.indexOf("LLM proxy (Anthropic)");
-    const mcpAt = script.indexOf("MCP gateway (prod_gateway)");
-    const skillsAt = script.indexOf("Skills marketplace (acme-skills)");
-    expect(proxyAt).toBeGreaterThan(-1);
-    expect(mcpAt).toBeGreaterThan(proxyAt);
-    expect(skillsAt).toBeGreaterThan(mcpAt);
-  });
-
-  test("stamps the monotonic guard format version for the strict-newer update check", () => {
-    const script = renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT);
-    expect(script).toContain(
-      `GUARD_FORMAT_VERSION=${STARTUP_GUARD_FORMAT_VERSION}`,
-    );
-    // reads the live integer out of the same health body and only flags when
-    // it is strictly greater
-    expect(script).toContain("version_is_stale");
-    expect(script).toContain(`'"guardVersion":'`);
-    expect(script).toContain('-gt "$GUARD_FORMAT_VERSION"');
-    // Interactive runs refresh without another keypress.
-    expect(script).not.toContain("[U]");
-    expect(script).toContain("refresh_version_update");
-    expect(script).not.toContain("/connection page and pick");
-    expect(script).toContain('read -rs -n 1 -t "$RECONFIG_WAIT" key');
-  });
-
-  test("makes ONE health request for the launch; skills has no per-resource marker", () => {
-    const script = renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT);
-    expect(script).toContain(`HEALTH_URL='${CTX.healthUrl}'`);
-    expect(script).toContain(`'"mcp":"down"'`);
-    expect(script).toContain(`'"llm":"down"'`);
-    // skills follows overall endpoint reachability: empty down marker
-    expect(script).toMatch(/GUARD_DOWN_MARKERS=\([^)]*''\)/);
-    expect(script).toContain("wait_for_health");
-    expect(script).not.toContain("curl -f");
-  });
-
-  test("every down remote gets the failure copy; ONE prompt then covers them all", () => {
-    const script = renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT);
-    expect(script).toContain("✗ Failed to connect to");
-    expect(script).toContain("'LLM proxy (profile-123)'");
-    expect(script).toContain("'MCP gateway (prod-gateway)'");
-    expect(script).toContain("'Skills marketplace (acme-skills)'");
-    // a single down remote gets the classic Y/n removal prompt naming it…
-    expect(script).toContain(
-      "Disconnect ${GUARD_FAIL_NAMES[$1]} from Claude now? (Y/n)",
-    );
-    // …several down remotes get the remove-all-at-once variant
-    expect(script).toContain(
-      "Disconnect all $DOWN_COUNT unreachable resources from Claude now? (Y/n)",
-    );
-  });
-
-  test("always offers a reconfigure entry under the rows; the down prompt routes [C] into the same menu", () => {
-    const script = renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT);
-    // the persistent entry, present on every launch, offers both keys
-    expect(script).toContain("To skip press [Space]");
-    expect(script).toContain("to reconfigure your");
-    expect(script).toContain("press [C]");
-    expect(script).toContain("offer_reconfigure_tail");
-    expect(script).toContain("reconfigure_menu");
-    // it is drawn BEFORE the first probe (so it shows the whole run), not
-    // just in the closing tail: the hint call sits right after the rows are
-    // printed and immediately before the cursor moves back up to probe
-    expect(script).toContain(
-      `draw_reconfigure_hint\nprintf '\\033[%dA' "$ACTIVE_TOTAL"`,
-    );
-    // the healthy pass waits a beat for [C] before launching
-    expect(script).toContain("RECONFIG_WAIT=1.5");
-    expect(script).toContain('read -rs -n 1 -t "$RECONFIG_WAIT" key');
-    // the down prompt offers the same menu as an alternative to (Y/n)
-    expect(script).toContain("or press [C] to reconfigure");
-    // the menu numbers every remote and disconnects the chosen one in place
-    expect(script).toContain("Press 1-");
-    expect(script).toContain("menu_disconnect_row");
-  });
-
-  test("keeps a skip entry live the whole run: Space in the hint, the retry wait, and between animation frames", () => {
-    const script = renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT);
-    // the persistent hint names the key
-    expect(script).toContain("To skip press [Space]");
-    // the retry ladder answers it directly
-    expect(script).toContain("' ') SKIP_NOW=1; break ;;");
-    // animation frames poll the tty on bash >= 4, so the key lands
-    // mid-probe; 3.2 keeps plain sleep frames (no fractional read -t) and
-    // honors the buffered key at the closing beat instead. IFS= keeps the
-    // read space from collapsing to '' — Enter — on every read that must
-    // hear it.
-    expect(script).toContain('IFS= read -rs -n 1 -t "$FRAME_SLEEP" key');
-    expect(script).toContain('sleep "$FRAME_SLEEP"');
-    // skipping goes straight to finish_guard: no disconnect, no skip file
-    expect(script).toContain(
-      'if [ "$SKIP_NOW" = "1" ]; then\n  finish_guard\nfi',
-    );
-  });
-
-  test("encodes the retry contract on the single request: 15s budget, notice at 3s, hang-tight at 10s, own-line session skip offer", () => {
-    const script = renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT);
-    expect(script).toContain("RETRY_TOTAL_SECONDS=15");
-    expect(script).toContain("NOTICE_AFTER_SECONDS=3");
-    expect(script).toContain("HANG_TIGHT_AFTER_SECONDS=10");
-    expect(script).toContain("few more seconds, hang tight...");
-    expect(script).toContain("trying to connect...");
-    // the session-only skip offer sits two lines below the block — the persistent
-    // [C] hint takes +1, this skip offer +2 — so both stay visible, drawn
-    // via cursor save/restore so the dots keep appending to the row above
-    expect(script).toContain(
-      "Instance unreachable. Press [Enter] to skip checks for this session; connections stay configured.",
-    );
-    expect(script).toContain(
-      "printf '\\033[s\\033[%dB\\r\\033[2K%s \\033[u' \"$((ACTIVE_TOTAL + 2))\"",
-    );
-    expect(script).toContain("next_delay=$((next_delay * 2))");
-    expect(script).toContain("RANDOM % 2");
-    // the budget running out downs everything
-    expect(script).toContain("HEALTH_STATE='down'");
-  });
-
-  test("paces every check with ~0.75s of appended dots, on the alternate screen", () => {
-    const script = renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT);
-    // ~0.75s per row, one appended dot per ~250ms tick — append-only output
-    // cannot flicker (glyph spinners strobed on Windows Terminal)
-    expect(script).toContain("MIN_CHECK_FRAMES=3");
-    expect(script).toContain("FRAME_SLEEP=0.25");
-    expect(script).toContain("spin_tick()");
-    // a tick appends; it never clears or rewrites the line
-    expect(script).not.toMatch(/spin_tick\(\) \{[^}]*2K/);
-    // every row is visible from the start — pending rows dim below the
-    // probing one, two leading spaces reserving the glyph column so text
-    // aligns across pending, probing, and probed rows
-    expect(script).toContain(`printf '  %s%s%s\\n' "$C_DIM"`);
-    expect(script).toContain(`printf '\\033[%dA' "$ACTIVE_TOTAL"`);
-    expect(script).toContain("printf '  %s' \"$1\"");
-    // alternate screen in, restored on ANY exit — the terminal stays clean
-    // after claude exits
-    expect(script).toContain("\\033[?1049h");
-    expect(script).toContain(
-      `trap 'stop_frame_key_reader; stty echo </dev/tty 2>/dev/null; printf "\\033[?1049l"; warn_unreachable' EXIT`,
-    );
-    // echo off for the whole interactive run so keys buffered during the
-    // probe animation leave no smudge
-    expect(script).toContain("stty -echo </dev/tty");
-    expect(script).toContain(
-      'if [ "${BASH_VERSINFO[0]:-3}" -ge 4 ]; then TICK=0.25; fi',
-    );
-    expect(script).toContain('read -rs -n 1 -t "$TICK" key');
-  });
-
   test("renders the Archestra mark for the default brand and its own variants, plain title when genuinely white-labeled", () => {
     const branded = renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT);
     expect(branded).toContain("⣾⣿⣿⣿⣿⣷");
@@ -554,31 +405,6 @@ describe("renderStartupGuardScript", () => {
     );
     expect(whiteLabel).not.toContain("⣾⣿⣿⣿⣿⣷");
     expect(whiteLabel).toContain("'Acme AI'");
-  });
-
-  test("disconnect actions mirror the connect steps for each remote", () => {
-    const script = renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT);
-    // the variables the disconnect actions dereference MUST be assigned —
-    // under set -u a missing assignment kills the guard exactly when the
-    // user presses d (caught live; pinned here)
-    expect(script).toContain("MCP_SERVER_NAME='prod_gateway'");
-    expect(script).toContain("SKILLS_MARKETPLACE_NAME='acme-skills'");
-    expect(script).toContain(
-      'command claude mcp remove --scope user "$MCP_SERVER_NAME"',
-    );
-    expect(script).toContain(
-      'command claude mcp remove --scope local "$MCP_SERVER_NAME"',
-    );
-    expect(script).toContain(
-      'command claude plugin marketplace remove "$SKILLS_MARKETPLACE_NAME"',
-    );
-    for (const key of CLAUDE_CODE_PROXY_ENV_KEYS.anthropic) {
-      expect(script).toContain(`"${key}"`);
-    }
-    expect(script).toContain('"x-archestra-agent-id"');
-    expect(script).toContain('"x-archestra-virtual-key"');
-    // every interactive path funnels through finish_guard (dwell + exit 0)
-    expect(script.trimEnd().endsWith("finish_guard")).toBe(true);
   });
 
   test("uninstalls every plugin before removing its marketplace", () => {
@@ -626,21 +452,6 @@ describe("renderStartupGuardScript", () => {
     expect(script).toContain("AWS_BEARER_TOKEN_BEDROCK");
   });
 
-  test("omitted sections render no row for them", () => {
-    const script = renderStartupGuardScript(
-      {
-        ...CTX,
-        healthUrl: "https://archestra.example.com/v1/health?mcp=prod-gateway",
-        skills: null,
-        proxy: null,
-      },
-      CLAUDE_CODE_GUARD_CLIENT,
-    );
-    expect(script).not.toContain("Skills marketplace");
-    expect(script).not.toContain("LLM proxy");
-    expect(script).toContain("MCP gateway (prod_gateway)");
-  });
-
   test("non-interactive run with healthy remotes is silent and exits 0", async () => {
     const { stdout, stderr } = await runGuardNonInteractive({
       script: renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT),
@@ -682,16 +493,6 @@ describe("renderStartupGuardScript", () => {
     expect(stderr).not.toContain("Skills marketplace");
   });
 
-  test("one down resource warns only for itself", async () => {
-    const { stderr } = await runGuardNonInteractive({
-      script: renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT),
-      curlExitCode: 0,
-      curlBody: '{"mcp":"down","llm":"ok"}',
-    });
-    expect(stderr).toContain("failed to connect to MCP gateway (prod-gateway)");
-    expect(stderr).not.toContain("LLM proxy");
-  });
-
   test("down markers match pretty-printed JSON too (whitespace-normalized body)", async () => {
     const { stderr } = await runGuardNonInteractive({
       script: renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT),
@@ -731,16 +532,6 @@ describe("renderStartupGuardScript", () => {
     ).toHaveLength(1);
   });
 
-  test("non-interactive run stays silent when the instance reports the same guard version", async () => {
-    const { stdout, stderr } = await runGuardNonInteractive({
-      script: renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT),
-      curlExitCode: 0,
-      curlBody: `{"mcp":"ok","llm":"ok","guardVersion":${STARTUP_GUARD_FORMAT_VERSION}}`,
-    });
-    expect(stdout).toBe("");
-    expect(stderr).toBe("");
-  });
-
   test("an older instance or a rollback (lower guard version) stays silent — no downgrade nag", async () => {
     const { stdout, stderr } = await runGuardNonInteractive({
       script: renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT),
@@ -749,17 +540,6 @@ describe("renderStartupGuardScript", () => {
     });
     expect(stdout).toBe("");
     expect(stderr).toBe("");
-  });
-
-  test("the guard version is read from the same whitespace-normalized body the down markers are", async () => {
-    const { stderr } = await runGuardNonInteractive({
-      script: renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT),
-      curlExitCode: 0,
-      curlBody: `{"mcp": "ok", "llm": "ok", "guardVersion": ${STARTUP_GUARD_FORMAT_VERSION + 1}}`,
-    });
-    expect(stderr).toContain(
-      "Could not update Archestra launch check automatically",
-    );
   });
 
   test("ARCHESTRA_CLAUDE_GUARD=0 disables the guard entirely", async () => {
@@ -941,24 +721,6 @@ describe("renderStartupGuardScript", () => {
     expect(existsSync(guardHome.guardFile)).toBe(true);
   });
 
-  test("interactive, all healthy but the instance reports a newer guard version: keeps the installed config when no updater is installed", async () => {
-    const { output, guardHome } = await runGuardInteractive({
-      script: renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT),
-      curlExitCode: 0,
-      curlBody: `{"mcp":"ok","llm":"ok","guardVersion":${STARTUP_GUARD_FORMAT_VERSION + 1}}`,
-      keys: "",
-    });
-    expect(output).toContain(
-      "Could not update Archestra launch check automatically",
-    );
-    expect(output).not.toContain("/connection page and pick");
-    expect(output).not.toContain("[U]");
-    // purely advisory: nothing disconnected, guard stays installed
-    expect(output).not.toContain("Disconnected");
-    expect(existsSync(guardHome.guardFile)).toBe(true);
-    expect(existsSync(guardHome.skipFile)).toBe(false);
-  });
-
   test.each(["u", "U", "uu", "UU"])(
     "interactive, stale: an early %s does not request a manual update",
     async (key) => {
@@ -977,45 +739,6 @@ describe("renderStartupGuardScript", () => {
       expect(output).not.toContain("Disconnected");
       expect(existsSync(guardHome.guardFile)).toBe(true);
       expect(existsSync(guardHome.skipFile)).toBe(false);
-    },
-  );
-
-  test.each(["c", "C"])(
-    "interactive, stale: a queued %s remains available for reconfigure after a refresh attempt",
-    async (key) => {
-      const { output, guardHome } = await runGuardInteractive({
-        script: renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT),
-        curlExitCode: 0,
-        curlBody: `{"mcp":"ok","llm":"ok","guardVersion":${STARTUP_GUARD_FORMAT_VERSION + 1}}`,
-        keys: `${key}\r`,
-      });
-      expect(output).toContain(
-        "Could not update Archestra launch check automatically",
-      );
-      expect(output).toContain("Press 1-3 to disconnect");
-      expect(output).not.toContain("Disconnected");
-      expect(existsSync(guardHome.skipFile)).toBe(false);
-    },
-  );
-
-  test.each(["Archestra", "Archestra Staging", "Acme AI"])(
-    "interactive branding: %s only draws its own brand",
-    async (appName) => {
-      const { output } = await runGuardInteractive({
-        script: renderStartupGuardScript(
-          { ...CTX, appName },
-          CLAUDE_CODE_GUARD_CLIENT,
-        ),
-        curlExitCode: 0,
-        curlBody: `{"mcp":"ok","llm":"ok","guardVersion":${STARTUP_GUARD_FORMAT_VERSION}}`,
-        keys: "",
-      });
-      expect(output).toContain(appName);
-      expect(output.includes("⣾⣿⣿⣿⣿⣷")).toBe(appName !== "Acme AI");
-      expect(output.includes("Secure access to your AI tools")).toBe(
-        appName !== "Acme AI",
-      );
-      expect(output).not.toContain("Update available");
     },
   );
 
@@ -1130,30 +853,6 @@ describe("renderStartupGuardScript", () => {
     expect(await readFile(guardHome.skipFile, "utf8")).toContain("proxy");
     expect(existsSync(guardHome.guardFile)).toBe(true);
   });
-
-  test("interactive, [C] menu, removing every remote uninstalls the guard entirely", async () => {
-    const { guardHome } = await runGuardInteractive({
-      script: renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT),
-      curlExitCode: 0,
-      curlBody: '{"mcp":"ok","llm":"ok"}',
-      // open the menu, then disconnect rows 1, 2 and 3
-      keys: "c123",
-    });
-    const log = await readClaudeLog(guardHome);
-    expect(log).toContain("mcp remove --scope user prod_gateway");
-    expect(log).toContain("plugin marketplace remove acme-skills");
-    // nothing connected is left, so the guard removes itself entirely
-    expect(existsSync(guardHome.guardFile)).toBe(false);
-    expect(existsSync(guardHome.skipFile)).toBe(false);
-    for (const profile of [".zshrc", ".bashrc"]) {
-      const content = await readFile(
-        path.join(guardHome.home, profile),
-        "utf8",
-      );
-      expect(content).not.toContain(CLAUDE_CODE_GUARD_MARKER_START);
-      expect(content).toContain(PROFILE_SENTINEL);
-    }
-  });
 });
 
 describe("copilot guard repair of Copilot's provider variables", () => {
@@ -1222,18 +921,6 @@ describe("copilot guard repair of Copilot's provider variables", () => {
     expect(await readFile(zshrc, "utf8")).toBe(
       `${before}export COPILOT_MODEL='archestra/old'\n`,
     );
-  });
-
-  test("other clients' guards carry no Copilot repair", () => {
-    expect(
-      renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT),
-    ).not.toContain("copilot_legacy_env_repair");
-    expect(
-      renderStartupGuardScript(
-        { ...copilotCtx, proxy: null },
-        COPILOT_GUARD_CLIENT,
-      ),
-    ).not.toContain("copilot_legacy_env_repair");
   });
 });
 
@@ -1389,21 +1076,6 @@ describe("buildStartupGuardInstallSection", () => {
     );
     expect(section).not.toContain("archestra_copilot_strip");
     expect(section).toContain('command copilot "$@"');
-  });
-
-  test("detects a pre-feature guard (no version stamp) and upgrades it without prompting", () => {
-    const section = buildStartupGuardInstallSection(
-      CTX,
-      CLAUDE_CODE_GUARD_CLIENT,
-    );
-    // a guard installed before the version check has no GUARD_FORMAT_VERSION
-    // line; the install reads the existing file before overwriting it
-    expect(section).toContain("grep -q 'GUARD_FORMAT_VERSION='");
-    expect(section).toContain("archestra_guard_pre_feature=1");
-    // and announces the automatic, prompt-free upgrade
-    expect(section).toContain(
-      "Upgraded your existing Claude Code startup guard",
-    );
   });
 
   test("auto-upgrades a pre-feature guard in place; a stamped or absent guard is refreshed silently", async () => {

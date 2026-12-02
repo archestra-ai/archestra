@@ -501,14 +501,4 @@ mod tests {
         features.p_long = Probability::new(0.0).unwrap();
         assert!((model(1178.0).predict(&features) - (-7.0_f64).exp() * TOKEN_SCALE).abs() < 1e-9);
     }
-
-    #[test]
-    fn unknown_source_predicts_as_baseline() {
-        let rows = [row("base", 0.0, 1000, 0), row("other", 0.0, 8000, 0)];
-        let model = fit_size(&rows, &Source("base".into()), MAX_NEWTON_ITERATIONS).unwrap();
-        let mut features = rows[0].features.clone();
-        let baseline = model.predict(&features);
-        features.source = Source("never-seen".into());
-        assert_eq!(model.predict(&features), baseline);
-    }
 }

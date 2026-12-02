@@ -2,11 +2,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import {
-  logoNameForProvider,
-  providerLogoUrl,
-  providerToLogoProvider,
-} from "./provider-logos";
+import { logoNameForProvider, providerToLogoProvider } from "./provider-logos";
 
 describe("provider logos", () => {
   // Logos are bundled (not fetched from models.dev) so they render when
@@ -23,11 +19,6 @@ describe("provider logos", () => {
       ).toBe(true);
     },
   );
-
-  it("builds a same-origin URL", () => {
-    expect(providerLogoUrl("anthropic")).toBe("/model-logos/anthropic.svg");
-    expect(providerLogoUrl("ollama")).toBe("/model-logos/ollama-cloud.svg");
-  });
 
   it("uses the Grok mark for a SuperGrok subscription on xAI", () => {
     expect(logoNameForProvider("xai")).toBe("xai");

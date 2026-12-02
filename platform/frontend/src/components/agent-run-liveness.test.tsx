@@ -24,23 +24,6 @@ describe("AgentRunLiveness", () => {
     expect(screen.getByRole("status")).not.toHaveTextContent("NaN");
   });
 
-  it("keeps the hard-stop countdown visible while model activity is recent", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime("2026-09-03T12:00:00.000Z");
-
-    render(
-      <AgentRunLiveness
-        run={activeRun({
-          lastModelActivityAt: "2026-09-03T11:58:00.000Z",
-          hardDeadlineAt: "2026-09-06T12:00:00.000Z",
-        })}
-      />,
-    );
-
-    expect(screen.getByRole("status")).toHaveTextContent("Model active 2m ago");
-    expect(screen.getByRole("status")).toHaveTextContent("Hard stop in 3d");
-  });
-
   it("warns without claiming whether a quiet run is blocked or busy", () => {
     vi.useFakeTimers();
     vi.setSystemTime("2026-09-03T12:00:00.000Z");

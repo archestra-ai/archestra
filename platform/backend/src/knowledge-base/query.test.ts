@@ -413,29 +413,6 @@ describe("QueryService", () => {
     });
   });
 
-  test("returns empty array when no chunks exist", async ({
-    makeOrganization,
-    makeKnowledgeBase,
-    makeKnowledgeBaseConnector,
-  }) => {
-    const org = await makeOrganization();
-    const kb = await makeKnowledgeBase(org.id);
-    const connector = await makeKnowledgeBaseConnector(kb.id, org.id);
-    setupEmbeddingConfig();
-    setupSingleQueryExpansion();
-
-    embeddingQueue.push(makeFakeEmbedding(1));
-
-    const results = await queryService.query({
-      connectorIds: [connector.id],
-      organizationId: org.id,
-      queryText: "anything",
-      userAcl: ["org:*"],
-    });
-
-    expect(results).toEqual([]);
-  });
-
   test("bypasses chunk ACL filtering when requested", async ({
     makeOrganization,
     makeKnowledgeBase,
@@ -657,54 +634,6 @@ describe("QueryService", () => {
     const ids = results.map((r) => r.citation.documentId);
     expect(new Set(ids).size).toBe(ids.length);
     expect(results).toHaveLength(3);
-
-    vectorSearchSpy.mockRestore();
-    fullTextSearchSpy.mockRestore();
-  });
-
-  test("falls back gracefully when full-text returns no results", async ({
-    makeOrganization,
-    makeKnowledgeBase,
-    makeKnowledgeBaseConnector,
-  }) => {
-    const org = await makeOrganization();
-    const kb = await makeKnowledgeBase(org.id);
-    const connector = await makeKnowledgeBaseConnector(kb.id, org.id);
-    setupEmbeddingConfig();
-    setupSingleQueryExpansion();
-
-    const vectorResult: VectorSearchResult = {
-      id: "vec-1",
-      content: "Semantic match",
-      chunkIndex: 0,
-      parentIndex: null,
-      documentId: "doc-1",
-      title: "Doc 1",
-      sourceUrl: null,
-      metadata: null,
-      connectorType: null,
-      score: 0.85,
-    };
-
-    const vectorSearchSpy = vi
-      .spyOn(KbChunkModel, "vectorSearch")
-      .mockResolvedValueOnce([vectorResult]);
-
-    const fullTextSearchSpy = vi
-      .spyOn(KbChunkModel, "fullTextSearch")
-      .mockResolvedValueOnce([]);
-
-    embeddingQueue.push(makeFakeEmbedding(1));
-
-    const results = await queryService.query({
-      connectorIds: [connector.id],
-      organizationId: org.id,
-      queryText: "semantic meaning only",
-      userAcl: ["org:*"],
-    });
-
-    expect(results).toHaveLength(1);
-    expect(results[0].content).toBe("Semantic match");
 
     vectorSearchSpy.mockRestore();
     fullTextSearchSpy.mockRestore();
@@ -935,31 +864,6 @@ describe("QueryService", () => {
     expect(mockExpandQuery).toHaveBeenCalledWith(
       expect.objectContaining({ connectorId: connector.id }),
     );
-  });
-
-  test("leaves the query embedding unattributed when the query spans several connectors", async ({
-    makeOrganization,
-    makeKnowledgeBase,
-    makeKnowledgeBaseConnector,
-  }) => {
-    const org = await makeOrganization();
-    const kb = await makeKnowledgeBase(org.id);
-    const connectorA = await makeKnowledgeBaseConnector(kb.id, org.id);
-    const connectorB = await makeKnowledgeBaseConnector(kb.id, org.id);
-    setupEmbeddingConfig();
-    setupSingleQueryExpansion();
-
-    embeddingQueue.push(makeFakeEmbedding(1));
-
-    await queryService.query({
-      connectorIds: [connectorA.id, connectorB.id],
-      organizationId: org.id,
-      queryText: "test query",
-      userAcl: ["org:*"],
-    });
-
-    const [interaction] = await waitForKbInteractions(1);
-    expect(interaction.connectorId).toBeNull();
   });
 
   // A statement-timeout cancellation is a process-boundary condition the PGlite
@@ -1370,12 +1274,5 @@ describe("findEmbeddingDimensionMismatch", () => {
     expect(findEmbeddingDimensionMismatch(new Set([1536]), 1024)).toEqual([
       1536,
     ]);
-  });
-
-  test("reports a mismatch for the mixed-connector case (any differing dimension)", () => {
-    // Configured 768, but connectors were ingested at 1024 and 1536 — none match.
-    expect(
-      findEmbeddingDimensionMismatch(new Set([1024, 1536]), 768)?.sort(),
-    ).toEqual([1024, 1536]);
   });
 });

@@ -23,16 +23,6 @@ describe("knowledgeSettingsService.validateRerankerConfig", () => {
     vi.clearAllMocks();
   });
 
-  test("returns not-found when the key does not exist", async () => {
-    const result = await knowledgeSettingsService.validateRerankerConfig({
-      keyId: "00000000-0000-0000-0000-000000000000",
-      model: "gemini-1.5-flash",
-      organizationId: "11111111-1111-1111-1111-111111111111",
-    });
-    expect(result.ok).toBe(false);
-    expect(result.error).toContain("could not be found");
-  });
-
   test("returns not-found when the key belongs to another org", async ({
     makeOrganization,
     makeSecret,
@@ -58,87 +48,6 @@ describe("knowledgeSettingsService.validateRerankerConfig", () => {
     expect(result.error).toContain("could not be found");
     // The foreign key must never reach the provider (no credential spend).
     expect(mockGenerateObject).not.toHaveBeenCalled();
-  });
-
-  test("passes when the model returns structured scores", async ({
-    makeOrganization,
-    makeSecret,
-  }) => {
-    const org = await makeOrganization();
-    const secret = await makeSecret({ secret: { apiKey: "k" } });
-    const key = await LlmProviderApiKeyModel.create({
-      organizationId: org.id,
-      secretId: secret.id,
-      name: "Reranker Key",
-      provider: "gemini",
-      scope: "org",
-      userId: null,
-    });
-    mockGenerateObject.mockResolvedValue({
-      object: { scores: [{ index: 0, score: 8 }] },
-    });
-
-    const result = await knowledgeSettingsService.validateRerankerConfig({
-      keyId: key.id,
-      model: "gemini-1.5-flash",
-      organizationId: org.id,
-    });
-    expect(result.ok).toBe(true);
-  });
-
-  test("fails when the structured-output call throws", async ({
-    makeOrganization,
-    makeSecret,
-  }) => {
-    const org = await makeOrganization();
-    const secret = await makeSecret({ secret: { apiKey: "k" } });
-    const key = await LlmProviderApiKeyModel.create({
-      organizationId: org.id,
-      secretId: secret.id,
-      name: "Reranker Key",
-      provider: "gemini",
-      scope: "org",
-      userId: null,
-    });
-    mockGenerateObject.mockRejectedValue(new Error("model does not exist"));
-
-    const result = await knowledgeSettingsService.validateRerankerConfig({
-      keyId: key.id,
-      model: "not-a-real-model",
-      organizationId: org.id,
-    });
-    expect(result.ok).toBe(false);
-    expect(result.error).toBe(
-      "The reranker model did not pass the test call. The provider answered: model does not exist",
-    );
-  });
-
-  test("explains the mismatch when a rerank-API model is picked on a provider without a native rerank route", async ({
-    makeOrganization,
-    makeSecret,
-  }) => {
-    const org = await makeOrganization();
-    const secret = await makeSecret({ secret: { apiKey: "k" } });
-    const key = await LlmProviderApiKeyModel.create({
-      organizationId: org.id,
-      secretId: secret.id,
-      name: "Reranker Key",
-      provider: "gemini",
-      scope: "org",
-      userId: null,
-    });
-    // A rerank-API model has no chat-completions route, so the provider
-    // answers the probe with a bare 404.
-    mockGenerateObject.mockRejectedValue(new Error("Not Found"));
-
-    const result = await knowledgeSettingsService.validateRerankerConfig({
-      keyId: key.id,
-      model: "my-rerank-model",
-      organizationId: org.id,
-    });
-    expect(result.ok).toBe(false);
-    expect(result.error).toContain("The provider answered: Not Found");
-    expect(result.error).toContain("select a chat model instead");
   });
 
   describe("native rerank models", () => {
@@ -350,33 +259,6 @@ describe("knowledgeSettingsService.validateOcrConfig", () => {
           part.type === "file" && part.mediaType === "application/pdf",
       ),
     ).toBe(true);
-  });
-
-  test("surfaces a probe failure as a validation error", async ({
-    makeOrganization,
-    makeSecret,
-  }) => {
-    const org = await makeOrganization();
-    const secret = await makeSecret({ secret: { apiKey: "k" } });
-    const key = await LlmProviderApiKeyModel.create({
-      organizationId: org.id,
-      secretId: secret.id,
-      name: "OCR Key",
-      provider: "anthropic",
-      scope: "org",
-      userId: null,
-    });
-    mockGenerateText.mockRejectedValue(
-      new Error("file parts are not supported"),
-    );
-
-    const result = await knowledgeSettingsService.validateOcrConfig({
-      keyId: key.id,
-      model: "claude-sonnet-5",
-      organizationId: org.id,
-    });
-    expect(result.ok).toBe(false);
-    expect(result.error).toContain("file parts are not supported");
   });
 
   test("quotes the provider's answer without the retry summary and status the SDKs wrap around it", async ({

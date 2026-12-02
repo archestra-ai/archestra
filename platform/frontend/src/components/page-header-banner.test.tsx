@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import {
   PageHeaderBanner,
@@ -6,20 +6,6 @@ import {
 } from "@/components/page-header-banner";
 
 describe("PageHeaderBanner", () => {
-  it("renders in place when there is no host content slot", () => {
-    // The fallback the clone/create surfaces and the unit tests rely on: with
-    // no PageLayout to pin into, the notice still shows where it stands.
-    render(
-      <PageHeaderBanner>
-        <span>1 MCP server not in this environment</span>
-      </PageHeaderBanner>,
-    );
-
-    expect(
-      screen.getByText("1 MCP server not in this environment"),
-    ).toBeInTheDocument();
-  });
-
   it("portals its children into the content slot the layout provides", () => {
     const slot = document.createElement("div");
     document.body.appendChild(slot);

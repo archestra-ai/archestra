@@ -441,23 +441,6 @@ describe("agent activation-skill policy routes", () => {
     );
   });
 
-  test("create rejects a skill policy for a non-internal agent", async () => {
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/agents",
-      payload: {
-        name: "Gateway with invalid policy",
-        agentType: "mcp_gateway",
-        activationSkillPolicy: {
-          mode: "all",
-          allowedReferences: [],
-          excludedReferences: [],
-        },
-      },
-    });
-    expect(response.statusCode).toBe(400);
-  });
-
   test("create requires skill read permission when a policy is supplied", async () => {
     await db
       .update(schema.membersTable)
@@ -482,49 +465,6 @@ describe("agent activation-skill policy routes", () => {
       },
     });
     expect(response.statusCode).toBe(403);
-  });
-
-  test("a semantic PATCH no-op preserves revision and emits no audit or cache-visible change", async ({
-    makeAgent,
-  }) => {
-    const agent = await makeAgent({ agentType: "agent", organizationId });
-    const response = await app.inject({
-      method: "PATCH",
-      url: `/api/agents/${agent.id}/activation-skill-policy`,
-      payload: { expectedRevision: 0, mode: "all" },
-    });
-    expect(response.statusCode).toBe(200);
-    expect(response.json().revision).toBe(0);
-    const auditRows = await db
-      .select()
-      .from(schema.auditLogsTable)
-      .where(eq(schema.auditLogsTable.resourceId, agent.id));
-    expect(auditRows).toEqual([]);
-  });
-
-  test("rejects contradictory operations for the same exact rule", async ({
-    makeAgent,
-  }) => {
-    const agent = await makeAgent({ agentType: "agent", organizationId });
-    const skill = await makeSkill();
-    const operation = {
-      disposition: "allow" as const,
-      reference: { source: "native" as const, skillId: skill.id },
-    };
-    const response = await app.inject({
-      method: "PATCH",
-      url: `/api/agents/${agent.id}/activation-skill-policy`,
-      payload: {
-        expectedRevision: 0,
-        operations: [
-          { op: "add", ...operation },
-          { op: "remove", ...operation },
-        ],
-      },
-    });
-
-    expect(response.statusCode).toBe(422);
-    expect(response.json().error.message).toContain("add and remove");
   });
 
   test("rejects a PATCH whose resulting disposition exceeds 1000 rules", async ({

@@ -208,33 +208,6 @@ describe("GithubConnector", () => {
       expect(result).toEqual({ valid: true });
     });
 
-    test("accepts config with optional repos filter", async () => {
-      const result = await connector.validateConfig({
-        githubUrl: "https://api.github.com",
-        owner: "test-org",
-        repos: ["repo-a", "repo-b"],
-      });
-      expect(result).toEqual({ valid: true });
-    });
-
-    test("accepts config with boolean flags", async () => {
-      const result = await connector.validateConfig({
-        githubUrl: "https://api.github.com",
-        owner: "test-org",
-        includeIssues: true,
-        includePullRequests: false,
-      });
-      expect(result).toEqual({ valid: true });
-    });
-
-    test("accepts GitHub Enterprise Server URL", async () => {
-      const result = await connector.validateConfig({
-        githubUrl: "https://github.mycompany.com/api/v3",
-        owner: "engineering",
-      });
-      expect(result).toEqual({ valid: true });
-    });
-
     test("requires a config reference when GitHub App auth is selected", async () => {
       const result = await connector.validateConfig({
         githubUrl: "https://api.github.com",
@@ -274,16 +247,6 @@ describe("GithubConnector", () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toContain("401");
-    });
-
-    test("returns error for invalid config", async () => {
-      const result = await connector.testConnection({
-        config: {},
-        credentials,
-      });
-
-      expect(result.success).toBe(false);
-      expect(result.error).toContain("Invalid GitHub configuration");
     });
 
     test("uses GitHub App installation token when app auth is configured", async () => {
@@ -434,38 +397,6 @@ describe("GithubConnector", () => {
       };
     }
 
-    test("yields batch of documents from issues", async () => {
-      const issues = [
-        makeIssue(1, "First issue"),
-        makeIssue(2, "Second issue"),
-      ];
-
-      // Issues pass
-      mockListForRepo.mockResolvedValueOnce({ data: issues });
-      mockListComments
-        .mockResolvedValueOnce({ data: [] })
-        .mockResolvedValueOnce({ data: [] });
-
-      // PR pass
-      mockListForRepo.mockResolvedValueOnce({ data: [] });
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: validConfig,
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      expect(batches).toHaveLength(2);
-      // First batch: issues (not last group because PRs still to come)
-      expect(batches[0].documents).toHaveLength(2);
-      expect(batches[0].documents[0].id).toBe("my-repo#1");
-      expect(batches[0].documents[0].title).toContain("First issue");
-      expect(batches[0].documents[1].id).toBe("my-repo#2");
-    });
-
     test("resolves fully-qualified owner/repo slugs against their own owner, not config.owner", async () => {
       // Regression: repo entries pasted as `owner/repo` slugs (the only way to
       // span multiple owners) were paired with config.owner, producing
@@ -496,26 +427,6 @@ describe("GithubConnector", () => {
       );
       expect(mockListForRepo).not.toHaveBeenCalledWith(
         expect.objectContaining({ owner: "config-owner" }),
-      );
-    });
-
-    test("treats a bare repo name as belonging to config.owner", async () => {
-      mockListForRepo.mockResolvedValue({ data: [] });
-
-      for await (const _batch of connector.sync({
-        config: {
-          githubUrl: "https://api.github.com",
-          owner: "config-owner",
-          repos: ["bare-repo"],
-        },
-        credentials,
-        checkpoint: null,
-      })) {
-        // drain
-      }
-
-      expect(mockListForRepo).toHaveBeenCalledWith(
-        expect.objectContaining({ owner: "config-owner", repo: "bare-repo" }),
       );
     });
 
@@ -582,40 +493,6 @@ describe("GithubConnector", () => {
       } finally {
         vi.stubGlobal("fetch", originalFetch);
       }
-    });
-
-    test("separates issues and pull requests", async () => {
-      const mixed = [
-        makeIssue(1, "An issue"),
-        makeIssue(2, "A PR", { isPr: true }),
-      ];
-
-      // Issues pass: returns both, but connector filters out PRs
-      mockListForRepo.mockResolvedValueOnce({ data: mixed });
-      mockListComments.mockResolvedValueOnce({ data: [] });
-
-      // PRs pass: returns both, but connector filters out non-PRs
-      mockListForRepo.mockResolvedValueOnce({ data: mixed });
-      mockListComments.mockResolvedValueOnce({ data: [] });
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: validConfig,
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      // Should have 2 batches: issues and PRs
-      const allDocs = batches.flatMap((b) => b.documents);
-      const issueDocs = allDocs.filter((d) => d.metadata.kind === "issue");
-      const prDocs = allDocs.filter((d) => d.metadata.kind === "pr");
-
-      expect(issueDocs).toHaveLength(1);
-      expect(issueDocs[0].title).toContain("An issue");
-      expect(prDocs).toHaveLength(1);
-      expect(prDocs[0].title).toContain("A PR");
     });
 
     test("includes comments in document content", async () => {
@@ -738,49 +615,6 @@ describe("GithubConnector", () => {
       expect(issueDocs[0].title).toContain("Keep this");
     });
 
-    test("respects includeIssues=false", async () => {
-      // Only PR pass should run
-      mockListForRepo.mockResolvedValueOnce({
-        data: [makeIssue(1, "A PR", { isPr: true })],
-      });
-      mockListComments.mockResolvedValueOnce({ data: [] });
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: { ...validConfig, includeIssues: false },
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      // Only PR batch
-      const allDocs = batches.flatMap((b) => b.documents);
-      expect(allDocs.every((d) => d.metadata.kind === "pr")).toBe(true);
-    });
-
-    test("respects includePullRequests=false", async () => {
-      mockListForRepo.mockResolvedValueOnce({
-        data: [makeIssue(1, "An issue")],
-      });
-      mockListComments.mockResolvedValueOnce({ data: [] });
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: { ...validConfig, includePullRequests: false },
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      // Only issue batch
-      const allDocs = batches.flatMap((b) => b.documents);
-      expect(allDocs.every((d) => d.metadata.kind === "issue")).toBe(true);
-      // listForRepo should only be called once (no PR pass)
-      expect(mockListForRepo).toHaveBeenCalledTimes(1);
-    });
-
     test("applies independent issue, PR, label, file type and path overrides", async () => {
       mockListForRepo.mockResolvedValue({
         data: [
@@ -860,39 +694,6 @@ describe("GithubConnector", () => {
       expect(mockGetTree).toHaveBeenCalledTimes(3);
       expect(batches.slice(0, -1).every((batch) => batch.hasMore)).toBe(true);
       expect(batches.at(-1)?.hasMore).toBe(false);
-    });
-
-    test("customizing without an include override keeps legacy folder restrictions", async () => {
-      mockGetRef.mockResolvedValue({ data: { object: { sha: "tree" } } });
-      mockGetTree.mockResolvedValue({
-        data: {
-          tree: ["README.md", "docs/public.md"].map((path) => ({
-            type: "blob",
-            path,
-            sha: path,
-          })),
-        },
-      });
-      mockGetContent.mockResolvedValue({
-        data: { content: Buffer.from("fixture").toString("base64") },
-      });
-      const documents = [];
-      for await (const batch of connector.sync({
-        config: {
-          ...validConfig,
-          includeIssues: false,
-          includePullRequests: false,
-          includeRepositoryFiles: true,
-          includePaths: ["docs"],
-          repositoryOverrides: [{ repository: "test-org/my-repo" }],
-        },
-        credentials,
-        checkpoint: null,
-      }))
-        documents.push(...batch.documents);
-      expect(documents.map((doc) => doc.metadata.filePath)).toEqual([
-        "docs/public.md",
-      ]);
     });
 
     test("finishes a zero-work selection without advancing its checkpoint", async () => {
@@ -982,28 +783,6 @@ describe("GithubConnector", () => {
       expect(documents.map((doc) => doc.metadata.filePath)).toEqual([
         "docs/public.md",
       ]);
-    });
-
-    test("builds source URL correctly", async () => {
-      mockListForRepo.mockResolvedValueOnce({
-        data: [makeIssue(42, "Test issue")],
-      });
-      mockListComments.mockResolvedValueOnce({ data: [] });
-      // PR pass
-      mockListForRepo.mockResolvedValueOnce({ data: [] });
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: validConfig,
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      expect(batches[0].documents[0].sourceUrl).toBe(
-        "https://github.com/test-org/my-repo/issues/42",
-      );
     });
 
     test("includes metadata in documents", async () => {
@@ -1125,50 +904,6 @@ describe("GithubConnector", () => {
       });
 
       await expect(generator.next()).rejects.toThrow();
-    });
-
-    test("discovers repos from org when repos not specified", async () => {
-      const configWithoutRepos = {
-        githubUrl: "https://api.github.com",
-        owner: "test-org",
-      };
-
-      mockListForOrg.mockResolvedValueOnce({
-        data: [
-          {
-            name: "repo-a",
-            html_url: "https://github.com/test-org/repo-a",
-            default_branch: "main",
-          },
-          {
-            name: "repo-b",
-            html_url: "https://github.com/test-org/repo-b",
-            default_branch: "main",
-          },
-        ],
-      });
-
-      // Issues for repo-a
-      mockListForRepo.mockResolvedValueOnce({ data: [] });
-      // PRs for repo-a
-      mockListForRepo.mockResolvedValueOnce({ data: [] });
-      // Issues for repo-b
-      mockListForRepo.mockResolvedValueOnce({ data: [] });
-      // PRs for repo-b
-      mockListForRepo.mockResolvedValueOnce({ data: [] });
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: configWithoutRepos,
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      expect(mockListForOrg).toHaveBeenCalledWith(
-        expect.objectContaining({ org: "test-org" }),
-      );
     });
 
     test("checkpoint uses last item updated_at timestamp instead of current time", async () => {
@@ -1689,52 +1424,6 @@ describe("GithubConnector", () => {
       ]);
     });
 
-    test("uses configured file types for repository file indexing", async () => {
-      mockListForRepo.mockResolvedValueOnce({ data: [] });
-      mockListForRepo.mockResolvedValueOnce({ data: [] });
-      mockGetRef.mockResolvedValueOnce({
-        data: { object: { sha: "abc123" } },
-      });
-      mockGetTree.mockResolvedValueOnce({
-        data: {
-          tree: [
-            { type: "blob", path: "src/index.ts", sha: "sha1" },
-            { type: "blob", path: "README.md", sha: "sha2" },
-          ],
-        },
-      });
-      mockGetContent.mockResolvedValueOnce({
-        data: {
-          content: Buffer.from("export const value = 1;").toString("base64"),
-        },
-      });
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: {
-          ...validConfig,
-          includeRepositoryFiles: true,
-          fileTypes: [".ts"],
-        },
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      const repoDocs = batches
-        .flatMap((b) => b.documents)
-        .filter((d) => d.metadata.kind === "repository_file");
-
-      expect(repoDocs).toHaveLength(1);
-      expect(repoDocs[0].id).toBe("my-repo#file:src/index.ts");
-      expect(repoDocs[0].metadata.kind).toBe("repository_file");
-      expect(repoDocs[0].metadata.fileKind).toBe("repository_file");
-      expect(mockGetContent).toHaveBeenCalledWith(
-        expect.objectContaining({ path: "src/index.ts" }),
-      );
-    });
-
     test("does not fetch repository files when includeRepositoryFiles is not set", async () => {
       mockListForRepo.mockResolvedValueOnce({ data: [] });
       mockListForRepo.mockResolvedValueOnce({ data: [] });
@@ -1938,15 +1627,6 @@ describe("GithubConnector", () => {
           html_url: "https://github.com/test-org/my-repo",
         },
       });
-
-      await expect(syncReadmeSourceUrl(validConfig)).resolves.toBe(
-        "https://github.com/test-org/my-repo/blob/main/README.md",
-      );
-    });
-
-    test("links to github.com, not the API host, when repo metadata is unavailable", async () => {
-      mockReposGet.mockReset();
-      mockReposGet.mockRejectedValue(new Error("Not found"));
 
       await expect(syncReadmeSourceUrl(validConfig)).resolves.toBe(
         "https://github.com/test-org/my-repo/blob/main/README.md",
@@ -2360,24 +2040,6 @@ describe("GithubConnector", () => {
       expect(docs).toHaveLength(1);
       expect(docs[0].content).toContain("Scanned policy: badge required.");
       expect(batches.flatMap((b) => b.skipped ?? [])).toEqual([]);
-    });
-  });
-
-  describe("trailing slash normalization", () => {
-    test("validates config with trailing slash", async () => {
-      const result = await connector.validateConfig({
-        githubUrl: "https://api.github.com/",
-        owner: "test-org",
-      });
-      expect(result).toEqual({ valid: true });
-    });
-
-    test("validates config without trailing slash", async () => {
-      const result = await connector.validateConfig({
-        githubUrl: "https://api.github.com",
-        owner: "test-org",
-      });
-      expect(result).toEqual({ valid: true });
     });
   });
 

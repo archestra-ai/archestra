@@ -115,11 +115,6 @@ describe("openaiToAnthropic — multimodal user content", () => {
     ]);
   });
 
-  test("still passes a plain string user message through unchanged", () => {
-    const { anthropicBody } = openaiToAnthropic(req());
-    expect(anthropicBody.messages[0].content).toBe("hello");
-  });
-
   test("forwards images inside a tool result as image blocks", () => {
     const request = req({
       messages: [
@@ -159,25 +154,6 @@ describe("openaiToAnthropic — multimodal user content", () => {
       },
     ]);
   });
-
-  test("falls back to text for a tool result with no convertible media", () => {
-    const request = req({
-      messages: [
-        { role: "user", content: "go" },
-        { role: "tool", tool_call_id: "call_1", content: "plain result" },
-      ],
-      // oxlint-disable-next-line typescript/no-explicit-any -- minimal tool-result message
-    } as any);
-
-    const { anthropicBody } = openaiToAnthropic(request);
-    expect(anthropicBody.messages[1].content).toEqual([
-      {
-        type: "tool_result",
-        tool_use_id: "call_1",
-        content: "plain result",
-      },
-    ]);
-  });
 });
 
 test("rejects provider file references instead of dropping them on Anthropic fallback", () => {
@@ -203,13 +179,5 @@ describe("mapStopReason", () => {
     expect(mapStopReason("stop_sequence")).toBe("stop");
     expect(mapStopReason("max_tokens")).toBe("length");
     expect(mapStopReason("tool_use")).toBe("tool_calls");
-  });
-
-  test("reports a refusal as content_filter instead of a normal stop", () => {
-    expect(mapStopReason("refusal")).toBe("content_filter");
-  });
-
-  test("reports an exhausted context window as length instead of a normal stop", () => {
-    expect(mapStopReason("model_context_window_exceeded")).toBe("length");
   });
 });

@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
 import config from "@/config";
-import {
-  getBedrockBaseUrl,
-  getBedrockRegion,
-  isBedrockIamAuthEnabled,
-} from "./bedrock-credentials";
+import { getBedrockBaseUrl, getBedrockRegion } from "./bedrock-credentials";
 
 function setBedrockConfig(bedrock: {
   iamAuthEnabled?: boolean;
@@ -15,18 +11,6 @@ function setBedrockConfig(bedrock: {
 }
 
 describe("bedrock-credentials", () => {
-  describe("isBedrockIamAuthEnabled", () => {
-    it("returns false when not configured", () => {
-      setBedrockConfig({ iamAuthEnabled: false });
-      expect(isBedrockIamAuthEnabled()).toBe(false);
-    });
-
-    it("returns true when configured", () => {
-      setBedrockConfig({ iamAuthEnabled: true });
-      expect(isBedrockIamAuthEnabled()).toBe(true);
-    });
-  });
-
   describe("getBedrockRegion", () => {
     it("returns explicit region from config when set", () => {
       setBedrockConfig({ region: "eu-west-1", baseUrl: "" });

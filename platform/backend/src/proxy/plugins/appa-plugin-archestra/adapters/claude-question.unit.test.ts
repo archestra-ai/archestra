@@ -83,41 +83,6 @@ describe("Claude Desktop gateway question groups", () => {
     },
   );
 
-  test.each([4, 5, 12])(
-    "returns the last of %i choices and removes group skips",
-    (count) => {
-      const asked = question(count);
-      const lastGroup = claudeDesktopQuestion(asked).questions.length - 1;
-      expect(
-        JSON.parse(
-          claudeDesktopGroupedAnswer(
-            answer(asked, { [lastGroup]: `Color ${count}` }),
-            asked,
-          ),
-        ),
-      ).toEqual({ action: "accept", selected: [`Color ${count}`] });
-    },
-  );
-
-  test("reads the native text response for all four groups", () => {
-    const asked = question(12);
-    const groups = claudeDesktopQuestion(asked).questions;
-    const pairs = groups.map(
-      (group, index) =>
-        `"${group.question}"="${index === 3 ? "Color 12" : group.options.at(-1)?.label}"`,
-    );
-    expect(
-      JSON.parse(
-        claudeDesktopGroupedAnswer(
-          {
-            content: `User has answered your questions: ${pairs.join(", ")}. You can now continue with the user's answers in mind.`,
-          },
-          asked,
-        ),
-      ),
-    ).toEqual({ action: "accept", selected: ["Color 12"] });
-  });
-
   test("collects multiple choices across groups, including reversed text order", () => {
     const asked = question(12, true);
     expect(

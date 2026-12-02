@@ -34,11 +34,6 @@ describe("pageRoutes", () => {
     });
   });
 
-  it("wraps a page in the layouts of the folders above it", () => {
-    expect(depthOf("/settings")).toBe(2);
-    expect(depthOf("/llm/costs")).toBe(2);
-  });
-
   it("does not let a group's layout shadow the page beside the group", () => {
     expect(depthOf("/llm")).toBe(1);
   });

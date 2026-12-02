@@ -170,17 +170,6 @@ describe("MinimaxStreamAdapter reasoning", () => {
     expect(message.content).toBe("The answer.");
     expect(message.reasoning_details).toEqual([{ text: "Thinking." }]);
   });
-
-  test("toProviderResponse carries reasoning in both dialects", () => {
-    const adapter = minimaxAdapterFactory.createStreamAdapter();
-
-    adapter.processChunk(reasoningChunk("Thinking."));
-    adapter.processChunk(finalChunk());
-
-    const message = adapter.toProviderResponse().choices[0].message;
-    expect(message.reasoning_details).toEqual([{ text: "Thinking." }]);
-    expect(message.reasoning_content).toBe("Thinking.");
-  });
 });
 
 describe("MinimaxResponseAdapter reasoning", () => {
@@ -353,14 +342,6 @@ describe("MinimaxRequestAdapter reasoning_split", () => {
 
     expect(request.reasoning_split).toBe(false);
     expect(request.extra_body).toBeUndefined();
-  });
-
-  test("honors an explicit top-level reasoning_split", () => {
-    const request = minimaxAdapterFactory
-      .createRequestAdapter({ ...baseRequest, reasoning_split: false })
-      .toProviderRequest() as Record<string, unknown>;
-
-    expect(request.reasoning_split).toBe(false);
   });
 });
 

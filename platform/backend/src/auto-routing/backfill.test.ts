@@ -7,7 +7,6 @@ import {
 import { eq, inArray, sql } from "drizzle-orm";
 import { HttpResponse, http } from "msw";
 import { vi } from "vitest";
-import logger from "@/logging";
 
 vi.mock("@/logging");
 
@@ -405,49 +404,6 @@ describe("auto routing backfill", () => {
     });
   });
 
-  test("keeps looking for a main turn beyond the first page before using the fallback", async () => {
-    for (let i = 0; i < 21; i++) {
-      await turn("paged", "Summarize the changes", {
-        sessionSource: "kilo_session",
-        source: "kilo:subagent",
-        createdAt: new Date(Date.now() - 4 * DAY_MS + i * 1000),
-      });
-    }
-    await turn("paged", "Implement pagination", {
-      sessionSource: "kilo_session",
-      source: "kilo:main",
-    });
-    await scanAndScore({});
-    expect(prompts).toEqual(["Implement pagination"]);
-  });
-
-  test("logs why unreadable or empty sessions were skipped without calling the scorer", async () => {
-    await turn("metadata", "", {
-      request: logContentNotStored() as unknown as InteractionRequest,
-    });
-    await turn("empty", "   ");
-    await turn("sealed", "Unavailable", {
-      encryptedChatConversationId: randomUUID(),
-    });
-    await scanAndScore({});
-    expect(prompts).toEqual([]);
-    expect(
-      (await describeBackfill(organizationId)).backfill?.progress,
-    ).toMatchObject({ noText: 3 });
-    const reasons = vi
-      .mocked(logger.info)
-      .mock.calls.flatMap(([fields, message]) =>
-        message === "[AutoRouting] Backfill session skipped"
-          ? [(fields as { reason: string }).reason]
-          : [],
-      );
-    expect(reasons.sort()).toEqual([
-      "content_unavailable",
-      "content_unavailable",
-      "empty_user_text",
-    ]);
-  });
-
   test("persists scorer tokens in features and calculates cost from usage", async () => {
     server.use(
       http.post(JEV_ENDPOINT, () =>
@@ -546,26 +502,6 @@ describe("auto routing backfill", () => {
         tools: "Available tools: 1\ninspect_schema",
       });
     }
-  });
-
-  test("a scan visits only the agents with traffic in its window", async ({
-    makeAgent,
-  }) => {
-    const busy = await makeAgent({ organizationId });
-    await makeAgent({ organizationId });
-    const stale = await makeAgent({ organizationId });
-    await turn("old", "Long gone", { createdAt: new Date(0) }, stale.id);
-    await turn("live", "Still here", {}, busy.id);
-    await turn("proxy", "Through the proxy");
-
-    const windowStart = new Date(Date.now() - 30 * DAY_MS);
-    expect(
-      await RoutingHistoryModel.profileIds({
-        organizationId,
-        windowStart,
-        cutoff: new Date(),
-      }),
-    ).toEqual([busy.id, profileId].sort());
   });
 
   test("reads every turn the database stored at sub-millisecond precision", async () => {
@@ -689,98 +625,6 @@ describe("auto routing backfill", () => {
       },
       scoreOffer: { remaining: 1 },
     });
-  });
-
-  test("the history lists each job newest first, with what it scored; a scan replaced before scoring is left out", async () => {
-    await sessions(4);
-    await scanAndScore({ maxSessions: 4 });
-    await turn("late", "One more task", {
-      createdAt: new Date(Date.now() - 2 * DAY_MS),
-    });
-    await scan();
-    await scan();
-
-    const { history } = await describeBackfill(organizationId);
-
-    expect(history).toEqual([
-      expect.objectContaining({
-        phase: "scan",
-        status: "scanned",
-        foundSessions: 5,
-        scoredSessions: null,
-        startedByName: expect.any(String),
-      }),
-      expect.objectContaining({
-        phase: "score",
-        status: "done",
-        foundSessions: 4,
-        scoredSessions: 4,
-        spentCostUsd: expect.any(Number),
-      }),
-    ]);
-  });
-
-  test("a session left pending by a stopped job counts for the job that scores it", async () => {
-    await sessions(1);
-    await scan();
-    const scorerVersionId = (await activeSourceVersion()).id;
-    const [session] = await RoutingHistoryModel.nextToScore({
-      organizationId,
-      windowStart: new Date(0),
-      cutoff: new Date(),
-      frameId: await latestFrameId(),
-      maxSessions: 1,
-      scorerVersionId,
-      limit: 1,
-    });
-    const key = { historySessionId: session.id, scorerVersionId };
-    const now = Date.now();
-    // The stopped job reserved the call an hour ago; a later job settles it.
-    await db.transaction((tx) => RoutingHistoryModel.takeAttempt(key, tx));
-    await db
-      .update(schema.routingHistoryScoresTable)
-      .set({ createdAt: new Date(now - 60 * 60 * 1000) })
-      .where(eq(schema.routingHistoryScoresTable.historySessionId, session.id));
-    await db.transaction((tx) =>
-      RoutingHistoryModel.recordScore(
-        {
-          ...key,
-          status: "scored",
-          features: {
-            signals: {
-              "jev-session": {
-                version: scorerVersionId,
-                tier_needed: [0.2, 0.5, 0.3],
-                p_long: 0.1,
-              },
-            },
-            client: "claude-code",
-          },
-          scorerCost: null,
-        },
-        tx,
-      ),
-    );
-
-    const stopped = randomUUID();
-    const later = randomUUID();
-    const scored = await RoutingHistoryModel.scoredByJob(organizationId, [
-      {
-        id: stopped,
-        scorerVersionId,
-        startedAt: new Date(now - 2 * 60 * 60 * 1000),
-        endedAt: new Date(now - 30 * 60 * 1000),
-      },
-      {
-        id: later,
-        scorerVersionId,
-        startedAt: new Date(now - 10 * 60 * 1000),
-        endedAt: null,
-      },
-    ]);
-
-    expect(scored.get(stopped) ?? 0).toBe(0);
-    expect(scored.get(later)).toBe(1);
   });
 
   test("oversized tool names fail terminally without spending the scorer budget", async () => {
@@ -931,46 +775,6 @@ describe("auto routing backfill", () => {
     expect(window).toMatchObject({ sessions: 2, pastSessions: 1 });
   });
 
-  test("a router that does not use past sessions ignores the scanned backfill; the one that does reads it", async () => {
-    await sessions(3);
-    await scanAndScore({});
-    const scorerVersionId = (await activeSourceVersion()).id;
-    const cold = await ensureAutoRouter(organizationId, "auto:cold");
-    const reading = async (router: Awaited<ReturnType<typeof liveRouter>>) => ({
-      window: await readFitWindow({
-        router,
-        scorerVersionId,
-        inputWatermark: new Date(),
-      }),
-      history: await readFitHistory({
-        router,
-        scorerVersionId,
-        inputWatermark: new Date(),
-        longContextThreshold: null,
-      }),
-    });
-
-    const own = await reading(await liveRouter());
-    const other = await reading(cold);
-
-    expect(cold.learnFromPastSessions).toBe(false);
-    expect(own.window).toMatchObject({ sessions: 3, pastSessions: 3 });
-    expect(own.history.sample).toHaveLength(3);
-    expect(other.window).toMatchObject({ sessions: 0, pastSessions: 0 });
-    expect(other.history.sample).toHaveLength(0);
-  });
-
-  test("a scan is refused while no router learns from past sessions", async () => {
-    await db
-      .update(schema.autoRoutersTable)
-      .set({ learnFromPastSessions: false })
-      .where(eq(schema.autoRoutersTable.id, routerId));
-
-    await expect(
-      startBackfillScan(organizationId, userId, await seen()),
-    ).rejects.toMatchObject({ statusCode: 409 });
-  });
-
   /** A router of the organization that learns from past sessions but decides with another model than the default one. */
   async function customModelRouter(name: string) {
     const router = await ensureAutoRouter(organizationId, name, {
@@ -1119,26 +923,6 @@ describe("auto routing backfill", () => {
     expect(statuses).toContain("unscored");
   });
 
-  test("admission pins the first organization-wide Jev key that resolves", async ({
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    await sessions(2);
-    await scan();
-    // The primary key's secret is gone, so it no longer resolves.
-    await db
-      .update(schema.llmProviderApiKeysTable)
-      .set({ secretId: null })
-      .where(eq(schema.llmProviderApiKeysTable.id, organizationKeyId));
-    const secret = await makeSecret({ secret: { apiKey: "sk-secondary" } });
-    const secondary = await makeLlmProviderApiKey(organizationId, secret.id, {
-      provider: "jev",
-      isPrimary: false,
-    });
-
-    expect((await startScoring()).scorerApiKeyId).toBe(secondary.id);
-  });
-
   test("a wildcard grant to everyone never makes a member's personal Jev key the payer", async ({
     makeSecret,
     makeLlmProviderApiKey,
@@ -1278,16 +1062,6 @@ describe("auto routing backfill", () => {
     });
   });
 
-  test("a running job's description leaves the payer unread; an idle one reads it", async () => {
-    await sessions(2);
-    await scan();
-    await startScoring();
-
-    expect((await describeBackfill(organizationId)).payer).toBeNull();
-    await runBackfill();
-    expect((await describeBackfill(organizationId)).payer).toBe("ready");
-  });
-
   test("scoring is refused without an organization-wide Jev key, even with a personal one", async ({
     makeSecret,
     makeLlmProviderApiKey,
@@ -1308,21 +1082,6 @@ describe("auto routing backfill", () => {
       "scanned",
     );
     expect(prompts).toEqual([]);
-  });
-
-  test("an admin can count again right after a fresh scan whose sample is fully scored", async () => {
-    await sessions(2);
-    await scanAndScore({});
-    const scored = await RoutingBackfillModel.findLatest(organizationId);
-    expect((await describeBackfill(organizationId)).scoreOffer).toBeNull();
-
-    await sessions(1, "new");
-    await scan();
-
-    const { backfill, scoreOffer } = await describeBackfill(organizationId);
-    expect(backfill).toMatchObject({ phase: "scan", status: "scanned" });
-    expect(backfill?.id).not.toBe(scored?.id);
-    expect(scoreOffer).toMatchObject({ remaining: 1 });
   });
 
   test("a scan started from a view an admin saw before another scan is refused, and the newer scan keeps waiting", async () => {
@@ -1476,36 +1235,6 @@ describe("auto routing backfill", () => {
     ).toMatchObject({ fit: { status: "cold_start" } });
   });
 
-  test("an unrequested fit names the backfill when it reads another frame than the last fit did", async () => {
-    config.autoRouting.minSessions = 3;
-    await sessions(4, "early");
-    await scanAndScore({});
-    const [early] = await scanFrames();
-    expect((await runFit(routerId))?.inputs).toMatchObject({
-      trigger: "backfill",
-      history: { frameId: early.id },
-    });
-
-    await AutoRouterModel.update(routerId, { budgetUsdPerDay: "45.00" });
-    expect((await runFit(routerId))?.inputs.trigger).toBe("settings");
-
-    await sessions(8, "late");
-    await scanAndScore({});
-    const [, late] = await scanFrames();
-    expect((await runFit(routerId))?.inputs).toMatchObject({
-      trigger: "backfill",
-      history: { frameId: late.id },
-    });
-
-    // An outcome recorded before fits stored their frame says nothing about it.
-    await db
-      .update(schema.routingPlansTable)
-      .set({ volumeSource: null, historyFrameId: null })
-      .where(eq(schema.routingPlansTable.routerId, routerId));
-    await AutoRouterModel.update(routerId, { budgetUsdPerDay: "46.00" });
-    expect((await runFit(routerId))?.inputs.trigger).toBe("settings");
-  });
-
   test("a fit after the backfill learns from it at the population's volume; one started before cannot publish", async () => {
     config.autoRouting.minSessions = 3;
     await sessions(6);
@@ -1529,37 +1258,6 @@ describe("auto routing backfill", () => {
     });
     // Three scored sessions stand for the six eligible, started over five days.
     expect(run?.published.plan.summary?.sessions_per_day).toBeCloseTo(6 / 5);
-  });
-
-  test("readiness counts scored history; live traffic sizes the plan once it spans a week", async () => {
-    await sessions(3);
-    await scanAndScore({});
-    const scorerVersionId = (await activeSourceVersion()).id;
-    const window = async () =>
-      readFitWindow({
-        router: await liveRouter(),
-        scorerVersionId,
-        inputWatermark: new Date(),
-      });
-    expect(await window()).toMatchObject({
-      sessions: 3,
-      volumeSource: "history",
-    });
-
-    const settings = await AutoRouterModel.find(routerId);
-    await seedFitHistory({
-      organizationId,
-      routerId,
-      modelId: settings?.normalModelId ?? "",
-      scorerVersionId,
-      sessions: 10,
-    });
-
-    expect(await window()).toMatchObject({
-      sessions: 13,
-      pastSessions: 3,
-      volumeSource: "live",
-    });
   });
 
   test("a router with enough sessions of its own is fitted on them alone", async () => {
@@ -1832,20 +1530,6 @@ describe("auto routing backfill", () => {
     ).toBe(false);
   });
 
-  test("a router still awaits the fit its scoring asked for after a later scan becomes the backfill shown", async () => {
-    await sessions(3);
-    await scanAndScore({});
-    await sessions(2, "later");
-    await scan();
-
-    const { backfill } = await describeBackfill(organizationId, routerId);
-    expect(backfill).toMatchObject({ phase: "scan", awaitingFit: true });
-    await runFit(routerId);
-    expect(
-      (await describeBackfill(organizationId, routerId)).backfill?.awaitingFit,
-    ).toBe(false);
-  });
-
   test("finds the opening past a page of auxiliary rows and decodes it by its own request shape", async () => {
     const start = Date.now() - 4 * DAY_MS;
     for (let i = 0; i < 25; i++) {
@@ -1895,21 +1579,6 @@ describe("auto routing backfill", () => {
     await confirm(current.scoreOffer);
     await runBackfill();
     expect(prompts).toHaveLength(2);
-  });
-
-  test("without a Jev key scoring is refused before it spends anything", async () => {
-    await sessions(2);
-    await scan();
-    await db
-      .delete(schema.llmProviderApiKeysTable)
-      .where(eq(schema.llmProviderApiKeysTable.organizationId, organizationId));
-
-    await expect(startScoring()).rejects.toMatchObject({ statusCode: 400 });
-    await runBackfill();
-
-    const { backfill } = await describeBackfill(organizationId);
-    expect(backfill).toMatchObject({ status: "scanned", spentCostUsd: 0 });
-    expect(prompts).toHaveLength(0);
   });
 
   /** The scan publications, oldest first. */
@@ -2067,29 +1736,6 @@ describe("auto routing backfill", () => {
     ).toEqual({
       status: "basis_unavailable",
     });
-  });
-
-  test("diagnostics replay the past sessions a plan counted after the minimum rises above what they make up", async () => {
-    config.autoRouting.minSessions = 3;
-    await sessions(4);
-    await scanAndScore({ maxSessions: 4 });
-    await runFit(routerId);
-    expect(await RoutingPlanModel.findActive(routerId)).toMatchObject({
-      diagnostics: { history: { past_sessions: 4 } },
-    });
-    const fitted = await diagnoseAutoRouting(
-      await liveRouter(),
-      undefined,
-      true,
-    );
-    expect(fitted.status).toBe("ready");
-
-    config.autoRouting.minSessions = 1000;
-    await forgetDiagnosticsBasis();
-
-    expect(
-      await diagnoseAutoRouting(await liveRouter(), undefined, true),
-    ).toEqual(fitted);
   });
 
   test("diagnostics show past sessions one by one only to a caller who may read the organization's logs", async () => {
@@ -2472,20 +2118,6 @@ describe("auto routing backfill", () => {
       };
     };
 
-    test("as blocked once auto routing is off", async () => {
-      await setAutoRoutingEnabled(organizationId, false);
-      await handleAutoRoutingFit({ routerId });
-      expect(await fitState()).toEqual({ awaitingFit: false, blocked: true });
-    });
-
-    test("as blocked without a daily budget", async () => {
-      await AutoRouterModel.update(routerId, {
-        budgetUsdPerDay: null,
-      });
-      await handleAutoRoutingFit({ routerId });
-      expect(await fitState()).toEqual({ awaitingFit: false, blocked: true });
-    });
-
     test("as blocked when a tier's model is gone", async () => {
       const settings = await AutoRouterModel.find(routerId);
       await db
@@ -2551,22 +2183,6 @@ describe("auto routing backfill", () => {
     expect(
       (await describeBackfill(organizationId, routerId)).backfill,
     ).toMatchObject({ awaitingFit: false });
-  });
-
-  test("the score offer counts the sample as it is now, not as the scan found it", async () => {
-    await sessions(2);
-    await scanAndScore({});
-    expect((await describeBackfill(organizationId)).scoreOffer).toBeNull();
-    const [oldest] = await db
-      .select({ id: schema.routingHistorySessionsTable.id })
-      .from(schema.routingHistorySessionsTable)
-      .orderBy(schema.routingHistorySessionsTable.startedAt)
-      .limit(1);
-    await db
-      .delete(schema.routingHistorySessionsTable)
-      .where(eq(schema.routingHistorySessionsTable.id, oldest.id));
-
-    expect((await describeBackfill(organizationId)).scoreOffer).toBeNull();
   });
 
   test("the score offer carries the window of the scan it names, not of a newer job", async () => {

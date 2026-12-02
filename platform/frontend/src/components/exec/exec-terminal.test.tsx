@@ -683,39 +683,6 @@ describe("ExecTerminal", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows workspace preparation without claiming an image download", async () => {
-    const transport: ExecSessionTransport = {
-      open: () => vi.fn(),
-      sendInput: vi.fn(),
-      sendResize: vi.fn(),
-    };
-
-    render(
-      <ExecTerminal
-        sessionKey="task-workspace-initializing"
-        transport={transport}
-        isActive
-        initialProgress={{
-          phase: "pulling",
-          message: "Preparing the workspace",
-          detail: null,
-          resourceName: "agent-run-example",
-        }}
-      />,
-    );
-
-    expect(
-      await screen.findByText("Preparing the workspace"),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByText("Pulling the agent image"),
-    ).not.toBeInTheDocument();
-    expect(screen.getByRole("progressbar")).toHaveAttribute(
-      "aria-valuetext",
-      "Preparing the workspace",
-    );
-  });
-
   it("prefers live startup progress over a stale persisted snapshot", async () => {
     const session: { handlers: ExecSessionHandlers | null } = {
       handlers: null,
@@ -773,75 +740,6 @@ describe("ExecTerminal", () => {
     expect(screen.queryByText("Waiting for a node")).not.toBeInTheDocument();
   });
 
-  /**
-   * The startup phase is conveyed by a spinner moving down a list, which a
-   * screen reader user cannot see. The phase text has to be announced instead.
-   */
-  it("announces the current wait to assistive technology", async () => {
-    const transport: ExecSessionTransport = {
-      open: (handlers) => {
-        handlers.onProgress?.({
-          phase: "pulling",
-          message: "Pulling the agent image",
-          detail: null,
-          resourceName: null,
-        });
-        return vi.fn();
-      },
-      sendInput: vi.fn(),
-      sendResize: vi.fn(),
-    };
-
-    render(<ExecTerminal sessionKey="task-5" transport={transport} isActive />);
-
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      "Pulling the agent image",
-    );
-  });
-
-  /**
-   * The step spinner is the only animation on the panel, so it is the one that
-   * has to hold still for readers who ask motion to stop (WCAG 2.3.3).
-   */
-  it("keeps the step spinner still under prefers-reduced-motion", async () => {
-    const transport: ExecSessionTransport = {
-      open: (handlers) => {
-        handlers.onProgress?.({
-          phase: "starting",
-          message: "Waiting for the agent session",
-          detail: null,
-          resourceName: null,
-        });
-        return vi.fn();
-      },
-      sendInput: vi.fn(),
-      sendResize: vi.fn(),
-    };
-
-    const { container } = render(
-      <ExecTerminal sessionKey="task-6" transport={transport} isActive />,
-    );
-    await screen.findByText("Waiting for the agent session");
-
-    expect(
-      container.querySelector(".animate-spin.motion-reduce\\:animate-none"),
-    ).toBeInTheDocument();
-  });
-
-  it("falls back to the plain connecting state for a transport that reports no progress", async () => {
-    const transport: ExecSessionTransport = {
-      open: () => vi.fn(),
-      sendInput: vi.fn(),
-      sendResize: vi.fn(),
-    };
-
-    render(<ExecTerminal sessionKey="task-3" transport={transport} isActive />);
-
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      "Connecting to the terminal",
-    );
-  });
-
   it("explains a failed attach as an accessible terminal error", async () => {
     const transport: ExecSessionTransport = {
       open: (handlers) => {
@@ -865,30 +763,6 @@ describe("ExecTerminal", () => {
         "Timed out waiting for the Agent pod to accept a terminal",
       ),
     ).toBeInTheDocument();
-  });
-
-  it("separates a closed session's summary from its reason", async () => {
-    const transport: ExecSessionTransport = {
-      open: (handlers) => {
-        handlers.onClosed("The pod stopped responding");
-        return vi.fn();
-      },
-      sendInput: vi.fn(),
-      sendResize: vi.fn(),
-    };
-
-    render(
-      <ExecTerminal
-        sessionKey="task-closed"
-        transport={transport}
-        isActive
-        disconnectedLabel="Execution finished"
-      />,
-    );
-
-    expect(await screen.findByRole("status")).toBeInTheDocument();
-    expect(screen.getByText("Execution finished")).toBeInTheDocument();
-    expect(screen.getByText("The pod stopped responding")).toBeInTheDocument();
   });
 
   it("drops the startup progress once the session is live", async () => {

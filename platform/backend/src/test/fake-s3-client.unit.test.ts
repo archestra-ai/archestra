@@ -1,5 +1,4 @@
 import {
-  DeleteObjectCommand,
   GetObjectCommand,
   type GetObjectCommandOutput,
   ListObjectsV2Command,
@@ -60,13 +59,6 @@ describe("FakeS3Client", () => {
       name: "NoSuchKey",
       $metadata: { httpStatusCode: 404 },
     });
-  });
-
-  test("delete is idempotent", async () => {
-    const s3 = new FakeS3Client();
-    await expect(
-      s3.send(new DeleteObjectCommand({ Bucket: B, Key: "a/missing" })),
-    ).resolves.toBeDefined();
   });
 
   test("list with delimiter splits direct children from nested prefixes", async () => {

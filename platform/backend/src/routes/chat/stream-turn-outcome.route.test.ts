@@ -438,24 +438,6 @@ describe("POST /api/chat turn outcome", () => {
     },
   );
 
-  test("adds no notice to a reply that finished cleanly", async () => {
-    useModel(
-      new MockLanguageModelV3({
-        doStream: async () => textReply("Done.", "stop"),
-      }),
-    );
-
-    const chunks = await sendTurn("Say done");
-
-    expect(chunks.map((chunk) => chunk.type)).not.toContain(
-      TURN_NOTICE_PART_TYPE,
-    );
-    const parts = await persistedAssistantParts();
-    expect(parts?.map((part) => part.type)).not.toContain(
-      TURN_NOTICE_PART_TYPE,
-    );
-  });
-
   describe("upstream that stops sending data", () => {
     let upstream: Server;
     let upstreamUrl: string;

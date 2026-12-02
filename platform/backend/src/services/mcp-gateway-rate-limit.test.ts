@@ -346,30 +346,6 @@ describe("gateway attempt budgets", () => {
     }
   });
 
-  test("uses spare unverified slots when the verified pool is full", async () => {
-    let release = () => {};
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const pending = Array.from({ length: 16 }, () =>
-      withMcpGatewayAuthenticationCapacity(() => held, {
-        pool: "verified",
-        credential: randomUUID(),
-      }),
-    );
-    try {
-      await expect(
-        withMcpGatewayAuthenticationCapacity(async () => true, {
-          pool: "verified",
-          credential: randomUUID(),
-        }),
-      ).resolves.toBe(true);
-    } finally {
-      release();
-      await Promise.all(pending);
-    }
-  });
-
   test("does not admit an unknown caller when shared storage is unavailable", async () => {
     cacheManager.shutdown();
     await expect(

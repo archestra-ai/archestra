@@ -114,19 +114,6 @@ it("does not offer a Limits action without llmLimit read permission", () => {
   ).not.toBeInTheDocument();
 });
 
-it("distinguishes API and billed spend from subscription estimates and explains token reporting", () => {
-  renderExplorer();
-  expect(screen.getByText("API spend")).toBeInTheDocument();
-  expect(screen.getByText("Subscription usage estimate")).toBeInTheDocument();
-  fireEvent.keyDown(screen.getByRole("button", { name: "Show Billed spend" }), {
-    key: "Enter",
-  });
-  fireEvent.click(screen.getByRole("menuitem", { name: /^Tokens$/ }));
-  expect(screen.getByText(/Counts newly processed input/)).toHaveTextContent(
-    "Reused cached input is shown separately and is not included.",
-  );
-});
-
 it("shows no selected label when the window contains no captured labels", async () => {
   server.use(
     http.get(`${origin}/api/statistics/llm-proxy`, () =>

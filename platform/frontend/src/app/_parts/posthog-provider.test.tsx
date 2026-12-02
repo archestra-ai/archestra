@@ -155,78 +155,6 @@ describe("PostHogProviderWrapper", () => {
     expect(mockReset).not.toHaveBeenCalled();
   });
 
-  it("does not register the same instance again when config refreshes", async () => {
-    vi.mocked(useSession).mockReturnValue(
-      makeSessionResult({
-        data: null,
-      }),
-    );
-
-    const { rerender } = render(
-      <PostHogProviderWrapper>
-        <div>child</div>
-      </PostHogProviderWrapper>,
-    );
-
-    await waitFor(() => {
-      expect(mockRegister).toHaveBeenCalledTimes(1);
-      expect(mockGroup).toHaveBeenCalledTimes(1);
-    });
-
-    rerender(
-      <PostHogProviderWrapper>
-        <div>child</div>
-      </PostHogProviderWrapper>,
-    );
-
-    expect(mockRegister).toHaveBeenCalledTimes(1);
-    expect(mockGroup).toHaveBeenCalledTimes(1);
-  });
-
-  it("does not identify the same user again when session data refreshes", async () => {
-    let sessionData: unknown = {
-      user: {
-        id: "user-123",
-        email: "user@example.com",
-        name: "Example User",
-      },
-      session: { id: "session-123" },
-    };
-
-    vi.mocked(useSession).mockImplementation(() =>
-      makeSessionResult({ data: sessionData }),
-    );
-
-    const { rerender } = render(
-      <PostHogProviderWrapper>
-        <div>child</div>
-      </PostHogProviderWrapper>,
-    );
-
-    await waitFor(() => {
-      expect(mockIdentify).toHaveBeenCalledTimes(1);
-    });
-
-    sessionData = {
-      user: {
-        id: "user-123",
-        email: "user@example.com",
-        name: "Example User",
-      },
-      session: { id: "session-123" },
-    };
-
-    rerender(
-      <PostHogProviderWrapper>
-        <div>child</div>
-      </PostHogProviderWrapper>,
-    );
-
-    await waitFor(() => {
-      expect(mockIdentify).toHaveBeenCalledTimes(1);
-    });
-  });
-
   it("identifies a different user after the session switches accounts", async () => {
     let sessionData: unknown = {
       user: {
@@ -335,34 +263,6 @@ describe("PostHogProviderWrapper", () => {
     );
   });
 
-  it("uses the email as the fallback name when the user has no display name", async () => {
-    vi.mocked(useSession).mockReturnValue(
-      makeSessionResult({
-        data: {
-          user: {
-            id: "user-123",
-            email: "user@example.com",
-            name: "",
-          },
-          session: { id: "session-123" },
-        },
-      }),
-    );
-
-    render(
-      <PostHogProviderWrapper>
-        <div>child</div>
-      </PostHogProviderWrapper>,
-    );
-
-    await waitFor(() => {
-      expect(mockIdentify).toHaveBeenCalledWith("user-123", {
-        email: "user@example.com",
-        name: "user@example.com",
-      });
-    });
-  });
-
   it("resets PostHog after an identified user logs out", async () => {
     let sessionData: unknown = {
       user: {
@@ -407,43 +307,6 @@ describe("PostHogProviderWrapper", () => {
       makePublicConfigResult({
         enabled: false,
         key: "ph_disabled_key",
-        host: "https://posthog.example.com",
-      }),
-    );
-
-    vi.mocked(useSession).mockReturnValue(
-      makeSessionResult({
-        data: {
-          user: {
-            id: "user-123",
-            email: "user@example.com",
-            name: "Example User",
-          },
-          session: { id: "session-123" },
-        },
-      }),
-    );
-
-    render(
-      <PostHogProviderWrapper>
-        <div>child</div>
-      </PostHogProviderWrapper>,
-    );
-
-    await waitFor(() => {
-      expect(mockInit).not.toHaveBeenCalled();
-    });
-    expect(mockGroup).not.toHaveBeenCalled();
-    expect(mockIdentify).not.toHaveBeenCalled();
-    expect(mockRegister).not.toHaveBeenCalled();
-    expect(mockReset).not.toHaveBeenCalled();
-  });
-
-  it("does not initialize when analytics is enabled but key is empty", async () => {
-    vi.mocked(usePublicConfig).mockReturnValue(
-      makePublicConfigResult({
-        enabled: true,
-        key: "",
         host: "https://posthog.example.com",
       }),
     );

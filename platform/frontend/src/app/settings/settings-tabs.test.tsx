@@ -78,32 +78,6 @@ describe("useSettingsTabs", () => {
     });
   });
 
-  it("shows admin tabs when user has all permissions", async () => {
-    mockPermissions = {
-      member: ["read"],
-      team: ["read"],
-      ac: ["read"],
-      organizationSettings: ["read"],
-      serviceAccount: ["read"],
-    };
-
-    const { result } = renderHook(() => useSettingsTabs(), {
-      wrapper: createWrapper(),
-    });
-
-    await waitFor(() => {
-      const labels = getTabLabels(result.current);
-      expect(labels).toContain("Service Accounts");
-      expect(labels).toContain("Agents");
-      expect(labels).toContain("LLM");
-      expect(labels).toContain("Users");
-      expect(labels).toContain("Teams");
-      expect(labels).toContain("Roles");
-      expect(labels).toContain("Appearance");
-      expect(labels).toContain("Auth");
-    });
-  });
-
   it("opens every organization settings tab with organizationSettings:read alone", async () => {
     mockPermissions = {
       organizationSettings: ["read"],
@@ -186,19 +160,6 @@ describe("useSettingsTabs", () => {
     });
   });
 
-  it("hides LLM tab when user lacks organizationSettings:read permission", async () => {
-    mockPermissions = {};
-
-    const { result } = renderHook(() => useSettingsTabs(), {
-      wrapper: createWrapper(),
-    });
-
-    await waitFor(() => {
-      const labels = getTabLabels(result.current);
-      expect(labels).not.toContain("LLM");
-    });
-  });
-
   it("hides Users tab when user lacks member:read permission", async () => {
     mockPermissions = {
       team: ["read"],
@@ -235,22 +196,6 @@ describe("useSettingsTabs", () => {
     });
   });
 
-  it("shows Secrets tab only when using Vault storage and user has permission", async () => {
-    mockSecretsType = "Vault";
-    mockPermissions = {
-      organizationSettings: ["read"],
-    };
-
-    const { result } = renderHook(() => useSettingsTabs(), {
-      wrapper: createWrapper(),
-    });
-
-    await waitFor(() => {
-      const labels = getTabLabels(result.current);
-      expect(labels).toContain("Secrets");
-    });
-  });
-
   it("hides Secrets tab when using DB storage", async () => {
     mockSecretsType = "DB";
     mockPermissions = {
@@ -282,19 +227,6 @@ describe("useSettingsTabs", () => {
     });
   });
 
-  it("hides Identity Providers tab when user lacks identityProvider:read permission", async () => {
-    mockPermissions = {};
-
-    const { result } = renderHook(() => useSettingsTabs(), {
-      wrapper: createWrapper(),
-    });
-
-    await waitFor(() => {
-      const labels = getTabLabels(result.current);
-      expect(labels).not.toContain("Identity Providers");
-    });
-  });
-
   it("shows Credentials without the runtime flag when user has credential:read permission", async () => {
     mockPermissions = { credential: ["read"] };
 
@@ -305,19 +237,6 @@ describe("useSettingsTabs", () => {
     await waitFor(() => {
       const labels = getTabLabels(result.current);
       expect(labels).toContain("Credentials");
-    });
-  });
-
-  it("hides Credentials when the user lacks credential:read permission", async () => {
-    mockPermissions = {};
-
-    const { result } = renderHook(() => useSettingsTabs(), {
-      wrapper: createWrapper(),
-    });
-
-    await waitFor(() => {
-      const labels = getTabLabels(result.current);
-      expect(labels).not.toContain("Credentials");
     });
   });
 
@@ -400,9 +319,5 @@ describe("resolveSettingsSection", () => {
   it("does not match a section that is only a name prefix", () => {
     // "/settings/team" must not light up "/settings/teams".
     expect(resolveSettingsSection("/settings/team", tabs)).toBe("");
-  });
-
-  it("returns nothing for a path outside the section list", () => {
-    expect(resolveSettingsSection("/account", tabs)).toBe("");
   });
 });

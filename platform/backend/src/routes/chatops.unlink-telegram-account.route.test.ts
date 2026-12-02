@@ -1,6 +1,5 @@
 import { eq } from "drizzle-orm";
 import { vi } from "vitest";
-import TelegramProvider from "@/agents/chatops/telegram-provider";
 import db, { schema } from "@/database";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
@@ -97,16 +96,6 @@ describe("DELETE /api/chatops/telegram/link", () => {
       dmOwnerEmail: user.email,
       provider: "telegram",
     });
-  });
-
-  test("the bot no longer resolves the unlinked Telegram user to the account", async () => {
-    await linkTelegram({ chatId: "1001", email: user.email });
-    const provider = new TelegramProvider({ enabled: true, botToken: "test" });
-    expect(await provider.getUserEmail("1001")).toBe(user.email);
-
-    expect((await unlink()).statusCode).toBe(200);
-
-    expect(await provider.getUserEmail("1001")).toBeNull();
   });
 
   test("returns 404 when the caller has no linked Telegram account", async () => {

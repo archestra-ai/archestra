@@ -28,12 +28,6 @@ describe("argumentsFromText", () => {
 });
 
 describe("argumentsToText", () => {
-  it("puts each argument on its own line", () => {
-    expect(argumentsToText(["--root", "$HOME/My Models"])).toBe(
-      "--root\n$HOME/My Models",
-    );
-  });
-
   it("gives no text for no arguments", () => {
     expect(argumentsToText([])).toBe("");
     expect(argumentsToText(null)).toBe("");

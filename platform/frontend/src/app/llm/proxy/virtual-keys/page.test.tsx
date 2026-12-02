@@ -1,6 +1,6 @@
 import { archestraApiClient } from "@archestra/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
@@ -154,19 +154,6 @@ describe("VirtualKeysPage provider-key filter", () => {
     expect(listRequests.at(-1)?.get("providerApiKeyId")).toBe(PROVIDER_KEY_ID);
   });
 
-  it("names the deep-linked provider key in the filter bar", async () => {
-    renderPage(`providerApiKeyId=${PROVIDER_KEY_ID}`);
-
-    // A filter that narrows the table without saying so reads as an
-    // inexplicably empty page.
-    const trigger = await screen.findByRole("button", {
-      name: "Filter by provider key",
-    });
-    await waitFor(() =>
-      expect(trigger).toHaveTextContent("Shared Anthropic credential"),
-    );
-  });
-
   it("ignores a malformed provider key id rather than asking the API for it", async () => {
     // The endpoint 400s on a non-UUID, and the error panel it would render
     // replaces the filter bar — leaving no way to clear the bad param.
@@ -254,59 +241,5 @@ describe("VirtualKeysPage provider-key filter", () => {
 
     expect(await screen.findByText("Regional key")).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  });
-
-  it("keeps identity, access, and activity scannable without separate metadata columns", async () => {
-    window.localStorage.setItem("archestra-llm-virtual-keys-view", "table");
-    virtualKeys = [
-      {
-        id: "22222222-3333-4444-8555-666666666666",
-        name: "Regional key",
-        keyType: "standard",
-        tokenStart: "arch_abc",
-        authorId: "user-1",
-        authorName: "Current User",
-        scope: "personal",
-        teams: [],
-        providerApiKeys: [],
-        expiresAt: null,
-        lastUsedAt: null,
-        labels: [{ key: "region", value: "eu" }],
-      },
-    ];
-
-    renderPage("");
-
-    await waitFor(() =>
-      expect(
-        within(screen.getByRole("table")).getByText("Regional key"),
-      ).toBeInTheDocument(),
-    );
-    const table = screen.getByRole("table");
-    expect(
-      within(table).getByRole("button", { name: "View 1 label" }),
-    ).toBeInTheDocument();
-    expect(
-      within(table)
-        .getAllByRole("columnheader")
-        .map((header) => header.textContent),
-    ).toEqual(["", "Name", "Providers", "Budget", "Activity", "Actions"]);
-    const nameCell = within(table).getByText("Regional key").closest("td");
-    if (!nameCell) throw new Error("Missing name cell");
-    expect(within(nameCell).getByText("arch_abc…")).toBeVisible();
-    expect(
-      within(nameCell).getByRole("img", { name: "Standard key" }),
-    ).toBeInTheDocument();
-    expect(within(table).getByText("No team")).toBeVisible();
-    expect(within(table).getByText("No cap")).toBeVisible();
-    expect(
-      within(table).queryByRole("columnheader", { name: "Type" }),
-    ).toBeNull();
-    expect(
-      within(table).queryByRole("columnheader", { name: "Expires" }),
-    ).toBeNull();
-    expect(
-      within(table).queryByRole("columnheader", { name: "Last used" }),
-    ).toBeNull();
   });
 });

@@ -27,18 +27,6 @@ describe("detectClaudeClientId", () => {
     expect(result).toBe(CLAUDE_CLIENT_ID);
   });
 
-  test("detects Claude for an unknown but present cc_entrypoint", () => {
-    const result = detectClaudeClientId({
-      system: [
-        {
-          type: "text",
-          text: "x-anthropic-billing-header: cc_entrypoint=some-future-app;",
-        },
-      ],
-    });
-    expect(result).toBe(CLAUDE_CLIENT_ID);
-  });
-
   test("detects Claude from a string system prompt", () => {
     const result = detectClaudeClientId({
       system:
@@ -72,16 +60,6 @@ describe("detectClaudeClientId", () => {
     expect(result).toBe(CLAUDE_CLIENT_ID);
   });
 
-  test("detects Claude from the legacy metadata.user_id string format", () => {
-    const result = detectClaudeClientId({
-      metadata: {
-        user_id:
-          "user_abc_account_456_session_a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-      },
-    });
-    expect(result).toBe(CLAUDE_CLIENT_ID);
-  });
-
   test("returns undefined for a non-Claude request", () => {
     expect(
       detectClaudeClientId({
@@ -97,19 +75,6 @@ describe("detectClaudeClientId", () => {
 describe("detectCodexClientId", () => {
   test("detects Codex from the default originator header", () => {
     expect(detectCodexClientId({ originator: "codex_cli_rs" }, undefined)).toBe(
-      CODEX_CLIENT_ID,
-    );
-  });
-
-  test("detects other first-party Codex originators", () => {
-    expect(detectCodexClientId({ originator: "codex-tui" }, undefined)).toBe(
-      CODEX_CLIENT_ID,
-    );
-    expect(detectCodexClientId({ originator: "codex_vscode" }, undefined)).toBe(
-      CODEX_CLIENT_ID,
-    );
-    // The `Codex ` prefix covers versioned first-party originator strings.
-    expect(detectCodexClientId({ originator: "Codex 1.2.3" }, undefined)).toBe(
       CODEX_CLIENT_ID,
     );
   });

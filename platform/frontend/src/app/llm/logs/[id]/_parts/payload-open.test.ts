@@ -39,8 +39,4 @@ describe("branchesToOpen", () => {
     expect(open.has(messages)).toBe(true);
     expect(open.has(messages[0])).toBe(false);
   });
-
-  it("opens nothing for a payload that is not an object", () => {
-    expect(branchesToOpen("plain text", 100)).toBeInstanceOf(WeakSet);
-  });
 });

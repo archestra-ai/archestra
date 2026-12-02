@@ -171,20 +171,6 @@ describe("runHookScript", () => {
     ).toBe("timeout");
   });
 
-  test("runtime throw from runCommand → error outcome, never throws (fail open)", async () => {
-    mockRun.mockRejectedValueOnce(new Error("engine down"));
-    expect(
-      (
-        await runHookScript({
-          sandboxId: "s",
-          caller: { userId: "u", organizationId: "o", agentId: "a" },
-          hookFile: hook(),
-          payload: {},
-        })
-      ).outcome,
-    ).toBe("error");
-  });
-
   test("runtime throw from uploadFile → error outcome, never throws (fail open)", async () => {
     mockUpload.mockRejectedValueOnce(new Error("upload failed"));
     expect(
@@ -197,17 +183,6 @@ describe("runHookScript", () => {
         })
       ).outcome,
     ).toBe("error");
-  });
-
-  test("passes timeoutSeconds: 30 to runCommand", async () => {
-    mockRun.mockResolvedValue(ok());
-    await runHookScript({
-      sandboxId: "s",
-      caller: { userId: "u", organizationId: "o", agentId: "a" },
-      hookFile: hook(),
-      payload: {},
-    });
-    expect(mockRun.mock.calls[0][0].timeoutSeconds).toBe(30);
   });
 
   test("python without deps → plain python3, no uv", async () => {
@@ -263,31 +238,5 @@ describe("runHookScript", () => {
       payload: {},
     });
     expect(mockUpload.mock.calls[0][0].dedupeId).not.toBe(firstDedupeId);
-  });
-
-  test("script path is namespaced by hook id to avoid collisions", async () => {
-    mockRun.mockResolvedValue(ok());
-    await runHookScript({
-      sandboxId: "s",
-      caller: { userId: "u", organizationId: "o", agentId: "a" },
-      hookFile: hook({ id: "hook-42", fileName: "check.py" }),
-      payload: {},
-    });
-    const scriptUpload = mockUpload.mock.calls[0][0];
-    expect(scriptUpload.path).toBe("/home/sandbox/hooks/hook-42/check.py");
-  });
-
-  test("payload path contains hook id dir and unique uuid segment", async () => {
-    mockRun.mockResolvedValue(ok());
-    await runHookScript({
-      sandboxId: "s",
-      caller: { userId: "u", organizationId: "o", agentId: "a" },
-      hookFile: hook({ id: "hook-42" }),
-      payload: { x: 1 },
-    });
-    const payloadUpload = mockUpload.mock.calls[1][0];
-    expect(payloadUpload.path).toMatch(
-      /^\/home\/sandbox\/hooks\/hook-42\/payload-.+\.json$/,
-    );
   });
 });

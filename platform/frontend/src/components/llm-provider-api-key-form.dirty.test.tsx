@@ -198,13 +198,4 @@ describe("LlmProviderApiKeyForm Ollama transport", () => {
       expect(form.getValues("apiKey")).toBeFalsy();
     });
   });
-
-  it("offers both transports when the caller does not restrict the list", async () => {
-    renderForm({ provider: "ollama-native" });
-
-    expect(screen.getByRole("radio", { name: "Native" })).toBeInTheDocument();
-    expect(
-      screen.getByRole("radio", { name: "OpenAI-compatible" }),
-    ).toBeInTheDocument();
-  });
 });

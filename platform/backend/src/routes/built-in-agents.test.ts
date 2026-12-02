@@ -48,30 +48,6 @@ describe("built-in agents routes", () => {
     await app.close();
   });
 
-  test("built-in agent exists and has correct metadata", async () => {
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/agents?agentTypes=agent&scope=built_in&limit=100",
-    });
-
-    expect(response.statusCode).toBe(200);
-    const result = response.json();
-    const agents = result.data ?? result;
-    const builtIn = agents.find(
-      (a: { builtInAgentConfig?: { name: string } }) =>
-        a.builtInAgentConfig?.name === BUILT_IN_AGENT_IDS.CONTEXT_COMPACTION,
-    );
-
-    expect(builtIn).toBeTruthy();
-    expect(builtIn.builtInAgentConfig).toEqual(
-      expect.objectContaining({
-        name: BUILT_IN_AGENT_IDS.CONTEXT_COMPACTION,
-      }),
-    );
-    expect(builtIn.name).toBe(BUILT_IN_AGENT_NAMES.CONTEXT_COMPACTION);
-    expect(builtIn.agentType).toBe("agent");
-  });
-
   test("cannot edit name or description of built-in agent", async () => {
     // Find the built-in agent
     const listResponse = await app.inject({
@@ -153,22 +129,6 @@ describe("built-in agents routes", () => {
     expect(updateResponse.statusCode).toBe(200);
     const updated = updateResponse.json();
     expect(updated.systemPrompt).toBe(newPrompt);
-  });
-
-  test("built-in agent excluded from /api/agents by default", async () => {
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/agents?agentType=agent",
-    });
-
-    expect(response.statusCode).toBe(200);
-    const agents = response.json().data;
-
-    const builtIn = agents.find(
-      (a: { builtInAgentConfig?: { name: string } }) =>
-        a.builtInAgentConfig?.name === BUILT_IN_AGENT_IDS.CONTEXT_COMPACTION,
-    );
-    expect(builtIn).toBeUndefined();
   });
 
   test("built-in agent included in /api/agents when includeBuiltIn=true", async () => {

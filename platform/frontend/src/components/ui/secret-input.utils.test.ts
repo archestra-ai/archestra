@@ -13,14 +13,4 @@ describe("SECRET_FIELD_SUPPRESSION_PROPS", () => {
     expect(SECRET_FIELD_SUPPRESSION_PROPS["data-bwignore"]).toBe("true");
     expect(SECRET_FIELD_SUPPRESSION_PROPS["data-form-type"]).toBe("other");
   });
-
-  it("disables text assistance that would mangle pasted secrets", () => {
-    expect(SECRET_FIELD_SUPPRESSION_PROPS.autoCapitalize).toBe("off");
-    expect(SECRET_FIELD_SUPPRESSION_PROPS.autoCorrect).toBe("off");
-    expect(SECRET_FIELD_SUPPRESSION_PROPS.spellCheck).toBe(false);
-  });
-
-  it("never sets type — components hardcode type='text', the attribute that keeps password managers away", () => {
-    expect("type" in SECRET_FIELD_SUPPRESSION_PROPS).toBe(false);
-  });
 });

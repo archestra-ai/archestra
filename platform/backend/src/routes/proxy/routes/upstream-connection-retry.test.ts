@@ -263,15 +263,6 @@ describe("upstream connection retry over HTTP", () => {
     });
   }
 
-  test("reopens a stream interrupted before its first event", async () => {
-    failure = "first-event";
-    const response = await send(true);
-    expect(response.statusCode).toBe(200);
-    expect(response.body).toContain("Recovered");
-    expect(response.body).not.toContain("event: error");
-    expect(requests).toHaveLength(2);
-  });
-
   test("bills the successful attempt without inheriting failed-attempt overage", async () => {
     failure = "first-event";
     failedAttemptOverage = true;

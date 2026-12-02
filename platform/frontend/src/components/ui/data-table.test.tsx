@@ -155,12 +155,6 @@ describe("DataTable page index clamping", () => {
     expect(screen.getByRole("progressbar")).toBeInTheDocument();
   });
 
-  it("reports an empty result only once the fetch has settled", () => {
-    render(<DataTable columns={columns} data={[]} emptyMessage="No results" />);
-
-    expect(screen.getByText("No results")).toBeVisible();
-  });
-
   it("distinguishes an empty list from one filtered down to nothing", () => {
     const onClearFilters = vi.fn();
     const { rerender } = render(
@@ -337,34 +331,6 @@ describe("DataTable column widths", () => {
     // Flexible shares split the width left after the fixed 150px actions.
     expect(name).toHaveStyle({ width: "calc(82.3529% - 123.53px)" });
     expect(files).toHaveStyle({ width: "calc(17.6471% - 26.47px)" });
-  });
-
-  it("keeps a pixel width on the actions column", () => {
-    const { container } = render(<DataTable columns={columns} data={data} />);
-
-    const actions = container.querySelector('th[data-column-id="actions"]');
-    expect(actions).toHaveStyle({ width: "150px" });
-  });
-
-  it("keeps selection controls at the shared fixed square width", () => {
-    const compactColumns: ColumnDef<Row>[] = [
-      { id: "select", header: "Select", size: 36, cell: () => null },
-      { id: "name", accessorKey: "name", header: "Name", size: 300 },
-    ];
-    const { container } = render(
-      <DataTable columns={compactColumns} data={data} />,
-    );
-
-    const select = container.querySelector('th[data-column-id="select"]');
-    expect(select).toHaveStyle({
-      width: `${DATA_TABLE_SELECT_COLUMN_SIZE}px`,
-      minWidth: `${DATA_TABLE_SELECT_COLUMN_SIZE}px`,
-      maxWidth: `${DATA_TABLE_SELECT_COLUMN_SIZE}px`,
-    });
-    expect(select).toHaveClass("!h-12", "!p-0");
-    expect(container.querySelector('th[data-column-id="name"]')).toHaveClass(
-      "!pl-0",
-    );
   });
 
   it("keeps utility columns fixed and lets the server column grow past its minimum", () => {

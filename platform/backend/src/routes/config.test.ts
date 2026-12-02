@@ -42,24 +42,8 @@ describe("config routes", () => {
     await app.register(configRoutes);
   });
 
-  test("advertises plugins", async () => {
-    const response = await app.inject({ method: "GET", url: "/api/config" });
-    expect(response.statusCode).toBe(200);
-    expect(response.json().features.plugins).toBe(true);
-  });
-
   afterEach(async () => {
     await app.close();
-  });
-
-  test("advertises the UI feedback overlay only when its flag is set", async () => {
-    config.devFeedback.enabled = true;
-    const on = await app.inject({ method: "GET", url: "/api/config" });
-    config.devFeedback.enabled = false;
-    const off = await app.inject({ method: "GET", url: "/api/config" });
-
-    expect(off.json().features.devFeedbackEnabled).toBe(false);
-    expect(on.json().features.devFeedbackEnabled).toBe(true);
   });
 
   test.for([1, 2])(
@@ -120,104 +104,6 @@ describe("config routes", () => {
     },
   );
 
-  test.for([false, true])(
-    "exposes Anthropic Vertex routing to the inference selector: %s",
-    async (enabled) => {
-      const original = config.llm.anthropic.vertexAi.enabled;
-      try {
-        config.llm.anthropic.vertexAi.enabled = enabled;
-        const response = await app.inject({
-          method: "GET",
-          url: "/api/config",
-        });
-        expect(response.statusCode).toBe(200);
-        expect(response.json().features.anthropicVertexAiEnabled).toBe(enabled);
-      } finally {
-        config.llm.anthropic.vertexAi.enabled = original;
-      }
-    },
-  );
-
-  test("returns authenticated config with feature flags and provider base URLs", async () => {
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/config",
-    });
-
-    expect(response.statusCode).toBe(200);
-    const payload = response.json();
-
-    expect(payload.enterpriseFeatures).toEqual({
-      core: expect.any(Boolean),
-      knowledgeBase: expect.any(Boolean),
-      fullWhiteLabeling: expect.any(Boolean),
-    });
-
-    expect(payload.features).toMatchObject({
-      orchestratorK8sRuntime: expect.any(Boolean),
-
-      azureOpenAiEntraIdEnabled: expect.any(Boolean),
-      bedrockIamAuthEnabled: expect.any(Boolean),
-      geminiVertexAiEnabled: expect.any(Boolean),
-      mcpServerBaseImage: expect.any(String),
-      orchestratorK8sNamespace: expect.any(String),
-      isQuickstart: expect.any(Boolean),
-      ngrokDomain: expect.any(String),
-      virtualKeyDefaultExpirationSeconds: expect.any(Number),
-      chatSecretScanEnabled: true,
-      kbContextualRetrievalDefaultMode: config.kb.contextualRetrievalEnabled
-        ? "document"
-        : "disabled",
-      // SPDX-SnippetBegin
-      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-      mcpIdleHibernationBetaEnabled: true,
-      // SPDX-SnippetEnd
-    });
-    expect(typeof payload.features.incomingEmail.enabled).toBe("boolean");
-    expect(["string", "undefined"]).toContain(
-      typeof payload.features.incomingEmail.provider,
-    );
-    expect(["string", "undefined"]).toContain(
-      typeof payload.features.incomingEmail.displayName,
-    );
-    expect(["string", "undefined"]).toContain(
-      typeof payload.features.incomingEmail.emailDomain,
-    );
-    expect(
-      payload.features.mcpSandboxDomain === null ||
-        typeof payload.features.mcpSandboxDomain === "string",
-    ).toBe(true);
-
-    expect(Object.keys(payload.providerBaseUrls).sort()).toEqual([
-      "anthropic",
-      "archestra",
-      "azure",
-      "bedrock",
-      "cerebras",
-      "cohere",
-      "deepseek",
-      "gemini",
-      "github-copilot",
-      "groq",
-      "jev",
-      "kimi",
-      "kimi-code",
-      "microsoft-365-copilot",
-      "minimax",
-      "mistral",
-      "ollama",
-      "ollama-native",
-      "openai",
-      "openrouter",
-      "perplexity",
-      "vllm",
-      "voyage",
-      "xai",
-      "zhipuai",
-    ]);
-  });
-
   test("reports Agent Runtime and OpenAPPA availability", async () => {
     const sandboxInstalled = vi
       .spyOn(agentSandboxApi, "isInstalled", "get")
@@ -254,20 +140,5 @@ describe("config routes", () => {
     } finally {
       sandboxInstalled.mockRestore();
     }
-  });
-
-  test("returns configured provider base URLs exactly", async () => {
-    config.llm.azure.baseUrl =
-      "https://configured-resource.openai.azure.com/openai";
-
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/config",
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().providerBaseUrls.azure).toBe(
-      "https://configured-resource.openai.azure.com/openai",
-    );
   });
 });

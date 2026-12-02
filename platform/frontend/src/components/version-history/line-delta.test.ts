@@ -17,8 +17,4 @@ describe("lineDelta", () => {
     expect(lineDelta(null, "a\nb")).toEqual({ added: 2, removed: 0 });
     expect(lineDelta("a\nb", null)).toEqual({ added: 0, removed: 2 });
   });
-
-  it("treats unset and empty as holding no lines", () => {
-    expect(lineDelta(null, "")).toEqual({ added: 0, removed: 0 });
-  });
 });

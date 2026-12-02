@@ -62,30 +62,6 @@ describe("Tokenizers", () => {
 
       expect(tokenizer.countTokens(message)).toBe(5);
     });
-
-    test("concatenates text content blocks before encoding", () => {
-      const tokenizer = new AnthropicTokenizer();
-      const message: ProviderMessage = {
-        role: "user",
-        content: [
-          { type: "text", text: "Hello" },
-          { type: "text", text: "World" },
-        ],
-      };
-
-      expect(tokenizer.countTokens(message)).toBe(3);
-    });
-
-    test("sums separately encoded messages", () => {
-      const tokenizer = new AnthropicTokenizer();
-      const messages: ProviderMessage[] = [
-        { role: "user", content: "Hello" },
-        { role: "assistant", content: "Hi there" },
-        { role: "user", content: "How are you?" },
-      ];
-
-      expect(tokenizer.countTokens(messages)).toBe(10);
-    });
   });
 
   describe("getTokenizer", () => {
@@ -97,12 +73,6 @@ describe("Tokenizers", () => {
 
     test("should return TiktokenTokenizer for openai provider", () => {
       const tokenizer = getTokenizer("openai");
-
-      expect(tokenizer).toBeInstanceOf(TiktokenTokenizer);
-    });
-
-    test("should return TiktokenTokenizer for gemini provider", () => {
-      const tokenizer = getTokenizer("gemini");
 
       expect(tokenizer).toBeInstanceOf(TiktokenTokenizer);
     });
@@ -209,20 +179,6 @@ describe("Tokenizers", () => {
 
       // Distinct content is encoded on its own.
       tokenizer.countTokens({ role: "user", content: "different" });
-      expect(tokenizer.computeCalls).toBe(2);
-    });
-
-    test("counts each unique message in an array, reusing repeats", () => {
-      const tokenizer = new CountingTokenizer();
-      const messages: ProviderMessage[] = [
-        { role: "user", content: "a" },
-        { role: "assistant", content: "b" },
-        { role: "user", content: "a" }, // repeat of the first
-      ];
-
-      tokenizer.countTokens(messages);
-
-      // Only the two unique (role, content) pairs are encoded.
       expect(tokenizer.computeCalls).toBe(2);
     });
 

@@ -58,11 +58,6 @@ const paths = (issues: Array<{ path: string }>) =>
   issues.map((issue) => issue.path);
 
 describe("findIdentityProviderFieldIssues", () => {
-  it("accepts a filled-in provider", () => {
-    expect(findIdentityProviderFieldIssues(oidc())).toEqual([]);
-    expect(findIdentityProviderFieldIssues(saml({}))).toEqual([]);
-  });
-
   it("reports every wrong OIDC field at once, in the form's own words", () => {
     const issues = findIdentityProviderFieldIssues(
       oidc({

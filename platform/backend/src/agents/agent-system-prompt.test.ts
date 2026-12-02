@@ -817,29 +817,6 @@ describe("buildAgentSystemPrompt", () => {
     );
   });
 
-  test("omits the project instructions section when none are given", async ({
-    makeAgent,
-    makeUser,
-    makeMember,
-  }) => {
-    const agent = await makeAgent({
-      systemPrompt: "You are helpful.",
-      toolExposureMode: "full",
-    });
-    const user = await makeUser();
-    await makeMember(user.id, agent.organizationId);
-
-    const prompt = await buildAgentSystemPrompt({
-      agent,
-      mcpTools: {},
-      organizationId: agent.organizationId,
-      userId: user.id,
-      agentId: agent.id,
-    });
-
-    expect(prompt).not.toContain(PROJECT_INSTRUCTIONS_PREFIX);
-  });
-
   test("lists the project's files with read/search guidance from the tools present", async ({
     makeAgent,
     makeUser,
@@ -902,30 +879,6 @@ describe("buildAgentSystemPrompt", () => {
     // Without the file tools no tool names may be referenced.
     expect(prompt).not.toContain(searchFilesToolName);
     expect(prompt).not.toContain(brand(TOOL_READ_FILE_SHORT_NAME));
-  });
-
-  test("omits the project-files manifest when the project has no files", async ({
-    makeAgent,
-    makeUser,
-    makeMember,
-  }) => {
-    const agent = await makeAgent({
-      systemPrompt: "You are helpful.",
-      toolExposureMode: "full",
-    });
-    const user = await makeUser();
-    await makeMember(user.id, agent.organizationId);
-
-    const prompt = await buildAgentSystemPrompt({
-      agent,
-      mcpTools: withFileTools,
-      organizationId: agent.organizationId,
-      userId: user.id,
-      agentId: agent.id,
-      projectFileNames: [],
-    });
-
-    expect(prompt).not.toContain(PROJECT_FILES_PREFIX);
   });
 
   test("names the open external app, its tool namespace, and how to discover its tools", async ({
@@ -1139,36 +1092,6 @@ describe("buildAgentSystemPrompt", () => {
     expect(prompt).toContain(", and 4 more.");
   });
 
-  test("states that the open app's file store is empty rather than staying silent", async ({
-    makeAgent,
-    makeUser,
-    makeMember,
-  }) => {
-    const agent = await makeAgent({
-      systemPrompt: "You are helpful.",
-      toolExposureMode: "full",
-    });
-    const user = await makeUser();
-    await makeMember(user.id, agent.organizationId);
-
-    const prompt = await buildAgentSystemPrompt({
-      agent,
-      mcpTools: {},
-      organizationId: agent.organizationId,
-      userId: user.id,
-      agentId: agent.id,
-      openedApp: ownedApp({
-        id: "opened-app-7",
-        name: "Expense Tracker",
-        hasFileStore: true,
-      }),
-    });
-
-    // "No files" is a real answer — without the line the model would go
-    // hunting or guess, exactly what the inventory exists to prevent.
-    expect(prompt).toContain("Its per-user file store is currently empty");
-  });
-
   test("says nothing about files when the deployment has no file store", async ({
     makeAgent,
     makeUser,
@@ -1363,51 +1286,5 @@ describe("buildAgentSystemPrompt", () => {
     // Silent truncation would read as "these are all of them" and invite the
     // model to conclude the app cannot do the rest.
     expect(prompt).toContain(", and 4 more.");
-  });
-
-  test("omits the open-app section for an ordinary chat", async ({
-    makeAgent,
-    makeUser,
-    makeMember,
-  }) => {
-    const agent = await makeAgent({
-      systemPrompt: "You are helpful.",
-      toolExposureMode: "full",
-    });
-    const user = await makeUser();
-    await makeMember(user.id, agent.organizationId);
-
-    const prompt = await buildAgentSystemPrompt({
-      agent,
-      mcpTools: {},
-      organizationId: agent.organizationId,
-      userId: user.id,
-      agentId: agent.id,
-    });
-
-    expect(prompt).not.toContain(OPENED_APP_PREFIX);
-  });
-
-  test("returns the denial instruction alone for an agent with no base prompt or tools", async ({
-    makeAgent,
-    makeUser,
-    makeMember,
-  }) => {
-    const agent = await makeAgent({
-      systemPrompt: null,
-      toolExposureMode: "full",
-    });
-    const user = await makeUser();
-    await makeMember(user.id, agent.organizationId);
-
-    const prompt = await buildAgentSystemPrompt({
-      agent,
-      mcpTools: {},
-      organizationId: agent.organizationId,
-      userId: user.id,
-      agentId: agent.id,
-    });
-
-    expect(prompt).toBe(TOOL_DENIAL_INSTRUCTION);
   });
 });

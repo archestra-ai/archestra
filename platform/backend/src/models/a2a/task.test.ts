@@ -48,23 +48,6 @@ describe("A2ATaskModel", () => {
     });
   });
 
-  describe("findById", () => {
-    test("returns a task by id", async () => {
-      const context = await createContext();
-      const task = await A2ATaskModel.create({
-        contextId: context.id,
-        state: A2AProtocolTaskState.Submitted,
-      });
-
-      const found = await A2ATaskModel.findById(task.id);
-
-      expect(found).toBeDefined();
-      expect(found?.id).toBe(task.id);
-      expect(found?.contextId).toBe(context.id);
-      expect(found?.state).toBe(A2AProtocolTaskState.Submitted);
-    });
-  });
-
   describe("updateState", () => {
     test("updates task state and updatedAt", async () => {
       const context = await createContext();

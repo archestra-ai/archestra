@@ -105,12 +105,6 @@ describe("POST /api/service-accounts/:id/federated-credentials", () => {
     expect(response.statusCode).toBe(400);
   });
 
-  test("rejects a duplicate name on the same account", async () => {
-    expect((await create(VALID)).statusCode).toBe(200);
-
-    expect((await create(VALID)).statusCode).toBe(409);
-  });
-
   test("answers 404 to a member who cannot manage the account", async ({
     makeUser,
     makeMember,

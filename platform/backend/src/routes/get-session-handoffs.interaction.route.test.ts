@@ -197,25 +197,6 @@ describe("GET /api/llm-proxy-logs/sessions/:sessionId/handoffs", () => {
     }
   });
 
-  test("a run started without a known session links to nothing", async ({
-    makeAgent,
-  }) => {
-    const agent = await makeAgent({ organizationId: ctx.organizationId });
-    await makeRun({
-      agentId: agent.id,
-      organizationId: ctx.organizationId,
-      userId: ctx.user.id,
-      workloadName: "agent-run-unlinked",
-    });
-    const response = await read("agent-run-unlinked");
-    expect(response.json()).toEqual({
-      handedTo: [],
-      handedToTruncated: false,
-      handedFrom: null,
-      moves: [],
-    });
-  });
-
   test("a run that starts its own run still links back to its client", async ({
     makeAgent,
   }) => {

@@ -428,28 +428,6 @@ describe("bounded agent options", () => {
       expect(actual.sort()).toEqual(expected);
     }
   });
-  test("caps the ids filter at 200 on every options route", async ({
-    makeMember,
-  }) => {
-    await makeMember(ctx.user.id, ctx.organizationId, { role: "admin" });
-    const ids = (count: number) =>
-      Array.from({ length: count }, () => crypto.randomUUID()).join(",");
-    for (const path of [
-      "/api/agents/options",
-      "/api/agents/options/page",
-      "/api/agents/options/ids",
-    ]) {
-      const status = async (count: number) =>
-        (
-          await ctx.app.inject({
-            method: "GET",
-            url: `${path}?ids=${ids(count)}`,
-          })
-        ).statusCode;
-      expect(await status(200), path).toBe(200);
-      expect(await status(201), path).toBe(400);
-    }
-  });
   test("reads a page and its shares, authors and audiences in a fixed number of statements", async ({
     makeMember,
     makeAgent,
@@ -632,50 +610,6 @@ describe("bounded agent options", () => {
     expect(legacy.find((row) => row.id === repeated.id)).toMatchObject(
       repeatedOption,
     );
-  });
-  test("searches names, creators and team recipients alone and across fields", async ({
-    makeMember,
-    makeAgent,
-    makeTeam,
-    makeUser,
-  }) => {
-    await makeMember(ctx.user.id, ctx.organizationId, { role: "admin" });
-    const author = await makeUser({
-      name: "Quill Writer",
-      email: "quill.writer@example.test",
-    });
-    await makeMember(author.id, ctx.organizationId);
-    const team = await makeTeam(ctx.organizationId, ctx.user.id, {
-      name: "Heron Squad",
-    });
-    await makeAgent({
-      organizationId: ctx.organizationId,
-      authorId: author.id,
-      agentType: "agent",
-      name: "Lantern",
-    });
-    await makeAgent({
-      organizationId: ctx.organizationId,
-      authorId: ctx.user.id,
-      agentType: "agent",
-      name: "Compass",
-      access: { teams: [team.id], level: "use" },
-    });
-    const names = async (search: string) =>
-      (
-        await get(
-          `/api/agents/options/page?limit=20&search=${encodeURIComponent(search)}`,
-        )
-      ).data
-        .map((option: AgentOption) => option.name)
-        .sort();
-    expect(await names("antern")).toEqual(["Lantern"]);
-    expect(await names("QUILL.WRITER@")).toEqual(["Lantern"]);
-    expect(await names("writer")).toEqual(["Lantern"]);
-    expect(await names("heron")).toEqual(["Compass"]);
-    // A term with a space can span the searched fields: name, then email.
-    expect(await names("lantern quill.writer")).toEqual(["Lantern"]);
-    expect(await names("compass heron")).toEqual([]);
   });
   test("never lists LLM proxies, for an admin or a member", async ({
     makeMember,

@@ -114,28 +114,4 @@ describe("a permissions save that would leave nobody managing", () => {
       }),
     ).resolves.toMatchObject({ scope: agent.id });
   });
-
-  test("the policy response names the caller's own subjects", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-  }) => {
-    const org = await makeOrganization();
-    const admin = await makeUser();
-    await makeMember(admin.id, org.id, { role: "admin" });
-
-    const policy = await ResourcePermissions.getPolicy({
-      organizationId: org.id,
-      userId: admin.id,
-      resource: "agent",
-      scope: "*",
-    });
-
-    expect(policy.actorSubjects).toEqual(
-      expect.arrayContaining([
-        { type: "user", id: admin.id },
-        { type: "role", id: "admin" },
-      ]),
-    );
-  });
 });

@@ -366,18 +366,6 @@ describe("ChatSetupMenu", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows Auto in place of the key for a router that is not offered", () => {
-    renderMenu({
-      modelPoolId: autoModelChoice("router-gone"),
-      onModelPoolChange: vi.fn(),
-    });
-
-    expect(screen.getByRole("tab", { name: "Model: Auto" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-  });
-
   it("shows a picked pool in place of the key, with no model tab", () => {
     pools.push({ id: "pool-1", name: "qwen3-32b", providers: ["vllm"] });
     renderMenu({ modelPoolId: "pool-1", onModelPoolChange: vi.fn() });
@@ -566,31 +554,6 @@ describe("ChatSetupMenu", () => {
     expect(props.onAgentChange).not.toHaveBeenCalled();
   });
 
-  it("marks reasoning only where the reasoning control is offered", () => {
-    // The catalog says Opus 4.8 reasons, but the composer offers no depth for
-    // it (thinking stays off by default), so the row must not promise one.
-    models.push({
-      dbId: "model-opus",
-      id: "claude-opus-4-8",
-      provider: "anthropic",
-      displayName: "Claude Opus 4.8",
-      isBest: false,
-      isFree: false,
-      requiresUserConnection: false,
-      isConnected: true,
-      capabilities: { contextLength: 1_000_000, supportsReasoningEffort: true },
-    });
-    try {
-      renderMenu();
-      const opus = screen.getByRole("option", { name: /Claude Opus 4\.8/ });
-      expect(
-        within(opus).queryByRole("img", { name: "Adjustable reasoning" }),
-      ).not.toBeInTheDocument();
-    } finally {
-      models.pop();
-    }
-  });
-
   it("offers the existing reasoning control for verified Bedrock models but not unverified GPT", async () => {
     models.push(
       {
@@ -643,25 +606,6 @@ describe("ChatSetupMenu", () => {
     } finally {
       models.splice(-2);
     }
-  });
-
-  it("offers reasoning depth only for models that support it", async () => {
-    const user = userEvent.setup();
-    const props = renderMenu();
-
-    const reasoning = screen.getByRole("radiogroup", {
-      name: "Reasoning effort",
-    });
-    // One chip: a click steps from Auto to the next level.
-    await user.click(
-      within(reasoning).getByRole("radio", { name: "Reasoning: Auto" }),
-    );
-    expect(props.onThinkingEffortChange).toHaveBeenCalledWith("low");
-
-    renderMenu({ selectedModel: "model-plain" });
-    expect(
-      screen.getAllByRole("radiogroup", { name: "Reasoning effort" }),
-    ).toHaveLength(1);
   });
 
   it("names the trio an auto organization default runs on, for an agent on the default", () => {

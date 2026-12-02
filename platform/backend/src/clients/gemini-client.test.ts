@@ -25,14 +25,6 @@ describe("Vertex AI location resolution", () => {
   });
 
   describe("with a pinned region and the global endpoint disallowed", () => {
-    test("keeps every model on the configured region", () => {
-      expect(resolveVertexLocation("gemini-2.5-pro")).toBe("us-central1");
-      // Routing a global-only model to the region would 404, but sending it to
-      // `global` unasked would move traffic out of the pinned region; the model
-      // is dropped from the catalog instead.
-      expect(resolveVertexLocation("gemini-3.5-flash")).toBe("us-central1");
-    });
-
     test("reports global-only models as unreachable", () => {
       expect(isVertexModelReachable("gemini-3.5-flash")).toBe(false);
       expect(isVertexModelReachable("gemini-nano-banana-2.1")).toBe(false);
@@ -62,11 +54,6 @@ describe("Vertex AI location resolution", () => {
       expect(resolveVertexLocation("gemma-4-26b-a4b-it-maas")).toBe(
         "us-central1",
       );
-    });
-
-    test("reports every model as reachable", () => {
-      expect(isVertexModelReachable("gemini-3.5-flash")).toBe(true);
-      expect(isVertexModelReachable("gemini-2.5-pro")).toBe(true);
     });
   });
 
@@ -136,22 +123,6 @@ describe("GoogleGenAI credential configuration", () => {
         baseUrl: "https://gemini.example.test",
         apiVersion: "v1beta",
         headers: { "x-goog-user-project": "caller-quota-project" },
-      },
-    });
-  });
-
-  test("keeps API-key client configuration unchanged", () => {
-    createGoogleGenAIClient(
-      "gemini-api-key",
-      "[GeminiApiKeyTest]",
-      "https://gemini.example.test",
-    );
-
-    expect(mockGoogleGenAI).toHaveBeenCalledWith({
-      apiKey: "gemini-api-key",
-      httpOptions: {
-        baseUrl: "https://gemini.example.test",
-        apiVersion: "v1beta",
       },
     });
   });

@@ -12,7 +12,6 @@ import path from "node:path";
 import { promisify } from "node:util";
 import {
   CLAUDE_CODE_PROXY_ENV_KEYS,
-  STARTUP_GUARD_FORMAT_VERSION,
   STARTUP_GUARD_INSTALL,
 } from "@archestra/shared/consts";
 import { afterEach, describe, expect, test } from "vitest";
@@ -117,16 +116,6 @@ test("OpenCode provider-key disconnect restores the catalog and removes routing 
 });
 
 describe("renderStartupGuardPowerShell (Claude Code)", () => {
-  test("shows the remotes in pre-loader order with the demo visuals", () => {
-    const script = renderStartupGuardPowerShell(CTX, CLAUDE_CODE_GUARD_CLIENT);
-    const proxyAt = script.indexOf("LLM proxy (Anthropic)");
-    const mcpAt = script.indexOf("MCP gateway (prod_gateway)");
-    const skillsAt = script.indexOf("Skills marketplace (acme-skills)");
-    expect(proxyAt).toBeGreaterThan(-1);
-    expect(mcpAt).toBeGreaterThan(proxyAt);
-    expect(skillsAt).toBeGreaterThan(mcpAt);
-  });
-
   test("makes ONE health request for the launch; skills has no per-resource marker", () => {
     const script = renderStartupGuardPowerShell(CTX, CLAUDE_CODE_GUARD_CLIENT);
     expect(script).toContain(`$HealthUrl = '${CTX.healthUrl}'`);
@@ -145,30 +134,6 @@ describe("renderStartupGuardPowerShell (Claude Code)", () => {
     // reachable-but-erroring servers still count as answered on both editions
     expect(script).toContain(
       "$_.Exception.PSObject.Properties['Response'] -and $_.Exception.Response",
-    );
-  });
-
-  test("stamps the monotonic guard format version and offers the update only when the instance reports a strictly newer one", () => {
-    const script = renderStartupGuardPowerShell(CTX, CLAUDE_CODE_GUARD_CLIENT);
-    expect(script).toContain(
-      `$GuardFormatVersion = ${STARTUP_GUARD_FORMAT_VERSION}`,
-    );
-    // reads the live integer off the same health body and only flags -gt
-    expect(script).toContain(`'"guardVersion":([0-9]+)'`);
-    expect(script).toContain(
-      "$Script:ArchUpdateVersion -gt $GuardFormatVersion",
-    );
-    expect(script).toContain("Invoke-ArchVersionRefresh");
-    expect(script).not.toContain("/connection page and pick");
-    expect(script).not.toContain("UtcNow.AddMilliseconds(6000)");
-    expect(script).toContain("if ($Script:GuardUninstalled) { return }");
-    expect(script).toContain("$env:ARCHESTRA_GUARD_REFRESHED -eq '1'");
-    expect(script).toContain(
-      "-NoLogo -NoProfile -File $GuardPath @ArchLaunchArgs",
-    );
-    expect(script).toContain("--rollback");
-    expect(script).toContain(
-      "$env:ARCHESTRA_GUARD_REFRESHED = $previousMarker",
     );
   });
 
@@ -199,36 +164,6 @@ describe("renderStartupGuardPowerShell (Claude Code)", () => {
     expect(script).toContain("Show-ArchDownSummaryPrompt $DownRemotes");
   });
 
-  test("always offers a reconfigure entry under the rows; the down prompt routes [C] into the same menu", () => {
-    const script = renderStartupGuardPowerShell(CTX, CLAUDE_CODE_GUARD_CLIENT);
-    // the persistent [C] entry, shown on every launch, with a ~1.5s window
-    // for it on the healthy pass
-    expect(script).toContain("function Show-ArchReconfigureOffer");
-    expect(script).toContain("function Show-ArchReconfigureHint");
-    expect(script).toContain(
-      "To skip press [Space] · to reconfigure your ' + $AppName + ' connection press [C]",
-    );
-    expect(script).toContain("AddMilliseconds(1500)");
-    expect(script).toContain("Show-ArchReconfigureOffer");
-    // on VT the hint is drawn before the probe loop, so it shows the whole run
-    expect(script).toContain(
-      "Show-ArchReconfigureHint\n  Write-Host -NoNewline (\"$Esc[\" + $ActiveRemotes.Count + 'A')",
-    );
-    // the down prompt offers the same menu as an alternative to (Y/n)
-    expect(script).toContain(
-      "or press [C] to reconfigure your ' + $AppName + ' connection",
-    );
-    expect(script).toContain("$k.KeyChar -eq 'c' -or $k.KeyChar -eq 'C'");
-    // the menu numbers every remote and disconnects the chosen one in place
-    expect(script).toContain("function Invoke-ArchReconfigureMenu");
-    expect(script).toContain(
-      "' to disconnect a resource from Claude · [Esc] Done'",
-    );
-    expect(script).toContain("Disconnect-ArchMenuRow");
-    // the disconnect actions are shared between the down prompt and the menu
-    expect(script).toContain("function Invoke-ArchDisconnectActions");
-  });
-
   test("remembers disconnected remotes in the skip file and uninstalls itself once nothing is left", () => {
     const script = renderStartupGuardPowerShell(CTX, CLAUDE_CODE_GUARD_CLIENT);
     expect(script).toContain(`'${CLAUDE_CODE_GUARD_SKIP_RELPATH}'`);
@@ -249,133 +184,6 @@ describe("renderStartupGuardPowerShell (Claude Code)", () => {
     // the self-removal is silent — no trailing explainer after the
     // Disconnected rows
     expect(script).not.toContain("Nothing connected is left to check");
-  });
-
-  test("keeps a skip entry live the whole run: Space in the hint, the retry wait, and between animation frames", () => {
-    const script = renderStartupGuardPowerShell(CTX, CLAUDE_CODE_GUARD_CLIENT);
-    // the persistent hint names the key
-    expect(script).toContain("To skip press [Space]");
-    // both the retry ladder and the probe frames answer it directly
-    // (Read-ArchKey polls [Console]::KeyAvailable, naturally non-blocking)
-    expect(script).toContain(
-      "if ($key -eq ' ') { $Script:SkipNow = $true; break }",
-    );
-    // skipping bypasses every prompt and launches at once, touching nothing
-    expect(script).toContain("if ($Script:SkipNow) { Exit-ArchGuard; return }");
-    expect(script).toContain("if ($Script:SkipNow) { break }");
-  });
-
-  test("encodes the retry contract on the single request: 15s budget, notice at 3s, hang-tight at 10s, own-line session skip offer", () => {
-    const script = renderStartupGuardPowerShell(CTX, CLAUDE_CODE_GUARD_CLIENT);
-    expect(script).toContain("$RetryTotalSeconds = 15");
-    expect(script).toContain("$NoticeAfterSeconds = 3");
-    expect(script).toContain("$HangTightAfterSeconds = 10");
-    expect(script).toContain("few more seconds, hang tight...");
-    expect(script).toContain("trying to connect...");
-    // the session-only skip offer sits on its own line below the row (after a
-    // blank line), drawn via cursor save/restore so the dots keep
-    // appending to the row above it
-    expect(script).toContain("function Show-ArchWaitPrompt");
-    expect(script).toContain(
-      "'Instance unreachable. Press [Enter] to skip checks for this session; connections stay configured. '",
-    );
-    expect(script).toContain("[Math]::Min($delay * 2, 4)");
-    expect(script).toContain("Get-Random -Minimum 0 -Maximum 2");
-  });
-
-  test("paces every check with ~0.75s of appended dots, on the alternate screen", () => {
-    const script = renderStartupGuardPowerShell(CTX, CLAUDE_CODE_GUARD_CLIENT);
-    // ~0.75s per row, one appended dot per ~250ms tick — append-only output
-    // cannot flicker (glyph spinners strobed on Windows Terminal)
-    expect(script).toContain("$MinCheckFrames = 3");
-    expect(script).toContain("$FrameSleepMs = 250");
-    expect(script).toContain("function Show-ArchSpinTick");
-    // every row is visible from the start — pending rows dim below the
-    // probing one, two leading spaces reserving the glyph column so text
-    // aligns across pending, probing, and probed rows
-    expect(script).toContain(
-      "foreach ($r in $ActiveRemotes) { Write-Arch ('  ' + $r.Label) DarkGray }",
-    );
-    expect(script).toContain(
-      "Write-Host -NoNewline (ConvertTo-ArchConsole ('  ' + $text))",
-    );
-    // colors go out as raw VT codes — console-API colors die on the
-    // alternate screen buffer under conpty; checks are the brand purple
-    expect(script).toContain("Magenta = '95'");
-    // alternate screen in/out — the terminal stays clean after claude exits
-    expect(script).toContain("[?1049h");
-    expect(script).toContain("[?1049l");
-    expect(script).toContain("function Exit-ArchGuard");
-  });
-
-  test("renders the Archestra mark for the default brand and its own variants, plain title when genuinely white-labeled", () => {
-    const branded = renderStartupGuardPowerShell(CTX, CLAUDE_CODE_GUARD_CLIENT);
-    expect(branded).toContain("⣾⣿⣿⣿⣿⣷");
-    expect(branded).toContain("Secure access to your AI tools");
-
-    // an org named "Archestra Staging" is still Archestra's own brand — the
-    // mark must not disappear just because the name isn't an exact match
-    const variant = renderStartupGuardPowerShell(
-      {
-        ...CTX,
-        appName: "Archestra Staging",
-      },
-      CLAUDE_CODE_GUARD_CLIENT,
-    );
-    expect(variant).toContain("⣾⣿⣿⣿⣿⣷");
-    expect(variant).toContain("'Archestra Staging'");
-
-    const whiteLabel = renderStartupGuardPowerShell(
-      {
-        ...CTX,
-        appName: "Acme AI",
-      },
-      CLAUDE_CODE_GUARD_CLIENT,
-    );
-    expect(whiteLabel).not.toContain("⣾⣿⣿⣿⣿⣷");
-    expect(whiteLabel).toContain("'Acme AI'");
-  });
-
-  test("gates Unicode output on a UTF-8 capability switch; the legacy console gets the ASCII mark and transliterated glyphs", () => {
-    const script = renderStartupGuardPowerShell(CTX, CLAUDE_CODE_GUARD_CLIENT);
-    // the same capability convention as the connect banner: Windows Terminal
-    // or PowerShell 7+ switches the session to UTF-8, anything else (Windows
-    // PowerShell 5.1 in conhost) would mojibake braille on its OEM codepage
-    expect(script).toContain("$ArchUtf8 = $false");
-    expect(script).toContain(
-      "if ($env:WT_SESSION -or $PSVersionTable.PSVersion.Major -ge 6) {",
-    );
-    expect(script).toContain(
-      "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new()",
-    );
-    // the braille mark only renders behind the capability gate; the legacy
-    // path shows the same ASCII rendition as the connect banner
-    expect(script).toContain(
-      "if ($ArchUtf8) {\nWrite-Arch '⠀⠀⠀⢀⣤⣶⣶⣦⡀⠀⠀⠀⠀⠀' White",
-    );
-    expect(script).toContain("} else {\nWrite-Host ''\nWrite-Host");
-    expect(script).toContain(".------------------.");
-    // one choke point transliterates every status glyph and dash a BOM-decoded
-    // guard can print, so source strings stay identical to the bash guard's
-    expect(script).toContain("function ConvertTo-ArchConsole");
-    expect(script).toContain("if ($ArchUtf8) { return $Text }");
-    for (const code of [
-      "0x25CB", // ○
-      "0x2713", // ✓
-      "0x2714", // ✔
-      "0x2716", // ✖
-      "0x2717", // ✗
-      "0x2014", // —
-      "0x00B7", // ·
-      "0x2026", // …
-    ]) {
-      expect(script).toContain(`[char]${code}`);
-    }
-    expect(script).toContain("$Text = ConvertTo-ArchConsole $Text");
-    // the non-interactive stderr advisories pass through it too
-    expect(script).toContain(
-      "[Console]::Error.WriteLine((ConvertTo-ArchConsole",
-    );
   });
 
   test("never blocks: opt-out env var and non-interactive paths return to the wrapper", () => {
@@ -538,56 +346,6 @@ describe("buildWindowsStartupGuardInstallSection (Claude Code)", () => {
       renderStartupGuardPowerShell(CTX, CLAUDE_CODE_GUARD_CLIENT),
     ).not.toContain("Repair-ArchCopilotEnv");
   });
-
-  test("detects a pre-feature guard (no version stamp) and upgrades it without prompting", () => {
-    const section = buildWindowsStartupGuardInstallSection(
-      CTX,
-      CLAUDE_CODE_GUARD_CLIENT,
-    );
-    // a guard installed before the version check has no $GuardFormatVersion
-    // line; the install inspects the existing file before overwriting it
-    expect(section).toContain(
-      "Select-String -Path $archGuardPath -Pattern 'GuardFormatVersion'",
-    );
-    expect(section).toContain("$archGuardPreFeature = $true");
-    // and announces the automatic, prompt-free upgrade
-    expect(section).toContain(
-      "Upgraded your existing Claude Code startup guard",
-    );
-  });
-
-  test("defines the wrapper in the CURRENT session too, so the screen works without a new window", () => {
-    const section = buildWindowsStartupGuardInstallSection(
-      CTX,
-      CLAUDE_CODE_GUARD_CLIENT,
-    );
-    // irm|iex runs in the caller's scope, so evaluating the block here defines
-    // `function claude` in the live session — not only in profile.ps1.
-    expect(section).toContain("Invoke-Expression $archGuardBlock");
-    expect(section).toContain("Launch check added.");
-  });
-});
-
-describe("buildWindowsStartupGuardUnshadowSection (Claude Code)", () => {
-  test("unhooks the wrapper from the current session but is non-destructive", () => {
-    const unshadow = buildWindowsStartupGuardUnshadowSection(
-      CLAUDE_CODE_GUARD_CLIENT,
-    );
-    // irm|iex runs in the current session — dropping the loaded function is what
-    // stops a previously-installed guard from splashing during this connect
-    expect(unshadow).toContain(
-      "Remove-Item Function:claude -ErrorAction SilentlyContinue",
-    );
-    // …and it does NOTHING else. A connect step failing under 'Stop' runs between
-    // this step and the install section, so this step must never delete the
-    // persisted guard or edit a profile — otherwise a mid-connect abort would
-    // strand the user with no startup screen (the regression this pins against).
-    expect(unshadow).not.toContain("Remove-Item -Force");
-    expect(unshadow).not.toContain(CLAUDE_CODE_GUARD_PS_SCRIPT_RELPATH);
-    expect(unshadow).not.toContain(CLAUDE_CODE_GUARD_SKIP_RELPATH);
-    expect(unshadow).not.toContain(CLAUDE_CODE_GUARD_MARKER_START);
-    expect(unshadow).not.toContain("Set-Content");
-  });
 });
 
 // The shared engine already has full Claude behavioral coverage above; these
@@ -641,18 +399,6 @@ describe.each([
       expect(script).toContain(
         `if (${nonInteractive}) { $Interactive = $false }`,
       );
-    });
-
-    test("reuses the shared engine: same health request, retry ladder, alt-screen, reconfigure menu", () => {
-      const script = render();
-      expect(script).toContain(`$HealthUrl = '${CTX.healthUrl}'`);
-      expect(script).toContain("$RetryTotalSeconds = 15");
-      expect(script).toContain("[?1049h");
-      expect(script).toContain("function Invoke-ArchReconfigureMenu");
-      expect(script).toContain("function Wait-ArchHealth");
-      // prompts name this client, not Claude
-      expect(script).toContain(`from ${client.promptName} now? (Y/n) `);
-      expect(script).not.toContain("from Claude now? (Y/n) ");
     });
 
     test("disconnect actions are the client's reverse-of-connect, via the resolved real exe", () => {

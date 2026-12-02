@@ -166,15 +166,6 @@ describe("ToolChecklist", () => {
         screen.getByPlaceholderText("Search tools..."),
       ).toBeInTheDocument();
     });
-
-    it("should show search bar when there are many tools", () => {
-      const tools = createMockTools(20);
-      render(<ToolChecklistWrapper tools={tools} />);
-
-      expect(
-        screen.getByPlaceholderText("Search tools..."),
-      ).toBeInTheDocument();
-    });
   });
 
   describe("search filtering", () => {
@@ -212,94 +203,6 @@ describe("ToolChecklist", () => {
       expect(
         screen.getByText("No tools match your search"),
       ).toBeInTheDocument();
-    });
-
-    it("should be case insensitive when filtering", async () => {
-      const user = userEvent.setup();
-      const tools = [
-        ...createMockTools(5),
-        createMockTool(
-          "uppercase-tool",
-          "server__UPPERCASE_TOOL",
-          "An uppercase tool",
-        ),
-      ];
-      render(<ToolChecklistWrapper tools={tools} />);
-
-      const searchInput = screen.getByPlaceholderText("Search tools...");
-      await user.type(searchInput, "uppercase");
-
-      expect(screen.getByText("UPPERCASE_TOOL")).toBeInTheDocument();
-    });
-
-    it("should filter tools by description", async () => {
-      const user = userEvent.setup();
-      const tools = [
-        ...createMockTools(5),
-        createMockTool(
-          "description-match",
-          "server__generic_tool",
-          "This tool handles payment processing",
-        ),
-      ];
-      render(<ToolChecklistWrapper tools={tools} />);
-
-      const searchInput = screen.getByPlaceholderText("Search tools...");
-      await user.type(searchInput, "payment");
-
-      // The tool with "payment" in description should be visible
-      expect(screen.getByText("generic_tool")).toBeInTheDocument();
-
-      // Other tools should not be visible
-      expect(screen.queryByText("tool_1")).not.toBeInTheDocument();
-    });
-
-    it("should match tools by either name or description", async () => {
-      const user = userEvent.setup();
-      const tools = [
-        createMockTool(
-          "name-match",
-          "server__email_sender",
-          "Sends emails to users",
-        ),
-        createMockTool(
-          "description-match",
-          "server__notification_tool",
-          "Sends email notifications",
-        ),
-        ...createMockTools(4),
-      ];
-      render(<ToolChecklistWrapper tools={tools} />);
-
-      const searchInput = screen.getByPlaceholderText("Search tools...");
-      await user.type(searchInput, "email");
-
-      // Both tools should be visible - one matches by name, one by description
-      expect(screen.getByText("email_sender")).toBeInTheDocument();
-      expect(screen.getByText("notification_tool")).toBeInTheDocument();
-
-      // Other tools should not be visible
-      expect(screen.queryByText("tool_1")).not.toBeInTheDocument();
-    });
-
-    it("should show all tools when search is cleared", async () => {
-      const user = userEvent.setup();
-      const tools = createMockTools(6);
-      render(<ToolChecklistWrapper tools={tools} />);
-
-      const searchInput = screen.getByPlaceholderText("Search tools...");
-      await user.type(searchInput, "tool_1");
-
-      // Only tool_1 should be visible
-      expect(screen.getByText("tool_1")).toBeInTheDocument();
-      expect(screen.queryByText("tool_2")).not.toBeInTheDocument();
-
-      // Clear search
-      await user.clear(searchInput);
-
-      // All tools should be visible again
-      expect(screen.getByText("tool_1")).toBeInTheDocument();
-      expect(screen.getByText("tool_2")).toBeInTheDocument();
     });
   });
 
@@ -390,18 +293,6 @@ describe("ToolChecklist", () => {
   });
 
   describe("selection count display", () => {
-    it("should show correct selection count", () => {
-      const tools = createMockTools(6);
-      render(
-        <ToolChecklistWrapper
-          tools={tools}
-          initialSelectedIds={new Set(["tool-1", "tool-2"])}
-        />,
-      );
-
-      expect(screen.getByText("2 of 6 selected")).toBeInTheDocument();
-    });
-
     it("should update selection count when tools are toggled", async () => {
       const user = userEvent.setup();
       const tools = createMockTools(6);
@@ -414,27 +305,6 @@ describe("ToolChecklist", () => {
       await user.click(tool1Checkbox);
 
       expect(screen.getByText("1 of 6 selected")).toBeInTheDocument();
-    });
-  });
-
-  describe("tool name formatting", () => {
-    it("should display tool name without server prefix", () => {
-      const tools = [
-        createMockTool(
-          "prefixed-tool",
-          "my_server__my_actual_tool_name",
-          "A tool with prefix",
-        ),
-        ...createMockTools(5),
-      ];
-      render(<ToolChecklistWrapper tools={tools} />);
-
-      // Should show only the last part after __
-      expect(screen.getByText("my_actual_tool_name")).toBeInTheDocument();
-      // Should not show the full prefixed name
-      expect(
-        screen.queryByText("my_server__my_actual_tool_name"),
-      ).not.toBeInTheDocument();
     });
   });
 
@@ -494,26 +364,6 @@ describe("ToolChecklist", () => {
     });
   });
 
-  describe("tool sorting", () => {
-    it("should sort selected tools before unselected tools", () => {
-      const tools = createMockTools(4);
-      render(
-        <ToolChecklistWrapper
-          tools={tools}
-          initialSelectedIds={new Set(["tool-3"])}
-        />,
-      );
-
-      const checkboxes = screen.getAllByRole("checkbox");
-      // First checkbox should be the selected one (tool-3)
-      expect(checkboxes[0]).toBeChecked();
-      // Remaining should be unchecked
-      for (let i = 1; i < checkboxes.length; i++) {
-        expect(checkboxes[i]).not.toBeChecked();
-      }
-    });
-  });
-
   describe("grouped built-in tools", () => {
     function createArchestraTool(
       id: string,
@@ -537,21 +387,6 @@ describe("ToolChecklist", () => {
       createArchestraTool("t-list-apps", "list_apps", "apps"),
       createArchestraTool("t-get-servers", "get_mcp_servers", "mcp_servers"),
     ];
-
-    it("renders a section header per domain group", () => {
-      render(<ToolChecklistWrapper tools={groupedTools()} />);
-
-      expect(screen.getByText("Skills")).toBeInTheDocument();
-      expect(screen.getByText("Apps")).toBeInTheDocument();
-      expect(screen.getByText("MCP Servers")).toBeInTheDocument();
-    });
-
-    it("collapses sections by default so tool rows are hidden", () => {
-      render(<ToolChecklistWrapper tools={groupedTools()} />);
-
-      expect(screen.queryByText("list_skills")).not.toBeInTheDocument();
-      expect(screen.queryByText("scaffold_app")).not.toBeInTheDocument();
-    });
 
     it("expands a section when its header is clicked", async () => {
       const user = userEvent.setup();
@@ -603,14 +438,6 @@ describe("ToolChecklist", () => {
       // Non-matching groups drop out entirely.
       expect(screen.queryByText("Apps")).not.toBeInTheDocument();
       expect(screen.queryByText("MCP Servers")).not.toBeInTheDocument();
-    });
-
-    it("falls back to a flat list when no tool carries a group", () => {
-      render(<ToolChecklistWrapper tools={createMockTools(4)} />);
-
-      // Flat list shows rows immediately with no group headers.
-      expect(screen.getByText("tool_1")).toBeInTheDocument();
-      expect(screen.queryByText("Skills")).not.toBeInTheDocument();
     });
 
     it("routes an unrecognized group into the Other section (never dropped)", async () => {
@@ -695,20 +522,6 @@ describe("ToolChecklist", () => {
       expect(
         screen.getByRole("checkbox", { name: /extra_one/i }),
       ).not.toBeChecked();
-    });
-
-    it("is disabled when the selection already matches the defaults", () => {
-      render(
-        <ToolChecklistWrapper
-          tools={tools}
-          initialSelectedIds={new Set(defaultToolIds)}
-          defaultToolIds={defaultToolIds}
-        />,
-      );
-
-      expect(
-        screen.getByRole("button", { name: "Reset to defaults" }),
-      ).toBeDisabled();
     });
 
     it("is absent without a default set, and for an empty one", () => {

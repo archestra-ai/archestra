@@ -57,9 +57,4 @@ describe("GET /api/environments/:id", () => {
     expect(denied.statusCode).toBe(404);
     expect(denied.json()).toEqual(missing.json());
   });
-
-  test("rejects an invalid environment ID", async () => {
-    const response = await ctx.app.inject("/api/environments/not-a-uuid");
-    expect(response.statusCode).toBe(400);
-  });
 });

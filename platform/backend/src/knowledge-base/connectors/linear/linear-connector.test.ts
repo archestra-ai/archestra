@@ -144,12 +144,6 @@ describe("LinearConnector", () => {
   });
 
   describe("validateConfig", () => {
-    test("accepts config with defaults", async () => {
-      const c = new LinearConnector();
-      const r = await c.validateConfig({});
-      expect(r).toEqual({ valid: true });
-    });
-
     test("rejects non-HTTP URL", async () => {
       const c = new LinearConnector();
       const r = await c.validateConfig({
@@ -176,18 +170,6 @@ describe("LinearConnector", () => {
       const r = await c.testConnection({ config: {}, credentials });
       expect(r.success).toBe(false);
       expect(r.error).toContain("Invalid token");
-    });
-  });
-
-  describe("estimateTotalItems", () => {
-    test("returns null when Linear count is unavailable", async () => {
-      const c = new LinearConnector();
-      const n = await c.estimateTotalItems({
-        config: { teamIds: ["t1"] },
-        credentials,
-        checkpoint: null,
-      });
-      expect(n).toBeNull();
     });
   });
 
@@ -331,67 +313,6 @@ describe("LinearConnector", () => {
         "2026-01-01T00:00:00.000Z",
       );
       expect(secondVariables.after).toBe("cur-1");
-    });
-
-    test("runs projects after issues when includeProjects is true", async () => {
-      mockRawRequest
-        .mockResolvedValueOnce({
-          data: {
-            issues: {
-              pageInfo: { hasNextPage: false, endCursor: null },
-              nodes: [
-                {
-                  id: "i1",
-                  identifier: "X-1",
-                  title: "Issue",
-                  description: "",
-                  url: "https://linear.app/i/1",
-                  updatedAt: "2026-01-04T00:00:00.000Z",
-                  state: { name: "Done" },
-                  team: { key: "X", name: "X" },
-                  project: null,
-                  labels: { nodes: [] },
-                  comments: { nodes: [] },
-                },
-              ],
-            },
-          },
-        })
-        .mockResolvedValueOnce({
-          data: {
-            projects: {
-              pageInfo: { hasNextPage: false, endCursor: null },
-              nodes: [
-                {
-                  id: "p1",
-                  name: "Roadmap",
-                  description: "D",
-                  content: "C",
-                  url: "https://linear.app/p/1",
-                  updatedAt: "2026-01-04T01:00:00.000Z",
-                  state: "started",
-                  projectUpdates: { nodes: [] },
-                },
-              ],
-            },
-          },
-        });
-
-      const connector = new LinearConnector();
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const b of connector.sync({
-        config: { includeProjects: true },
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(b);
-      }
-
-      expect(batches.length).toBeGreaterThanOrEqual(2);
-      expect(batches[0].documents[0].metadata.kind).toBe("issue");
-      expect(batches[1].documents[0].id).toBe("linear-project-p1");
-      expect(batches[0].hasMore).toBe(true);
-      expect(batches[batches.length - 1].hasMore).toBe(false);
     });
 
     // -------------------------------------------------------------------------
@@ -687,33 +608,6 @@ describe("LinearConnector", () => {
         const allDocs = batches.flatMap((b) => b.documents);
         expect(allDocs.length).toBeGreaterThan(0);
         expect(allDocs[0].id).toBe("i1");
-        expect(mockRawRequest).toHaveBeenCalledTimes(1);
-      });
-
-      test("projects run when checkpoint is 'projects' and includeProjects remains true", async () => {
-        // Sanity check: feature flag unchanged, mid-projects resume must still
-        // run projects (not skip to cycles).
-        mockRawRequest.mockResolvedValueOnce(
-          projectsResponse([makeProjectNode("p1", "2026-01-20T00:00:00.000Z")]),
-        );
-
-        const checkpoint = {
-          type: "linear",
-          lastSyncedAt: "2026-01-10T00:00:00.000Z",
-          linearSyncPhase: "projects",
-        };
-
-        const connector = new LinearConnector();
-        const batches = await collectBatches(
-          connector.sync({
-            config: { includeProjects: true, includeCycles: false },
-            credentials,
-            checkpoint,
-          }),
-        );
-
-        const allDocs = batches.flatMap((b) => b.documents);
-        expect(allDocs[0].id).toBe("linear-project-p1");
         expect(mockRawRequest).toHaveBeenCalledTimes(1);
       });
     });

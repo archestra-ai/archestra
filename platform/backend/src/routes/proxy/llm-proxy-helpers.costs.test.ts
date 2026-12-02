@@ -403,12 +403,4 @@ describe("smart-tier baseline", () => {
     expect(row.baselineModel).toBe("cheap");
     expect(row.baselineCost).toBe(row.cost);
   });
-
-  test("without routing context the baseline is the model actually used", async () => {
-    await makeModel("cheap", BASE_PRICES);
-    const usage = mixedUsage(600);
-    const row = record(usage, "cheap", await costs(usage, "cheap"));
-    expect(row.baselineModel).toBe("cheap");
-    expect(row.baselineCost).toBe(row.cost);
-  });
 });

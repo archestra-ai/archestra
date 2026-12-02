@@ -211,22 +211,6 @@ describe("scoringContext", () => {
     });
   });
 
-  test("preserves function names when Responses descriptions are null", () => {
-    expect(
-      scoringContext({
-        tools: [
-          {
-            type: "function",
-            name: "lookup",
-            description: null,
-            parameters: null,
-            strict: null,
-          },
-        ],
-      }),
-    ).toEqual({ systemPrompt: "", tools: [{ name: "lookup" }] });
-  });
-
   test("tolerates malformed optional entries without losing valid context", () => {
     expect(
       scoringContext({

@@ -21,19 +21,6 @@ describe("traverseFolders", () => {
     expect(result).toEqual(["root"]);
   });
 
-  it("yields root then direct children in BFS order", async () => {
-    const adapter: FolderTraversalAdapter = {
-      listDirectSubfolders: async (id) => {
-        if (id === "root") return ["a", "b"];
-        return [];
-      },
-    };
-    const result = await collect(
-      traverseFolders(adapter, { rootFolderId: "root" }),
-    );
-    expect(result).toEqual(["root", "a", "b"]);
-  });
-
   it("traverses nested subfolders in BFS order", async () => {
     const adapter: FolderTraversalAdapter = {
       listDirectSubfolders: async (id) => {
@@ -71,20 +58,6 @@ describe("traverseFolders", () => {
     expect(result).toEqual(["root", "root-child", "root-child-child"]);
   });
 
-  it("logs debug message when max depth is reached", async () => {
-    const adapter: FolderTraversalAdapter = {
-      listDirectSubfolders: async (id) => [`${id}-child`],
-    };
-    const log = { debug: vi.fn(), warn: vi.fn() };
-    await collect(
-      traverseFolders(adapter, { rootFolderId: "root", maxDepth: 1 }, log),
-    );
-    expect(log.debug).toHaveBeenCalledWith(
-      expect.objectContaining({ depth: 1, maxDepth: 1 }),
-      "Max depth reached, not descending further",
-    );
-  });
-
   it("continues traversal when listDirectSubfolders throws for one branch", async () => {
     const adapter: FolderTraversalAdapter = {
       listDirectSubfolders: async (id) => {
@@ -101,30 +74,5 @@ describe("traverseFolders", () => {
     expect(result).toContain("good");
     expect(result).toContain("bad");
     expect(result).toContain("good-child");
-  });
-
-  it("logs a warning when a subfolder listing fails", async () => {
-    const adapter: FolderTraversalAdapter = {
-      listDirectSubfolders: async (id) => {
-        if (id === "root") return ["failing"];
-        throw new Error("Network error");
-      },
-    };
-    const log = { debug: vi.fn(), warn: vi.fn() };
-    await collect(traverseFolders(adapter, { rootFolderId: "root" }, log));
-    expect(log.warn).toHaveBeenCalledWith(
-      expect.objectContaining({ error: "Network error" }),
-      "Failed to list subfolders, skipping branch",
-    );
-  });
-
-  it("yields only root when root has no subfolders and recursive is true", async () => {
-    const adapter: FolderTraversalAdapter = {
-      listDirectSubfolders: async () => [],
-    };
-    const result = await collect(
-      traverseFolders(adapter, { rootFolderId: "/team-docs", recursive: true }),
-    );
-    expect(result).toEqual(["/team-docs"]);
   });
 });

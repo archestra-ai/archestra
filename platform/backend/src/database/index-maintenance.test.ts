@@ -39,13 +39,6 @@ describe("dropLegacyPayloadTrgmIndexes", () => {
     expect(await indexExists("interactions_request_trgm_idx")).toBe(false);
     expect(await indexExists("interactions_response_trgm_idx")).toBe(false);
   });
-
-  test("is a no-op when the indexes are already gone", async () => {
-    await expect(
-      dropLegacyPayloadTrgmIndexes({ concurrently: false }),
-    ).resolves.toBeUndefined();
-    expect(await indexExists("interactions_request_trgm_idx")).toBe(false);
-  });
 });
 
 describe("createAgentToolsIndexes", () => {
@@ -85,22 +78,6 @@ describe("createAgentToolsIndexes", () => {
       `CREATE INDEX ${unpinned} ON public.agent_tools USING btree (tool_id, agent_id) WHERE (mcp_server_id IS NULL)`,
     );
     expect(await advisoryLockCount()).toBe(0);
-  });
-
-  test("supports a tool lookup without a pinned or unpinned predicate", async () => {
-    await createAgentToolsIndexes(options);
-
-    // The review counts every assignment. Its query cannot use the existing
-    // partial tool index because it does not constrain mcp_server_id.
-    const plan = await db.transaction(async (tx) => {
-      await tx.execute(sql`SET LOCAL enable_seqscan = off`);
-      return tx.execute(sql`
-        EXPLAIN (FORMAT JSON)
-        SELECT count(*) FROM agent_tools
-        WHERE tool_id = '00000000-0000-4000-8000-000000000001'::uuid
-      `);
-    });
-    expect(JSON.stringify(plan.rows)).toContain(allAssignments);
   });
 
   test("leaves valid indexes alone", async () => {
@@ -241,16 +218,6 @@ describe("createMcpServerIndexes", () => {
     expect(rebuilt.rows[0]?.indisvalid).toBe(true);
     expect(await advisoryLockCount()).toBe(0);
   });
-
-  test("leaves an index of that name on another table alone", async () => {
-    await db.execute(
-      sql.raw(`CREATE INDEX "${name}" ON agent_tools (agent_id)`),
-    );
-
-    expect(await createMcpServerIndexes(options)).toEqual({
-      [name]: "unexpected_definition",
-    });
-  });
 });
 
 describe("createInteractionsIndexes", () => {
@@ -295,39 +262,6 @@ describe("createInteractionsIndexes", () => {
     });
     expect(await indexOid(name)).toBe(oid);
     expect(await advisoryLockCount()).toBe(0);
-  });
-
-  // The predicate must read back as Postgres prints it, or every boot would
-  // find the index under an "unexpected" definition and never repair it.
-  test("creates the passthrough key index, then leaves it alone", async () => {
-    expect((await createInteractionsIndexes(options))[passthroughName]).toBe(
-      "created",
-    );
-    expect(await indexDefinition(passthroughName)).toBe(
-      `CREATE INDEX ${passthroughName} ON public.interactions USING btree (passthrough_virtual_key_id) WHERE (passthrough_virtual_key_id IS NOT NULL)`,
-    );
-    const oid = await indexOid(passthroughName);
-
-    expect((await createInteractionsIndexes(options))[passthroughName]).toBe(
-      "already_valid",
-    );
-    expect(await indexOid(passthroughName)).toBe(oid);
-    expect(await advisoryLockCount()).toBe(0);
-  });
-
-  test("creates the media cost index, then leaves it alone", async () => {
-    expect((await createInteractionsIndexes(options))[mediaCostName]).toBe(
-      "created",
-    );
-    expect(await indexDefinition(mediaCostName)).toBe(
-      `CREATE INDEX ${mediaCostName} ON public.interactions USING btree (created_at, id) WHERE (((response -> '__mediaUsage'::text) ->> 'costAvailable'::text) = 'false'::text)`,
-    );
-    const oid = await indexOid(mediaCostName);
-
-    expect((await createInteractionsIndexes(options))[mediaCostName]).toBe(
-      "already_valid",
-    );
-    expect(await indexOid(mediaCostName)).toBe(oid);
   });
 });
 

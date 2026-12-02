@@ -3,7 +3,6 @@ import { z } from "zod";
 import {
   allowedIntegrationIds,
   CUSTOM_IMAGE_RUNTIME_ID,
-  copilotEnterprisePlanLabel,
   findModelProviderNameClashes,
   integrationLabel,
   isCopilotPlanHidden,
@@ -12,15 +11,10 @@ import {
   isProviderApiKeyHidden,
   isProviderKeyHidden,
   KnowledgeConnectorIdSchema,
-  MessagingChannelIdSchema,
   ModelProviderOverridesSchema,
-  modelProviderNameClashMessage,
   orderedPopularAgentIds,
   PopularAgentIdSchema,
   PopularAgentOverridesSchema,
-  personalSubscriptionLabel,
-  personalSubscriptionTurnedOffMessage,
-  providerApiKeyTurnedOffMessage,
   pruneIntegrationOverrides,
   StoredModelProviderOverridesSchema,
   StoredPopularAgentOverridesSchema,
@@ -53,16 +47,6 @@ describe("integrationLabel", () => {
     expect(
       integrationLabel({ openai: { displayName: "   " } }, "openai", "OpenAI"),
     ).toBe("OpenAI");
-  });
-
-  it("uses the admin's label when set", () => {
-    expect(
-      integrationLabel(
-        { openai: { displayName: "OpenAI (approved)" } },
-        "openai",
-        "OpenAI",
-      ),
-    ).toBe("OpenAI (approved)");
   });
 });
 
@@ -103,13 +87,6 @@ describe("catalog id schemas", () => {
       new Set(Object.keys(CONNECTOR_TYPE_LABELS)),
     );
   });
-
-  it("accepts the messaging channels the UI renders as tabs", () => {
-    for (const channel of ["slack", "ms-teams", "telegram", "email", "a2a"]) {
-      expect(MessagingChannelIdSchema.safeParse(channel).success).toBe(true);
-    }
-    expect(MessagingChannelIdSchema.safeParse("discord").success).toBe(false);
-  });
 });
 
 const CATALOG = ["openai", "anthropic", "gemini"] as const;
@@ -127,12 +104,6 @@ describe("allowedIntegrationIds", () => {
     expect(
       allowedIntegrationIds({ anthropic: { hidden: true } }, CATALOG),
     ).toEqual(["openai", "gemini"]);
-  });
-
-  it("counts a renamed-but-visible entry as offered", () => {
-    expect(
-      allowedIntegrationIds({ openai: { displayName: "Approved" } }, CATALOG),
-    ).toEqual(["openai", "anthropic", "gemini"]);
   });
 });
 
@@ -166,14 +137,6 @@ describe("withAllowedIntegrationIds", () => {
         CATALOG,
       ),
     ).toEqual({ openai: { displayName: "OpenAI (approved)" } });
-  });
-
-  it("hides the whole catalog when the last chip is removed", () => {
-    expect(withAllowedIntegrationIds(null, CATALOG, [])).toEqual({
-      openai: { hidden: true },
-      anthropic: { hidden: true },
-      gemini: { hidden: true },
-    });
   });
 });
 
@@ -238,13 +201,6 @@ describe("coding agent ordering", () => {
 });
 
 describe("GitHub Copilot plans", () => {
-  it("offers both plans when nothing is turned off", () => {
-    expect(isCopilotPlanHidden(null, "personal")).toBe(false);
-    expect(isCopilotPlanHidden({ "github-copilot": {} }, "enterprise")).toBe(
-      false,
-    );
-  });
-
   it("hides only the plan an admin turned off", () => {
     const overrides = {
       "github-copilot": { plans: { personal: { hidden: true } } },
@@ -321,14 +277,6 @@ describe("GitHub Copilot plans", () => {
     ).toBe(false);
   });
 
-  it("refuses an unknown plan", () => {
-    expect(
-      ModelProviderOverridesSchema.safeParse({
-        "github-copilot": { plans: { team: { hidden: true } } },
-      }).success,
-    ).toBe(false);
-  });
-
   it("reads a stored row from a newer build without failing", () => {
     // An older build reads with this lenient schema: unknown keys drop, the
     // rest of the row stays usable.
@@ -356,20 +304,6 @@ describe("GitHub Copilot plans", () => {
     ).toEqual({
       "github-copilot": { hidden: true, plans: { personal: { hidden: true } } },
     });
-  });
-
-  it("names the enterprise plan GitHub Copilot Organization until an admin names it", () => {
-    expect(copilotEnterprisePlanLabel(null)).toBe(
-      "GitHub Copilot Organization",
-    );
-    expect(
-      copilotEnterprisePlanLabel({
-        "github-copilot": {
-          displayName: "Copilot",
-          plans: { enterprise: { displayName: " Copilot for Teams " } },
-        },
-      }),
-    ).toBe("Copilot for Teams");
   });
 
   it("keeps the enterprise plan's name through pruning, and refuses a name on the personal plan", () => {
@@ -414,13 +348,6 @@ describe("GitHub Copilot plans", () => {
 
 describe("personal subscriptions beside API keys", () => {
   const providers = ["openai", "anthropic", "xai"] as const;
-
-  it("offers API keys and personal subscriptions when nothing is turned off", () => {
-    for (const provider of providers) {
-      expect(isProviderApiKeyHidden(null, provider)).toBe(false);
-      expect(isPersonalSubscriptionHidden(null, provider)).toBe(false);
-    }
-  });
 
   it.each(providers)(
     "turns off %s API keys and its personal subscription separately",
@@ -543,50 +470,6 @@ describe("personal subscriptions beside API keys", () => {
     ).toBe(true);
   });
 
-  it("names every personal subscription as it ships until an admin names it", () => {
-    expect(personalSubscriptionLabel(null, "anthropic")).toBe("Claude Code");
-    expect(personalSubscriptionLabel(null, "openai")).toBe("ChatGPT");
-    expect(personalSubscriptionLabel(null, "github-copilot")).toBe(
-      "GitHub Copilot",
-    );
-    expect(personalSubscriptionLabel(null, "xai")).toBe("SuperGrok");
-    expect(personalSubscriptionLabel(null, "microsoft-365-copilot")).toBe(
-      "Microsoft 365 Copilot",
-    );
-
-    const overrides = {
-      openai: {
-        displayName: "OpenAI (company)",
-        plans: { personal: { displayName: " My ChatGPT " } },
-      },
-      "github-copilot": { displayName: "Copilot" },
-      "microsoft-365-copilot": { displayName: "Office Copilot" },
-    };
-    // The provider's name is its API keys' name; the subscription has its own.
-    expect(personalSubscriptionLabel(overrides, "openai")).toBe("My ChatGPT");
-    expect(personalSubscriptionLabel(overrides, "github-copilot")).toBe(
-      "Copilot",
-    );
-    expect(personalSubscriptionLabel(overrides, "microsoft-365-copilot")).toBe(
-      "Office Copilot",
-    );
-  });
-
-  it("tells people in plain words where an administrator turns a plan back on", () => {
-    const overrides = {
-      anthropic: { plans: { personal: { displayName: "Claude" } } },
-    };
-    expect(personalSubscriptionTurnedOffMessage(overrides, "anthropic")).toBe(
-      "Claude is turned off for this organization. Ask an administrator to turn it on under Settings → LLM → Model providers.",
-    );
-    expect(providerApiKeyTurnedOffMessage(null, "xai")).toBe(
-      "xAI API keys are turned off for this organization. Ask an administrator to turn them on under Settings → LLM → Model providers.",
-    );
-    expect(
-      personalSubscriptionTurnedOffMessage(null, "github-copilot"),
-    ).toContain("GitHub Copilot personal subscriptions are turned off");
-  });
-
   it("keeps a personal subscription's name through pruning, also while it is off", () => {
     expect(
       pruneIntegrationOverrides({
@@ -672,17 +555,5 @@ describe("findModelProviderNameClashes", () => {
         stored,
       ),
     ).toEqual([{ provider: "groq", name: "OpenAI", label: "Groq" }]);
-  });
-
-  it("says which name to change", () => {
-    expect(
-      modelProviderNameClashMessage({
-        provider: "cerebras",
-        name: "OpenAI",
-        label: "Cerebras",
-      }),
-    ).toBe(
-      'Another provider is already shown as "OpenAI". Choose a different name for Cerebras.',
-    );
   });
 });

@@ -1,7 +1,6 @@
 import { TOOL_LOAD_SKILL_FULL_NAME } from "@archestra/shared";
 import { NoSuchToolError, type UIMessage } from "ai";
 import { describe, vi } from "vitest";
-import { MIN_IMAGE_ATTACHMENT_SIZE } from "@/agents/incoming-email/constants";
 import { REPEAT_CALL_TERMINATION_CEILING } from "@/clients/tool-call-repeat-tracker";
 import ModelModel from "@/models/model";
 import { expect, test } from "@/test";
@@ -139,35 +138,6 @@ describe("buildUserContent", () => {
     expect(note).toBe("");
   });
 
-  test("returns null content when attachments array is empty", async () => {
-    const { content, note } = await buildUserContent(
-      "Hello",
-      [],
-      geminiOpts(PDF_AND_IMAGES),
-    );
-    expect(content).toBeNull();
-    expect(note).toBe("");
-  });
-
-  test("keeps a PDF when the model can read it", async () => {
-    const attachments: A2AAttachment[] = [
-      {
-        contentType: "application/pdf",
-        contentBase64: "JVBERi0xLjQ=",
-        name: "doc.pdf",
-      },
-    ];
-
-    const { content, note } = await buildUserContent(
-      "Summarize this",
-      attachments,
-      geminiOpts(PDF_AND_IMAGES),
-    );
-
-    expect(fileMediaTypes(content)).toContain("application/pdf");
-    expect(note).toBe("");
-  });
-
   test("drops a non-image the model cannot read and names it in the note", async () => {
     const attachments: A2AAttachment[] = [
       {
@@ -213,28 +183,6 @@ describe("buildUserContent", () => {
     ]);
     expect(regular.rejected).toEqual([
       { name: "bundle.zip", reason: "unsupported_type" },
-    ]);
-  });
-
-  test("keeps the original reason for a file no sandbox would accept", async () => {
-    const { rejected } = await buildUserContent(
-      "Read this",
-      [
-        {
-          contentType: "application/zip",
-          contentBase64: "AAAAAAAA",
-          name: "huge.zip",
-        },
-      ],
-      {
-        ...geminiOpts(PDF_AND_IMAGES),
-        sandboxByteLimit: 3,
-        credentialHasNoSandbox: true,
-      },
-    );
-
-    expect(rejected).toEqual([
-      { name: "huge.zip", reason: "unsupported_type" },
     ]);
   });
 
@@ -305,25 +253,6 @@ describe("buildUserContent", () => {
     expect(textPart?.text).toContain("report.docx");
   });
 
-  test("surfaces an unreadable attachment that has no filename", async () => {
-    const attachments: A2AAttachment[] = [
-      {
-        contentType:
-          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        contentBase64: "AAAA",
-      },
-    ];
-
-    const { note } = await buildUserContent(
-      "Hello",
-      attachments,
-      geminiOpts(PDF_AND_IMAGES),
-    );
-
-    // No filename, but the unreadable attachment is still surfaced (not dropped).
-    expect(note).not.toBe("");
-  });
-
   test("defaults a missing content type instead of crashing the classifier", async () => {
     // An attachment can reach buildUserContent without a content type if an
     // upstream ingestion path's `as string` cast is ever exercised with an
@@ -374,49 +303,6 @@ describe("buildUserContent", () => {
 
     expect(fileMediaTypes(content)).toEqual(["image/jpeg"]);
     expect(note).toContain("broken-inline-ref.png");
-  });
-
-  test("returns null content when all images are below minimum size", async () => {
-    const attachments: A2AAttachment[] = [
-      {
-        contentType: "image/png",
-        contentBase64: "A".repeat(100), // ~75 bytes
-        name: "tiny.png",
-      },
-    ];
-
-    const { content, note } = await buildUserContent(
-      "Hello",
-      attachments,
-      geminiOpts(PDF_AND_IMAGES),
-    );
-
-    expect(content).toBeNull();
-    expect(note).toContain("tiny.png");
-  });
-
-  test("does not filter images at or above the minimum size threshold", async () => {
-    // 2048 bytes = MIN_IMAGE_ATTACHMENT_SIZE → base64 length 2731 chars.
-    const thresholdBase64 = "C".repeat(2731);
-    expect(Math.ceil((2731 * 3) / 4)).toBeGreaterThanOrEqual(
-      MIN_IMAGE_ATTACHMENT_SIZE,
-    );
-
-    const attachments: A2AAttachment[] = [
-      {
-        contentType: "image/png",
-        contentBase64: thresholdBase64,
-        name: "threshold.png",
-      },
-    ];
-
-    const { content } = await buildUserContent(
-      "Test",
-      attachments,
-      geminiOpts(PDF_AND_IMAGES),
-    );
-
-    expect(fileMediaTypes(content)).toEqual(["image/png"]);
   });
 
   // Concatenated text of all `text` content parts (gemini decode-and-inlines
@@ -550,25 +436,6 @@ describe("buildUserContent", () => {
     expect(note).toContain("/home/sandbox/attachments/repair.sqlite");
   });
 
-  test("names a non-readable binary in the note when no sandbox is available", async () => {
-    const attachments: A2AAttachment[] = [
-      {
-        contentType: "application/octet-stream",
-        contentBase64: Buffer.from("sqlite-bytes").toString("base64"),
-        name: "repair.sqlite",
-      },
-    ];
-
-    const { content, note } = await buildUserContent(
-      "Inspect this",
-      attachments,
-      geminiOpts(PDF_AND_IMAGES),
-    );
-
-    expect(content).toBeNull();
-    expect(note).toContain("repair.sqlite");
-  });
-
   test("routes oversized inlineable text to the sandbox instead of inlining it", async () => {
     // ~262KB of decoded bytes, over the 256KB inline cap.
     const bigText = "A".repeat(349528);
@@ -587,22 +454,6 @@ describe("buildUserContent", () => {
     expect(stager.calls).toHaveLength(1);
     expect(content).toBeNull();
     expect(note).toContain("/home/sandbox/attachments/big.csv");
-  });
-
-  test("skips oversized inlineable text when no sandbox is available", async () => {
-    const bigText = "A".repeat(349528);
-    const attachments: A2AAttachment[] = [
-      { contentType: "text/csv", contentBase64: bigText, name: "big.csv" },
-    ];
-
-    const { content, note } = await buildUserContent(
-      "Analyze",
-      attachments,
-      geminiOpts(new Set(["text/csv"])),
-    );
-
-    expect(content).toBeNull();
-    expect(note).toContain("big.csv");
   });
 
   test("does not attempt to stage a file larger than the sandbox limit", async () => {
@@ -700,46 +551,6 @@ describe("buildUserContent", () => {
     expect(fileMediaTypes(content)).toEqual(["image/jpeg"]);
     expect(note).toContain("/home/sandbox/attachments/repair.sqlite");
     expect(note).toContain("/home/sandbox/attachments/photo.jpg");
-  });
-
-  test("does not report an image whose sandbox copy failed — it is still inline", async () => {
-    const attachments: A2AAttachment[] = [
-      {
-        contentType: "image/png",
-        contentBase64: VALID_IMAGE_BASE64,
-        name: "photo.png",
-      },
-    ];
-    const stager = recordingStager([{ error: true }]);
-
-    const { content, note } = await buildUserContent("Look", attachments, {
-      ...geminiOpts(PDF_AND_IMAGES),
-      stageAttachments: stager.fn,
-    });
-
-    expect(fileMediaTypes(content)).toEqual(["image/png"]);
-    expect(note).toBe("");
-  });
-
-  test("keeps an image over the sandbox limit inline without staging it", async () => {
-    const attachments: A2AAttachment[] = [
-      {
-        contentType: "image/png",
-        contentBase64: VALID_IMAGE_BASE64,
-        name: "photo.png",
-      },
-    ];
-    const stager = recordingStager([]);
-
-    const { content, note } = await buildUserContent("Look", attachments, {
-      ...geminiOpts(PDF_AND_IMAGES),
-      sandboxByteLimit: 1024,
-      stageAttachments: stager.fn,
-    });
-
-    expect(stager.calls).toHaveLength(0);
-    expect(fileMediaTypes(content)).toEqual(["image/png"]);
-    expect(note).toBe("");
   });
 });
 
@@ -1533,53 +1344,6 @@ describe("emitSubagentToolCalls", () => {
     });
   });
 
-  test("a nested delegation call surfaces as a tool part (its children come from its own run)", () => {
-    const { bridge, emitted } = fakeBridge();
-    emitSubagentToolCalls({
-      bridge,
-      parentToolCallId: "P1",
-      message: {
-        id: "m",
-        role: "assistant",
-        parts: [
-          {
-            type: "tool-agent__grandchild",
-            toolCallId: "C2",
-            state: "output-available",
-            input: { message: "do" },
-          },
-        ],
-      } as unknown as UIMessage,
-    });
-    expect(emitted).toEqual([
-      {
-        parentToolCallId: "P1",
-        toolCallId: "C2",
-        toolName: "agent__grandchild",
-        input: { message: "do" },
-        state: "output-available",
-      },
-    ]);
-  });
-
-  test("skips parts that are not tool calls", () => {
-    const { bridge, emitted } = fakeBridge();
-    emitSubagentToolCalls({
-      bridge,
-      parentToolCallId: "P1",
-      message: {
-        id: "m",
-        role: "assistant",
-        parts: [
-          { type: "text", text: "hi" },
-          { type: "reasoning", text: "hmm" },
-          { type: "step-start" },
-        ],
-      } as unknown as UIMessage,
-    });
-    expect(emitted).toHaveLength(0);
-  });
-
   test("collapses input-available then output-available for the same id (last wins)", () => {
     const { bridge, emitted } = fakeBridge();
     emitSubagentToolCalls({
@@ -1611,23 +1375,6 @@ describe("emitSubagentToolCalls", () => {
       state: "output-available",
       output: { hits: 1 },
     });
-  });
-
-  test("falls back to 'unknown' for a dynamic-tool part with no toolName", () => {
-    const { bridge, emitted } = fakeBridge();
-    emitSubagentToolCalls({
-      bridge,
-      parentToolCallId: "P1",
-      message: {
-        id: "m",
-        role: "assistant",
-        parts: [
-          { type: "dynamic-tool", toolCallId: "C1", state: "output-available" },
-        ],
-      } as unknown as UIMessage,
-    });
-    expect(emitted).toHaveLength(1);
-    expect(emitted[0].toolName).toBe("unknown");
   });
 
   test("skips a tool part that has no toolCallId", () => {

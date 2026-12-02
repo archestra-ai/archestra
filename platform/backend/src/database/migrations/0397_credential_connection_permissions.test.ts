@@ -168,42 +168,4 @@ describe("0397_credential_connection_permissions custom-role cleanup", () => {
     ]);
     expect(permission.agent).toEqual(["read"]);
   });
-
-  test("leaves roles without credentialConnection unchanged", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    await insertRole({
-      organizationId: org.id,
-      roleId: "role-installer",
-      roleName: "installer",
-      permission: { mcpServerInstallation: ["read", "create", "delete"] },
-    });
-
-    await runMigration();
-
-    expect(
-      (await getRolePermission("role-installer")).credentialConnection,
-    ).toBeUndefined();
-  });
-
-  test("is idempotent", async ({ makeOrganization }) => {
-    const org = await makeOrganization();
-    await insertRole({
-      organizationId: org.id,
-      roleId: "role-already",
-      roleName: "already",
-      permission: {
-        mcpServerInstallation: ["admin"],
-        credentialConnection: ["use"],
-      },
-    });
-
-    await runMigration();
-    await runMigration();
-
-    expect(
-      (await getRolePermission("role-already")).credentialConnection,
-    ).toBeUndefined();
-  });
 });

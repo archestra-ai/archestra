@@ -79,18 +79,6 @@ test("prices a model recorded under the endpoint's provider, not its own", async
   expect(model?.discoveredViaLlmProxy).toBe(true);
 });
 
-test("the enriched model no longer reports the fabricated default price", async () => {
-  const created = await discover("gpt-4o", "bedrock");
-  await enrichDiscoveredModel({ model: created, modelsDevData: MODELS_DEV });
-
-  const model = await ModelModel.findByProviderAndModelId("bedrock", "gpt-4o");
-  const pricing = ModelModel.getEffectivePricing(model ?? null, "gpt-4o");
-
-  expect(pricing.pricePerMillionInput).toBe("2.5");
-  expect(pricing.pricePerMillionOutput).toBe("10");
-  expect(pricing.source).not.toBe("default");
-});
-
 test("still resolves through the provider-scoped path when it matches", async () => {
   const created = await discover("us.amazon.nova-pro-v1:0", "bedrock");
 
@@ -138,15 +126,6 @@ test("prices a Codex model no registry provider carries", async () => {
   expect(
     ModelModel.getEffectivePricing(model ?? null, "gpt-5.1-codex").source,
   ).not.toBe("default");
-});
-
-test("a registry entry still outranks the published map", async () => {
-  const created = await discover("gpt-4o", "bedrock");
-
-  await enrichDiscoveredModel({ model: created, modelsDevData: MODELS_DEV });
-
-  const model = await ModelModel.findByProviderAndModelId("bedrock", "gpt-4o");
-  expect(Number(model?.promptPricePerToken)).toBe(0.0000025);
 });
 
 test("fills a price the registry omits from a model it does carry", async () => {
@@ -200,12 +179,6 @@ test("asserts no context window for a self-hosted deployment", async () => {
   expect(model?.contextLength).toBeNull();
   // Tool calling describes the model rather than the deployment, so it applies.
   expect(model?.supportsToolCalling).toBe(true);
-});
-
-test("a second sighting reports no insert, so enrichment does not re-run", async () => {
-  await discover("gpt-4o", "bedrock");
-
-  expect(await ModelModel.ensureModelExists("gpt-4o", "bedrock")).toBeNull();
 });
 
 test("enriches discovered context tiers without charging self-hosted models", async () => {

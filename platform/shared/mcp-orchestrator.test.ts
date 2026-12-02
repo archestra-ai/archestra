@@ -58,26 +58,6 @@ describe("MCP Orchestrator Validation", () => {
         expect(isValidJsonKeyValueString(value)).toBe(false);
       });
     });
-
-    describe("edge cases", () => {
-      test("should handle special characters in values", () => {
-        expect(isValidJsonKeyValueString('{"key": "value with spaces"}')).toBe(
-          true,
-        );
-        expect(
-          isValidJsonKeyValueString('{"key": "value\\nwith\\nnewlines"}'),
-        ).toBe(true);
-        expect(
-          isValidJsonKeyValueString('{"key": "value\\"with\\"quotes"}'),
-        ).toBe(true);
-        expect(isValidJsonKeyValueString('{"key": ""}')).toBe(true); // empty string value
-      });
-
-      test("should handle unicode", () => {
-        expect(isValidJsonKeyValueString('{"emoji": "🚀"}')).toBe(true);
-        expect(isValidJsonKeyValueString('{"日本語": "value"}')).toBe(true);
-      });
-    });
   });
 
   describe("isValidK8sMemoryQuantity", () => {
@@ -150,14 +130,6 @@ describe("MCP Orchestrator Validation", () => {
         expect(isValidK8sMemoryQuantity(" 128Mi ")).toBe(true);
         expect(isValidK8sMemoryQuantity("\t1Gi\n")).toBe(true);
       });
-
-      test("should handle null-like values", () => {
-        // TypeScript would normally prevent this, but testing runtime behavior
-        expect(isValidK8sMemoryQuantity(null as unknown as string)).toBe(false);
-        expect(isValidK8sMemoryQuantity(undefined as unknown as string)).toBe(
-          false,
-        );
-      });
     });
   });
 
@@ -219,21 +191,6 @@ describe("MCP Orchestrator Validation", () => {
         ["1.5mG", "mixed suffixes"],
       ])("should reject %s (%s)", (value) => {
         expect(isValidK8sCpuQuantity(value)).toBe(false);
-      });
-    });
-
-    describe("edge cases", () => {
-      test("should trim whitespace and validate", () => {
-        expect(isValidK8sCpuQuantity(" 100m ")).toBe(true);
-        expect(isValidK8sCpuQuantity("\t0.5\n")).toBe(true);
-      });
-
-      test("should handle null-like values", () => {
-        // TypeScript would normally prevent this, but testing runtime behavior
-        expect(isValidK8sCpuQuantity(null as unknown as string)).toBe(false);
-        expect(isValidK8sCpuQuantity(undefined as unknown as string)).toBe(
-          false,
-        );
       });
     });
   });

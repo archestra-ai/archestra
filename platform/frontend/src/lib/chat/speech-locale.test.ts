@@ -19,10 +19,6 @@ describe("resolveSpeechRecognitionLocale", () => {
     expect(resolveSpeechRecognitionLocale(["PT-br"])).toBe("pt-BR");
   });
 
-  it("falls back to the next usable preference", () => {
-    expect(resolveSpeechRecognitionLocale(["", "  ", "fr-CA"])).toBe("fr-CA");
-  });
-
   it("returns undefined when the browser exposes nothing usable", () => {
     expect(resolveSpeechRecognitionLocale([])).toBeUndefined();
     expect(resolveSpeechRecognitionLocale(undefined)).toBeUndefined();

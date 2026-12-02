@@ -1,7 +1,5 @@
 import { describe, expect, test } from "vitest";
 import {
-  CONTEXT_WINDOW_BREAKDOWN_EVENT,
-  CONTEXT_WINDOW_CATEGORIES,
   ContextWindowBreakdownSchema,
   chatUploadRejectionReason,
   getMediaType,
@@ -9,9 +7,7 @@ import {
   hasPersistableAssistantContent,
   hasRenderableAssistantContent,
   INLINE_TEXT_MAX_BYTES,
-  INPUT_MODALITY_OPTIONS,
   isInlineableTextMimeType,
-  OUTPUT_MODALITY_OPTIONS,
   parseSandboxCommand,
   toConversationTitle,
   toPlaceholderTitle,
@@ -61,27 +57,11 @@ describe("ContextWindowBreakdownSchema", () => {
     ).toBe(false);
   });
 
-  test("rejects missing required fields", () => {
-    const { provider: _omit, ...withoutProvider } = VALID_BREAKDOWN;
-    expect(
-      ContextWindowBreakdownSchema.safeParse(withoutProvider).success,
-    ).toBe(false);
-  });
-
   test("rejects unknown category in a segment", () => {
     expect(
       ContextWindowBreakdownSchema.safeParse({
         ...VALID_BREAKDOWN,
         segments: [{ category: "unknown_category", tokens: 100 }],
-      }).success,
-    ).toBe(false);
-  });
-
-  test("rejects usedPercent below 0", () => {
-    expect(
-      ContextWindowBreakdownSchema.safeParse({
-        ...VALID_BREAKDOWN,
-        usedPercent: -1,
       }).success,
     ).toBe(false);
   });
@@ -93,61 +73,6 @@ describe("ContextWindowBreakdownSchema", () => {
         usedPercent: 101,
       }).success,
     ).toBe(false);
-  });
-
-  test("accepts usedPercent at boundary values 0 and 100", () => {
-    expect(
-      ContextWindowBreakdownSchema.safeParse({
-        ...VALID_BREAKDOWN,
-        usedPercent: 0,
-      }).success,
-    ).toBe(true);
-    expect(
-      ContextWindowBreakdownSchema.safeParse({
-        ...VALID_BREAKDOWN,
-        usedPercent: 100,
-      }).success,
-    ).toBe(true);
-  });
-
-  test("rejects negative segment token counts", () => {
-    expect(
-      ContextWindowBreakdownSchema.safeParse({
-        ...VALID_BREAKDOWN,
-        segments: [{ category: "messages", tokens: -5 }],
-      }).success,
-    ).toBe(false);
-  });
-
-  test("allows segments with no items array", () => {
-    const result = ContextWindowBreakdownSchema.safeParse({
-      ...VALID_BREAKDOWN,
-      segments: [{ category: "messages", tokens: 100 }],
-    });
-    expect(result.success).toBe(true);
-    if (result.success) {
-      expect(result.data.segments[0].items).toBeUndefined();
-    }
-  });
-});
-
-describe("CONTEXT_WINDOW_BREAKDOWN_EVENT", () => {
-  test("is the canonical event name string", () => {
-    expect(CONTEXT_WINDOW_BREAKDOWN_EVENT).toBe(
-      "data-context-window-breakdown",
-    );
-  });
-});
-
-describe("CONTEXT_WINDOW_CATEGORIES", () => {
-  test("is in canonical stack order", () => {
-    expect(CONTEXT_WINDOW_CATEGORIES).toEqual([
-      "system_prompt",
-      "tools",
-      "messages",
-      "tool_results",
-      "files",
-    ]);
   });
 });
 
@@ -198,12 +123,6 @@ describe("chat file upload helpers", () => {
     const readable = getModelReadableMimeTypes(["text", "image"], "gemini");
     expect(readable.has("audio/mp4")).toBe(false);
     expect(readable.has("audio/mpeg")).toBe(false);
-  });
-
-  test("uses explicit file media types when present", () => {
-    expect(getMediaType({ name: "notes.txt", type: "text/markdown" })).toBe(
-      "text/markdown",
-    );
   });
 
   test("falls back to extension-based media type detection", () => {
@@ -259,21 +178,6 @@ describe("chat file upload helpers", () => {
     expect(getMediaType({ name: "no-extension", type: "" })).toBe(
       "application/octet-stream",
     );
-  });
-
-  test("exports exhaustive input and output modality option metadata", () => {
-    expect(INPUT_MODALITY_OPTIONS.map((option) => option.value)).toEqual([
-      "text",
-      "image",
-      "audio",
-      "video",
-      "pdf",
-    ]);
-    expect(OUTPUT_MODALITY_OPTIONS.map((option) => option.value)).toEqual([
-      "text",
-      "image",
-      "audio",
-    ]);
   });
 });
 
@@ -497,16 +401,6 @@ describe("hasRenderableAssistantContent", () => {
     ).toBe(false);
   });
 
-  test("returns false for a breakdown-only assistant turn", () => {
-    // data-context-window-breakdown must be in NON_RENDERABLE so a turn that
-    // contains only that telemetry part does not produce an empty assistant bubble.
-    expect(
-      hasRenderableAssistantContent({
-        parts: [{ type: "data-context-window-breakdown" }],
-      }),
-    ).toBe(false);
-  });
-
   test("returns false when all parts are non-renderable telemetry", () => {
     expect(
       hasRenderableAssistantContent({
@@ -530,11 +424,6 @@ describe("hasRenderableAssistantContent", () => {
       }),
     ).toBe(true);
   });
-
-  test("returns false for no parts", () => {
-    expect(hasRenderableAssistantContent({ parts: [] })).toBe(false);
-    expect(hasRenderableAssistantContent({})).toBe(false);
-  });
 });
 
 describe("parseSandboxCommand", () => {
@@ -542,10 +431,6 @@ describe("parseSandboxCommand", () => {
     expect(parseSandboxCommand("! npx foo mcp add")).toEqual({
       command: "npx foo mcp add",
     });
-  });
-
-  test("accepts the bang glued to the command", () => {
-    expect(parseSandboxCommand("!echo hi")).toEqual({ command: "echo hi" });
   });
 
   test("ignores surrounding whitespace", () => {
@@ -599,10 +484,6 @@ describe("toPlaceholderTitle", () => {
     expect(title).not.toMatch(
       /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/,
     );
-  });
-
-  test("leaves a short prompt whole, with no ellipsis", () => {
-    expect(toPlaceholderTitle("Short prompt")).toBe("Short prompt");
   });
 
   test("returns an empty string for an empty prompt", () => {

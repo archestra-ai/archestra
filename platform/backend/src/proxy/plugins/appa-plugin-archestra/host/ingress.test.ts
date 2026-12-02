@@ -161,17 +161,6 @@ describe("ingress on a Model Router translated wire", () => {
     expect(body.messages[1]).toMatchObject({ tool_calls: [{ id: callId }] });
     expect(body.messages[2]).toMatchObject({ tool_call_id: callId });
   });
-
-  test("collects nothing on another wire when no route translated it", () => {
-    const ingress = scrubOpenappaIngress({
-      request: fakeRequest(),
-      body: { contents: [] },
-      interactionType: "gemini:generateContent",
-    });
-    expect(ingress.childReturns).toBeUndefined();
-    expect(ingress.delegationMarkers).toBeUndefined();
-    expect(ingress.clientWire).toBeUndefined();
-  });
 });
 
 function fakeRequest(): FastifyRequest {

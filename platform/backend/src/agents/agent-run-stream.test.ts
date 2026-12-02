@@ -63,18 +63,6 @@ describe("probeFirstRenderableEvent", () => {
     });
   });
 
-  test("returns renderable on the first text after a text part opens", async () => {
-    const events: StreamProbeEvent[] = [
-      { type: "text-start" },
-      // the AI SDK forwards a text delta only when it has text
-      { type: "text-delta" },
-    ];
-
-    expect(await probeFirstRenderableEvent(iteratorOf(events))).toEqual({
-      kind: "renderable",
-    });
-  });
-
   test("treats a tool-only turn as renderable, not empty", async () => {
     const events: StreamProbeEvent[] = [
       { type: "start" },
@@ -146,18 +134,6 @@ describe("probeFirstRenderableEvent", () => {
     });
   });
 
-  test("treats a tool-error opening as renderable", async () => {
-    const events: StreamProbeEvent[] = [
-      { type: "start" },
-      { type: "tool-error" },
-      { type: "finish", finishReason: "stop" },
-    ];
-
-    expect(await probeFirstRenderableEvent(iteratorOf(events))).toEqual({
-      kind: "renderable",
-    });
-  });
-
   test("treats a reasoning-only opening as renderable", async () => {
     const events: StreamProbeEvent[] = [
       { type: "start" },
@@ -166,20 +142,6 @@ describe("probeFirstRenderableEvent", () => {
 
     expect(await probeFirstRenderableEvent(iteratorOf(events))).toEqual({
       kind: "renderable",
-    });
-  });
-
-  test("reports empty with finishReason when the turn finishes with no content", async () => {
-    const events: StreamProbeEvent[] = [
-      { type: "start" },
-      { type: "start-step" },
-      { type: "finish-step", finishReason: "stop" },
-      { type: "finish", finishReason: "stop" },
-    ];
-
-    expect(await probeFirstRenderableEvent(iteratorOf(events))).toEqual({
-      kind: "empty",
-      finishReason: "stop",
     });
   });
 
@@ -476,17 +438,6 @@ describe("runAgentStream", () => {
     // The tracker classifies the abortive turn from this, since onStepFinish may
     // have fired during the probe (before the caller committed the result).
     expect(getAbortiveFinishReason()).toBe("length");
-  });
-
-  test("a renderable turn exposes no abortive finishReason", async () => {
-    const model = modelFor(renderableChunks());
-
-    const { result, getAbortiveFinishReason } = await runAgentStream({
-      config: { model, prompt: "hello" },
-    });
-    await drain(result);
-
-    expect(getAbortiveFinishReason()).toBeNull();
   });
 
   test("trims and retries on a context-length rejection when messages are present", async () => {

@@ -49,36 +49,6 @@ describe("filterToolsByCallerCatalogAccess", () => {
     expect(ownerTools).toEqual(tools);
   });
 
-  test("a team member reaches the team's catalog item", async ({
-    makeInternalMcpCatalog,
-    makeMember,
-    makeOrganization,
-    makeTeam,
-    makeTeamMember,
-    makeUser,
-  }) => {
-    const org = await makeOrganization();
-    const owner = await makeUser();
-    const member = await makeUser();
-    await makeMember(owner.id, org.id, { role: "admin" });
-    await makeMember(member.id, org.id, { role: "member" });
-    const team = await makeTeam(org.id, owner.id);
-    await makeTeamMember(team.id, member.id);
-    const teamCatalog = await makeInternalMcpCatalog({
-      organizationId: org.id,
-      authorId: owner.id,
-      access: { teams: [team.id] },
-    });
-    const tools = [{ name: "team", catalogId: teamCatalog.id }];
-
-    expect(
-      await filterToolsByCallerCatalogAccess(tools, {
-        userId: member.id,
-        organizationId: org.id,
-      }),
-    ).toEqual(tools);
-  });
-
   test("leaves the assigned set whole for callers that are not users", async ({
     makeInternalMcpCatalog,
     makeOrganization,

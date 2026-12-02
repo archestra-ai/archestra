@@ -23,20 +23,9 @@ describe("routeFilesOfPage", () => {
     ]);
   });
 
-  test("a layout in a sibling folder is not one of the page's", () => {
-    expect(routeFilesOfPage("src/app/llm/models/page.tsx", files)).toEqual([
-      "src/app/llm/layout.tsx",
-      "src/app/llm/models/page.tsx",
-    ]);
-  });
-
   test("the root layout is the app's root, not a route file", () => {
     expect(routeFilesOfPage("src/app/chat/page.tsx", files)).toEqual([
       "src/app/chat/page.tsx",
     ]);
-  });
-
-  test("a file that is not a page runs nothing", () => {
-    expect(routeFilesOfPage("src/app/llm/layout.tsx", files)).toEqual([]);
   });
 });

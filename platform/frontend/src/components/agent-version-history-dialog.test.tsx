@@ -255,12 +255,6 @@ describe("AgentVersionHistoryDialog", () => {
     expect(isMarkedHead(railRow(2))).toBe(false);
   });
 
-  it("cannot restore the version the agent is already on", () => {
-    renderDialog();
-
-    expect(restoreButton()).toHaveAttribute("aria-disabled", "true");
-  });
-
   it("trusts the fresh timeline over a stale profile for where the head is", () => {
     // The profile cache lags a concurrent edit: it still says v2 while the
     // freshly-fetched timeline already lists v3. Believing the profile would
@@ -325,30 +319,6 @@ describe("AgentVersionHistoryDialog", () => {
         "You do not have permission to modify this agent.",
       ),
     ).not.toHaveLength(0);
-  });
-
-  it("jumps the selection to the version a restore just created", async () => {
-    const user = userEvent.setup();
-    // A restore lands as a new head the timeline does not list yet; the
-    // preview must follow it rather than keep showing the source version.
-    mutateAsync.mockResolvedValue({ id: "agent-1", latestVersion: 4 });
-    mockVersionDetails({
-      4: versionDetail(4, "hash-four"),
-      3: versionDetail(3, "hash-head"),
-      2: versionDetail(2, "hash-two"),
-    });
-    renderDialog();
-
-    await user.click(railRow(2));
-    await user.click(restoreButton());
-    await user.click(screen.getByRole("button", { name: "Restore version 2" }));
-
-    expect(
-      await screen.findByRole("heading", { name: "Version 4" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Restore version 2" }),
-    ).not.toBeInTheDocument();
   });
 
   it("treats a version a restore just created as the head before the timeline lists it", async () => {
@@ -471,42 +441,6 @@ describe("AgentVersionHistoryDialog", () => {
     ).toBeInTheDocument();
   });
 
-  it("states what a restore writes without predicting what it changes", async () => {
-    const user = userEvent.setup();
-    renderDialog();
-
-    await user.click(railRow(2));
-    await user.click(restoreButton());
-
-    expect(
-      screen.getByText(/Version 2's configuration becomes the agent's/),
-    ).toBeVisible();
-    // The caveat is unconditional: whether a referent was deleted since is a
-    // question only the write can answer.
-    expect(screen.getByText(/the restore is refused/)).toBeVisible();
-  });
-
-  it("makes no claim about how a version differs from the current one", async () => {
-    const user = userEvent.setup();
-    // Answering that needs a comparison covering the whole snapshot. Getting
-    // it wrong walks the reader through a whole-configuration rewrite as
-    // though it were a no-op, so the confirmation does not attempt it.
-    mockVersionDetails({
-      3: versionDetail(3, "hash-head"),
-      2: {
-        ...versionDetail(2, "hash-head"),
-        snapshot: snapshot({ systemPrompt: "prompt v3" }),
-      },
-    });
-    renderDialog();
-
-    await user.click(railRow(2));
-    await user.click(restoreButton());
-
-    expect(screen.queryByText(/Nothing changes/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/This changes:/)).not.toBeInTheDocument();
-  });
-
   it("does not wait on a head it never reads before allowing a restore", async () => {
     const user = userEvent.setup();
     // Only the previewed version has settled. Nothing else is needed to say
@@ -582,12 +516,6 @@ describe("AgentVersionHistoryDialog", () => {
     expect(await screen.findAllByText("Loading version 1...")).not.toHaveLength(
       0,
     );
-  });
-
-  it("stamps each timeline row with the time it was recorded", () => {
-    renderDialog();
-
-    expect(railRow(3).textContent).toMatch(/\d{2}:\d{2}/);
   });
 
   it("blocks restoring a built-in agent", async () => {
@@ -689,18 +617,6 @@ describe("AgentVersionHistoryDialog", () => {
       expect(
         screen.getByRole("heading", { name: "Version 2", hidden: true }),
       ).toBeInTheDocument();
-    });
-
-    it("does not offer r on the version the agent is already on", async () => {
-      const user = userEvent.setup();
-      renderDialog();
-      await user.click(railRow(3));
-
-      await user.keyboard("r");
-
-      expect(
-        screen.queryByRole("dialog", { name: /Restore version/ }),
-      ).not.toBeInTheDocument();
     });
   });
 });

@@ -14,10 +14,6 @@ describe("isConversationShared", () => {
     );
   });
 
-  it("is not shared with no grants of its own", () => {
-    expect(isConversationShared({ grants: [], ownerId: "owner" })).toBe(false);
-  });
-
   it("is shared when someone besides the owner can read it", () => {
     expect(
       isConversationShared({

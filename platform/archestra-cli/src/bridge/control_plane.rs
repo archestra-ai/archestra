@@ -546,19 +546,6 @@ mod tests {
     }
 
     #[test]
-    fn tunnel_urls_have_the_tunnel_id() {
-        let control_plane = control_plane();
-        assert_eq!(
-            control_plane.tunnel_url(""),
-            "https://archestra.example.com/v1/tunnels/tunnel_6b1f0c2e4d5a4f7e8a9b0c1d2e3f4a5b"
-        );
-        assert_eq!(
-            control_plane.tunnel_url("/response"),
-            "https://archestra.example.com/v1/tunnels/tunnel_6b1f0c2e4d5a4f7e8a9b0c1d2e3f4a5b/response"
-        );
-    }
-
-    #[test]
     fn requests_have_the_bearer_key_and_the_client_headers() {
         let control_plane = control_plane();
         let request = control_plane
@@ -607,18 +594,6 @@ mod tests {
             server_info_header(&["a\"b".to_owned()]),
             r#"{"version":1,"channels":[{"name":"a\"b","proc_affinity":true}]}"#
         );
-    }
-
-    #[test]
-    fn parses_a_valid_response_timeout() {
-        let parse = |text: &str| parse_response_timeout(&json!(text));
-        assert_eq!(parse("118500ms"), Some(Duration::from_millis(118_500)));
-        assert_eq!(parse("30s"), Some(Duration::from_secs(30)));
-        assert_eq!(parse("0s"), Some(Duration::ZERO));
-        assert_eq!(parse("2m"), Some(Duration::from_secs(120)));
-        assert_eq!(parse("1h"), Some(Duration::from_secs(3600)));
-        assert_eq!(parse("250us"), Some(Duration::from_micros(250)));
-        assert_eq!(parse("7ns"), Some(Duration::from_nanos(7)));
     }
 
     #[test]

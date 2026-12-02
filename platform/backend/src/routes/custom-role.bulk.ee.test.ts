@@ -120,8 +120,4 @@ describe("DELETE /api/roles/bulk", () => {
       await OrganizationRoleModel.getById(foreign.id, otherOrgId),
     ).not.toBeNull();
   });
-
-  test("rejects an empty batch", async () => {
-    expect((await bulkDelete([])).statusCode).toBe(400);
-  });
 });

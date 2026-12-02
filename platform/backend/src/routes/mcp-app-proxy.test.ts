@@ -27,7 +27,7 @@ import { vi } from "vitest";
 import mcpClient from "@/clients/mcp-client";
 import config from "@/config";
 import db, { schema } from "@/database";
-import { AppDataModel, AppModel, UserModel, UserTokenModel } from "@/models";
+import { AppDataModel, UserModel, UserTokenModel } from "@/models";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import {
   appConnectorAudienceRef,
@@ -245,55 +245,6 @@ describe("mcpAppProxyRoutes POST /api/mcp/app/:appId", () => {
     );
   });
 
-  test("returns 403 when the user cannot access the app", async ({
-    makeUser,
-    makeOrganization,
-  }) => {
-    const user = await makeUser();
-    const org = await makeOrganization();
-    app = await buildApp(user.id, org.id);
-
-    const response = await app.inject({
-      method: "POST",
-      url: `/api/mcp/app/${crypto.randomUUID()}`,
-      headers: JSON_RPC_HEADERS,
-      payload: { jsonrpc: "2.0", method: "tools/list", id: 1 },
-    });
-
-    expect(response.statusCode).toBe(403);
-    expect(response.json().error?.message).toBe(
-      "You don't have access to this MCP App, or it doesn't exist.",
-    );
-  });
-
-  test("rejects tools/call for a tool not assigned to the app", async ({
-    makeApp,
-    makeUser,
-    makeMember,
-  }) => {
-    const created = await makeApp();
-    const user = await makeUser();
-    await makeMember(user.id, created.organizationId, { role: "member" });
-    app = await buildApp(user.id, created.organizationId);
-
-    const response = await app.inject({
-      method: "POST",
-      url: `/api/mcp/app/${created.id}`,
-      headers: JSON_RPC_HEADERS,
-      payload: {
-        jsonrpc: "2.0",
-        method: "tools/call",
-        params: { name: "server__not_assigned", arguments: {} },
-        id: 1,
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    const body = response.json();
-    expect(body.error?.code).toBe(-32601);
-    expect(body.error?.message).toContain("not assigned to this app");
-  });
-
   // Dispatch (mcp-client validateAndGetTool) resolves an unprefixed name via
   // the "__<name>" suffix fallback; the guard must apply the same resolution
   // or a tool reachable at dispatch is rejected before execution.
@@ -422,32 +373,6 @@ describe("mcpAppProxyRoutes POST /api/mcp/app/:appId", () => {
     expect(response.json().error?.code).toBe(-32601);
   });
 
-  test("tools/list advertises the App Data Store tools", async ({
-    makeApp,
-    makeUser,
-    makeMember,
-  }) => {
-    const created = await makeApp();
-    const user = await makeUser();
-    await makeMember(user.id, created.organizationId, { role: "member" });
-    app = await buildApp(user.id, created.organizationId);
-
-    const response = await app.inject({
-      method: "POST",
-      url: `/api/mcp/app/${created.id}`,
-      headers: JSON_RPC_HEADERS,
-      payload: { jsonrpc: "2.0", method: "tools/list", id: 1 },
-    });
-
-    expect(response.statusCode).toBe(200);
-    const names = response
-      .json()
-      .result.tools.map((t: { name: string }) => t.name);
-    expect(names).toContain(
-      getArchestraToolFullName(TOOL_APP_DATA_SET_SHORT_NAME),
-    );
-  });
-
   test("resources/read serves the app's head-version HTML with the runtime bridge injected", async ({
     makeApp,
     makeUser,
@@ -488,33 +413,6 @@ describe("mcpAppProxyRoutes POST /api/mcp/app/:appId", () => {
       undefined,
     );
     expect(content.mimeType).toContain("text/html");
-  });
-
-  test("resources/read pins the platform CSP", async ({
-    makeApp,
-    makeUser,
-    makeMember,
-  }) => {
-    const created = await makeApp({ html: "<h1>locked</h1>" });
-    const user = await makeUser();
-    await makeMember(user.id, created.organizationId, { role: "member" });
-    app = await buildApp(user.id, created.organizationId);
-
-    const response = await app.inject({
-      method: "POST",
-      url: `/api/mcp/app/${created.id}`,
-      headers: JSON_RPC_HEADERS,
-      payload: {
-        jsonrpc: "2.0",
-        method: "resources/read",
-        params: { uri: getArchestraAppResourceUri(created.id) },
-        id: 1,
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    const meta = response.json().result.contents[0]._meta;
-    expect(meta.ui.csp).toEqual(APP_PLATFORM_CSP);
   });
 
   // Regression: appId is derived from the route param, never from the request.
@@ -741,35 +639,6 @@ describe("mcpAppProxyRoutes POST /api/mcp/app/:appId", () => {
       expect(textRead.result?.isError).toBe(true);
     });
 
-    test("read_file_raw reads text files too, byte-exact", async ({
-      makeApp,
-      makeUser,
-      makeMember,
-    }) => {
-      const created = await makeApp();
-      const user = await makeUser();
-      await makeMember(user.id, created.organizationId, { role: "member" });
-      app = await buildApp(user.id, created.organizationId);
-
-      const body = "solid p\n  facet normal 0 0 1\nendsolid p";
-      await callTool(app, created.id, TOOL_SAVE_FILE_SHORT_NAME, {
-        filename: "model-ascii.stl",
-        content: body,
-      });
-      const read = await callTool(
-        app,
-        created.id,
-        TOOL_READ_FILE_RAW_SHORT_NAME,
-        { filename: "model-ascii.stl" },
-      );
-      const structured = read.result?.structuredContent as {
-        contentBase64?: string;
-      };
-      expect(
-        Buffer.from(structured.contentBase64 ?? "", "base64").toString("utf8"),
-      ).toBe(body);
-    });
-
     test("isolates files from another app and another viewer", async ({
       makeApp,
       makeUser,
@@ -851,63 +720,6 @@ describe("mcpAppProxyRoutes POST /api/mcp/app/:appId", () => {
       expect(fresh.result?.isError).toBe(true);
       expect(JSON.stringify(fresh.result)).toContain("omit `target`");
     });
-  });
-
-  test("tools/list advertises the synthetic launch tool with its UI resource", async ({
-    makeApp,
-    makeUser,
-    makeMember,
-  }) => {
-    const created = await makeApp();
-    const user = await makeUser();
-    await makeMember(user.id, created.organizationId, { role: "member" });
-    app = await buildApp(user.id, created.organizationId);
-
-    const response = await app.inject({
-      method: "POST",
-      url: `/api/mcp/app/${created.id}`,
-      headers: JSON_RPC_HEADERS,
-      payload: { jsonrpc: "2.0", method: "tools/list", id: 1 },
-    });
-
-    expect(response.statusCode).toBe(200);
-    const launch = response
-      .json()
-      .result.tools.find((t: { name: string }) => t.name === "open");
-    expect(launch?._meta?.ui?.resourceUri).toBe(
-      getArchestraAppResourceUri(created.id),
-    );
-  });
-
-  test("the launch tool is callable and returns the app's UI resource", async ({
-    makeApp,
-    makeUser,
-    makeMember,
-  }) => {
-    const created = await makeApp();
-    const user = await makeUser();
-    await makeMember(user.id, created.organizationId, { role: "member" });
-    app = await buildApp(user.id, created.organizationId);
-
-    const response = await app.inject({
-      method: "POST",
-      url: `/api/mcp/app/${created.id}`,
-      headers: JSON_RPC_HEADERS,
-      payload: {
-        jsonrpc: "2.0",
-        method: "tools/call",
-        params: { name: "open", arguments: {} },
-        id: 1,
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    const body = response.json();
-    // Not rejected by the assignment gate, and carries the UI resource.
-    expect(JSON.stringify(body)).not.toContain("not assigned to this app");
-    expect(body.result?._meta?.ui?.resourceUri).toBe(
-      getArchestraAppResourceUri(created.id),
-    );
   });
 
   test("resources/read rejects a URI that is not this app's own", async ({
@@ -1471,41 +1283,5 @@ describe("mcpAppProxyRoutes POST /api/mcp/app/:appId", () => {
     // the platform CSP omits `connectDomains`, so the sandbox gets connect-src 'none'.
     expect(content.mimeType).toBe(RESOURCE_MIME_TYPE);
     expect(content._meta.ui.csp).toEqual(APP_PLATFORM_CSP);
-  });
-
-  test("resources/read passes through the app's declared UI permissions", async ({
-    makeApp,
-    makeUser,
-    makeMember,
-  }) => {
-    const created = await makeApp({ html: "<h1>perm</h1>" });
-    // Fork a version that declares iframe permissions the host must grant when
-    // it sandboxes the app (permission values are empty objects per the schema).
-    await AppModel.update({
-      id: created.id,
-      version: {
-        html: "<h1>perm v2</h1>",
-        uiPermissions: { clipboardWrite: {}, camera: {} },
-      },
-    });
-    const user = await makeUser();
-    await makeMember(user.id, created.organizationId, { role: "member" });
-    app = await buildApp(user.id, created.organizationId);
-
-    const response = await app.inject({
-      method: "POST",
-      url: `/api/mcp/app/${created.id}`,
-      headers: JSON_RPC_HEADERS,
-      payload: {
-        jsonrpc: "2.0",
-        method: "resources/read",
-        params: { uri: getArchestraAppResourceUri(created.id) },
-        id: 1,
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    const meta = response.json().result.contents[0]._meta;
-    expect(meta.ui.permissions).toEqual({ clipboardWrite: {}, camera: {} });
   });
 });

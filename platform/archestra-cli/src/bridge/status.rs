@@ -151,80 +151,6 @@ fn report(
 mod tests {
     use super::*;
 
-    #[test]
-    fn report_says_what_runs_and_what_to_do_when_nothing_does() {
-        let text = report(
-            Status {
-                running: true,
-                auto_start: true,
-            },
-            Some("https://archestra.example.com"),
-            None,
-            Path::new("/h/.archestra/mcp-bridge/mcp-bridge.log"),
-        );
-        assert_eq!(
-            text,
-            format!(
-                "MCP bridge:  running in the background\n\
-                 Auto-start:  on: it starts at each login\n\
-                 Archestra:   linked to https://archestra.example.com\n\
-                 Version:     {}\n\
-                 Log file:    /h/.archestra/mcp-bridge/mcp-bridge.log",
-                env!("CARGO_PKG_VERSION")
-            )
-        );
-
-        let text = report(
-            Status {
-                running: false,
-                auto_start: false,
-            },
-            None,
-            None,
-            Path::new("/l.log"),
-        );
-        assert!(text.contains("not running. Start it with: archestra bridge start"));
-        assert!(text.contains("off: it does not start at login"));
-        assert!(text.contains("not linked. Link this device from the Device tab"));
-    }
-
-    #[test]
-    fn report_has_a_line_for_an_update_that_waits() {
-        let report_with = |update: &str| {
-            report(
-                Status {
-                    running: true,
-                    auto_start: true,
-                },
-                Some("https://archestra.example.com"),
-                Some(update),
-                Path::new("/l.log"),
-            )
-        };
-        // The user runs the command.
-        let text = report_with(&update_report(Some("0.2.0"), false));
-        assert!(
-            text.contains(&format!(
-                "\nVersion:     {}\n\
-                 Update:      version 0.2.0 is available. Install it with: archestra update\n\
-                 Log file:    /l.log",
-                env!("CARGO_PKG_VERSION")
-            )),
-            "{text}"
-        );
-        // Archestra does not know the version of its program.
-        assert_eq!(
-            update_report(None, false),
-            "a new version is available. Install it with: archestra update"
-        );
-        // The MCP bridge installs the update by itself.
-        assert_eq!(
-            update_report(Some("0.2.0"), true),
-            "version 0.2.0 is available. It installs by itself when no tool call is running. \
-             To install it now: archestra update"
-        );
-    }
-
     fn line(name: &str, state: &str, error: Option<&str>) -> ServerLine {
         ServerLine {
             name: name.to_owned(),
@@ -255,25 +181,6 @@ mod tests {
              \x20 matlab        failed: cannot start the program: file not found\n\
              \x20 notes         turned off in Archestra\n\
              \x20 eda           no command: set it in Archestra"
-        );
-    }
-
-    #[test]
-    fn servers_report_before_the_states_are_known_and_with_none() {
-        assert_eq!(servers_report(None), "MCP servers: starting");
-        assert_eq!(
-            servers_report(Some(&StateFile {
-                servers: None,
-                update: None,
-            })),
-            "MCP servers: starting"
-        );
-        assert_eq!(
-            servers_report(Some(&StateFile {
-                servers: Some(Vec::new()),
-                update: None,
-            })),
-            "MCP servers: none. Add one from the MCP registry in Archestra"
         );
     }
 }

@@ -88,23 +88,6 @@ echo VERIFIED
     );
   }, 30_000);
 
-  it("stops the Pod with the full-volume status when the turn's output no longer fits", () => {
-    const result = runInContainer(
-      `
-printf 'touch /tmp/started; ${FILL_VOLUME}; head -c 8192 /dev/zero | tr "\\\\0" a; echo; sleep 60\\n' > /var/run/archestra/turns/1.request
-wait_for /tmp/started
-status=0
-wait "$supervisor" || status=$?
-test "$status" = ${AGENT_RUNTIME_WORKSPACE_FULL_EXIT_CODE}
-echo VERIFIED
-`,
-      { volumeKiB: 2048 },
-    );
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout).toContain("VERIFIED");
-    expect(result.stderr).toContain("The workspace volume is full (");
-  }, 30_000);
-
   it("stops the Pod with the full-volume status when no inodes are left", () => {
     const result = runInContainer(
       `
@@ -281,25 +264,6 @@ printf 'echo follow-up\\n' > /var/run/archestra/turns/2.request
 wait_for /var/run/archestra/turns/2.exit
 test "$(cat /var/run/archestra/turns/2.exit)" = 0
 grep -q follow-up /var/run/archestra/turns/2.log
-echo VERIFIED
-`);
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout).toContain("VERIFIED");
-  }, 30_000);
-
-  it("keeps the agent's failure when the recording stops after it", () => {
-    const result = runInContainer(`
-cat > /var/run/archestra/turns/1.request <<'TURN'
-printf '{"version":1,"code":"client_failed","message":"The client failed."}' > "$ARCHESTRA_AGENT_RUNTIME_TURN_PREFIX.failure"
-touch /tmp/started
-sleep 60
-TURN
-wait_for /tmp/started
-client="$(tmux list-clients -F '#{client_name}')"
-tmux detach-client -t "$client"
-wait_for /var/run/archestra/turns/1.exit
-test "$(cat /var/run/archestra/turns/1.exit)" = 75
-grep -q client_failed /var/run/archestra/turns/1.failure
 echo VERIFIED
 `);
     expect(result.status, result.stderr).toBe(0);

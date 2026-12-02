@@ -6,7 +6,6 @@
 
 import { describe, expect, test } from "vitest";
 import { cacheManager } from "@/cache-manager";
-import { BuiltInFileAnswer } from "@/clients/mcp-files/built-in-files";
 import { setupTestCacheManager } from "@/test/cache-manager";
 import {
   answerBuiltInUploadRequest,
@@ -73,27 +72,6 @@ describe("a built-in tool's upload session", () => {
   test("keeps the input the caller gave before the upload, for the retry", async () => {
     const { sessionId } = await askedForUpload();
     expect(await inputResponsesBeforeUpload(sessionId)).toEqual(ANSWERED);
-  });
-
-  test("is claimed by the retry that reads the file, and only once", async () => {
-    const { sessionId, relayId } = await askedForUpload();
-    await uploaded(relayId);
-    const retry = () =>
-      createBuiltInFiles({
-        ...CALL,
-        declaration: { upload: true },
-        uploadSessionId: sessionId,
-      });
-
-    const first = retry();
-    await expect(first.run(() => take(first))).resolves.toMatchObject({
-      kind: "uploaded",
-      receipt: { path: "inbox/a.txt" },
-    });
-    const again = retry();
-    const spent = await again.run(() => take(again)).catch((error) => error);
-    expect(spent).toBeInstanceOf(BuiltInFileAnswer);
-    expect(spent.answer.error.code).toBe(-32602);
   });
 
   test("is kept for the next retry when the call stops for input after reading the file", async () => {

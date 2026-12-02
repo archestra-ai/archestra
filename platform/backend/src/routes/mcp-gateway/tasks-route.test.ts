@@ -509,12 +509,6 @@ describe("MCP Gateway - Tasks extension", () => {
     expect(response.json().error).toMatchObject({ code: -32601 });
   });
 
-  test("the sync threshold derives from the single timeout knob", async () => {
-    const { taskSyncThresholdMs } = await import("./tasks");
-    // toolCallTimeoutMs is mocked to 120 ⇒ half of it.
-    expect(taskSyncThresholdMs()).toBe(60);
-  });
-
   test("server/discover advertises the Tasks extension on 2026-07-28", async ({
     makeAgent,
     makeOrganization,

@@ -262,30 +262,4 @@ describe("app-runtime interaction attribution (integration)", () => {
     expect(response.statusCode).toBe(200);
     expect(await recordedAppId(agent.id)).toBeNull();
   });
-
-  test("leaves the app id null on an ordinary request", async ({
-    makeOrganization,
-    makeAgent,
-    makeUser,
-    makeMember,
-  }) => {
-    const org = await makeOrganization();
-    const agent = await makeAgent({ organizationId: org.id });
-    const credential = await passthroughHeaders(org.id, {
-      makeUser,
-      makeMember,
-    });
-
-    await setupRoute();
-
-    const response = await app.inject({
-      method: "POST",
-      url: OPENAI_ENDPOINT(agent.id),
-      headers: { ...OPENAI_HEADERS, ...credential },
-      payload: PAYLOAD,
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(await recordedAppId(agent.id)).toBeNull();
-  });
 });

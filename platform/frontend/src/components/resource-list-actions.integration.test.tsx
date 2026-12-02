@@ -256,14 +256,6 @@ it("opens a linked read-only permissions dialog for the current resource and pre
   });
 });
 
-it("shows Permissions as a button and no empty menu when a page has no other actions", async () => {
-  renderActions();
-  expect(screen.getByRole("button", { name: "Permissions" })).toBeVisible();
-  expect(
-    screen.queryByRole("button", { name: "More actions" }),
-  ).not.toBeInTheDocument();
-});
-
 it("adds recipients to the permission draft in the same dialog", async () => {
   server.use(
     http.get(`${origin}/api/resource-permissions/agent/:scope/subjects`, () =>

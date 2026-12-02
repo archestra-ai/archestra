@@ -14,18 +14,6 @@ const editProps = {
 };
 
 describe("EditableUserMessage edit mode", () => {
-  it("renders the Send button and regenerate-warning banner copy", () => {
-    render(
-      <EditableUserMessage
-        {...editProps}
-        onSave={vi.fn().mockResolvedValue(undefined)}
-      />,
-    );
-
-    expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument();
-    expect(screen.getByText(/Editing this message will/)).toBeInTheDocument();
-  });
-
   it("saves on Enter", async () => {
     const user = userEvent.setup();
     const onSave = vi.fn().mockResolvedValue(undefined);

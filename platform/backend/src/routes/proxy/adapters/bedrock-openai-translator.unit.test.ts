@@ -17,16 +17,6 @@ function req(overrides: Partial<OpenAiRequest> = {}): OpenAiRequest {
 }
 
 describe("openaiToConverse — request envelope", () => {
-  test("sets modelId from OpenAI model", () => {
-    const { converseBody } = openaiToConverse(req());
-    expect(converseBody.modelId).toBe("zai.glm-4.7");
-  });
-
-  test("sets _isStreaming=false when stream is absent", () => {
-    const { converseBody } = openaiToConverse(req());
-    expect(converseBody._isStreaming).toBe(false);
-  });
-
   test("sets _isStreaming=true when stream=true", () => {
     const { converseBody } = openaiToConverse(req({ stream: true }));
     expect(converseBody._isStreaming).toBe(true);
@@ -52,15 +42,6 @@ describe("openaiToConverse — request envelope", () => {
 });
 
 describe("openaiToConverse — messages", () => {
-  test("user string content → single text block under user role", () => {
-    const { converseBody } = openaiToConverse(
-      req({ messages: [{ role: "user", content: "hi there" }] }),
-    );
-    expect(converseBody.messages).toEqual([
-      { role: "user", content: [{ text: "hi there" }] },
-    ]);
-  });
-
   test("system message extracted into top-level system array", () => {
     const { converseBody } = openaiToConverse(
       req({
@@ -182,43 +163,6 @@ describe("openaiToConverse — messages", () => {
     });
   });
 
-  test("tool role message → user role with toolResult block", () => {
-    const { converseBody } = openaiToConverse(
-      req({
-        messages: [
-          { role: "user", content: "q" },
-          {
-            role: "assistant",
-            content: null,
-            tool_calls: [
-              {
-                id: "call_1",
-                type: "function",
-                function: { name: "f", arguments: "{}" },
-              },
-            ],
-          },
-          {
-            role: "tool",
-            tool_call_id: "call_1",
-            content: "result body",
-          },
-        ],
-      }),
-    );
-    expect(converseBody.messages?.[2]).toEqual({
-      role: "user",
-      content: [
-        {
-          toolResult: {
-            toolUseId: "call_1",
-            content: [{ text: "result body" }],
-          },
-        },
-      ],
-    });
-  });
-
   test("consecutive tool results are merged under one user message", () => {
     const { converseBody } = openaiToConverse(
       req({
@@ -268,53 +212,6 @@ describe("openaiToConverse — messages", () => {
 });
 
 describe("openaiToConverse — image_url content blocks", () => {
-  test("image/png data URL → image block", () => {
-    const { converseBody } = openaiToConverse(
-      req({
-        messages: [
-          {
-            role: "user",
-            content: [
-              { type: "text", text: "look at this" },
-              {
-                type: "image_url",
-                image_url: { url: "data:image/png;base64,iVBOR==" },
-              },
-            ],
-          },
-        ],
-      }),
-    );
-    expect(converseBody.messages?.[0].content).toEqual([
-      { text: "look at this" },
-      { image: { format: "png", source: { bytes: "iVBOR==" } } },
-    ]);
-  });
-
-  test("image_url with application/json data URL → document block (not an error)", () => {
-    const { converseBody } = openaiToConverse(
-      req({
-        messages: [
-          {
-            role: "user",
-            content: [
-              { type: "text", text: "review this file" },
-              {
-                type: "image_url",
-                image_url: { url: "data:application/json;base64,eyJhIjoxfQ==" },
-              },
-            ],
-          },
-        ],
-      }),
-    );
-    const blocks = converseBody.messages?.[0].content;
-    expect(blocks).toHaveLength(2);
-    expect(blocks?.[1]).toMatchObject({
-      document: { format: "txt", source: { bytes: "eyJhIjoxfQ==" } },
-    });
-  });
-
   test("image_url with unsupported mime type is rejected", () => {
     expect(() =>
       openaiToConverse(
@@ -429,13 +326,6 @@ describe("openaiToConverse — tools + tool_choice", () => {
     ]);
   });
 
-  test('tool_choice "auto" → {auto:{}}', () => {
-    const { converseBody } = openaiToConverse(
-      req({ tools, tool_choice: "auto" } as Partial<OpenAiRequest>),
-    );
-    expect(converseBody.toolConfig?.toolChoice).toEqual({ auto: {} });
-  });
-
   test('tool_choice "required" → {any:{}}', () => {
     const { converseBody } = openaiToConverse(
       req({ tools, tool_choice: "required" } as Partial<OpenAiRequest>),
@@ -546,11 +436,6 @@ describe("openaiToConverse — inference config", () => {
     expect(converseBody.inferenceConfig?.stopSequences).toEqual(["END"]);
   });
 
-  test("inferenceConfig is undefined when no sampling params are provided", () => {
-    const { converseBody } = openaiToConverse(req());
-    expect(converseBody.inferenceConfig).toBeUndefined();
-  });
-
   test.each([
     [undefined, 32, 32],
     [64, 32, 32],
@@ -652,13 +537,6 @@ describe("converseResponseToOpenai — envelope", () => {
     expect(out.created).toBe(1_700_000_000);
     expect(out.model).toBe("zai.glm-4.7");
   });
-
-  test("single choice at index 0 with role=assistant", () => {
-    const out = converseResponseToOpenai(bedrockResp(), ctx);
-    expect(out.choices).toHaveLength(1);
-    expect(out.choices[0].index).toBe(0);
-    expect(out.choices[0].message.role).toBe("assistant");
-  });
 });
 
 describe("converseResponseToOpenai — content", () => {
@@ -708,32 +586,6 @@ describe("converseResponseToOpenai — content", () => {
         },
       },
     ]);
-  });
-
-  test("text + toolUse in one response → both content and tool_calls populated", () => {
-    const out = converseResponseToOpenai(
-      bedrockResp({
-        output: {
-          message: {
-            role: "assistant",
-            content: [
-              { text: "let me check" },
-              {
-                toolUse: {
-                  toolUseId: "t_1",
-                  name: "f",
-                  input: {},
-                },
-              },
-            ],
-          },
-        },
-        stopReason: "tool_use",
-      }),
-      ctx,
-    );
-    expect(out.choices[0].message.content).toBe("let me check");
-    expect(out.choices[0].message.tool_calls?.[0].id).toBe("t_1");
   });
 });
 

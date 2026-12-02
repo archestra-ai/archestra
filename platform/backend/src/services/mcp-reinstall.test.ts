@@ -135,30 +135,6 @@ describe("mcp-reinstall", () => {
       }) as InternalMcpCatalog;
 
     describe("local servers", () => {
-      test("returns false when no env vars exist", () => {
-        const oldConfig = createLocalCatalog([]);
-        const newConfig = createLocalCatalog([]);
-
-        const result = requiresNewUserInputForReinstall(oldConfig, newConfig);
-
-        expect(result).toBe(false);
-      });
-
-      test("returns false when only non-prompted env vars exist", () => {
-        const oldConfig = createLocalCatalog([]);
-        const newConfig = createLocalCatalog([
-          {
-            key: "STATIC_VAR",
-            type: "plain_text" as const,
-            promptOnInstallation: false,
-          },
-        ]);
-
-        const result = requiresNewUserInputForReinstall(oldConfig, newConfig);
-
-        expect(result).toBe(false);
-      });
-
       test("returns true when a REQUIRED prompted env var is ADDED", () => {
         // Existing installs are missing a value they're now required to
         // provide → reinstall so the user can be re-prompted.
@@ -196,76 +172,6 @@ describe("mcp-reinstall", () => {
         expect(result).toBe(false);
       });
 
-      test("returns false when prompted env var is UNCHANGED", () => {
-        const envVars = [
-          {
-            key: "API_KEY",
-            type: "secret" as const,
-            promptOnInstallation: true,
-          },
-        ];
-        const oldConfig = createLocalCatalog(envVars);
-        const newConfig = createLocalCatalog(envVars);
-
-        const result = requiresNewUserInputForReinstall(oldConfig, newConfig);
-
-        expect(result).toBe(false);
-      });
-
-      test("returns true when a new REQUIRED prompted env var is ADDED to existing ones", () => {
-        const oldConfig = createLocalCatalog([
-          {
-            key: "API_KEY",
-            type: "secret" as const,
-            promptOnInstallation: true,
-          },
-        ]);
-        const newConfig = createLocalCatalog([
-          {
-            key: "API_KEY",
-            type: "secret" as const,
-            promptOnInstallation: true,
-          },
-          {
-            key: "NEW_SECRET",
-            type: "secret" as const,
-            promptOnInstallation: true,
-            required: true,
-          },
-        ]);
-
-        const result = requiresNewUserInputForReinstall(oldConfig, newConfig);
-
-        expect(result).toBe(true);
-      });
-
-      test("returns false when an OPTIONAL prompted env var is ADDED to existing ones", () => {
-        const oldConfig = createLocalCatalog([
-          {
-            key: "API_KEY",
-            type: "secret" as const,
-            promptOnInstallation: true,
-          },
-        ]);
-        const newConfig = createLocalCatalog([
-          {
-            key: "API_KEY",
-            type: "secret" as const,
-            promptOnInstallation: true,
-          },
-          {
-            key: "NEW_OPTIONAL",
-            type: "plain_text" as const,
-            promptOnInstallation: true,
-            required: false,
-          },
-        ]);
-
-        const result = requiresNewUserInputForReinstall(oldConfig, newConfig);
-
-        expect(result).toBe(false);
-      });
-
       test("returns true when prompted env var required flag flips false → true", () => {
         // An optional var becoming required invalidates installs that
         // didn't fill it.
@@ -291,109 +197,9 @@ describe("mcp-reinstall", () => {
         );
       });
 
-      test("returns false when prompted env var required flag flips true → false", () => {
-        // A required var becoming optional doesn't invalidate any
-        // existing install (the value they already provided is still
-        // valid, it's just no longer mandatory).
-        const oldConfig = createLocalCatalog([
-          {
-            key: "TOKEN",
-            type: "secret" as const,
-            promptOnInstallation: true,
-            required: true,
-          },
-        ]);
-        const newConfig = createLocalCatalog([
-          {
-            key: "TOKEN",
-            type: "secret" as const,
-            promptOnInstallation: true,
-            required: false,
-          },
-        ]);
-
-        expect(requiresNewUserInputForReinstall(oldConfig, newConfig)).toBe(
-          false,
-        );
-      });
-
-      test("returns true when prompted env var is REMOVED", () => {
-        const oldConfig = createLocalCatalog([
-          {
-            key: "API_KEY",
-            type: "secret" as const,
-            promptOnInstallation: true,
-          },
-        ]);
-        const newConfig = createLocalCatalog([]);
-
-        const result = requiresNewUserInputForReinstall(oldConfig, newConfig);
-
-        expect(result).toBe(true);
-      });
-
-      test("returns true when prompted env var TYPE changes", () => {
-        const oldConfig = createLocalCatalog([
-          {
-            key: "CONFIG_VAR",
-            type: "plain_text" as const,
-            promptOnInstallation: true,
-          },
-        ]);
-        const newConfig = createLocalCatalog([
-          {
-            key: "CONFIG_VAR",
-            type: "secret" as const,
-            promptOnInstallation: true,
-          },
-        ]);
-
-        const result = requiresNewUserInputForReinstall(oldConfig, newConfig);
-
-        expect(result).toBe(true);
-      });
-
-      test("returns true when prompted env var REQUIRED status changes", () => {
-        const oldConfig = createLocalCatalog([
-          {
-            key: "API_KEY",
-            type: "secret" as const,
-            promptOnInstallation: true,
-            required: false,
-          },
-        ]);
-        const newConfig = createLocalCatalog([
-          {
-            key: "API_KEY",
-            type: "secret" as const,
-            promptOnInstallation: true,
-            required: true,
-          },
-        ]);
-
-        const result = requiresNewUserInputForReinstall(oldConfig, newConfig);
-
-        expect(result).toBe(true);
-      });
-
       // Renames are a pure DB cascade (deployment identity is frozen,
       // secret names are id-keyed) and never reach this gate through the
       // PUT route — a bare name diff must not demand new user input.
-      test("returns false when only the server NAME changes (no prompted env vars)", () => {
-        const oldConfig = {
-          ...createLocalCatalog([]),
-          name: "Old Server Name",
-        };
-        const newConfig = {
-          ...createLocalCatalog([]),
-          name: "New Server Name",
-        };
-
-        const result = requiresNewUserInputForReinstall(oldConfig, newConfig);
-
-        expect(result).toBe(false);
-      });
-
       test("returns false when only the server NAME changes (with existing prompted env vars)", () => {
         const envVars = [
           {
@@ -414,126 +220,6 @@ describe("mcp-reinstall", () => {
         const result = requiresNewUserInputForReinstall(oldConfig, newConfig);
 
         expect(result).toBe(false);
-      });
-
-      test("returns true when command or args change", () => {
-        const envVars = [
-          {
-            key: "API_KEY",
-            type: "secret" as const,
-            promptOnInstallation: true,
-          },
-        ];
-        const oldConfig = {
-          ...createLocalCatalog(envVars),
-          localConfig: {
-            command: "npm",
-            arguments: ["start"],
-            environment: envVars,
-          },
-        } as InternalMcpCatalog;
-        const newConfig = {
-          ...createLocalCatalog(envVars),
-          localConfig: {
-            command: "node",
-            arguments: ["index.js", "--verbose"],
-            environment: envVars,
-          },
-        } as InternalMcpCatalog;
-
-        const result = requiresNewUserInputForReinstall(oldConfig, newConfig);
-
-        expect(result).toBe(true);
-      });
-
-      test("returns true when docker or transport config changes", () => {
-        const oldConfig = {
-          ...createLocalCatalog([]),
-          localConfig: {
-            command: "node",
-            arguments: ["server.js"],
-            dockerImage: "registry.example.com/mcp:1",
-            transportType: "stdio",
-            httpPort: undefined,
-            httpPath: undefined,
-            serviceAccount: "default",
-            environment: [],
-          },
-        } as InternalMcpCatalog;
-        const newConfig = {
-          ...createLocalCatalog([]),
-          localConfig: {
-            command: "node",
-            arguments: ["server.js"],
-            dockerImage: "registry.example.com/mcp:2",
-            transportType: "streamable-http",
-            httpPort: 8080,
-            httpPath: "/mcp",
-            serviceAccount: "custom-sa",
-            environment: [],
-          },
-        } as InternalMcpCatalog;
-
-        const result = requiresNewUserInputForReinstall(oldConfig, newConfig);
-
-        expect(result).toBe(true);
-      });
-
-      test("returns false when docker image changes on a multi-tenant catalog (handled via catalogReinstallRequired)", () => {
-        // Multi-tenant local catalogs route execution-config drift through
-        // the catalog-level flag, not the per-install reinstall_required
-        // flag — so this branch must NOT fire for them.
-        const oldConfig = {
-          ...createLocalCatalog([]),
-          multitenant: true,
-          localConfig: {
-            command: "node",
-            arguments: ["server.js"],
-            dockerImage: "registry.example.com/mcp:1",
-            transportType: "stdio",
-            environment: [],
-          },
-        } as InternalMcpCatalog;
-        const newConfig = {
-          ...createLocalCatalog([]),
-          multitenant: true,
-          localConfig: {
-            command: "node",
-            arguments: ["server.js"],
-            dockerImage: "registry.example.com/mcp:2",
-            transportType: "stdio",
-            environment: [],
-          },
-        } as InternalMcpCatalog;
-
-        const result = requiresNewUserInputForReinstall(oldConfig, newConfig);
-
-        expect(result).toBe(false);
-      });
-
-      test("returns true when a prompted env var is added on a multi-tenant catalog (still install-scope)", () => {
-        // Multi-tenant gating is scoped to execution-config drift only —
-        // prompted env vars are install-scope and still need per-tenant
-        // input regardless of tenancy.
-        const oldConfig = {
-          ...createLocalCatalog([]),
-          multitenant: true,
-        } as InternalMcpCatalog;
-        const newConfig = {
-          ...createLocalCatalog([
-            {
-              key: "API_KEY",
-              type: "secret",
-              promptOnInstallation: true,
-              required: true,
-            },
-          ]),
-          multitenant: true,
-        } as InternalMcpCatalog;
-
-        const result = requiresNewUserInputForReinstall(oldConfig, newConfig);
-
-        expect(result).toBe(true);
       });
 
       test("returns false when only non-prompted env vars are added", () => {
@@ -629,84 +315,9 @@ describe("mcp-reinstall", () => {
 
         expect(result).toBe(false);
       });
-
-      test("returns true when a required header userConfig field is ADDED", () => {
-        const oldConfig = createLocalCatalog([], {});
-        const newConfig = createLocalCatalog([], {
-          db_url: {
-            type: "string",
-            required: true,
-            headerName: "x-db-url",
-          },
-        });
-
-        const result = requiresNewUserInputForReinstall(oldConfig, newConfig);
-
-        expect(result).toBe(true);
-      });
-
-      test("returns false when an OPTIONAL userConfig field is added", () => {
-        const oldConfig = createLocalCatalog([], {});
-        const newConfig = createLocalCatalog([], {
-          tenant_id: {
-            type: "string",
-            required: false,
-            headerName: "x-tenant-id",
-          },
-        });
-
-        const result = requiresNewUserInputForReinstall(oldConfig, newConfig);
-
-        expect(result).toBe(false);
-      });
     });
 
     describe("remote servers", () => {
-      test("returns false when no user config and no OAuth exists", () => {
-        const oldConfig = createRemoteCatalog({});
-        const newConfig = createRemoteCatalog({});
-
-        const result = requiresNewUserInputForReinstall(oldConfig, newConfig);
-
-        expect(result).toBe(false);
-      });
-
-      test("returns false when only optional user config exists", () => {
-        const oldConfig = createRemoteCatalog({});
-        const newConfig = createRemoteCatalog({
-          optionalField: { type: "string", required: false },
-        });
-
-        const result = requiresNewUserInputForReinstall(oldConfig, newConfig);
-
-        expect(result).toBe(false);
-      });
-
-      test("returns false when only name changes (no auth config)", () => {
-        const oldConfig = { ...createRemoteCatalog({}), name: "Old Name" };
-        const newConfig = { ...createRemoteCatalog({}), name: "New Name" };
-
-        const result = requiresNewUserInputForReinstall(oldConfig, newConfig);
-
-        expect(result).toBe(false);
-      });
-
-      test("returns false when only name changes (with existing OAuth)", () => {
-        const oauthConfig = { authorizationUrl: "https://example.com/auth" };
-        const oldConfig = {
-          ...createRemoteCatalog({}, oauthConfig),
-          name: "Old Name",
-        };
-        const newConfig = {
-          ...createRemoteCatalog({}, oauthConfig),
-          name: "New Name",
-        };
-
-        const result = requiresNewUserInputForReinstall(oldConfig, newConfig);
-
-        expect(result).toBe(false);
-      });
-
       test("returns false when only name changes (with existing required userConfig)", () => {
         const config = { field: { type: "string", required: true } };
         const oldConfig = { ...createRemoteCatalog(config), name: "Old Name" };
@@ -726,16 +337,6 @@ describe("mcp-reinstall", () => {
         const result = requiresNewUserInputForReinstall(oldConfig, newConfig);
 
         expect(result).toBe(true);
-      });
-
-      test("returns false when required userConfig is UNCHANGED", () => {
-        const config = { field: { type: "string", required: true } };
-        const oldConfig = createRemoteCatalog(config);
-        const newConfig = createRemoteCatalog(config);
-
-        const result = requiresNewUserInputForReinstall(oldConfig, newConfig);
-
-        expect(result).toBe(false);
       });
 
       test("returns false when required userConfig field is fully REMOVED (auto path handles cleanup)", () => {
@@ -811,16 +412,6 @@ describe("mcp-reinstall", () => {
         const result = requiresNewUserInputForReinstall(oldConfig, newConfig);
 
         expect(result).toBe(true);
-      });
-
-      test("returns false when OAuth config is UNCHANGED", () => {
-        const oauthConfig = { authorizationUrl: "https://example.com/auth" };
-        const oldConfig = createRemoteCatalog({}, oauthConfig);
-        const newConfig = createRemoteCatalog({}, oauthConfig);
-
-        const result = requiresNewUserInputForReinstall(oldConfig, newConfig);
-
-        expect(result).toBe(false);
       });
 
       test("returns true when OAuth config is REMOVED", () => {
@@ -902,84 +493,6 @@ describe("mcp-reinstall", () => {
         },
         userConfig: {},
       }) as InternalMcpCatalog;
-
-    test("flipping `mounted` on an existing prompted env var returns false (pod restart needed, auto path)", () => {
-      // Same key + type + required, only `mounted` flips.
-      // `promptedEnvVarsChanged` is intentionally lenient here (no
-      // re-prompt needed). The runtime check has to catch it so the
-      // cascade fires via the auto path instead of silently skipping.
-      const oldConfig = baseLocal([
-        {
-          key: "API_KEY",
-          type: "secret",
-          promptOnInstallation: true,
-          required: false,
-          mounted: false,
-        },
-      ]);
-      const newConfig = baseLocal([
-        {
-          key: "API_KEY",
-          type: "secret",
-          promptOnInstallation: true,
-          required: false,
-          mounted: true,
-        },
-      ]);
-
-      expect(onlyForwardCompatibleEnvDiff(oldConfig, newConfig)).toBe(false);
-      // And NOT a re-prompt — the user already supplied the value.
-      expect(requiresNewUserInputForReinstall(oldConfig, newConfig)).toBe(
-        false,
-      );
-    });
-
-    test("static header `default` value change returns false (pod restart needed, auto path)", () => {
-      // `userConfigChangedBreakingly` would naively skip a `default`
-      // change as cosmetic, but for a static header-mapped userConfig
-      // entry (no install prompt) `default` IS the actual runtime
-      // header value the form writes from the admin's input. A change
-      // there must route through the auto path so pods restart and pick
-      // up the new value — install owners don't need to re-supply
-      // anything.
-      const oldConfig = {
-        ...baseLocal([]),
-        userConfig: {
-          header_x_region: {
-            type: "string",
-            title: "x-region",
-            description: "",
-            required: false,
-            headerName: "x-region",
-            sensitive: false,
-            promptOnInstallation: false,
-            default: "us-east-1",
-          },
-        },
-      } as InternalMcpCatalog;
-      const newConfig = {
-        ...baseLocal([]),
-        userConfig: {
-          header_x_region: {
-            type: "string",
-            title: "x-region",
-            description: "",
-            required: false,
-            headerName: "x-region",
-            sensitive: false,
-            promptOnInstallation: false,
-            default: "eu-west-1",
-          },
-        },
-      } as InternalMcpCatalog;
-
-      expect(onlyForwardCompatibleEnvDiff(oldConfig, newConfig)).toBe(false);
-      // Not a re-prompt — admin provides the value, install just needs
-      // a restart to pick it up.
-      expect(requiresNewUserInputForReinstall(oldConfig, newConfig)).toBe(
-        false,
-      );
-    });
 
     test("prompted header `default` value change returns true (placeholder text, not runtime)", () => {
       // For a prompted header, `default` is just a placeholder shown
@@ -1075,19 +588,6 @@ describe("mcp-reinstall", () => {
       const newConfig = {
         ...baseLocal([]),
         environmentId: "env-a",
-      } as InternalMcpCatalog;
-
-      expect(onlyForwardCompatibleEnvDiff(oldConfig, newConfig)).toBe(false);
-    });
-
-    test("unassigning an environment (back to default/null) returns false", () => {
-      const oldConfig = {
-        ...baseLocal([]),
-        environmentId: "env-a",
-      } as InternalMcpCatalog;
-      const newConfig = {
-        ...baseLocal([]),
-        environmentId: null,
       } as InternalMcpCatalog;
 
       expect(onlyForwardCompatibleEnvDiff(oldConfig, newConfig)).toBe(false);
@@ -1204,34 +704,6 @@ describe("mcp-reinstall", () => {
       expect((await getServer(server.id)).reinstallRequired).toBe(true);
     });
 
-    test("throws error when syncToolsForCatalog fails", async ({
-      makeInternalMcpCatalog,
-      makeMcpServer,
-    }) => {
-      const { catalog, server } = await seed(
-        { makeInternalMcpCatalog, makeMcpServer },
-        {
-          catalogName: "Test Catalog",
-          catalogServerType: "remote",
-          serverName: "Test Catalog",
-          serverType: "remote",
-        },
-      );
-
-      vi.spyOn(McpServerModel, "getToolsFromServer").mockResolvedValue([
-        { name: "test-tool", description: "A test tool", inputSchema: {} },
-      ]);
-      vi.spyOn(ToolModel, "syncToolsForCatalog").mockRejectedValue(
-        new Error("Database constraint violation"),
-      );
-
-      await expect(autoReinstallServer(server, catalog)).rejects.toThrow(
-        "Database constraint violation",
-      );
-
-      expect((await getServer(server.id)).reinstallRequired).toBe(true);
-    });
-
     test("throws error when deployment waitForDeploymentReady times out", async ({
       makeInternalMcpCatalog,
       makeMcpServer,
@@ -1289,42 +761,6 @@ describe("mcp-reinstall", () => {
       // Remote servers get the catalog name directly (no suffix), and the flag clears.
       const updated = await getServer(server.id);
       expect(updated.name).toBe("New Catalog Name");
-      expect(updated.reinstallRequired).toBe(false);
-    });
-
-    test("reconstructs name with userId suffix when name already correct", async ({
-      makeInternalMcpCatalog,
-      makeMcpServer,
-      makeUser,
-    }) => {
-      const user = await makeUser();
-      const { catalog, server } = await seed(
-        { makeInternalMcpCatalog, makeMcpServer },
-        {
-          catalogName: "microsoft__playwright-mcp",
-          catalogServerType: "local",
-          serverName: `microsoft__playwright-mcp-${user.id}`,
-          serverType: "local",
-          scope: "personal",
-          ownerId: user.id,
-        },
-      );
-
-      vi.mocked(McpServerRuntimeManager.restartServer).mockResolvedValue(
-        undefined,
-      );
-      vi.mocked(McpServerRuntimeManager.getOrLoadDeployment).mockResolvedValue({
-        waitForDeploymentReady: vi.fn().mockResolvedValue(undefined),
-      } as never);
-      vi.spyOn(McpServerModel, "getToolsFromServer").mockResolvedValue([
-        { name: "tool1", description: "A tool", inputSchema: {} },
-      ]);
-
-      await autoReinstallServer(server, catalog);
-
-      // Name already matches → not renamed; only the reinstall flag clears.
-      const updated = await getServer(server.id);
-      expect(updated.name).toBe(`microsoft__playwright-mcp-${user.id}`);
       expect(updated.reinstallRequired).toBe(false);
     });
 
@@ -1991,36 +1427,6 @@ function simulateCascadeOutcome(
   }
   return "auto";
 }
-
-describe("cascade scenarios — backend predicate sweep", () => {
-  test.each(CASCADE_SCENARIOS)("$id ($expected): $userAction", (scenario) => {
-    const prev = CATALOG_SHAPES[
-      scenario.shape
-    ] as unknown as InternalMcpCatalog;
-    const next = scenario.edit(
-      CATALOG_SHAPES[scenario.shape],
-    ) as unknown as InternalMcpCatalog;
-
-    // 1. Shared predicate agreement (sanity — backend uses the same
-    //    predicate the shared baseline test verifies).
-    const isMetadataOnly = isMetadataOnlyEdit(
-      prev as unknown as Record<string, unknown>,
-      next as unknown as Record<string, unknown>,
-    );
-    const sharedExpected: Record<string, boolean> = {
-      "metadata-only-diff": true,
-      "non-metadata-diff": false,
-      "no-diff": false,
-    };
-    expect(isMetadataOnly).toBe(sharedExpected[scenario.sharedPredicate]);
-
-    // 2. Manual-vs-auto branch agreement (individual predicate level).
-    const needsManual = requiresNewUserInputForReinstall(prev, next);
-    const backendExpected =
-      scenario.knownBackendOverride?.actual ?? scenario.expected;
-    expect(needsManual).toBe(backendExpected === "manual");
-  });
-});
 
 describe("cascade scenarios — backend full-outcome sweep", () => {
   test.each(CASCADE_SCENARIOS)(

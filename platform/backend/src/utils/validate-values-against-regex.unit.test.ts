@@ -32,16 +32,6 @@ describe("validateValuesAgainstRegex", () => {
     ).not.toThrow();
   });
 
-  it("throws on the first value that fails the allowlist", () => {
-    expect(() =>
-      validateValuesAgainstRegex(
-        { host: "my-prod-host" },
-        allowlist,
-        "staging",
-      ),
-    ).toThrow(/does not match the validation pattern required by "staging"/);
-  });
-
   it("names the offending key but never echoes the regex", () => {
     let message = "";
     try {

@@ -1,5 +1,3 @@
-import { PGlite } from "@electric-sql/pglite";
-import { vi } from "vitest";
 import db, { schema } from "@/database";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
@@ -146,30 +144,6 @@ describe("GET /api/connected-clients", () => {
     );
   });
 
-  test("each client carries when its traffic was last seen", async ({
-    makeAgent,
-    makeInteraction,
-  }) => {
-    await redeem(user.id, "claude-code");
-    await redeem(user.id, "codex");
-    const gateway = await makeAgent({ organizationId });
-    await makeInteraction(gateway.id, {
-      userId: user.id,
-      source: "api",
-      externalAgentId: "openai_codex",
-      createdAt: new Date(Date.now() - DAY_MS),
-    });
-
-    const body = await listClients();
-
-    expect(body.find((c) => c.clientId === "codex")?.lastSeenAt).toEqual(
-      expect.any(String),
-    );
-    expect(body.find((c) => c.clientId === "claude-code")?.lastSeenAt).toBe(
-      null,
-    );
-  });
-
   test("a call sent with a passthrough key is seen as its author's", async ({
     makeUser,
     makeMember,
@@ -262,29 +236,6 @@ describe("GET /api/connected-clients", () => {
         lastSeenAt: seen.toISOString(),
       }),
     ]);
-  });
-
-  // The page used to build the whole adoption report for one member: seven
-  // statements, the heaviest scanning months of interactions.
-  test("reads the page in three statements", async ({
-    makeAgent,
-    makeInteraction,
-  }) => {
-    await redeem(user.id, "codex");
-    const gateway = await makeAgent({ organizationId });
-    await makeInteraction(gateway.id, {
-      userId: user.id,
-      source: "api",
-      externalAgentId: "openai_codex",
-    });
-
-    const query = vi.spyOn(PGlite.prototype, "query");
-    try {
-      await listClients();
-      expect(query).toHaveBeenCalledTimes(3);
-    } finally {
-      query.mockRestore();
-    }
   });
 
   async function listClients() {

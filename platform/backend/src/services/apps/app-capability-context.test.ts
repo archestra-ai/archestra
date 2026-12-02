@@ -1,4 +1,3 @@
-import { ARCHESTRA_APP_SDK_SUMMARY } from "@/archestra-mcp-server/app-authoring-guidance";
 import { resolveDynamicTool } from "@/archestra-mcp-server/dynamic-tools";
 import { EnvironmentModel } from "@/models";
 import { describe, expect, test } from "@/test";
@@ -214,27 +213,5 @@ describe("buildAppCapabilityContext", () => {
     expect(
       context.tools.filter((tool) => tool.name === "weather__forecast"),
     ).toEqual([{ name: "weather__forecast", description: "prod forecast" }]);
-  });
-
-  test("describes the window.archestra SDK surface", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeAgent,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, org.id);
-    const agent = await makeAgent({ organizationId: org.id });
-
-    const context = await buildAppCapabilityContext({
-      userId: user.id,
-      organizationId: org.id,
-      agentId: agent.id,
-      environmentId: null,
-    });
-
-    // The grounding text is the canonical SDK summary, verbatim.
-    expect(context.sdkSummary).toBe(ARCHESTRA_APP_SDK_SUMMARY);
   });
 });

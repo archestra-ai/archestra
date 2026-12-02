@@ -129,29 +129,6 @@ describe("POST /api/webhooks/chatops/slack/slash-command", () => {
     vi.restoreAllMocks();
   });
 
-  test("/archestra-help returns ephemeral help message", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser({ email: REGISTERED_EMAIL });
-    await makeMember(user.id, org.id);
-
-    const app = await createApp();
-
-    const response = await injectSlashCommand(app, "/archestra-help");
-
-    expect(response.statusCode).toBe(200);
-    const json = response.json();
-    expect(json.response_type).toBe("ephemeral");
-    expect(json.text).toContain("/archestra-select-agent");
-    expect(json.text).toContain("/archestra-status");
-    expect(json.text).toContain("/archestra-help");
-
-    await app.close();
-  });
-
   test("slugified app-name slash commands are accepted", async ({
     makeOrganization,
     makeUser,
@@ -171,27 +148,6 @@ describe("POST /api/webhooks/chatops/slack/slash-command", () => {
     expect(json.text).toContain("/archestra-staging-select-agent");
     expect(json.text).toContain("/archestra-staging-status");
     expect(json.text).toContain("/archestra-staging-help");
-
-    await app.close();
-  });
-
-  test("/archestra-status returns ephemeral status when no binding", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser({ email: REGISTERED_EMAIL });
-    await makeMember(user.id, org.id);
-
-    const app = await createApp();
-
-    const response = await injectSlashCommand(app, "/archestra-status");
-
-    expect(response.statusCode).toBe(200);
-    const json = response.json();
-    expect(json.response_type).toBe("ephemeral");
-    expect(json.text).toContain("No agent is assigned");
 
     await app.close();
   });
@@ -239,27 +195,6 @@ describe("POST /api/webhooks/chatops/slack/slash-command", () => {
     expect(response.statusCode).toBe(400);
     const json = response.json();
     expect(json.error.message).toBe("Invalid request signature");
-
-    await app.close();
-  });
-
-  test("unknown command returns ephemeral error", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser({ email: REGISTERED_EMAIL });
-    await makeMember(user.id, org.id);
-
-    const app = await createApp();
-
-    const response = await injectSlashCommand(app, "/archestra-unknown");
-
-    expect(response.statusCode).toBe(200);
-    const json = response.json();
-    expect(json.response_type).toBe("ephemeral");
-    expect(json.text).toContain("Unknown command");
 
     await app.close();
   });

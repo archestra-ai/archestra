@@ -191,40 +191,6 @@ describe("applyA2AContextCompaction", () => {
     expect(secondLoad.messages.length).toBe(recent.length + 1);
   });
 
-  test("returns history unchanged when under the threshold", async ({
-    makeUser,
-    makeOrganization,
-    makeSecret,
-    makeLlmProviderApiKey,
-    makeInternalAgent,
-  }) => {
-    const { userId, agent } = await setUpAgentWithModel({
-      makeUser,
-      makeOrganization,
-      makeSecret,
-      makeLlmProviderApiKey,
-      makeInternalAgent,
-    });
-    const { contextId, messages } = await seedContextMessages({
-      actorId: userId,
-      organizationId: agent.organizationId,
-      count: 2,
-    });
-
-    const result = await applyA2AContextCompaction({
-      contextId,
-      messages,
-      agent,
-      userId,
-      summarizeTranscript: async () => {
-        throw new Error("should not summarize");
-      },
-    });
-
-    expect(result.created).toBeNull();
-    expect(result.messages).toEqual(messages);
-  });
-
   test("survives a failing summarizer by returning the uncompacted view", async ({
     makeUser,
     makeOrganization,

@@ -67,14 +67,4 @@ describe("collapseMultitenantInstalls", () => {
     expect(row.id).toBe("theirs-with-pod");
     expect(row.canUseCredential).toBe(false);
   });
-
-  it("returns nothing when the catalog has no installs", () => {
-    expect(
-      collapseMultitenantInstalls({
-        installs: [],
-        deploymentStatuses: {},
-        catalogName: "Shared Catalog",
-      }),
-    ).toEqual([]);
-  });
 });

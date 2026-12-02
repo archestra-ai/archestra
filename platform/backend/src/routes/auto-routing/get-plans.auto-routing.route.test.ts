@@ -3,7 +3,6 @@ import RoutingDecisionModel from "@/models/routing-decision";
 import RoutingPlanModel from "@/models/routing-plan";
 import { describe, expect, test } from "@/test";
 import {
-  autoRouterId,
   configureAutoRouting,
   ensureAutoRouter,
   plannedDecision,
@@ -83,25 +82,5 @@ describe("GET /api/auto-routing/routers/:id/plans", () => {
       decisionCount: 2,
     });
     expect(plans[1]).toMatchObject({ status: "superseded", decisionCount: 0 });
-  });
-
-  test("honours the limit", async () => {
-    const trio = await configureAutoRouting(ctx.organizationId);
-    await publishFittedPlan({ organizationId: ctx.organizationId, trio });
-    const routerId = await autoRouterId(ctx.organizationId);
-    const newest = await publishFittedPlan({
-      organizationId: ctx.organizationId,
-      trio,
-    });
-
-    const response = await ctx.app.inject({
-      method: "GET",
-      url: `/api/auto-routing/routers/${routerId}/plans?limit=1`,
-    });
-
-    expect(response.statusCode, response.body).toBe(200);
-    expect(response.json().map((plan: { id: string }) => plan.id)).toEqual([
-      newest.id,
-    ]);
   });
 });

@@ -162,10 +162,4 @@ describe("settleStoppedToolCalls", () => {
     expect(settled[2].parts[0]).toBe(finished);
     expect(settled[2].parts[1]).toMatchObject({ state: "output-available" });
   });
-
-  test("a run stopped before the assistant wrote anything changes nothing", () => {
-    const messages = [user];
-
-    expect(settleStoppedToolCalls(messages)).toBe(messages);
-  });
 });

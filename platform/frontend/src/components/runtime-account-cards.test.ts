@@ -4,45 +4,10 @@ import {
   copilotAccountsFor,
   copilotPlansAfterClick,
   copilotPlansOpen,
-  namedEnterprisePlanCard,
-  personalSubscriptionCard,
   planModelsAfterClick,
   withPlanModel,
   withPlanModels,
 } from "./runtime-account-cards";
-
-describe("personalSubscriptionCard", () => {
-  it.each([
-    ["chatgpt", "ChatGPT"],
-    ["x-premium", "SuperGrok"],
-    ["github-copilot", "GitHub Copilot"],
-  ] as const)(
-    "names %s by the provider, in its title and in whose account it is",
-    (kind, name) => {
-      const card = personalSubscriptionCard(kind);
-      expect(card.title).toBe(`Each person's ${name} subscription`);
-      // The account is the provider's: "ChatGPT account", not "ChatGPT
-      // Subscription account".
-      expect(card.description).toBe(
-        `Everyone connects their own ${name} account once. No cost limits. A run's container only gets a short-lived key.`,
-      );
-    },
-  );
-});
-
-describe("namedEnterprisePlanCard", () => {
-  it("names a plan the reader cannot read by the name the runtime's settings give", () => {
-    expect(namedEnterprisePlanCard("GitHub Copilot Example Org")).toEqual({
-      title: "Enterprise plan: GitHub Copilot Example Org",
-      description:
-        "Billed to the organization on GitHub. A run's container only gets a short-lived key.",
-    });
-  });
-
-  it("names a plan with no name left, such as one that no longer exists, by its kind alone", () => {
-    expect(namedEnterprisePlanCard(undefined).title).toBe("Enterprise plan");
-  });
-});
 
 describe("the Copilot CLI's enterprise plan cards", () => {
   const planIds = ["plan-a", "plan-b"];

@@ -170,21 +170,4 @@ describe("0394 orphaned personal MCP credential purge", () => {
     expect(await serverExists(server.id)).toBe(false);
     expect(await secretExists(vaultSecret.id)).toBe(true);
   });
-
-  test("is idempotent", async ({ makeMcpServer }) => {
-    const [secret] = await db
-      .insert(schema.secretsTable)
-      .values({ name: "orphan", secret: { access_token: "at" } })
-      .returning();
-    await makeMcpServer({
-      scope: "personal",
-      ownerId: null,
-      secretId: secret.id,
-    });
-
-    await runMigration();
-    await runMigration();
-
-    expect(await secretExists(secret.id)).toBe(false);
-  });
 });

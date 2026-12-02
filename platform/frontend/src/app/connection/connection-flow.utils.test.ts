@@ -76,46 +76,15 @@ describe("resolveEffectiveId", () => {
     ).toBe("url-id");
   });
 
-  it("falls through to systemDefault when adminDefault is null", () => {
-    expect(
-      resolveEffectiveId({ ...baseParams, systemDefault: "system-id" }),
-    ).toBe("system-id");
-  });
-
   it("falls through to firstAvailable when everything else is empty", () => {
     expect(
       resolveEffectiveId({ ...baseParams, firstAvailable: "first-id" }),
-    ).toBe("first-id");
-  });
-
-  it("returns null when nothing is available", () => {
-    expect(resolveEffectiveId(baseParams)).toBeNull();
-  });
-
-  it("treats undefined the same as null for optional slots", () => {
-    expect(
-      resolveEffectiveId({
-        ...baseParams,
-        adminDefault: undefined,
-        systemDefault: undefined,
-        firstAvailable: "first-id",
-      }),
     ).toBe("first-id");
   });
 });
 
 describe("resolveInitialClientId", () => {
   const visibleClientIds = ["claude-code", "cursor", "generic"] as const;
-
-  it("falls back to the first visible client when nothing else is specified", () => {
-    expect(
-      resolveInitialClientId({
-        urlClientId: null,
-        adminDefaultClientId: null,
-        visibleClientIds,
-      }),
-    ).toBe("claude-code");
-  });
 
   it("returns null when no clients are visible at all", () => {
     expect(

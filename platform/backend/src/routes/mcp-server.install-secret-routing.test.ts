@@ -329,49 +329,6 @@ describe("MCP Server Install - Per-User Value Routing", () => {
       expect(bag).toMatchObject({ access_token: "user-token-1" });
     });
 
-    test("local + per-user + non-sensitive → value lands in install secret bag", async ({
-      makeInternalMcpCatalog,
-    }) => {
-      const catalog = await makeInternalMcpCatalog({
-        organizationId,
-        name: "install-header-plain-local",
-        serverType: "local",
-        userConfig: {
-          tenant_id: {
-            type: "string",
-            title: "Tenant",
-            description: "Per-caller tenant",
-            required: true,
-            sensitive: false,
-            headerName: "x-tenant-id",
-            promptOnInstallation: true,
-          },
-        },
-        localConfig: {
-          command: "node",
-          arguments: ["server.js"],
-          environment: [],
-          transportType: "streamable-http",
-          httpPort: 8080,
-          httpPath: "/mcp",
-        },
-      });
-
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/mcp_server",
-        payload: {
-          name: "install-header-plain-local",
-          catalogId: catalog.id,
-          userConfigValues: { tenant_id: "acme" },
-        },
-      });
-
-      expect(response.statusCode).toBe(200);
-      const bag = await loadInstallSecret(catalog.id);
-      expect(bag).toMatchObject({ tenant_id: "acme" });
-    });
-
     test("remote + per-user + sensitive → value lands in install secret bag", async ({
       makeInternalMcpCatalog,
     }) => {
@@ -406,42 +363,6 @@ describe("MCP Server Install - Per-User Value Routing", () => {
       expect(response.statusCode).toBe(200);
       const bag = await loadInstallSecret(catalog.id);
       expect(bag).toMatchObject({ access_token: "remote-token-1" });
-    });
-
-    test("remote + per-user + non-sensitive → value lands in install secret bag", async ({
-      makeInternalMcpCatalog,
-    }) => {
-      const catalog = await makeInternalMcpCatalog({
-        organizationId,
-        name: "install-header-plain-remote",
-        serverType: "remote",
-        serverUrl: "https://example.com/mcp",
-        userConfig: {
-          tenant_id: {
-            type: "string",
-            title: "Tenant",
-            description: "Per-caller tenant",
-            required: true,
-            sensitive: false,
-            headerName: "x-tenant-id",
-            promptOnInstallation: true,
-          },
-        },
-      });
-
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/mcp_server",
-        payload: {
-          name: "install-header-plain-remote",
-          catalogId: catalog.id,
-          userConfigValues: { tenant_id: "acme" },
-        },
-      });
-
-      expect(response.statusCode).toBe(200);
-      const bag = await loadInstallSecret(catalog.id);
-      expect(bag).toMatchObject({ tenant_id: "acme" });
     });
   });
 

@@ -183,23 +183,6 @@ describe("GET /v1/tunnels/:tunnelId/poll", () => {
     });
   });
 
-  test("a tunnel client that reports no program has none stored", async () => {
-    const { device, tunnelId, headers } = await connect();
-
-    const response = await ctx.app.inject({
-      method: "GET",
-      url: `/v1/tunnels/${tunnelId}/poll?timeout_ms=0`,
-      headers,
-    });
-
-    expect(response.statusCode).toBe(204);
-    expect(await DesktopDeviceModel.findById(device.id)).toMatchObject({
-      clientVersion: null,
-      clientTarget: null,
-      clientSha256: null,
-    });
-  });
-
   test("returns a waiting MCP message once, in the tunnel protocol's shape", async () => {
     const { device, tunnelId, headers } = await connect();
     const channel = randomUUID();

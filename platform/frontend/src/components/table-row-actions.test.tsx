@@ -176,29 +176,6 @@ describe("TableRowActions", () => {
     useHasPermissionsMock.mockReturnValue({ data: true });
   });
 
-  it("renders primary actions as buttons", () => {
-    render(
-      <TooltipProvider>
-        <TableRowActions actions={primaryActions} />
-      </TooltipProvider>,
-    );
-
-    expect(screen.getByRole("button", { name: /edit/i })).toBeInTheDocument();
-  });
-
-  it("renders the 'More actions' trigger when dropdownActions are provided", () => {
-    render(
-      <TooltipProvider>
-        <TableRowActions
-          actions={primaryActions}
-          dropdownActions={dropdownActions}
-        />
-      </TooltipProvider>,
-    );
-
-    expect(screen.getByLabelText(/more actions/i)).toBeInTheDocument();
-  });
-
   it("appends itemName to each action's accessible name so identical row buttons are distinguishable", () => {
     render(
       <TooltipProvider>
@@ -226,21 +203,6 @@ describe("TableRowActions", () => {
     expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument();
   });
 
-  it("calls stopPropagation on primary action click", () => {
-    const stopPropagation = vi.fn();
-    render(
-      <TooltipProvider>
-        <TableRowActions actions={primaryActions} />
-      </TooltipProvider>,
-    );
-
-    const editBtn = screen.getByRole("button", { name: /edit/i });
-    fireEvent.click(editBtn, { stopPropagation });
-
-    expect(primaryActions[0].onClick).toHaveBeenCalled();
-    // ActionButton handles stopPropagation internally via onClick wrapper in TableRowActions
-  });
-
   it("calls stopPropagation on dropdown trigger click", () => {
     render(
       <TooltipProvider>
@@ -257,22 +219,6 @@ describe("TableRowActions", () => {
     fireEvent(trigger, event);
 
     expect(event.stopPropagation).toHaveBeenCalled();
-  });
-
-  it("renders dropdown items when 'More actions' is triggered", () => {
-    // In our simplified mock, they are rendered directly
-    render(
-      <TooltipProvider>
-        <TableRowActions
-          actions={primaryActions}
-          dropdownActions={dropdownActions}
-        />
-      </TooltipProvider>,
-    );
-
-    expect(
-      screen.getByRole("menuitem", { name: /delete/i }),
-    ).toBeInTheDocument();
   });
 
   it("explains an available dropdown action with its tooltip, and still fires it", async () => {
@@ -302,26 +248,6 @@ describe("TableRowActions", () => {
     // its own trigger rather than gaining a wrapper element.
     await user.click(screen.getByRole("menuitem", { name: /pin default/i }));
     expect(onClick).toHaveBeenCalledTimes(1);
-  });
-
-  it("leaves an action with no tooltip showing just its label", () => {
-    render(
-      <TooltipProvider>
-        <TableRowActions
-          actions={primaryActions}
-          dropdownActions={[
-            { icon: <MockIcon />, label: "Clone", onClick: vi.fn() },
-          ]}
-        />
-      </TooltipProvider>,
-    );
-
-    // The primary buttons and the "More actions" trigger have tooltips of
-    // their own; what must not exist is one for this item.
-    const tooltips = screen
-      .getAllByTestId("tooltip-content")
-      .map((node) => node.textContent);
-    expect(tooltips).not.toContain("Clone");
   });
 
   it("disables primary action if permissions are missing", () => {

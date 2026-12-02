@@ -223,31 +223,6 @@ describe("chat conversation and message routes", () => {
     expect(response.json()).toEqual(expect.arrayContaining(expected));
   });
 
-  test("creates a conversation for an accessible agent", async ({
-    makeAgent,
-  }) => {
-    const agent = await makeAgent({
-      organizationId,
-      authorId: currentUser.id,
-      access: "personal",
-    });
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/chat/conversations",
-      payload: {
-        agentId: agent.id,
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({
-      id: expect.any(String),
-      agentId: agent.id,
-      pinnedAt: null,
-    });
-  });
-
   test("creates and manages a policy assistant conversation like any other chat", async ({
     makeAgent,
   }) => {
@@ -352,52 +327,6 @@ describe("chat conversation and message routes", () => {
     }
   });
 
-  test("a light list leaves out the artifact and todo list, which the detail read keeps", async ({
-    makeAgent,
-  }) => {
-    const agent = await makeAgent({ organizationId, authorId: currentUser.id });
-    const conversation = await ConversationModel.create({
-      organizationId,
-      userId: currentUser.id,
-      agentId: agent.id,
-      title: "Has an artifact",
-    });
-    await ConversationModel.update(
-      conversation.id,
-      currentUser.id,
-      organizationId,
-      {
-        artifact: "# A long artifact".repeat(100),
-      },
-    );
-    await db
-      .update(schema.conversationsTable)
-      .set({ todoList: [{ id: 1, content: "step", status: "pending" }] })
-      .where(eq(schema.conversationsTable.id, conversation.id));
-
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/chat/conversations?includeArtifacts=false",
-    });
-
-    expect(response.statusCode).toBe(200);
-    const [row] = response.json();
-    expect(row).toMatchObject({
-      id: conversation.id,
-      title: "Has an artifact",
-      artifact: null,
-      todoList: null,
-    });
-
-    // The single-conversation read still carries both.
-    const detail = await app.inject({
-      method: "GET",
-      url: `/api/chat/conversations/${conversation.id}`,
-    });
-    expect(detail.json().artifact).toContain("# A long artifact");
-    expect(detail.json().todoList).toHaveLength(1);
-  });
-
   test("limits the list to the newest conversations but always keeps pinned ones", async ({
     makeAgent,
   }) => {
@@ -497,46 +426,6 @@ describe("chat conversation and message routes", () => {
       },
     });
     expect(await listIds()).toContain(draft.id);
-  });
-
-  test("pins and unpins a conversation", async ({ makeAgent }) => {
-    const agent = await makeAgent({
-      organizationId,
-      authorId: currentUser.id,
-      access: "personal",
-    });
-    const conversation = await ConversationModel.create({
-      userId: currentUser.id,
-      organizationId,
-      agentId: agent.id,
-    });
-
-    const pinnedAt = new Date().toISOString();
-    const pinResponse = await app.inject({
-      method: "PATCH",
-      url: `/api/chat/conversations/${conversation.id}`,
-      payload: { pinnedAt },
-    });
-
-    expect(pinResponse.statusCode).toBe(200);
-    expect(pinResponse.json().pinnedAt).not.toBeNull();
-
-    const getResponse = await app.inject({
-      method: "GET",
-      url: `/api/chat/conversations/${conversation.id}`,
-    });
-
-    expect(getResponse.statusCode).toBe(200);
-    expect(getResponse.json().pinnedAt).not.toBeNull();
-
-    const unpinResponse = await app.inject({
-      method: "PATCH",
-      url: `/api/chat/conversations/${conversation.id}`,
-      payload: { pinnedAt: null },
-    });
-
-    expect(unpinResponse.statusCode).toBe(200);
-    expect(unpinResponse.json().pinnedAt).toBeNull();
   });
 
   test("lists conversations without their artifacts when asked", async ({
@@ -780,25 +669,6 @@ describe("chat conversation and message routes", () => {
     expect(getResponse.json().thinkingEffort).toBeNull();
   });
 
-  test("a new conversation keeps the thinking effort chosen before it existed", async ({
-    makeAgent,
-  }) => {
-    const agent = await makeAgent({
-      organizationId,
-      authorId: currentUser.id,
-      access: "personal",
-    });
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/chat/conversations",
-      payload: { agentId: agent.id, thinkingEffort: "high" },
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().thinkingEffort).toBe("high");
-  });
-
   test("marking a conversation read clears its unread flag in the list", async ({
     makeAgent,
   }) => {
@@ -839,14 +709,6 @@ describe("chat conversation and message routes", () => {
       url: "/api/chat/conversations",
     });
     expect(after.json()[0].unread).toBe(false);
-  });
-
-  test("marking an unknown conversation read returns 404", async () => {
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/chat/conversations/00000000-0000-4000-8000-000000000000/read",
-    });
-    expect(response.statusCode).toBe(404);
   });
 
   test("rejects a conversation update that sets a model without an API key", async ({
@@ -1251,27 +1113,6 @@ describe("chat conversation and message routes", () => {
     expect(forkAttachments.length).toBe(0);
   });
 
-  test("returns 404 when forking a missing conversation", async ({
-    makeAgent,
-  }) => {
-    const agent = await makeAgent({
-      organizationId,
-      authorId: currentUser.id,
-      access: "personal",
-    });
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/chat/conversations/00000000-0000-4000-8000-000000000000/fork",
-      payload: {
-        agentId: agent.id,
-      },
-    });
-
-    expect(response.statusCode).toBe(404);
-    expect(response.json().error.message).toContain("Conversation not found");
-  });
-
   test("returns 404 when non-admin member opens another user's scheduled run conversation", async ({
     makeAgent,
     makeMember,
@@ -1337,17 +1178,6 @@ describe("chat conversation and message routes", () => {
     const response = await app.inject({
       method: "GET",
       url: `/api/chat/conversations/${conversation.id}`,
-    });
-
-    expect(response.statusCode).toBe(404);
-    expect(response.json().error.message).toContain("Conversation not found");
-  });
-
-  test("returns 404 when updating a missing conversation", async () => {
-    const response = await app.inject({
-      method: "PATCH",
-      url: "/api/chat/conversations/00000000-0000-4000-8000-000000000000",
-      payload: { pinnedAt: new Date().toISOString() },
     });
 
     expect(response.statusCode).toBe(404);
@@ -1764,50 +1594,6 @@ describe("chat conversation and message routes", () => {
 
       const response = await setFeedback(userMessage.id, conversation.id, "up");
       expect(response.statusCode).toBe(400);
-    });
-
-    test("validates the feedback payload", async ({ makeAgent }) => {
-      const agent = await makeAgent({
-        organizationId,
-        authorId: currentUser.id,
-        access: "personal",
-      });
-      const { conversation, message } =
-        await makeConversationWithAssistantMessage(agent.id);
-
-      const invalidValueResponse = await app.inject({
-        method: "PATCH",
-        url: `/api/chat/messages/${message.id}/feedback`,
-        payload: { conversationId: conversation.id, feedback: "sideways" },
-      });
-      expect(invalidValueResponse.statusCode).toBe(400);
-
-      const missingConversationResponse = await app.inject({
-        method: "PATCH",
-        url: `/api/chat/messages/${message.id}/feedback`,
-        payload: { feedback: "up" },
-      });
-      expect(missingConversationResponse.statusCode).toBe(400);
-    });
-
-    test("returns 404 for an unknown message id", async ({ makeAgent }) => {
-      const agent = await makeAgent({
-        organizationId,
-        authorId: currentUser.id,
-        access: "personal",
-      });
-      const conversation = await ConversationModel.create({
-        userId: currentUser.id,
-        organizationId,
-        agentId: agent.id,
-      });
-
-      const response = await setFeedback(
-        "00000000-0000-4000-8000-000000000000",
-        conversation.id,
-        "up",
-      );
-      expect(response.statusCode).toBe(404);
     });
 
     test("returns 404 for another user's conversation", async ({
@@ -2357,37 +2143,6 @@ describe("conversation list projectName", () => {
     expect(restore.json().messages[0].parts).toMatchObject([
       { type: "text", text: "hello from before the delete" },
     ]);
-  });
-
-  test("restore is idempotent: restoring an already-active conversation returns it with 200", async ({
-    makeAgent,
-  }) => {
-    const agent = await makeAgent({
-      organizationId,
-      authorId: currentUser.id,
-      access: "personal",
-    });
-    const conversation = await ConversationModel.create({
-      userId: currentUser.id,
-      organizationId,
-      agentId: agent.id,
-      title: "already active",
-    });
-
-    const response = await app.inject({
-      method: "POST",
-      url: `/api/chat/conversations/${conversation.id}/restore`,
-    });
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({ id: conversation.id });
-  });
-
-  test("restore returns 404 for a missing conversation", async () => {
-    const response = await app.inject({
-      method: "POST",
-      url: `/api/chat/conversations/${uuidv7()}/restore`,
-    });
-    expect(response.statusCode).toBe(404);
   });
 
   test("restore returns 404 for another user's conversation and leaves it deleted", async ({

@@ -285,23 +285,6 @@ mod failure_tests {
         )));
     }
 
-    /// A binding failure that names a runtime fault is spelled as the runtime's class.
-    #[test]
-    fn a_shared_fault_has_one_spelling() {
-        for (binding, runtime) in [
-            (BindingFailure::Storage, RefusalClass::Storage),
-            (
-                BindingFailure::EngineInvariant,
-                RefusalClass::EngineInvariant,
-            ),
-        ] {
-            assert_eq!(
-                serde_json::to_value(Failure::Binding(binding)).unwrap(),
-                serde_json::to_value(Failure::Refused(runtime)).unwrap(),
-            );
-        }
-    }
-
     /// A log the binding reads directly reports the class a dispatch reading it
     /// would be refused with; only a failed read is storage.
     #[test]

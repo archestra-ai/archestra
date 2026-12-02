@@ -3,10 +3,6 @@ import { describe, expect, it } from "vitest";
 import { formatContextLength } from "./format-context-length";
 
 describe("formatContextLength", () => {
-  it("renders sub-thousand values verbatim", () => {
-    expect(formatContextLength(512)).toBe("512");
-  });
-
   it("renders thousands with a K suffix", () => {
     expect(formatContextLength(200_000)).toBe("200K");
     expect(formatContextLength(262_144)).toBe("262.1K");

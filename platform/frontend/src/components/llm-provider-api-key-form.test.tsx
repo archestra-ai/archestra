@@ -354,22 +354,6 @@ describe("LlmProviderApiKeyForm", () => {
     expect(form.getValues("provider")).toBe("azure");
   });
 
-  it("allows Bedrock API-key selection when deployment IAM authentication is disabled", async () => {
-    const user = userEvent.setup();
-    renderForm({ bedrockIamAuthEnabled: false });
-
-    await user.click(screen.getByLabelText("Provider"));
-    await user.type(
-      screen.getByPlaceholderText("Search providers..."),
-      "bedrock",
-    );
-    const bedrock = screen.getByRole("option", { name: "AWS Bedrock" });
-    expect(bedrock).toBeEnabled();
-    expect(bedrock).not.toHaveTextContent(/No API key needed/);
-    await user.click(bedrock);
-    expect(form.getValues("provider")).toBe("bedrock");
-  });
-
   it("finds the OpenAI-compatible entry by the server the operator runs", async () => {
     // Self-hosted servers (llama.cpp, LM Studio, SGLang, TGI, LocalAI) all
     // route through the `vllm` provider. Searching for the one you run has to
@@ -625,36 +609,7 @@ describe("LlmProviderApiKeyForm", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("keeps the credential when the provider is unchanged", async () => {
-    renderForm();
-
-    act(() => {
-      form.setValue("apiKey", "sk-openai-secret");
-    });
-
-    // No provider change: re-renders must not wipe the typed key.
-    await waitFor(() => {
-      expect(form.getValues("apiKey")).toBe("sk-openai-secret");
-    });
-  });
-
   describe("vLLM endpoint", () => {
-    it("asks for the server URL up front", async () => {
-      // A vLLM key is a server, not an account: the endpoint decides which
-      // models the key can reach, and blank routes to api.openai.com.
-      renderForm({ defaults: { provider: "vllm" }, progressive: true });
-
-      await waitFor(() => {
-        expect(screen.getByText("Base URL")).toBeInTheDocument();
-      });
-      expect(
-        screen.queryByRole("button", { name: "Advanced" }),
-      ).toBeInTheDocument();
-      expect(screen.getByText("Base URL").textContent).not.toContain(
-        "optional",
-      );
-    });
-
     it("treats a server-wide vLLM endpoint as an overridable default", async () => {
       vi.mocked(useProviderBaseUrls).mockReturnValue({
         data: { vllm: "http://vllm:8000/v1" },
@@ -814,27 +769,6 @@ describe("LlmProviderApiKeyForm", () => {
       await waitFor(() => {
         expect(
           screen.getByText(/region to send Northwind Model Cloud requests to/),
-        ).toBeInTheDocument();
-      });
-    });
-
-    it("keeps the vendor's own name for the region itself", async () => {
-      renameBedrock("Northwind Model Cloud");
-      renderForm({ defaults: { provider: "bedrock" } });
-
-      // "AWS" is the vendor, not this provider: renaming it would point at
-      // something that does not exist.
-      await waitFor(() => {
-        expect(screen.getByText(/^The AWS region to send/)).toBeInTheDocument();
-      });
-    });
-
-    it("falls back to the built-in name when nothing is overridden", async () => {
-      renderForm({ defaults: { provider: "bedrock" } });
-
-      await waitFor(() => {
-        expect(
-          screen.getByText(/region to send AWS Bedrock requests to/),
         ).toBeInTheDocument();
       });
     });

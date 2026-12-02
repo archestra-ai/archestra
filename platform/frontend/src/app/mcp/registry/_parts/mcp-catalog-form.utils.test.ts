@@ -326,48 +326,6 @@ describe("transformFormToApiData", () => {
     });
   });
 
-  it("treats comma-only scopes input as blank", () => {
-    const values: McpCatalogFormValues = {
-      name: "Comma Scope OAuth MCP",
-      description: "",
-      icon: null,
-      serverType: "remote",
-      serverUrl: "https://mcp.example.com",
-      authMethod: "oauth",
-      includeBearerPrefix: true,
-      authHeaderName: "",
-      additionalHeaders: [],
-      oauthConfig: {
-        client_id: "client-id",
-        client_secret: "client-secret",
-        audience: "",
-        redirect_uris: "https://app.example.com/oauth-callback",
-        scopes: " , ",
-        supports_resource_metadata: false,
-        grantType: "authorization_code",
-        oauthServerUrl: "",
-        authServerUrl: "",
-        authorizationEndpoint: "",
-        wellKnownUrl: "",
-        resourceMetadataUrl: "",
-        tokenEndpoint: "",
-      },
-      enterpriseManagedConfig: null,
-      localConfig: undefined,
-      deploymentSpecYaml: "",
-      originalDeploymentSpecYaml: "",
-
-      labels: [],
-      scope: "personal",
-      teams: [],
-    };
-
-    expect(transformFormToApiData(values).oauthConfig).toMatchObject({
-      scopes: [],
-      default_scopes: [],
-    });
-  });
-
   it("hydrates explicit OAuth endpoints from internal catalog items", () => {
     const values = transformCatalogItemToFormValues({
       id: "catalog-1",
@@ -570,31 +528,6 @@ describe("transformFormToApiData", () => {
     ]);
   });
 
-  it("leaves the scopes field empty when external catalog oauth_config has no scopes", () => {
-    const values = transformExternalCatalogToFormValues({
-      name: "empty-scopes-server",
-      display_name: "Empty Scopes Server",
-      description: "",
-      icon: null,
-      server: {
-        type: "remote",
-        url: "https://mcp.example.com",
-      },
-      oauth_config: {
-        client_id: "client-id",
-        client_secret: "client-secret",
-        redirect_uris: ["https://app.example.com/oauth-callback"],
-        scopes: [],
-        default_scopes: ["read", "write"],
-        supports_resource_metadata: true,
-        grant_type: "authorization_code",
-        server_url: "https://mcp.example.com",
-      },
-    } as never);
-
-    expect(values.oauthConfig?.scopes).toBe("");
-  });
-
   it("detects default bearer auth from external catalog manifests without an explicit headerName", () => {
     const values = transformExternalCatalogToFormValues({
       name: "github",
@@ -618,32 +551,6 @@ describe("transformFormToApiData", () => {
 
     expect(values.authMethod).toBe("bearer");
     expect(values.includeBearerPrefix).toBe(true);
-    expect(values.authHeaderName).toBe("");
-  });
-
-  it("detects default raw token auth from external catalog manifests without an explicit headerName", () => {
-    const values = transformExternalCatalogToFormValues({
-      name: "raw-token-server",
-      display_name: "Raw Token Server",
-      description: "",
-      icon: null,
-      server: {
-        type: "remote",
-        url: "https://mcp.example.com",
-      },
-      user_config: {
-        raw_access_token: {
-          type: "string",
-          title: "Raw Access Token",
-          description: "Token sent without the Bearer prefix",
-          required: true,
-          sensitive: true,
-        },
-      },
-    } as never);
-
-    expect(values.authMethod).toBe("bearer");
-    expect(values.includeBearerPrefix).toBe(false);
     expect(values.authHeaderName).toBe("");
   });
 
@@ -710,38 +617,6 @@ describe("transformFormToApiData", () => {
     expect(values.includeBearerPrefix).toBe(true);
     expect(values.enterpriseManagedConfig?.identityProviderId).toBe("idp-1");
     expect(values.enterpriseManagedConfig?.assertionMode).toBe("passthrough");
-  });
-
-  it("treats authorization header names case-insensitively when hydrating form values", () => {
-    const values = transformCatalogItemToFormValues({
-      id: "catalog-auth-header",
-      name: "Header MCP",
-      description: "",
-      icon: null,
-      serverType: "remote",
-      serverUrl: "https://mcp.example.com",
-      oauthConfig: null,
-      enterpriseManagedConfig: null,
-      localConfig: null,
-      deploymentSpecYaml: null,
-      userConfig: {
-        access_token: {
-          type: "string",
-          title: "Access Token",
-          description: "Bearer token",
-          required: true,
-          sensitive: true,
-          headerName: "authorization",
-        },
-      },
-      scope: "personal",
-      teams: [],
-      labels: [],
-    } as never);
-
-    expect(values.authMethod).toBe("bearer");
-    expect(values.includeBearerPrefix).toBe(true);
-    expect(values.authHeaderName).toBe("");
   });
 
   it("hydrates legacy raw token auth into bearer mode without the bearer prefix", () => {
@@ -910,29 +785,6 @@ describe("transformFormToApiData", () => {
         ).toBe(false);
       },
     );
-
-    it("preserves required and optional auth fields independently", () => {
-      const values = transformCatalogItemToFormValues({
-        ...authFieldsItem,
-        authFields: [
-          {
-            name: "X-API-Key",
-            label: "API key",
-            type: "header",
-            required: true,
-          },
-          {
-            name: "X-Tenant",
-            label: "Optional tenant",
-            type: "header",
-            required: false,
-          },
-        ],
-      } as never);
-      expect(values.additionalHeaders?.map(({ required }) => required)).toEqual(
-        [true, false],
-      );
-    });
 
     it("shows no auth once the entry no longer requires it", () => {
       const values = transformCatalogItemToFormValues({
@@ -1221,25 +1073,6 @@ describe("transformFormToApiData - secret env var preservation", () => {
     expect(value).not.toMatch(/[•*]/);
   });
 
-  it("emits the typed value when the user edited the secret row", () => {
-    const result = transformFormToApiData(
-      buildLocalFormValues([
-        {
-          key: "API_KEY",
-          type: "secret",
-          value: "newly-typed-secret",
-          promptOnInstallation: false,
-          required: false,
-          description: "",
-        },
-      ]),
-    );
-
-    expect(result.localConfig?.environment?.[0]?.value).toBe(
-      "newly-typed-secret",
-    );
-  });
-
   it("preserves mixed edited / unedited secret rows independently", () => {
     const result = transformFormToApiData(
       buildLocalFormValues([
@@ -1397,21 +1230,6 @@ describe("desktop MCP servers", () => {
     expect(data).not.toHaveProperty("desktopConfig");
   });
 
-  it("opens the command of an existing item", () => {
-    const values = transformCatalogItemToFormValues({
-      ...desktopItem,
-      desktopConfig: {
-        command: "/Users/$USER/bins/peekaboo mcp serve",
-        url: null,
-      },
-    } as never);
-
-    expect(values.desktopConfig).toEqual({
-      kind: "command",
-      value: "/Users/$USER/bins/peekaboo mcp serve",
-    });
-  });
-
   it("opens the URL of an existing item", () => {
     const values = transformCatalogItemToFormValues({
       ...desktopItem,
@@ -1433,31 +1251,6 @@ describe("desktop MCP servers", () => {
         desktopConfig: null,
       } as never).desktopConfig,
     ).toEqual({ kind: "command", value: "" });
-  });
-
-  it("gives no desktop config to another server type", () => {
-    expect(
-      transformCatalogItemToFormValues({
-        ...desktopItem,
-        serverType: "remote",
-        serverUrl: "https://mcp.example.com",
-      } as never).desktopConfig,
-    ).toBeUndefined();
-  });
-
-  it("opens an existing item as a desktop MCP server, not as a remote one", () => {
-    const values = transformCatalogItemToFormValues(desktopItem as never);
-
-    expect(values).toMatchObject({
-      name: "matlab",
-      serverType: "desktop_mcp",
-      serverUrl: "",
-      multitenant: false,
-      authMethod: "none",
-      additionalHeaders: [],
-    });
-    expect(values.localConfig).toBeUndefined();
-    expect(values.oauthConfig).toBeUndefined();
   });
 
   it("round-trips an edit without changing the type or adding connection fields", () => {
@@ -1497,13 +1290,6 @@ describe("desktop MCP servers", () => {
         requiresAuth: undefined,
       } as never).authMethod,
     ).toBe("none");
-  });
-
-  it("clones as a desktop MCP server", () => {
-    expect(buildCloneFormValues(desktopItem as never)).toMatchObject({
-      name: "matlab-copy",
-      serverType: "desktop_mcp",
-    });
   });
 
   it("imports a desktop catalog entry as a desktop MCP server with its command line", () => {

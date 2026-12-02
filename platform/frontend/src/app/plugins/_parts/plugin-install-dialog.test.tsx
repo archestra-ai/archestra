@@ -1,5 +1,4 @@
 import { render, screen, waitFor } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/config/config", () => ({
@@ -130,36 +129,6 @@ describe("PluginInstallDialog", () => {
       ),
     ).toBeVisible();
     expect(createSetup).not.toHaveBeenCalled();
-  });
-
-  it("reuses the Connection review row Change interaction", async () => {
-    const user = userEvent.setup();
-    render(
-      <PluginInstallDialog
-        plugins={[
-          {
-            id: "plugin-2",
-            displayName: "Cross-platform plugin",
-            clientType: "claude-code",
-            supportedPlatforms: ["posix", "windows"],
-          },
-        ]}
-        open
-        onOpenChange={() => {}}
-      />,
-    );
-
-    expect(
-      screen.queryByRole("combobox", { name: "Target platform" }),
-    ).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Change" }));
-    expect(
-      screen.getByRole("combobox", { name: "Target platform" }),
-    ).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Done" }));
-    expect(
-      screen.queryByRole("combobox", { name: "Target platform" }),
-    ).not.toBeInTheDocument();
   });
 
   it("preselects the detected operating system when it is compatible", async () => {

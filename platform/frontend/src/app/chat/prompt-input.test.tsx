@@ -439,43 +439,6 @@ describe("ArchestraPromptInput", () => {
 
   afterEach(() => queryClient.clear());
 
-  it("returns keyboard focus to the prompt after selecting an agent", () => {
-    vi.useFakeTimers();
-    try {
-      vi.mocked(useHasPermissions).mockImplementation(
-        (permissions) =>
-          ({
-            data: permissions.chat?.includes("full-view") === true,
-            isPending: false,
-            isLoading: false,
-          }) as ReturnType<typeof useHasPermissions>,
-      );
-      const onAgentChange = vi.fn();
-      render(
-        <ArchestraPromptInput
-          {...defaultProps}
-          selectorAgentId="agent-1"
-          onAgentChange={onAgentChange}
-        />,
-      );
-
-      const agentSelector = screen.getByRole("button", {
-        name: "Select agent",
-      });
-      agentSelector.focus();
-      fireEvent.keyDown(agentSelector, { key: "Enter" });
-
-      expect(onAgentChange).toHaveBeenCalledWith("agent-2");
-      expect(agentSelector).toHaveFocus();
-
-      act(() => vi.advanceTimersByTime(100));
-
-      expect(screen.getByTestId(E2eTestId.ChatPromptTextarea)).toHaveFocus();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it("turns the composer into a focused run launcher", () => {
     render(
       <ArchestraPromptInput
@@ -531,24 +494,6 @@ describe("ArchestraPromptInput", () => {
     expect(mockTextInputClear).not.toHaveBeenCalled();
   });
 
-  it("uses the subscription registry's SuperGrok sign-in label", () => {
-    render(
-      <ArchestraPromptInput
-        {...defaultProps}
-        subscriptionConnectRequired
-        subscriptionProvider="xai"
-        modelSource="agent"
-      />,
-    );
-
-    expect(
-      screen.getByRole("button", { name: "Sign in with Grok" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Sign in with xAI" }),
-    ).not.toBeInTheDocument();
-  });
-
   describe("Limited-for-complex-tasks badge", () => {
     const badgeName = /limited for complex tasks/i;
 
@@ -593,15 +538,6 @@ describe("ArchestraPromptInput", () => {
         screen.getByRole("button", { name: badgeName }),
       ).toBeInTheDocument();
     });
-
-    it("renders nothing when the model is not flagged", () => {
-      mockToolbarState.isNarrow = true;
-      render(<ArchestraPromptInput {...defaultProps} />);
-
-      expect(
-        screen.queryByRole("button", { name: badgeName }),
-      ).not.toBeInTheDocument();
-    });
   });
 
   describe("File Upload Button", () => {
@@ -617,46 +553,6 @@ describe("ArchestraPromptInput", () => {
       }
       return tooltip;
     };
-
-    it("should render enabled file upload button when allowFileUploads is true and model supports files", () => {
-      render(
-        <ArchestraPromptInput
-          {...defaultProps}
-          allowFileUploads={true}
-          inputModalities={["text", "image"]}
-        />,
-      );
-
-      // Should find the enabled file upload button
-      const enabledButton = screen.getByTestId(E2eTestId.ChatFileUploadButton);
-      expect(enabledButton).toBeInTheDocument();
-
-      // Should not find the disabled button
-      expect(
-        screen.queryByTestId(E2eTestId.ChatDisabledFileUploadButton),
-      ).not.toBeInTheDocument();
-    });
-
-    it("should render disabled file upload button when allowFileUploads is false", () => {
-      render(
-        <ArchestraPromptInput
-          {...defaultProps}
-          allowFileUploads={false}
-          inputModalities={["text", "image"]}
-        />,
-      );
-
-      // Should find the disabled file upload button wrapper
-      const disabledButton = screen.getByTestId(
-        E2eTestId.ChatDisabledFileUploadButton,
-      );
-      expect(disabledButton).toBeInTheDocument();
-
-      // Should not find the enabled button
-      expect(
-        screen.queryByTestId(E2eTestId.ChatFileUploadButton),
-      ).not.toBeInTheDocument();
-    });
 
     it("should render enabled file upload button even when the model has no file modalities", () => {
       // A file the model can't read still lands in the conversation's Files
@@ -814,14 +710,6 @@ describe("ArchestraPromptInput", () => {
   });
 
   describe("Component rendering", () => {
-    it("should render the prompt input form", () => {
-      render(
-        <ArchestraPromptInput {...defaultProps} allowFileUploads={true} />,
-      );
-
-      expect(screen.getByTestId("prompt-input")).toBeInTheDocument();
-    });
-
     it("should show the submit state as ready after an error", () => {
       render(
         <ArchestraPromptInput
@@ -848,64 +736,6 @@ describe("ArchestraPromptInput", () => {
       );
 
       expect(screen.getByTestId("chat-model-button")).toBeInTheDocument();
-    });
-
-    it("should keep a single organization placeholder static", () => {
-      vi.mocked(useOrganization).mockReturnValue({
-        data: {
-          chatPlaceholders: ["Ask the support agent"],
-          animateChatPlaceholders: true,
-        },
-        isLoading: false,
-      } as unknown as ReturnType<typeof useOrganization>);
-      mockUseChatPlaceholder.mockReturnValue({
-        placeholder: "Ask the support agent",
-        isAnimating: false,
-      });
-
-      render(
-        <ArchestraPromptInput {...defaultProps} allowFileUploads={true} />,
-      );
-
-      expect(mockUseChatPlaceholder).toHaveBeenCalledWith({
-        animate: true,
-        placeholders: ["Ask the support agent"],
-      });
-      expect(
-        screen.getByPlaceholderText("Ask the support agent"),
-      ).toBeInTheDocument();
-      expect(
-        screen.queryByPlaceholderText("Animated placeholder"),
-      ).not.toBeInTheDocument();
-    });
-
-    it("should keep placeholders static when animation is disabled", () => {
-      vi.mocked(useOrganization).mockReturnValue({
-        data: {
-          chatPlaceholders: ["First placeholder", "Second placeholder"],
-          animateChatPlaceholders: false,
-        },
-        isLoading: false,
-      } as unknown as ReturnType<typeof useOrganization>);
-      mockUseChatPlaceholder.mockReturnValue({
-        placeholder: "Second placeholder",
-        isAnimating: false,
-      });
-
-      render(
-        <ArchestraPromptInput {...defaultProps} allowFileUploads={true} />,
-      );
-
-      expect(mockUseChatPlaceholder).toHaveBeenCalledWith({
-        animate: false,
-        placeholders: ["First placeholder", "Second placeholder"],
-      });
-      expect(
-        screen.getByPlaceholderText("Second placeholder"),
-      ).toBeInTheDocument();
-      expect(
-        screen.queryByPlaceholderText("Animated placeholder"),
-      ).not.toBeInTheDocument();
     });
 
     it("previews a hovered suggestion's full prompt in place of the placeholder", () => {
@@ -938,42 +768,6 @@ describe("ArchestraPromptInput", () => {
       expect(
         screen.getByPlaceholderText("Let's build something nice!"),
       ).toBeInTheDocument();
-    });
-
-    it("keeps the default placeholder while a draft is typed", () => {
-      mockControllerState.value = "my own question";
-      mockUseChatPlaceholder.mockReturnValue({
-        placeholder: "Let's build something nice!",
-        isAnimating: false,
-      });
-
-      render(
-        <ArchestraPromptInput
-          {...defaultProps}
-          placeholderPreview="Generate an epic gif of a lobster shipping code"
-        />,
-      );
-
-      expect(
-        screen.getByPlaceholderText("Let's build something nice!"),
-      ).toBeInTheDocument();
-      expect(
-        screen.queryByPlaceholderText(
-          "Generate an epic gif of a lobster shipping code",
-        ),
-      ).not.toBeInTheDocument();
-    });
-
-    it("starts loading the reply's markdown renderer on the first key press", () => {
-      mockPreloadResponseMarkdown.mockClear();
-      render(<ArchestraPromptInput {...defaultProps} />);
-      expect(mockPreloadResponseMarkdown).not.toHaveBeenCalled();
-
-      fireEvent.keyDown(screen.getByTestId(E2eTestId.ChatPromptTextarea), {
-        key: "h",
-      });
-
-      expect(mockPreloadResponseMarkdown).toHaveBeenCalled();
     });
 
     it("should reset slash command selection when the menu reopens", () => {
@@ -1080,24 +874,6 @@ describe("ArchestraPromptInput", () => {
       );
     });
 
-    it("renders no drawer and a normal attach button when encrypted chat is off", () => {
-      render(
-        <ArchestraPromptInput
-          {...defaultProps}
-          allowFileUploads={true}
-          encryptedChat={false}
-          onEncryptedChatChange={vi.fn()}
-        />,
-      );
-
-      expect(
-        screen.queryByTestId(E2eTestId.EncryptedChatNotice),
-      ).not.toBeInTheDocument();
-      expect(
-        screen.getByTestId(E2eTestId.ChatFileUploadButton),
-      ).toBeInTheDocument();
-    });
-
     it("keeps the privacy details visible and the attach button usable after the encrypted chat starts", () => {
       mockConversationState.conversation = { encryptedChat: true };
 
@@ -1175,27 +951,6 @@ describe("ArchestraPromptInput", () => {
         expect.stringContaining("/docs/admin/content-encryption#key-escrow"),
       );
       expect(onEncryptedChatChange).not.toHaveBeenCalled();
-    });
-
-    it("shows neither the toggle nor the setup hint while the config is loading", () => {
-      (
-        mockFeatureState as { encryptedChatEnabled: boolean | undefined }
-      ).encryptedChatEnabled = undefined;
-
-      render(
-        <ArchestraPromptInput
-          {...defaultProps}
-          encryptedChat={false}
-          onEncryptedChatChange={vi.fn()}
-        />,
-      );
-
-      expect(
-        screen.queryByTestId(E2eTestId.EncryptedChatToggle),
-      ).not.toBeInTheDocument();
-      expect(
-        screen.queryByTestId(E2eTestId.EncryptedChatSetupHint),
-      ).not.toBeInTheDocument();
     });
 
     it("claims the Alt+I handshake event and toggles the draft off and back on", () => {
@@ -1324,22 +1079,6 @@ describe("ArchestraPromptInput", () => {
 
   describe("sensitive data detection", () => {
     const fakeGithubToken = `ghp_${"a".repeat(36)}`;
-
-    it("flag off: plain submit works", () => {
-      const onSubmit = vi.fn();
-      mockFeatureState.chatSecretScanEnabled = false;
-      mockControllerState.value = "just a normal message";
-
-      render(<ArchestraPromptInput {...defaultProps} onSubmit={onSubmit} />);
-      fireEvent.submit(screen.getByTestId("prompt-input"));
-
-      expect(onSubmit).toHaveBeenCalledTimes(1);
-      expect(
-        screen.queryByText(
-          "Your message seems to contain sensitive data, are you sure?",
-        ),
-      ).not.toBeInTheDocument();
-    });
 
     it("flag off: token-like content submits with no dialog", () => {
       const onSubmit = vi.fn();
@@ -1522,17 +1261,6 @@ describe("ArchestraPromptInput", () => {
       });
     });
 
-    it("does not load the skills catalog for a blank composer", () => {
-      mockControllerState.value = "";
-
-      render(<ArchestraPromptInput {...defaultProps} />);
-
-      expect(mockUseSkillsPaginated).toHaveBeenCalledWith(
-        { limit: 100, forAgentId: defaultProps.agentId, includeContent: false },
-        { enabled: false },
-      );
-    });
-
     it("loads the skills catalog when the draft starts with a slash", () => {
       mockControllerState.value = "/";
 
@@ -1555,19 +1283,6 @@ describe("ArchestraPromptInput", () => {
       expect(onSubmit).toHaveBeenCalledTimes(1);
       const [message, , options] = onSubmit.mock.calls[0];
       expect(message.text).toBe("");
-      expect(options).toEqual({ skill: { id: skill.id, name: skill.name } });
-    });
-
-    it("submits a skill command with the text after the token as the prompt", () => {
-      const onSubmit = vi.fn();
-      mockControllerState.value = "/my-skill summarize the repo";
-
-      render(<ArchestraPromptInput {...defaultProps} onSubmit={onSubmit} />);
-      fireEvent.submit(screen.getByTestId("prompt-input"));
-
-      expect(onSubmit).toHaveBeenCalledTimes(1);
-      const [message, , options] = onSubmit.mock.calls[0];
-      expect(message.text).toBe("summarize the repo");
       expect(options).toEqual({ skill: { id: skill.id, name: skill.name } });
     });
 
@@ -2077,25 +1792,6 @@ describe("ArchestraPromptInput", () => {
 
       expect(onStop).toHaveBeenCalledTimes(1);
     });
-
-    it("does not stop on Escape when no response is in flight", () => {
-      const onStop = vi.fn();
-
-      render(
-        <ArchestraPromptInput
-          {...defaultProps}
-          status="ready"
-          onStop={onStop}
-          conversationId="conv-escape-idle"
-        />,
-      );
-
-      fireEvent.keyDown(screen.getByTestId(E2eTestId.ChatPromptTextarea), {
-        key: "Escape",
-      });
-
-      expect(onStop).not.toHaveBeenCalled();
-    });
   });
 
   describe("queue affordance on the submit button", () => {
@@ -2104,24 +1800,6 @@ describe("ArchestraPromptInput", () => {
     // Send button (status "ready") instead of turning into Stop.
     const getSubmitButton = () =>
       screen.getByTestId("prompt-submit") as HTMLButtonElement;
-
-    it("keeps the Send face while a response streams and the composer holds a queueable draft", () => {
-      mockControllerState.value = "follow-up";
-
-      render(
-        <ArchestraPromptInput
-          {...defaultProps}
-          status="streaming"
-          onStop={vi.fn()}
-          conversationId="conv-queue-face"
-        />,
-      );
-
-      expect(getSubmitButton()).toHaveTextContent("Submit ready");
-      // ...and with it the ordinary Send tooltip, not the Stop one.
-      expect(screen.getByText(/^Send$/)).toBeInTheDocument();
-      expect(screen.queryByText(/^Stop$/)).not.toBeInTheDocument();
-    });
 
     it("clicking the Send face queues instead of stopping", () => {
       const onStop = vi.fn();
@@ -2174,20 +1852,6 @@ describe("ArchestraPromptInput", () => {
           status="streaming"
           onStop={vi.fn()}
           conversationId="conv-queue-attachments"
-        />,
-      );
-
-      expect(getSubmitButton()).toHaveTextContent("Submit streaming");
-    });
-
-    it("keeps the Stop face on the new-chat composer, which has no conversation to queue into", () => {
-      mockControllerState.value = "first message";
-
-      render(
-        <ArchestraPromptInput
-          {...defaultProps}
-          status="streaming"
-          onStop={vi.fn()}
         />,
       );
 

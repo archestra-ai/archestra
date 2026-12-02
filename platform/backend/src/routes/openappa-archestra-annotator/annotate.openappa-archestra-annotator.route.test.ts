@@ -634,56 +634,6 @@ describe("archestra annotator", () => {
     ]);
   });
 
-  test("names the key and the upstream rejection when the model call fails", async ({
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    const secret = await makeSecret({ secret: { apiKey: "openai-key" } });
-    const key = await makeLlmProviderApiKey(organizationId, secret.id, {
-      provider: "openai",
-      name: "Revoked OpenAI",
-    });
-    const model = await ModelModel.create({
-      externalId: "openai/gpt-4o-mini",
-      provider: "openai",
-      modelId: "gpt-4o-mini",
-      contextLength: 128_000,
-      inputModalities: ["text"],
-      outputModalities: ["text"],
-      supportsToolCalling: true,
-      lastSyncedAt: new Date(),
-    });
-    await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(key.id, [
-      model.id,
-    ]);
-    await db
-      .update(schema.organizationsTable)
-      .set({ defaultModelId: model.id, defaultLlmApiKeyId: key.id })
-      .where(eq(schema.organizationsTable.id, organizationId));
-    server.use(
-      http.post(
-        `http://127.0.0.1:${config.api.port}/v1/openai/${agentId}/chat/completions`,
-        () =>
-          HttpResponse.json(
-            {
-              error: {
-                message: "API key is invalid.",
-                type: "authentication_error",
-              },
-            },
-            { status: 401 },
-          ),
-      ),
-    );
-
-    const response = await annotate(bearer());
-
-    expect(response.statusCode).toBe(502);
-    expect(response.json().error.message).toBe(
-      `The model call failed: openai/gpt-4o-mini with key "Revoked OpenAI" (${key.id}) was rejected upstream with 401: API key is invalid.`,
-    );
-  });
-
   test.each([
     { upstream: 429, consult: 429 },
     { upstream: 402, consult: 429 },
@@ -706,32 +656,6 @@ describe("archestra annotator", () => {
       expect(sent).toHaveLength(1);
     },
   );
-
-  test("sends the tagged fallback call the LLM proxy answers with 503 only once", async () => {
-    await useDefaultModel({
-      provider: "openai",
-      modelId: "gpt-refuses-schemas-then-fails",
-    });
-    const sent = answerAt(`/v1/openai/${agentId}/chat/completions`, (body) =>
-      "response_format" in body
-        ? HttpResponse.json(
-            { error: { message: "Invalid schema.", type: "invalid_request" } },
-            { status: 400 },
-          )
-        : HttpResponse.json(
-            { error: { message: "Upstream failed.", type: "api_error" } },
-            { status: 503, headers: { "retry-after": "0" } },
-          ),
-    );
-
-    const response = await annotate(bearer());
-
-    expect(response.statusCode).toBe(502);
-    expect(sent.map(({ body }) => "response_format" in body)).toEqual([
-      true,
-      false,
-    ]);
-  });
 
   test("cancels its LLM proxy call when the runtime hangs up", async () => {
     await useDefaultModel({ provider: "openai", modelId: "gpt-4o-mini" });

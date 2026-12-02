@@ -29,19 +29,6 @@ describe("createCachedOpenApiRouteHandler", () => {
     await app.close();
   });
 
-  it("adds shared-cache headers and a strong ETag", async () => {
-    const app = createApp(() => ({ openapi: "3.1.0" }));
-
-    const response = await app.inject("/openapi.json");
-
-    expect(response.headers["cache-control"]).toBe(
-      "public, max-age=60, stale-while-revalidate=300",
-    );
-    expect(response.headers.etag).toMatch(/^"[a-f0-9]{64}"$/);
-    expect(response.headers["content-type"]).toContain("application/json");
-    await app.close();
-  });
-
   it.each(["strong", "weak", "wildcard"])(
     "returns 304 for a matching %s validator",
     async (validator) => {

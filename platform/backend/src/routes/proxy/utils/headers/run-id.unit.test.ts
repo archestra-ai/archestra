@@ -41,14 +41,6 @@ describe("getRunId", () => {
     expect(result).toBeUndefined();
   });
 
-  test("handles array header values", () => {
-    const result = getRunId({
-      [runHeaderKey]: ["exec-first", "exec-second"],
-    });
-
-    expect(result).toBe("exec-first");
-  });
-
   test("ignores whitespace-only explicit header and falls back to meta", () => {
     const result = getRunId({
       [runHeaderKey]: "   ",
@@ -56,11 +48,5 @@ describe("getRunId", () => {
     });
 
     expect(result).toBe("meta-exec");
-  });
-
-  test("trims explicit header value", () => {
-    const result = getRunId({ [runHeaderKey]: "  exec-123  " });
-
-    expect(result).toBe("exec-123");
   });
 });

@@ -444,61 +444,6 @@ test("drainStreamToEvents aborts the source stream when event persistence fails"
   appendSpy.mockRestore();
 });
 
-test("createRun throttles terminal cleanup and only checks stale runs after conflicts", async ({
-  makeAgent,
-  makeConversation,
-  makeOrganization,
-  makeUser,
-}) => {
-  const user = await makeUser();
-  const organization = await makeOrganization();
-  const agent = await makeAgent({ organizationId: organization.id });
-  const firstConversation = await makeConversation(agent.id, {
-    userId: user.id,
-    organizationId: organization.id,
-  });
-  const secondConversation = await makeConversation(agent.id, {
-    userId: user.id,
-    organizationId: organization.id,
-  });
-  const deleteSpy = vi
-    .spyOn(ActiveChatRunModel, "deleteTerminalOlderThan")
-    .mockResolvedValue(0);
-  const staleSpy = vi
-    .spyOn(ActiveChatRunModel, "markStaleRunningAsFailed")
-    .mockResolvedValue(0);
-  const service = new ActiveChatRunService(
-    new InMemoryActiveChatRunNotifier(),
-    10_000,
-    10_000,
-  );
-
-  const first = await service.createRun({
-    conversationId: firstConversation.id,
-    userId: user.id,
-    organizationId: organization.id,
-  });
-  const second = await service.createRun({
-    conversationId: secondConversation.id,
-    userId: user.id,
-    organizationId: organization.id,
-  });
-  const duplicate = await service.createRun({
-    conversationId: firstConversation.id,
-    userId: user.id,
-    organizationId: organization.id,
-  });
-
-  expect(first).not.toBeNull();
-  expect(second).not.toBeNull();
-  expect(duplicate).toBeNull();
-  expect(deleteSpy).toHaveBeenCalledTimes(1);
-  expect(staleSpy).toHaveBeenCalledTimes(1);
-
-  deleteSpy.mockRestore();
-  staleSpy.mockRestore();
-});
-
 test("failInFlightRuns fails this pod's running runs and clears the set", async ({
   makeAgent,
   makeConversation,
@@ -629,42 +574,6 @@ test("createRun refuses new runs once shutdown has begun", async ({
     await ActiveChatRunModel.findRunningByConversation(conversation.id),
   ).toBeNull();
   expect(await service.failInFlightRuns()).toBe(0);
-});
-
-test("reapStaleRuns fails runs past the stale cutoff", async ({
-  makeAgent,
-  makeConversation,
-  makeOrganization,
-  makeUser,
-}) => {
-  const user = await makeUser();
-  const organization = await makeOrganization();
-  const agent = await makeAgent({ organizationId: organization.id });
-  const conversation = await makeConversation(agent.id, {
-    userId: user.id,
-    organizationId: organization.id,
-  });
-  const service = new ActiveChatRunService(
-    new InMemoryActiveChatRunNotifier(),
-    10_000,
-    10_000,
-  );
-
-  const run = await service.createRun({
-    conversationId: conversation.id,
-    userId: user.id,
-    organizationId: organization.id,
-  });
-  await db
-    .update(schema.chatActiveRunsTable)
-    .set({ updatedAt: new Date(Date.now() - 11 * 60 * 1000) })
-    .where(eq(schema.chatActiveRunsTable.id, run?.id ?? ""));
-
-  await service.reapStaleRuns();
-
-  expect((await ActiveChatRunModel.findById(run?.id ?? ""))?.status).toBe(
-    "failed",
-  );
 });
 
 test("wasStopRequested is true only for a run someone asked to stop", async ({

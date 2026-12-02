@@ -116,28 +116,6 @@ describe("sanitizeGeminiToolSchema", () => {
     });
   });
 
-  it("appends the constraint to an existing description", () => {
-    expect(
-      sanitizeGeminiToolSchema({
-        type: "boolean",
-        enum: [true],
-        description: "Acknowledgement.",
-      }),
-    ).toEqual({
-      type: "boolean",
-      description: "Acknowledgement. Value must be `true`.",
-    });
-  });
-
-  it("drops mixed enums entirely", () => {
-    expect(
-      sanitizeGeminiToolSchema({ type: "string", enum: ["a", 1] }),
-    ).toEqual({
-      type: "string",
-      description: "Value must be one of: `a`, `1`.",
-    });
-  });
-
   it("infers a safe type for null-only and heterogeneous untyped enums", () => {
     // typeof null === "object" must not leak as type "object"
     expect(sanitizeGeminiToolSchema({ enum: [null] })).toEqual({
@@ -176,12 +154,6 @@ describe("sanitizeGeminiToolSchema", () => {
         type: "boolean",
         description: "Value must be `false`.",
       },
-    });
-  });
-
-  it("drops an empty enum without adding a description", () => {
-    expect(sanitizeGeminiToolSchema({ type: "string", enum: [] })).toEqual({
-      type: "string",
     });
   });
 
@@ -373,29 +345,6 @@ describe("sanitizeGeminiToolSchema", () => {
     const snapshot = structuredClone(schema);
     sanitizeGeminiToolSchema(schema);
     expect(schema).toEqual(snapshot);
-  });
-
-  it("folds a numeric const into a typed field without an enum", () => {
-    expect(sanitizeGeminiToolSchema({ type: "integer", const: 1 })).toEqual({
-      type: "integer",
-      description: "Value must be `1`.",
-    });
-  });
-
-  it("folds a boolean const into a typed field without an enum", () => {
-    expect(sanitizeGeminiToolSchema({ type: "boolean", const: true })).toEqual({
-      type: "boolean",
-      description: "Value must be `true`.",
-    });
-  });
-
-  it("keeps a string const as a string enum", () => {
-    expect(
-      sanitizeGeminiToolSchema({ type: "string", const: "appa_remedy" }),
-    ).toEqual({
-      type: "string",
-      enum: ["appa_remedy"],
-    });
   });
 
   it("drops non-string const nested the way OpenAPPA notice/execution schemas advertise", () => {

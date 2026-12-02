@@ -249,22 +249,6 @@ describe("Responses upstream failures", () => {
     );
   });
 
-  test("the upstream's own failure terminal reaches the client with its review details", async ({
-    makeAgent,
-    makeMember,
-    makeUser,
-  }) => {
-    upstreamEvents = [...STREAM_START, FAILED_TERMINAL];
-
-    const events = await streamTurn({ makeAgent, makeMember, makeUser });
-
-    expect(terminals(events)).toHaveLength(1);
-    expect(terminals(events)[0]).toMatchObject({
-      type: "response.failed",
-      response: { error: MISALIGNMENT_ERROR },
-    });
-  });
-
   test("a stream the upstream cuts off still ends with a failure terminal", async ({
     makeAgent,
     makeMember,

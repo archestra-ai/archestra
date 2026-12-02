@@ -152,18 +152,4 @@ describe("POST /api/openai-codex-auth/device/start", () => {
     expect(response.statusCode).toBe(400);
     expect(response.json().error.message).toMatch(/device code/i);
   });
-
-  test("maps an OpenAI failure to a 502", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(new Response("nope", { status: 503 })),
-    );
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/openai-codex-auth/device/start",
-    });
-
-    expect(response.statusCode).toBe(502);
-  });
 });

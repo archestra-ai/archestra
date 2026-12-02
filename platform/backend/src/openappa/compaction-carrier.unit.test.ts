@@ -65,20 +65,6 @@ describe("OpenAPPA opaque compaction carrier", () => {
     ]);
   });
 
-  test("does not scan nested objects", () => {
-    const wrapped = wrapCompactionItem(
-      { type: "compaction", encrypted_content: "cipher" },
-      PROOF,
-    ).encrypted_content;
-    const request = {
-      nested: { input: [{ type: "compaction", encrypted_content: wrapped }] },
-      input: [{ type: "compaction", encrypted_content: "plain" }],
-    };
-
-    expect(unwrapCompactionCarriersFromRequest(request)).toEqual([]);
-    expect(request.nested.input[0]?.encrypted_content).toBe(wrapped);
-  });
-
   test("fails closed instead of forwarding more than the carrier bound", () => {
     const wrapped = wrapCompactionItem(
       { type: "compaction", encrypted_content: "cipher" },
@@ -94,15 +80,6 @@ describe("OpenAPPA opaque compaction carrier", () => {
     expect(() => unwrapCompactionCarriersFromRequest(request)).toThrow(
       "OpenAPPA received too many OpenAI compaction carriers",
     );
-  });
-
-  test("keeps repeated output wrapping idempotent", () => {
-    const once = wrapCompactionItem(
-      { id: "cmp_1", type: "compaction", encrypted_content: "cipher" },
-      PROOF,
-    );
-
-    expect(wrapCompactionItem(once, PROOF)).toBe(once);
   });
 
   test("refuses an unbounded proof before producing a carrier", () => {

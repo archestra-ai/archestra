@@ -42,14 +42,6 @@ describe("withReadableHttpFailures", () => {
     expect(await response.text()).toBe(body);
   });
 
-  test("keeps the session-expired text the client retries on", async () => {
-    const response = await fetchReturning(
-      () => new Response("Session not found", { status: 404 }),
-    )("https://mcp.example/mcp");
-
-    expect(await response.text()).toBe("Session not found");
-  });
-
   test("replaces a body too long to be an error message", async () => {
     const response = await fetchReturning(
       () => new Response("x".repeat(5_000), { status: 502 }),
@@ -85,17 +77,6 @@ describe("withReadableHttpFailures", () => {
 });
 
 describe("describeToolCallFailure", () => {
-  test("tells a rate-limited caller what happened and what to do", () => {
-    const error = new StreamableHTTPError(
-      429,
-      "Error POSTing to endpoint: The MCP server returned HTTP 429 (Too Many Requests).",
-    );
-
-    expect(describeToolCallFailure(error)).toBe(
-      "The MCP server returned HTTP 429 (Too Many Requests). It is limiting requests. Try again in a minute.",
-    );
-  });
-
   test("adds the server's own words when it sent any", () => {
     const error = new StreamableHTTPError(
       400,

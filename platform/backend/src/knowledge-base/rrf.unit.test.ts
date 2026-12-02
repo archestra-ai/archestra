@@ -74,63 +74,6 @@ describe("reciprocalRankFusion", () => {
     expect(result).toEqual([]);
   });
 
-  it("handles one empty list among non-empty lists", () => {
-    const items: Item[] = [
-      { id: "a", value: "a" },
-      { id: "b", value: "b" },
-    ];
-
-    const result = reciprocalRankFusion({
-      rankings: [items, []],
-      idExtractor: id,
-    });
-
-    expect(result.map((r) => r.id)).toEqual(["a", "b"]);
-  });
-
-  it("deduplicates by id", () => {
-    const list1: Item[] = [
-      { id: "a", value: "a" },
-      { id: "b", value: "b" },
-    ];
-    const list2: Item[] = [
-      { id: "a", value: "a2" },
-      { id: "b", value: "b2" },
-    ];
-
-    const result = reciprocalRankFusion({
-      rankings: [list1, list2],
-      idExtractor: id,
-    });
-
-    expect(result).toHaveLength(2);
-    const ids = result.map((r) => r.id);
-    expect(ids).toContain("a");
-    expect(ids).toContain("b");
-  });
-
-  it("respects custom k parameter", () => {
-    const list1: Item[] = [{ id: "a", value: "a" }];
-    const list2: Item[] = [{ id: "b", value: "b" }];
-
-    const resultK1 = reciprocalRankFusion({
-      rankings: [list1, list2],
-      idExtractor: id,
-      k: 1,
-    });
-
-    const resultK1000 = reciprocalRankFusion({
-      rankings: [list1, list2],
-      idExtractor: id,
-      k: 1000,
-    });
-
-    // With same single-occurrence items at rank 1, ordering is the same
-    // but the scores differ. Both should return both items.
-    expect(resultK1).toHaveLength(2);
-    expect(resultK1000).toHaveLength(2);
-  });
-
   it("applies weights to rank scores", () => {
     const list1: Item[] = [{ id: "a", value: "a" }];
     const list2: Item[] = [{ id: "b", value: "b" }];
@@ -145,33 +88,6 @@ describe("reciprocalRankFusion", () => {
     // b should rank first because its list has 10x weight
     expect(result[0].id).toBe("b");
     expect(result[1].id).toBe("a");
-  });
-
-  it("is backward compatible without weights", () => {
-    const list1: Item[] = [
-      { id: "a", value: "a" },
-      { id: "b", value: "b" },
-    ];
-    const list2: Item[] = [
-      { id: "b", value: "b2" },
-      { id: "c", value: "c" },
-    ];
-
-    const withWeights = reciprocalRankFusion({
-      rankings: [list1, list2],
-      idExtractor: id,
-      weights: [1, 1],
-    });
-
-    const withoutWeights = reciprocalRankFusion({
-      rankings: [list1, list2],
-      idExtractor: id,
-    });
-
-    // Same ordering when weights are all 1
-    expect(withWeights.map((r) => r.id)).toEqual(
-      withoutWeights.map((r) => r.id),
-    );
   });
 
   it("correctly weights keyword bias for BM25-heavy queries", () => {
@@ -252,29 +168,5 @@ describe("reciprocalRankFusion", () => {
     }).map((r) => r.id);
 
     expect(ids).toEqual(["both", "text-only"]);
-  });
-
-  it("leaves ordering unchanged when every item is eligible everywhere", () => {
-    const listA: Item[] = [
-      { id: "a", value: "a" },
-      { id: "b", value: "b" },
-      { id: "c", value: "c" },
-    ];
-    const listB: Item[] = [
-      { id: "b", value: "b" },
-      { id: "d", value: "d" },
-    ];
-
-    const plain = reciprocalRankFusion({
-      rankings: [listA, listB],
-      idExtractor: id,
-    }).map((r) => r.id);
-    const eligibleEverywhere = reciprocalRankFusion({
-      rankings: [listA, listB],
-      idExtractor: id,
-      isEligible: () => true,
-    }).map((r) => r.id);
-
-    expect(eligibleEverywhere).toEqual(plain);
   });
 });

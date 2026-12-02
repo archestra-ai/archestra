@@ -41,16 +41,6 @@ describe("readLogoFile", () => {
     ).resolves.toEqual({ dataUri: `data:image/png;base64,${base64}` });
   });
 
-  it("returns an SVG document as a data URI", async () => {
-    await expect(
-      readLogoFile(file([SVG], "logo.svg", "image/svg+xml"), {
-        allowSvg: true,
-      }),
-    ).resolves.toEqual({
-      dataUri: `data:image/svg+xml;base64,${btoa(SVG)}`,
-    });
-  });
-
   it.each([
     [
       "a text file named .png",

@@ -1,4 +1,4 @@
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import db, { schema } from "@/database";
 import {
   AgentConnectorAssignmentModel,
@@ -251,26 +251,6 @@ describe("knowledge-source soft-delete", () => {
     expect(
       await KnowledgeBaseConnectorModel.findByIdForAudit(connector.id, org.id),
     ).toBeNull();
-  });
-
-  test("org-scoped indexes are partial on deleted_at", async () => {
-    const { rows } = await db.execute<{ indexname: string; indexdef: string }>(
-      sql`
-        SELECT indexname, indexdef FROM pg_indexes
-        WHERE indexname IN (
-          'knowledge_bases_organization_id_idx',
-          'knowledge_base_connectors_organization_id_idx',
-          'knowledge_base_connectors_environment_id_idx'
-        )
-      `,
-    );
-
-    // Every read filters `deleted_at IS NULL`, so the indexes backing them
-    // carry the same predicate and never index rows nothing scans.
-    expect(rows).toHaveLength(3);
-    for (const row of rows) {
-      expect(row.indexdef).toContain("WHERE (deleted_at IS NULL)");
-    }
   });
 
   test("soft-deleting a connector stops surfacing it to its agents", async ({

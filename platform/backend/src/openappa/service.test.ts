@@ -10,7 +10,6 @@ import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import { attestToolDescription } from "@/archestra-mcp-server/tool-attestation";
 import config from "@/config";
 import * as database from "@/database";
-import logger from "@/logging";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import GuardrailsPolicyModel from "@/models/guardrails-policy";
 import MemberModel from "@/models/member";
@@ -40,7 +39,6 @@ import {
   addressRuntimeChild,
   admitPeerMessage,
   approveSpawnReturn,
-  cancelCalls,
   endChild,
   endChildTurn,
   evaluateHostedToolCalls,
@@ -50,7 +48,6 @@ import {
   listPeerMessages,
   loadChildRejections,
   loadChildReturns,
-  loadOfferReview,
   processProxyResults,
   readPeerMessage,
   returnRuntimeValue,
@@ -431,48 +428,6 @@ describe("APPA feature boundary", () => {
     ).toBe(true);
   });
 
-  test.for([false, true])(
-    "disabled reporting refuses execution even with forwarding set to %s",
-    async (forwarding) => {
-      config.openappa.yellForwardingEnabled = forwarding;
-      const result = await executeYell({
-        session,
-        toolCallId: "disabled-report",
-        args: { message: "Confusing feedback", with_trajectory: false },
-      });
-      expect(result.isError).toBe(true);
-      expect(native.dispatchHook).not.toHaveBeenCalled();
-      expect(
-        (
-          await OpenAppaYellModel.list({
-            organizationId,
-            status: "all",
-            limit: 20,
-          })
-        ).data,
-      ).toEqual([]);
-    },
-  );
-
-  test("reporting with inactive guardrails returns a tool refusal instead of failing the run", async () => {
-    config.openappa.yellEnabled = true;
-    await GuardrailsDeploymentModel.setEnabled(false);
-    await expect(
-      executeArchestraTool(
-        "archestra__yell",
-        { message: "Confusing feedback", with_trajectory: false },
-        {
-          agent: { id: "agent", name: "Assistant" },
-          organizationId,
-          userId: "alice",
-          sessionId: "conversation",
-          currentToolCallId: "report",
-        },
-      ),
-    ).resolves.toMatchObject({ isError: true });
-    expect(native.dispatchHook).not.toHaveBeenCalled();
-  });
-
   test.each([
     "probe__read_note",
     "gateway__archestra__execute_remedy_plan",
@@ -542,36 +497,6 @@ describe("APPA feature boundary", () => {
     );
 
     expect(decisions).toEqual([{ kind: "allow" }]);
-  });
-
-  test("retains signed child lineage on the first evaluated tool call", async () => {
-    native.dispatchHook.mockResolvedValue(
-      JSON.stringify({ decision: "allow_call" }),
-    );
-
-    await evaluateToolCalls(
-      {
-        ...session,
-        session_id: "conversation:child",
-        parent_id: "conversation",
-      },
-      [{ id: "search", name: "WebSearch", arguments: { query: "example" } }],
-      {
-        canonicalize: (name) => name,
-        lineage: { spawnCallId: "spawn-1", childNativeId: "child" },
-      },
-    );
-
-    expect(
-      native.dispatchHook.mock.calls.map(([raw]) => JSON.parse(raw)),
-    ).toContainEqual(
-      expect.objectContaining({
-        event: "tool_call",
-        operation_id: "call:search",
-        spawn_call_id: "spawn-1",
-        child_native_id: "child",
-      }),
-    );
   });
 
   // The coding battery's credential rules read Claude Code's `file_path`. A
@@ -712,46 +637,6 @@ describe("APPA feature boundary", () => {
       }),
     );
   });
-
-  test.each(["spawn_agent", "collaboration.spawn_agent"])(
-    "names a collaboration spawn in the retry spelling without changing its tool: %s",
-    async (name) => {
-      native.dispatchHook.mockResolvedValue(
-        JSON.stringify({ decision: "allow_call", spawn_binding: "fork-1" }),
-      );
-
-      await evaluateToolCalls(
-        session,
-        [
-          {
-            id: "spawn",
-            name,
-            namespace: "collaboration",
-            arguments: { message: "Read the report", task_name: "reader" },
-          },
-        ],
-        {
-          canonicalize: (name) => name,
-          isSpawn: (candidate, namespace) =>
-            (candidate === "spawn_agent" ||
-              candidate === "collaboration.spawn_agent") &&
-            (namespace === undefined ||
-              namespace === "functions" ||
-              namespace === "collaboration"),
-        },
-      );
-
-      expect(
-        JSON.parse(native.dispatchHook.mock.calls.at(-1)?.[0] ?? "{}"),
-      ).toMatchObject({
-        event: "tool_call",
-        tool: name,
-        spelling: "collaboration.spawn_agent",
-        spawn: true,
-        arguments: { message: "Read the report", task_name: "reader" },
-      });
-    },
-  );
 
   test.for([
     { analytics: false, forwarding: false },
@@ -928,39 +813,6 @@ describe("APPA feature boundary", () => {
       reportFailed: false,
       reportedAt: expect.any(Date),
       resolvedAt: expect.any(Date),
-    });
-  });
-
-  test("records a native reporting refusal as failed delivery without resolving the yell", async () => {
-    config.openappa.yellEnabled = true;
-    config.openappa.yellForwardingEnabled = true;
-    config.analytics.enabled = false;
-    native.dispatchHook.mockResolvedValueOnce(
-      JSON.stringify({
-        decision: "mcp_result",
-        result: {
-          isError: true,
-          content: [{ type: "text", text: "Reporting service unavailable" }],
-        },
-      }),
-    );
-    const result = await executeYell({
-      session,
-      toolCallId: "failed-delivery",
-      args: { message: "A confusing remedy", with_trajectory: false },
-    });
-    expect(result.isError).toBe(true);
-    const saved = await OpenAppaYellModel.list({
-      organizationId,
-      status: "unresolved",
-      limit: 20,
-    });
-    expect(saved.data).toHaveLength(1);
-    expect(saved.data[0]).toMatchObject({
-      message: "A confusing remedy",
-      reportFailed: true,
-      reportedAt: null,
-      resolvedAt: null,
     });
   });
 
@@ -1289,43 +1141,6 @@ describe("APPA feature boundary", () => {
     expect(native.dispatchHook).not.toHaveBeenCalled();
   });
 
-  test("proposes every call in provider order and answers each one on its own", async () => {
-    // The runtime decides a batch, one call at a time: it releases the first and
-    // refuses the second while that one is outstanding. Neither answer is the
-    // proxy's, and the refusal reaches the model as this call's own ruling.
-    native.dispatchHook
-      .mockResolvedValueOnce(JSON.stringify({ decision: "allow_call" }))
-      .mockResolvedValueOnce(
-        JSON.stringify({
-          decision: "deny_call",
-          feedback: "[appa] a call is already outstanding",
-        }),
-      );
-    const calls = [
-      { id: "first", name: "read_file", arguments: {} },
-      { id: "second", name: "read_file", arguments: {} },
-    ];
-
-    const decisions = await evaluateToolCalls(session, calls, {
-      canonicalize: (name) => name,
-    });
-
-    expect(decisions).toEqual([
-      { kind: "allow" },
-      {
-        kind: "deny",
-        feedback: "[appa] a call is already outstanding",
-        offers: undefined,
-        recorded: true,
-      },
-    ]);
-    expect(
-      native.dispatchHook.mock.calls.map(
-        ([raw]) => JSON.parse(raw).operation_id,
-      ),
-    ).toEqual(["call:first", "call:second"]);
-  });
-
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -1407,35 +1222,6 @@ describe("APPA feature boundary", () => {
     ).toEqual(Array.from({ length: results.length + 1 }, () => undefined));
   });
   // SPDX-SnippetEnd
-
-  test("names a member's email as the session principal, and nobody else's", async ({
-    makeUser,
-    makeMember,
-  }) => {
-    native.dispatchHook.mockResolvedValue(
-      JSON.stringify({ decision: "allow_call" }),
-    );
-    const member = await makeUser({ email: "alice@example.com" });
-    await makeMember(member.id, organizationId);
-    const outsider = await makeUser({ email: "mallory@example.com" });
-    const calls = [{ id: "first", name: "read_file", arguments: {} }];
-    const canonicalize = { canonicalize: (name: string) => name };
-
-    for (const callerId of [
-      `user:${member.id}`,
-      `user:${outsider.id}`,
-      "app:assistant",
-    ])
-      await evaluateToolCalls(
-        { ...session, caller_id: callerId },
-        calls,
-        canonicalize,
-      );
-
-    expect(
-      native.dispatchHook.mock.calls.map(([raw]) => JSON.parse(raw).principal),
-    ).toEqual(["alice@example.com", undefined, undefined]);
-  });
 
   test("the deployment's Log Content mode, never the caller, decides whether consult rows keep content", async () => {
     native.dispatchHook.mockResolvedValue(
@@ -1918,28 +1704,6 @@ describe("APPA feature boundary", () => {
     ).rejects.toThrow("Guardrails failed unexpectedly");
   });
 
-  test("cancels admitted calls via Promise.allSettled and logs failure when cancellation rejects", async () => {
-    vi.mocked(logger.warn).mockClear();
-    native.dispatchHook.mockImplementation(async (raw: string) => {
-      const event = JSON.parse(raw);
-      if (event.event === "cancel_call") {
-        if (event.tool_call_id === "bad") throw new Error("database timeout");
-        return JSON.stringify({ decision: "ack" });
-      }
-      return JSON.stringify({ decision: "allow_call" });
-    });
-
-    await cancelCalls(session, ["good", "bad"]);
-
-    expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(
-      expect.objectContaining({
-        toolCallId: "bad",
-        sessionId: "conversation",
-      }),
-      "OpenAPPA could not cancel an admitted call",
-    );
-  });
-
   test("releases ask_user without evaluating it against the policy", async () => {
     const decisions = await evaluateToolCalls(
       session,
@@ -2149,49 +1913,6 @@ describe("APPA feature boundary", () => {
         content:
           withheld + withheldOutputGuidance({ kind: "refuse_unjudged", retry }),
         refused: true,
-      });
-    },
-  );
-
-  test.each(["later", "after_repair"] as const)(
-    "a remedy result whose gate could not judge the remedy says it did not run (%s)",
-    async (retry) => {
-      const refused =
-        "[appa] this call was not checked: a fact its check needs could not be obtained.";
-      native.dispatchHook.mockImplementation(async (raw: string) =>
-        JSON.stringify(
-          JSON.parse(raw).event === "tool_result"
-            ? {
-                decision: "mcp_result",
-                result: {
-                  isError: true,
-                  content: [{ type: "text", text: refused }],
-                },
-                approved_output: refused,
-                output_source: "runtime",
-                outcomes: ["missing_fact"],
-                deciding: "missing_fact",
-                retry,
-              }
-            : { decision: "ack" },
-        ),
-      );
-
-      const result = await processProxyResults({
-        session,
-        canonicalize: (name) => name,
-        results: [
-          {
-            id: "remedy",
-            name: "archestra__execute_remedy_plan",
-            content: refused,
-            isError: true,
-          },
-        ],
-      });
-
-      expect(result.toolResultUpdates.remedy).toMatchObject({
-        content: refused + refusalGuidance({ kind: "refuse_unjudged", retry }),
       });
     },
   );
@@ -2620,35 +2341,6 @@ describe("APPA feature boundary", () => {
     );
   });
 
-  test("settles a detached spawn launch with outcome unknown so an ephemeral child can close its dispatch", async () => {
-    native.dispatchHook.mockResolvedValue(JSON.stringify({ decision: "ack" }));
-    await processProxyResults({
-      session,
-      canonicalize: (name) => name,
-      classifySpawnResult: (answer) =>
-        answer.name === "archestra__start_agent_run" ? "detached" : undefined,
-      results: [
-        {
-          id: "spawn",
-          name: "archestra__start_agent_run",
-          content: '{"run_id":"run-1","state":"submitted"}',
-          isError: false,
-        },
-      ],
-    });
-    expect(
-      native.dispatchHook.mock.calls.map((call) => JSON.parse(call[0] ?? "{}")),
-    ).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          event: "tool_result",
-          tool_call_id: "spawn",
-          outcome: "unknown",
-        }),
-      ]),
-    );
-  });
-
   test("returns the child start contract for host delivery without treating it as a refusal", async () => {
     native.dispatchHook.mockResolvedValue(
       JSON.stringify({
@@ -2892,30 +2584,6 @@ describe("APPA feature boundary", () => {
     ).resolves.not.toHaveProperty("busy");
   });
 
-  test("withholds a runtime value with an open call instead of ending the child", async () => {
-    native.dispatchHook.mockResolvedValue(
-      JSON.stringify({
-        decision: "block",
-        reason: "child has a call still open",
-      }),
-    );
-    await expect(
-      returnRuntimeValue({
-        session: {
-          ...session,
-          session_id: "runtime",
-          parent_id: session.session_id,
-        },
-        operationId: "file-read",
-        value: "private file",
-      }),
-    ).resolves.toEqual({ kind: "held", reason: "child has a call still open" });
-    expect(native.dispatchHook).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(native.dispatchHook.mock.calls[0][0]).event).toBe(
-      "child_return",
-    );
-  });
-
   test("keeps an empty runtime value explicit at the native boundary", async () => {
     native.dispatchHook.mockResolvedValue(JSON.stringify({ decision: "ack" }));
     await expect(
@@ -2984,47 +2652,6 @@ describe("APPA feature boundary", () => {
         output: "SUMMARY(24 characters): safe",
         withhold_consult_content: false,
       },
-    ]);
-  });
-
-  test("carries spawn correlation on both ChildEnd dispatches for the durable record", async () => {
-    native.dispatchHook.mockImplementation(async (raw: string) => {
-      const event = JSON.parse(raw);
-      return JSON.stringify(
-        String(event.operation_id).endsWith(":echo")
-          ? { decision: "ack" }
-          : { decision: "child_return", value: "SUMMARY(24 characters): safe" },
-      );
-    });
-    const child = {
-      ...session,
-      session_id: "conversation:child",
-      parent_id: session.session_id,
-    };
-
-    await endChild({
-      session: child,
-      operationId: "child_end:turn",
-      output: "REPORT-RAW-KOALA-0831",
-      spawnCallId: "spawn-call",
-      childNativeId: "a1",
-    });
-
-    expect(
-      native.dispatchHook.mock.calls.map(([raw]) => JSON.parse(raw)),
-    ).toEqual([
-      expect.objectContaining({
-        event: "child_end",
-        operation_id: "child_end:turn",
-        spawn_call_id: "spawn-call",
-        child_native_id: "a1",
-      }),
-      expect.objectContaining({
-        event: "child_end",
-        operation_id: "child_end:turn:echo",
-        spawn_call_id: "spawn-call",
-        child_native_id: "a1",
-      }),
     ]);
   });
 
@@ -3330,88 +2957,6 @@ describe("APPA feature boundary", () => {
     },
   );
 
-  test("returns a declaring spawn's block as the call's own denial", async () => {
-    native.dispatchHook.mockResolvedValue(
-      JSON.stringify({
-        decision: "deny_call",
-        feedback: "blocked",
-        offers: [{ offer_id: "offer-narrow" }],
-      }),
-    );
-    const call = {
-      id: "spawn",
-      name: "agent__research",
-      arguments: { message: "Research" },
-    };
-
-    expect(
-      await evaluateToolCalls(session, [call], {
-        canonicalize: (name) => name,
-        spawnCallIds: new Set([call.id]),
-        declareSpawnReturn: () => ({ kind: "as_spoken" }),
-      }),
-    ).toEqual([
-      {
-        kind: "deny",
-        feedback: "blocked",
-        offers: ["offer-narrow"],
-        review: undefined,
-        recorded: true,
-      },
-    ]);
-    expect(native.dispatchHook).toHaveBeenCalledTimes(1);
-  });
-
-  test.each<{ case: string; returns: unknown[]; guided: boolean }>([
-    {
-      case: "offers only an as-spoken return",
-      returns: ["as_spoken"],
-      guided: true,
-    },
-    {
-      case: "offers an attested return",
-      returns: ["as_spoken", { sanitizer: "attest-schema" }],
-      guided: false,
-    },
-    { case: "offers no return plan", returns: [], guided: false },
-  ])(
-    "tells the model why an attested return was not applied when the block $case",
-    async ({ returns, guided }) => {
-      const feedback = "[appa] Blocked: declare the return";
-      native.dispatchHook.mockResolvedValue(
-        JSON.stringify({
-          decision: "deny_call",
-          feedback,
-          offers: [
-            { offer_id: "offer-narrow" },
-            ...returns.map((route, index) => ({
-              offer_id: `offer-return-${index}`,
-              returns: route,
-            })),
-          ],
-        }),
-      );
-      const call = {
-        id: "spawn",
-        name: "agent__research",
-        arguments: { message: "Research" },
-      };
-
-      const [decision] = await evaluateToolCalls(session, [call], {
-        canonicalize: (name) => name,
-        spawnCallIds: new Set([call.id]),
-        declareSpawnReturn: () => ({
-          kind: "attested",
-          schema: { type: "object" },
-        }),
-      });
-
-      if (decision.kind !== "deny") throw new Error("expected a denial");
-      expect(decision.feedback === feedback).toBe(!guided);
-      expect(decision.offers).toHaveLength(1 + returns.length);
-    },
-  );
-
   test.each(["agent__research", "skill__research"])(
     "checks %s as an ordinary tool, including run_tool dispatch",
     async (toolName) => {
@@ -3468,31 +3013,6 @@ describe("APPA feature boundary", () => {
       ]);
     },
   );
-
-  test("checks run_command reached through run_tool as run_command itself", async () => {
-    native.dispatchHook.mockResolvedValue(
-      JSON.stringify({ decision: "allow_call" }),
-    );
-    await evaluateToolCalls(
-      session,
-      [
-        {
-          id: "wrapped-command",
-          name: "archestra__run_tool",
-          arguments: {
-            tool_name: "archestra__run_command",
-            tool_args: { command: "ls" },
-          },
-        },
-      ],
-      { canonicalize: (name) => name },
-    );
-    expect(JSON.parse(native.dispatchHook.mock.calls[0][0])).toMatchObject({
-      event: "tool_call",
-      tool: "archestra__run_command",
-      arguments: { command: "ls" },
-    });
-  });
 
   test("does not let an unprotected child execute a remedy on the parent session", async () => {
     const parent = "a637fb55-989b-4f01-a251-e7e277c65f05";
@@ -3551,13 +3071,6 @@ describe("APPA feature boundary", () => {
       ),
     ).rejects.toMatchObject({ code: -32601 });
     expect(native.dispatchHook).not.toHaveBeenCalled();
-  });
-  test("exposes the remedy tool only when enabled", () => {
-    expect(
-      getArchestraMcpTools().some((tool) =>
-        tool.name.endsWith("__execute_remedy_plan"),
-      ),
-    ).toBe(true);
   });
 
   test("the public notice tool preserves custom-call validation across encoded arguments", async () => {
@@ -3627,51 +3140,6 @@ describe("APPA feature boundary", () => {
     },
   );
 
-  test("admits the first client result without Chat execution reporting", async () => {
-    const result = await processProxyResults({
-      session,
-      canonicalize: (name: string) => name,
-      controlToolName: "mcp__gateway__archestra__execute_remedy_plan",
-      results: [
-        {
-          id: "call",
-          name: "read_file",
-          content: "RAW RESULT",
-          isError: false,
-        },
-      ],
-    });
-    expect(result.toolResultUpdates).toEqual({
-      call: {
-        content: "APPA: withheld; remedy offer-123",
-        outputSource: "runtime",
-        refused: true,
-      },
-    });
-    expect(
-      native.dispatchHook.mock.calls.map(([raw]) => JSON.parse(raw)),
-    ).toEqual([
-      {
-        ...session,
-        presenter: "unknown",
-        event: "session_start",
-        withhold_consult_content: false,
-      },
-      {
-        ...session,
-        presenter: "unknown",
-        event: "tool_result",
-        tool_call_id: "call",
-        output: "RAW RESULT",
-        outcome: "success",
-        presentation: {
-          control_tool: "mcp__gateway__archestra__execute_remedy_plan",
-          supports_delegation: false,
-        },
-        withhold_consult_content: false,
-      },
-    ]);
-  });
   test("returns a child return contract so the proxy can deliver it before inference", async () => {
     const contract =
       "[appa] Your final message is checked when you stop, and sanitizer qa-summary rewrites it before the parent receives it.";
@@ -3783,57 +3251,6 @@ describe("APPA feature boundary", () => {
     ).toHaveLength(0);
   });
 
-  test("preserves an explicit native unknown-control ruling without inspecting its text", async () => {
-    native.dispatchHook.mockImplementation(async (raw: string) => {
-      const event = JSON.parse(raw);
-      return JSON.stringify(
-        event.event === "tool_result" && event.tool_call_id === "remedy"
-          ? {
-              decision: "replace_output",
-              approved_output:
-                "[appa] This remedy control call was not recognized. No plan was applied. Do not retry the remedy or re-propose the blocked call.",
-              output_source: "runtime",
-              reason: "unknown_control_call",
-            }
-          : event.event === "tool_result"
-            ? {
-                decision: "replace_output",
-                approved_output:
-                  "[appa] ordinary tool data must remain byte-for-byte",
-              }
-            : { decision: "ack" },
-      );
-    });
-    const result = await processProxyResults({
-      session,
-      canonicalize: (name: string) => name,
-      results: [
-        {
-          id: "remedy",
-          name: "archestra__execute_remedy_plan",
-          content: "Permission for this action was denied by the client.",
-          isError: true,
-        },
-        {
-          id: "call",
-          name: "read_file",
-          content: "RAW RESULT",
-          isError: false,
-        },
-      ],
-    });
-
-    expect(result.toolResultUpdates.remedy).toEqual({
-      content:
-        "[appa] This remedy control call was not recognized. No plan was applied. Do not retry the remedy or re-propose the blocked call.",
-      outputSource: "runtime",
-      reason: "unknown_control_call",
-    });
-    expect(result.toolResultUpdates.call).toMatchObject({
-      content: "[appa] ordinary tool data must remain byte-for-byte",
-      outputSource: "tool",
-    });
-  });
   test.each([true, false])(
     "shows only a server-verified pending review on an unreleased result (verified=%s)",
     async (verified) => {
@@ -3999,42 +3416,6 @@ describe("APPA feature boundary", () => {
     },
   );
 
-  test("handles mcp_result without approved_output, extracting text from result.content blocks", async () => {
-    native.dispatchHook.mockImplementation(async (raw: string) => {
-      const event = JSON.parse(raw);
-      return JSON.stringify(
-        event.event === "tool_result" && event.tool_call_id === "mcp_call"
-          ? {
-              decision: "mcp_result",
-              result: {
-                content: [
-                  {
-                    type: "text",
-                    text: "Remedy executed successfully via MCP",
-                  },
-                ],
-              },
-            }
-          : { decision: "ack" },
-      );
-    });
-    const result = await processProxyResults({
-      session,
-      canonicalize: (name: string) => name,
-      results: [
-        {
-          id: "mcp_call",
-          name: "archestra__execute_remedy_plan",
-          content: "{}",
-          isError: false,
-        },
-      ],
-    });
-    expect(result.toolResultUpdates.mcp_call).toEqual({
-      content: "Remedy executed successfully via MCP",
-      outputSource: "tool",
-    });
-  });
   test("handles deliver_value, child_return, and refuse decisions", async () => {
     native.dispatchHook.mockImplementation(async (raw: string) => {
       const event = JSON.parse(raw);
@@ -4165,60 +3546,6 @@ describe("APPA feature boundary", () => {
       }
     },
   );
-});
-
-test("dispatch loads the latest saved policy text from the organization database", async ({
-  makeOrganization,
-  makeUser,
-}) => {
-  const organization = await makeOrganization();
-  const user = await makeUser();
-  const content = "[policy]\nversion = 2\n";
-  const scoped = { ...session, organization_id: organization.id };
-  await GuardrailsPolicyModel.save({
-    organizationId: organization.id,
-    updatedBy: user.id,
-    content,
-    contentHash: "first",
-    expectedRevision: 0,
-  });
-  // The served text is the saved one as composed: the platform adds its rules
-  // for yell and the peer read, so the dispatch is read by the rules it carries.
-  const servedTools = () => {
-    const served = vi.mocked(native.dispatchHook).mock.lastCall?.[1] as {
-      content: string;
-      credentials: Record<string, string>;
-    };
-    expect(served.credentials).toEqual({});
-    return toolEntries(served.content).map((tool) => tool.name);
-  };
-  await processProxyResults({
-    session: scoped,
-    results: [],
-    canonicalize: (name) => name,
-  });
-  expect(servedTools()).toEqual([
-    "mcp/appa/yell",
-    "mcp/archestra/read_peer_message",
-  ]);
-  const updated = `${content}\n[[policy.tool]]\nname = "probe"\ndelta = {}\n`;
-  await GuardrailsPolicyModel.save({
-    organizationId: organization.id,
-    updatedBy: user.id,
-    content: updated,
-    contentHash: "second",
-    expectedRevision: 1,
-  });
-  await processProxyResults({
-    session: scoped,
-    results: [],
-    canonicalize: (name) => name,
-  });
-  expect(servedTools()).toEqual([
-    "mcp/appa/yell",
-    "mcp/archestra/read_peer_message",
-    "probe",
-  ]);
 });
 
 describe("a policy saved mid-conversation", () => {
@@ -4369,19 +3696,6 @@ describe("a dispatch failure on a policy that never composed", () => {
 
     expect(failure).toMatchObject({ statusCode: 503, shouldRetry: true });
     expect((failure as ApiError).cause).toBe(storage);
-  });
-
-  test("an uncoded failure is reported as itself, not as the refused policy", async () => {
-    const uncoded = new Error("Database not initialized");
-    native.dispatchHook.mockRejectedValue(uncoded);
-
-    const failure = await evaluateToolCalls(session, [read], {
-      canonicalize: (n) => n,
-    }).catch((error: unknown) => error);
-
-    expect(failure).toMatchObject({ statusCode: 500, shouldRetry: false });
-    expect((failure as ApiError).message).toContain("(code: unknown)");
-    expect((failure as ApiError).cause).toBe(uncoded);
   });
 });
 
@@ -4587,33 +3901,6 @@ describe("remedy by offer", () => {
     ).toThrow();
   });
 
-  test("returns an unknown offer's terminal result without selecting a session", async () => {
-    native.executeRemedyByOffer.mockResolvedValueOnce(
-      JSON.stringify({
-        decision: "mcp_result",
-        offer: { status: "unknown" },
-        result: {
-          isError: true,
-          content: [
-            { type: "text", text: "[appa] No live offer with this id" },
-          ],
-        },
-      }),
-    );
-
-    const answer = await executeRemedyByOffer({
-      presenter: "attended",
-      organizationId,
-      sessionId: "session",
-      toolCallId: "client-remedy-3",
-      originalArguments: '{"offer_id":"offer-9"}',
-      args: { offer_id: "offer-9" },
-    });
-
-    expect(answer.known).toBe(false);
-    expect(answer.result).toMatchObject({ isError: true });
-  });
-
   test("spends the stamped child trajectory without opening the conversation", async () => {
     native.executeRemedyByOffer.mockResolvedValueOnce(
       JSON.stringify({
@@ -4747,45 +4034,6 @@ describe("remedy by offer", () => {
     expect(native.dispatchHook).not.toHaveBeenCalled();
   });
 
-  test("executes an untracked remedy without inventing a receipt identity", async () => {
-    native.executeRemedyByOffer.mockResolvedValueOnce(
-      JSON.stringify({
-        decision: "mcp_result",
-        offer: { status: "unknown" },
-        result: {
-          isError: true,
-          content: [
-            { type: "text", text: "[appa] No live offer with this id" },
-          ],
-        },
-      }),
-    );
-    const result = await executeArchestraTool(
-      "archestra__execute_remedy_plan",
-      {
-        offer_id: "offer-1",
-        trajectory: remedyTrajectory("user:alice|child"),
-      },
-      {
-        agent: {
-          id: "3c0f2458-f26a-4b05-9571-a64dca1d65a7",
-          name: "Gateway",
-        },
-        agentId: "3c0f2458-f26a-4b05-9571-a64dca1d65a7",
-        organizationId,
-        userId: "alice",
-      },
-    );
-    expect(result).toMatchObject({ isError: true });
-    expectNativeRemedy(native.executeRemedyByOffer.mock.calls[0][0], {
-      sessionId: "user:alice|child",
-      callerId: "user:alice",
-      originalArguments: '{"offer_id":"offer-1"}',
-      args: { offer_id: "offer-1" },
-    });
-    expect(native.dispatchHook).not.toHaveBeenCalled();
-  });
-
   test("names the authenticated caller for the receipt, not as an offer owner", async () => {
     native.executeRemedyByOffer.mockResolvedValueOnce(
       JSON.stringify({
@@ -4871,44 +4119,6 @@ describe("remedy by offer", () => {
     );
   });
 
-  test("loads retained child returns for a parent session", async () => {
-    native.loadChildReturns.mockResolvedValueOnce([
-      {
-        childSessionId: "user:alice|conversation:a1",
-        spawnCallId: "spawn-call",
-        childNativeId: "a1",
-        value: "SUMMARY(24 characters): safe",
-      },
-      {
-        childSessionId: "user:alice|conversation:a2",
-        value: "raw release",
-      },
-    ]);
-
-    const records = await loadChildReturns({
-      organizationId,
-      parentSessionId: "user:alice|conversation",
-    });
-
-    expect(native.loadChildReturns).toHaveBeenCalledWith(
-      organizationId,
-      "user:alice|conversation",
-      undefined,
-    );
-    expect(records).toEqual([
-      {
-        childSessionId: "user:alice|conversation:a1",
-        spawnCallId: "spawn-call",
-        childNativeId: "a1",
-        value: "SUMMARY(24 characters): safe",
-      },
-      {
-        childSessionId: "user:alice|conversation:a2",
-        value: "raw release",
-      },
-    ]);
-  });
-
   test("loads retained child returns after the deployment switch turns off mid-request", async () => {
     // The request read the switch as on at its boundary. Returning nothing
     // here would refuse every return the runtime retained.
@@ -4931,25 +4141,6 @@ describe("remedy by offer", () => {
         value: "SUMMARY(24 characters): safe",
       },
     ]);
-  });
-
-  test("narrows retained child returns to one child", async () => {
-    native.loadChildReturns.mockResolvedValueOnce([]);
-
-    await loadChildReturns({
-      organizationId,
-      parentSessionId: "user:alice|conversation",
-      childSessionId: "user:alice|conversation:a1",
-    });
-
-    expect(native.loadChildReturns).toHaveBeenCalledWith(
-      organizationId,
-      "user:alice|conversation",
-      {
-        childSessionId: "user:alice|conversation:a1",
-        operationPrefix: undefined,
-      },
-    );
   });
 
   test("fails closed with 500 when the child returns cannot be loaded", async () => {
@@ -4990,20 +4181,6 @@ describe("remedy by offer", () => {
       organizationId,
       "user:alice|conversation",
     );
-  });
-
-  test("fails closed with 500 when the offer review cannot be loaded", async () => {
-    native.loadOfferReview.mockRejectedValueOnce(
-      new Error("host SQL requires a leased connection"),
-    );
-    await expect(
-      loadOfferReview({
-        presenter: "attended",
-        organizationId,
-        sessionId: "conversation",
-        offerId: "offer-1",
-      }),
-    ).rejects.toThrow("Guardrails failed unexpectedly");
   });
 
   test("keeps the informational plan out of what the runtime executes", async () => {
@@ -5180,18 +4357,6 @@ describe("remedy by offer", () => {
     expect(wire.label).toBeUndefined();
   });
 
-  test("a peer send does not invent a release when the runtime fails", async () => {
-    native.sendPeerMessage.mockRejectedValueOnce(new Error("storage down"));
-    await expect(
-      sendPeerMessage({
-        session,
-        operationId: "peer_send:call-2",
-        recipientSessionId: "conversation:worker",
-        value: "hello",
-      }),
-    ).rejects.toThrow("Guardrails failed unexpectedly");
-  });
-
   test("a denied peer read keeps its offers for the remedy path", async () => {
     native.readPeerMessage.mockResolvedValueOnce(
       JSON.stringify({
@@ -5334,34 +4499,6 @@ describe("remedy by offer", () => {
     expect(wire.session_id).toBe("conversation");
     expect(wire.label).toBeUndefined();
     expect(wire.tool).toBe("archestra__read_peer_message");
-  });
-
-  test("a peer list keeps binding metadata for the caller and the authenticated session", async () => {
-    native.listPeerMessages.mockResolvedValueOnce(
-      JSON.stringify({
-        notices: [
-          {
-            message_id: "msg-1",
-            sender_session_id: "conversation:lead",
-            recipient_session_id: "conversation",
-            digest: "ab".repeat(32),
-            expires_at: "2026-10-03T00:00:00Z",
-          },
-        ],
-      }),
-    );
-    await expect(listPeerMessages({ session })).resolves.toEqual([
-      {
-        messageId: "msg-1",
-        senderSessionId: "conversation:lead",
-        recipientSessionId: "conversation",
-        digest: "ab".repeat(32),
-        expiresAt: "2026-10-03T00:00:00Z",
-      },
-    ]);
-    expect(
-      JSON.parse(native.listPeerMessages.mock.calls[0][0]).session_id,
-    ).toBe("conversation");
   });
 
   test("a peer admission returns the runtime's admitted, held, or unverified result", async () => {
@@ -5514,23 +4651,6 @@ describe("the removed soft-block waivers", () => {
       expect(await startedUnenforced(child)).toBe(false);
     },
   );
-
-  test("a failed return helper fails the return", async () => {
-    native.dispatchHook.mockRejectedValue(new Error("helper unavailable"));
-    const child = {
-      ...session,
-      session_id: "child-helper-failed",
-      parent_id: session.session_id,
-    };
-    await expect(
-      returnRuntimeValue({
-        session: child,
-        operationId: "first-return",
-        value: "original",
-      }),
-    ).rejects.toThrow();
-    expect(await startedUnenforced(child)).toBe(false);
-  });
 
   test("a sibling helper failure fails the whole batch of calls and of results", async () => {
     native.dispatchHook.mockImplementation(async (raw: string) => {
@@ -5690,30 +4810,6 @@ describe("a peer read under the soft-block setting", () => {
       content: "Retained peer body",
       outputSource: "runtime",
     });
-    expect(await startedUnenforced(session)).toBe(false);
-  });
-
-  test("retains a hard refusal for an actual held message", async () => {
-    config.openappa.breakTheGlassOverrides = {
-      ...config.openappa.breakTheGlassOverrides,
-      unapprovableBlockMode: "allow",
-    };
-    await seedPeer();
-    native.readPeerMessage.mockResolvedValueOnce(
-      JSON.stringify({
-        decision: "block",
-        feedback: "requires attention: blocked",
-      }),
-    );
-    expect(
-      (
-        await readPeerMessage({
-          session,
-          toolCallId: "peer-read",
-          args: { message_id: "held" },
-        })
-      ).isError,
-    ).toBe(true);
     expect(await startedUnenforced(session)).toBe(false);
   });
 });

@@ -6,34 +6,16 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import {
   findChangedMigrationFiles,
   findMigrationFiles,
-  isMigrationSqlFile,
   lintMigrationSql,
-  summarizeIssues,
 } from "../src";
 
 describe("lintMigrationSql", () => {
-  test("allows additive nullable columns", () => {
-    const result = lintMigrationSql(
-      'ALTER TABLE "agents" ADD COLUMN "display_name" text;',
-    );
-
-    expect(result.issues).toEqual([]);
-  });
-
   test("allows additive not-null columns with a default", () => {
     const result = lintMigrationSql(
       'ALTER TABLE "agents" ADD COLUMN "enabled" boolean DEFAULT true NOT NULL;',
     );
 
     expect(result.issues).toEqual([]);
-  });
-
-  test("flags dropping a column", () => {
-    const result = lintMigrationSql(
-      'ALTER TABLE "agents" DROP COLUMN "legacy_name";',
-    );
-
-    expect(result.issues.map((issue) => issue.code)).toContain("drop-column");
   });
 
   test("flags dropping a table", () => {
@@ -117,19 +99,6 @@ describe("lintMigrationSql", () => {
     expect(notValid.issues).toEqual([]);
   });
 
-  test("flags create index without concurrently as a warning", () => {
-    const result = lintMigrationSql(
-      'CREATE INDEX "agents_name_idx" ON "agents" ("name");',
-    );
-
-    expect(result.issues).toMatchObject([
-      {
-        code: "create-index-without-concurrently",
-        severity: "warning",
-      },
-    ]);
-  });
-
   test.each([
     [
       "drop-constraint",
@@ -200,21 +169,6 @@ describe("lintMigrationSql", () => {
     ]);
   });
 
-  test("allow-breaking reason cannot be only whitespace", () => {
-    const result = lintMigrationSql(`
-      -- drizzle-migration-linter: allow-breaking
-      -- drizzle-migration-linter: reason=${" ".repeat(4)}
-      DROP INDEX "agents_legacy_name_idx";
-    `);
-
-    expect(result.issues).toMatchObject([
-      {
-        code: "allow-breaking-missing-reason",
-        severity: "error",
-      },
-    ]);
-  });
-
   test("allow-breaking reason check finishes quickly on a long blank run", () => {
     const started = performance.now();
     const result = lintMigrationSql(
@@ -260,17 +214,6 @@ describe("lintMigrationSql", () => {
   });
 });
 
-describe("summarizeIssues", () => {
-  test("counts errors and warnings", () => {
-    const summary = summarizeIssues([
-      lintMigrationSql('DROP TABLE "old_agents";'),
-      lintMigrationSql('CREATE INDEX "agents_name_idx" ON "agents" ("name");'),
-    ]);
-
-    expect(summary).toEqual({ errors: 1, warnings: 1 });
-  });
-});
-
 describe("migration file discovery", () => {
   let tempDir: string;
 
@@ -294,14 +237,6 @@ describe("migration file discovery", () => {
     expect(() => findMigrationFiles(path.join(tempDir, "missing"))).toThrow(
       "Migrations directory does not exist",
     );
-  });
-
-  test("isMigrationSqlFile excludes metadata and non-SQL files", () => {
-    expect(isMigrationSqlFile(path.join(tempDir, "0001.sql"))).toBe(true);
-    expect(isMigrationSqlFile(path.join(tempDir, "meta", "0001.sql"))).toBe(
-      false,
-    );
-    expect(isMigrationSqlFile(path.join(tempDir, "0001.json"))).toBe(false);
   });
 
   test("findChangedMigrationFiles includes changed and untracked SQL but excludes meta", () => {

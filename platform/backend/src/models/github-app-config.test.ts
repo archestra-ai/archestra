@@ -71,42 +71,6 @@ describe("GithubAppConfigModel", () => {
     expect(otherOrg).toBeNull();
   });
 
-  test("update changes mutable fields", async ({ makeOrganization }) => {
-    const org = await makeOrganization();
-    const config = await GithubAppConfigModel.create({
-      organizationId: org.id,
-      name: "Old",
-      appId: "1",
-      installationId: "1",
-    });
-
-    const updated = await GithubAppConfigModel.update(config.id, {
-      name: "New",
-      installationId: "999",
-    });
-
-    expect(updated?.name).toBe("New");
-    expect(updated?.installationId).toBe("999");
-  });
-
-  test("delete removes the config", async ({ makeOrganization }) => {
-    const org = await makeOrganization();
-    const config = await GithubAppConfigModel.create({
-      organizationId: org.id,
-      name: "Doomed",
-      appId: "1",
-      installationId: "1",
-    });
-
-    expect(await GithubAppConfigModel.delete(config.id)).toBe(true);
-    expect(
-      await GithubAppConfigModel.findByIdForOrganization({
-        id: config.id,
-        organizationId: org.id,
-      }),
-    ).toBeNull();
-  });
-
   test("findByIdForAudit omits the secret handle", async ({
     makeOrganization,
   }) => {

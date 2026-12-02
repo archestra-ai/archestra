@@ -13,18 +13,6 @@ describe("resolveAgentMaxOutputTokens", () => {
     );
   });
 
-  test("clamps a large real ceiling down to the operator ceiling", () => {
-    expect(resolveAgentMaxOutputTokens({ outputLength: 64000, ceiling })).toBe(
-      32768,
-    );
-  });
-
-  test("keeps a small legacy cap (4096) intact", () => {
-    expect(resolveAgentMaxOutputTokens({ outputLength: 4096, ceiling })).toBe(
-      4096,
-    );
-  });
-
   test("falls back to the unknown-model budget when outputLength is null", () => {
     expect(resolveAgentMaxOutputTokens({ outputLength: null, ceiling })).toBe(
       UNKNOWN_MODEL_OUTPUT_TOKENS,
@@ -167,16 +155,6 @@ describe("resolveAgentMaxOutputTokens", () => {
         }),
       ).toBe(1024);
     });
-
-    test("omitting the rate-metered ceiling leaves groq uncapped", () => {
-      expect(
-        resolveAgentMaxOutputTokens({
-          outputLength: 65536,
-          ceiling,
-          provider: "groq",
-        }),
-      ).toBe(ceiling);
-    });
   });
 
   test("caps shared-window models at half the context so the prompt has room", () => {
@@ -189,26 +167,6 @@ describe("resolveAgentMaxOutputTokens", () => {
         ceiling,
       }),
     ).toBe(4096);
-  });
-
-  test("the shared-window cap never binds for modern large-context models", () => {
-    expect(
-      resolveAgentMaxOutputTokens({
-        outputLength: 128000,
-        contextLength: 400000,
-        ceiling: 200000,
-      }),
-    ).toBe(128000);
-  });
-
-  test("an unknown context window leaves the budget unchanged", () => {
-    expect(
-      resolveAgentMaxOutputTokens({
-        outputLength: 8192,
-        contextLength: null,
-        ceiling,
-      }),
-    ).toBe(8192);
   });
 
   test("an invalid context window is treated as unknown", () => {

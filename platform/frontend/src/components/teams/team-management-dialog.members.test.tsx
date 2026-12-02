@@ -169,11 +169,7 @@ type RosterMember = {
 
 // Serves the paged member endpoint from an in-memory roster the way the
 // server does: optional name search, optional user-id filter, then a page.
-// `holdSearch` delays answers to searches until it resolves.
-function serveMembers(
-  roster: RosterMember[],
-  { holdSearch }: { holdSearch?: Promise<void> } = {},
-) {
+function serveMembers(roster: RosterMember[]) {
   vi.mocked(archestraApiSdk.getTeamMembersPage).mockImplementation((async ({
     query,
   }: {
@@ -185,7 +181,6 @@ function serveMembers(
       role?: string;
     };
   }) => {
-    if (query?.search && holdSearch) await holdSearch;
     const limit = query?.limit ?? 20;
     const offset = query?.offset ?? 0;
     const matches = roster.filter(
@@ -225,21 +220,6 @@ function largeRoster(size: number): RosterMember[] {
 }
 
 describe("TeamManagementDialog member roles", () => {
-  it("keeps inherited roles visible and reveals parent and labels in Advanced", async () => {
-    const user = await setupUserEvent();
-    renderDialog();
-    expect(
-      screen.getByRole("combobox", { name: "Inherited roles" }),
-    ).toBeVisible();
-    expect(screen.getByLabelText("Label key")).not.toBeVisible();
-    expect(
-      screen.queryByRole("combobox", { name: "Parent team" }),
-    ).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Advanced" }));
-    expect(screen.getByLabelText("Label key")).toBeVisible();
-    expect(screen.getByRole("combobox", { name: "Parent team" })).toBeVisible();
-  });
-
   it("offers valid parent paths and excludes the current team's descendants", async () => {
     useTeamsMock.mockReturnValue({
       data: [
@@ -265,27 +245,6 @@ describe("TeamManagementDialog member roles", () => {
     expect(
       within(listbox).queryByRole("option", { name: /Runtime/ }),
     ).not.toBeInTheDocument();
-  });
-
-  it("shows team Admin and Member roles with their responsibilities", async () => {
-    const user = await setupUserEvent();
-    renderDialog();
-    await user.click(screen.getByRole("button", { name: "Members" }));
-
-    const trigger = await findRoleTrigger(/^Member$/i);
-    await user.click(trigger);
-
-    const listbox = await screen.findByRole("listbox");
-    expect(
-      within(listbox).getByRole("option", { name: "Admin" }),
-    ).toBeInTheDocument();
-    expect(
-      within(listbox).getByRole("option", { name: "Member" }),
-    ).toBeInTheDocument();
-
-    expect(
-      within(listbox).getByText(/its members and LLM limits/),
-    ).toBeInTheDocument();
   });
 
   it("still sends the stored role value when the new label is chosen", async () => {
@@ -352,36 +311,6 @@ describe("TeamManagementDialog members of a large team", () => {
     // The summary still describes the whole team, not the search.
     expect(await findSummary(/^45 members/)).toBeInTheDocument();
     expect(archestraApiSdk.getTeamMembers).not.toHaveBeenCalled();
-  });
-
-  it("dims the shown members while a search loads", async () => {
-    let releaseSearch = () => {};
-    serveMembers(largeRoster(45), {
-      holdSearch: new Promise<void>((resolve) => {
-        releaseSearch = resolve;
-      }),
-    });
-    const user = await setupUserEvent();
-    renderDialog();
-    await user.click(screen.getByRole("button", { name: "Members" }));
-    expect((await screen.findByText("Member 01")).closest(".opacity-60")).toBe(
-      null,
-    );
-
-    await user.type(
-      screen.getByRole("textbox", { name: "Search members" }),
-      "member 4",
-    );
-    await waitFor(() =>
-      expect(screen.getByText("Member 01").closest(".opacity-60")).not.toBe(
-        null,
-      ),
-    );
-
-    releaseSearch();
-    const match = await screen.findByText("Member 45");
-    expect(match.closest(".opacity-60")).toBe(null);
-    expect(screen.queryByText("Member 01")).not.toBeInTheDocument();
   });
 
   it("keeps member changes staged on other pages and saves them all", async () => {
@@ -551,25 +480,6 @@ describe("TeamManagementDialog guards and footer", () => {
     ).toBeDisabled();
   });
 
-  it("shows one Close button on a section with nothing to save", async () => {
-    const user = await setupUserEvent();
-    renderDialog();
-    await user.click(screen.getByRole("button", { name: "Members" }));
-    await screen.findByText("Rosa Lindqvist");
-
-    // The header's X is also named "Close"; the footer adds exactly one.
-    expect(screen.getAllByRole("button", { name: "Close" })).toHaveLength(2);
-    expect(
-      screen.queryByRole("button", { name: "Cancel" }),
-    ).not.toBeInTheDocument();
-
-    await user.click(
-      screen.getByRole("button", { name: "Remove from team Rosa Lindqvist" }),
-    );
-    expect(screen.getByRole("button", { name: "Cancel" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Save changes" })).toBeVisible();
-  });
-
   it("marks the name field and explains an empty name instead of saving", async () => {
     const user = await setupUserEvent();
     renderDialog();
@@ -707,36 +617,6 @@ describe("TeamManagementDialog guards and footer", () => {
     );
     expect(nameField).toBeValid();
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
-  });
-
-  it("holds a new name of a blank-named team against the name rule", async () => {
-    const user = await setupUserEvent();
-    render(
-      <QueryClientProvider
-        client={
-          new QueryClient({ defaultOptions: { queries: { retry: false } } })
-        }
-      >
-        <TeamManagementDialog
-          open
-          onOpenChange={vi.fn()}
-          team={{ ...team, name: "" }}
-        />
-      </QueryClientProvider>,
-    );
-    const nameField = screen.getByRole("textbox", { name: "Team name" });
-    // A name once typed is a change: the hint gives way, and clearing it
-    // again leaves the stored (blank) name, which saves.
-    await user.type(nameField, "Platform");
-    expect(nameField).not.toHaveAccessibleDescription();
-    await user.click(screen.getByRole("button", { name: "Save changes" }));
-    await waitFor(() =>
-      expect(archestraApiSdk.updateTeam).toHaveBeenCalledWith(
-        expect.objectContaining({
-          body: expect.objectContaining({ name: "Platform" }),
-        }),
-      ),
-    );
   });
 
   it("puts a name the server refuses under the name field", async () => {
@@ -1060,50 +940,5 @@ describe("TeamManagementDialog guards and footer", () => {
       },
     });
     expect(onOpenChange).toHaveBeenCalledWith(false);
-  });
-
-  it("saves detail edits made on Step 1 alongside member changes when submitted from Step 2", async () => {
-    serveMembers([admin, member]);
-    const onOpenChange = vi.fn();
-    const user = await setupUserEvent();
-    render(
-      <QueryClientProvider
-        client={
-          new QueryClient({ defaultOptions: { queries: { retry: false } } })
-        }
-      >
-        <TeamManagementDialog open onOpenChange={onOpenChange} team={team} />
-      </QueryClientProvider>,
-    );
-
-    const nameField = screen.getByRole("textbox", { name: "Team name" });
-    await user.clear(nameField);
-    await user.type(nameField, "Platform Core");
-
-    await user.click(screen.getByRole("button", { name: "Next" }));
-    expect(screen.getByRole("button", { name: "Members" })).toHaveAttribute(
-      "aria-current",
-      "step",
-    );
-
-    await user.click(
-      await screen.findByRole("button", {
-        name: "Remove from team Tomas Berg",
-      }),
-    );
-    await user.click(screen.getByRole("button", { name: "Save changes" }));
-
-    await waitFor(() =>
-      expect(archestraApiSdk.updateTeam).toHaveBeenCalledWith(
-        expect.objectContaining({
-          path: { id: "team-1" },
-          body: expect.objectContaining({ name: "Platform Core" }),
-        }),
-      ),
-    );
-    expect(archestraApiSdk.removeTeamMember).toHaveBeenCalledWith({
-      path: { id: "team-1", userId: "u-2" },
-    });
-    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
   });
 });

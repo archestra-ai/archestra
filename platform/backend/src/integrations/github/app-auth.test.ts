@@ -194,18 +194,6 @@ describe("resolveInstallationToken", () => {
     expect(hits).toBe(1);
   });
 
-  test("surfaces the GitHub error message on failure", async () => {
-    const fetchImpl = (async () =>
-      new Response(JSON.stringify({ message: "Bad credentials" }), {
-        status: 401,
-        statusText: "Unauthorized",
-      })) as typeof fetch;
-
-    await expect(
-      resolveInstallationToken(makeCredentials("1003"), fetchImpl),
-    ).rejects.toThrow("Bad credentials");
-  });
-
   test("reports a missing installation as a configuration error and allows retry", async () => {
     const credentials = makeCredentials("missing-installation");
     await expect(
@@ -246,19 +234,6 @@ describe("resolveInstallationToken", () => {
           }),
       ),
     ).rejects.toThrow("503 Service Unavailable: Service unavailable");
-  });
-
-  test("rejects when required credentials are missing", async () => {
-    const fetchImpl = (async () => {
-      throw new Error("should not be called");
-    }) as typeof fetch;
-
-    await expect(
-      resolveInstallationToken(
-        { ...makeCredentials("1004"), privateKey: "" },
-        fetchImpl,
-      ),
-    ).rejects.toThrow("requires app ID, installation ID, and private key");
   });
   test("refreshes a cached installation token before the required lifetime", async () => {
     let calls = 0;

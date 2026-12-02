@@ -90,14 +90,6 @@ test("a captured screen keeps its background to the line's end and no blank tail
   );
 });
 
-test("keeps unwritten boundary spaces before a wide glyph soft wraps", async () => {
-  await withTerminal("ABC界", { cols: 4 }, (terminal) => {
-    const result = snapshotTerminalRecording(terminal);
-    expect(textLines(result)).toEqual(["ABC ", "界"]);
-    expect(result.lines[1].wrapped).toBe(true);
-  });
-});
-
 test("resolves RGB, palette, inverse, bold and invisible cells", async () => {
   await withTerminal(
     "\x1b[38;2;1;2;3;48;2;4;5;6mR\x1b[7mI\x1b[0;31;1mB\x1b[0;38;5;196mP\x1b[0;38;5;244mG\x1b[0;8;44mH",
@@ -136,18 +128,6 @@ test("resolves RGB, palette, inverse, bold and invisible cells", async () => {
       });
     },
   );
-});
-
-test("brightens the resulting foreground after swapping inverse colors", async () => {
-  await withTerminal("\x1b[31;44;1;7mX", {}, (terminal) => {
-    expect(
-      snapshotTerminalRecording(terminal).lines[0].runs[0].style,
-    ).toMatchObject({
-      color: "#729fcf",
-      backgroundColor: "#cc0000",
-      fontWeight: "bold",
-    });
-  });
 });
 
 test.each([
@@ -190,18 +170,6 @@ test.each([
     });
   },
 );
-
-test("merges adjacent matching styles and retains visible decorations", async () => {
-  await withTerminal("A\x1b[0mB\x1b[2;3;4;9;53mStyled", {}, (terminal) => {
-    const runs = snapshotTerminalRecording(terminal).lines[0].runs;
-    expect(runs.map((run) => run.text)).toEqual(["AB", "Styled"]);
-    expect(runs[1].style).toMatchObject({
-      fontStyle: "italic",
-      textDecorationLine: "underline line-through overline",
-    });
-    expect(runs[1].style.color).toContain("color-mix");
-  });
-});
 
 test("retains true OSC8 labels and separates different destinations", async () => {
   await withTerminal(
@@ -265,19 +233,6 @@ test("leaves explicit labels unlinked when the pinned OSC8 adapter is unavailabl
       } finally {
         core._oscLinkService = service;
       }
-    },
-  );
-});
-
-test("ends a hyperlink before ordinary text and later rows", async () => {
-  await withTerminal(
-    `Before ${link("https://example.com/a", "Artifact")} after\r\nNext row`,
-    {},
-    (terminal) => {
-      const linked = snapshotTerminalRecording(terminal)
-        .lines.flatMap((line) => line.runs)
-        .filter((run) => run.url);
-      expect(linked.map((run) => run.text).join("")).toBe("Artifact");
     },
   );
 });

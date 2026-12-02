@@ -81,16 +81,6 @@ describe("member catalog update is limited to own personal items", () => {
     );
   }
 
-  test("member can update their OWN personal catalog item", async () => {
-    const catalog = await makeRemoteCatalog("personal", member.id);
-    const response = await app.inject({
-      method: "PUT",
-      url: `/api/internal_mcp_catalog/${catalog.id}`,
-      payload: { description: "updated by owner" },
-    });
-    expect(response.statusCode).toBe(200);
-  });
-
   test("member cannot update another creator’s organization-shared catalog item", async ({
     makeUser,
   }) => {

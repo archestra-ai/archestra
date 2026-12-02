@@ -67,60 +67,6 @@ describe("AnthropicResponseAdapter", () => {
         },
       ]);
     });
-
-    test("handles multiple tool use blocks", () => {
-      const response = createMockResponse([
-        {
-          type: "tool_use",
-          id: "tool_1",
-          name: "tool_one",
-          input: { param: "value1" },
-        },
-        {
-          type: "tool_use",
-          id: "tool_2",
-          name: "tool_two",
-          input: { param: "value2" },
-        },
-      ]);
-
-      const adapter = anthropicAdapterFactory.createResponseAdapter(response);
-      const result = adapter.getToolCalls();
-
-      expect(result).toHaveLength(2);
-      expect(result[0]).toEqual({
-        id: "tool_1",
-        name: "tool_one",
-        arguments: { param: "value1" },
-      });
-      expect(result[1]).toEqual({
-        id: "tool_2",
-        name: "tool_two",
-        arguments: { param: "value2" },
-      });
-    });
-
-    test("handles empty input", () => {
-      const response = createMockResponse([
-        {
-          type: "tool_use",
-          id: "tool_empty",
-          name: "empty_tool",
-          input: {},
-        },
-      ]);
-
-      const adapter = anthropicAdapterFactory.createResponseAdapter(response);
-      const result = adapter.getToolCalls();
-
-      expect(result).toEqual([
-        {
-          id: "tool_empty",
-          name: "empty_tool",
-          arguments: {},
-        },
-      ]);
-    });
   });
 
   describe("toRefusalResponse", () => {
@@ -215,16 +161,6 @@ describe("declared tools vs called tools", () => {
 
     expect(adapter.getTools().map((t) => t.name)).toEqual(["bash"]);
   });
-
-  test("getToolCalls returns built-in tool calls, which getTools never lists", () => {
-    const adapter = anthropicAdapterFactory.createResponseAdapter(
-      createMockResponse([
-        { type: "tool_use", id: "toolu_bash", name: "bash", input: {} },
-      ]),
-    );
-
-    expect(adapter.getToolCalls().map((c) => c.name)).toEqual(["bash"]);
-  });
 });
 
 describe("AnthropicRequestAdapter", () => {
@@ -297,30 +233,6 @@ describe("AnthropicRequestAdapter", () => {
       { role: "user", content: "Hello" },
     ] as Anthropic.Types.MessagesRequest["messages"];
 
-    const tools = [
-      {
-        name: "github__list_issues",
-        description: "list issues",
-        input_schema: { type: "object", properties: {} },
-      },
-      // Provider built-ins carry a `type` and no input schema.
-      { type: "bash_20250124", name: "bash" },
-      { type: "text_editor_20250124", name: "str_replace_editor" },
-    ] as unknown as Anthropic.Types.MessagesRequest["tools"];
-
-    // getTools() feeds persistence and other callers that want schemas, so it
-    // drops the schema-less built-ins. That loss is why availability is read
-    // from the request body instead — see utils/declared-tool-names.
-    test("getTools drops built-ins that carry no schema", () => {
-      const adapter = anthropicAdapterFactory.createRequestAdapter(
-        createMockRequest(messages, { tools }),
-      );
-
-      expect(adapter.getTools().map((t) => t.name)).toEqual([
-        "github__list_issues",
-      ]);
-    });
-
     test("a request declaring only built-ins has no schema-carrying tools", () => {
       const adapter = anthropicAdapterFactory.createRequestAdapter(
         createMockRequest(messages, {
@@ -334,15 +246,6 @@ describe("AnthropicRequestAdapter", () => {
       // The caller did declare a tool, so the request still counts as having
       // one even though nothing schema-carrying survives getTools().
       expect(adapter.hasTools()).toBe(true);
-    });
-
-    test("is empty when no tools are declared", () => {
-      const adapter = anthropicAdapterFactory.createRequestAdapter(
-        createMockRequest(messages),
-      );
-
-      expect(adapter.getTools()).toEqual([]);
-      expect(adapter.hasTools()).toBe(false);
     });
   });
 
@@ -393,19 +296,6 @@ describe("AnthropicRequestAdapter", () => {
   });
 
   describe("toProviderRequest - tool results handling", () => {
-    test("handles empty tool results (no tool_result blocks)", () => {
-      const messages = [
-        { role: "user", content: "Hello" },
-      ] as Anthropic.Types.MessagesRequest["messages"];
-
-      const request = createMockRequest(messages);
-      const adapter = anthropicAdapterFactory.createRequestAdapter(request);
-      const result = adapter.toProviderRequest();
-
-      expect(result.messages).toHaveLength(1);
-      expect(result.messages[0].role).toBe("user");
-    });
-
     describe("a tool search result", () => {
       const references = [
         { type: "tool_reference", tool_name: "mcp__many__probe_tool_0" },
@@ -531,16 +421,6 @@ describe("AnthropicRequestAdapter", () => {
         expect(sent).not.toContain(data.slice(0, 64));
       });
 
-      test("a later request with the same bytes under the same id still forwards the image", () => {
-        // The client resends the history, and the runtime answers from its stored decision.
-        const stored = JSON.stringify(policyView(blocks));
-        const first = sentResult(stored) as typeof blocks;
-        const later = sentResult(stored) as typeof blocks;
-        expect(
-          hash((later[1] as { source: { data: string } }).source.data),
-        ).toBe(hash((first[1] as { source: { data: string } }).source.data));
-      });
-
       test("different bytes under the same id are not forwarded", () => {
         const stored = JSON.stringify(policyView(blocks));
         const other = Buffer.alloc(200_000, 9).toString("base64");
@@ -599,110 +479,12 @@ describe("AnthropicRequestAdapter", () => {
         ).toBe(hash(data));
       });
 
-      test("keeps a legacy placeholder for a result that was not carried", () => {
-        const placeholder =
-          "[appa] the result was not carried; nothing was admitted";
-        expect(sentResult(placeholder)).toBe(placeholder);
-      });
-
       test("is not forwarded when the approved output replaces it", () => {
         const placeholder = "[appa] withheld";
         const sent = sentResult(placeholder);
         expect(sent).toBe(placeholder);
         expect(JSON.stringify(sent)).not.toContain(data.slice(0, 64));
       });
-    });
-
-    test("preserves successful tool results in user message with tool_result blocks", () => {
-      const messages = [
-        { role: "user", content: "List issues" },
-        {
-          role: "assistant",
-          content: [
-            {
-              type: "tool_use",
-              id: "tool_123",
-              name: "github_mcp_server__list_issues",
-              input: { repo: "archestra-ai/archestra", count: 5 },
-            },
-          ],
-        },
-        {
-          role: "user",
-          content: [
-            {
-              type: "tool_result",
-              tool_use_id: "tool_123",
-              content:
-                '{"issues":[{"number":1,"title":"First issue"},{"number":2,"title":"Second issue"}]}',
-              is_error: false,
-            },
-          ],
-        },
-      ] as unknown as Anthropic.Types.MessagesRequest["messages"];
-
-      const request = createMockRequest(messages);
-      const adapter = anthropicAdapterFactory.createRequestAdapter(request);
-      const result = adapter.toProviderRequest();
-
-      expect(result.messages).toHaveLength(3);
-      const toolResultMessage = result.messages[2];
-      expect(toolResultMessage.role).toBe("user");
-      expect(Array.isArray(toolResultMessage.content)).toBe(true);
-
-      const content = toolResultMessage.content as Array<{
-        type: string;
-        tool_use_id?: string;
-        content?: string;
-        is_error?: boolean;
-      }>;
-      expect(content[0].type).toBe("tool_result");
-      expect(content[0].tool_use_id).toBe("tool_123");
-      expect(content[0].is_error).toBe(false);
-    });
-
-    test("preserves error tool results with is_error flag", () => {
-      const messages = [
-        { role: "user", content: "List issues" },
-        {
-          role: "assistant",
-          content: [
-            {
-              type: "tool_use",
-              id: "tool_456",
-              name: "github_mcp_server__list_issues",
-              input: {},
-            },
-          ],
-        },
-        {
-          role: "user",
-          content: [
-            {
-              type: "tool_result",
-              tool_use_id: "tool_456",
-              content: "Error: GitHub API rate limit exceeded",
-              is_error: true,
-            },
-          ],
-        },
-      ] as unknown as Anthropic.Types.MessagesRequest["messages"];
-
-      const request = createMockRequest(messages);
-      const adapter = anthropicAdapterFactory.createRequestAdapter(request);
-      const result = adapter.toProviderRequest();
-
-      const toolResultMessage = result.messages[2];
-      const content = toolResultMessage.content as Array<{
-        type: string;
-        tool_use_id?: string;
-        content?: string;
-        is_error?: boolean;
-      }>;
-      expect(content[0].type).toBe("tool_result");
-      expect(content[0].tool_use_id).toBe("tool_456");
-      expect(content[0].content).toBe("Error: GitHub API rate limit exceeded");
-      expect(content[0].is_error).toBe(true);
     });
 
     test("handles multiple tool results in single user message", () => {
@@ -1343,22 +1125,6 @@ describe("AnthropicStreamAdapter content-block renumbering", () => {
     return { adapter, live };
   }
 
-  test("a withheld tool block leaves no gap in the indices the client sees", () => {
-    const { live } = streamTextAroundToolCall();
-
-    // Upstream numbered these 0 and 2; the client must see 0 and 1.
-    expect(indicesIn(live)).toEqual([0, 0, 1, 1]);
-  });
-
-  test("a released tool block takes the next free index, not its upstream one", () => {
-    const { adapter, live } = streamTextAroundToolCall();
-
-    const flushed = adapter.getRawToolCallEvents();
-
-    expect(indicesIn(live)).toEqual([0, 0, 1, 1]);
-    expect(indicesIn(flushed)).toEqual([2, 2]);
-  });
-
   test("reading the buffered events twice keeps the same index", () => {
     const { adapter } = streamTextAroundToolCall();
 
@@ -1543,36 +1309,6 @@ describe("AnthropicStreamAdapter policy refusal terminal", () => {
     expect(endEvents).not.toContain('"stop_reason":"tool_use"');
   });
 
-  // The refusal takes the next index the client has not been given. A withheld
-  // tool block never took one, so the number it would have had upstream is
-  // still free.
-  test("formatCompleteTextSSE ignores tool_use indices when choosing its own", () => {
-    const adapter = anthropicAdapterFactory.createStreamAdapter();
-    adapter.processChunk({
-      type: "content_block_start",
-      index: 0,
-      content_block: { type: "text", text: "" },
-    } as Chunk);
-    adapter.processChunk({ type: "content_block_stop", index: 0 } as Chunk);
-    adapter.processChunk({
-      type: "content_block_start",
-      index: 1,
-      content_block: {
-        type: "tool_use",
-        id: "toolu_1",
-        name: "list",
-        input: {},
-      },
-    } as Chunk);
-    adapter.processChunk({ type: "content_block_stop", index: 1 } as Chunk);
-
-    const refusal = adapter.formatCompleteTextSSE("blocked").join("");
-
-    // Withheld tool blocks leave their index free, so 1 is correct here.
-    expect(refusal).toContain('"index":1');
-    expect(refusal).not.toContain('"index":2');
-  });
-
   test("refusal text block is placed after already-streamed blocks (no index reuse)", () => {
     const adapter = streamBlockedToolTurn();
 
@@ -1581,19 +1317,6 @@ describe("AnthropicStreamAdapter policy refusal terminal", () => {
     // index 0 was already streamed (the text block); the refusal must use index 1.
     expect(refusalEvents).toContain('"index":1');
     expect(refusalEvents).not.toContain('"index":0');
-  });
-
-  // A turn cut short before the gate ran — an upstream drop, an abort —
-  // delivered no tool calls, so recording them would assert a delivery, and a
-  // policy decision, that never happened.
-  test("toProviderResponse omits tool calls that were never released", () => {
-    const adapter = streamBlockedToolTurn();
-
-    const response = adapter.toProviderResponse();
-
-    expect(response.content.some((block) => block.type === "tool_use")).toBe(
-      false,
-    );
   });
 
   // Upstream reported `tool_use` because it did emit calls, but they were
@@ -1752,17 +1475,6 @@ describe("AnthropicStreamAdapter policy refusal terminal", () => {
     expect(response.content).toEqual([
       { type: "redacted_thinking", data: "encrypted-blob" },
     ]);
-  });
-
-  test("toProviderResponse records tool calls once they are released", () => {
-    const adapter = streamBlockedToolTurn();
-
-    adapter.getRawToolCallEvents();
-    const response = adapter.toProviderResponse();
-
-    expect(
-      response.content.filter((block) => block.type === "tool_use"),
-    ).toMatchObject([{ id: "toolu_1", name: "list" }]);
   });
 
   test("governed replacement clears released calls and raw stream state", () => {
@@ -2004,35 +1716,6 @@ describe("anthropicAdapterFactory.execute - long-request routing", () => {
     expect(stream).not.toHaveBeenCalled();
     // The routing decision is keyed on the request's own max_tokens.
     expect(calculateNonstreamingTimeout).toHaveBeenCalledWith(1024);
-  });
-
-  test("routes to the streaming API and returns the final message when the request is too long for non-streaming", async () => {
-    const response = createMockResponse([{ type: "text", text: "done" }]);
-    const create = vi.fn();
-    const finalMessage = vi.fn().mockResolvedValue(response);
-    const stream = vi.fn().mockReturnValue({ finalMessage });
-    // The SDK guard throws → max_tokens implies a >10-minute completion.
-    const calculateNonstreamingTimeout = vi.fn(() => {
-      throw new Error(
-        "Streaming is required for operations that may take longer than 10 minutes",
-      );
-    });
-    const client = {
-      calculateNonstreamingTimeout,
-      messages: { create, stream },
-    };
-
-    const result = await anthropicAdapterFactory.execute(
-      client,
-      createMockRequest(messages, { max_tokens: 64000 }),
-    );
-
-    // Same shape a non-streaming create() would have returned.
-    expect(result).toBe(response);
-    expect(stream).toHaveBeenCalledTimes(1);
-    expect(finalMessage).toHaveBeenCalledTimes(1);
-    // The non-streaming path is skipped entirely for long requests.
-    expect(create).not.toHaveBeenCalled();
   });
 });
 

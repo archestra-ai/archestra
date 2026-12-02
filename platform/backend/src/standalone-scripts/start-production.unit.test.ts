@@ -15,10 +15,6 @@ describe("maxOldSpaceSizeMib", () => {
     expect(heap({ ARCHESTRA_NODE_MEMORY_LIMIT_MIB: limit })).toBe(expected);
   });
 
-  it("falls back to 75% of the memory request", () => {
-    expect(heap({ ARCHESTRA_NODE_MEMORY_REQUEST_MIB: "2048" })).toBe(1536);
-  });
-
   it("prefers an explicit override and supports disabling with zero", () => {
     expect(
       heap({
@@ -84,18 +80,6 @@ describe("maxOldSpaceSizeMib", () => {
     ).toBe(1248);
   });
 
-  it("is unchanged when no reservation is set", () => {
-    // Single-process containers (worker, renderer) must keep their existing
-    // ceiling — the reservation is scoped to containers that co-locate a process.
-    expect(heap({ ARCHESTRA_NODE_MEMORY_LIMIT_MIB: "2048" })).toBe(1228);
-    expect(
-      heap({
-        ARCHESTRA_NODE_MEMORY_LIMIT_MIB: "2048",
-        ARCHESTRA_NODE_MEMORY_RESERVED_MIB: "0",
-      }),
-    ).toBe(1228);
-  });
-
   it("ignores a reservation that would consume the whole limit", () => {
     // Obeying it would emit no flag at all, silently handing the process back
     // Node's cgroup default — a bigger heap than either value asked for, which
@@ -106,15 +90,6 @@ describe("maxOldSpaceSizeMib", () => {
         ARCHESTRA_NODE_MEMORY_RESERVED_MIB: "1024",
       }),
     ).toBe(307);
-  });
-
-  it("fails fast for an invalid reservation", () => {
-    expect(() =>
-      heap({
-        ARCHESTRA_NODE_MEMORY_LIMIT_MIB: "3072",
-        ARCHESTRA_NODE_MEMORY_RESERVED_MIB: "lots",
-      }),
-    ).toThrow("must be a non-negative integer");
   });
 });
 

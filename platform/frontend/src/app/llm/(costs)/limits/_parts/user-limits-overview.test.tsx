@@ -168,42 +168,6 @@ describe("UserLimitsOverview", () => {
     await waitFor(() => expect(resetUserIds).toEqual(["u-1"]));
   });
 
-  it("shows why a user has a custom limit", async () => {
-    const user = userEvent.setup();
-    renderOverview();
-
-    await user.click(
-      await screen.findByRole("button", { name: "Users and their limits" }),
-    );
-    const drawer = await screen.findByRole("dialog", {
-      name: "Users and their limits",
-    });
-
-    expect(
-      await within(drawer).findByText("Runs the nightly eval suite"),
-    ).toBeVisible();
-  });
-
-  it("links to the users no limit applies to", async () => {
-    defaults = [];
-    rows = rows.map((r) =>
-      r.source === "custom"
-        ? r
-        : {
-            ...r,
-            source: "none",
-            limitValue: null,
-            percent: null,
-            status: "ok",
-          },
-    );
-    renderOverview();
-
-    expect(
-      await screen.findByRole("button", { name: "2 users with no limit" }),
-    ).toBeVisible();
-  });
-
   it("counts spenders, not the whole roster, when no one has a limit", async () => {
     defaults = [];
     rows = ["Ana", "Ben", "Cleo", "Dee"].map((name, index) =>

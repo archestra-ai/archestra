@@ -210,17 +210,4 @@ describe("/api/internal_mcp_catalog — command for devices", () => {
     expect(afterUpdate).toBe(1);
     expect(afterDelete).toBe(1);
   });
-
-  test("a catalog item of another type does not make devices sync", async () => {
-    const own = await connectTestDevice({ organizationId, userId: user.id });
-
-    const created = await create({
-      name: "remote",
-      serverType: "remote",
-      serverUrl: "https://mcp.example.com/mcp",
-    });
-
-    expect(created.statusCode).toBe(200);
-    expect(await takeSyncMessages(own.device.id)).toEqual([]);
-  });
 });

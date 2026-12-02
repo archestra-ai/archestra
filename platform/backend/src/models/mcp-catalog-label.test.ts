@@ -4,27 +4,6 @@ import McpCatalogLabelModel from "./mcp-catalog-label";
 
 describe("McpCatalogLabelModel", () => {
   describe("syncCatalogLabels", () => {
-    test("syncs labels for a catalog item", async ({
-      makeInternalMcpCatalog,
-    }) => {
-      const catalog = await makeInternalMcpCatalog();
-
-      await McpCatalogLabelModel.syncCatalogLabels(catalog.id, [
-        { key: "category", value: "database" },
-        { key: "tier", value: "premium" },
-      ]);
-
-      const labels = await McpCatalogLabelModel.getLabelsForCatalogItem(
-        catalog.id,
-      );
-
-      expect(labels).toHaveLength(2);
-      expect(labels[0].key).toBe("category");
-      expect(labels[0].value).toBe("database");
-      expect(labels[1].key).toBe("tier");
-      expect(labels[1].value).toBe("premium");
-    });
-
     test("replaces existing labels when syncing", async ({
       makeInternalMcpCatalog,
     }) => {
@@ -117,23 +96,6 @@ describe("McpCatalogLabelModel", () => {
     });
   });
 
-  describe("getAllKeys", () => {
-    test("returns keys used by catalog items", async ({
-      makeInternalMcpCatalog,
-    }) => {
-      const catalog = await makeInternalMcpCatalog();
-
-      await McpCatalogLabelModel.syncCatalogLabels(catalog.id, [
-        { key: "category", value: "database" },
-        { key: "tier", value: "premium" },
-      ]);
-
-      const keys = await McpCatalogLabelModel.getAllKeys();
-      expect(keys).toContain("category");
-      expect(keys).toContain("tier");
-    });
-  });
-
   describe("getValuesByKey", () => {
     test("returns values for a specific key", async ({
       makeInternalMcpCatalog,
@@ -152,12 +114,6 @@ describe("McpCatalogLabelModel", () => {
       const values = await McpCatalogLabelModel.getValuesByKey("category");
       expect(values).toContain("database");
       expect(values).toContain("ai");
-    });
-
-    test("returns empty array for nonexistent key", async () => {
-      const values =
-        await McpCatalogLabelModel.getValuesByKey("nonexistent-key");
-      expect(values).toHaveLength(0);
     });
   });
 

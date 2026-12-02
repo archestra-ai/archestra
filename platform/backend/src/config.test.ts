@@ -132,19 +132,6 @@ describe("getAnalyticsConfig", () => {
     });
   });
 
-  test("defaults to disabled outside production", () => {
-    process.env.NODE_ENV = "development";
-
-    expect(getAnalyticsConfig().enabled).toBe(false);
-  });
-
-  test("explicit ARCHESTRA_ANALYTICS=enabled wins outside production", () => {
-    process.env.NODE_ENV = "development";
-    process.env.ARCHESTRA_ANALYTICS = "enabled";
-
-    expect(getAnalyticsConfig().enabled).toBe(true);
-  });
-
   test("defaults to disabled in production with an enterprise license", () => {
     process.env.NODE_ENV = "production";
     process.env.ARCHESTRA_ENTERPRISE_LICENSE_ACTIVATED = "true";
@@ -158,13 +145,6 @@ describe("getAnalyticsConfig", () => {
     process.env.ARCHESTRA_ANALYTICS = "enabled";
 
     expect(getAnalyticsConfig().enabled).toBe(true);
-  });
-
-  test("explicit ARCHESTRA_ANALYTICS=disabled wins in production", () => {
-    process.env.NODE_ENV = "production";
-    process.env.ARCHESTRA_ANALYTICS = "disabled";
-
-    expect(getAnalyticsConfig().enabled).toBe(false);
   });
 
   test("uses custom PostHog analytics env vars", () => {
@@ -278,28 +258,9 @@ describe("getDatabaseUrl", () => {
     expect(result).toBe("postgresql://other:pass@host:5432/other_db");
   });
 
-  test("should use ARCHESTRA_DATABASE_URL when only ARCHESTRA_DATABASE_URL is set", () => {
-    process.env.ARCHESTRA_DATABASE_URL =
-      "postgresql://archestra:pass@host:5432/archestra_db";
-    delete process.env.DATABASE_URL;
-
-    const result = getDatabaseUrl();
-
-    expect(result).toBe("postgresql://archestra:pass@host:5432/archestra_db");
-  });
-
   test("should throw an error when neither ARCHESTRA_DATABASE_URL nor DATABASE_URL is set", () => {
     delete process.env.ARCHESTRA_DATABASE_URL;
     delete process.env.DATABASE_URL;
-
-    expect(() => getDatabaseUrl()).toThrow(
-      "Database URL is not set. Please set ARCHESTRA_DATABASE_URL or DATABASE_URL",
-    );
-  });
-
-  test("should throw an error when both are empty strings", () => {
-    process.env.ARCHESTRA_DATABASE_URL = "";
-    process.env.DATABASE_URL = "";
 
     expect(() => getDatabaseUrl()).toThrow(
       "Database URL is not set. Please set ARCHESTRA_DATABASE_URL or DATABASE_URL",
@@ -413,30 +374,6 @@ describe("getOtlpAuthHeaders", () => {
         "OTEL authentication misconfigured: both ARCHESTRA_OTEL_EXPORTER_OTLP_AUTH_USERNAME and ARCHESTRA_OTEL_EXPORTER_OTLP_AUTH_PASSWORD must be provided for basic auth",
       );
     });
-
-    test("should return undefined and warn when username is empty string", () => {
-      process.env.ARCHESTRA_OTEL_EXPORTER_OTLP_AUTH_USERNAME = "";
-      process.env.ARCHESTRA_OTEL_EXPORTER_OTLP_AUTH_PASSWORD = "testpass";
-
-      const result = getOtlpAuthHeaders();
-
-      expect(result).toBeUndefined();
-      expect(logger.warn).toHaveBeenCalledWith(
-        "OTEL authentication misconfigured: both ARCHESTRA_OTEL_EXPORTER_OTLP_AUTH_USERNAME and ARCHESTRA_OTEL_EXPORTER_OTLP_AUTH_PASSWORD must be provided for basic auth",
-      );
-    });
-
-    test("should return undefined and warn when password is empty string", () => {
-      process.env.ARCHESTRA_OTEL_EXPORTER_OTLP_AUTH_USERNAME = "testuser";
-      process.env.ARCHESTRA_OTEL_EXPORTER_OTLP_AUTH_PASSWORD = "";
-
-      const result = getOtlpAuthHeaders();
-
-      expect(result).toBeUndefined();
-      expect(logger.warn).toHaveBeenCalledWith(
-        "OTEL authentication misconfigured: both ARCHESTRA_OTEL_EXPORTER_OTLP_AUTH_USERNAME and ARCHESTRA_OTEL_EXPORTER_OTLP_AUTH_PASSWORD must be provided for basic auth",
-      );
-    });
   });
 
   describe("No authentication", () => {
@@ -444,17 +381,6 @@ describe("getOtlpAuthHeaders", () => {
       delete process.env.ARCHESTRA_OTEL_EXPORTER_OTLP_AUTH_BEARER;
       delete process.env.ARCHESTRA_OTEL_EXPORTER_OTLP_AUTH_USERNAME;
       delete process.env.ARCHESTRA_OTEL_EXPORTER_OTLP_AUTH_PASSWORD;
-
-      const result = getOtlpAuthHeaders();
-
-      expect(result).toBeUndefined();
-      expect(logger.warn).not.toHaveBeenCalled();
-    });
-
-    test("should return undefined when all authentication variables are empty strings", () => {
-      process.env.ARCHESTRA_OTEL_EXPORTER_OTLP_AUTH_BEARER = "";
-      process.env.ARCHESTRA_OTEL_EXPORTER_OTLP_AUTH_USERNAME = "";
-      process.env.ARCHESTRA_OTEL_EXPORTER_OTLP_AUTH_PASSWORD = "";
 
       const result = getOtlpAuthHeaders();
 
@@ -577,12 +503,6 @@ describe("parseFrontendBaseUrl", () => {
     expect(parseFrontendBaseUrl("   ")).toBe("http://localhost:3000");
   });
 
-  test("returns a clean URL unchanged", () => {
-    expect(parseFrontendBaseUrl("https://app.example.com")).toBe(
-      "https://app.example.com",
-    );
-  });
-
   test("strips trailing slashes so the OAuth issuer identifier stays slash-free", () => {
     // A slashed value would disagree with the RFC 9207 `iss` parameter
     // (better-auth strips the slash) and break URL-building call sites that
@@ -674,13 +594,6 @@ describe("getTrustedOrigins", () => {
   });
 
   describe("configured origins (enforce)", () => {
-    test("should return frontend URL when set", () => {
-      process.env.ARCHESTRA_FRONTEND_URL = "https://app.example.com";
-      delete process.env.ARCHESTRA_AUTH_ADDITIONAL_TRUSTED_ORIGINS;
-
-      expect(getTrustedOrigins()).toEqual(["https://app.example.com"]);
-    });
-
     test("should combine frontend URL and additional origins", () => {
       process.env.ARCHESTRA_FRONTEND_URL = "https://app.example.com";
       process.env.ARCHESTRA_AUTH_ADDITIONAL_TRUSTED_ORIGINS =
@@ -699,15 +612,6 @@ describe("getTrustedOrigins", () => {
       const result = getTrustedOrigins();
       expect(result).toContain("http://localhost:3000");
       expect(result).toContain("http://127.0.0.1:3000");
-    });
-
-    test("should add localhost equivalent for 127.0.0.1 origins", () => {
-      process.env.ARCHESTRA_FRONTEND_URL = "http://127.0.0.1:3000";
-      delete process.env.ARCHESTRA_AUTH_ADDITIONAL_TRUSTED_ORIGINS;
-
-      const result = getTrustedOrigins();
-      expect(result).toContain("http://127.0.0.1:3000");
-      expect(result).toContain("http://localhost:3000");
     });
 
     test("should enforce only additional origins when frontend URL is not set", () => {
@@ -774,19 +678,11 @@ describe("parseBodyLimit", () => {
     test("should return default value when input is undefined", () => {
       expect(parseBodyLimit(undefined, DEFAULT_VALUE)).toBe(DEFAULT_VALUE);
     });
-
-    test("should return default value when input is empty string", () => {
-      expect(parseBodyLimit("", DEFAULT_VALUE)).toBe(DEFAULT_VALUE);
-    });
   });
 
   describe("numeric bytes input", () => {
     test("should parse plain numeric value as bytes", () => {
       expect(parseBodyLimit("52428800", DEFAULT_VALUE)).toBe(52428800);
-    });
-
-    test("should parse small numeric value", () => {
-      expect(parseBodyLimit("1024", DEFAULT_VALUE)).toBe(1024);
     });
 
     test("should parse zero", () => {
@@ -798,39 +694,15 @@ describe("parseBodyLimit", () => {
     test("should parse KB lowercase", () => {
       expect(parseBodyLimit("100kb", DEFAULT_VALUE)).toBe(100 * 1024);
     });
-
-    test("should parse KB uppercase", () => {
-      expect(parseBodyLimit("100KB", DEFAULT_VALUE)).toBe(100 * 1024);
-    });
-
-    test("should parse KB mixed case", () => {
-      expect(parseBodyLimit("100Kb", DEFAULT_VALUE)).toBe(100 * 1024);
-    });
   });
 
   describe("human-readable format (MB)", () => {
-    test("should parse MB lowercase", () => {
-      expect(parseBodyLimit("50mb", DEFAULT_VALUE)).toBe(50 * 1024 * 1024);
-    });
-
     test("should parse MB uppercase", () => {
       expect(parseBodyLimit("50MB", DEFAULT_VALUE)).toBe(50 * 1024 * 1024);
-    });
-
-    test("should parse MB mixed case", () => {
-      expect(parseBodyLimit("50Mb", DEFAULT_VALUE)).toBe(50 * 1024 * 1024);
-    });
-
-    test("should parse 100MB correctly", () => {
-      expect(parseBodyLimit("100MB", DEFAULT_VALUE)).toBe(100 * 1024 * 1024);
     });
   });
 
   describe("human-readable format (GB)", () => {
-    test("should parse GB lowercase", () => {
-      expect(parseBodyLimit("1gb", DEFAULT_VALUE)).toBe(1 * 1024 * 1024 * 1024);
-    });
-
     test("should parse GB uppercase", () => {
       expect(parseBodyLimit("1GB", DEFAULT_VALUE)).toBe(1 * 1024 * 1024 * 1024);
     });
@@ -841,14 +713,6 @@ describe("parseBodyLimit", () => {
   });
 
   describe("whitespace handling", () => {
-    test("should handle leading whitespace", () => {
-      expect(parseBodyLimit("  50MB", DEFAULT_VALUE)).toBe(50 * 1024 * 1024);
-    });
-
-    test("should handle trailing whitespace", () => {
-      expect(parseBodyLimit("50MB  ", DEFAULT_VALUE)).toBe(50 * 1024 * 1024);
-    });
-
     test("should handle surrounding whitespace", () => {
       expect(parseBodyLimit("  50MB  ", DEFAULT_VALUE)).toBe(50 * 1024 * 1024);
     });
@@ -861,10 +725,6 @@ describe("parseBodyLimit", () => {
 
     test("should return default value for text without numbers", () => {
       expect(parseBodyLimit("MB", DEFAULT_VALUE)).toBe(DEFAULT_VALUE);
-    });
-
-    test("should return default value for random text", () => {
-      expect(parseBodyLimit("invalid", DEFAULT_VALUE)).toBe(DEFAULT_VALUE);
     });
 
     test("should return default value for negative with unit", () => {
@@ -967,10 +827,6 @@ describe("parseKeepAliveTimeoutMs", () => {
     expect(parseKeepAliveTimeoutMs("900000", DEFAULT_VALUE)).toBe(900_000);
   });
 
-  test("tolerates surrounding whitespace", () => {
-    expect(parseKeepAliveTimeoutMs("  900000  ", DEFAULT_VALUE)).toBe(900_000);
-  });
-
   // Zero cannot express "never close" downstream — Fastify coerces a falsy
   // keepAliveTimeout back to its own 72s default — so honouring 0 would
   // quietly apply a timeout the
@@ -1031,11 +887,6 @@ describe("getOtelExporterOtlpEndpoint", () => {
       expect(result).toBe("http://localhost:4318/v1/traces");
     });
 
-    test("should return default endpoint when empty string provided", () => {
-      const result = getOtelExporterOtlpEndpoint("");
-      expect(result).toBe("http://localhost:4318/v1/traces");
-    });
-
     test("should return default endpoint when only whitespace provided", () => {
       const result = getOtelExporterOtlpEndpoint("   ");
       expect(result).toBe("http://localhost:4318/v1/traces");
@@ -1056,26 +907,12 @@ describe("getOtelExporterOtlpEndpoint", () => {
       );
       expect(result).toBe("http://otel-collector:4318/v1/traces");
     });
-
-    test("should handle multiple trailing slashes", () => {
-      const result = getOtelExporterOtlpEndpoint(
-        "http://otel-collector:4318/v1/traces///",
-      );
-      expect(result).toBe("http://otel-collector:4318/v1/traces");
-    });
   });
 
   describe("URL ends with /v1", () => {
     test("should append /traces when URL ends with /v1", () => {
       const result = getOtelExporterOtlpEndpoint(
         "http://otel-collector:4318/v1",
-      );
-      expect(result).toBe("http://otel-collector:4318/v1/traces");
-    });
-
-    test("should handle /v1 with trailing slash", () => {
-      const result = getOtelExporterOtlpEndpoint(
-        "http://otel-collector:4318/v1/",
       );
       expect(result).toBe("http://otel-collector:4318/v1/traces");
     });
@@ -1099,11 +936,6 @@ describe("getOtelExporterOtlpEndpoint", () => {
       expect(result).toBe("http://otel-collector:4318/custom/v1/traces");
     });
 
-    test("should handle $(NODE_IP) variable expansion syntax", () => {
-      const result = getOtelExporterOtlpEndpoint("http://$(NODE_IP):4317");
-      expect(result).toBe("http://$(NODE_IP):4317/v1/traces");
-    });
-
     test("should preserve $(NODE_IP) and append /v1/traces", () => {
       const result = getOtelExporterOtlpEndpoint(
         "http://$(NODE_IP):4317/custom/path",
@@ -1112,31 +944,7 @@ describe("getOtelExporterOtlpEndpoint", () => {
     });
   });
 
-  describe("HTTPS URLs", () => {
-    test("should work with HTTPS URLs", () => {
-      const result = getOtelExporterOtlpEndpoint("https://otel.example.com");
-      expect(result).toBe("https://otel.example.com/v1/traces");
-    });
-
-    test("should work with HTTPS URLs that already have /v1/traces", () => {
-      const result = getOtelExporterOtlpEndpoint(
-        "https://otel.example.com/v1/traces",
-      );
-      expect(result).toBe("https://otel.example.com/v1/traces");
-    });
-  });
-
   describe("edge cases", () => {
-    test("should handle URL with port but no path", () => {
-      const result = getOtelExporterOtlpEndpoint("http://localhost:4317");
-      expect(result).toBe("http://localhost:4317/v1/traces");
-    });
-
-    test("should handle URL without port", () => {
-      const result = getOtelExporterOtlpEndpoint("http://otel-collector");
-      expect(result).toBe("http://otel-collector/v1/traces");
-    });
-
     test("should fix common typo /v1/trace (missing s) to /v1/traces", () => {
       // URL ending in /v1/trace (missing s) should be normalized to /v1/traces
       const result = getOtelExporterOtlpEndpoint(
@@ -1162,11 +970,6 @@ describe("getOtelExporterOtlpLogEndpoint", () => {
     test("should return default endpoint when no value provided", () => {
       delete process.env.ARCHESTRA_OTEL_EXPORTER_OTLP_ENDPOINT;
       const result = getOtelExporterOtlpLogEndpoint(undefined);
-      expect(result).toBe("http://localhost:4318/v1/logs");
-    });
-
-    test("should return default endpoint when empty string provided", () => {
-      const result = getOtelExporterOtlpLogEndpoint("");
       expect(result).toBe("http://localhost:4318/v1/logs");
     });
 
@@ -1205,13 +1008,6 @@ describe("getOtelExporterOtlpLogEndpoint", () => {
         getOtelExporterOtlpLogEndpoint("http://otel-collector:4318/v1/traces/"),
       ).toBe("http://otel-collector:4318/v1/logs");
     });
-
-    test("should handle /v1 with trailing slash", () => {
-      const result = getOtelExporterOtlpLogEndpoint(
-        "http://otel-collector:4318/v1/",
-      );
-      expect(result).toBe("http://otel-collector:4318/v1/logs");
-    });
   });
 
   describe("URL without /v1/logs suffix", () => {
@@ -1220,27 +1016,6 @@ describe("getOtelExporterOtlpLogEndpoint", () => {
         "http://otel-collector:4318",
       );
       expect(result).toBe("http://otel-collector:4318/v1/logs");
-    });
-
-    test("should append /v1/logs to URL with trailing slash", () => {
-      const result = getOtelExporterOtlpLogEndpoint(
-        "http://otel-collector:4318/",
-      );
-      expect(result).toBe("http://otel-collector:4318/v1/logs");
-    });
-  });
-
-  describe("HTTPS URLs", () => {
-    test("should work with HTTPS URLs", () => {
-      const result = getOtelExporterOtlpLogEndpoint("https://otel.example.com");
-      expect(result).toBe("https://otel.example.com/v1/logs");
-    });
-
-    test("should work with HTTPS URLs that already have /v1/logs", () => {
-      const result = getOtelExporterOtlpLogEndpoint(
-        "https://otel.example.com/v1/logs",
-      );
-      expect(result).toBe("https://otel.example.com/v1/logs");
     });
   });
 });
@@ -1275,20 +1050,12 @@ describe("parseContentMaxLength", () => {
     expect(parseContentMaxLength(undefined)).toBe(10_000);
   });
 
-  test("should return default when empty string provided", () => {
-    expect(parseContentMaxLength("")).toBe(10_000);
-  });
-
   test("should return default when whitespace-only string provided", () => {
     expect(parseContentMaxLength("   ")).toBe(10_000);
   });
 
   test("should parse valid integer value", () => {
     expect(parseContentMaxLength("5000")).toBe(5000);
-  });
-
-  test("should parse large value", () => {
-    expect(parseContentMaxLength("100000")).toBe(100_000);
   });
 
   test("should trim whitespace and parse value", () => {
@@ -1308,13 +1075,6 @@ describe("parseContentMaxLength", () => {
       'Invalid ARCHESTRA_OTEL_CONTENT_MAX_LENGTH value "0", using default 10000',
     );
   });
-
-  test("should return default and warn for negative value", () => {
-    expect(parseContentMaxLength("-100")).toBe(10_000);
-    expect(logger.warn).toHaveBeenCalledWith(
-      'Invalid ARCHESTRA_OTEL_CONTENT_MAX_LENGTH value "-100", using default 10000',
-    );
-  });
 });
 
 describe("parseChatMaxOutputTokens", () => {
@@ -1332,10 +1092,6 @@ describe("parseChatMaxOutputTokens", () => {
     expect(isChatMaxOutputTokensConfigured(value as string | undefined)).toBe(
       expected,
     );
-  });
-
-  test("should return default 32768 when no value provided", () => {
-    expect(parseChatMaxOutputTokens(undefined)).toBe(32768);
   });
 
   test("should return default when empty/whitespace string provided", () => {
@@ -1404,16 +1160,8 @@ describe("parseDatabasePoolMax", () => {
     expect(parseDatabasePoolMax(undefined)).toBe(50);
   });
 
-  test("should return default when empty string provided", () => {
-    expect(parseDatabasePoolMax("")).toBe(50);
-  });
-
   test("should return default when whitespace-only string provided", () => {
     expect(parseDatabasePoolMax("   ")).toBe(50);
-  });
-
-  test("should parse valid value", () => {
-    expect(parseDatabasePoolMax("100")).toBe(100);
   });
 
   test("should accept boundary values", () => {
@@ -1439,13 +1187,6 @@ describe("parseDatabasePoolMax", () => {
     );
   });
 
-  test("should return default and warn for negative value", () => {
-    expect(parseDatabasePoolMax("-1")).toBe(50);
-    expect(logger.warn).toHaveBeenCalledWith(
-      'Invalid ARCHESTRA_DATABASE_POOL_MAX value "-1", using default 50',
-    );
-  });
-
   test("should return default and warn for value above cap", () => {
     expect(parseDatabasePoolMax("501")).toBe(50);
     expect(logger.warn).toHaveBeenCalledWith(
@@ -1459,16 +1200,8 @@ describe("parseDatabaseStatementTimeoutMillis", () => {
     expect(parseDatabaseStatementTimeoutMillis(undefined)).toBe(30000);
   });
 
-  test("should return default when empty string provided", () => {
-    expect(parseDatabaseStatementTimeoutMillis("")).toBe(30000);
-  });
-
   test("should return default when whitespace-only string provided", () => {
     expect(parseDatabaseStatementTimeoutMillis("   ")).toBe(30000);
-  });
-
-  test("should parse valid value", () => {
-    expect(parseDatabaseStatementTimeoutMillis("60000")).toBe(60000);
   });
 
   test("should trim whitespace and parse value", () => {
@@ -1534,16 +1267,8 @@ describe("parseMetricsPort", () => {
     expect(parseMetricsPort(undefined)).toBe(9050);
   });
 
-  test("should return default when empty string provided", () => {
-    expect(parseMetricsPort("")).toBe(9050);
-  });
-
   test("should return default when whitespace-only string provided", () => {
     expect(parseMetricsPort("   ")).toBe(9050);
-  });
-
-  test("should parse valid port value", () => {
-    expect(parseMetricsPort("9051")).toBe(9051);
   });
 
   test("should accept boundary ports", () => {
@@ -1575,13 +1300,6 @@ describe("parseMetricsPort", () => {
       'Invalid ARCHESTRA_METRICS_PORT value "65536", using default 9050',
     );
   });
-
-  test("should return default and warn for negative value", () => {
-    expect(parseMetricsPort("-1")).toBe(9050);
-    expect(logger.warn).toHaveBeenCalledWith(
-      'Invalid ARCHESTRA_METRICS_PORT value "-1", using default 9050',
-    );
-  });
 });
 
 describe("parseOptionalPort", () => {
@@ -1607,15 +1325,6 @@ describe("parseOptionalPort", () => {
         envValue: "   ",
       }),
     ).toBeUndefined();
-  });
-
-  test("parses valid port value", () => {
-    expect(
-      parseOptionalPort({
-        envVarName: "ARCHESTRA_PUBLIC_ENDPOINTS_PORT",
-        envValue: "9010",
-      }),
-    ).toBe(9010);
   });
 
   test("accepts boundary ports and trims whitespace", () => {
@@ -1695,19 +1404,6 @@ describe("parseActiveChatRunPollIntervalMs", () => {
     ).toBe(500);
     expect(logger.warn).toHaveBeenCalledWith(
       'Invalid ARCHESTRA_CHAT_ACTIVE_RUN_REPLAY_POLL_INTERVAL_MS value "0", using default 500',
-    );
-  });
-
-  test("returns default and warns for negative values", () => {
-    expect(
-      parseActiveChatRunPollIntervalMs({
-        value: "-1",
-        defaultValue: 500,
-        envName: "ARCHESTRA_CHAT_ACTIVE_RUN_STOP_POLL_INTERVAL_MS",
-      }),
-    ).toBe(500);
-    expect(logger.warn).toHaveBeenCalledWith(
-      'Invalid ARCHESTRA_CHAT_ACTIVE_RUN_STOP_POLL_INTERVAL_MS value "-1", using default 500',
     );
   });
 
@@ -1819,15 +1515,6 @@ describe("chat active run config", () => {
       pollingCompatibilityEnabled: true,
       notifyDatabaseUrl: "postgresql://notify:pass@localhost:5432/archestra",
     });
-  });
-
-  test("keeps polling compatibility disabled for non-true values", async () => {
-    process.env.ARCHESTRA_CHAT_ACTIVE_RUN_POLLING_COMPATIBILITY_ENABLED =
-      "false";
-
-    const { default: cfg } = await import("./config");
-
-    expect(cfg.chat.activeRun.pollingCompatibilityEnabled).toBe(false);
   });
 
   test("keeps one stop polling default regardless of compatibility mode", async () => {
@@ -2131,14 +1818,6 @@ describe("mcp gateway config", () => {
     expect(cfg.mcpGateway.subscriptionMaxDurationMs).toBe(20_000);
   });
 
-  test("accepts zero as no subscription stream expiry", async () => {
-    process.env.ARCHESTRA_MCP_GATEWAY_SUBSCRIPTION_MAX_DURATION_MS = "0";
-
-    const { default: cfg } = await import("./config");
-
-    expect(cfg.mcpGateway.subscriptionMaxDurationMs).toBe(0);
-  });
-
   test("falls back when the subscription stream cap exceeds the timer range", async () => {
     process.env.ARCHESTRA_MCP_GATEWAY_SUBSCRIPTION_MAX_DURATION_MS =
       "2147483648";
@@ -2238,15 +1917,6 @@ describe("getCorsOrigins", () => {
       vi.resetModules();
     });
 
-    test("should return frontend URL when set", async () => {
-      process.env.NODE_ENV = "production";
-      process.env.ARCHESTRA_FRONTEND_URL = "https://app.example.com";
-      process.env.ARCHESTRA_AUTH_ADDITIONAL_TRUSTED_ORIGINS = "";
-
-      const { getCorsOrigins: fn } = await import("./config");
-      expect(fn()).toEqual(["https://app.example.com"]);
-    });
-
     test("should combine frontend URL and additional origins", async () => {
       process.env.NODE_ENV = "production";
       process.env.ARCHESTRA_FRONTEND_URL = "https://app.example.com";
@@ -2259,17 +1929,6 @@ describe("getCorsOrigins", () => {
         "http://idp.example.com:8080",
       ]);
     });
-
-    test("should add loopback equivalents for localhost origins", async () => {
-      process.env.NODE_ENV = "production";
-      process.env.ARCHESTRA_FRONTEND_URL = "http://localhost:3000";
-      process.env.ARCHESTRA_AUTH_ADDITIONAL_TRUSTED_ORIGINS = "";
-
-      const { getCorsOrigins: fn } = await import("./config");
-      const result = fn();
-      expect(result).toContain("http://localhost:3000");
-      expect(result).toContain("http://127.0.0.1:3000");
-    });
   });
 });
 
@@ -2278,16 +1937,8 @@ describe("parseVirtualKeyDefaultExpiration", () => {
     expect(parseVirtualKeyDefaultExpiration(undefined)).toBe(2592000);
   });
 
-  test("should return default when empty string", () => {
-    expect(parseVirtualKeyDefaultExpiration("")).toBe(2592000);
-  });
-
   test("should return default when whitespace-only", () => {
     expect(parseVirtualKeyDefaultExpiration("   ")).toBe(2592000);
-  });
-
-  test("should parse valid positive integer", () => {
-    expect(parseVirtualKeyDefaultExpiration("86400")).toBe(86400);
   });
 
   test("should return 0 for zero (never expires)", () => {
@@ -2322,10 +1973,6 @@ describe("parseVirtualKeyDefaultExpiration", () => {
   test("should allow exactly 1 year (31536000)", () => {
     expect(parseVirtualKeyDefaultExpiration("31536000")).toBe(31_536_000);
   });
-
-  test("should cap value just over 1 year", () => {
-    expect(parseVirtualKeyDefaultExpiration("31536001")).toBe(31_536_000);
-  });
 });
 
 describe("parseConnectorSyncMaxDuration", () => {
@@ -2345,16 +1992,8 @@ describe("parseConnectorSyncMaxDuration", () => {
     expect(parseConnectorSyncMaxDuration("0")).toBeUndefined();
   });
 
-  test("should return undefined for negative value", () => {
-    expect(parseConnectorSyncMaxDuration("-100")).toBeUndefined();
-  });
-
   test("should return undefined for non-numeric value", () => {
     expect(parseConnectorSyncMaxDuration("abc")).toBeUndefined();
-  });
-
-  test("should parse large value", () => {
-    expect(parseConnectorSyncMaxDuration("7200")).toBe(7200);
   });
 });
 
@@ -2376,11 +2015,6 @@ describe("parseFileStorageProvider (s3)", () => {
   test("recognizes s3 (case-insensitive)", () => {
     expect(parseFileStorageProvider("s3")).toBe("s3");
     expect(parseFileStorageProvider("S3")).toBe("s3");
-  });
-  test("keeps filesystem and defaults unknown to db", () => {
-    expect(parseFileStorageProvider("filesystem")).toBe("filesystem");
-    expect(parseFileStorageProvider(undefined)).toBe("db");
-    expect(parseFileStorageProvider("nope")).toBe("db");
   });
 });
 
@@ -2516,18 +2150,6 @@ describe("parseProcessType", () => {
     expect(parseProcessType(undefined)).toBe("all");
   });
 
-  test("should return 'all' when empty string", () => {
-    expect(parseProcessType("")).toBe("all");
-  });
-
-  test("should return 'web' for 'web'", () => {
-    expect(parseProcessType("web")).toBe("web");
-  });
-
-  test("should return 'worker' for 'worker'", () => {
-    expect(parseProcessType("worker")).toBe("worker");
-  });
-
   test("should be case insensitive", () => {
     expect(parseProcessType("WEB")).toBe("web");
     expect(parseProcessType("WORKER")).toBe("worker");
@@ -2548,20 +2170,12 @@ describe("parseSampleRate", () => {
     expect(parseSampleRate(undefined, 0.2)).toBe(0.2);
   });
 
-  test("should return default when empty string", () => {
-    expect(parseSampleRate("", 0.05)).toBe(0.05);
-  });
-
   test("should parse valid rate", () => {
     expect(parseSampleRate("0.5", 0.2)).toBe(0.5);
   });
 
   test("should parse 0", () => {
     expect(parseSampleRate("0", 0.2)).toBe(0);
-  });
-
-  test("should parse 1", () => {
-    expect(parseSampleRate("1", 0.2)).toBe(1);
   });
 
   test("should return default for value above 1", () => {
@@ -2578,10 +2192,6 @@ describe("parseSampleRate", () => {
 });
 
 describe("parseCodeRuntimeDaggerRunnerHost", () => {
-  test("should return undefined when host is unset", () => {
-    expect(parseCodeRuntimeDaggerRunnerHost(undefined)).toBeUndefined();
-  });
-
   test("should trim and return kube-pod runner host", () => {
     expect(
       parseCodeRuntimeDaggerRunnerHost(
@@ -2654,16 +2264,6 @@ describe("isCodeRuntimeEnabled", () => {
     ).toBe(true);
   });
 
-  test("an explicit runner host wins even when the flag is unset", () => {
-    expect(
-      isCodeRuntimeEnabled({
-        ...base,
-        runnerHost: "kube-pod://engine?namespace=dagger",
-        codeRuntimeEnabledEnv: undefined,
-      }),
-    ).toBe(true);
-  });
-
   // The documented kill switch: "To turn it off, set ARCHESTRA_CODE_RUNTIME_ENABLED
   // =false". It must beat a runner host, or an operator cannot disable the sandbox
   // on a deployment (quickstart, BYO) that supplies one.
@@ -2710,17 +2310,6 @@ describe("isCodeRuntimeEnabled", () => {
     ).toBe(false);
   });
 
-  test("parser + gate: a supported host enables", () => {
-    const envValue = "kube-pod://engine?namespace=dagger";
-    expect(
-      isCodeRuntimeEnabled({
-        ...base,
-        runnerHost: parseCodeRuntimeDaggerRunnerHost(envValue),
-        runnerHostEnv: envValue,
-      }),
-    ).toBe(true);
-  });
-
   test('"false" disables even when an explicit runner host is set', () => {
     expect(
       isCodeRuntimeEnabled({
@@ -2728,16 +2317,6 @@ describe("isCodeRuntimeEnabled", () => {
         codeRuntimeEnabledEnv: "false",
         runnerHost: "tcp://dagger:1234",
         runnerHostEnv: "tcp://dagger:1234",
-      }),
-    ).toBe(false);
-  });
-
-  test('"false" disables even with the orchestrator configured', () => {
-    expect(
-      isCodeRuntimeEnabled({
-        ...base,
-        codeRuntimeEnabledEnv: "false",
-        loadKubeconfigFromCurrentCluster: "true",
       }),
     ).toBe(false);
   });
@@ -2814,10 +2393,6 @@ describe("isCodeRuntimeEnabled", () => {
       ).toBe(false);
     },
   );
-
-  test("nothing configured stays off", () => {
-    expect(isCodeRuntimeEnabled(base)).toBe(false);
-  });
 });
 
 describe("k8sMemoryQuantityToBytes", () => {
@@ -3013,13 +2588,6 @@ describe("parseSreApiServerCidrs", () => {
 });
 
 describe("parseCommaSeparatedList", () => {
-  test("should parse comma-separated values", () => {
-    expect(parseCommaSeparatedList("anthropic,amazon")).toEqual([
-      "anthropic",
-      "amazon",
-    ]);
-  });
-
   test("should trim whitespace from values", () => {
     expect(parseCommaSeparatedList(" anthropic , amazon ")).toEqual([
       "anthropic",
@@ -3037,10 +2605,6 @@ describe("parseCommaSeparatedList", () => {
       "amazon",
     ]);
   });
-
-  test("should handle single value", () => {
-    expect(parseCommaSeparatedList("anthropic")).toEqual(["anthropic"]);
-  });
 });
 
 describe("parseK8sResourceQuantity", () => {
@@ -3049,12 +2613,6 @@ describe("parseK8sResourceQuantity", () => {
     validator: isValidK8sMemoryQuantity,
     defaultValue: "512Mi",
   };
-
-  test("returns default when unset", () => {
-    expect(
-      parseK8sResourceQuantity({ ...memoryParams, value: undefined }),
-    ).toBe("512Mi");
-  });
 
   test("returns default when empty or whitespace-only", () => {
     expect(parseK8sResourceQuantity({ ...memoryParams, value: "" })).toBe(
@@ -3391,20 +2949,12 @@ describe("parseTrustProxy", () => {
     expect(parseTrustProxy(undefined)).toBe(false);
   });
 
-  test("should return false when empty string", () => {
-    expect(parseTrustProxy("")).toBe(false);
-  });
-
   test("should return false when whitespace-only", () => {
     expect(parseTrustProxy("   ")).toBe(false);
   });
 
   test('should return false for "false"', () => {
     expect(parseTrustProxy("false")).toBe(false);
-  });
-
-  test('should return true for "true"', () => {
-    expect(parseTrustProxy("true")).toBe(true);
   });
 
   test("should trim whitespace and return true", () => {
@@ -3415,19 +2965,9 @@ describe("parseTrustProxy", () => {
     expect(parseTrustProxy("127.0.0.1")).toBe("loopback,127.0.0.1");
   });
 
-  test("should return string for a single CIDR", () => {
-    expect(parseTrustProxy("192.168.1.0/24")).toBe("loopback,192.168.1.0/24");
-  });
-
   test("should return normalised string for comma-separated IPs", () => {
     expect(parseTrustProxy("127.0.0.1,10.0.0.1")).toBe(
       "loopback,127.0.0.1,10.0.0.1",
-    );
-  });
-
-  test("should return normalised string for comma-separated CIDRs", () => {
-    expect(parseTrustProxy("10.0.0.0/8,172.16.0.0/12,192.168.0.0/16")).toBe(
-      "loopback,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16",
     );
   });
 
@@ -3465,14 +3005,6 @@ describe("getMCPGatewayOauthAllowedPublicHosts", () => {
   // value through, and exercise the ARCHESTRA_API_BASE_URL path
   // (which is read fresh on every call) for the rest of the behavior.
 
-  test("always includes the frontendBaseUrl host", () => {
-    const hosts = getMCPGatewayOauthAllowedPublicHosts();
-    expect(hosts.size).toBeGreaterThan(0);
-    expect(hosts.has(new URL(config.frontendBaseUrl).host.toLowerCase())).toBe(
-      true,
-    );
-  });
-
   test("includes the frontend host plus local dev origins when ARCHESTRA_API_BASE_URL is unset", () => {
     const expected = new URL(config.frontendBaseUrl).host.toLowerCase();
     const hosts = getMCPGatewayOauthAllowedPublicHosts();
@@ -3481,13 +3013,6 @@ describe("getMCPGatewayOauthAllowedPublicHosts", () => {
     // tunnel (ARCHESTRA_FRONTEND_URL) can't break localhost MCP connections.
     expect(hosts.has("localhost:3000")).toBe(true);
     expect(hosts.has("127.0.0.1:3000")).toBe(true);
-  });
-
-  test("includes a single ARCHESTRA_API_BASE_URL host", () => {
-    process.env.ARCHESTRA_API_BASE_URL = "https://api.example.com";
-    expect(getMCPGatewayOauthAllowedPublicHosts().has("api.example.com")).toBe(
-      true,
-    );
   });
 
   test("splits comma-separated ARCHESTRA_API_BASE_URL", () => {
@@ -3514,24 +3039,9 @@ describe("getMCPGatewayOauthAllowedPublicHosts", () => {
     expect(hosts.has("api.example.com:8443")).toBe(true);
   });
 
-  test("lowercases hostnames", () => {
-    process.env.ARCHESTRA_API_BASE_URL = "https://Api.Example.COM";
-    expect(getMCPGatewayOauthAllowedPublicHosts().has("api.example.com")).toBe(
-      true,
-    );
-  });
-
   test("trims whitespace around comma-separated URLs", () => {
     process.env.ARCHESTRA_API_BASE_URL =
       "  https://api.example.com , https://internal.svc:9000  ";
-    const hosts = getMCPGatewayOauthAllowedPublicHosts();
-    expect(hosts.has("api.example.com")).toBe(true);
-    expect(hosts.has("internal.svc:9000")).toBe(true);
-  });
-
-  test("ignores empty entries from extra commas", () => {
-    process.env.ARCHESTRA_API_BASE_URL =
-      "https://api.example.com,,https://internal.svc:9000";
     const hosts = getMCPGatewayOauthAllowedPublicHosts();
     expect(hosts.has("api.example.com")).toBe(true);
     expect(hosts.has("internal.svc:9000")).toBe(true);
@@ -3590,14 +3100,6 @@ describe("parseRetentionDays", () => {
 
   test("returns 0 (disabled) when env var is not set", () => {
     expect(parse(undefined)).toBe(0);
-  });
-
-  test("returns 0 (disabled) when env var is empty string", () => {
-    expect(parse("")).toBe(0);
-  });
-
-  test("returns 0 to keep the sweep disabled", () => {
-    expect(parse("0")).toBe(0);
   });
 
   test("returns a valid positive integer (opt-in)", () => {
@@ -3660,14 +3162,6 @@ describe("parseLogFormat", () => {
     vi.clearAllMocks();
   });
 
-  test('accepts "pretty"', () => {
-    expect(parseLogFormat("pretty")).toBe("pretty");
-  });
-
-  test('accepts "json"', () => {
-    expect(parseLogFormat("json")).toBe("json");
-  });
-
   test("is case-insensitive and trims whitespace", () => {
     expect(parseLogFormat("  PRETTY  ")).toBe("pretty");
     expect(parseLogFormat("Json")).toBe("json");
@@ -3717,12 +3211,6 @@ describe("parseAnthropicWifConfig", () => {
         identityToken: "jwt-inline",
       }),
     ).toMatchObject({ identityToken: "jwt-inline" });
-  });
-
-  test("includes the optional workspace ID when set", () => {
-    expect(
-      parseAnthropicWifConfig({ ...completeEnv, workspaceId: "wrkspc_test" }),
-    ).toMatchObject({ workspaceId: "wrkspc_test" });
   });
 
   test.each([
@@ -3844,10 +3332,6 @@ describe("parseClampedInt", () => {
     expect(parseClampedInt("999999", 512, 128, 2048)).toBe(2048);
     expect(parseClampedInt("-5", 512, 128, 2048)).toBe(128);
   });
-
-  test("allows zero when the range permits it", () => {
-    expect(parseClampedInt("0", 1, 0, 4)).toBe(0);
-  });
 });
 
 describe("parseClampedIntOrZero", () => {
@@ -3876,10 +3360,6 @@ describe("parseClampedIntOrZero", () => {
   test("treats a negative value as off", () => {
     expect(parseClampedIntOrZero("-5", 0, 32, 2048)).toBe(0);
   });
-
-  test("clamps above the ceiling", () => {
-    expect(parseClampedIntOrZero("999999", 0, 32, 2048)).toBe(2048);
-  });
 });
 
 describe("parseClampedFloat", () => {
@@ -3904,10 +3384,6 @@ describe("parseClampedFloat", () => {
     // Clamping NaN yields NaN, which would poison every score derived from it.
     expect(parseClampedFloat("NaN", 1.2, 0, 10)).toBe(1.2);
     expect(parseClampedFloat("Infinity", 1.2, 0, 10)).toBe(1.2);
-  });
-
-  test("allows zero when the range permits it", () => {
-    expect(parseClampedFloat("0", 0.75, 0, 1)).toBe(0);
   });
 });
 

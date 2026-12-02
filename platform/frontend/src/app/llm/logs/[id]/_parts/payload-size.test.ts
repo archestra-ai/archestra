@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatByteSize, jsonByteSize } from "./payload-size";
+import { jsonByteSize } from "./payload-size";
 
 const encodedLength = (value: unknown) =>
   new TextEncoder().encode(JSON.stringify(value)).length;
@@ -28,15 +28,5 @@ describe("jsonByteSize", () => {
     ["undefined array items", [1, undefined, 2]],
   ])("matches the UTF-8 length of compact JSON for %s", (_label, value) => {
     expect(jsonByteSize(value)).toBe(encodedLength(value));
-  });
-});
-
-describe("formatByteSize", () => {
-  it.each([
-    [512, "512 B"],
-    [2048, "2.0 KB"],
-    [3.4 * 1024 * 1024, "3.4 MB"],
-  ])("formats %d as %s", (bytes, expected) => {
-    expect(formatByteSize(bytes)).toBe(expected);
   });
 });

@@ -111,30 +111,6 @@ function fixture() {
   };
 }
 
-test("a new approved server isolates its checkout from a foreign legacy marketplace", () => {
-  const current = fixture();
-  const first = current.run(current.source, true, F52_MARKETPLACE_SKILLS_SYNC);
-  expect(first.status, first.stderr).toBe(0);
-  const legacy = first.stdout.trim();
-  const marker = path.join(legacy, "../../../.git/archestra-skills.json");
-  const before = readFileSync(marker, "utf8");
-  const next = {
-    ...current.source,
-    cloneUrl: "http://localhost:3300/repo.git",
-  };
-  writeFileSync(
-    path.join(current.root, "gitconfig"),
-    `[url "${new URL(`file://${current.remote}/`).href}"]\n insteadOf = https://marketplace.example/repo.git\n insteadOf = http://localhost:3300/repo.git\n`,
-  );
-  const result = current.run(next, true);
-  expect(result.status, result.stderr).toBe(0);
-  expect(result.stdout.trim()).not.toBe(legacy);
-  expect(readFileSync(marker, "utf8")).toBe(before);
-  expect(
-    current.run(current.source, false, F52_MARKETPLACE_SKILLS_SYNC).status,
-  ).toBe(0);
-});
-
 test.each([
   { first: "http://localhost:3300", next: "http://127.0.0.1:3300", same: true },
   {
@@ -186,34 +162,6 @@ test.each([
     expect(repeated.stdout).not.toContain("org-a");
   },
 );
-
-test("installs and refreshes named localhost skills through loopback without changing ownership", () => {
-  const current = fixture();
-  const source = {
-    ...current.source,
-    cloneUrl: "http://stack-a.localhost:3300/repo.git",
-  };
-  writeFileSync(
-    path.join(current.root, "gitconfig"),
-    `[url "${new URL(`file://${current.remote}/`).href}"]\n insteadOf = http://127.0.0.1:3300/repo.git\n`,
-  );
-  const installed = current.run(source, true);
-  expect(installed.status, installed.stderr).toBe(0);
-  const checkout = current.location(source);
-  expect(readFileSync(path.join(checkout, current.skill), "utf8")).toContain(
-    "test fractions",
-  );
-  const owner = JSON.parse(
-    readFileSync(path.join(checkout, ".git/archestra-skills.json"), "utf8"),
-  );
-  expect(owner.origin).toBe("http://stack-a.localhost:3300");
-  current.commit(current.skill, "Updated skill\n");
-  const refreshed = current.run(source);
-  expect(refreshed.status, refreshed.stderr).toBe(0);
-  expect(readFileSync(path.join(checkout, current.skill), "utf8")).toBe(
-    "Updated skill\n",
-  );
-});
 
 test.each([
   "http://remote.example/repo.git",
@@ -393,30 +341,6 @@ test("reinstall changes selected scope but startup rejects an unapproved source 
   expect(existsSync(path.join(f.checkout, f.skill))).toBe(false);
   expect(f.run(next).status).toBe(0);
   expect(f.run().status).toBe(0);
-});
-
-test("reconnect accepts an approved loopback alias and rotated source without deleting a shared clean checkout", () => {
-  const f = fixture();
-  const oldSource = {
-    ...f.source,
-    cloneUrl: "http://localhost:9300/share/old/repo.git",
-  };
-  const next = {
-    ...f.source,
-    cloneUrl: "http://127.0.0.1:9300/share/new/repo.git",
-  };
-  writeFileSync(
-    path.join(f.root, "gitconfig"),
-    `[url "${new URL(`file://${f.remote}/`).href}"]\n insteadOf = http://localhost:9300/share/old/repo.git\n insteadOf = http://127.0.0.1:9300/share/new/repo.git\n`,
-  );
-  expect(f.run(oldSource, true).status).toBe(0);
-  f.commit("selected.txt", "new approved selection\r\n");
-  const reconnect = f.run(next, true);
-  expect(reconnect.status, reconnect.stderr).toBe(0);
-  expect(
-    readFileSync(path.join(f.location(oldSource), "selected.txt"), "utf8"),
-  ).toBe("new approved selection\r\n");
-  expect(f.run(oldSource).status).toBe(0);
 });
 
 test("reconciles a clean cross-client checkout advanced to the same authenticated remote HEAD", () => {

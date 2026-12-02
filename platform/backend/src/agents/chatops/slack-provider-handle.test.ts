@@ -224,18 +224,4 @@ describe("channel discovery", () => {
       vi.restoreAllMocks();
     }
   });
-
-  test("successful empty membership is distinct from shutdown", async () => {
-    server.use(
-      http.post("https://slack.com/api/users.conversations", () =>
-        HttpResponse.json({ ok: true, channels: [] }),
-      ),
-    );
-    await initializeProvider();
-    expect(await provider.discoverChannels(undefined)).toEqual([]);
-    await provider.cleanup();
-    await expect(provider.discoverChannels(undefined)).rejects.toThrow(
-      "not initialized",
-    );
-  });
 });

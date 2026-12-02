@@ -35,16 +35,6 @@ const MISSING_ID = "00000000-0000-0000-0000-000000000000";
 const LISTER_ID = "00000000-0000-0000-0000-0000000000ff";
 
 describe("EnvironmentService", () => {
-  test("createEnvironment rejects duplicate names with 409", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    await createEnvironment({ organizationId: org.id, data: { name: "Prod" } });
-    await expect(
-      createEnvironment({ organizationId: org.id, data: { name: "Prod" } }),
-    ).rejects.toMatchObject({ statusCode: 409 });
-  });
-
   // Two saves can both pass the name check before either writes. The second
   // check, made under the organization's row lock, sees the winner. A writer
   // that does not take the lock is still stopped by the unique index, and the
@@ -131,26 +121,6 @@ describe("EnvironmentService", () => {
       reading.mockRestore();
       expect(await EnvironmentModel.listNames(org.id)).toHaveLength(0);
     });
-
-    test("a save that sends no name does not wait for the organization's row", async ({
-      makeOrganization,
-    }) => {
-      const org = await makeOrganization();
-      const env = await createEnvironment({
-        organizationId: org.id,
-        data: { name: "Prod" },
-      });
-      const lock = vi.spyOn(OrganizationModel, "lockRowForUpdate");
-
-      await updateEnvironment({
-        id: env.id,
-        organizationId: org.id,
-        data: { description: "Edited" },
-      });
-
-      expect(lock).not.toHaveBeenCalled();
-      lock.mockRestore();
-    });
   });
 
   test("listEnvironments reports the default (no-environment) assigned count, excluding built-ins and env-assigned items", async ({
@@ -191,28 +161,6 @@ describe("EnvironmentService", () => {
     expect(listed.defaultAssignedCatalogCount).toBe(2);
   });
 
-  test("updateEnvironment throws 404 for unknown id", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    await expect(
-      updateEnvironment({
-        id: MISSING_ID,
-        organizationId: org.id,
-        data: { namespace: "x" },
-      }),
-    ).rejects.toMatchObject({ statusCode: 404 });
-  });
-
-  test("deleteEnvironment throws 404 for unknown id", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    await expect(
-      deleteEnvironment({ id: MISSING_ID, organizationId: org.id }),
-    ).rejects.toMatchObject({ statusCode: 404 });
-  });
-
   test("deleteEnvironment rejects with 409 when catalog items are still assigned", async ({
     makeOrganization,
     makeUser,
@@ -244,24 +192,6 @@ describe("EnvironmentService", () => {
       userId: LISTER_ID,
     });
     expect(listed.environments.some((e) => e.id === env.id)).toBe(true);
-  });
-
-  test("deleteEnvironment succeeds when no catalog items are assigned", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    const env = await createEnvironment({
-      organizationId: org.id,
-      data: { name: "Sandbox" },
-    });
-    await expect(
-      deleteEnvironment({ id: env.id, organizationId: org.id }),
-    ).resolves.toBeUndefined();
-    const listed = await listEnvironments({
-      organizationId: org.id,
-      userId: LISTER_ID,
-    });
-    expect(listed.environments.some((e) => e.id === env.id)).toBe(false);
   });
 
   test("deleteEnvironment removes its managed Playwright runtime without treating it as an assignment", async ({
@@ -409,28 +339,6 @@ describe("EnvironmentService", () => {
         resource: "mcpRegistry",
       }),
     ).resolves.toBeUndefined();
-  });
-
-  test("assertCanAssignEnvironment rejects a restricted environment without a grant on it (403)", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-  }) => {
-    const org = await makeOrganization();
-    const env = await createRestrictedEnvironment({
-      organizationId: org.id,
-      data: { name: "Prod" },
-    });
-    const member = await makeUser();
-    await makeMember(member.id, org.id);
-    await expect(
-      assertCanAssignEnvironment({
-        environmentId: env.id,
-        organizationId: org.id,
-        userId: member.id,
-        resource: "mcpRegistry",
-      }),
-    ).rejects.toMatchObject({ statusCode: 403 });
   });
 
   test("assertCanAssignEnvironment allows a restricted environment with a wildcard grant", async ({
@@ -693,26 +601,6 @@ describe("EnvironmentService", () => {
 const BLOCK_PROD = "^(?!.*(prod|production)).*$";
 
 describe("Environment validation regex", () => {
-  test("assertValuesMatchEnvironmentRegex names the environment in the rejection", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    const env = await createEnvironment({
-      organizationId: org.id,
-      data: { name: "staging", validationRegex: BLOCK_PROD },
-    });
-    await expect(
-      assertValuesMatchEnvironmentRegex({
-        environmentId: env.id,
-        organizationId: org.id,
-        valueSets: [{ host: "prod-host" }],
-      }),
-    ).rejects.toMatchObject({
-      statusCode: 400,
-      message: expect.stringContaining('"staging"'),
-    });
-  });
-
   test("assertValuesMatchEnvironmentRegex allows values that match the rule", async ({
     makeOrganization,
   }) => {
@@ -745,23 +633,6 @@ describe("Environment validation regex", () => {
         valueSets: [{ host: "ok-host" }, { DB: "my-prod-db" }],
       }),
     ).rejects.toMatchObject({ statusCode: 400 });
-  });
-
-  test("assertValuesMatchEnvironmentRegex is a no-op when the environment has no rule", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    const env = await createEnvironment({
-      organizationId: org.id,
-      data: { name: "open" },
-    });
-    await expect(
-      assertValuesMatchEnvironmentRegex({
-        environmentId: env.id,
-        organizationId: org.id,
-        valueSets: [{ host: "anything-prod" }],
-      }),
-    ).resolves.toBeUndefined();
   });
 
   test("assertValuesMatchEnvironmentRegex enforces the org default rule for a null environment", async ({

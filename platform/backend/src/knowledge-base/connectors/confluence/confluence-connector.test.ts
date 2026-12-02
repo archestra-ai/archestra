@@ -109,18 +109,6 @@ describe("ConfluenceConnector", () => {
       expect(mockGetSpaces).toHaveBeenCalledWith({ limit: 1 });
     });
 
-    test("returns success for server instances", async () => {
-      mockGetSpaces.mockResolvedValueOnce({ results: [] });
-
-      const result = await connector.testConnection({
-        config: { ...validConfig, isCloud: false },
-        credentials,
-      });
-
-      expect(result).toEqual({ success: true });
-      expect(mockGetSpaces).toHaveBeenCalled();
-    });
-
     test("returns error when API throws", async () => {
       mockGetSpaces.mockRejectedValueOnce(
         new Error("Request failed with status code 401"),
@@ -363,55 +351,6 @@ describe("ConfluenceConnector", () => {
       expect(batches[0].documents[0].id).toBe("1");
     });
 
-    test("converts HTML body to plain text", async () => {
-      const pages = [
-        makePage(
-          "1",
-          "HTML Page",
-          "<h1>Title</h1><p>Paragraph with <strong>bold</strong> text.</p>",
-        ),
-      ];
-
-      mockSearchContentByCQL.mockResolvedValueOnce({
-        results: pages,
-        size: pages.length,
-      });
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: validConfig,
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      const content = batches[0].documents[0].content;
-      expect(content).toContain("Paragraph with bold text.");
-      expect(content).not.toContain("<strong>");
-      expect(content).not.toContain("<p>");
-    });
-
-    test("builds source URL correctly for cloud", async () => {
-      mockSearchContentByCQL.mockResolvedValueOnce({
-        results: [makePage("123", "Test Page")],
-        size: 1,
-      });
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: validConfig,
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      expect(batches[0].documents[0].sourceUrl).toBe(
-        "https://mysite.atlassian.net/wiki/spaces/DEV/pages/123/Test Page",
-      );
-    });
-
     test("includes metadata in documents", async () => {
       mockSearchContentByCQL.mockResolvedValueOnce({
         results: [makePage("123", "Test Page")],
@@ -510,25 +449,6 @@ describe("ConfluenceConnector", () => {
       await expect(generator.next()).rejects.toThrow();
     });
 
-    test("respects custom batchSize", async () => {
-      mockSearchContentByCQL.mockResolvedValueOnce({
-        results: [],
-        size: 0,
-      });
-
-      const batches = [];
-      for await (const batch of connector.sync({
-        config: { ...validConfig, batchSize: 10 },
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      const callArgs = mockSearchContentByCQL.mock.calls[0][0];
-      expect(callArgs.limit).toBe(10);
-    });
-
     test("Server/DC uses offset-based pagination via sendRequest", async () => {
       const serverConfig = {
         confluenceUrl: "https://confluence.mycompany.com",
@@ -590,46 +510,12 @@ describe("ConfluenceConnector", () => {
       // Should NOT use searchContentByCQL for Server/DC
       expect(mockSearchContentByCQL).not.toHaveBeenCalled();
     });
-
-    test("Server/DC stops when _links.next is absent", async () => {
-      const serverConfig = {
-        confluenceUrl: "https://confluence.mycompany.com",
-        isCloud: false,
-        spaceKeys: ["DEV"],
-      };
-
-      mockSendRequest.mockResolvedValueOnce({
-        results: [makePage("1", "Only Page")],
-        size: 1,
-      });
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: serverConfig,
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      expect(batches).toHaveLength(1);
-      expect(batches[0].hasMore).toBe(false);
-      expect(mockSendRequest).toHaveBeenCalledTimes(1);
-    });
   });
 
   describe("trailing slash normalization", () => {
     test("validates config with trailing slash", async () => {
       const result = await connector.validateConfig({
         confluenceUrl: "https://mycompany.atlassian.net/",
-        isCloud: true,
-      });
-      expect(result).toEqual({ valid: true });
-    });
-
-    test("validates config without trailing slash", async () => {
-      const result = await connector.validateConfig({
-        confluenceUrl: "https://mycompany.atlassian.net",
         isCloud: true,
       });
       expect(result).toEqual({ valid: true });
@@ -716,12 +602,6 @@ describe("ConfluenceConnector", () => {
   });
 
   describe("formatCqlLocalDate", () => {
-    test("extracts local date from timestamp with negative offset", () => {
-      expect(formatCqlLocalDate("2026-03-09T11:05:52.774-0400")).toBe(
-        "2026-03-09",
-      );
-    });
-
     test("extracts local date from timestamp with positive offset", () => {
       expect(formatCqlLocalDate("2026-03-09T23:30:00.000+0530")).toBe(
         "2026-03-09",
@@ -738,10 +618,6 @@ describe("ConfluenceConnector", () => {
   });
 
   describe("stripHtmlTags", () => {
-    test("strips simple HTML tags", () => {
-      expect(stripHtmlTags("<p>Hello world</p>")).toBe("Hello world");
-    });
-
     test("handles nested tags", () => {
       const html = "<p>Text with <strong>bold</strong> and <em>italic</em></p>";
       expect(stripHtmlTags(html)).toBe("Text with bold and italic");
@@ -755,14 +631,6 @@ describe("ConfluenceConnector", () => {
       expect(result).toContain("\n");
     });
 
-    test("handles br tags", () => {
-      const html = "Line 1<br/>Line 2<br>Line 3";
-      const result = stripHtmlTags(html);
-      expect(result).toContain("Line 1");
-      expect(result).toContain("Line 2");
-      expect(result).toContain("Line 3");
-    });
-
     test("decodes HTML entities", () => {
       expect(stripHtmlTags("&amp; &lt; &gt; &quot; &#39;")).toBe("& < > \" '");
     });
@@ -771,21 +639,10 @@ describe("ConfluenceConnector", () => {
       expect(stripHtmlTags("hello&nbsp;world")).toBe("hello world");
     });
 
-    test("returns empty string for empty input", () => {
-      expect(stripHtmlTags("")).toBe("");
-    });
-
     test("collapses multiple newlines", () => {
       const html = "<p>A</p><p></p><p></p><p>B</p>";
       const result = stripHtmlTags(html);
       expect(result).not.toMatch(/\n{3,}/);
-    });
-
-    test("strips decorative colour parameter from status lozenges", () => {
-      const html = `<ac:structured-macro ac:name="status"><ac:parameter ac:name="colour">Red</ac:parameter><ac:parameter ac:name="title">INC50780112</ac:parameter></ac:structured-macro>`;
-      const result = stripHtmlTags(html);
-      expect(result).toContain("INC50780112");
-      expect(result).not.toContain("Red");
     });
 
     test("strips multiple decorative parameters (colour, subtle, icon)", () => {

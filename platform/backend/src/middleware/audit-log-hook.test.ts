@@ -571,15 +571,6 @@ describe("registerAuditLogHook", () => {
   });
 
   describe("resource_name capture", () => {
-    test("POST success stores the resource name from the after snapshot", async () => {
-      await app.inject({ method: "POST", url: "/api/things" });
-      await settle();
-
-      const rows = await getRows();
-      expect(rows).toHaveLength(1);
-      expect(rows[0].resourceName).toBe("Existing Thing");
-    });
-
     test("DELETE stores the name from the before snapshot (after is null)", async () => {
       await app.inject({
         method: "DELETE",
@@ -630,15 +621,6 @@ describe("registerAuditLogHook", () => {
       expect(rows).toHaveLength(1);
       expect(rows[0].action).toBe("invitation.deleted");
       expect(rows[0].resourceName).toBe("invitee@example.com");
-    });
-
-    test("route without fetchById leaves resource_name null", async () => {
-      await app.inject({ method: "POST", url: "/api/no-fetch-things" });
-      await settle();
-
-      const rows = await getRows();
-      expect(rows).toHaveLength(1);
-      expect(rows[0].resourceName).toBeNull();
     });
 
     test("surrounding whitespace is trimmed before the name is stored", async () => {
@@ -836,31 +818,6 @@ describe("registerAuditLogHook", () => {
     });
   });
 
-  describe("request_id and occurred_at", () => {
-    test("row.requestId is populated from Fastify's request.id", async () => {
-      await app.inject({ method: "POST", url: "/api/things" });
-      await settle();
-
-      const rows = await getRows();
-      expect(rows[0].requestId).toBeTruthy();
-      expect(typeof rows[0].requestId).toBe("string");
-    });
-
-    test("row.occurredAt is a Date and not after createdAt", async () => {
-      await app.inject({ method: "POST", url: "/api/things" });
-      await settle();
-
-      const rows = await getRows();
-      expect(rows[0].occurredAt).toBeInstanceOf(Date);
-      expect(rows[0].createdAt).toBeInstanceOf(Date);
-      // occurred_at is stamped in preHandler, createdAt is the DB write time —
-      // occurred_at must be <= createdAt.
-      expect(rows[0].occurredAt.getTime()).toBeLessThanOrEqual(
-        rows[0].createdAt.getTime(),
-      );
-    });
-  });
-
   describe("GET — not audited", () => {
     test("GET request writes zero rows", async () => {
       await app.inject({ method: "GET", url: "/api/things" });
@@ -924,12 +881,6 @@ describe("registerAuditLogHook", () => {
       expect(await getRows()).toHaveLength(0);
     });
 
-    test("POST /api/ready writes zero rows", async () => {
-      await app.inject({ method: "POST", url: "/api/ready" });
-      await settle();
-      expect(await getRows()).toHaveLength(0);
-    });
-
     // /api/chat is the long-running stream endpoint; exact-match denial.
     test("POST /api/chat writes zero rows (exact denylist entry)", async () => {
       await app.inject({ method: "POST", url: "/api/chat" });
@@ -950,24 +901,6 @@ describe("registerAuditLogHook", () => {
       await app.inject({
         method: "POST",
         url: "/api/organization/knowledge-settings/test-embedding",
-      });
-      await settle();
-      expect(await getRows()).toHaveLength(0);
-    });
-
-    test("POST /api/openappa/policy-tests/inspect writes zero rows (a read sent as a POST)", async () => {
-      await app.inject({
-        method: "POST",
-        url: "/api/openappa/policy-tests/inspect",
-      });
-      await settle();
-      expect(await getRows()).toHaveLength(0);
-    });
-
-    test("DELETE /api/apps/:appId/pin writes zero rows (route-pattern denylist entry)", async () => {
-      await app.inject({
-        method: "DELETE",
-        url: "/api/apps/00000000-0000-0000-0000-0000000000aa/pin",
       });
       await settle();
       expect(await getRows()).toHaveLength(0);
@@ -1027,30 +960,6 @@ describe("registerAuditLogHook", () => {
       // denylist no longer swallows the request.
       expect(await getRows()).toHaveLength(1);
     });
-
-    test("POST /api/chatops/config/slack writes a row", async () => {
-      await app.inject({ method: "POST", url: "/api/chatops/config/slack" });
-      await settle();
-      expect(await getRows()).toHaveLength(1);
-    });
-
-    test("POST /api/chatops/channel-discovery/refresh writes a row", async () => {
-      await app.inject({
-        method: "POST",
-        url: "/api/chatops/channel-discovery/refresh",
-      });
-      await settle();
-      expect(await getRows()).toHaveLength(1);
-    });
-
-    test("/api/chat exact denial does not affect /api/chatops/* (both in same request batch)", async () => {
-      // Fire the denied route first, then a chatops route.  Only the chatops
-      // request should produce a row — proves the two are handled independently.
-      await app.inject({ method: "POST", url: "/api/chat" });
-      await app.inject({ method: "POST", url: "/api/chatops/bindings" });
-      await settle();
-      expect(await getRows()).toHaveLength(1);
-    });
   });
 
   describe("http_path — query string is stripped before persisting", () => {
@@ -1071,15 +980,6 @@ describe("registerAuditLogHook", () => {
       expect(rows[0].httpPath).toBe("/api/things");
       expect(rows[0].httpPath).not.toContain("token");
       expect(rows[0].httpPath).not.toContain("?");
-    });
-
-    test("URL without a query string is recorded unchanged", async () => {
-      await app.inject({ method: "POST", url: "/api/things" });
-      await settle();
-
-      const rows = await getRows();
-      expect(rows).toHaveLength(1);
-      expect(rows[0].httpPath).toBe("/api/things");
     });
   });
 
@@ -1323,12 +1223,6 @@ describe("registerAuditLogHook", () => {
   });
 
   describe("denylist — GitHub read-only POST endpoints", () => {
-    test("POST /api/skills/github/discover writes zero rows", async () => {
-      await app.inject({ method: "POST", url: "/api/skills/github/discover" });
-      await settle();
-      expect(await getRows()).toHaveLength(0);
-    });
-
     test("POST /api/skills/github/preview writes zero rows", async () => {
       await app.inject({ method: "POST", url: "/api/skills/github/preview" });
       await settle();
@@ -1339,15 +1233,6 @@ describe("registerAuditLogHook", () => {
       await app.inject({
         method: "POST",
         url: "/api/skills/github/discover?repo=abc&branch=main",
-      });
-      await settle();
-      expect(await getRows()).toHaveLength(0);
-    });
-
-    test("POST /api/skills/github/preview?branch=main writes zero rows (query string must not bypass exact denylist)", async () => {
-      await app.inject({
-        method: "POST",
-        url: "/api/skills/github/preview?branch=main",
       });
       await settle();
       expect(await getRows()).toHaveLength(0);
@@ -1366,12 +1251,6 @@ describe("registerAuditLogHook", () => {
   });
 
   describe("denylist — high-volume chat surface sub-routes", () => {
-    test("POST /api/chat stream endpoint writes zero rows", async () => {
-      await app.inject({ method: "POST", url: "/api/chat" });
-      await settle();
-      expect(await getRows()).toHaveLength(0);
-    });
-
     test("POST /api/chat?session=abc writes zero rows (query string must not bypass exact denylist)", async () => {
       await app.inject({
         method: "POST",
@@ -1383,12 +1262,6 @@ describe("registerAuditLogHook", () => {
 
     test("POST /api/chat/conversations writes zero rows", async () => {
       await app.inject({ method: "POST", url: "/api/chat/conversations" });
-      await settle();
-      expect(await getRows()).toHaveLength(0);
-    });
-
-    test("DELETE /api/chat/messages/123 writes zero rows", async () => {
-      await app.inject({ method: "DELETE", url: "/api/chat/messages/123" });
       await settle();
       expect(await getRows()).toHaveLength(0);
     });

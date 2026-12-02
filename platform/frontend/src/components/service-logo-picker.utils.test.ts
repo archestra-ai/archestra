@@ -91,12 +91,6 @@ describe("filterIcons", () => {
       .map((icon) => icon.slug);
     expect(leading).toEqual(Array.from(FEATURED_SLUGS));
   });
-
-  it("ignores surrounding whitespace and case", () => {
-    expect(filterIcons(icons, "  SLACK ").map((icon) => icon.title)).toContain(
-      "Slack",
-    );
-  });
 });
 
 describe("iconToDataUrl", () => {

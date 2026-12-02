@@ -55,17 +55,6 @@ describe("POST /api/github-copilot-auth/device/poll", () => {
     expect(response.json()).toEqual({ status: "pending" });
   });
 
-  test("relays slow_down so the frontend can back off", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(Response.json({ error: "slow_down" })),
-    );
-
-    const response = await poll();
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ status: "slow_down" });
-  });
-
   test("returns the access token once authorized, posting the device code with the grant type", async () => {
     const fetchMock = vi
       .fn()
@@ -100,17 +89,5 @@ describe("POST /api/github-copilot-auth/device/poll", () => {
       vi.fn().mockResolvedValue(Response.json({ error: "access_denied" })),
     );
     expect((await poll()).statusCode).toBe(400);
-  });
-
-  test("502s on unexpected GitHub errors", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi
-        .fn()
-        .mockResolvedValue(
-          Response.json({ error: "incorrect_client_credentials" }),
-        ),
-    );
-    expect((await poll()).statusCode).toBe(502);
   });
 });

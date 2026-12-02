@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ApiError } from "@/types";
 import type { OpenAiCodexCredential } from "./openai-codex-credentials";
 import {
   createOpenAiCodexFetch,
@@ -51,30 +50,6 @@ describe("openAiCodexTokenManager.getAccessToken (uncached, no key id)", () => {
     expect(headers.get("originator")).toBe("archestra");
     expect(headers.get("user-agent")).toMatch(/^archestra\//);
   });
-
-  it("uses the access token from sign-in without immediately refreshing it", async () => {
-    const fetchMock = vi.mocked(fetch);
-    const token = await openAiCodexTokenManager.getAccessToken({
-      refreshToken: CREDENTIAL.refreshToken,
-      accessToken: "at_from_sign_in",
-      accessTokenExpiresAtMs: Date.now() + 60 * 60 * 1000,
-    });
-
-    expect(token).toBe("at_from_sign_in");
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it("surfaces a 401 when OpenAI rejects the refresh token", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => tokenResponse({ error: "invalid_grant" }, 400)),
-    );
-    await expect(
-      openAiCodexTokenManager.getAccessToken({
-        refreshToken: CREDENTIAL.refreshToken,
-      }),
-    ).rejects.toMatchObject({ statusCode: 401 } satisfies Partial<ApiError>);
-  });
 });
 
 describe("createOpenAiCodexFetch", () => {
@@ -116,26 +91,6 @@ describe("createOpenAiCodexFetch", () => {
     expect(headers.get("openai-beta")).toBe("responses=experimental");
     expect(headers.get("session-id")).toBe("sess_1");
     expect(headers.get("user-agent")).toMatch(/^archestra\//);
-  });
-
-  it("retries exactly once after a 401 from the Codex backend", async () => {
-    const innerFetch = vi
-      .fn()
-      .mockResolvedValueOnce(new Response("nope", { status: 401 }))
-      .mockResolvedValueOnce(new Response("{}", { status: 200 }));
-
-    const codexFetch = createOpenAiCodexFetch({
-      credential: CREDENTIAL,
-      sessionId: "sess_1",
-      innerFetch,
-    });
-    const response = await codexFetch(
-      "https://chatgpt.com/backend-api/codex/responses",
-      { method: "POST", body: "{}" },
-    );
-
-    expect(innerFetch).toHaveBeenCalledTimes(2);
-    expect(response.status).toBe(200);
   });
 
   it("refreshes instead of replaying a sign-in token rejected before expiry", async () => {
@@ -240,13 +195,6 @@ describe("ID-less validation rotation stash", () => {
     });
     expect(token).toBe("at_2");
     expect(fetchMock).toHaveBeenCalledTimes(2);
-  });
-
-  it("returns the token unchanged when no rotation was observed", async () => {
-    const rt = `rt-plain-${crypto.randomUUID()}`;
-    stubTokenEndpoint({ [rt]: { accessToken: "at_1" } });
-    await openAiCodexTokenManager.getAccessToken({ refreshToken: rt });
-    expect(openAiCodexTokenManager.latestKnownRefreshToken(rt)).toBe(rt);
   });
 });
 

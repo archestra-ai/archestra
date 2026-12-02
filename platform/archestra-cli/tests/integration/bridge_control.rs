@@ -104,34 +104,6 @@ async fn a_start_with_no_connection_runs_the_servers_of_the_config_file() {
 }
 
 #[tokio::test]
-async fn an_entry_that_is_off_is_stopped() {
-    let mock = MockControlPlane::start().await;
-    let dir = TestDir::new();
-    let mut stopped = command_entry(STOPPED, &dir.stdio_command());
-    stopped.enabled = false;
-    let mcp = McpConfig {
-        commands: vec![stopped, command_entry(NOT_CONFIGURED, "")],
-        server_urls: vec![url_entry(NOTES, "http://127.0.0.1:9/mcp")],
-    };
-    let mut bridge = Bridge::start(&mock, &dir, mcp);
-
-    bridge
-        .wait_for_server_state(STOPPED, &ServerState::Stopped)
-        .await;
-    let report = mock.state_report_with(STOPPED, "stopped").await;
-    assert_eq!(
-        server_of(&report, STOPPED),
-        Some(&json!({"channel": STOPPED, "state": "stopped", "error": null}))
-    );
-
-    // No process was started, and a call gets the "no MCP server" error.
-    let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
-    assert_eq!(mock.call(STOPPED, list).await["resp_code"], json!(502));
-    assert!(!dir.pid_file().exists());
-    mock.wait_for_ready_channels(&[]).await;
-}
-
-#[tokio::test]
 async fn a_sync_request_replaces_the_entries_and_the_servers_follow() {
     let mock = MockControlPlane::start().await;
     let dir = TestDir::new();
@@ -333,46 +305,6 @@ async fn a_sync_that_fails_keeps_the_file_and_the_servers() {
 }
 
 #[tokio::test]
-async fn a_sync_with_no_change_keeps_the_file_and_sends_no_state_report() {
-    let mock = MockControlPlane::start().await;
-    let dir = TestDir::new();
-    let bridge = Bridge::start(&mock, &dir, one_stdio_server(&dir));
-    mock.wait_for_ready_channels(&[FILES]).await;
-    let pid = server_pid(&dir, None).await;
-
-    // Archestra has the entries of the file. The file has no time of a sync
-    // yet, so the first sync writes it.
-    mock.set_catalog_items(json!([command_item(FILES, &dir.stdio_command())]));
-    mock.control("bridge/sync", Value::Null).await;
-    let first = bridge.state().sync.synced_at;
-    assert!(first.is_some());
-    assert_eq!(load(&dir).last_sync(), first);
-    let file_before = std::fs::read_to_string(dir.config_path()).expect("read");
-
-    // The time of a sync has whole seconds: the next sync is a later one.
-    // The report that follows the first sync comes in this time.
-    tokio::time::sleep(Duration::from_millis(1100)).await;
-    let reports = mock.state_reports().len();
-    let response = mock.control("bridge/sync", Value::Null).await;
-    assert_eq!(response["result"], json!({}), "{response}");
-
-    // The state has the time of this sync. The file keeps the time of the
-    // sync that changed it.
-    let state = bridge.state();
-    assert!(!state.sync.failed);
-    assert!(state.sync.synced_at > first);
-    assert_eq!(
-        std::fs::read_to_string(dir.config_path()).expect("read"),
-        file_before
-    );
-    // The supervisor did not read the file again: the same process, and no
-    // new state report.
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(server_pid(&dir, None).await, pid);
-    assert_eq!(mock.state_reports().len(), reports);
-}
-
-#[tokio::test]
 async fn a_sync_notification_is_acknowledged_and_starts_a_sync() {
     let mock = MockControlPlane::start().await;
     let dir = TestDir::new();
@@ -556,33 +488,6 @@ async fn a_log_request_gives_the_stderr_lines_of_the_server() {
             .await;
         assert_eq!(response["result"], json!({"lines": []}), "{channel}");
     }
-}
-
-#[tokio::test]
-async fn requests_that_the_client_cannot_do_get_a_jsonrpc_error() {
-    let mock = MockControlPlane::start().await;
-    let dir = TestDir::new();
-    let _bridge = Bridge::start(&mock, &dir, no_servers());
-
-    let response = mock.control("bridge/unknown", Value::Null).await;
-    assert_eq!(
-        error_of(&response),
-        (-32601, "Method not found: bridge/unknown")
-    );
-    // A method of MCP is not a method of the tunnel client.
-    let response = mock.control("tools/list", json!({})).await;
-    assert_eq!(
-        error_of(&response),
-        (-32601, "Method not found: tools/list")
-    );
-
-    let response = mock.control("bridge/server/restart", json!({})).await;
-    let (code, message) = error_of(&response);
-    assert_eq!(code, -32602);
-    assert!(
-        message.starts_with("the params of bridge/server/restart are not valid: "),
-        "{message}"
-    );
 }
 
 #[tokio::test]

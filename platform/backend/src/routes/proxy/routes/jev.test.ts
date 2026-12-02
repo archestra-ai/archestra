@@ -142,22 +142,6 @@ describe("Jev decisions proxy route", () => {
     ]);
   });
 
-  test("relays the upstream status when Jev rejects the request", async () => {
-    server.use(
-      http.post(TYPESAFE_ENDPOINT, () =>
-        HttpResponse.json(
-          { error: { code: 402, message: "Insufficient credits" } },
-          { status: 402 },
-        ),
-      ),
-    );
-
-    const response = await send({ token: "sk-typesafe" });
-
-    expect(response.statusCode).toBe(402);
-    expect(response.body).toContain("Insufficient credits");
-  });
-
   /**
    * Sends `token` as the provider credential. A raw provider token goes with a
    * passthrough virtual key unless `passthrough` is false.

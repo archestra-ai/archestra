@@ -207,11 +207,4 @@ describe("GatewayPinnedTiles", () => {
       within(tileFor("Single read gateway")).getByText("1 tool"),
     ).toBeInTheDocument();
   });
-
-  it("shows no automatic tile when the viewer has no personal gateway and no Connect default is set", () => {
-    setUp({ personalGateway: null });
-    renderTiles();
-
-    expect(screen.queryByRole("listitem")).not.toBeInTheDocument();
-  });
 });

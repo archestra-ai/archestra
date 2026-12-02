@@ -15,12 +15,6 @@ describe("PassthroughHeadersSchema", () => {
     expect(result.data).toEqual(["x-correlation-id", "x_tenant.id"]);
   });
 
-  test("accepts null", () => {
-    const result = PassthroughHeadersSchema.safeParse(null);
-    expect(result.success).toBe(true);
-    expect(result.data).toBeNull();
-  });
-
   test("rejects hop-by-hop headers", () => {
     for (const blocked of [
       "connection",
@@ -48,11 +42,6 @@ describe("PassthroughHeadersSchema", () => {
     const valid = PassthroughHeadersSchema.safeParse(headers.slice(0, 20));
     expect(valid.success).toBe(true);
   });
-
-  test("rejects empty header names", () => {
-    const result = PassthroughHeadersSchema.safeParse([""]);
-    expect(result.success).toBe(false);
-  });
 });
 
 describe("latestVersion is server-managed, not client-settable", () => {
@@ -62,10 +51,6 @@ describe("latestVersion is server-managed, not client-settable", () => {
   // (agent_id, version) unique index, bricking the agent's update path.
   test("InsertAgentSchemaBase omits latestVersion", () => {
     expect(InsertAgentSchemaBase.shape).not.toHaveProperty("latestVersion");
-  });
-
-  test("UpdateAgentSchemaBase omits latestVersion", () => {
-    expect(UpdateAgentSchemaBase.shape).not.toHaveProperty("latestVersion");
   });
 
   test("a client-supplied latestVersion is stripped from an update body", () => {

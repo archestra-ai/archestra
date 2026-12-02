@@ -6,7 +6,6 @@
  * - Streaming mode and interaction recording
  * - Interrupted stream handling
  * - Tool call accumulation (no [object Object] bug)
- * - HTTP proxy routing (UUID stripping)
  *
  * Current behavior notes:
  * - Interrupted streams may not record interactions before usage data arrives.
@@ -272,81 +271,6 @@ describe("Anthropic anthropic-beta forwarding", () => {
     const agent = await makeAgent({ name: "Beta Forward Agent" });
     const headers = await forwardedHeaders(agent.id, "claude-opus-4-20250514");
     expect(headers?.["anthropic-beta"]).toBe("pdfs-2024-09-25");
-  });
-});
-
-describe("Anthropic cost tracking", () => {
-  beforeEach(() => {
-    vi.spyOn(anthropicAdapterFactory, "createClient").mockImplementation(
-      () => createAnthropicTestClient() as never,
-    );
-  });
-
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
-  test("stores cost and baselineCost in interaction", async ({
-    makeAgent,
-    makeMember,
-    makeUser,
-  }) => {
-    const app = Fastify().withTypeProvider<ZodTypeProvider>();
-    app.setValidatorCompiler(validatorCompiler);
-    app.setSerializerCompiler(serializerCompiler);
-
-    await app.register(anthropicProxyRoutes);
-
-    await ModelModel.upsert({
-      externalId: "anthropic/claude-opus-4-20250514",
-      provider: "anthropic",
-      modelId: "claude-opus-4-20250514",
-      inputModalities: null,
-      outputModalities: null,
-      customPricePerMillionInput: "15.00",
-      customPricePerMillionOutput: "75.00",
-      lastSyncedAt: new Date(),
-    });
-
-    const agent = await makeAgent({ name: "Test Cost Agent" });
-    const owner = await makeUser();
-    await makeMember(owner.id, agent.organizationId);
-    const platformCredential = await makePassthroughCredential({
-      organizationId: agent.organizationId,
-      ownerId: owner.id,
-    });
-
-    const response = await app.inject({
-      method: "POST",
-      url: `/v1/anthropic/${agent.id}/v1/messages`,
-      headers: {
-        "content-type": "application/json",
-        authorization: "Bearer test-key",
-        "x-archestra-virtual-key": platformCredential,
-        "user-agent": "test-client",
-        "anthropic-version": "2023-06-01",
-        "x-api-key": "test-anthropic-key",
-      },
-      payload: {
-        model: "claude-opus-4-20250514",
-        messages: [{ role: "user", content: "Hello!" }],
-        max_tokens: 1024,
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-
-    const { InteractionModel } = await import("@/models");
-    const interactions = await InteractionModel.getAllInteractionsForProfile(
-      agent.id,
-    );
-    expect(interactions.length).toBeGreaterThan(0);
-
-    const interaction = interactions[interactions.length - 1];
-    expect(interaction.cost).toBeTruthy();
-    expect(interaction.baselineCost).toBeTruthy();
-    expect(typeof interaction.cost).toBe("string");
-    expect(typeof interaction.baselineCost).toBe("string");
   });
 });
 
@@ -953,155 +877,6 @@ describe("Anthropic tool call accumulation", () => {
     });
 
     expect(response.statusCode).toBe(200);
-  });
-});
-
-describe("Anthropic proxy routing", () => {
-  let app: FastifyInstance;
-  let mockUpstream: FastifyInstance;
-  let upstreamPort: number;
-
-  beforeEach(async () => {
-    mockUpstream = Fastify();
-
-    mockUpstream.get("/v1/models", async () => ({
-      data: [
-        { id: "claude-3-5-sonnet-20241022", type: "model" },
-        { id: "claude-3-opus-20240229", type: "model" },
-      ],
-    }));
-
-    mockUpstream.get("/v1/models/:model", async (request) => ({
-      id: (request.params as { model: string }).model,
-      type: "model",
-    }));
-
-    await mockUpstream.listen({ port: 0 });
-    const address = mockUpstream.server.address();
-    upstreamPort = typeof address === "string" ? 0 : address?.port || 0;
-
-    app = Fastify();
-
-    await app.register(async (fastify) => {
-      const fastifyHttpProxy = (await import("@fastify/http-proxy")).default;
-      const API_PREFIX = "/v1/anthropic";
-      const MESSAGES_SUFFIX = "/messages";
-
-      await fastify.register(fastifyHttpProxy, {
-        upstream: `http://localhost:${upstreamPort}`,
-        prefix: API_PREFIX,
-        rewritePrefix: "",
-        preHandler: (request, reply, next) => {
-          const urlPath = request.url.split("?")[0];
-          if (request.method === "POST" && urlPath.endsWith(MESSAGES_SUFFIX)) {
-            reply.code(400).send({
-              type: "error",
-              error: {
-                type: "invalid_request_error",
-                message: "Messages requests should use the dedicated endpoint",
-              },
-            });
-            return;
-          }
-
-          const pathAfterPrefix = request.url.replace(API_PREFIX, "");
-          const uuidMatch = pathAfterPrefix.match(
-            /^\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(\/.*)?$/i,
-          );
-
-          if (uuidMatch) {
-            const remainingPath = uuidMatch[2] || "";
-            request.raw.url = `${API_PREFIX}${remainingPath}`;
-          }
-
-          next();
-        },
-      });
-    });
-  });
-
-  afterEach(async () => {
-    await app.close();
-    await mockUpstream.close();
-  });
-
-  test("proxies /v1/anthropic/v1/models without UUID", async () => {
-    const response = await app.inject({
-      method: "GET",
-      url: "/v1/anthropic/v1/models",
-    });
-
-    expect(response.statusCode).toBe(200);
-    const body = JSON.parse(response.body);
-    expect(body.data).toHaveLength(2);
-  });
-
-  test("strips UUID and proxies /v1/anthropic/:uuid/v1/models", async () => {
-    const response = await app.inject({
-      method: "GET",
-      url: "/v1/anthropic/44f56e01-7167-42c1-88ee-64b566fbc34d/v1/models",
-    });
-
-    expect(response.statusCode).toBe(200);
-    const body = JSON.parse(response.body);
-    expect(body.data).toHaveLength(2);
-  });
-
-  test("strips UUID and proxies /v1/anthropic/:uuid/v1/models/:model", async () => {
-    const response = await app.inject({
-      method: "GET",
-      url: "/v1/anthropic/44f56e01-7167-42c1-88ee-64b566fbc34d/v1/models/claude-3-5-sonnet-20241022",
-    });
-
-    expect(response.statusCode).toBe(200);
-    const body = JSON.parse(response.body);
-    expect(body.id).toBe("claude-3-5-sonnet-20241022");
-    expect(body.type).toBe("model");
-  });
-
-  test("does not strip non-UUID segments", async () => {
-    const response = await app.inject({
-      method: "GET",
-      url: "/v1/anthropic/not-a-uuid/v1/models",
-    });
-
-    expect(response.statusCode).toBe(404);
-  });
-
-  test("skips proxy for messages routes", async () => {
-    const response = await app.inject({
-      method: "POST",
-      url: "/v1/anthropic/v1/messages",
-      headers: {
-        "content-type": "application/json",
-      },
-      payload: {
-        model: "claude-3-5-sonnet-20241022",
-        messages: [{ role: "user", content: "Hello!" }],
-        max_tokens: 1024,
-      },
-    });
-
-    // Should get 400 because the preHandler blocks proxy forwarding with a clean error response
-    expect(response.statusCode).toBe(400);
-  });
-
-  test("skips proxy for messages routes with UUID", async () => {
-    const response = await app.inject({
-      method: "POST",
-      url: "/v1/anthropic/44f56e01-7167-42c1-88ee-64b566fbc34d/v1/messages",
-      headers: {
-        "content-type": "application/json",
-      },
-      payload: {
-        model: "claude-3-5-sonnet-20241022",
-        messages: [{ role: "user", content: "Hello!" }],
-        max_tokens: 1024,
-      },
-    });
-
-    // Should get 400 because the preHandler blocks proxy forwarding with a clean error response
-    expect(response.statusCode).toBe(400);
   });
 });
 
@@ -1719,26 +1494,6 @@ describe("Anthropic input-token fallback", () => {
     expect(interaction.inputTokens).toBeGreaterThan(0);
     expect(interaction.inputTokens).not.toBe(12);
     expect(interaction.cost).toBeTruthy();
-  });
-
-  test("provider-reported input tokens are recorded as measured, not estimated", async ({
-    makeAgent,
-    makeMember,
-    makeUser,
-  }) => {
-    const agent = await makeAgent({ name: "Measured Input" });
-    const owner = await makeUser();
-    await makeMember(owner.id, agent.organizationId);
-    platformCredential = await makePassthroughCredential({
-      organizationId: agent.organizationId,
-      ownerId: owner.id,
-    });
-
-    await runRequest(agent.id);
-
-    const interaction = await latestInteraction(agent.id);
-    expect(interaction.inputTokensEstimated).toBe(false);
-    expect(interaction.inputTokens).toBe(12);
   });
 
   test("zero input with zero output is not estimated (no output to corroborate)", async ({

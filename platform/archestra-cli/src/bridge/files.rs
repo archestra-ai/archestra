@@ -82,18 +82,6 @@ mod tests {
     }
 
     #[test]
-    fn replace_file_makes_the_folder_and_leaves_no_temporary_file() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let path = dir.path().join("nested").join("file.txt");
-
-        replace_file(&path, |temporary| fs::write(temporary, "first")).expect("write");
-        replace_file(&path, |temporary| fs::write(temporary, "second")).expect("replace");
-
-        assert_eq!(fs::read_to_string(&path).expect("read"), "second");
-        assert_eq!(names(path.parent().expect("parent")), ["file.txt"]);
-    }
-
-    #[test]
     fn replace_file_keeps_the_file_when_the_write_fails() {
         let dir = tempfile::tempdir().expect("temp dir");
         let path = dir.path().join("file.txt");

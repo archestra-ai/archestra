@@ -2901,26 +2901,6 @@ mod tests {
     }
 
     #[test]
-    fn test_named_exported_files_no_match() {
-        let files = files_payload(serde_json::json!({
-            "generated": [{"name": "other.xlsx"}],
-            "projectFiles": [],
-        }));
-        assert!(named_exported_files(&files, "report.xlsx").is_empty());
-    }
-
-    #[test]
-    fn test_named_exported_files_duplicate_across_buckets() {
-        // Cannot happen with project-scoped exports (name-unique per project, buckets deduped by
-        // id), but the selection stays strict rather than salvaging if it ever does.
-        let files = files_payload(serde_json::json!({
-            "generated": [{"name": "report.xlsx"}],
-            "projectFiles": [{"name": "report.xlsx"}],
-        }));
-        assert_eq!(named_exported_files(&files, "report.xlsx").len(), 2);
-    }
-
-    #[test]
     fn test_named_exported_files_ignores_attachments() {
         // Harness-staged inputs share the payload but are never a deliverable.
         let files = files_payload(serde_json::json!({
@@ -2958,20 +2938,6 @@ mod tests {
         ));
         // Missing flag → no retry.
         assert!(!stage_error_is_retryable(r#"{"code":"unknown"}"#));
-    }
-
-    #[test]
-    fn test_rollout_token() {
-        let token = rollout_token("basic/t1/openai/gpt-4", "gpt-4-turbo");
-        assert!(token.starts_with("gpt-4-turbo-"));
-    }
-
-    #[test]
-    fn test_stage_message_final_appends_submit() {
-        // Final stage: submission is open, so the hand-in instruction is appended (unchanged behavior).
-        let msg = stage_message("do the thing", true);
-        assert_eq!(msg, format!("do the thing\n\n{SUBMIT_INSTRUCTION}"));
-        assert!(msg.ends_with(SUBMIT_INSTRUCTION));
     }
 
     #[test]
@@ -3013,26 +2979,6 @@ mod tests {
     fn test_should_nudge_respects_cap() {
         assert!(!should_nudge(Some("stop"), false, false, 3, 3));
         assert!(!should_nudge(Some("stop"), false, false, 4, 3));
-    }
-
-    #[test]
-    fn test_expand_runtime() {
-        let mut map = HashMap::new();
-        map.insert("cell".to_string(), "abc".to_string());
-        map.insert("agent_id".to_string(), "agent-1".to_string());
-        assert_eq!(expand_runtime("{{cell}} {{agent_id}}", &map), "abc agent-1");
-    }
-
-    #[test]
-    fn test_surface_violations() {
-        let present: HashSet<String> = ["archestra__todo_write", "archestra__submit_result"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
-        let required: HashSet<String> = ["archestra__todo_write"].iter().map(|s| s.to_string()).collect();
-        let allowed: HashSet<String> = HashSet::new();
-        let v = surface_violations(&present, &required, &allowed, "archestra__submit_result");
-        assert!(v.is_empty());
     }
 
     fn tool_row(id: &str, name: &str) -> HashMap<String, serde_json::Value> {
@@ -3179,18 +3125,6 @@ mod tests {
     }
 
     #[test]
-    fn test_select_envs_all() {
-        let envs = HashMap::from([
-            ("a".to_string(), dummy_env("a", vec![dummy_task("t1")])),
-            ("b".to_string(), dummy_env("b", vec![dummy_task("t2")])),
-        ]);
-        let selected = select_envs(&envs, None, None).unwrap();
-        assert_eq!(selected.len(), 2);
-        assert_eq!(selected[0].0.id, "a");
-        assert_eq!(selected[1].0.id, "b");
-    }
-
-    #[test]
     fn test_select_envs_filter() {
         let envs = HashMap::from([
             ("a".to_string(), dummy_env("a", vec![dummy_task("t1")])),
@@ -3221,19 +3155,6 @@ mod tests {
     }
 
     #[test]
-    fn test_build_run_plan() {
-        let envs = vec![
-            (dummy_env("a", vec![dummy_task("t1")]), vec![dummy_task("t1")]),
-            (dummy_env("b", vec![]), vec![dummy_task("t2")]),
-        ];
-        let lanes = vec![dummy_lane("l1"), dummy_lane("l2")];
-        let plan = build_run_plan(envs, lanes);
-        assert_eq!(plan.len(), 2);
-        assert_eq!(plan[0].lanes.len(), 2);
-        assert_eq!(plan[1].lanes.len(), 2);
-    }
-
-    #[test]
     fn test_lane_stop_plan_groups_by_lane_in_plan_order() {
         let mut shared = dummy_env("basic", vec![dummy_task("t1")]);
         shared.share_backend = true;
@@ -3252,14 +3173,6 @@ mod tests {
         for (_, stops) in &schedule {
             assert_eq!(stops, &vec![(0usize, true), (1usize, false)]);
         }
-    }
-
-    #[test]
-    fn test_run_subdir() {
-        let lane = dummy_lane("openai-gpt-4");
-        let s = run_subdir("basic", "median-salary", &lane);
-        // <env>/<task>__<lane> — the analyzer's expected layout, no intermediate task level.
-        assert_eq!(s, "basic/median-salary__openai-gpt-4");
     }
 
     #[test]

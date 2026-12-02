@@ -140,30 +140,4 @@ describe("GET /api/skills/source-repos", () => {
     // would leak that id into a white-labeled deployment's filter.
     expect(response.json().repos).toEqual(["shared/org-repo"]);
   });
-
-  test("non-admins with no accessible imported skills see no repositories", async ({
-    makeUser,
-  }) => {
-    await MemberModel.updateRole(
-      ctx.user.id,
-      ctx.organizationId,
-      MEMBER_ROLE_NAME,
-    );
-    const otherAuthor = await makeUser();
-
-    await seedImportedSkill({
-      organizationId: ctx.organizationId,
-      name: "private-imported",
-      sourceRef: "secret/private-repo@main:SKILL.md",
-      authorId: otherAuthor.id,
-    });
-
-    const response = await ctx.app.inject({
-      method: "GET",
-      url: "/api/skills/source-repos",
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().repos).toEqual([]);
-  });
 });

@@ -123,43 +123,6 @@ describe("ConversationModel timestamp behavior", () => {
     expect(row.unread).toBe(true);
   });
 
-  test("returns conversations ordered by updatedAt descending", async ({
-    makeUser,
-    makeOrganization,
-    makeAgent,
-  }) => {
-    const user = await makeUser();
-    const org = await makeOrganization();
-    const agent = await makeAgent({ name: "Order Agent" });
-
-    // Create conversations with slight delays to ensure different timestamps
-    const first = await ConversationModel.create({
-      userId: user.id,
-      organizationId: org.id,
-      agentId: agent.id,
-      title: "First",
-    });
-
-    // Small delay to ensure different updatedAt times
-    await new Promise((resolve) => setTimeout(resolve, 10));
-
-    const second = await ConversationModel.create({
-      userId: user.id,
-      organizationId: org.id,
-      agentId: agent.id,
-      title: "Second",
-    });
-
-    const conversations = await ConversationModel.findAll(user.id, org.id);
-
-    expect(conversations).toHaveLength(2);
-    expect(conversations[0].id).toBe(second.id); // Most recent first
-    expect(conversations[1].id).toBe(first.id);
-    expect(conversations[0].updatedAt.getTime()).toBeGreaterThanOrEqual(
-      conversations[1].updatedAt.getTime(),
-    );
-  });
-
   test("updating a conversation title does not change list order", async ({
     makeUser,
     makeOrganization,

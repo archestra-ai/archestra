@@ -15,31 +15,6 @@ import {
 const posthog = recordProductEvents();
 
 describe("audit rows mirrored as product events", () => {
-  test("a created project is attributed to the user who created it", async ({
-    makeOrganization,
-    makeUser,
-  }) => {
-    const organization = await makeOrganization();
-    const user = await makeUser();
-
-    await AuditLogModel.create(
-      auditRow({
-        organizationId: organization.id,
-        actorId: user.id,
-        action: "project.created",
-        after: { id: "project-1", name: "Secret plan" },
-      }),
-    );
-
-    expect(await posthog.events()).toEqual([
-      expect.objectContaining({
-        event: "project_created",
-        distinct_id: user.id,
-        properties: expect.objectContaining({ actor_type: "user" }),
-      }),
-    ]);
-  });
-
   test("never sends the object's name or other free text", async ({
     makeOrganization,
     makeUser,

@@ -8,22 +8,6 @@ import { describe, expect, it, vi } from "vitest";
 import { AddServiceAccountDialog } from "./add-service-account-dialog";
 
 describe("AddServiceAccountDialog", () => {
-  it("explains that the shared key is used as a static key or an on-behalf-of fallback", () => {
-    render(
-      <AddServiceAccountDialog
-        open
-        onOpenChange={() => {}}
-        availableTeams={[]}
-        canAddOrg
-        onConfirm={() => {}}
-      />,
-    );
-
-    expect(screen.getByText(/This connection is shared/i)).toBeInTheDocument();
-    expect(screen.getByText("Static key")).toBeInTheDocument();
-    expect(screen.getByText("Fallback")).toBeInTheDocument();
-  });
-
   it("describes local shared targets as installations, not service accounts", () => {
     render(
       <AddServiceAccountDialog

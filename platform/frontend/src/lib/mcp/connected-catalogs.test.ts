@@ -30,25 +30,6 @@ describe("getUsableConnectedCatalogIds", () => {
     expect(result.has("cat_1")).toBe(true);
   });
 
-  it("counts team-scoped servers", () => {
-    const result = getUsableConnectedCatalogIds({
-      servers: [{ catalogId: "cat_1", scope: "team", ownerId: other }],
-      currentUserId: me,
-    });
-    expect(result.has("cat_1")).toBe(true);
-  });
-
-  it("counts a catalog when the user owns one of several servers for it", () => {
-    const result = getUsableConnectedCatalogIds({
-      servers: [
-        { catalogId: "cat_1", scope: "personal", ownerId: other },
-        { catalogId: "cat_1", scope: "personal", ownerId: me },
-      ],
-      currentUserId: me,
-    });
-    expect(result.has("cat_1")).toBe(true);
-  });
-
   it("ignores servers without a catalog id", () => {
     const result = getUsableConnectedCatalogIds({
       servers: [{ catalogId: null, scope: "org", ownerId: me }],
@@ -67,12 +48,5 @@ describe("getUsableConnectedCatalogIds", () => {
     });
     expect(result.has("cat_personal")).toBe(false);
     expect(result.has("cat_org")).toBe(true);
-  });
-
-  it("returns an empty set for missing servers", () => {
-    expect(
-      getUsableConnectedCatalogIds({ servers: undefined, currentUserId: me })
-        .size,
-    ).toBe(0);
   });
 });

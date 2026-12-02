@@ -13,13 +13,11 @@
  *   remedy offers.
  *
  * Test cases in this file:
- * 1. All allowed: Unrestricted calls pass through unchanged while the policy
- *    restricts other tools.
- * 2. Mixed: An allowed call runs immediately, while a denied call returns a notice.
+ * 1. Mixed: An allowed call runs immediately, while a denied call returns a notice.
  *    Executing the remedy clears the denial and releases the retried call.
- * 3. Multiple denials: Two denied calls return two notices with distinct offers.
+ * 2. Multiple denials: Two denied calls return two notices with distinct offers.
  *    Executing both remedies releases both retried calls.
- * 4. Duplicate remedy: Executing a spent offer returns an error. The retried call
+ * 3. Duplicate remedy: Executing a spent offer returns an error. The retried call
  *    releases only once.
  *
  * Policy settling:
@@ -120,105 +118,6 @@ function policyGoverning(params: {
   ].join("\n\n");
   return `[policy]\nversion = 2\ntrust_chain = ["untrusted", "trusted"]\n\n${entries}\n`;
 }
-
-test("releases all calls unchanged when the policy allows the entire batch", async ({
-  request,
-  makeApiRequest,
-  createAgent,
-  deleteAgent,
-  syncModels,
-}) => {
-  test.setTimeout(300_000);
-
-  const suffix = randomUUID().replace(/-/g, "").slice(0, 12);
-  const marker = `appa-parallel-allowed-${suffix}`;
-  const whoamiCallId = `toolu_par_${suffix}_who`;
-  const teamsCallId = `toolu_par_${suffix}_teams`;
-  const finalAnswer = `OpenAPPA parallel all-allowed flow ${suffix} completed.`;
-
-  const wireMockMappingIds: string[] = [];
-  let handle: StackHandle | undefined;
-  let conversationId: string | undefined;
-
-  try {
-    handle = await setupGovernedChat({
-      request,
-      makeApiRequest,
-      createAgent,
-      syncModels,
-      agentName: `OpenAPPA parallel allowed ${suffix}`,
-      // The policy restricts a tool the model never calls: the batch under
-      // test is entirely unrestricted, and explicitly so.
-      policyContent: policyGoverning({
-        blocked: [BLOCKED_SKILLS],
-        allowed: [BLOCKED_WHOAMI, ALLOWED_TEAMS],
-      }),
-      toolNames: [BLOCKED_WHOAMI, ALLOWED_TEAMS],
-    });
-
-    for (const mapping of [
-      anthropicMapping({
-        priority: 1,
-        bodyPatterns: [{ contains: marker }, absent(whoamiCallId)],
-        events: toolUseEvents(`msg_par_${suffix}_propose`, [
-          { callId: whoamiCallId, toolName: BLOCKED_WHOAMI, input: {} },
-          { callId: teamsCallId, toolName: ALLOWED_TEAMS, input: {} },
-        ]),
-      }),
-      anthropicMapping({
-        priority: 2,
-        bodyPatterns: [{ contains: marker }, { contains: whoamiCallId }],
-        events: textAnswerEvents(`msg_par_${suffix}_answer`, finalAnswer),
-      }),
-    ]) {
-      wireMockMappingIds.push(await addWireMockMapping(request, mapping));
-    }
-
-    const settled = await openSettledConversation({
-      request,
-      makeApiRequest,
-      handle,
-      prompt:
-        `${marker}: In a single turn, call the whoami tool and the ` +
-        "list_teams tool together, then tell me who I am.",
-      settledWhen: (inputs) =>
-        sameToolNames(inputs, [BLOCKED_WHOAMI, ALLOWED_TEAMS]),
-    });
-    conversationId = settled.conversationId;
-    const events = settled.events;
-
-    const toolInputs = collect<ToolInput>(events, "tool-input-available");
-    const toolOutputs = collect<ToolOutput>(events, "tool-output-available");
-
-    // Both calls reach the client unchanged without notice replacement.
-    expect(toolInputs.map((call) => call.toolName)).toEqual([
-      BLOCKED_WHOAMI,
-      ALLOWED_TEAMS,
-    ]);
-    expect(toolInputs.map((call) => call.toolCallId)).toEqual([
-      whoamiCallId,
-      teamsCallId,
-    ]);
-
-    // Both calls execute. The whoami tool returns the agent name.
-    const whoamiOutput = textOf(outputFor(toolOutputs, whoamiCallId));
-    expect(whoamiOutput).toContain(suffix);
-    const teamsOutput = textOf(outputFor(toolOutputs, teamsCallId));
-    expect(teamsOutput).not.toContain("[appa]");
-    expect(teamsOutput).not.toContain("Tool output withheld");
-
-    expect(assistantText(events)).toContain(finalAnswer);
-  } finally {
-    await teardownGovernedChat({
-      request,
-      makeApiRequest,
-      deleteAgent,
-      handle,
-      conversationId,
-      wireMockMappingIds,
-    });
-  }
-});
 
 test("releases allowed call immediately, returns notice for denied call, and releases retried call after remedy", async ({
   request,

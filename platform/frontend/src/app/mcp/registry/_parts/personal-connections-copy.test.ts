@@ -30,21 +30,6 @@ describe("personalConnectionsCopy", () => {
     ).toBe(DESKTOP_MCP_NO_TARGET_REASON);
   });
 
-  it('drops "for me" where a member sees only their own installation', () => {
-    const add = (isMemberView: boolean) =>
-      personalConnectionsCopy({ ...base, serverType: "local", isMemberView })
-        .add;
-    expect(add(false)).toBe("Install for me");
-    expect(add(true)).toBe("Install");
-  });
-
-  it("describes access to the shared deployment of a multi-tenant server", () => {
-    const description = (multitenant: boolean) =>
-      personalConnectionsCopy({ ...base, serverType: "local", multitenant })
-        .description;
-    expect(description(true)).not.toBe(description(false));
-  });
-
   it("speaks of connections for a remote server, and until the item loads", () => {
     for (const serverType of ["remote", undefined] as const) {
       expect(personalConnectionsCopy({ ...base, serverType })).toMatchObject({

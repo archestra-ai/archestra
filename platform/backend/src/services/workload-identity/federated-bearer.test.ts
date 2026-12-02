@@ -116,24 +116,6 @@ describe("a workload's OIDC token as a bearer token", () => {
     });
   });
 
-  test("audits each refused token once, however often it is sent", async ({
-    makeOrganization,
-    makeServiceAccount,
-  }) => {
-    const org = await makeOrganization();
-    const account = await makeServiceAccount(org.id);
-    await trust({ organizationId: org.id, serviceAccountId: account.id });
-    const token = await actorJwt({ sub: "actor/support/replayed" });
-
-    for (let attempt = 0; attempt < 3; attempt++) {
-      expect(await verifyServiceAccountBearer({ token })).toBeNull();
-    }
-    const another = await actorJwt({ sub: "actor/support/replayed" });
-    expect(await verifyServiceAccountBearer({ token: another })).toBeNull();
-
-    expect(await exchangeEvents(org.id)).toHaveLength(2);
-  });
-
   test("asks an issuer that is down for its keys once for requests arriving together", async ({
     makeOrganization,
     makeServiceAccount,

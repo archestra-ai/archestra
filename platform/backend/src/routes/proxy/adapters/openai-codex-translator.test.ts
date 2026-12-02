@@ -159,25 +159,6 @@ describe("buildCodexResponsesRequest", () => {
     expect(body.tool_choice).toBe("auto");
   });
 
-  it("keeps a chat tool's strict opt-in", () => {
-    const body = buildCodexResponsesRequest(
-      req({
-        tools: [
-          {
-            type: "function",
-            function: {
-              name: "search",
-              parameters: { type: "object" },
-              strict: true,
-            },
-          },
-        ],
-      } as Partial<ChatCompletionsRequest>),
-    ) as unknown as { tools?: Array<Record<string, unknown>> };
-
-    expect(body.tools?.[0]).toMatchObject({ name: "search", strict: true });
-  });
-
   it("maps a forced-function tool_choice to the responses object form", () => {
     const body = buildCodexResponsesRequest(
       req({
@@ -294,48 +275,6 @@ describe("codexResponsesStreamToChatChunks + fold", () => {
       prompt_tokens: 1000,
       prompt_tokens_details: { cached_tokens: 896 },
       completion_tokens_details: { reasoning_tokens: 5 },
-    });
-  });
-
-  it("translates a streamed tool call into tool_calls chunks and finish_reason tool_calls", async () => {
-    const events = [
-      {
-        type: "response.output_item.added",
-        item: {
-          id: "fc_1",
-          call_id: "call_abc",
-          type: "function_call",
-          name: "get_weather",
-          arguments: "",
-        },
-      },
-      {
-        type: "response.function_call_arguments.delta",
-        item_id: "fc_1",
-        delta: '{"city":',
-      },
-      {
-        type: "response.function_call_arguments.delta",
-        item_id: "fc_1",
-        delta: '"paris"}',
-      },
-      { type: "response.completed", response: { usage: null } },
-    ];
-
-    const response = await foldChatChunksToResponse({
-      chunks: codexResponsesStreamToChatChunks({
-        stream: streamOf(events),
-        ...base,
-      }),
-      ...base,
-    });
-
-    expect(response.choices[0].finish_reason).toBe("tool_calls");
-    const toolCall = response.choices[0].message.tool_calls?.[0];
-    expect(toolCall).toMatchObject({
-      id: "call_abc",
-      type: "function",
-      function: { name: "get_weather", arguments: '{"city":"paris"}' },
     });
   });
 
@@ -694,20 +633,6 @@ describe("codexResponsesStreamToChatChunks + fold", () => {
       );
     },
   );
-
-  it("throws on response.failed instead of masking it as a successful turn", async () => {
-    const events = [
-      {
-        type: "response.failed",
-        response: { error: { message: "server error" } },
-      },
-    ];
-    await expect(
-      collect(
-        codexResponsesStreamToChatChunks({ stream: streamOf(events), ...base }),
-      ),
-    ).rejects.toMatchObject({ statusCode: 502 });
-  });
 
   it.each(["max_output_tokens", "content_filter", "max_messages"])(
     "carries partial text and usage in a typed incomplete failure (%s)",

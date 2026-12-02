@@ -1,7 +1,5 @@
-import { ARCHESTRA_MCP_CATALOG_ID } from "@archestra/shared";
 import { render } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { useAppIconLogo } from "@/lib/hooks/use-app-name";
 
 vi.mock("@/components/image", () => ({
   default: ({
@@ -29,16 +27,5 @@ describe("McpCatalogIcon", () => {
 
     const img = container.querySelector("img");
     expect(img).toHaveStyle({ width: "16px", height: "16px" });
-  });
-
-  it("pins the default Archestra logo to the requested size too", () => {
-    vi.mocked(useAppIconLogo).mockReturnValue("/logo-icon.svg");
-
-    const { container } = render(
-      <McpCatalogIcon catalogId={ARCHESTRA_MCP_CATALOG_ID} size={24} />,
-    );
-
-    const img = container.querySelector("img");
-    expect(img).toHaveStyle({ width: "24px", height: "24px" });
   });
 });

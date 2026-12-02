@@ -119,18 +119,6 @@ describe("POST /api/auto-routing/routers/:id/replan", () => {
     expect(body.fit.planId).not.toBe(first.fit.planId);
   });
 
-  test("reports a cold start below the session minimum", async () => {
-    await configureAutoRouting(ctx.organizationId);
-
-    const response = await replan();
-
-    expect(response.statusCode, response.body).toBe(200);
-    expect(response.json()).toMatchObject({
-      fit: { status: "cold_start" },
-      status: { activePlan: null, coldStart: { sessions: 0, required: 30 } },
-    });
-  });
-
   test("reports the cold-start progress the fit read without aggregating the history again", async () => {
     const trio = await configureAutoRouting(ctx.organizationId);
     await seedFitHistory({

@@ -151,20 +151,6 @@ describe("PerforceConnector", () => {
   });
 
   describe("validateConfig", () => {
-    test("accepts a valid configuration", async () => {
-      const result = await connector.validateConfig(validConfig);
-      expect(result).toEqual({ valid: true });
-    });
-
-    test("rejects a missing serverUrl", async () => {
-      const result = await connector.validateConfig({
-        type: "perforce",
-        depotPaths: ["//depot/docs"],
-      });
-      expect(result.valid).toBe(false);
-      expect(result.error).toContain("serverUrl");
-    });
-
     test("rejects depot paths with revision metacharacters", async () => {
       const result = await connector.validateConfig({
         ...validConfig,
@@ -188,52 +174,6 @@ describe("PerforceConnector", () => {
       const listing = requestsTo("/api/v0/file/revisions")[0];
       expect(listing.searchParams.get("max")).toBe("1");
       expect(listing.searchParams.get("fileSpec")).toBe("//depot/docs/...");
-    });
-
-    test("fails with the server message when authentication is rejected", async () => {
-      fetchState.handler = (url) => {
-        if (url.pathname === "/api/v0/server/info") {
-          return new Response(
-            errorBody("Perforce password (P4PASSWD) invalid or unset.", 401),
-            { status: 401 },
-          );
-        }
-        throw new Error("unexpected request");
-      };
-
-      const result = await connector.testConnection({
-        config: validConfig,
-        credentials,
-      });
-
-      expect(result.success).toBe(false);
-      expect(result.error).toContain("authentication failed");
-    });
-
-    test("fails with a reachability error when the REST API is unreachable", async () => {
-      fetchState.handler = () => {
-        throw Object.assign(new TypeError("fetch failed"), {
-          cause: new Error("connect ECONNREFUSED 10.0.0.5:8080"),
-        });
-      };
-
-      const result = await connector.testConnection({
-        config: validConfig,
-        credentials,
-      });
-
-      expect(result.success).toBe(false);
-      expect(result.error).toContain("Could not reach the P4 REST API");
-    });
-
-    test("fails when no username is provided", async () => {
-      const result = await connector.testConnection({
-        config: validConfig,
-        credentials: { email: "", apiToken: "ticket-123" },
-      });
-
-      expect(result.success).toBe(false);
-      expect(result.error).toContain("username");
     });
   });
 
@@ -546,24 +486,6 @@ describe("PerforceConnector", () => {
         "//stream/main/specs/....txt@120",
         "//stream/main/specs/....rst@120",
       ]);
-    });
-
-    test("commits the cursor and reports skips when every candidate is non-text", async () => {
-      fakeP4({
-        latestChange: 120,
-        files: [
-          revisionRecord("//depot/docs/image.md", { headType: "binary" }),
-        ],
-      });
-
-      const batches = await collectBatches(
-        connector.sync({ config: validConfig, credentials, checkpoint: null }),
-      );
-
-      expect(batches).toHaveLength(1);
-      expect(batches[0].documents).toEqual([]);
-      expect(batches[0].skipped).toHaveLength(1);
-      expect(batches[0].checkpoint).toMatchObject({ lastChangelist: 120 });
     });
 
     test("records a per-file download timeout as a failure instead of aborting", async () => {

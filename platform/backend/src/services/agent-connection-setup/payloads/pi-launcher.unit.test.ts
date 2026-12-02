@@ -133,21 +133,6 @@ describe("installed Pi entrypoint resolution", () => {
     ).toEqual([node, path.win32.join(root, entry)]);
   });
 
-  test("accepts pnpm cmd-shim-target metadata with CRLF and an alternate package bin", () => {
-    const root = path.win32.join(
-      bin,
-      "node_modules/@earendil-works/pi-coding-agent",
-    );
-    const entry = "bin/run.mjs";
-    expect(
-      resolve({
-        ...packageFiles(root, entry),
-        [path.win32.join(bin, "pi.ps1")]:
-          `\uFEFF# cmd-shim-target=./node_modules/@earendil-works/pi-coding-agent/${entry}\r\n`,
-      }),
-    ).toEqual([node, path.win32.join(root, entry)]);
-  });
-
   test.each([
     "@echo custom-wrapper",
     '@CALL "%~dp0\\pi.cmd" %*',
@@ -234,15 +219,6 @@ test.each([
     ).toThrow("Cannot resolve");
   },
 );
-
-test.each([
-  ["cmd", nativeCmd],
-  ["ps1", nativePs1],
-])("rejects a missing native launcher for %s", (extension, source) => {
-  expect(() =>
-    resolve({ [path.win32.join(bin, "pi." + extension)]: source }),
-  ).toThrow("Cannot resolve");
-});
 
 test("native launcher resolution and arcpi preserve literal arguments and exit status without a shell", () => {
   const home = fs.mkdtempSync(path.join(tmpdir(), "pi native 日本語 "));

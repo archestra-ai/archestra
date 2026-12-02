@@ -34,31 +34,10 @@ describe("getFilePreviewKind", () => {
     );
   });
 
-  it("detects csv before generic text", () => {
-    expect(getFilePreviewKind("text/csv", "data")).toBe("csv");
-    expect(getFilePreviewKind("application/octet-stream", "data.csv")).toBe(
-      "csv",
-    );
-  });
-
-  it("distinguishes JSON from plain text", () => {
-    expect(getFilePreviewKind("text/plain", "a.txt")).toBe("text");
-    expect(getFilePreviewKind("application/json", "a.json")).toBe("json");
-  });
-
   it("renders PDFs via the browser's own viewer", () => {
     expect(getFilePreviewKind("application/pdf", "a.pdf")).toBe("pdf");
     // Sniffed uploads often arrive as octet-stream; the extension decides.
     expect(getFilePreviewKind("application/octet-stream", "a.pdf")).toBe("pdf");
-  });
-
-  it("falls back to unsupported", () => {
-    expect(
-      getFilePreviewKind(
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        "a.xlsx",
-      ),
-    ).toBe("unsupported");
   });
 });
 

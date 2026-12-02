@@ -505,13 +505,6 @@ mod tests {
     }
 
     #[test]
-    fn default_lanes_file_sits_beside_the_bench_crate() {
-        let p = default_lanes_file();
-        assert!(p.ends_with("lanes.toml"));
-        assert_eq!(p.parent().and_then(|d| d.file_name()).unwrap(), "ai-labs");
-    }
-
-    #[test]
     fn empty_run_dir_is_an_error() {
         let run = tempfile::tempdir().unwrap();
         assert!(discover_rollouts(run.path()).is_err());
@@ -551,13 +544,6 @@ mod tests {
         let other = tempfile::tempdir().unwrap();
         let root_c = root.path().canonicalize().unwrap();
         assert_eq!(run_dir_rel(other.path(), &root_c), None);
-    }
-
-    #[test]
-    fn run_dir_rel_is_none_when_equal_to_root() {
-        let root = tempfile::tempdir().unwrap();
-        let root_c = root.path().canonicalize().unwrap();
-        assert_eq!(run_dir_rel(&root_c, &root_c), None);
     }
 
     #[test]

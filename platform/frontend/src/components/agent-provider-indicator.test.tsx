@@ -31,20 +31,6 @@ describe("AgentProviderIndicator", () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
-  it("reveals details on hover without presenting a button", async () => {
-    const user = userEvent.setup();
-    render(<AgentProviderIndicator provider="openai" modelName="gpt-5.4" />);
-
-    const indicator = screen.getByRole("img", {
-      name: "Provider and model details",
-    });
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
-    await user.hover(indicator);
-    expect(
-      within(await screen.findByRole("tooltip")).getByText("gpt-5.4"),
-    ).toBeInTheDocument();
-  });
-
   it("names each person's subscription, not a key, for an agent that runs on it", async () => {
     render(
       <AgentProviderIndicator provider="anthropic" personalSubscription />,

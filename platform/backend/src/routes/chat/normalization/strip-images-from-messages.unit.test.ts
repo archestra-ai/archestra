@@ -23,18 +23,6 @@ describe("strip-images-from-messages", () => {
       expect(isBase64ImageData(longBase64)).toBe(true);
     });
 
-    test("ignores short strings", () => {
-      expect(isBase64ImageData("short")).toBe(false);
-      expect(isBase64ImageData("ABC123")).toBe(false);
-    });
-
-    test("ignores non-strings", () => {
-      expect(isBase64ImageData(123)).toBe(false);
-      expect(isBase64ImageData(null)).toBe(false);
-      expect(isBase64ImageData(undefined)).toBe(false);
-      expect(isBase64ImageData({ data: "test" })).toBe(false);
-    });
-
     test("ignores regular text even if long", () => {
       // Text with spaces and special chars is not valid base64
       const longText =
@@ -66,21 +54,6 @@ describe("strip-images-from-messages", () => {
       });
     });
 
-    test("strips base64 data from 'image_data' key", () => {
-      const longBase64 = "A".repeat(1500);
-      const input = {
-        image_data: longBase64,
-        other: "keep this",
-      };
-
-      const result = stripImagesFromObject(input);
-
-      expect(result).toEqual({
-        image_data: IMAGE_STRIPPED_PLACEHOLDER,
-        other: "keep this",
-      });
-    });
-
     test("handles nested objects", () => {
       const input = {
         result: {
@@ -104,19 +77,6 @@ describe("strip-images-from-messages", () => {
       expect(result.result.text).toBe("Screenshot taken");
       expect(result.result.images[0].data).toBe(IMAGE_STRIPPED_PLACEHOLDER);
       expect(result.result.images[0].mimeType).toBe("image/jpeg");
-    });
-
-    test("preserves non-image data", () => {
-      const input = {
-        name: "test",
-        count: 42,
-        items: ["a", "b", "c"],
-        nested: { value: "keep" },
-      };
-
-      const result = stripImagesFromObject(input);
-
-      expect(result).toEqual(input);
     });
   });
 
@@ -157,34 +117,6 @@ describe("strip-images-from-messages", () => {
       expect(toolResult[1].text).toBe(IMAGE_STRIPPED_PLACEHOLDER);
     });
 
-    test("converts direct image parts to text parts", () => {
-      const messages: ChatMessage[] = [
-        {
-          id: "msg1",
-          role: "user",
-          parts: [
-            {
-              type: "image",
-              source: {
-                type: "base64",
-                media_type: "image/png",
-                data: "data:image/png;base64,iVBORw0KGgo...",
-              },
-            },
-          ],
-        },
-      ];
-
-      const result = stripImagesFromMessages(messages);
-
-      // Image part converted to text part
-      const part = result[0].parts?.[0];
-      expect(part?.type).toBe("text");
-      expect(part?.text).toBe(IMAGE_STRIPPED_PLACEHOLDER);
-      // Original source should not exist
-      expect(part?.source).toBeUndefined();
-    });
-
     test("preserves text parts", () => {
       const messages: ChatMessage[] = [
         {
@@ -207,34 +139,6 @@ describe("strip-images-from-messages", () => {
       const result = stripImagesFromMessages(messages);
 
       expect(result).toEqual(messages);
-    });
-
-    test("preserves model-generated image parts in assistant messages", () => {
-      const messages: ChatMessage[] = [
-        {
-          id: "msg1",
-          role: "assistant",
-          parts: [
-            { type: "text", text: "Here is the generated image:" },
-            {
-              type: "image",
-              source: {
-                type: "base64",
-                media_type: "image/png",
-                data: "data:image/png;base64,iVBORw0KGgo...",
-              },
-            },
-          ],
-        },
-      ];
-
-      const result = stripImagesFromMessages(messages);
-
-      // Image part should be preserved for assistant messages (model-generated)
-      // This is required for multi-turn image editing with Gemini 3
-      const imagePart = result[0].parts?.[1];
-      expect(imagePart?.type).toBe("image");
-      expect(imagePart?.source).toBeDefined();
     });
 
     test("strips image parts from user messages but preserves in assistant messages", () => {

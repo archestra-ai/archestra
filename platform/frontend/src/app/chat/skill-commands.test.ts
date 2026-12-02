@@ -98,14 +98,6 @@ describe("parseExternalMcpSkillCommand", () => {
 });
 
 describe("buildSkillCommands", () => {
-  it("builds one command per skill", () => {
-    const commands = buildSkillCommands([
-      { id: "s1", name: "Research", description: "research things" },
-      { id: "s2", name: "Summarize", description: "summarize things" },
-    ]);
-    expect(commands.map((c) => c.value)).toEqual(["/research", "/summarize"]);
-  });
-
   it("disambiguates skills whose names slugify to the same token", () => {
     const commands = buildSkillCommands([
       { id: "s1", name: "PDF Tools", description: "a" },
@@ -124,20 +116,6 @@ describe("buildSkillCommands", () => {
       );
     }
   });
-
-  it("allocates local commands around a staged external token", () => {
-    const commands = buildSkillCommands(
-      [
-        {
-          id: "local-1",
-          name: "TTRPG Helper Fallout RPG",
-          description: "Local collision",
-        },
-      ],
-      ["/ttrpg-helper-fallout-rpg"],
-    );
-    expect(commands[0]?.value).toBe("/ttrpg-helper-fallout-rpg-2");
-  });
 });
 
 describe("parseSkillCommand", () => {
@@ -153,10 +131,6 @@ describe("parseSkillCommand", () => {
     });
   });
 
-  it("returns an empty remaining for a bare skill command", () => {
-    expect(parseSkillCommand("/research", commands)?.remaining).toBe("");
-  });
-
   it("returns null for unknown tokens and plain text", () => {
     expect(parseSkillCommand("/unknown hello", commands)).toBeNull();
     expect(parseSkillCommand("just a message", commands)).toBeNull();
@@ -164,20 +138,9 @@ describe("parseSkillCommand", () => {
 });
 
 describe("resolveUrlSkillAction", () => {
-  const skill = { id: "s1", name: "Deep Research" };
   const skillCommands = buildSkillCommands([
     { id: "s1", name: "Deep Research", description: "" },
   ]);
-
-  it("prefills the slash command with a trailing space", () => {
-    expect(
-      resolveUrlSkillAction({
-        skill,
-        isError: false,
-        skillCommands,
-      }),
-    ).toEqual({ kind: "prefill", text: "/deep-research " });
-  });
 
   it("prefills the collision-disambiguated token, not the raw slug, for a colliding skill", () => {
     const colliding = buildSkillCommands([

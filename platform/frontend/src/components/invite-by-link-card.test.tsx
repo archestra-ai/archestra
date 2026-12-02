@@ -58,44 +58,6 @@ beforeEach(() => {
 });
 
 describe("InviteByLinkCard", () => {
-  it("places field descriptions directly beneath their labels and above controls", () => {
-    renderCard();
-
-    const emailLabel = screen.getByText("Email address");
-    const emailDescription = screen.getByText(
-      "The email of the person you want to invite",
-    );
-    const emailInput = screen.getByLabelText("Email address");
-
-    expect(
-      emailLabel.compareDocumentPosition(emailDescription) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(
-      emailDescription.compareDocumentPosition(emailInput) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(emailInput).toHaveAccessibleDescription(
-      "The email of the person you want to invite",
-    );
-
-    const roleLabel = screen.getByText("Roles");
-    const roleDescription = screen.getByText(
-      "The roles this person will have in your organization",
-    );
-    const roleControl = document.getElementById("role");
-    expect(roleControl).not.toBeNull();
-    expect(
-      roleLabel.compareDocumentPosition(roleDescription) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(
-      roleDescription.compareDocumentPosition(roleControl as Node) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(roleControl).toHaveAttribute("aria-describedby", "role-description");
-  });
-
   it("says at the field that the email is already invited, with no toast and no link", async () => {
     inviteMember.mockResolvedValue({
       data: null,

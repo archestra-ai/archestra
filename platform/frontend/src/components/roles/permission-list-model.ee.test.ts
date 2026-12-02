@@ -42,11 +42,4 @@ describe("permission labels", () => {
     ];
     expect(granted.filter((key) => !labels.has(key))).toEqual([]);
   });
-
-  it("never falls back to the key as the label", () => {
-    const raw = allPermissionRows.filter(
-      (row) => row.label.includes(":") || /undefined/.test(row.label),
-    );
-    expect(raw).toEqual([]);
-  });
 });

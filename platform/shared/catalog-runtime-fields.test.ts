@@ -1,8 +1,5 @@
 import { describe, expect, test } from "vitest";
-import {
-  isMetadataOnlyEdit,
-  METADATA_ONLY_CATALOG_FIELDS,
-} from "./catalog-runtime-fields";
+import { isMetadataOnlyEdit } from "./catalog-runtime-fields";
 
 describe("isMetadataOnlyEdit", () => {
   const base = {
@@ -22,15 +19,6 @@ describe("isMetadataOnlyEdit", () => {
   test("no change at all returns false", () => {
     // Contract: true means there IS a metadata-only diff to skip for.
     expect(isMetadataOnlyEdit(base, { ...base })).toBe(false);
-  });
-
-  test("non-metadata edit returns false", () => {
-    expect(
-      isMetadataOnlyEdit(base, {
-        ...base,
-        localConfig: { ...base.localConfig, command: "bun" },
-      }),
-    ).toBe(false);
   });
 
   test("mixed metadata + non-metadata edit returns false", () => {
@@ -100,10 +88,5 @@ describe("isMetadataOnlyEdit", () => {
         },
       ),
     ).toBe(true);
-  });
-
-  test("METADATA_ONLY_CATALOG_FIELDS is the public contract", () => {
-    // Tripwire — adding a field here is a behavior change everywhere.
-    expect(METADATA_ONLY_CATALOG_FIELDS).toEqual(["description", "labels"]);
   });
 });

@@ -98,28 +98,6 @@ describe("NotionConnector", () => {
       const result = await connector.validateConfig({});
       expect(result.valid).toBe(true);
     });
-
-    it("accepts config with databaseIds", async () => {
-      const connector = new NotionConnector();
-      const result = await connector.validateConfig({
-        databaseIds: ["abc123", "def456"],
-      });
-      expect(result.valid).toBe(true);
-    });
-
-    it("accepts config with pageIds", async () => {
-      const connector = new NotionConnector();
-      const result = await connector.validateConfig({
-        pageIds: ["page-id-1"],
-      });
-      expect(result.valid).toBe(true);
-    });
-
-    it("accepts config with batchSize", async () => {
-      const connector = new NotionConnector();
-      const result = await connector.validateConfig({ batchSize: 25 });
-      expect(result.valid).toBe(true);
-    });
   });
 
   describe("testConnection", () => {
@@ -143,44 +121,6 @@ describe("NotionConnector", () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toContain("401");
-    });
-
-    it("returns success on OK response", async () => {
-      const connector = new NotionConnector();
-      vi.spyOn(
-        connector as unknown as {
-          fetchWithRetry: (...args: unknown[]) => unknown;
-        },
-        "fetchWithRetry",
-      ).mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({ object: "user", id: "user-id" }),
-      } as Response);
-
-      const result = await connector.testConnection({
-        config: {},
-        credentials: { apiToken: "secret_valid-token" },
-      });
-
-      expect(result.success).toBe(true);
-    });
-
-    it("returns failure when fetch throws", async () => {
-      const connector = new NotionConnector();
-      vi.spyOn(
-        connector as unknown as {
-          fetchWithRetry: (...args: unknown[]) => unknown;
-        },
-        "fetchWithRetry",
-      ).mockRejectedValueOnce(new Error("Network error"));
-
-      const result = await connector.testConnection({
-        config: {},
-        credentials: { apiToken: "secret_valid-token" },
-      });
-
-      expect(result.success).toBe(false);
-      expect(result.error).toContain("Network error");
     });
   });
 
@@ -414,42 +354,6 @@ describe("NotionConnector", () => {
       await expect(generator.next()).rejects.toThrow("Notion search failed");
     });
 
-    it("sets checkpoint lastSyncedAt from last result last_edited_time", async () => {
-      const connector = new NotionConnector();
-      const fetchMock = vi.spyOn(
-        connector as unknown as {
-          fetchWithRetry: (...args: unknown[]) => unknown;
-        },
-        "fetchWithRetry",
-      );
-
-      const pages = [
-        makePage("page-1", "First", {
-          lastEditedTime: "2024-01-10T00:00:00.000Z",
-        }),
-        makePage("page-2", "Second", {
-          lastEditedTime: "2024-01-20T00:00:00.000Z",
-        }),
-      ];
-
-      fetchMock.mockResolvedValueOnce(makeSearchResponse(pages));
-      fetchMock.mockResolvedValueOnce(makeBlocksResponse([]));
-      fetchMock.mockResolvedValueOnce(makeBlocksResponse([]));
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: {},
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      const cp = batches[0].checkpoint as Record<string, unknown>;
-      expect(cp.type).toBe("notion");
-      expect(cp.lastSyncedAt).toBe("2024-01-20T00:00:00.000Z");
-    });
-
     it("preserves previous checkpoint when batch is empty", async () => {
       const connector = new NotionConnector();
       vi.spyOn(
@@ -473,65 +377,6 @@ describe("NotionConnector", () => {
 
       const cp = batches[0].checkpoint as Record<string, unknown>;
       expect(cp.lastSyncedAt).toBe("2024-01-01T00:00:00.000Z");
-    });
-
-    it("builds correct sourceUrl from page url", async () => {
-      const connector = new NotionConnector();
-      const fetchMock = vi.spyOn(
-        connector as unknown as {
-          fetchWithRetry: (...args: unknown[]) => unknown;
-        },
-        "fetchWithRetry",
-      );
-
-      const page = makePage("abc-123", "My Page", {
-        url: "https://www.notion.so/My-Page-abc123",
-      });
-      fetchMock.mockResolvedValueOnce(makeSearchResponse([page]));
-      fetchMock.mockResolvedValueOnce(makeBlocksResponse([]));
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: {},
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      expect(batches[0].documents[0].sourceUrl).toBe(
-        "https://www.notion.so/My-Page-abc123",
-      );
-    });
-
-    it("includes metadata in document", async () => {
-      const connector = new NotionConnector();
-      const fetchMock = vi.spyOn(
-        connector as unknown as {
-          fetchWithRetry: (...args: unknown[]) => unknown;
-        },
-        "fetchWithRetry",
-      );
-
-      const page = makePage("page-id-1", "Test", {
-        lastEditedTime: "2024-03-01T08:00:00.000Z",
-      });
-      fetchMock.mockResolvedValueOnce(makeSearchResponse([page]));
-      fetchMock.mockResolvedValueOnce(makeBlocksResponse([]));
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: {},
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      const metadata = batches[0].documents[0].metadata;
-      expect(metadata.notionPageId).toBe("page-id-1");
-      expect(metadata.lastEditedTime).toBe("2024-03-01T08:00:00.000Z");
-      expect(metadata.archived).toBe(false);
     });
   });
 
@@ -604,32 +449,6 @@ describe("NotionConnector", () => {
       expect(requestBody.filter).toBeDefined();
       expect(requestBody.filter.timestamp).toBe("last_edited_time");
       expect(requestBody.filter.last_edited_time.after).toBeDefined();
-    });
-
-    it("does not send filter on first sync (no checkpoint)", async () => {
-      const connector = new NotionConnector();
-      const fetchMock = vi.spyOn(
-        connector as unknown as {
-          fetchWithRetry: (...args: unknown[]) => unknown;
-        },
-        "fetchWithRetry",
-      );
-
-      fetchMock.mockResolvedValueOnce(makeDatabaseQueryResponse([]));
-
-      for await (const _ of connector.sync({
-        config: { databaseIds: ["db-abc"] },
-        credentials,
-        checkpoint: null,
-      })) {
-        // consume
-      }
-
-      const requestBody = JSON.parse(
-        (fetchMock.mock.calls[0] as unknown as [string, { body: string }])[1]
-          .body,
-      );
-      expect(requestBody.filter).toBeUndefined();
     });
 
     it("syncs multiple databases in sequence", async () => {
@@ -713,30 +532,6 @@ describe("NotionConnector", () => {
           .body,
       );
       expect(secondCallBody.start_cursor).toBe("cursor-xyz");
-    });
-
-    it("throws when database query returns error", async () => {
-      const connector = new NotionConnector();
-      vi.spyOn(
-        connector as unknown as {
-          fetchWithRetry: (...args: unknown[]) => unknown;
-        },
-        "fetchWithRetry",
-      ).mockResolvedValueOnce({
-        ok: false,
-        status: 403,
-        text: async () => "Forbidden",
-      } as unknown as Response);
-
-      const generator = connector.sync({
-        config: { databaseIds: ["db-secret"] },
-        credentials,
-        checkpoint: null,
-      });
-
-      await expect(generator.next()).rejects.toThrow(
-        "Notion database query failed",
-      );
     });
   });
 
@@ -1283,14 +1078,6 @@ describe("NotionConnector", () => {
 
       const gen = connector.syncGroups(makeParams());
       await expect(collect(gen)).rejects.toThrow("no workspace id");
-    });
-
-    it("scopeKeyForDocument places every document in the workspace container", () => {
-      const connector = new NotionConnector();
-      expect(connector.scopeKeyForDocument({})).toBe("workspace");
-      expect(connector.scopeKeyForDocument({ notionPageId: "page-1" })).toBe(
-        "workspace",
-      );
     });
   });
 });

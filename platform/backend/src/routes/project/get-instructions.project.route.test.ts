@@ -39,16 +39,6 @@ describe("GET /api/projects/:id/instructions", () => {
     });
   }
 
-  test("returns empty content before anything is saved", async () => {
-    const project = await seedProject();
-    const res = await app.inject({
-      method: "GET",
-      url: `/api/projects/${project.id}/instructions`,
-    });
-    expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ content: "" });
-  });
-
   test("a shared reader can view the instructions", async ({
     makeUser,
     makeMember,

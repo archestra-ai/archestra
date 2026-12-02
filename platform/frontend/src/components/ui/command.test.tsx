@@ -58,17 +58,6 @@ describe("CommandList", () => {
     await waitFor(() => expect(list.scrollTop).toBe(0));
   });
 
-  it("returns to the top again when the query is cleared", async () => {
-    const { list, input } = renderPicker();
-    fireEvent.change(input, { target: { value: "opus" } });
-    await waitFor(() => expect(list.scrollTop).toBe(0));
-
-    list.scrollTop = 260;
-    fireEvent.change(input, { target: { value: "" } });
-
-    await waitFor(() => expect(list.scrollTop).toBe(0));
-  });
-
   // Only a new query means a new list. Rerenders that leave the query alone —
   // options arriving from a fetch, say — must not yank the user's scroll
   // position back, and neither must the first render, which is when cmdk

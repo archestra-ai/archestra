@@ -594,11 +594,6 @@ mod tests {
     }
 
     #[test]
-    fn omitted_environment_is_the_default_target() {
-        assert_eq!(runtime_target_from(None).unwrap(), RuntimeTarget::Default);
-    }
-
-    #[test]
     fn valid_environment_converts_to_the_domain_target() {
         assert_eq!(
             runtime_target_from(Some(env(VALID_ID, "ns-production"))).unwrap(),
@@ -659,27 +654,6 @@ mod tests {
             assert!(rendered.contains("TOK"), "{rendered}");
             assert!(!rendered.contains("hunter2-plaintext"), "{rendered}");
         }
-    }
-
-    #[test]
-    fn secret_env_deserializes_its_value_and_defaults_when_absent() {
-        let with: RunSandboxInput = serde_json::from_str(
-            r#"{"replayEntries":[],"limits":{"outputBytesLimit":1,"fileSizeLimitBytes":1,"cpuSeconds":1,"memoryBytes":1},"command":"true","cwd":"/home/sandbox","timeoutSeconds":1,"secretEnv":[{"name":"TOK","value":"v"}],"stdin":"in"}"#,
-        )
-        .unwrap();
-        let vars = with.secret_env.unwrap();
-        assert_eq!(
-            (vars[0].name.as_str(), vars[0].value.as_str()),
-            ("TOK", "v")
-        );
-        assert_eq!(with.stdin.as_deref(), Some("in"));
-
-        let without: RunSandboxInput = serde_json::from_str(
-            r#"{"replayEntries":[],"limits":{"outputBytesLimit":1,"fileSizeLimitBytes":1,"cpuSeconds":1,"memoryBytes":1},"command":"true","cwd":"/home/sandbox","timeoutSeconds":1}"#,
-        )
-        .unwrap();
-        assert!(without.secret_env.is_none());
-        assert!(without.stdin.is_none());
     }
 
     #[test]

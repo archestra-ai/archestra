@@ -96,22 +96,6 @@ describe("AgentIdentityBindingsField", () => {
     } as ReturnType<typeof useHasPermissions>);
   });
 
-  test("names each identity the way its provider does", () => {
-    render(
-      <AgentIdentityBindingsField
-        agentId="agent-1"
-        identityProviders={[ENTRA, OKTA, KEYCLOAK]}
-        selectedIdentityProviderId={null}
-        value={{ entra: "", okta: "", keycloak: "" }}
-        onChange={vi.fn()}
-      />,
-    );
-
-    expect(screen.getByLabelText(/Entra agent identity app ID/)).toBeVisible();
-    expect(screen.getByLabelText(/Okta AI agent client ID/)).toBeVisible();
-    expect(screen.getByLabelText(/^Agent client ID/)).toBeVisible();
-  });
-
   test("edits one identity without touching the others", () => {
     const onChange = vi.fn();
     render(

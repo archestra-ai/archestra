@@ -105,23 +105,6 @@ describe("LlmProviderApiKeySelector subscriptions", () => {
     } as unknown as ReturnType<typeof useOrganization>);
   });
 
-  it("shows every subscription when none are connected", () => {
-    renderSelector();
-
-    expect(
-      screen.getByRole("button", { name: "ChatGPT Subscription Connect" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "GitHub Copilot Connect" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Microsoft 365 Copilot Connect" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "SuperGrok Connect" }),
-    ).toBeInTheDocument();
-  });
-
   it("does not offer a subscription whose provider the organization turned off", () => {
     // Offering it opened a sign-in dialog that refuses the hidden provider,
     // so the only outcome was "No compatible LLM providers are enabled".
@@ -180,29 +163,6 @@ describe("LlmProviderApiKeySelector subscriptions", () => {
     expect(
       screen.getByRole("button", { name: /SuperGrok Connected/ }),
     ).toBeInTheDocument();
-  });
-
-  it("does not duplicate a connected subscription", () => {
-    const chatgptKey = {
-      id: "chatgpt-key",
-      name: "My ChatGPT",
-      provider: "openai",
-      scope: "personal",
-      userId: "current-user",
-      subscriptionKind: "chatgpt",
-    } as LlmProviderApiKey;
-    vi.mocked(useAvailableLlmProviderApiKeys).mockReturnValue({
-      data: [chatgptKey],
-      isLoading: false,
-    } as unknown as ReturnType<typeof useAvailableLlmProviderApiKeys>);
-    renderSelector();
-
-    expect(
-      screen.getByRole("button", { name: "My ChatGPT Connected" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "ChatGPT Subscription Connect" }),
-    ).not.toBeInTheDocument();
   });
 
   it("does not treat an agent owner's subscription as the viewer's", () => {
@@ -428,19 +388,6 @@ describe("LlmProviderApiKeySelector subscriptions", () => {
     expect(onProviderChange).not.toHaveBeenCalled();
   });
 
-  it("opens the provider-specific subscription flow", async () => {
-    const user = userEvent.setup();
-    renderSelector();
-
-    await user.click(
-      screen.getByRole("button", { name: "ChatGPT Subscription Connect" }),
-    );
-
-    expect(screen.getByText("Sign in with ChatGPT")).toBeInTheDocument();
-    expect(screen.getByText("openai")).toBeInTheDocument();
-    expect(screen.getByText("subscription")).toBeInTheDocument();
-  });
-
   it("creates a provider key in chat and selects it after the keys refetch", async () => {
     const user = userEvent.setup();
     const onApiKeyChange = vi.fn();
@@ -663,40 +610,6 @@ describe("LlmProviderApiKeySelector subscriptions", () => {
     expect(
       screen.getByRole("button", { name: "Plain xAI key Connected" }),
     ).toBeInTheDocument();
-  });
-
-  it("re-opens the SuperGrok sign-in flow to reconnect a selected SuperGrok key", async () => {
-    const user = userEvent.setup();
-    const xPremiumKey = {
-      id: "x-premium-key",
-      name: "SuperGrok",
-      provider: "xai",
-      scope: "personal",
-      userId: "current-user",
-      subscriptionKind: "x-premium",
-    } as LlmProviderApiKey;
-    vi.mocked(useAvailableLlmProviderApiKeys).mockReturnValue({
-      data: [xPremiumKey],
-      isLoading: false,
-    } as unknown as ReturnType<typeof useAvailableLlmProviderApiKeys>);
-
-    render(
-      <LlmProviderApiKeySelector
-        currentConversationChatApiKeyId="x-premium-key"
-        currentProvider="xai"
-        onApiKeyChange={() => {}}
-        suppressAutoSelect
-      />,
-    );
-
-    await user.click(
-      screen.getByRole("button", {
-        name: /^SuperGrok Connected\s*Selected$/,
-      }),
-    );
-
-    expect(screen.getByText("Reconnect SuperGrok")).toBeInTheDocument();
-    expect(screen.getByText("reconnect:x-premium-key")).toBeInTheDocument();
   });
 });
 

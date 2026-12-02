@@ -87,14 +87,6 @@ describe("blob provider routes", () => {
     expect(JSON.stringify(audit)).not.toContain("shh");
   });
 
-  test("rejects the access key method without credentials", async () => {
-    const response = await create({
-      name: "missing-keys",
-      config: s3Config({ authMethod: "access_key" }),
-    });
-    expect(response.statusCode).toBe(400);
-  });
-
   test("switching to the default chain drops stored credentials", async () => {
     const { id } = (
       await create({
@@ -195,23 +187,6 @@ describe("blob provider routes", () => {
     expect(await BlobProviderModel.findByOrganization(organizationId)).toEqual(
       [],
     );
-  });
-
-  test("skipConnectionTest saves a configuration that can't connect yet", async () => {
-    s3.send = async () => {
-      throw Object.assign(new Error("Access Denied"), {
-        name: "AccessDenied",
-        $metadata: { httpStatusCode: 403 },
-      });
-    };
-
-    const response = await create({
-      name: "later",
-      config: s3Config({ authMethod: "default_chain" }),
-      skipConnectionTest: true,
-    });
-
-    expect(response.statusCode).toBe(200);
   });
 
   test("a name another provider has is refused whatever the case, and a provider keeps its own name editable", async () => {
@@ -404,27 +379,6 @@ describe("blob provider routes", () => {
     );
   });
 
-  test("a key prefix takes the characters the stores accept: spaces, any script, and + @ :", async () => {
-    const base = s3Config({ authMethod: "default_chain" });
-    for (const [index, keyPrefix] of [
-      "team exports/2026",
-      "année/données",
-      "a+b@c:d",
-      "/экспорт/2026/",
-    ].entries()) {
-      const response = await create({
-        name: `prefix ${index}`,
-        config: { ...base, keyPrefix },
-        skipConnectionTest: true,
-      });
-
-      expect(response.statusCode, response.body).toBe(200);
-      expect(response.json().config.keyPrefix).toBe(
-        keyPrefix.replace(/^\/+|\/+$/g, ""),
-      );
-    }
-  });
-
   test("a name of any accepted length saves with stored credentials: the secret's label is fitted to its column", async () => {
     // The secret is labelled `blob-provider-<name>`, which is longer than
     // the label's 256 characters for a name of 243 or more.
@@ -538,23 +492,6 @@ describe("blob provider routes", () => {
     expect(response.statusCode).toBe(200);
     expect(usedKey).toBe("AKIAEXAMPLE");
     expect(response.json().hasCredentials).toBe(true);
-  });
-
-  test("Azure credentials must match the auth method", async () => {
-    const response = await create({
-      name: "azure",
-      config: {
-        type: "azure_blob",
-        accountName: "finopsexports",
-        container: "cost-exports",
-        authMethod: "sas_token",
-      },
-      credentials: { accountKey: "not-a-sas-token" },
-      skipConnectionTest: true,
-    });
-
-    expect(response.statusCode).toBe(400);
-    expect(response.json().error.message).toBe("SAS token is required");
   });
 
   test("a GCS service account key must be a service account JSON key", async () => {

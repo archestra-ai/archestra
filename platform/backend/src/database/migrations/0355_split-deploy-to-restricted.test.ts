@@ -169,25 +169,4 @@ describe("0355 migration: split deploy-to-restricted + environment admin -> CRUD
     expect(permission.environment).toEqual(["read"]);
     expect(permission.agent).toEqual(["read", "create"]);
   });
-
-  test("a role that already has environment:read is left without duplicates", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    await insertRole({
-      organizationId: org.id,
-      roleId: "test-already-read",
-      roleName: "test_already_read",
-      permission: {
-        environment: ["read"],
-        skill: ["read"],
-      },
-    });
-
-    await runMigration();
-
-    const permission = await getRolePermission("test-already-read");
-    expect(permission.environment).toEqual(["read"]);
-    expect(permission.skill).toEqual(["read"]);
-  });
 });

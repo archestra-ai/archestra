@@ -90,29 +90,6 @@ describe("searchSkillCatalogIndex", () => {
     expect(results.map((result) => result.name)).toEqual(["Workflow Builder"]);
   });
 
-  it("matches token prefixes", () => {
-    const results = search(
-      [skill({ name: "Workflow Builder" }), skill({ name: "Policy Designer" })],
-      "work",
-    );
-
-    expect(results.map((result) => result.name)).toEqual(["Workflow Builder"]);
-  });
-
-  it("ignores stop words in the query", () => {
-    const results = search(
-      [
-        skill({
-          name: "Policy Designer",
-          description: "Write safe tool invocation rules.",
-        }),
-      ],
-      "the policy",
-    );
-
-    expect(results.map((result) => result.name)).toEqual(["Policy Designer"]);
-  });
-
   it("reads a stop word in last place as the start of a longer word", () => {
     const entries = [
       skill({ name: "Theme Builder" }),

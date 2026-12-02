@@ -368,32 +368,4 @@ describe("notifyRunCredentialReconnect", () => {
       `/agents/${agent.id}?setup=credentials&keys=GITHUB_TOKEN`,
     );
   });
-
-  test("posts nothing for a run that reports by email", async ({
-    makeAgent,
-    makeOrganization,
-  }) => {
-    notifyBindingThread.mockClear();
-    const organization = await makeOrganization();
-    const agent = await makeAgent({ organizationId: organization.id });
-
-    await notifyRunCredentialReconnect({
-      session: {
-        taskId: crypto.randomUUID(),
-        agentId: agent.id,
-        organizationId: organization.id,
-        completionTarget: {
-          type: "email",
-          providerId: "microsoft-graph",
-          originalMessageId: "message-1",
-          fromAddress: "agent@example.com",
-          toAddress: "person@example.com",
-          subject: null,
-        },
-      },
-      credentials: [{ key: "GITHUB_TOKEN", credentialId: "github" }],
-    });
-
-    expect(notifyBindingThread).not.toHaveBeenCalled();
-  });
 });

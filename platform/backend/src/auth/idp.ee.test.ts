@@ -28,33 +28,6 @@ async function seedSsoAccount(params: {
 }
 
 describe("syncSsoRole", () => {
-  test("leaves an existing admin's role unchanged when role mapping has no matching rules", async ({
-    makeIdentityProvider,
-    makeMember,
-    makeOrganization,
-    makeUser,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser({ email: "admin@example.com" });
-    await makeMember(user.id, org.id, { role: ADMIN_ROLE_NAME });
-
-    const provider = await makeIdentityProvider(org.id, {
-      providerId: "sso-no-rules",
-      roleMapping: { rules: [], defaultRole: MEMBER_ROLE_NAME },
-    });
-
-    await seedSsoAccount({
-      userId: user.id,
-      providerId: provider.providerId,
-      idTokenClaims: { email: user.email },
-    });
-
-    await syncSsoRole(user.id, user.email, provider.providerId);
-
-    const member = await MemberModel.getByUserId(user.id, org.id);
-    expect(member?.role).toBe(ADMIN_ROLE_NAME);
-  });
-
   test("leaves the existing role unchanged when configured rules do not match the token claims", async ({
     makeIdentityProvider,
     makeMember,

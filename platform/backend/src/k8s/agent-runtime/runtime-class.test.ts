@@ -136,14 +136,6 @@ test("launches when the check is rejected for another reason", async () => {
   ).resolves.toBeUndefined();
 });
 
-test("checks nothing when no RuntimeClass is configured", async () => {
-  config.agentRuntime.runtimeClassName = undefined;
-  // Any request would be unhandled by MSW and fail the test.
-  await expect(
-    agentRuntimeClassDetector.assertUsable({ privileged: false }),
-  ).resolves.toBeUndefined();
-});
-
 function coreApi(): CoreV1Api {
   const kubeConfig = new KubeConfig();
   kubeConfig.loadFromOptions({

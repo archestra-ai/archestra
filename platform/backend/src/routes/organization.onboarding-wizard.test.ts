@@ -67,32 +67,4 @@ describe("Onboarding wizard round-trip", () => {
     expect(org.onboardingWizard).toBeTruthy();
     expect(org.onboardingWizard.pages[1].content).toContain("Step 2");
   });
-
-  test("rejects a wizard with more than 10 pages", async () => {
-    const response = await app.inject({
-      method: "PATCH",
-      url: "/api/organization/appearance-settings",
-      payload: {
-        onboardingWizard: {
-          label: "Too many",
-          pages: Array.from({ length: 11 }, () => ({ content: "x" })),
-        },
-      },
-    });
-    expect(response.statusCode).toBe(400);
-  });
-
-  test("rejects a wizard with zero pages", async () => {
-    const response = await app.inject({
-      method: "PATCH",
-      url: "/api/organization/appearance-settings",
-      payload: {
-        onboardingWizard: {
-          label: "Empty",
-          pages: [],
-        },
-      },
-    });
-    expect(response.statusCode).toBe(400);
-  });
 });

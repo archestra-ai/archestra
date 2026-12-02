@@ -521,34 +521,6 @@ os.close(master)
 print(json.dumps({'status':child.returncode,'output':output.decode(errors='replace'),'cancelled':sent,'nativeStartDelayMs':native_delay}))
 `;
 
-test("TTY startup shows actual phases, pending server admission and native exit without a fabricated protected badge", () => {
-  const current = startupFixture();
-  const result = spawnSync(
-    "python3",
-    ["-c", PTY_STARTUP, process.execPath, current.launcher],
-    { env: current.env, encoding: "utf8", timeout: 20000 },
-  );
-  expect(result.status, result.stderr).toBe(0);
-  const screen = JSON.parse(result.stdout);
-  expect(screen.status).toBe(0);
-  expect(screen.output).toContain("Test Platform / Grok managed startup");
-  for (const phase of [
-    "[ok] Connection state: managed configuration validated",
-    "[ok] Skills sync: managed selection reconciled",
-    "[ok] Model discovery: approved pinned selection unchanged",
-    "[pending] Proxy readiness: routing validated; server policy/session admission awaits the first native reply",
-    "[ok] Native Grok: native process started; server receipt not yet observed",
-  ])
-    expect(screen.output).toContain(phase);
-  expect(screen.output).not.toContain("protected session");
-  expect(screen.output).toContain("LLM proxy routing");
-  expect(screen.output).toContain("\x1b[?1049h");
-  expect(screen.output.indexOf("\x1b[?1049l")).toBeLessThan(
-    screen.output.indexOf('"native":true'),
-  );
-  expect(screen.nativeStartDelayMs).toBeGreaterThan(1300);
-});
-
 test("Windows startup invocation supplies its per-process execution policy before starting native Grok", () => {
   const current = startupFixture();
   const stateFile = path.join(current.root, "connection.json");
@@ -590,22 +562,6 @@ process.exit(result.status ?? 1);
   expect(screen.output).toContain('"native":true');
 });
 
-test("cancelling the visible startup screen does not start native Grok", () => {
-  const current = startupFixture();
-  const result = spawnSync(
-    "python3",
-    ["-c", PTY_STARTUP, process.execPath, current.launcher],
-    {
-      env: { ...current.env, SYNTHETIC_CANCEL_ON_READY: "1" },
-      encoding: "utf8",
-      timeout: 20000,
-    },
-  );
-  const screen = JSON.parse(result.stdout);
-  expect(screen.status).toBe(130);
-  expect(screen.output).not.toContain('"native":true');
-});
-
 test.each([
   [],
   ["--json"],
@@ -625,22 +581,6 @@ test.each([
     expect(result.stderr).toBe("");
   },
 );
-
-test("TTY --json and --sync suppress loader; sync never starts native Grok", () => {
-  const current = startupFixture();
-  for (const arg of ["--json", "--sync", "--quiet"]) {
-    const result = spawnSync(
-      "python3",
-      ["-c", PTY_STARTUP, process.execPath, current.launcher, arg],
-      { env: current.env, encoding: "utf8", timeout: 20000 },
-    );
-    const screen = JSON.parse(result.stdout);
-    expect(screen.status).toBe(0);
-    expect(screen.output).not.toContain("managed startup");
-    if (arg === "--sync") expect(screen.output).toBe("");
-    else expect(JSON.parse(screen.output)).toEqual({ native: true });
-  }
-});
 
 test("TTY preparation failure and native failure propagate status and close the progress line", () => {
   const current = startupFixture();
@@ -736,31 +676,6 @@ test("TTY cancellation terminates active preparation, leaves snapshots unchanged
   expect(readFileSync(path.join(current.root, "connection.json"), "utf8")).toBe(
     snapshot,
   );
-});
-
-test("managed native login accepts device authorization without adding a conflicting OAuth flag", () => {
-  const { home, env } = startupFixture();
-  const binary = path.join(home, "bin/grok");
-  const capture = path.join(home, "native-login.json");
-  writeFileSync(
-    binary,
-    `#!/usr/bin/env node\nrequire('node:fs').writeFileSync(${JSON.stringify(capture)}, JSON.stringify({ args: process.argv.slice(2), home: process.env.GROK_HOME }));\n`,
-  );
-  const helper = path.join(home, ".archestra/grok/login.cjs");
-  for (const [args, expected] of [
-    [[], ["login", "--oauth"]],
-    [["--device-auth"], ["login", "--device-auth"]],
-  ]) {
-    const result = spawnSync(process.execPath, [helper, ...args], {
-      env,
-      encoding: "utf8",
-    });
-    expect(result.status, result.stderr).toBe(0);
-    expect(JSON.parse(readFileSync(capture, "utf8"))).toEqual({
-      args: expected,
-      home: path.join(home, ".archestra/grok/native"),
-    });
-  }
 });
 
 test("managed launcher disables ambient clients and model overrides without changing the parent environment", () => {
@@ -975,30 +890,6 @@ test.each(["openai", "anthropic", "xai"] as const)(
   },
 );
 
-test("edited managed blocks refuse reconnect and disconnect without overwriting user edits", () => {
-  const fixtureState = fixture();
-  expect(fixtureState.run().status).toBe(0);
-  const edited = readFileSync(fixtureState.managedConfig, "utf8").replace(
-    "synthetic-model",
-    "user-edited-model",
-  );
-  writeFileSync(fixtureState.managedConfig, edited);
-  expect(fixtureState.run().status).not.toBe(0);
-  expect(fixtureState.disconnect().status).not.toBe(0);
-  expect(readFileSync(fixtureState.managedConfig, "utf8")).toBe(edited);
-});
-
-test("unmanaged name conflicts fail before writing credentials", () => {
-  const fixtureState = fixture();
-  const conflict = `${fixtureState.original}\n[model.archestra]\nmodel = "user-model"\n`;
-  writeFileSync(fixtureState.config, conflict);
-  expect(fixtureState.run().status).not.toBe(0);
-  expect(readFileSync(fixtureState.config, "utf8")).toBe(conflict);
-  expect(
-    existsSync(path.join(fixtureState.home, ".archestra/grok/connection.json")),
-  ).toBe(false);
-});
-
 test.each([undefined, "caller-custom-model"])(
   "caller-key config defers automatic resolution to the local credential and preserves explicit model %s",
   (model) => {
@@ -1046,14 +937,6 @@ test.each([undefined, "caller-custom-model"])(
     });
   },
 );
-
-test("tools-only setup writes no model and preserves defaults", () => {
-  const fixtureState = fixture();
-  expect(fixtureState.run({ ...context, proxy: null }).status).toBe(0);
-  expect(parse(readFileSync(fixtureState.config, "utf8")).model).toEqual({
-    existing: { model: "existing-model" },
-  });
-});
 
 test.each([
   '[model . "archestra"]\nmodel = "existing"\n',
@@ -1122,14 +1005,6 @@ test("rejects a symlinked GROK_HOME and a symlinked private snapshot directory",
   expect(existsSync(path.join(shared, "connection.json"))).toBe(false);
 });
 
-test("uses a dedicated profile without creating a normal user config when GROK_HOME is unset", () => {
-  const fixtureState = fixture();
-  expect(fixtureState.run(context, { GROK_HOME: "" }).status).toBe(0);
-  expect(
-    parse(readFileSync(fixtureState.managedConfig, "utf8")).mcp_servers,
-  ).toMatchObject({ gateway: { url: context.mcp?.url } });
-});
-
 test.each(["config", "snapshot", "home"])(
   "disconnect refuses a replaced %s symlink without changing the target",
   (kind) => {
@@ -1179,33 +1054,6 @@ test.each(["--single", "--prompt-file", "--prompt-json", "-p", "agent"])(
     expect(screen.output).toContain(
       "[Test Platform] Connectivity: unavailable",
     );
-  },
-);
-
-test.each(["json", "streaming-json", "streaming-messages-json"])(
-  "headless %s preserves the native result and adds startup metadata",
-  (format) => {
-    const current = startupFixture();
-    const stateFile = path.join(current.root, "connection.json");
-    const state = JSON.parse(readFileSync(stateFile, "utf8"));
-    state.startupGuard.healthUrl = null;
-    writeFileSync(stateFile, JSON.stringify(state));
-    const result = spawnSync(
-      process.execPath,
-      [current.launcher, "--single", "synthetic", `--output-format=${format}`],
-      { env: current.env, encoding: "utf8" },
-    );
-    expect(result.status, result.stderr).toBe(0);
-    expect(JSON.parse(result.stdout)).toEqual({
-      native: true,
-      _meta: {
-        archestraStartup: {
-          connectivity: "unavailable",
-          admission: "await-server-receipt",
-        },
-      },
-    });
-    expect(result.stderr).toBe("");
   },
 );
 

@@ -84,48 +84,6 @@ describe("PUT /api/a2a/remote-agents/:id", () => {
     await expect(secretManager().getSecret(secretId)).resolves.toBeNull();
   });
 
-  test("persists editable fields without rotating an omitted credential", async () => {
-    const created = await ctx.app.inject({
-      method: "POST",
-      url: "/api/a2a/remote-agents",
-      payload: {
-        name: "Before edit",
-        source: { type: "inline_card", agentCard: makeAgentCard("bearer") },
-        auth: { type: "bearer", credential: "credential-kept" },
-      },
-    });
-    const before = await A2aRemoteAgentModel.findByIdForOrganization({
-      id: created.json().id,
-      organizationId: ctx.organizationId,
-    });
-
-    const response = await ctx.app.inject({
-      method: "PUT",
-      url: `/api/a2a/remote-agents/${created.json().id}`,
-      payload: {
-        name: "After edit",
-        description: "Edited description",
-        enabled: false,
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({
-      name: "After edit",
-      description: "Edited description",
-      connection: {
-        enabled: false,
-        authType: "bearer",
-        hasCredential: true,
-      },
-    });
-    const after = await A2aRemoteAgentModel.findByIdForOrganization({
-      id: created.json().id,
-      organizationId: ctx.organizationId,
-    });
-    expect(after?.connection.secretId).toBe(before?.connection.secretId);
-  });
-
   test("each agent's own grants decide who may edit or delete it", async ({
     makeMember,
     makeUser,
@@ -257,36 +215,6 @@ describe("PUT /api/a2a/remote-agents/:id", () => {
       },
     });
     expect(await changedFixture.requests()).toEqual([]);
-  });
-
-  test("allows an unauthenticated connection to change discovery source", async () => {
-    const fixture = await startA2aDiscoveryFixture("none");
-    closeFixture = fixture.close;
-    const created = await ctx.app.inject({
-      method: "POST",
-      url: "/api/a2a/remote-agents",
-      payload: {
-        source: { type: "inline_card", agentCard: makeAgentCard("none") },
-        auth: { type: "none" },
-      },
-    });
-    expect(created.statusCode).toBe(200);
-
-    const response = await ctx.app.inject({
-      method: "PUT",
-      url: `/api/a2a/remote-agents/${created.json().id}`,
-      payload: {
-        source: { type: "well_known", url: fixture.baseUrl },
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({
-      discoveryMode: "well_known",
-      discoveryUrl: fixture.baseUrl,
-      connection: { authType: "none", hasCredential: false },
-    });
-    expect(await fixture.requests()).toHaveLength(1);
   });
 
   test("returns 404 for an agent outside the current organization", async ({

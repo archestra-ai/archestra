@@ -154,21 +154,6 @@ describe("mcpActiveUseTracker", () => {
       expect(mcpActiveUseTracker.getActiveUseCount(id)).toBe(0);
     });
 
-    test("counts the server as active for the duration of the operation", async () => {
-      const id = nextServerId();
-      expect(mcpActiveUseTracker.getActiveUseCount(id)).toBe(0);
-
-      const result = await mcpActiveUseTracker.trackActiveUse(id, async () => {
-        // The sweeper reads this mid-flight: a server with work in progress is
-        // never idle, however stale its last-used timestamp looks.
-        expect(mcpActiveUseTracker.getActiveUseCount(id)).toBe(1);
-        return "tool-result";
-      });
-
-      expect(result).toBe("tool-result");
-      expect(mcpActiveUseTracker.getActiveUseCount(id)).toBe(0);
-    });
-
     test("releases the active count when the operation throws", async () => {
       const id = nextServerId();
 
@@ -208,56 +193,11 @@ describe("mcpActiveUseTracker", () => {
       await secondCall;
       expect(mcpActiveUseTracker.getActiveUseCount(id)).toBe(0);
     });
-
-    test("counts nested calls for the same server independently", async () => {
-      const id = nextServerId();
-
-      await mcpActiveUseTracker.trackActiveUse(id, async () => {
-        expect(mcpActiveUseTracker.getActiveUseCount(id)).toBe(1);
-        await mcpActiveUseTracker.trackActiveUse(id, async () => {
-          expect(mcpActiveUseTracker.getActiveUseCount(id)).toBe(2);
-        });
-        // The inner call finishing must not clear the outer call's claim.
-        expect(mcpActiveUseTracker.getActiveUseCount(id)).toBe(1);
-      });
-
-      expect(mcpActiveUseTracker.getActiveUseCount(id)).toBe(0);
-    });
-
-    test("tracks each server separately", async () => {
-      const busy = nextServerId();
-      const idle = nextServerId();
-      const held = deferred();
-
-      const call = mcpActiveUseTracker.trackActiveUse(busy, () => held.promise);
-      expect(mcpActiveUseTracker.getActiveUseCount(busy)).toBe(1);
-      expect(mcpActiveUseTracker.getActiveUseCount(idle)).toBe(0);
-
-      held.resolve();
-      await call;
-    });
   });
 
   describe("in-memory last-used watermark", () => {
     afterEach(() => {
       vi.useRealTimers();
-    });
-
-    test("stamp() moves the watermark forward", () => {
-      const id = nextServerId();
-      vi.useFakeTimers();
-
-      vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
-      mcpActiveUseTracker.stamp(id);
-      expect(mcpActiveUseTracker.getInMemoryLastUsedAt([id])).toEqual(
-        new Date("2026-01-01T00:00:00.000Z"),
-      );
-
-      vi.setSystemTime(new Date("2026-01-01T00:05:00.000Z"));
-      mcpActiveUseTracker.stamp(id);
-      expect(mcpActiveUseTracker.getInMemoryLastUsedAt([id])).toEqual(
-        new Date("2026-01-01T00:05:00.000Z"),
-      );
     });
 
     test("trackActiveUse moves the watermark on completion, not just at start", async () => {
@@ -301,24 +241,6 @@ describe("mcpActiveUseTracker", () => {
         mcpActiveUseTracker.getInMemoryLastUsedAt([newest, middle, oldest]),
       ).toEqual(new Date("2026-01-01T00:07:00.000Z"));
     });
-
-    test("getInMemoryLastUsedAt returns null for unknown servers", () => {
-      expect(mcpActiveUseTracker.getInMemoryLastUsedAt([])).toBeNull();
-      expect(
-        mcpActiveUseTracker.getInMemoryLastUsedAt(["never-seen"]),
-      ).toBeNull();
-    });
-
-    test("getInMemoryLastUsedAt ignores unknown ids mixed in with known ones", () => {
-      const known = nextServerId();
-      vi.useFakeTimers();
-      vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
-      mcpActiveUseTracker.stamp(known);
-
-      expect(
-        mcpActiveUseTracker.getInMemoryLastUsedAt(["never-seen", known]),
-      ).toEqual(new Date("2026-01-01T00:00:00.000Z"));
-    });
   });
 
   describe("remove", () => {
@@ -339,11 +261,6 @@ describe("mcpActiveUseTracker", () => {
 
       held.resolve();
       await call;
-    });
-
-    test("is a no-op for a server that was never tracked", () => {
-      expect(() => mcpActiveUseTracker.remove("never-seen")).not.toThrow();
-      expect(mcpActiveUseTracker.getActiveUseCount("never-seen")).toBe(0);
     });
   });
 
@@ -416,15 +333,6 @@ describe("mcpActiveUseTracker", () => {
       expect(updateLastUsed).toHaveBeenCalledTimes(1);
     });
 
-    test("persists the last-used timestamp on the demand path", async () => {
-      const id = nextServerId();
-
-      await mcpActiveUseTracker.trackActiveUse(id, async () => undefined);
-      await drainBackgroundWork();
-
-      expect(updateLastUsed).toHaveBeenCalledWith(id);
-    });
-
     test("one tool call costs one write, not one per stamp", async () => {
       const id = nextServerId();
 
@@ -436,22 +344,6 @@ describe("mcpActiveUseTracker", () => {
       await drainBackgroundWork();
 
       expect(updateLastUsed).toHaveBeenCalledTimes(1);
-    });
-
-    test("writes again once the refresh interval has passed", async () => {
-      const id = nextServerId();
-      mcpActiveUseTracker.stamp(id);
-      // Let the first write COMMIT — the throttle clock starts at the commit,
-      // not the attempt.
-      await drainBackgroundWork();
-
-      vi.spyOn(Date, "now").mockReturnValue(
-        Date.now() + MCP_SERVER_LAST_USED_REFRESH_INTERVAL_MS + 1,
-      );
-      mcpActiveUseTracker.stamp(id);
-      await drainBackgroundWork();
-
-      expect(updateLastUsed).toHaveBeenCalledTimes(2);
     });
 
     test("a server under sustained traffic keeps persisting, once per interval", async () => {

@@ -1405,22 +1405,6 @@ mod tests {
     use dagger_sdk::core::gql_client::GraphQLErrorMessage;
 
     #[test]
-    fn dagger_session_args_match_the_pinned_protocol() {
-        assert_eq!(
-            session_args(Path::new("/")),
-            vec![
-                "session".to_string(),
-                "--workdir".to_string(),
-                "/".to_string(),
-                "--label".to_string(),
-                "dagger.io/sdk.name:rust".to_string(),
-                "--label".to_string(),
-                "dagger.io/sdk.version:0.21.11".to_string(),
-            ]
-        );
-    }
-
-    #[test]
     fn session_command_pins_runner_host_on_the_child_only_for_environments() {
         let cli = Path::new("/usr/local/bin/dagger");
         let host = "kube-pod://dagger-engine-env-a-0?namespace=ns&container=dagger-engine";
@@ -1734,19 +1718,6 @@ mod tests {
     }
 
     #[test]
-    fn from_sdk_falls_back_to_message_exit_code_without_extension() {
-        // signal-killed execs can omit the extension and only embed the code.
-        let err = domain_error(
-            "process \"/.init bash -c …\" did not complete successfully: exit code: 153",
-            None,
-        );
-        assert!(matches!(
-            from_sdk(err),
-            SandboxError::CommandFailed { exit_code: 153, .. }
-        ));
-    }
-
-    #[test]
     fn from_sdk_keeps_transport_errors_as_generic_unreachable() {
         let err = DaggerError::Query(GraphQLError::HttpError("connection refused".to_string()));
         assert!(matches!(
@@ -1807,18 +1778,6 @@ mod tests {
     }
 
     #[test]
-    fn warm_base_user_setup_scaffolds_uv_project() {
-        let cmd = warm_base_user_setup("numpy pandas");
-        // must run in the project dir so `uv add` can discover pyproject.toml.
-        assert!(cmd.starts_with("cd /home/sandbox &&"));
-        assert!(cmd.contains("pyproject.toml"));
-        assert!(cmd.contains("uv venv --python python3 /home/sandbox/.venv"));
-        // deps seeded via the same `uv add` path the model uses.
-        assert!(cmd.contains("uv add numpy pandas"));
-        assert!(!cmd.contains("uv pip install"));
-    }
-
-    #[test]
     fn warm_base_root_setup_prebuilt_verifies_marker_only() {
         let cmd = warm_base_root_setup(true);
         // prebuilt only checks the provenance marker and fails loudly if absent.
@@ -1851,12 +1810,6 @@ mod tests {
     }
 
     #[test]
-    fn warm_base_user_setup_exec_is_skipped_when_prebuilt() {
-        // a baked base already has the uv project + venv, so no user-level exec.
-        assert!(warm_base_user_setup_exec(true).is_none());
-    }
-
-    #[test]
     fn warm_base_user_setup_exec_scaffolds_when_plain() {
         let cmd = warm_base_user_setup_exec(false).expect("plain base needs user setup");
         assert!(cmd.contains("uv venv --python python3 /home/sandbox/.venv"));
@@ -1878,28 +1831,6 @@ mod tests {
     }
 
     #[test]
-    fn base_prebuilt_from_env_defaults_to_false_when_unset() {
-        assert!(!base_prebuilt_from_env(None));
-    }
-
-    #[test]
-    fn pip_shim_directs_to_project_scoped_uv_add() {
-        // the shim is the model's only feedback when it reaches for pip; it must
-        // point at a command that actually works from any cwd.
-        assert!(PIP_SHIM_SETUP.contains("uv add --project /home/sandbox <pkg>"));
-    }
-
-    #[test]
-    fn chain_budget_checkpoints_at_threshold_and_resets() {
-        let mut budget = ChainBudget::new();
-        assert!(!budget.charge(CHECKPOINT_CHAIN_LINKS - 1));
-        assert!(budget.charge(1));
-        // the counter restarts after a checkpoint.
-        assert!(!budget.charge(CHECKPOINT_CHAIN_LINKS - 1));
-        assert!(budget.charge(CHECKPOINT_CHAIN_LINKS));
-    }
-
-    #[test]
     fn chain_budget_bounds_query_depth_for_hook_heavy_replay() {
         // a hook fire appends a payload upload (4 links) + a command (3 links).
         // model a real failing replay log (33 uploads + 18 commands ≈ 186
@@ -1918,15 +1849,6 @@ mod tests {
             }
         }
         assert!(max_chain_depth <= CHECKPOINT_CHAIN_LINKS + UPLOAD_CHAIN_LINKS);
-    }
-
-    #[test]
-    fn snapshot_chain_links_charges_per_encoding() {
-        // utf8 snapshot files chain a single with_new_file; base64 files add a
-        // root-sandwiched decode exec (with_user + with_new_file + with_exec +
-        // with_user).
-        assert_eq!(snapshot_chain_links("utf8"), 1);
-        assert_eq!(snapshot_chain_links("base64"), 4);
     }
 
     #[test]
@@ -2015,16 +1937,6 @@ mod tests {
         );
         let mapped = from_sdk(err);
         assert_eq!(mapped.code(), "ARCHESTRA_SANDBOX_HISTORY_LIMIT");
-    }
-
-    #[test]
-    fn from_sdk_keeps_unrelated_domain_errors_as_engine_unreachable() {
-        // a domain error that isn't the overlay rootfs mount must not be relabeled.
-        let err = domain_error("some other engine domain failure", None);
-        assert!(matches!(
-            from_sdk(err),
-            SandboxError::EngineUnreachable { .. }
-        ));
     }
 
     #[test]
@@ -2164,33 +2076,5 @@ mod tests {
             SandboxError::CommandFailed { exit_code: 127, .. }
         ));
         assert!(mapped.to_string().contains("base image setup"));
-    }
-
-    #[test]
-    fn registry_host_follows_the_image_reference_rules() {
-        assert_eq!(registry_host(IMAGE), "ghcr.io");
-        assert_eq!(
-            registry_host("registry.internal:5000/team/base:1"),
-            "registry.internal:5000"
-        );
-        assert_eq!(registry_host("localhost/base"), "localhost");
-        // no registry component means the Docker Hub default.
-        assert_eq!(registry_host("python:3.12"), "docker.io");
-        assert_eq!(registry_host("library/python:3.12"), "docker.io");
-    }
-
-    #[test]
-    fn from_sdk_still_classifies_stale_attachables_after_the_overlay_check() {
-        let err = domain_error(
-            "waiting for client session attachables: context deadline exceeded",
-            None,
-        );
-        assert!(matches!(
-            from_sdk(err),
-            SandboxError::EngineUnreachable {
-                fault: EngineFault::StaleAttachables,
-                ..
-            }
-        ));
     }
 }

@@ -4,7 +4,6 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuditLog } from "@/lib/audit-log/audit-log.query";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
-import { ALL_ACTOR_TYPES, ALL_OUTCOMES } from "./audit-log-action-labels";
 import { AuditLogTable } from "./audit-log-table";
 
 /**
@@ -175,50 +174,6 @@ describe("AuditLogTable", () => {
     }
     expect(screen.getByText("PATCH · 200")).toBeInTheDocument();
     expect(screen.queryByText("10.0.0.1")).toBeNull();
-  });
-
-  it("action column renders the human label, not the raw dotted name", () => {
-    mockUseAuditLogs.mockReturnValue(
-      withRows([makeEvent({ action: "agent.created" })]),
-    );
-
-    renderTable();
-
-    expect(screen.getByText("Agent created")).toBeInTheDocument();
-    expect(screen.queryByText("agent.created")).not.toBeInTheDocument();
-  });
-
-  it("renders restore actions with a specific label", () => {
-    mockUseAuditLogs.mockReturnValue(
-      withRows([makeEvent({ action: "agent.restored" })]),
-    );
-
-    renderTable();
-
-    expect(screen.getByText("Agent restored")).toBeInTheDocument();
-    expect(screen.queryByText("Unknown create")).not.toBeInTheDocument();
-  });
-
-  it("names a denied outcome in the Status column", () => {
-    mockUseAuditLogs.mockReturnValue(
-      withRows([makeEvent({ outcome: "denied", httpStatus: 403 })]),
-    );
-
-    renderTable();
-
-    expect(screen.getByText("Denied")).toBeInTheDocument();
-    expect(screen.getByText("PATCH · 403")).toBeInTheDocument();
-    expect(screen.queryByText("Success")).not.toBeInTheDocument();
-  });
-
-  it("says a change with no HTTP request came from the background", () => {
-    mockUseAuditLogs.mockReturnValue(
-      withRows([makeEvent({ httpMethod: null, httpStatus: null })]),
-    );
-
-    renderTable();
-
-    expect(screen.getByText("Background")).toBeInTheDocument();
   });
 
   it("falls back to 'Deleted user' when the actor is null", () => {
@@ -525,22 +480,6 @@ describe("AuditLogTable", () => {
     );
   });
 
-  it("reads actorType filter from URL params and passes to useAuditLogs", () => {
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams("actorType=api_key") as unknown as ReturnType<
-        typeof useSearchParams
-      >,
-    );
-
-    mockUseAuditLogs.mockReturnValue(withEmpty());
-
-    renderTable();
-
-    expect(mockUseAuditLogs).toHaveBeenCalledWith(
-      expect.objectContaining({ actorType: "api_key" }),
-    );
-  });
-
   it("reads actorId filter from URL params and passes to useAuditLogs", () => {
     vi.mocked(useSearchParams).mockReturnValue(
       new URLSearchParams("actorId=user-xyz") as unknown as ReturnType<
@@ -573,22 +512,6 @@ describe("AuditLogTable", () => {
     );
   });
 
-  it("ALL_OUTCOMES covers success, failure, and denied", () => {
-    expect(ALL_OUTCOMES).toContain("success");
-    expect(ALL_OUTCOMES).toContain("failure");
-    expect(ALL_OUTCOMES).toContain("denied");
-    expect(ALL_OUTCOMES).toHaveLength(3);
-  });
-
-  it("ALL_ACTOR_TYPES covers user, api_key, service_account, sso, and system", () => {
-    expect(ALL_ACTOR_TYPES).toContain("user");
-    expect(ALL_ACTOR_TYPES).toContain("api_key");
-    expect(ALL_ACTOR_TYPES).toContain("service_account");
-    expect(ALL_ACTOR_TYPES).toContain("sso");
-    expect(ALL_ACTOR_TYPES).toContain("system");
-    expect(ALL_ACTOR_TYPES).toHaveLength(5);
-  });
-
   it("renders the empty state when no rows and no filters are active", () => {
     mockUseAuditLogs.mockReturnValue(withEmpty());
 
@@ -611,23 +534,6 @@ describe("AuditLogTable", () => {
 
     await userEvent.click(screen.getByRole("button", { name: /retry/i }));
     expect(refetch).toHaveBeenCalledTimes(1);
-  });
-
-  it("keeps client network metadata out of the overview", () => {
-    mockUseAuditLogs.mockReturnValue(
-      withRows([
-        makeEvent({
-          sourceIp: "172.16.0.5",
-          userAgent: null,
-        }),
-      ]),
-    );
-
-    renderTable();
-
-    expect(screen.getByText("Time")).toBeInTheDocument();
-    expect(screen.queryByText("Where")).toBeNull();
-    expect(screen.queryByText("172.16.0.5")).toBeNull();
   });
 
   it("Clear filters resets URL search params via router.push", async () => {

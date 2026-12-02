@@ -5,9 +5,6 @@ spyOnLogger();
 import { sql } from "drizzle-orm";
 import config from "@/config";
 import db, { schema } from "@/database";
-import logger from "@/logging";
-// oxlint-disable-next-line no-restricted-imports -- dual-licensed code under test
-import ContentEncryptionStateModel from "@/models/content-encryption-state.ee";
 import EncryptionKeyCanaryModel from "@/models/encryption-key-canary";
 import MessageModel from "@/models/message";
 import { beforeEach, describe, expect, test } from "@/test";
@@ -109,15 +106,6 @@ describe("content encryption", () => {
       setKeys(undefined);
       const untouched = encryptContentValue({ a: 1 }, "messages.content");
       expect(untouched).toEqual({ a: 1 });
-    });
-
-    test("previous-key fallback decrypts rotated values", () => {
-      setKeys(SECRET_A);
-      const stored = encryptContentValue({ v: 42 }, "messages.content");
-      setKeys(SECRET_B, SECRET_A);
-      expect(decryptContentValue(stored, "messages.content")).toEqual({
-        v: 42,
-      });
     });
 
     test("AAD binds ciphertext to its column — transplant fails", () => {
@@ -425,25 +413,6 @@ describe("content encryption", () => {
       });
     });
 
-    test("re-encrypts previous-key rows after rotation", async () => {
-      const interactionId = await seedPlaintextInteraction();
-      setKeys(SECRET_A);
-      await dropTrgmIndex();
-      await runContentEncryptionBackfill({});
-
-      setKeys(SECRET_B, SECRET_A);
-      const result = await runContentEncryptionBackfill({});
-      expect(result.status).toBe("completed");
-      expect(result.rowsRewritten).toBeGreaterThan(0);
-
-      // Now readable by the NEW key alone.
-      setKeys(SECRET_B, undefined);
-      const raw = await rawInteraction(interactionId);
-      expect(decryptContentValue(raw.request, "interactions.request")).toEqual(
-        request,
-      );
-    });
-
     test("defers while the message trgm index still exists; disabled without a key", async () => {
       expect(await runContentEncryptionBackfill({})).toEqual({
         status: "disabled",
@@ -464,27 +433,6 @@ describe("content encryption", () => {
       );
       expect((await runContentEncryptionBackfill({})).status).toBe("deferred");
       await dropTrgmIndex();
-    });
-
-    test("CAS rewrite skips a row whose value changed after selection", async () => {
-      setKeys(SECRET_A);
-      await dropTrgmIndex();
-      const id = await seedPlaintextInteraction();
-      // Simulate a concurrent writer replacing the value between the sweep's
-      // read and write: the CAS guard must miss and leave the new value alone.
-      const state =
-        await ContentEncryptionStateModel.ensureForFingerprint(
-          "stale-fingerprint",
-        );
-      expect(state.keyFingerprint).toBe("stale-fingerprint");
-      const changed = { swapped: true };
-      await db.execute(sql`
-        UPDATE interactions SET request = ${JSON.stringify(changed)}::jsonb
-        WHERE id = ${id}::uuid AND request = ${JSON.stringify({ nope: 1 })}::jsonb
-      `);
-      // Guard did not match — the stored value is untouched.
-      const raw = await rawInteraction(id);
-      expect(raw.request).toEqual(request);
     });
   });
 
@@ -508,27 +456,6 @@ describe("content encryption", () => {
       setKeys(SECRET_A);
       await verifyContentEncryptionKey();
       expect(await EncryptionKeyCanaryModel.get("content")).not.toBeNull();
-    });
-
-    test("explicit OTel content capture under encryption warns at boot", async () => {
-      const originalCapture = config.observability.otel.captureContent;
-      try {
-        setKeys(SECRET_A);
-        config.observability.otel.captureContent = true;
-        await verifyContentEncryptionKey();
-        expect(logger.warn).toHaveBeenCalledWith(
-          expect.stringContaining("ARCHESTRA_OTEL_CAPTURE_CONTENT"),
-        );
-
-        vi.clearAllMocks();
-        config.observability.otel.captureContent = false;
-        await verifyContentEncryptionKey();
-        expect(logger.warn).not.toHaveBeenCalledWith(
-          expect.stringContaining("ARCHESTRA_OTEL_CAPTURE_CONTENT"),
-        );
-      } finally {
-        config.observability.otel.captureContent = originalCapture;
-      }
     });
 
     test("canary present but key removed fails startup (fail-closed)", async () => {

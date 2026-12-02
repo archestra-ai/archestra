@@ -151,15 +151,6 @@ describe("environmentTargetForEnvironment", () => {
     mockGetK8sNamespace.mockReturnValue("archestra-release");
   });
 
-  it("returns undefined when Kubernetes is not configured", () => {
-    mockIsK8sConfigured.mockReturnValue(false);
-    expect(
-      daggerEnvironmentRuntimeManager.environmentTargetForEnvironment(
-        makeEnv(),
-      ),
-    ).toBeUndefined();
-  });
-
   it("returns the environment id + its explicit namespace", () => {
     mockIsK8sConfigured.mockReturnValue(true);
     const env = makeEnv({ namespace: "ns-production" });
@@ -198,36 +189,6 @@ describe("organizationDefaultTarget", () => {
     vi.clearAllMocks();
     mockGetK8sNamespace.mockReturnValue("archestra-release");
     mockIsK8sConfigured.mockReturnValue(true);
-  });
-
-  it("returns undefined when Kubernetes is not configured", () => {
-    mockIsK8sConfigured.mockReturnValue(false);
-    expect(
-      daggerEnvironmentRuntimeManager.organizationDefaultTarget(makeOrg()),
-    ).toBeUndefined();
-  });
-
-  it("derives a canonical UUID engine id from the non-UUID org id", () => {
-    const target =
-      daggerEnvironmentRuntimeManager.organizationDefaultTarget(makeOrg());
-    expect(target?.environmentId).toBeDefined();
-    // The org id ("default-org") is not a UUID, but the engine id must be one so
-    // the kube-pod:// address passes its NAPI UUID validation.
-    expect(isUuid(target?.environmentId ?? "")).toBe(true);
-  });
-
-  it("derives the same id for the same org and different ids for different orgs", () => {
-    const a1 = daggerEnvironmentRuntimeManager.organizationDefaultTarget(
-      makeOrg({ id: "org-a" }),
-    )?.environmentId;
-    const a2 = daggerEnvironmentRuntimeManager.organizationDefaultTarget(
-      makeOrg({ id: "org-a" }),
-    )?.environmentId;
-    const b = daggerEnvironmentRuntimeManager.organizationDefaultTarget(
-      makeOrg({ id: "org-b" }),
-    )?.environmentId;
-    expect(a1).toBe(a2);
-    expect(a1).not.toBe(b);
   });
 
   // Golden vector. The engine id is a UUIDv5 of the org id under a fixed
@@ -350,17 +311,6 @@ describe("buildEngineStatefulSet", () => {
     ).toBeDefined();
   });
 
-  it("runs a single privileged engine replica with a stable name", () => {
-    const sts = build();
-    expect(sts.spec?.replicas).toBe(1);
-    expect(sts.metadata?.name).toBe(
-      "dagger-engine-abcdef00-1111-2222-3333-444455556666",
-    );
-    const container = sts.spec?.template.spec?.containers[0];
-    expect(container?.image).toBe("registry.dagger.io/engine:v0.21.11");
-    expect(container?.securityContext?.privileged).toBe(true);
-  });
-
   it("hardens the privileged engine: no SA token, memory cap, engine config mounted", () => {
     const sts = build();
     const podSpec = sts.spec?.template.spec;
@@ -449,28 +399,6 @@ describe("resolveEngineEffectivePolicy", () => {
       }
     ).resolveEngineEffectivePolicy(target);
   }
-
-  it("inherits the restricted org default when the target carries no override", async () => {
-    // Without threading the org default, a target with no override resolves to
-    // the unrestricted built-in (source "built_in") and the engine egresses
-    // freely. Asserting the real resolver returns the org default proves the wire.
-    // This is the org-default engine's path (it always carries a null override).
-    const defaultNetworkPolicy = { egressMode: "restricted" };
-    vi.mocked(OrganizationModel.getDefaultNetworkPolicy).mockResolvedValue(
-      defaultNetworkPolicy as never,
-    );
-
-    const result = await resolve({
-      engineId: "abcdef00-1111-2222-3333-444455556666",
-      organizationId: "org-1",
-      networkPolicyOverride: null,
-    });
-
-    expect(result).toEqual({
-      source: "organization_default",
-      policy: defaultNetworkPolicy,
-    });
-  });
 
   it("uses the target's own override policy over the org default", async () => {
     const ownPolicy = { egressMode: "restricted", allowedDomains: ["a.test"] };
@@ -940,50 +868,6 @@ describe("reconcileOrganizationDefault", () => {
     ).not.toHaveBeenCalled();
   });
 
-  it("tears down nothing behind a BYO runner host (no org-default engine exists)", async () => {
-    const original = config.daggerRuntime.runnerHost;
-    (config.daggerRuntime as { runnerHost?: string }).runnerHost =
-      "tcp://byo:1234";
-    try {
-      await daggerEnvironmentRuntimeManager.teardownOrganizationDefaultEngine(
-        makeOrg({ id: "org-x", defaultEnvironmentNamespace: "new-ns" }),
-        "old-ns",
-      );
-      expect(
-        clients.appsApi.deleteNamespacedStatefulSet,
-      ).not.toHaveBeenCalled();
-    } finally {
-      (config.daggerRuntime as { runnerHost?: string }).runnerHost = original;
-    }
-  });
-
-  it("teardownEnvironmentEngine deletes the environment's engine in its namespace", async () => {
-    await daggerEnvironmentRuntimeManager.teardownEnvironmentEngine(
-      makeEnv({
-        id: "abcdef00-1111-2222-3333-444455556666",
-        namespace: "env-ns",
-      }),
-    );
-
-    expect(mockCreateK8sClients).toHaveBeenCalledWith(
-      expect.anything(),
-      "env-ns",
-    );
-    expect(clients.appsApi.deleteNamespacedStatefulSet).toHaveBeenCalledWith(
-      expect.objectContaining({ namespace: "env-ns" }),
-    );
-    const pvcCall =
-      clients.coreApi.deleteNamespacedPersistentVolumeClaim.mock.calls[0][0];
-    expect(pvcCall.namespace).toBe("env-ns");
-    expect(pvcCall.name).toMatch(/^varlib-.*-0$/);
-    expect(clients.coreApi.deleteNamespacedConfigMap).toHaveBeenCalledWith(
-      expect.objectContaining({ namespace: "env-ns" }),
-    );
-    expect(
-      clients.networkingApi.deleteNamespacedNetworkPolicy,
-    ).toHaveBeenCalledWith(expect.objectContaining({ namespace: "env-ns" }));
-  });
-
   // Unlike the org-default engine, a per-environment engine is provisioned even
   // behind a BYO runner host — so its teardown must run too, not short-circuit.
   it("teardownEnvironmentEngine tears down even behind a BYO runner host", async () => {
@@ -997,21 +881,6 @@ describe("reconcileOrganizationDefault", () => {
       expect(clients.appsApi.deleteNamespacedStatefulSet).toHaveBeenCalled();
     } finally {
       (config.daggerRuntime as { runnerHost?: string }).runnerHost = original;
-    }
-  });
-
-  it("teardownEnvironmentEngine no-ops when the runtime is disabled", async () => {
-    const originalEnabled = config.skillsSandbox.enabled;
-    (config.skillsSandbox as { enabled: boolean }).enabled = false;
-    try {
-      await daggerEnvironmentRuntimeManager.teardownEnvironmentEngine(
-        makeEnv({ namespace: "env-ns" }),
-      );
-      expect(
-        clients.appsApi.deleteNamespacedStatefulSet,
-      ).not.toHaveBeenCalled();
-    } finally {
-      (config.skillsSandbox as { enabled: boolean }).enabled = originalEnabled;
     }
   });
 

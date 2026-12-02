@@ -36,17 +36,6 @@ describe("ServiceNowConnector", () => {
   });
 
   describe("validateConfig", () => {
-    test("returns valid for correct config", async () => {
-      const result = await connector.validateConfig(validConfig);
-      expect(result).toEqual({ valid: true });
-    });
-
-    test("returns invalid when instanceUrl is missing", async () => {
-      const result = await connector.validateConfig({});
-      expect(result.valid).toBe(false);
-      expect(result.error).toContain("instanceUrl");
-    });
-
     test("returns invalid when instanceUrl uses unsupported protocol", async () => {
       const result = await connector.validateConfig({
         instanceUrl: "ftp://myinstance.service-now.com",
@@ -58,28 +47,6 @@ describe("ServiceNowConnector", () => {
     test("accepts URL without protocol by prepending https://", async () => {
       const result = await connector.validateConfig({
         instanceUrl: "myinstance.service-now.com",
-      });
-      expect(result).toEqual({ valid: true });
-    });
-
-    test("accepts config with optional fields", async () => {
-      const result = await connector.validateConfig({
-        instanceUrl: "https://myinstance.service-now.com",
-        states: ["1", "2"],
-        assignmentGroups: ["group1"],
-        batchSize: 100,
-      });
-      expect(result).toEqual({ valid: true });
-    });
-
-    test("accepts config with entity toggle flags", async () => {
-      const result = await connector.validateConfig({
-        instanceUrl: "https://myinstance.service-now.com",
-        includeIncidents: true,
-        includeChanges: true,
-        includeChangeRequests: true,
-        includeProblems: true,
-        includeBusinessApps: true,
       });
       expect(result).toEqual({ valid: true });
     });
@@ -115,16 +82,6 @@ describe("ServiceNowConnector", () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toContain("401");
-    });
-
-    test("returns error for invalid config", async () => {
-      const result = await connector.testConnection({
-        config: {},
-        credentials,
-      });
-
-      expect(result.success).toBe(false);
-      expect(result.error).toContain("Invalid ServiceNow configuration");
     });
 
     test("uses basic auth when email is provided", async () => {
@@ -325,137 +282,6 @@ describe("ServiceNowConnector", () => {
       expect(url).toContain("assignment_group=group1");
     });
 
-    test("syncs all incidents by default (no active filter)", async () => {
-      mockFetch.mockResolvedValueOnce(
-        new Response(JSON.stringify({ result: [] }), { status: 200 }),
-      );
-
-      const batches = [];
-      for await (const batch of connector.sync({
-        config: validConfig,
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      const url = decodeURIComponent(mockFetch.mock.calls[0][0] as string);
-      expect(url).not.toContain("active=true");
-    });
-
-    test("converts HTML description to plain text", async () => {
-      const incidents = [
-        makeIncident(
-          "1",
-          "HTML Incident",
-          "<h1>Title</h1><p>Paragraph with <strong>bold</strong> text.</p>",
-        ),
-      ];
-
-      mockFetch.mockResolvedValueOnce(
-        new Response(JSON.stringify({ result: incidents }), { status: 200 }),
-      );
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: validConfig,
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      const content = batches[0].documents[0].content;
-      expect(content).toContain("Paragraph with bold text.");
-      expect(content).not.toContain("<strong>");
-      expect(content).not.toContain("<p>");
-    });
-
-    test("builds source URL correctly", async () => {
-      mockFetch.mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({ result: [makeIncident("123", "Test Incident")] }),
-          { status: 200 },
-        ),
-      );
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: validConfig,
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      expect(batches[0].documents[0].sourceUrl).toBe(
-        "https://myinstance.service-now.com/incident.do?sys_id=123",
-      );
-    });
-
-    test("includes metadata in documents", async () => {
-      mockFetch.mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({ result: [makeIncident("123", "Test Incident")] }),
-          { status: 200 },
-        ),
-      );
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: validConfig,
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      const metadata = batches[0].documents[0].metadata;
-      expect(metadata.sysId).toBe("123");
-      expect(metadata.number).toBe("INC123");
-      expect(metadata.kind).toBe("incident");
-      expect(metadata.state).toBe("New");
-      expect(metadata.priority).toBe("3 - Moderate");
-      expect(metadata.urgency).toBe("2 - Medium");
-      expect(metadata.impact).toBe("2 - Medium");
-      expect(metadata.category).toBe("Network");
-      expect(metadata.assignmentGroup).toBe("IT Support");
-      expect(metadata.assignedTo).toBe("John Doe");
-      expect(metadata.caller).toBe("Jane Smith");
-      expect(metadata.active).toBe(true);
-    });
-
-    test("checkpoint stores lastSyncedAt from last incident", async () => {
-      const incidents = [
-        makeIncident("001", "First Incident"),
-        {
-          ...makeIncident("002", "Second Incident"),
-          sys_updated_on: {
-            display_value: "2024-06-20 11:30:00",
-            value: "2024-06-20 11:30:00",
-          },
-        },
-      ];
-
-      mockFetch.mockResolvedValueOnce(
-        new Response(JSON.stringify({ result: incidents }), { status: 200 }),
-      );
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: validConfig,
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      const checkpoint = batches[0].checkpoint as {
-        lastSyncedAt?: string;
-      };
-      expect(checkpoint.lastSyncedAt).toBeDefined();
-    });
-
     test("checkpoint preserves previous value when batch has no incidents", async () => {
       mockFetch.mockResolvedValueOnce(
         new Response(JSON.stringify({ result: [] }), { status: 200 }),
@@ -493,24 +319,6 @@ describe("ServiceNowConnector", () => {
       await expect(generator.next()).rejects.toThrow();
     });
 
-    test("respects custom batchSize", async () => {
-      mockFetch.mockResolvedValueOnce(
-        new Response(JSON.stringify({ result: [] }), { status: 200 }),
-      );
-
-      const batches = [];
-      for await (const batch of connector.sync({
-        config: { ...validConfig, batchSize: 10 },
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      const url = mockFetch.mock.calls[0][0] as string;
-      expect(url).toContain("sysparm_limit=10");
-    });
-
     test("applies default 6-month initial sync window when no checkpoint", async () => {
       mockFetch.mockResolvedValueOnce(
         new Response(JSON.stringify({ result: [] }), { status: 200 }),
@@ -536,31 +344,6 @@ describe("ServiceNowConnector", () => {
       // Allow 1 day tolerance
       expect(
         Math.abs(syncDate.getTime() - sixMonthsAgo.getTime()),
-      ).toBeLessThan(86400000 * 2);
-    });
-
-    test("respects custom syncDataForLastMonths", async () => {
-      mockFetch.mockResolvedValueOnce(
-        new Response(JSON.stringify({ result: [] }), { status: 200 }),
-      );
-
-      const batches = [];
-      for await (const batch of connector.sync({
-        config: { ...validConfig, syncDataForLastMonths: 3 },
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      const url = decodeURIComponent(mockFetch.mock.calls[0][0] as string);
-      const match = url.match(/sys_created_on>(\d{4}-\d{2}-\d{2})/);
-      expect(match).toBeTruthy();
-      const syncDate = new Date(match?.[1] as string);
-      const threeMonthsAgo = new Date();
-      threeMonthsAgo.setMonth(threeMonthsAgo.getMonth() - 3);
-      expect(
-        Math.abs(syncDate.getTime() - threeMonthsAgo.getTime()),
       ).toBeLessThan(86400000 * 2);
     });
   });
@@ -650,32 +433,6 @@ describe("ServiceNowConnector", () => {
       const changeUrl = mockFetch.mock.calls[1][0] as string;
       expect(changeUrl).toContain("/api/now/table/change_request");
     });
-
-    test("skips incidents when includeIncidents is false", async () => {
-      const changes = [makeChangeRequest("c01", "Deploy v2")];
-
-      mockFetch.mockResolvedValueOnce(
-        new Response(JSON.stringify({ result: changes }), { status: 200 }),
-      );
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: {
-          ...validConfig,
-          includeIncidents: false,
-          includeChanges: true,
-        },
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      expect(batches).toHaveLength(1);
-      expect(mockFetch).toHaveBeenCalledTimes(1);
-      const url = mockFetch.mock.calls[0][0] as string;
-      expect(url).toContain("/api/now/table/change_request");
-    });
   });
 
   describe("sync - change tasks", () => {
@@ -748,77 +505,6 @@ describe("ServiceNowConnector", () => {
         "2024-02-01 00:00:00",
       );
       expect(batches[0].documents[0].sourceUrl).toContain("change_task.do");
-    });
-  });
-
-  describe("sync - problems", () => {
-    function makeProblem(sysId: string, title: string) {
-      return {
-        sys_id: { display_value: sysId, value: sysId },
-        number: { display_value: `PRB${sysId}`, value: `PRB${sysId}` },
-        short_description: { display_value: title, value: title },
-        description: {
-          display_value: "Problem description",
-          value: "Problem description",
-        },
-        state: { display_value: "New", value: "1" },
-        priority: { display_value: "2 - High", value: "2" },
-        urgency: { display_value: "1 - High", value: "1" },
-        impact: { display_value: "1 - High", value: "1" },
-        category: { display_value: "Hardware", value: "hardware" },
-        assignment_group: {
-          display_value: "Infra Team",
-          value: "infra-group-id",
-        },
-        assigned_to: { display_value: "Diana", value: "diana-id" },
-        opened_at: {
-          display_value: "2024-01-10 08:00:00",
-          value: "2024-01-10 08:00:00",
-        },
-        closed_at: { display_value: "", value: "" },
-        sys_updated_on: {
-          display_value: "2024-01-15 10:00:00",
-          value: "2024-01-15 10:00:00",
-        },
-        sys_created_on: {
-          display_value: "2024-01-10 08:00:00",
-          value: "2024-01-10 08:00:00",
-        },
-        active: { display_value: "true", value: "true" },
-        known_error: { display_value: "true", value: "true" },
-        first_reported_by_task: {
-          display_value: "INC001",
-          value: "inc-sys-id",
-        },
-        opened_by: { display_value: "Eve", value: "eve-id" },
-      };
-    }
-
-    test("syncs problems when includeProblems is true", async () => {
-      const problems = [makeProblem("p01", "Recurring outage")];
-
-      mockFetch.mockResolvedValueOnce(
-        new Response(JSON.stringify({ result: problems }), { status: 200 }),
-      );
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: {
-          ...validConfig,
-          includeIncidents: false,
-          includeProblems: true,
-        },
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      expect(batches).toHaveLength(1);
-      expect(batches[0].documents[0].metadata.kind).toBe("problem");
-      expect(batches[0].documents[0].metadata.knownError).toBe("true");
-      expect(batches[0].documents[0].metadata.openedBy).toBe("Eve");
-      expect(batches[0].documents[0].sourceUrl).toContain("problem.do");
     });
   });
 

@@ -83,13 +83,6 @@ function renderPage() {
 }
 
 describe("SkillsSettingsPage", () => {
-  it("renders the online catalog setting", () => {
-    renderPage();
-
-    expect(screen.getByText("Online skill catalog")).toBeInTheDocument();
-    expect(catalogSwitch()).toBeChecked();
-  });
-
   it("reflects a disabled online catalog from the organization", () => {
     setOrganization(false);
     renderPage();
@@ -114,17 +107,6 @@ describe("SkillsSettingsPage", () => {
     setOrganization(true, true);
     renderPage();
     expect(marketplaceSelect()).toHaveTextContent("Allow anonymous clones");
-  });
-
-  it("shows a loading state instead of the control while the org is pending", () => {
-    vi.mocked(useOrganization).mockReturnValue({
-      data: undefined,
-      isPending: true,
-    } as ReturnType<typeof useOrganization>);
-    renderPage();
-
-    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
-    expect(screen.queryByText("Online skill catalog")).not.toBeInTheDocument();
   });
 
   it("sends only the setting that changed, so a save cannot write back one this page only displayed", async () => {

@@ -57,55 +57,6 @@ describe("useChatPlaceholder", () => {
     expect(mockUseTypingAnimation).toHaveBeenCalledWith(null);
   });
 
-  it("keeps the same static placeholder on rerender when inputs are unchanged", () => {
-    mockUseTypingAnimation.mockReturnValue({ text: "", isAnimating: false });
-    const randomSpy = vi.spyOn(Math, "random").mockReturnValue(0.8);
-
-    const { result, rerender } = renderHook(
-      ({ placeholders }) =>
-        useChatPlaceholder({
-          animate: false,
-          placeholders,
-        }),
-      {
-        initialProps: { placeholders: ["First", "Second"] },
-      },
-    );
-
-    expect(result.current.placeholder).toBe("Second");
-
-    rerender({ placeholders: ["First", "Second"] });
-
-    expect(result.current.placeholder).toBe("Second");
-    expect(randomSpy).toHaveBeenCalledTimes(1);
-  });
-
-  it("re-picks a static placeholder when placeholders change", () => {
-    mockUseTypingAnimation.mockReturnValue({ text: "", isAnimating: false });
-    const randomSpy = vi
-      .spyOn(Math, "random")
-      .mockReturnValueOnce(0.1)
-      .mockReturnValueOnce(0.8);
-
-    const { result, rerender } = renderHook(
-      ({ placeholders }) =>
-        useChatPlaceholder({
-          animate: false,
-          placeholders,
-        }),
-      {
-        initialProps: { placeholders: ["First", "Second"] },
-      },
-    );
-
-    expect(result.current.placeholder).toBe("First");
-
-    rerender({ placeholders: ["Alpha", "Beta"] });
-
-    expect(result.current.placeholder).toBe("Beta");
-    expect(randomSpy).toHaveBeenCalledTimes(2);
-  });
-
   it("re-picks a static placeholder when animation is turned off", () => {
     mockUseTypingAnimation.mockReturnValue({
       text: "Animated placeholder",

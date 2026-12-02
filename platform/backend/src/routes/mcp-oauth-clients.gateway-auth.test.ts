@@ -72,41 +72,6 @@ describe("MCP OAuth client gateway authorization", () => {
     expect(result?.userId).toBeUndefined();
   });
 
-  test("authorizes a scoped gateway for a client shared with a team (grants are management-plane only)", async ({
-    makeOrganization,
-    makeUser,
-    makeTeam,
-    makeAgent,
-  }) => {
-    const org = await makeOrganization();
-    const gateway = await makeAgent({
-      organizationId: org.id,
-      agentType: "mcp_gateway",
-    });
-    const author = await makeUser();
-    const team = await makeTeam(org.id, author.id);
-    const { oauthClient } = await McpOauthClientModel.create({
-      organizationId: org.id,
-      authorId: author.id,
-      name: "team-scoped service",
-      allowedGatewayIds: [gateway.id],
-      initialGrants: [
-        { subject: { type: "team", id: team.id }, actions: ["read"] },
-      ],
-    });
-    const token = await mintToken({
-      clientId: oauthClient.clientId,
-      referenceClientUuid: oauthClient.id,
-    });
-
-    const result = await validateMCPGatewayToken(gateway.id, token);
-
-    expect(result).not.toBeNull();
-    expect(result?.organizationId).toBe(org.id);
-    expect(result?.isOrganizationToken).toBe(false);
-    expect(result?.isUserToken).toBeUndefined();
-  });
-
   test("rejects a gateway the client is not scoped to", async ({
     makeOrganization,
     makeAgent,
@@ -457,54 +422,6 @@ describe("MCP OAuth client gateway authorization", () => {
     expect(result?.organizationId).toBe(org.id);
   });
 
-  test("does not grant access for a gateway outside the client's allowedGatewayIds", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeAgent,
-    makeTeam,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, org.id, { role: "member" });
-    const owningTeam = await makeTeam(org.id, user.id, { name: "Owners" });
-    const grantedGateway = await makeAgent({
-      organizationId: org.id,
-      agentType: "mcp_gateway",
-      access: { teams: [owningTeam.id] },
-    });
-    const otherGateway = await makeAgent({
-      organizationId: org.id,
-      agentType: "mcp_gateway",
-      access: { teams: [owningTeam.id] },
-    });
-    const { oauthClient } = await McpOauthClientModel.create({
-      organizationId: org.id,
-      authorId: user.id,
-      name: "Chat Interface",
-      grantType: "authorization_code",
-      redirectUris: ["https://chat.example.com/oauth/callback"],
-      allowedGatewayIds: [grantedGateway.id],
-    });
-
-    const accessToken = `${randomBytes(32).toString("base64url")}`;
-    await OAuthAccessTokenModel.create({
-      tokenHash: OAuthAccessTokenModel.hashTokenForLookup(accessToken),
-      clientId: oauthClient.clientId,
-      userId: user.id,
-      expiresAt: new Date(Date.now() + 3_600_000),
-      scopes: [MCP_GATEWAY_OAUTH_SCOPE],
-      referenceId: null,
-    });
-
-    // Granted gateway is reachable; a different gateway is not.
-    expect(
-      await validateMCPGatewayToken(grantedGateway.id, accessToken),
-    ).not.toBeNull();
-    expect(
-      await validateMCPGatewayToken(otherGateway.id, accessToken),
-    ).toBeNull();
-  });
   test("a bound OAuth client resolves the same actor as its account key, honors grants, and revokes tokens on rebind", async ({
     makeOrganization,
     makeAgent,

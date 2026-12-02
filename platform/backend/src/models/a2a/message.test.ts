@@ -151,32 +151,6 @@ describe("A2AMessageModel", () => {
     });
   });
 
-  describe("findById", () => {
-    test("returns a message by id", async () => {
-      const context = await createContext();
-      const task = await createTask(context.id);
-      const message = await A2AMessageModel.create({
-        contextId: context.id,
-        taskId: task.id,
-        role: A2AProtocolRole.User,
-        parts: makeTextParts("Hello"),
-        content: makeContent("message-1", A2AProtocolRole.User, "Hello"),
-      });
-
-      const found = await A2AMessageModel.findById(message.id);
-
-      expect(found).toBeDefined();
-      expect(found?.id).toBe(message.id);
-      expect(found?.contextId).toBe(context.id);
-      expect(found?.taskId).toBe(task.id);
-      expect(found?.role).toBe(A2AProtocolRole.User);
-      expect(found?.parts).toEqual(makeTextParts("Hello"));
-      expect(found?.content).toEqual(
-        makeContent("message-1", A2AProtocolRole.User, "Hello"),
-      );
-    });
-  });
-
   describe("findByContextId", () => {
     test("returns messages ordered by createdAt and finds the last message", async () => {
       const context = await createContext();

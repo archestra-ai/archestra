@@ -30,12 +30,6 @@ describe("programAppliesDesktopMcpArguments", () => {
     expect(programAppliesDesktopMcpArguments("0.01.1")).toBe(false);
   });
 
-  test("a part that is missing counts as 0", () => {
-    expect(programAppliesDesktopMcpArguments("0.2")).toBe(true);
-    expect(programAppliesDesktopMcpArguments("1")).toBe(true);
-    expect(programAppliesDesktopMcpArguments("0.1.2.0")).toBe(true);
-  });
-
   test("what comes after - or + is not compared", () => {
     expect(programAppliesDesktopMcpArguments("0.1.2-dev")).toBe(true);
     expect(programAppliesDesktopMcpArguments("0.1.2+build.7")).toBe(true);

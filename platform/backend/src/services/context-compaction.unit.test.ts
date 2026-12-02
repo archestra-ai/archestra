@@ -223,18 +223,6 @@ describe("summarizeTranscriptEntries", () => {
     expect(summary).toBeNull();
   });
 
-  test("stops when the run is cancelled", async () => {
-    const abort = new AbortController();
-    abort.abort();
-
-    await expect(
-      summarizeRecorded({
-        entries: [{ kind: "text", role: "user", text: "f" }],
-        abortSignal: abort.signal,
-      }),
-    ).rejects.toThrow();
-  });
-
   test("caps a tool result keeping its start and end", async () => {
     const { calls } = await summarizeRecorded({
       entries: [

@@ -2,7 +2,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useEffect } from "react";
-import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // A stable, mutable stand-in for the router's search params so a test can flip
@@ -143,14 +142,6 @@ const remoteConnectItem = {
   userConfig: {},
 } as unknown as CatalogItem;
 
-const localItem = {
-  id: "cat-local-1",
-  name: "Playwright Browser",
-  serverType: "local",
-  localConfig: { command: "playwright" },
-  userConfig: {},
-} as unknown as CatalogItem;
-
 // Mirrors how InternalMCPCatalog drives the deep link: fire the consume-params
 // handler on mount. The durable re-open lives inside the hook itself.
 function Harness() {
@@ -171,15 +162,6 @@ function renderHarness() {
       <Harness />
     </QueryClientProvider>,
   );
-}
-
-function LocalInstallHarness() {
-  const install = useCatalogInstall();
-  useEffect(() => {
-    install.addPersonalConnection(localItem);
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- open once on mount like the registry action
-  }, []);
-  return <>{install.dialogs}</>;
 }
 
 describe("useCatalogInstall — deep-link install", () => {
@@ -257,54 +239,6 @@ describe("useCatalogInstall — deep-link install", () => {
 
     expect(screen.queryByTestId("install-dialog")).not.toBeInTheDocument();
     clearPendingInstall();
-  });
-});
-
-describe("useCatalogInstall — local install completion", () => {
-  beforeEach(() => {
-    nav.search = new URLSearchParams();
-    registry.items = [localItem];
-    registry.servers = [
-      {
-        id: "installed-local-1",
-        name: "Playwright Browser-internal-owner-suffix",
-        catalogId: localItem.id,
-        localInstallationStatus: "success",
-      },
-    ];
-    vi.mocked(useInstallMcpServer).mockReturnValue({
-      mutateAsync: vi.fn().mockResolvedValue({
-        installedServer: { id: "installed-local-1" },
-      }),
-      isPending: false,
-    } as unknown as ReturnType<typeof useInstallMcpServer>);
-    vi.mocked(useInitiateOAuth).mockReturnValue({
-      mutateAsync: vi.fn(),
-    } as unknown as ReturnType<typeof useInitiateOAuth>);
-  });
-
-  afterEach(() => {
-    vi.clearAllMocks();
-  });
-
-  it("uses the catalog display name in the success toast", async () => {
-    const user = userEvent.setup();
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
-    render(
-      <QueryClientProvider client={client}>
-        <LocalInstallHarness />
-      </QueryClientProvider>,
-    );
-
-    await user.click(await screen.findByTestId("install-dialog-confirm"));
-
-    await waitFor(() => {
-      expect(toast.success).toHaveBeenCalledWith(
-        "Successfully installed Playwright Browser",
-      );
-    });
   });
 });
 

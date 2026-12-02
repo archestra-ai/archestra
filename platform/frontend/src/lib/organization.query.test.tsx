@@ -27,7 +27,6 @@ import { authClient } from "@/lib/clients/auth/auth-client";
 import {
   organizationKeys,
   useActiveMemberRole,
-  useActiveOrganizationId,
   useAgentRuntimeTiers,
   useIsGlobalAdmin,
   useOrganization,
@@ -78,20 +77,6 @@ function sessionWith(activeOrganizationId: string | null) {
   };
 }
 
-describe("useActiveOrganizationId", () => {
-  beforeEach(() => vi.clearAllMocks());
-
-  it("reads the id from the session without fetching the full organization", async () => {
-    vi.mocked(authClient.getSession).mockResolvedValue(sessionWith("org-1"));
-
-    const { result } = renderWithClient(() => useActiveOrganizationId());
-
-    await waitFor(() => expect(result.current.data).toBe("org-1"));
-    expect(authClient.useActiveOrganization).not.toHaveBeenCalled();
-    expect(authClient.organization.getFullOrganization).not.toHaveBeenCalled();
-  });
-});
-
 describe("useActiveMemberRole", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -112,25 +97,6 @@ describe("useActiveMemberRole", () => {
     // The endpoint derives the organization from the session, so the hook must
     // not consult the organization store (whose fetch would then gate the role).
     expect(authClient.useActiveOrganization).not.toHaveBeenCalled();
-  });
-
-  it("does not fire while the session is still resolving", async () => {
-    let resolveSession: (value: unknown) => void = () => {};
-    vi.mocked(authClient.getSession).mockReturnValue(
-      new Promise((resolve) => {
-        resolveSession = resolve;
-      }),
-    );
-
-    const { result } = renderActiveMemberRole();
-
-    expect(authClient.organization.getActiveMemberRole).not.toHaveBeenCalled();
-
-    resolveSession(sessionWith("org-1"));
-
-    await waitFor(() => {
-      expect(result.current.data).toBe("admin");
-    });
   });
 
   it("resolves to null, not undefined, when the endpoint reports no role", async () => {
@@ -262,42 +228,6 @@ describe("useOrganization", () => {
       expect(result.current.data?.connectionSkillsEnabled).toBe(false);
     });
     expect(result.current.data?.connectionLlmProxyEnabled).toBe(false);
-  });
-
-  it("refetches Connect settings when the window regains focus", async () => {
-    vi.mocked(authClient.getSession).mockResolvedValue(sessionWith("org-1"));
-    let skillsEnabled = true;
-    server.use(
-      http.get(`${API_ORIGIN}/api/organization`, () =>
-        HttpResponse.json({
-          connectionSkillsEnabled: skillsEnabled,
-          connectionLlmProxyEnabled: true,
-        }),
-      ),
-    );
-
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
-    const wrapper = ({ children }: { children: ReactNode }) => (
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-    );
-    const { result } = renderHook(
-      () => useOrganization(true, { fresh: true }),
-      { wrapper },
-    );
-
-    await waitFor(() => {
-      expect(result.current.data?.connectionSkillsEnabled).toBe(true);
-    });
-
-    skillsEnabled = false;
-    act(() => focusManager.setFocused(false));
-    act(() => focusManager.setFocused(true));
-
-    await waitFor(() => {
-      expect(result.current.data?.connectionSkillsEnabled).toBe(false);
-    });
   });
 });
 

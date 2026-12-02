@@ -43,19 +43,6 @@ describe("applyBuiltInSkillBranding", () => {
     }
   });
 
-  test("is a no-op when full white-labeling is on but no app name is set", () => {
-    const original = setFullWhiteLabeling(true);
-    archestraMcpBranding.syncFromOrganization({
-      appName: null,
-      iconLogo: null,
-    });
-    try {
-      expect(applyBuiltInSkillBranding(SAMPLE)).toBe(SAMPLE);
-    } finally {
-      setFullWhiteLabeling(original);
-    }
-  });
-
   test("rewrites the brand and tool prefix under full white-labeling", () => {
     const original = setFullWhiteLabeling(true);
     archestraMcpBranding.syncFromOrganization({

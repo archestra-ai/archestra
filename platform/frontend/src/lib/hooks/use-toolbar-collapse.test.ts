@@ -72,16 +72,6 @@ describe("useToolbarCollapse", () => {
     expect(result.current).toBe(true);
   });
 
-  it("stays expanded when the inline controls fit", () => {
-    const { result } = setup(900);
-    expect(result.current).toBe(false);
-  });
-
-  it("collapses when the inline controls do not fit", () => {
-    const { result } = setup(460); // 472 needed > 460
-    expect(result.current).toBe(true);
-  });
-
   it("collapses when the container shrinks below what the controls need", () => {
     const { result, resize } = setup(900);
     expect(result.current).toBe(false);

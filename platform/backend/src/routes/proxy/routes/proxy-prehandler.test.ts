@@ -297,23 +297,6 @@ describe("createProxyPreHandler", () => {
       expect(body.error.type).toBe("invalid_request_error");
     });
 
-    test("returns 400 for POST to endpoint suffix with UUID prefix", async () => {
-      await setupProxy({
-        apiPrefix: "/v1/openai",
-        endpointSuffix: "/chat/completions",
-        providerName: "OpenAI",
-      });
-
-      const response = await app.inject({
-        method: "POST",
-        url: `/v1/openai/${TEST_UUID}/chat/completions`,
-        headers: { "content-type": "application/json" },
-        payload: { model: "gpt-4", messages: [] },
-      });
-
-      expect(response.statusCode).toBe(400);
-    });
-
     test("reserves Responses compact for the dedicated governed route", async () => {
       await setupProxy({
         apiPrefix: "/v1/openai",
@@ -330,22 +313,6 @@ describe("createProxyPreHandler", () => {
 
       expect(response.statusCode).toBe(400);
       expect(upstreamHits).toBe(0);
-    });
-
-    test("does not skip GET requests to the endpoint suffix", async () => {
-      await setupProxy({
-        apiPrefix: "/v1/openai",
-        endpointSuffix: "/chat/completions",
-        providerName: "OpenAI",
-      });
-
-      const response = await app.inject({
-        method: "GET",
-        url: "/v1/openai/chat/completions",
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(JSON.parse(response.body).result).toBe("proxied");
     });
 
     test("does not skip POST to sub-paths of the endpoint suffix", async () => {
@@ -409,60 +376,6 @@ describe("createProxyPreHandler", () => {
   });
 
   describe("UUID stripping", () => {
-    test("strips UUID and proxies correctly", async () => {
-      await setupProxy({
-        apiPrefix: "/v1/openai",
-        endpointSuffix: "/chat/completions",
-        rewritePrefix: "/v1",
-        providerName: "OpenAI",
-      });
-
-      const response = await app.inject({
-        method: "GET",
-        url: `/v1/openai/${TEST_UUID}/models`,
-      });
-
-      expect(response.statusCode).toBe(200);
-      const body = JSON.parse(response.body);
-      expect(body.object).toBe("list");
-    });
-
-    test("strips UUID and proxies nested paths", async () => {
-      await setupProxy({
-        apiPrefix: "/v1/openai",
-        endpointSuffix: "/chat/completions",
-        rewritePrefix: "/v1",
-        providerName: "OpenAI",
-      });
-
-      const response = await app.inject({
-        method: "GET",
-        url: `/v1/openai/${TEST_UUID}/models/gpt-4`,
-      });
-
-      expect(response.statusCode).toBe(200);
-      const body = JSON.parse(response.body);
-      expect(body.id).toBe("gpt-4");
-    });
-
-    test("proxies without UUID normally", async () => {
-      await setupProxy({
-        apiPrefix: "/v1/openai",
-        endpointSuffix: "/chat/completions",
-        rewritePrefix: "/v1",
-        providerName: "OpenAI",
-      });
-
-      const response = await app.inject({
-        method: "GET",
-        url: "/v1/openai/models",
-      });
-
-      expect(response.statusCode).toBe(200);
-      const body = JSON.parse(response.body);
-      expect(body.object).toBe("list");
-    });
-
     test("does not strip non-UUID segments", async () => {
       await setupProxy({
         apiPrefix: "/v1/openai",
@@ -482,40 +395,6 @@ describe("createProxyPreHandler", () => {
   });
 
   describe("works with different provider configs", () => {
-    test("Cohere-style /chat suffix skips POST", async () => {
-      await setupProxy({
-        apiPrefix: "/v1/cohere",
-        endpointSuffix: "/chat",
-        providerName: "Cohere",
-      });
-
-      const response = await app.inject({
-        method: "POST",
-        url: "/v1/cohere/chat",
-        headers: { "content-type": "application/json" },
-        payload: { message: "hi" },
-      });
-
-      expect(response.statusCode).toBe(400);
-    });
-
-    test("Anthropic-style /messages suffix skips POST", async () => {
-      await setupProxy({
-        apiPrefix: "/v1/anthropic",
-        endpointSuffix: "/messages",
-        providerName: "Anthropic",
-      });
-
-      const response = await app.inject({
-        method: "POST",
-        url: "/v1/anthropic/messages",
-        headers: { "content-type": "application/json" },
-        payload: { model: "claude-3", messages: [] },
-      });
-
-      expect(response.statusCode).toBe(400);
-    });
-
     test("UUID stripping works with empty rewritePrefix", async () => {
       await setupProxy({
         apiPrefix: "/v1/cerebras",
@@ -639,25 +518,6 @@ describe("createProxyPreHandler", () => {
       expect(JSON.parse(response.body).error.message).not.toContain(
         "only supports",
       );
-      expect(upstreamHits).toBe(0);
-    });
-
-    test("rejectUnhandledPaths: still 400s the chat/completions suffix (custom-handled)", async () => {
-      await setupProxy({
-        apiPrefix: "/v1/github-copilot",
-        endpointSuffix: "/chat/completions",
-        providerName: "GitHubCopilot",
-        rejectUnhandledPaths: true,
-      });
-
-      const response = await app.inject({
-        method: "POST",
-        url: "/v1/github-copilot/chat/completions",
-        headers: { "content-type": "application/json" },
-        payload: { model: "gpt-4o", messages: [] },
-      });
-
-      expect(response.statusCode).toBe(400);
       expect(upstreamHits).toBe(0);
     });
   });

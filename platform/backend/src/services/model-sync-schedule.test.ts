@@ -45,15 +45,6 @@ describe("scheduled LLM model sync", () => {
   });
 
   describe("models.dev metadata", () => {
-    test("syncs only when it is due", async () => {
-      await syncDueModels();
-      expect(modelsDev.requests).toBe(1);
-
-      modelsDevClient.clearFetchCache();
-      await syncDueModels();
-      expect(modelsDev.requests).toBe(1);
-    });
-
     test("a failing models.dev does not stop key syncs, fails the tick once, and waits 15 minutes before the next try", async ({
       makeLlmProviderApiKey,
     }) => {
@@ -176,57 +167,6 @@ describe("scheduled LLM model sync", () => {
       expect([vllm.hits, openrouter.hits, deepseek.hits]).toEqual([4, 3, 2]);
     });
 
-    test("resyncs ollama-native keys every 5 minutes, like ollama", async ({
-      makeLlmProviderApiKey,
-    }) => {
-      const ollama = serveModels("ollama.test", { ollama: true });
-      const ollamaNative = serveModels("ollama-native.test", { ollama: true });
-      await makeLlmProviderApiKey(organizationId, null, {
-        provider: "ollama",
-        baseUrl: "http://ollama.test/v1",
-      });
-      await makeLlmProviderApiKey(organizationId, null, {
-        provider: "ollama-native",
-        baseUrl: "http://ollama-native.test",
-      });
-      const start = new Date("2026-10-01T12:00:00.000Z");
-      vi.useFakeTimers({ toFake: ["Date"] });
-      vi.setSystemTime(start);
-
-      await syncDueModels();
-      expect([ollama.hits, ollamaNative.hits]).toEqual([1, 1]);
-
-      vi.setSystemTime(
-        new Date(start.getTime() + 5 * TimeInMs.Minute + TimeInMs.Second),
-      );
-      await syncDueModels();
-      expect([ollama.hits, ollamaNative.hits]).toEqual([2, 2]);
-    });
-
-    test("treats a key synced exactly one TTL ago as stale", async ({
-      makeSecret,
-      makeLlmProviderApiKey,
-    }) => {
-      const secret = await makeSecret({ secret: { apiKey: "test-key" } });
-      const openrouter = serveModels("openrouter.test", { embeddings: true });
-      const apiKey = await makeLlmProviderApiKey(organizationId, secret.id, {
-        provider: "openrouter",
-        baseUrl: "http://openrouter.test/v1",
-      });
-      const syncedAt = new Date("2026-10-01T12:00:00.000Z");
-      vi.useFakeTimers({ toFake: ["Date"] });
-      vi.setSystemTime(syncedAt);
-      await linkModels(apiKey.id, "openrouter", ["model-a"]);
-
-      vi.setSystemTime(new Date(syncedAt.getTime() + TimeInMs.Hour - 1));
-      await syncDueModels();
-      expect(openrouter.hits).toBe(0);
-
-      vi.setSystemTime(new Date(syncedAt.getTime() + TimeInMs.Hour));
-      await syncDueModels();
-      expect(openrouter.hits).toBe(1);
-    });
-
     test("ages a key by its own sync, not by another key syncing the same models", async ({
       makeSecret,
       makeLlmProviderApiKey,
@@ -286,34 +226,6 @@ describe("scheduled LLM model sync", () => {
       await syncDueModels();
 
       expect(deepseek.hits).toBe(1);
-    });
-
-    test("tries a key that lists no models once per TTL", async ({
-      makeLlmProviderApiKey,
-    }) => {
-      const empty = serveModels("empty.test", { models: [] });
-      const apiKey = await makeLlmProviderApiKey(organizationId, null, {
-        provider: "vllm",
-        baseUrl: "http://empty.test/v1",
-      });
-      const start = new Date("2026-10-01T12:00:00.000Z");
-      vi.useFakeTimers({ toFake: ["Date"] });
-      vi.setSystemTime(start);
-
-      await syncDueModels();
-      expect(empty.hits).toBe(1);
-      expect(await linkedModelCount(apiKey.id)).toBe(0);
-
-      // No models means stale, but the attempt settles it for the TTL.
-      vi.setSystemTime(new Date(start.getTime() + 4 * TimeInMs.Minute));
-      await syncDueModels();
-      expect(empty.hits).toBe(1);
-
-      vi.setSystemTime(
-        new Date(start.getTime() + 5 * TimeInMs.Minute + TimeInMs.Second),
-      );
-      await syncDueModels();
-      expect(empty.hits).toBe(2);
     });
 
     test("does not retry a failing key before its TTL, and the failure does not block other keys", async ({

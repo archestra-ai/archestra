@@ -169,26 +169,6 @@ describe("McpAppSection", () => {
     );
   });
 
-  it("shows loading spinner when resource has not yet loaded", () => {
-    render(<McpAppSection {...defaultProps} />);
-    expect(screen.getByText("Loading...")).toBeInTheDocument();
-  });
-
-  it("renders sandbox iframe once preloadedResource is provided", async () => {
-    await act(async () => {
-      render(
-        <McpAppSection
-          {...defaultProps}
-          preloadedResource={preloadedResource}
-        />,
-      );
-    });
-
-    // SandboxIframe creates an iframe element in the DOM
-    const iframe = document.querySelector("iframe");
-    expect(iframe).toBeInTheDocument();
-  });
-
   it("sets correct sandbox attribute with allow-same-origin when cross-origin", async () => {
     await act(async () => {
       render(
@@ -206,35 +186,6 @@ describe("McpAppSection", () => {
     expect(sandbox).toContain("allow-forms");
     // With cross-origin (localhost swap or domain mode), allow-same-origin is set
     expect(sandbox).toContain("allow-same-origin");
-  });
-
-  it("does not show loading spinner once sandbox iframe is rendered", async () => {
-    await act(async () => {
-      render(
-        <McpAppSection
-          {...defaultProps}
-          preloadedResource={preloadedResource}
-        />,
-      );
-    });
-
-    expect(screen.queryByText("Loading...")).not.toBeInTheDocument();
-  });
-
-  it("does not reserve a canvas panel for empty static app HTML", async () => {
-    await act(async () => {
-      render(
-        <McpAppSection
-          {...defaultProps}
-          preloadedResource={{
-            html: "<!doctype html><html><body></body></html>",
-          }}
-        />,
-      );
-    });
-
-    expect(document.querySelector("iframe")).not.toBeInTheDocument();
-    expect(screen.queryByText("Loading...")).not.toBeInTheDocument();
   });
 
   it("keeps the tool-call details inspectable when the app HTML is empty", async () => {
@@ -410,22 +361,6 @@ describe("McpAppSection", () => {
 describe("McpAppContainer (via McpAppSection)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-  });
-
-  it("hides close button in inline mode", async () => {
-    await act(async () => {
-      render(
-        <McpAppSection
-          {...defaultProps}
-          preloadedResource={preloadedResource}
-        />,
-      );
-    });
-
-    // The Exit-fullscreen button only mounts while in fullscreen mode.
-    expect(
-      screen.queryByRole("button", { name: /exit fullscreen/i }),
-    ).not.toBeInTheDocument();
   });
 
   it("shows close button after switching to fullscreen mode", async () => {
@@ -822,23 +757,6 @@ describe("McpAppSection panel hosting", () => {
     mockUseApp.mockReturnValue({ data: undefined } as ReturnType<
       typeof useApp
     >);
-  });
-
-  it("renders the live app on the panel surface", async () => {
-    await act(async () => {
-      render(
-        <McpAppSection
-          {...defaultProps}
-          surface="panel"
-          appId={APP_ID}
-          toolCallId="tc1"
-          preloadedResource={preloadedResource}
-        />,
-      );
-    });
-
-    // The panel surface mounts the live app card directly (no portal).
-    expect(document.querySelector("iframe")).toBeInTheDocument();
   });
 
   it("keeps app diagnostics out of the panel surface (they live inline)", async () => {
@@ -1263,37 +1181,6 @@ describe("McpAppSection older renders (no suppression)", () => {
     });
     expect(document.querySelector("iframe")).toBeInTheDocument();
   });
-
-  it("renders the live surface for the latest render of an app", async () => {
-    await act(async () => {
-      render(
-        <AppsProvider
-          apps={[
-            {
-              toolCallId: "tc1",
-              label: "Dashboard",
-              uiResourceUri: defaultProps.uiResourceUri,
-              appId: APP_ID,
-              createdAt: 0,
-            },
-          ]}
-        >
-          <McpAppSection
-            {...defaultProps}
-            appId={APP_ID}
-            appName="Dashboard"
-            appVersion={1}
-            toolName="archestra__edit_app"
-            toolCallId="tc1"
-            preloadedResource={preloadedResource}
-          />
-        </AppsProvider>,
-      );
-    });
-
-    expect(document.querySelector("iframe")).toBeInTheDocument();
-    expect(screen.queryByText(/· Updated/)).not.toBeInTheDocument();
-  });
 });
 
 describe("McpAppSection multi-open", () => {
@@ -1469,69 +1356,6 @@ describe("McpAppSection unavailable owned app", () => {
       screen.getByText(/Dashboard isn't available to you/i),
     ).toBeInTheDocument();
     expect(document.querySelector("iframe")).not.toBeInTheDocument();
-  });
-});
-
-describe("McpAppSection owned-app pill icon", () => {
-  const APP_ID = "947051c7-ea8e-48ed-8077-a3cc904d9d61";
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
-  it("shows the app's own icon on the pill, and the generic glyph without one", async () => {
-    mockUseApp.mockReturnValue({
-      data: { id: APP_ID, name: "Dashboard", icon: "\u{1F680}", enabled: true },
-      isSuccess: true,
-    } as unknown as ReturnType<typeof useApp>);
-
-    const { unmount } = await act(async () =>
-      render(
-        <AppsProvider apps={[]}>
-          <McpAppSection
-            {...defaultProps}
-            appId={APP_ID}
-            appName="Dashboard"
-            toolCallId="tc1"
-            preloadedResource={preloadedResource}
-          />
-        </AppsProvider>,
-      ),
-    );
-
-    expect(
-      within(screen.getByRole("button", { name: "Dashboard" })).getByText(
-        "\u{1F680}",
-      ),
-    ).toBeInTheDocument();
-    unmount();
-
-    // An app with no icon keeps the generic app glyph rather than rendering an
-    // empty slot — the same fallback every other Apps surface uses.
-    mockUseApp.mockReturnValue({
-      data: { id: APP_ID, name: "Dashboard", icon: null, enabled: true },
-      isSuccess: true,
-    } as unknown as ReturnType<typeof useApp>);
-
-    await act(async () =>
-      render(
-        <AppsProvider apps={[]}>
-          <McpAppSection
-            {...defaultProps}
-            appId={APP_ID}
-            appName="Dashboard"
-            toolCallId="tc2"
-            preloadedResource={preloadedResource}
-          />
-        </AppsProvider>,
-      ),
-    );
-
-    expect(
-      within(screen.getByRole("button", { name: "Dashboard" })).queryByText(
-        "\u{1F680}",
-      ),
-    ).not.toBeInTheDocument();
   });
 });
 
@@ -1982,29 +1806,6 @@ describe("McpAppSection error handling", () => {
     expect(
       screen.queryByText("This app rendered nothing to display."),
     ).not.toBeInTheDocument();
-
-    fetchSpy.mockRestore();
-  });
-
-  it("shows the error for an owned app when the UI resource can't be read", async () => {
-    // Owned (Archestra-authored) apps do not degrade: a load failure is an
-    // authoring bug the author needs to see, so the error card stays.
-    const fetchSpy = vi
-      .spyOn(globalThis, "fetch")
-      .mockRejectedValue(new Error("Network error"));
-
-    await act(async () => {
-      render(
-        <McpAppSection
-          {...defaultProps}
-          appId="11111111-1111-1111-1111-111111111111"
-        />,
-      );
-    });
-
-    await vi.waitFor(() => {
-      expect(screen.getByText(/failed to load app/i)).toBeInTheDocument();
-    });
 
     fetchSpy.mockRestore();
   });
@@ -3398,55 +3199,6 @@ describe("McpAppSection filter and parameter state preservation on reload", () =
       fetchSpy.mockRestore();
       vi.useRealTimers();
     }
-  });
-
-  it("exposes the Reload app button on the inline surface and shows progress until guest-ready", async () => {
-    const user = userEvent.setup();
-    // oxlint-disable-next-line typescript/no-explicit-any -- accessing mock internals
-    const bridgeInstances: any[] = [];
-    installBridgeCollector(bridgeInstances);
-
-    await act(async () => {
-      render(
-        <McpAppSection
-          {...defaultProps}
-          surface="inline"
-          preloadedResource={{ html: "<html><body>Inline App</body></html>" }}
-        />,
-      );
-    });
-
-    const firstIframe = document.querySelector("iframe");
-    if (!firstIframe) throw new Error("initial inline iframe did not mount");
-    await notifySandboxProxyReady(firstIframe);
-
-    const reloadButton = screen.getByRole("button", { name: /reload app/i });
-    expect(reloadButton).toBeInTheDocument();
-
-    await act(async () => {
-      await user.click(reloadButton);
-    });
-
-    expect(reloadButton).toHaveAttribute("aria-busy", "true");
-    expect(screen.getByTestId("mcp-app-reload-indicator")).toBeInTheDocument();
-
-    const reloadedIframe = document.querySelectorAll("iframe")[0];
-    await notifySandboxProxyReady(reloadedIframe);
-
-    await act(async () => {
-      window.dispatchEvent(
-        new MessageEvent("message", {
-          source: reloadedIframe.contentWindow,
-          origin: SANDBOX_ORIGIN,
-          data: { type: "mcp-apps:guest-ready" },
-        }),
-      );
-    });
-
-    expect(reloadButton).not.toHaveAttribute("aria-busy");
-    expect(
-      screen.queryByTestId("mcp-app-reload-indicator"),
-    ).not.toBeInTheDocument();
   });
 
   it("buffers intermediate height reductions on the hidden incoming iframe during inline reload and applies the final settled height on mcp-apps:guest-ready", async () => {

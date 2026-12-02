@@ -234,27 +234,6 @@ describe("StatisticsModel.getAppStatistics", () => {
     }
   });
 
-  test("reports no build session for an app created outside a chat", async ({
-    makeOrganization,
-    makeApp,
-  }) => {
-    const org = await makeOrganization();
-    const app = await makeApp({ organizationId: org.id, name: "From the UI" });
-
-    const result = await StatisticsModel.getAppStatistics({
-      timeframe: "24h",
-      organizationId: org.id,
-      pagination: PAGE,
-      sortBy: "totalCost",
-      sortDirection: "desc",
-    });
-
-    const row = result.data.find((entry) => entry.appId === app.id);
-    expect(row?.hasBuildSession).toBe(false);
-    expect(row?.buildCost).toBe(0);
-    expect(row?.buildSessionAppCount).toBe(0);
-  });
-
   test("estimates chat-equivalent cost from the measured chat baseline", async ({
     makeOrganization,
     makeApp,

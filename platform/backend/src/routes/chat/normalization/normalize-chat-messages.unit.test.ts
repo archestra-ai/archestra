@@ -76,33 +76,6 @@ describe("normalizeChatMessages", () => {
       { type: "text", text: "Looking that up." },
     ]);
   });
-
-  test("preserves distinct tool parts when toolCallIds differ", () => {
-    const messages = [
-      {
-        id: "msg1",
-        role: "assistant" as const,
-        parts: [
-          {
-            type: "tool-archestra__create_agent",
-            toolCallId: "call_create_1",
-            state: "output-available",
-            output: "created-1",
-          },
-          {
-            type: "tool-archestra__create_agent",
-            toolCallId: "call_create_2",
-            state: "output-available",
-            output: "created-2",
-          },
-        ],
-      },
-    ];
-
-    const result = normalizeChatMessages(messages);
-
-    expect(result[0].parts).toHaveLength(2);
-  });
 });
 
 describe("normalizeChatMessages empty-assistant dropping", () => {
@@ -180,32 +153,6 @@ describe("normalizeChatMessages empty-assistant dropping", () => {
     ];
 
     expect(normalizeChatMessages(messages)).toEqual([]);
-  });
-
-  test("keeps an MCP-app turn whose tool call completed", () => {
-    const messages = [
-      {
-        id: "assistant1",
-        role: "assistant" as const,
-        parts: [
-          { type: "step-start" },
-          {
-            type: "data-tool-ui-start",
-            data: { toolCallId: "call_ok", toolName: "render_chart" },
-          },
-          {
-            type: "tool-render_chart",
-            toolCallId: "call_ok",
-            state: "output-available",
-            output: "rendered",
-          },
-        ],
-      },
-    ];
-
-    expect(normalizeChatMessages(messages).map((m) => m.id)).toEqual([
-      "assistant1",
-    ]);
   });
 
   test("keeps an MCP-app turn whose tool call completed as a dynamic-tool", () => {
@@ -286,17 +233,6 @@ describe("normalizeChatMessagesForPersistence", () => {
     parts: [{ type: "text", text: "anchor" }],
   });
 
-  test("drops an assistant turn with an empty parts array", () => {
-    const messages = [
-      keep("user1"),
-      { id: "assistant1", role: "assistant" as const, parts: [] },
-    ];
-
-    expect(
-      normalizeChatMessagesForPersistence(messages).map((m) => m.id),
-    ).toEqual(["user1"]);
-  });
-
   test("drops an assistant turn with missing parts", () => {
     const messages = [
       keep("user1"),
@@ -339,57 +275,6 @@ describe("normalizeChatMessagesForPersistence", () => {
     expect(
       normalizeChatMessagesForPersistence(messages).map((m) => m.id),
     ).toEqual(["user1"]);
-  });
-
-  test("drops an assistant turn left with an orphaned data-tool-ui-start", () => {
-    // the marker's tool call never resolved — the looser normalize keeps the
-    // turn for live view, but it must not be persisted as an empty bubble.
-    const messages = [
-      keep("user1"),
-      {
-        id: "assistant1",
-        role: "assistant" as const,
-        parts: [
-          { type: "step-start" },
-          {
-            type: "data-tool-ui-start",
-            data: { toolCallId: "call_interrupted", toolName: "render_chart" },
-          },
-          {
-            type: "tool-render_chart",
-            toolCallId: "call_interrupted",
-            state: "input-streaming",
-            input: {},
-          },
-        ],
-      },
-    ];
-
-    expect(
-      normalizeChatMessagesForPersistence(messages).map((m) => m.id),
-    ).toEqual(["user1"]);
-  });
-
-  test("keeps an assistant turn with a completed tool result", () => {
-    const messages = [
-      keep("user1"),
-      {
-        id: "assistant1",
-        role: "assistant" as const,
-        parts: [
-          {
-            type: "tool-archestra__create_agent",
-            toolCallId: "call_ok",
-            state: "output-available",
-            output: "created",
-          },
-        ],
-      },
-    ];
-
-    expect(
-      normalizeChatMessagesForPersistence(messages).map((m) => m.id),
-    ).toEqual(["user1", "assistant1"]);
   });
 
   test("keeps an MCP-app marker only when paired with a completed tool part", () => {

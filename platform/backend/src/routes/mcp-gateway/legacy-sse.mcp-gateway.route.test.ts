@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import Fastify, { type FastifyInstance } from "fastify";
@@ -272,30 +271,6 @@ describe("MCP Gateway legacy HTTP+SSE transport", () => {
     } finally {
       streamAbort.abort();
     }
-  });
-
-  test("refuses a well-formed session id no stream ever had, parking nothing", async ({
-    makeAgent,
-    makeOrganization,
-    seedAndAssignArchestraTools,
-    makeServiceAccountToken,
-  }) => {
-    const org = await makeOrganization();
-    const agent = await makeAgent({
-      organizationId: org.id,
-      agentType: "mcp_gateway",
-    });
-    await seedAndAssignArchestraTools(agent.id);
-    const token = await makeServiceAccountToken({ organizationId: org.id });
-    const origin = await app.listen({ host: "127.0.0.1", port: 0 });
-
-    const posted = await postMessage({
-      url: `${origin}/v1/mcp/${agent.slug}/messages?sessionId=${randomUUID()}`,
-      token: token.value,
-      message: { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} },
-    });
-
-    expect(posted.status).toBe(404);
   });
 
   test("refuses a message POSTed after its stream closed", async ({

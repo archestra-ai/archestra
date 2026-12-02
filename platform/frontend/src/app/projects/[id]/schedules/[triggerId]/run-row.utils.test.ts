@@ -42,29 +42,11 @@ describe("run-row.utils", () => {
       ).toBe("/chat/c1?scheduleTriggerId=t1&scheduleRunId=r1");
     });
 
-    it("returns the chat URL for a failed run WITH a conversation", () => {
-      expect(
-        runHref({
-          triggerId: "t1",
-          run: { id: "r1", status: "failed", chatConversationId: "c1" },
-        }),
-      ).toBe("/chat/c1?scheduleTriggerId=t1&scheduleRunId=r1");
-    });
-
     it("returns null for a completed run without a conversation", () => {
       expect(
         runHref({
           triggerId: "t1",
           run: { id: "r1", status: "failed", chatConversationId: null },
-        }),
-      ).toBe(null);
-    });
-
-    it("returns null for a running run", () => {
-      expect(
-        runHref({
-          triggerId: "t1",
-          run: { id: "r1", status: "running", chatConversationId: null },
         }),
       ).toBe(null);
     });

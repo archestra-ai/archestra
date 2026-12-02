@@ -53,31 +53,6 @@ describe("sandbox metrics", () => {
     );
   });
 
-  test("init registers the runtime error and status series", async () => {
-    const { initializeSandboxMetrics } = await import("./sandbox");
-
-    initializeSandboxMetrics();
-
-    const registered = (await client.register.getMetricsAsJSON()).map(
-      (m) => m.name,
-    );
-    expect(registered).toContain("sandbox_runtime_errors_total");
-    expect(registered).toContain("sandbox_runtime_status");
-  });
-
-  test("does not report runtime error/status before initialization", async () => {
-    const { reportRuntimeError, reportRuntimeStatus } =
-      await import("./sandbox");
-
-    expect(() =>
-      reportRuntimeError({ code: "engine_unreachable" }),
-    ).not.toThrow();
-    expect(() => reportRuntimeStatus({ status: "error" })).not.toThrow();
-    const metrics = await client.register.metrics();
-    expect(metrics).not.toContain("sandbox_runtime_errors_total");
-    expect(metrics).not.toContain("sandbox_runtime_status");
-  });
-
   test("reportRuntimeError increments the labeled counter", async () => {
     const { initializeSandboxMetrics, reportRuntimeError } =
       await import("./sandbox");

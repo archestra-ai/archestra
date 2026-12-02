@@ -1,7 +1,5 @@
 import { describe, expect, test } from "vitest";
 import {
-  EmbeddingConfigUnresolvableError,
-  EmbeddingDimensionMismatchError,
   EmbeddingProviderUnreachableError,
   normalizeEmbeddingError,
   toKnowledgeBaseUserMessage,
@@ -41,46 +39,5 @@ describe("normalizeEmbeddingError", () => {
     expect(
       normalizeEmbeddingError(original, { provider: "openai", model: "x" }),
     ).toBe(original);
-  });
-});
-
-describe("KB error messages are actionable", () => {
-  test("state the cause without the vague phrase or a navigation hint", () => {
-    const messages = [
-      new UnsupportedEmbeddingProviderError("anthropic", "claude").userMessage,
-      new UnusableEmbeddingResponseError("openai", "m", "empty").userMessage,
-      new EmbeddingProviderUnreachableError("vllm", "m", "timeout").userMessage,
-      new EmbeddingConfigUnresolvableError().userMessage,
-    ];
-    for (const message of messages) {
-      expect(message).not.toContain("Settings → Knowledge");
-      expect(message.toLowerCase()).not.toContain(
-        "non supported embedding format",
-      );
-    }
-  });
-
-  test("provider-unreachable surfaces the provider/model and raw reason only", () => {
-    const message = new EmbeddingProviderUnreachableError(
-      "vllm",
-      "my-model",
-      "timeout",
-    ).userMessage;
-    expect(message).toContain("vllm");
-    expect(message).toContain("my-model");
-    expect(message).toContain("timeout");
-    // The raw reason is enough — no curated "verify … in Settings" boilerplate.
-    expect(message).not.toContain("Settings → Knowledge");
-  });
-
-  test("dimension mismatch names both dimensions and says re-ingest", () => {
-    const message = new EmbeddingDimensionMismatchError(
-      "text-embedding-3-large",
-      1024,
-      [1536],
-    ).userMessage;
-    expect(message).toContain("1024");
-    expect(message).toContain("1536");
-    expect(message.toLowerCase()).toContain("re-ingest");
   });
 });

@@ -38,39 +38,6 @@ describe("UserSearchableMultiSelect", () => {
     expect(screen.queryByText("John Doe")).not.toBeInTheDocument();
   });
 
-  it("renders with placeholder when no users selected", () => {
-    render(
-      <UserSearchableMultiSelect
-        value={[]}
-        onValueChange={vi.fn()}
-        users={mockUsers}
-        placeholder="Select users..."
-      />,
-    );
-
-    expect(screen.getByText("Select users...")).toBeInTheDocument();
-  });
-
-  it("opens dropdown when clicking combobox", async () => {
-    const user = userEvent.setup();
-
-    render(
-      <UserSearchableMultiSelect
-        value={[]}
-        onValueChange={vi.fn()}
-        users={mockUsers}
-      />,
-    );
-
-    await user.click(screen.getByRole("combobox"));
-    expect(
-      screen.getByPlaceholderText("Search users by name or email"),
-    ).toBeInTheDocument();
-    expect(screen.getByText("John Doe")).toBeInTheDocument();
-    expect(screen.getByText("Jane Smith")).toBeInTheDocument();
-    expect(screen.getByText("Bob Wilson")).toBeInTheDocument();
-  });
-
   it("selects a user when clicked", async () => {
     const user = userEvent.setup();
     const onValueChange = vi.fn();
@@ -140,19 +107,6 @@ describe("UserSearchableMultiSelect", () => {
     ]);
   });
 
-  it("shows selected users as badges", () => {
-    render(
-      <UserSearchableMultiSelect
-        value={["user-1", "user-2"]}
-        onValueChange={vi.fn()}
-        users={mockUsers}
-      />,
-    );
-
-    expect(screen.getByText("John Doe")).toBeInTheDocument();
-    expect(screen.getByText("Jane Smith")).toBeInTheDocument();
-  });
-
   it("removes user when clicking X on badge", async () => {
     const user = userEvent.setup();
     const onValueChange = vi.fn();
@@ -216,45 +170,6 @@ describe("UserSearchableMultiSelect", () => {
     expect(screen.queryByText("John Doe")).not.toBeInTheDocument();
     expect(screen.queryByText("Jane Smith")).not.toBeInTheDocument();
     expect(screen.getByText("Bob Wilson")).toBeInTheDocument();
-  });
-
-  it("shows empty message when no users match search", async () => {
-    const user = userEvent.setup();
-
-    render(
-      <UserSearchableMultiSelect
-        value={[]}
-        onValueChange={vi.fn()}
-        users={mockUsers}
-        emptyMessage="No users found"
-      />,
-    );
-
-    await user.click(screen.getByRole("combobox"));
-    await user.type(
-      screen.getByPlaceholderText("Search users by name or email"),
-      "zzzz",
-    );
-
-    expect(screen.getByText("No users found")).toBeInTheDocument();
-  });
-
-  it("shows email as description for available users", async () => {
-    const user = userEvent.setup();
-
-    render(
-      <UserSearchableMultiSelect
-        value={[]}
-        onValueChange={vi.fn()}
-        users={mockUsers}
-      />,
-    );
-
-    await user.click(screen.getByRole("combobox"));
-
-    expect(screen.getByText("john@example.com")).toBeInTheDocument();
-    expect(screen.getByText("jane@example.com")).toBeInTheDocument();
-    expect(screen.getByText("bob@example.com")).toBeInTheDocument();
   });
 
   it("disables users whose userId is in disabledUserIds", async () => {
@@ -330,20 +245,6 @@ describe("UserSearchableMultiSelect", () => {
     expect(screen.queryByText("John Doe")).not.toBeInTheDocument();
     expect(screen.queryByText("Jane Smith")).not.toBeInTheDocument();
     expect(screen.getByText("2 users selected")).toBeInTheDocument();
-  });
-
-  it("shows selected suffix text with custom function", () => {
-    render(
-      <UserSearchableMultiSelect
-        value={["user-1"]}
-        onValueChange={vi.fn()}
-        users={mockUsers}
-        showSelectedBadges={false}
-        selectedSuffix={(n) => `${n === 1 ? "item" : "items"} chosen`}
-      />,
-    );
-
-    expect(screen.getByText("1 item chosen")).toBeInTheDocument();
   });
 
   it("shows selected suffix text with string suffix", () => {

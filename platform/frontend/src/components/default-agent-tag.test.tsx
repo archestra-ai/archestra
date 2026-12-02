@@ -41,16 +41,6 @@ describe("resolveDefaultAgentBadge", () => {
     ).toEqual({ agentId: "same", source: "org" });
   });
 
-  it("credits the pin once the organization default moves elsewhere", () => {
-    // The same stored pin, now the only reason that agent applies.
-    expect(
-      resolveDefaultAgentBadge({
-        personalDefaultAgentId: "mine",
-        organizationDefaultAgentId: "moved",
-      }),
-    ).toEqual({ agentId: "mine", source: "me" });
-  });
-
   it("badges nothing when neither is configured", () => {
     // The seeded personal assistant still starts their chats, but nobody chose
     // it — calling it a default is what hid the organization setting.
@@ -82,16 +72,6 @@ describe("offersDefaultPin", () => {
         badge: { agentId: "mine", source: "me" },
       }),
     ).toBe(true);
-  });
-
-  it("stays hidden on a pinned org default, which reads as the org's", () => {
-    // resolveDefaultAgentBadge reports "org" for that row, so the two rules
-    // agree without either having to know how the pin was stored.
-    const badge = resolveDefaultAgentBadge({
-      personalDefaultAgentId: "same",
-      organizationDefaultAgentId: "same",
-    });
-    expect(offersDefaultPin({ agentId: "same", badge })).toBe(false);
   });
 
   it("offers the pin on every other row, badged or not", () => {

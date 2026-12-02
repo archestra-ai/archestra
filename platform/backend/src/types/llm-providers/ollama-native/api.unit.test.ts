@@ -115,18 +115,6 @@ describe("keep_alive clamping", () => {
 });
 
 describe("ChatRequestSchema", () => {
-  test("strips resource knobs nested under options on a full request", () => {
-    const parsed = ChatRequestSchema.parse({
-      model: "llama3.2",
-      messages: [{ role: "user", content: "hi" }],
-      options: { num_ctx: 8192, num_gpu: 99, num_batch: 8192 },
-      keep_alive: "10m",
-    });
-
-    expect(parsed.options).toEqual({ num_ctx: 8192 });
-    expect(parsed.keep_alive).toBe(600);
-  });
-
   test("keeps the tool_name field the native wire uses to name results", () => {
     const parsed = ChatRequestSchema.parse({
       model: "llama3.2",

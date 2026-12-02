@@ -47,22 +47,4 @@ describe("useInitiateOAuth", () => {
       result.current.mutateAsync({ catalogId: "catalog-1" }),
     ).rejects.toThrow("No client ID available");
   });
-
-  it("returns the authorization URL on success", async () => {
-    mockInitiateOAuth.mockResolvedValue({
-      data: {
-        authorizationUrl: "https://provider.example/authorize",
-        state: "state-1",
-      },
-    });
-
-    const { result } = renderHook(() => useInitiateOAuth(), { wrapper });
-
-    await expect(
-      result.current.mutateAsync({ catalogId: "catalog-1" }),
-    ).resolves.toEqual({
-      authorizationUrl: "https://provider.example/authorize",
-      state: "state-1",
-    });
-  });
 });

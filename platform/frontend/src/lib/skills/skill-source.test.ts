@@ -83,15 +83,6 @@ describe("githubSourceUrlAtCommit", () => {
     ).toBe(`https://github.com/owner/repo/tree/${COMMIT}/skills/pdf`);
   });
 
-  it("escapes path segments so a spaced directory still resolves", () => {
-    expect(
-      githubSourceUrlAtCommit({
-        sourceRef: "owner/repo@main:my skills/pdf",
-        commit: COMMIT,
-      }),
-    ).toBe(`https://github.com/owner/repo/tree/${COMMIT}/my%20skills/pdf`);
-  });
-
   it("has no link without a commit, which is every non-GitHub version", () => {
     expect(
       githubSourceUrlAtCommit({

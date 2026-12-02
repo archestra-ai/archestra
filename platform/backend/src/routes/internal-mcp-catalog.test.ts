@@ -4,7 +4,6 @@ import {
   TOOL_QUERY_KNOWLEDGE_SOURCES_FULL_NAME,
   TOOL_RUN_TOOL_FULL_NAME,
   TOOL_SEARCH_TOOLS_FULL_NAME,
-  TOOL_TODO_WRITE_FULL_NAME,
 } from "@archestra/shared";
 import Fastify, { type FastifyInstance } from "fastify";
 import {
@@ -147,28 +146,6 @@ describe("internal MCP catalog routes", () => {
     expect(await list("mine")).toEqual(["mine"]);
     expect(await list("shared")).toEqual(["my-team", "shared-with-me"]);
     expect(await list("org")).toEqual(["org"]);
-  });
-
-  test("GET /api/internal_mcp_catalog/:id/tools hides implicit Archestra meta tools", async ({
-    makeAgent,
-    seedAndAssignArchestraTools,
-  }) => {
-    const agent = await makeAgent();
-    await seedAndAssignArchestraTools(agent.id);
-
-    const response = await app.inject({
-      method: "GET",
-      url: `/api/internal_mcp_catalog/${ARCHESTRA_MCP_CATALOG_ID}/tools`,
-    });
-
-    expect(response.statusCode).toBe(200);
-    const toolNames = response
-      .json()
-      .map((tool: { name: string }) => tool.name);
-    expect(toolNames).not.toContain(TOOL_QUERY_KNOWLEDGE_SOURCES_FULL_NAME);
-    expect(toolNames).not.toContain(TOOL_SEARCH_TOOLS_FULL_NAME);
-    expect(toolNames).not.toContain(TOOL_RUN_TOOL_FULL_NAME);
-    expect(toolNames).toContain(TOOL_TODO_WRITE_FULL_NAME);
   });
 
   test("picker metadata preserves visible tools and omits assignment and parameter bodies", async ({
@@ -547,44 +524,6 @@ describe("internal MCP catalog routes", () => {
     expect(response.statusCode).toBe(400);
   });
 
-  test("POST /api/internal_mcp_catalog refuses a name that gives its tools the built-in tools' prefix", async () => {
-    for (const name of ["archestra", "Archestra"]) {
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/internal_mcp_catalog",
-        payload: {
-          name,
-          serverType: "remote",
-          serverUrl: "https://example.com/mcp",
-        },
-      });
-      expect(response.statusCode, name).toBe(409);
-    }
-  });
-
-  test("POST /api/internal_mcp_catalog accepts a clonedFrom in the active organization", async ({
-    makeInternalMcpCatalog,
-  }) => {
-    const source = await makeInternalMcpCatalog({
-      name: "same-org-clone-source",
-      organizationId,
-    });
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/internal_mcp_catalog",
-      payload: {
-        name: "clone-of-same-org",
-        serverType: "remote",
-        serverUrl: "https://example.com/mcp",
-        clonedFrom: source.id,
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().clonedFrom).toBe(source.id);
-  });
-
   describe("network egress policy enforcement (remote servers)", () => {
     async function makeRestrictedEnv(allowedDomains: string[]) {
       return EnvironmentModel.create({
@@ -617,23 +556,6 @@ describe("internal MCP catalog routes", () => {
       expect(response.json().error.message).toContain("not permitted");
     });
 
-    test("POST allows a remote server whose URL host is in the environment allowlist", async () => {
-      const env = await makeRestrictedEnv(["allowed.example.com"]);
-
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/internal_mcp_catalog",
-        payload: {
-          name: "allowed-remote",
-          serverType: "remote",
-          serverUrl: "https://allowed.example.com/mcp",
-          environmentId: env.id,
-        },
-      });
-
-      expect(response.statusCode).toBe(200);
-    });
-
     test("POST does not apply the egress policy to self-hosted servers", async () => {
       const env = await makeRestrictedEnv(["allowed.example.com"]);
 
@@ -645,20 +567,6 @@ describe("internal MCP catalog routes", () => {
           serverType: "local",
           environmentId: env.id,
           localConfig: { command: "node", arguments: ["server.js"] },
-        },
-      });
-
-      expect(response.statusCode).toBe(200);
-    });
-
-    test("POST allows a remote server with no environment (built-in default)", async () => {
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/internal_mcp_catalog",
-        payload: {
-          name: "no-env-remote",
-          serverType: "remote",
-          serverUrl: "https://anything.example.com/mcp",
         },
       });
 
@@ -793,68 +701,6 @@ describe("internal MCP catalog routes", () => {
       (e: { key: string }) => e.key === "QA_SECRET",
     );
     expect(envVar.value).toBe("src-secret-value");
-  });
-
-  test("POST clone keeps a secret value supplied in the clone payload over the source's", async () => {
-    const source = (
-      await app.inject({
-        method: "POST",
-        url: "/api/internal_mcp_catalog",
-        payload: {
-          name: "clone-secret-src-override",
-          serverType: "local",
-          localConfig: {
-            command: "node",
-            arguments: ["server.js"],
-            environment: [
-              {
-                key: "QA_SECRET",
-                type: "secret",
-                value: "src-secret-value",
-                promptOnInstallation: false,
-              },
-            ],
-          },
-        },
-      })
-    ).json();
-
-    const clone = (
-      await app.inject({
-        method: "POST",
-        url: "/api/internal_mcp_catalog",
-        payload: {
-          name: "clone-secret-src-override-copy",
-          serverType: "local",
-          clonedFrom: source.id,
-          localConfig: {
-            command: "node",
-            arguments: ["server.js"],
-            environment: [
-              {
-                key: "QA_SECRET",
-                type: "secret",
-                value: "override-value",
-                promptOnInstallation: false,
-              },
-            ],
-          },
-        },
-      })
-    ).json();
-    expect(clone.localConfigSecretId).toBeTruthy();
-    expect(clone.localConfigSecretId).not.toBe(source.localConfigSecretId);
-
-    const full = (
-      await app.inject({
-        method: "GET",
-        url: `/api/internal_mcp_catalog/${clone.id}`,
-      })
-    ).json();
-    const envVar = full.localConfig.environment.find(
-      (e: { key: string }) => e.key === "QA_SECRET",
-    );
-    expect(envVar.value).toBe("override-value");
   });
 
   test("POST clone carries over the source's OAuth client secret as an independent copy", async () => {

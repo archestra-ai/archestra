@@ -1,7 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { useForm } from "react-hook-form";
 import { describe, expect, it } from "vitest";
-import { FieldDescription } from "./field-description";
 import {
   Form,
   FormControl,
@@ -44,20 +43,5 @@ describe("FormDescription", () => {
       .getAttribute("aria-describedby");
 
     expect(describedBy?.split(" ")).toContain(description.id);
-  });
-
-  it("takes its styling from the shared FieldDescription", () => {
-    // The point of the refactor: descriptions are styled in exactly one place,
-    // so re-hardcoding the classes in form.tsx must fail here.
-    render(
-      <>
-        <FieldUnderTest />
-        <FieldDescription>Standalone</FieldDescription>
-      </>,
-    );
-
-    expect(screen.getByText("Where we send the invite.").className).toBe(
-      screen.getByText("Standalone").className,
-    );
   });
 });

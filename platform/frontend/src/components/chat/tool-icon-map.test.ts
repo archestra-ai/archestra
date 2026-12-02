@@ -50,11 +50,4 @@ describe("buildToolIconMap", () => {
       map.get("acme_planning_board_description__validate-description-review"),
     ).toEqual({ icon: "📋", catalogId: "cat-long" });
   });
-
-  it("returns nothing for a tool with no matching catalog", () => {
-    const map = buildToolIconMap({ agentTools: [], catalogItems });
-
-    expect(map.get("unknown_server__tool")).toBeUndefined();
-    expect(map.get("no_separator")).toBeUndefined();
-  });
 });

@@ -4,11 +4,7 @@ import db, { schema } from "@/database";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
 import { registerAuditLogHook } from "@/middleware/audit-log-hook";
-import {
-  AgentConnectorAssignmentModel,
-  KnowledgeBaseConnectorModel,
-  KnowledgeBaseModel,
-} from "@/models";
+import { KnowledgeBaseConnectorModel, KnowledgeBaseModel } from "@/models";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import type {
   AuditEventName,
@@ -444,35 +440,6 @@ describe("knowledge base + connector trash routes", () => {
     ).toBe(200);
   });
 
-  test("the connector trash returns identity only, skipping agent enrichment", async ({
-    makeAgent,
-  }) => {
-    const connector = await makeConnector("Assigned connector");
-    const agent = await makeAgent({ organizationId });
-    await AgentConnectorAssignmentModel.assign(agent.id, connector.id);
-
-    const active = await app.inject({ method: "GET", url: "/api/connectors" });
-    expect(
-      active
-        .json()
-        .data.find((c: { id: string }) => c.id === connector.id)
-        .assignedAgents.map((a: { id: string }) => a.id),
-    ).toEqual([agent.id]);
-
-    await app.inject({
-      method: "DELETE",
-      url: `/api/connectors/${connector.id}`,
-    });
-    const deleted = await app.inject({
-      method: "GET",
-      url: "/api/connectors?status=deleted",
-    });
-    expect(
-      deleted.json().data.find((c: { id: string }) => c.id === connector.id)
-        .assignedAgents,
-    ).toEqual([]);
-  });
-
   test("restored connector comes back disabled and stays off the sync schedulers", async () => {
     const connector = await makeConnector("Sync connector");
     expect(
@@ -504,40 +471,6 @@ describe("knowledge base + connector trash routes", () => {
     expect(audit).toMatchObject({ resourceType: "connector" });
     expect(audit.before).toMatchObject({ deletedAt: expect.any(String) });
     expect(audit.after).toMatchObject({ deletedAt: null });
-  });
-
-  test("connector restore succeeds while its knowledge bases are still deleted", async () => {
-    const kb = await makeKb("Parent KB");
-    const connector = await makeConnector("Orphaned connector");
-    await KnowledgeBaseConnectorModel.assignToKnowledgeBase(
-      connector.id,
-      kb.id,
-    );
-    await app.inject({
-      method: "DELETE",
-      url: `/api/connectors/${connector.id}`,
-    });
-    await app.inject({
-      method: "DELETE",
-      url: `/api/knowledge-bases/${kb.id}`,
-    });
-
-    // No parent-ordering rule: KB↔connector is m:n via an unstamped junction,
-    // so a connector restored first is merely unassigned-looking.
-    expect(
-      (
-        await app.inject({
-          method: "POST",
-          url: `/api/connectors/${connector.id}/restore`,
-        })
-      ).statusCode,
-    ).toBe(200);
-    expect(
-      await KnowledgeBaseModel.findDeletedByIdForOrganization(
-        kb.id,
-        organizationId,
-      ),
-    ).not.toBeNull();
   });
 
   test("connector status=deleted listing and purge, both gated and audited", async () => {

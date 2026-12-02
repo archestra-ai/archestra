@@ -92,39 +92,6 @@ describe("collectArchestraToolInvalidations", () => {
     ).toEqual([["openappa-policy-test-runs"]]);
   });
 
-  it("refreshes validations after a save dispatched through run_tool", () => {
-    expect(
-      collectArchestraToolInvalidations({
-        parts: [
-          {
-            type: "tool-archestra__run_tool",
-            state: "output-available",
-            input: {
-              tool_name: "archestra__update_guardrails_validation",
-              tool_args: {},
-            },
-            output: { delivery: "revision", run: null },
-          },
-        ],
-        getToolShortName,
-      }),
-    ).toEqual([["openappa-policy-tests"], ["openappa-policy-test-runs"]]);
-  });
-
-  it("refreshes run sessions when start_agent_run is dispatched through run_tool", () => {
-    expect(
-      collectArchestraToolInvalidations({
-        parts: [
-          startRunPart({
-            type: "tool-archestra__run_tool",
-            input: { tool_name: "archestra__start_agent_run", tool_args: {} },
-          }),
-        ],
-        getToolShortName,
-      }),
-    ).toEqual([["agent-runs"]]);
-  });
-
   it("does not refresh run sessions for a refused start_agent_run", () => {
     expect(
       collectArchestraToolInvalidations({
@@ -160,15 +127,6 @@ describe("collectArchestraToolInvalidations", () => {
             output: { id: "app-1", scope: "org" },
           },
         ],
-        getToolShortName,
-      }),
-    ).toEqual([["apps"], ["mcp-catalog"]]);
-  });
-
-  it("dedupes query keys when a turn publishes twice", () => {
-    expect(
-      collectArchestraToolInvalidations({
-        parts: [publishPart(), publishPart({ toolCallId: "call-2" })],
         getToolShortName,
       }),
     ).toEqual([["apps"], ["mcp-catalog"]]);

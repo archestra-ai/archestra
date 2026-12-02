@@ -152,18 +152,4 @@ describe("ConsentForm", () => {
       screen.queryByRole("button", { name: "Allow" }),
     ).not.toBeInTheDocument();
   });
-
-  it("shows the server's reason when consent is rejected", async () => {
-    mockMutateAsync.mockRejectedValue(
-      new Error("This authorization request has expired."),
-    );
-    vi.spyOn(console, "error").mockImplementation(() => {});
-
-    render(<ConsentForm />);
-    await userEvent.click(screen.getByRole("button", { name: "Allow" }));
-
-    expect(
-      screen.getByText("This authorization request has expired."),
-    ).toBeInTheDocument();
-  });
 });

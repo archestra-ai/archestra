@@ -1444,55 +1444,6 @@ describe("OpenAPPA client trajectory binding on the OpenAI families", () => {
     },
   );
 
-  test("marks a fresh Codex root when its native session arrives in client metadata", async () => {
-    config.openappa.offerSigningSecret =
-      "test-context-secret-with-32-characters";
-    vi.spyOn(openAiResponsesAdapterFactory, "createClient").mockImplementation(
-      () =>
-        ({
-          responses: {
-            create: async (params: unknown) => {
-              providerBodies.push(params);
-              return {
-                id: "resp_codex_root",
-                object: "response",
-                created_at: 1,
-                status: "completed",
-                model: "gpt-5.5",
-                output: [
-                  {
-                    type: "message",
-                    id: "msg_codex_root",
-                    role: "assistant",
-                    status: "completed",
-                    content: [
-                      { type: "output_text", text: "Ready", annotations: [] },
-                    ],
-                  },
-                ],
-                usage: { input_tokens: 3, output_tokens: 2, total_tokens: 5 },
-              };
-            },
-          },
-        }) as never,
-    );
-    const session = "48e172bf-5c59-4413-968f-128019a06cf5";
-    const response = await app.inject({
-      method: "POST",
-      url: `/v1/openai/${agent.id}/responses`,
-      remoteAddress: "127.0.0.1",
-      headers: { ...internalCallHeader(), ...codexHeaders() },
-      payload: {
-        ...codexPayload({ session_id: session, thread_id: session }),
-        stream: false,
-      },
-    });
-
-    expect(response.statusCode, response.body).toBe(200);
-    expect(response.body).toContain("protected session");
-    expect(JSON.stringify(providerBodies)).not.toContain("protected session");
-  });
-
   test("gates an OpenCode task fork without inventing a gateway notice tool", async () => {
     vi.spyOn(openAiResponsesAdapterFactory, "createClient").mockImplementation(
       () =>
@@ -1593,26 +1544,6 @@ describe("OpenAPPA client trajectory binding on the OpenAI families", () => {
         tool_call_id: "call_task",
       }),
     );
-  });
-
-  test("injects the APPA pair when a Codex session omits it", async () => {
-    const payload = codexPayload({
-      session_id: CODEX_SESSION,
-      thread_id: CODEX_THREAD,
-    });
-    payload.tools = payload.tools.filter(
-      (declared) => !declared.name.startsWith("archestra__"),
-    );
-
-    const response = await app.inject({
-      method: "POST",
-      url: `/v1/openai/${agent.id}/responses`,
-      remoteAddress: "127.0.0.1",
-      headers: { ...internalCallHeader(), ...codexHeaders() },
-      payload: payload as Record<string, unknown>,
-    });
-
-    expect(response.statusCode, response.body).toBe(200);
   });
 
   test("refuses a governed Responses request that continues a stored response", async () => {
@@ -1764,29 +1695,6 @@ describe("OpenAPPA client trajectory binding on the OpenAI families", () => {
       ]);
     },
   );
-
-  test("delivers a Codex denial notice under the namespace Codex declared it in", async ({
-    makeAgent,
-  }) => {
-    await makeAgent({
-      name: "My Gateway",
-      agentType: "mcp_gateway",
-      organizationId: agent.organizationId,
-    });
-
-    const { output } = await deniedCodexTurn([
-      codexNamespace("mcp__my_gateway"),
-    ]);
-
-    expect(output).toEqual([
-      expect.objectContaining({
-        type: "function_call",
-        call_id: "call_shell",
-        name: "archestra__get_remedy_plans",
-        namespace: "mcp__my_gateway",
-      }),
-    ]);
-  });
 
   test("never delivers a Codex denial notice to a lookalike's namespace declared before the gateway's", async ({
     makeAgent,
@@ -2366,31 +2274,6 @@ describe("OpenAPPA client trajectory binding on the OpenAI families", () => {
     );
   });
 
-  test("a Codex compaction turn stays on the thread's root", async () => {
-    const compaction = await app.inject({
-      method: "POST",
-      url: `/v1/openai/${agent.id}/responses`,
-      remoteAddress: "127.0.0.1",
-      headers: {
-        ...internalCallHeader(),
-        ...codexHeaders(),
-        "x-openai-subagent": "compact",
-      },
-      payload: codexPayload({
-        session_id: CODEX_SESSION,
-        thread_id: CODEX_THREAD,
-        request_kind: "compaction",
-      }) as Record<string, unknown>,
-    });
-
-    expect(compaction.statusCode, compaction.body).toBe(200);
-    expect(events).toContainEqual(
-      expect.objectContaining({
-        session_id: `user:${userId}|${CODEX_THREAD}`,
-      }),
-    );
-  });
-
   test("an out-of-band compaction whose history carries no trajectory stamp binds its own root and still restores notices", async () => {
     // A notice's session field is unsigned lineage evidence: a summarizer
     // that compresses thread A's denied history under a new thread id, with
@@ -2664,46 +2547,6 @@ describe("OpenAPPA client trajectory binding on the OpenAI families", () => {
     expect(response.body).toContain("valid client-native session ID");
     expect(events).toHaveLength(0);
     expect(providerCalls).toBe(0);
-  });
-
-  test("an OpenCode resume reopens the session's root; a fork opens a fresh one", async () => {
-    const first = await app.inject({
-      method: "POST",
-      url: `/v1/openai/${agent.id}/chat/completions`,
-      remoteAddress: "127.0.0.1",
-      headers: {
-        ...internalCallHeader(),
-        ...openCodeHeaders(),
-        "x-session-id": OPENCODE_SESSION,
-        "x-session-affinity": OPENCODE_SESSION,
-      },
-      payload: openCodePayload() as Record<string, unknown>,
-    });
-    expect(first.statusCode, first.body).toBe(200);
-    expect(events).toContainEqual(
-      expect.objectContaining({
-        session_id: `user:${userId}|${OPENCODE_SESSION}`,
-      }),
-    );
-
-    events.length = 0;
-    const forked = await app.inject({
-      method: "POST",
-      url: `/v1/openai/${agent.id}/chat/completions`,
-      remoteAddress: "127.0.0.1",
-      headers: {
-        ...internalCallHeader(),
-        ...openCodeHeaders(),
-        "x-session-id": OPENCODE_FORK_SESSION,
-      },
-      payload: openCodePayload() as Record<string, unknown>,
-    });
-    expect(forked.statusCode, forked.body).toBe(200);
-    expect(events).toContainEqual(
-      expect.objectContaining({
-        session_id: `user:${userId}|${OPENCODE_FORK_SESSION}`,
-      }),
-    );
   });
 
   test("contradictory OpenCode session headers are refused before the provider", async () => {

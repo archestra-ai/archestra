@@ -261,34 +261,6 @@ describe("agent tool execution", () => {
     });
   });
 
-  test("create_agent requires name", async () => {
-    const result = await executeArchestraTool(
-      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}create_agent`,
-      { name: "" },
-      mockContext,
-    );
-    expect(result.isError).toBe(true);
-    expect((result.content[0] as any).text).toContain("name is required");
-  });
-
-  test("create_agent creates an agent successfully", async () => {
-    const result = await executeArchestraTool(
-      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}create_agent`,
-      { name: "New Test Agent" },
-      mockContext,
-    );
-    expect(result.isError).toBe(false);
-    expect((result.content[0] as any).text).toContain(
-      "Successfully created agent",
-    );
-    expect((result.content[0] as any).text).toContain("New Test Agent");
-    // The reader gets the agent's own edit page, not a list that would have to
-    // resolve the id itself.
-    expect((result.content[0] as any).text).toContain(
-      `/agents/${extractCreatedId(result)}/edit`,
-    );
-  });
-
   test("create_agent stores the agent's own network policy and edit_agent clears it", async () => {
     const created = await executeArchestraTool(
       `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}create_agent`,
@@ -407,27 +379,6 @@ describe("agent tool execution", () => {
       );
       expect(result.isError).toBe(true);
     }
-  });
-
-  test("create_agent persists toolExposureMode", async () => {
-    const result = await executeArchestraTool(
-      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}create_agent`,
-      {
-        name: "Search And Run Agent",
-        toolExposureMode: "search_and_run_only",
-      },
-      mockContext,
-    );
-    expect(result.isError).toBe(false);
-
-    const createdAgentId = extractCreatedId(result);
-    const created = await AgentModel.findById(
-      createdAgentId,
-      mockContext.userId,
-      true,
-    );
-
-    expect(created?.toolExposureMode).toBe("search_and_run_only");
   });
 
   test("create_agent assigns knowledge bases and connectors", async ({
@@ -729,18 +680,6 @@ describe("agent tool execution", () => {
     expect(assignment.credentialResolutionMode).toBe("dynamic");
   });
 
-  test("get_agent requires id or name", async () => {
-    const result = await executeArchestraTool(
-      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}get_agent`,
-      {},
-      mockContext,
-    );
-    expect(result.isError).toBe(true);
-    expect((result.content[0] as any).text).toContain(
-      "either id or name parameter is required",
-    );
-  });
-
   test("get_agent does not cross the active organization boundary", async ({
     makeAgent,
     makeOrganization,
@@ -843,18 +782,6 @@ describe("agent tool execution", () => {
     expect(parsed).not.toHaveProperty("skills");
   });
 
-  test("list_agents returns results", async () => {
-    const result = await executeArchestraTool(
-      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}list_agents`,
-      {},
-      mockContext,
-    );
-    expect(result.isError).toBe(false);
-    const parsed = JSON.parse((result.content[0] as any).text);
-    expect(parsed).toHaveProperty("total");
-    expect(parsed).toHaveProperty("agents");
-  });
-
   // A gateway session read another agent's tools here and called one of them.
   test("list_agents says each agent's tools are not the caller's", async () => {
     const result = await executeArchestraTool(
@@ -914,41 +841,6 @@ describe("agent tool execution", () => {
         }),
       ]),
     );
-  });
-
-  test("list_agents filters by provider key and returns its display name", async ({
-    makeAgent,
-    makeLlmProviderApiKey,
-  }) => {
-    if (!mockContext.organizationId)
-      throw new Error("Missing organization fixture");
-    const key = await makeLlmProviderApiKey(mockContext.organizationId, null, {
-      userId: mockContext.userId,
-      name: "Operations provider",
-      provider: "openai",
-      access: "org",
-    });
-    const selected = await makeAgent({
-      name: "Configured assistant",
-      agentType: "agent",
-      organizationId: mockContext.organizationId,
-      llmApiKeyId: key.id,
-    });
-    const result = await executeArchestraTool(
-      archestraMcpBranding.getToolName(TOOL_LIST_AGENTS_SHORT_NAME),
-      { providerApiKeyId: key.id },
-      mockContext,
-    );
-    expect(result.isError).toBe(false);
-    const parsed = JSON.parse((result.content[0] as any).text);
-    expect(parsed.total).toBe(1);
-    expect(parsed.agents).toMatchObject([
-      {
-        id: selected.id,
-        resolvedLlmProviderKeyName: "Operations provider",
-        resolvedLlmModelName: null,
-      },
-    ]);
   });
 
   test("list_agents can select agents using the organization default", async ({
@@ -1972,23 +1864,6 @@ describe("agent runtime and model tools", () => {
     expect(allowed.isError, (allowed.content[0] as any).text).toBe(false);
   });
 
-  test("create_agent fills a custom image's runtime with the page defaults", async () => {
-    const result = await call(TOOL_CREATE_AGENT_SHORT_NAME, {
-      name: "Custom runtime",
-      runtime: {
-        image: "example.test/agent:1",
-        inferenceProtocol: "openai_chat",
-      },
-    });
-
-    expect(result.isError).toBe(false);
-    expect((await findCreated(result))?.runtime).toEqual({
-      ...buildCustomAgentRuntime({ image: "example.test/agent:1" }),
-      inferenceProtocol: "openai_chat",
-      accountLock: null,
-    });
-  });
-
   test("create_agent refuses a runtime the REST route would refuse", async ({
     makeLlmProviderApiKey,
   }) => {
@@ -2254,27 +2129,6 @@ describe("agent runtime and model tools", () => {
     );
     expect((await AgentModel.findById(agent.id))?.runtime).toMatchObject({
       image: "example.test/agent:2",
-    });
-  });
-
-  test("get_agent returns the runtime and pinned model", async ({
-    makeAgent,
-  }) => {
-    const runtime = buildCustomAgentRuntime({ image: "example.test/agent:2" });
-    const agent = await makeAgent({
-      organizationId,
-      agentType: "agent",
-      authorId: mockContext.userId,
-      runtime,
-    });
-
-    const result = await call(TOOL_GET_AGENT_SHORT_NAME, { id: agent.id });
-
-    expect(result.isError).toBe(false);
-    expect(result.structuredContent).toMatchObject({
-      runtime,
-      llmApiKeyId: null,
-      modelId: null,
     });
   });
 

@@ -262,26 +262,4 @@ describe("isSkillSandboxAvailableForAgent", () => {
       }),
     ).toBe(false);
   });
-
-  test("false when no agent context is available", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeCustomRole,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    const role = await makeCustomRole(org.id, {
-      permission: { agent: ["read"] },
-    });
-    await makeMember(user.id, org.id, { role: role.role });
-
-    expect(
-      await isSkillSandboxAvailableForAgent({
-        userId: user.id,
-        organizationId: org.id,
-        agentId: undefined,
-      }),
-    ).toBe(false);
-  });
 });

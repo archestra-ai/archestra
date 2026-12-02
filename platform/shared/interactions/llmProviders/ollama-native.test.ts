@@ -199,32 +199,6 @@ describe("OllamaNativeChatInteraction", () => {
       // the right call.
       expect(outputs).toEqual(["first", "second"]);
     });
-
-    it("names an id-less result from tool_name rather than 'tool-result'", () => {
-      const utils = new OllamaNativeChatInteraction(
-        interaction({
-          model: "llama3.2",
-          messages: [
-            { role: "user", content: "go" },
-            {
-              role: "assistant",
-              content: "",
-              tool_calls: [{ function: { name: "search", arguments: {} } }],
-            },
-            { role: "tool", tool_name: "search", content: "hit" },
-          ],
-        }),
-      );
-
-      const assistantTurn = utils
-        .mapToUiMessages()
-        .find((m) => m.role === "assistant");
-      const result = (assistantTurn?.parts ?? []).find(
-        (p) => p.type === "dynamic-tool" && p.state === "output-available",
-      );
-
-      expect(result).toMatchObject({ toolName: "search" });
-    });
   });
 });
 

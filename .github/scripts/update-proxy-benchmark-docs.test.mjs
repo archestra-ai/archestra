@@ -85,19 +85,6 @@ test("only the marked table changes; rendering is idempotent and has no dates or
   );
 });
 
-test("runner resources refresh from each measured host", () => {
-  const f = fixture();
-  const previous = updateBenchmarkTable(markdown, f.summary);
-  f.summary.logicalCpus = 8;
-  f.summary.memoryGiB = 31.6;
-  const updated = updateBenchmarkTable(previous, f.summary);
-  assert.match(
-    updated,
-    /\| 8 vCPU \/ ~32 GiB RAM \| 50 \| 5.00 ms \| 10.00 ms \| 20.00 ms \|/,
-  );
-  assert.doesNotMatch(updated, /4 vCPU|16 GiB/);
-});
-
 test("a limited run states the backend's own resources instead of the runner's", () => {
   const f = fixture();
   f.summary.logicalCpus = 16;

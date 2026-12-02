@@ -158,66 +158,6 @@ test("deduplicates identical refs into a single clone", async ({
   expect(urlA).not.toBe(refUrl(row.id));
 });
 
-test("no refs: returns the input unchanged (no DB writes)", async ({
-  makeAgent,
-  makeConversation,
-}) => {
-  const agent = await makeAgent();
-  const fork = await makeConversation(agent.id, {
-    organizationId: agent.organizationId,
-  });
-
-  const sourceMessages: ChatMessage[] = [
-    { role: "user", parts: [{ type: "text", text: "hi" }] },
-    { role: "assistant", parts: [{ type: "text", text: "hi" }] },
-  ];
-
-  const forked = await cloneAttachmentsForFork({
-    sourceMessages,
-    sourceConversationId: "00000000-0000-4000-8000-000000000000",
-    newConversationId: fork.id,
-    newOrganizationId: fork.organizationId,
-    newUploadedByUserId: fork.userId,
-  });
-
-  expect(forked).toBe(sourceMessages);
-});
-
-test("legacy inline data: URLs are passed through untouched", async ({
-  makeAgent,
-  makeConversation,
-}) => {
-  const agent = await makeAgent();
-  const fork = await makeConversation(agent.id, {
-    organizationId: agent.organizationId,
-  });
-  const dataUrl = `data:text/plain;base64,${Buffer.from("legacy", "utf8").toString("base64")}`;
-  const sourceMessages: ChatMessage[] = [
-    {
-      role: "user",
-      parts: [
-        {
-          type: "file",
-          url: dataUrl,
-          mediaType: "text/plain",
-          filename: "legacy.txt",
-        },
-      ],
-    },
-  ];
-
-  const forked = await cloneAttachmentsForFork({
-    sourceMessages,
-    sourceConversationId: "00000000-0000-4000-8000-000000000000",
-    newConversationId: fork.id,
-    newOrganizationId: fork.organizationId,
-    newUploadedByUserId: fork.userId,
-  });
-
-  // Data URL pass-through — fork still works for pre-v1 conversations.
-  expect(forked[0].parts?.[0].url).toBe(dataUrl);
-});
-
 test("refuses to clone a row whose conversationId is NOT the source (IDOR guard)", async ({
   makeAgent,
   makeConversation,

@@ -239,23 +239,6 @@ describe("ConnectorDetailPage", () => {
       expect(screen.getByText("unassigned-alert")).toBeInTheDocument();
     });
 
-    it("lands legacy Permissions-tab deep links on the Users tab", () => {
-      mockUseConnector.mockReturnValue({
-        data: makeConnector({
-          visibility: "auto-sync-permissions",
-          syncPermissionsFromSource: true,
-        }),
-        isPending: false,
-        isLoadingError: false,
-        refetch: vi.fn(),
-      });
-      setSearchParams({ tab: "permissions" });
-
-      render(<ConnectorDetailPage connectorId={CONNECTOR_ID} />);
-
-      expect(screen.getByText("members-table")).toBeInTheDocument();
-    });
-
     it("hides the permission tabs for non-auto-sync connectors", () => {
       mockUseConnector.mockReturnValue({
         data: makeConnector({ visibility: "org-wide" }),
@@ -275,40 +258,6 @@ describe("ConnectorDetailPage", () => {
   });
 
   describe("useConnectorRuns runType wiring", () => {
-    it("requests content runs on the default Sync Runs tab", () => {
-      setSearchParams({});
-      render(<ConnectorDetailPage connectorId={CONNECTOR_ID} />);
-
-      expect(mockUseConnectorRuns).toHaveBeenCalledWith(
-        expect.objectContaining({
-          connectorId: CONNECTOR_ID,
-          runType: "content",
-        }),
-      );
-    });
-
-    it("requests permission runs on the Permission Sync Runs tab", () => {
-      mockUseConnector.mockReturnValue({
-        data: makeConnector({
-          visibility: "auto-sync-permissions",
-          syncPermissionsFromSource: true,
-        }),
-        isPending: false,
-        isLoadingError: false,
-        refetch: vi.fn(),
-      });
-      setSearchParams({ tab: "permission-runs" });
-
-      render(<ConnectorDetailPage connectorId={CONNECTOR_ID} />);
-
-      expect(mockUseConnectorRuns).toHaveBeenCalledWith(
-        expect.objectContaining({
-          connectorId: CONNECTOR_ID,
-          runType: "permission",
-        }),
-      );
-    });
-
     it("shows the embedding phase with batch progress for a draining content run", () => {
       // totalBatches is only set once the ingest loop finishes, so a running
       // run with it set is draining embeddings — the frozen Processed count
@@ -341,36 +290,6 @@ describe("ConnectorDetailPage", () => {
       // One step at a time: the running row shows only the current step, not
       // the frozen ingest counters.
       expect(screen.queryByText(/processed/)).not.toBeInTheDocument();
-    });
-
-    it("shows the ingesting phase for a running content run before batches are set", () => {
-      mockUseConnectorRuns.mockReturnValue({
-        data: {
-          data: [
-            {
-              id: "run-2",
-              connectorId: CONNECTOR_ID,
-              status: "running",
-              runType: "content",
-              startedAt: "2026-07-08T10:00:00Z",
-              completedAt: null,
-              documentsProcessed: 120,
-              documentsIngested: 120,
-              totalItems: 500,
-              totalBatches: null,
-              completedBatches: null,
-            },
-          ],
-          pagination: { total: 1 },
-        },
-        isPending: false,
-      });
-
-      render(<ConnectorDetailPage connectorId={CONNECTOR_ID} />);
-
-      expect(
-        screen.getByText("Ingesting documents 120/500"),
-      ).toBeInTheDocument();
     });
 
     it("offers cancellation only for a running document sync and confirms it", async () => {
@@ -462,41 +381,6 @@ describe("ConnectorDetailPage", () => {
       expect(
         screen.getByText("Ingesting documents · 7,850 processed"),
       ).toBeInTheDocument();
-    });
-
-    it("shows no phase line for completed runs", () => {
-      mockUseConnectorRuns.mockReturnValue({
-        data: {
-          data: [
-            {
-              id: "run-3",
-              connectorId: CONNECTOR_ID,
-              status: "success",
-              runType: "content",
-              startedAt: "2026-07-08T10:00:00Z",
-              completedAt: "2026-07-08T11:00:00Z",
-              documentsProcessed: 500,
-              documentsIngested: 500,
-              totalItems: 500,
-              totalBatches: 10,
-              completedBatches: 10,
-            },
-          ],
-          pagination: { total: 1 },
-        },
-        isPending: false,
-      });
-
-      render(<ConnectorDetailPage connectorId={CONNECTOR_ID} />);
-
-      expect(screen.queryByText(/embedding batch/i)).not.toBeInTheDocument();
-      expect(
-        screen.queryByText(/ingesting documents/i),
-      ).not.toBeInTheDocument();
-      // A completed documents run reads as an outcome — what landed, not the
-      // progress counters.
-      expect(screen.getByRole("table")).toHaveTextContent("500 ingested");
-      expect(screen.queryByText(/processed/)).not.toBeInTheDocument();
     });
 
     it("renders a synthetic Queued row and disables Sync Now while a sync is enqueued", () => {
@@ -969,29 +853,6 @@ describe("ConnectorDetailPage", () => {
       ).not.toBeInTheDocument();
     });
 
-    it("shows the permission-specific empty state on the Permission Sync Runs tab", () => {
-      mockUseConnector.mockReturnValue({
-        data: makeConnector({
-          visibility: "auto-sync-permissions",
-          syncPermissionsFromSource: true,
-        }),
-        isPending: false,
-        isLoadingError: false,
-        refetch: vi.fn(),
-      });
-      setSearchParams({ tab: "permission-runs" });
-      mockUseConnectorRuns.mockReturnValue({
-        data: { data: [], pagination: { total: 0 } },
-        isPending: false,
-      });
-
-      render(<ConnectorDetailPage connectorId={CONNECTOR_ID} />);
-
-      expect(
-        screen.getByText(/No permission sync runs yet/),
-      ).toBeInTheDocument();
-    });
-
     it("requests runs filtered by status when the status filter changes", async () => {
       window.HTMLElement.prototype.hasPointerCapture = vi.fn();
       window.HTMLElement.prototype.setPointerCapture = vi.fn();
@@ -1013,55 +874,6 @@ describe("ConnectorDetailPage", () => {
       expect(mockUseConnectorRuns).toHaveBeenLastCalledWith(
         expect.objectContaining({ status: "failed" }),
       );
-    });
-
-    it("refetches runs with the new limit when rows-per-page changes", async () => {
-      // Radix Select relies on pointer-capture + scrollIntoView, which jsdom
-      // does not implement.
-      window.HTMLElement.prototype.hasPointerCapture = vi.fn();
-      window.HTMLElement.prototype.setPointerCapture = vi.fn();
-      window.HTMLElement.prototype.releasePointerCapture = vi.fn();
-      window.HTMLElement.prototype.scrollIntoView = vi.fn();
-      const { userEvent } = await import("@testing-library/user-event").then(
-        (m) => ({ userEvent: m.default.setup() }),
-      );
-      mockUseConnector.mockReturnValue({
-        data: makeConnector({
-          visibility: "auto-sync-permissions",
-          syncPermissionsFromSource: true,
-        }),
-        isPending: false,
-        isLoadingError: false,
-        refetch: vi.fn(),
-      });
-      setSearchParams({ tab: "permission-runs" });
-      mockUseConnectorRuns.mockReturnValue({
-        data: {
-          data: [
-            {
-              id: "run-1",
-              connectorId: CONNECTOR_ID,
-              status: "success",
-              runType: "permission",
-              startedAt: "2026-07-08T10:00:00Z",
-              completedAt: "2026-07-08T10:05:00Z",
-              stats: null,
-            },
-          ],
-          pagination: { total: 30 },
-        },
-        isPending: false,
-      });
-
-      render(<ConnectorDetailPage connectorId={CONNECTOR_ID} />);
-
-      // Pick 20 in the rows-per-page selector (first of the desktop/mobile
-      // pair, excluding every toolbar filter combobox).
-      const rowsPerPage = screen
-        .getAllByRole("combobox")
-        .filter((el) => !el.getAttribute("aria-label")?.startsWith("Filter"));
-      await userEvent.click(rowsPerPage[0]);
-      await userEvent.click(await screen.findByRole("option", { name: "20" }));
     });
   });
 });

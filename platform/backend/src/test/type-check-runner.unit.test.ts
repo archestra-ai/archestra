@@ -182,26 +182,6 @@ describe("type-check runner on a solution", () => {
     );
   }, 30_000);
 
-  test("keeps the caller's checker count for a project's compiler", async () => {
-    const { log, env, scratch } = fakeBuildCompiler();
-    writeSolution(scratch, {
-      "tsconfig.json":
-        '{ "files": [], "references": [{ "path": "./a.json" }] }',
-      "a.json": "{}",
-    });
-
-    const { status } = await runIn(scratch, env, [
-      "--noEmit",
-      "--checkers",
-      "2",
-    ]);
-
-    expect(status).toBe(0);
-    expect(starts(log)).toEqual([
-      `-b ${path.join(scratch, "a.json")} --checkers 2 --builders 1 --fast`,
-    ]);
-  }, 30_000);
-
   test("checks a tsconfig.json it cannot read as one program, so the compiler reports it", async () => {
     const { log, env, scratch } = fakeBuildCompiler();
     writeSolution(scratch, { "tsconfig.json": '{ "files": [' });

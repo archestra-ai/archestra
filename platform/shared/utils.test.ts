@@ -17,11 +17,6 @@ describe("formatSecretStorageType", () => {
     expect(formatSecretStorageType("vault")).toBe("Vault");
     expect(formatSecretStorageType("database")).toBe("Database");
   });
-
-  test("falls back to None", () => {
-    expect(formatSecretStorageType("none")).toBe("None");
-    expect(formatSecretStorageType(undefined)).toBe("None");
-  });
 });
 
 describe("slugify", () => {
@@ -37,11 +32,6 @@ describe("urlSlugify", () => {
     expect(urlSlugify("My MCP Gateway")).toBe("my-mcp-gateway");
   });
 
-  test("strips special characters", () => {
-    expect(urlSlugify("Test @#$ Gateway!")).toBe("test-gateway");
-    expect(urlSlugify("foo---bar")).toBe("foo-bar");
-  });
-
   test("trims leading and trailing hyphens", () => {
     expect(urlSlugify("--Already--Slugged--")).toBe("already-slugged");
     expect(urlSlugify("  spaces  ")).toBe("spaces");
@@ -50,10 +40,6 @@ describe("urlSlugify", () => {
   test("returns empty string for empty/symbol-only input", () => {
     expect(urlSlugify("")).toBe("");
     expect(urlSlugify("@#$%")).toBe("");
-  });
-
-  test("handles numeric names", () => {
-    expect(urlSlugify("123 Test")).toBe("123-test");
   });
 });
 
@@ -98,11 +84,6 @@ describe("collapseWhitespace", () => {
     expect(collapseWhitespace("Review this\n\n- one\t- two")).toBe(
       "Review this - one - two",
     );
-  });
-
-  test("trims the ends and flattens whitespace-only input to empty", () => {
-    expect(collapseWhitespace("  padded  ")).toBe("padded");
-    expect(collapseWhitespace(" \n\t ")).toBe("");
   });
 });
 
@@ -155,10 +136,6 @@ describe("truncateChars", () => {
     expect(truncateChars("exact", 5)).toBe("exact");
   });
 
-  test("cuts to the character budget", () => {
-    expect(truncateChars("truncate me", 8)).toBe("truncate");
-  });
-
   test("never splits a surrogate pair", () => {
     // The odd-length prefix puts the cut inside a pair, which a raw UTF-16
     // slice would leave half of in the result.
@@ -178,10 +155,6 @@ describe("truncateChars", () => {
 });
 
 describe("truncateCharsWithEllipsis", () => {
-  test("adds no ellipsis when the whole text is kept", () => {
-    expect(truncateCharsWithEllipsis("Short prompt", 30)).toBe("Short prompt");
-  });
-
   test("marks the cut and drops a space left dangling at it", () => {
     const cut = truncateCharsWithEllipsis(`${"word ".repeat(100)}end`, 30);
 

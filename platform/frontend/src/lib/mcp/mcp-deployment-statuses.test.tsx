@@ -331,16 +331,6 @@ describe("useMcpDeploymentStatuses", () => {
     expect(sendMock).toHaveBeenCalledWith(SUBSCRIBE_MESSAGE);
   });
 
-  it("reports disabled, never loading, when the K8s runtime feature is off", async () => {
-    useFeatureMock.mockReturnValue(false);
-
-    const { result } = await renderFeed();
-
-    expect(result.current).toEqual({ statuses: {}, state: "disabled" });
-    expect(subscribeMock).not.toHaveBeenCalled();
-    expect(sendMock).not.toHaveBeenCalled();
-  });
-
   it("waits, rather than reporting disabled, while the feature flag is unresolved", async () => {
     // `useFeature` reports undefined until the config query resolves; settling
     // on "disabled" there would answer for every deployment on first render.

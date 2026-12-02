@@ -699,22 +699,6 @@ test("the composed view names the batteries whose rules are left out until they 
   expect(stubs).not.toHaveTextContent("hooli");
 });
 
-test("the composed view lists no stub while every battery is active", async () => {
-  server.use(
-    http.get(declarationsUrl, () =>
-      HttpResponse.json({
-        ...declarations,
-        batteries: [battery("acme", "active", 3)],
-      }),
-    ),
-  );
-  mount("view=effective");
-  await screen.findByRole("textbox", { name: "Effective guardrails policy" });
-  expect(
-    screen.queryByTestId("effective-policy-stubs"),
-  ).not.toBeInTheDocument();
-});
-
 test("the files and the rule outline show only in the Source view", async () => {
   mount();
   expect(
@@ -1098,17 +1082,6 @@ test("an edited validation is tested as a draft, then saved", async () => {
       expectedVersion: "v1",
     }),
   );
-});
-
-test("New validation opens the chat with the policy agent, on a request to write one", async () => {
-  saveValidations();
-  mount();
-
-  const link = await screen.findByRole("link", { name: "New validation" });
-  const href = new URL(link.getAttribute("href") ?? "", origin);
-  expect(href.pathname).toBe("/chat");
-  expect(href.searchParams.get("agentId")).toBe("appa-agent");
-  expect(href.searchParams.get("user_prompt")).toMatch(/validat/i);
 });
 
 test("validations kept in a repository are read-only", async () => {

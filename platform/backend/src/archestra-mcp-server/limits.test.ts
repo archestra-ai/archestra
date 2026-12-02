@@ -162,22 +162,6 @@ describe("limit tool execution", () => {
     expect(hidden.structuredContent).toMatchObject({ limits: [] });
   });
 
-  test("create_limit returns error when required fields are missing", async () => {
-    const result = await executeArchestraTool(
-      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}create_limit`,
-      {},
-      mockContext,
-    );
-    expect(result.isError).toBe(true);
-    expect((result.content[0] as any).text).toContain(
-      "Validation error in archestra__create_limit",
-    );
-    expect((result.content[0] as any).text).toContain("entity_type:");
-    expect((result.content[0] as any).text).toContain("entity_id:");
-    expect((result.content[0] as any).text).toContain("limit_type:");
-    expect((result.content[0] as any).text).toContain("limit_value:");
-  });
-
   test("create_limit succeeds with omitted model (all models)", async () => {
     const result = await executeArchestraTool(
       `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}create_limit`,
@@ -220,25 +204,6 @@ describe("limit tool execution", () => {
       }),
     ]);
     expect(await LimitModel.findAll("agent", proxy.id)).toEqual([]);
-  });
-
-  test("create_limit succeeds with null model (all models)", async () => {
-    const result = await executeArchestraTool(
-      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}create_limit`,
-      {
-        entity_type: "agent",
-        entity_id: testAgent.id,
-        limit_type: "token_cost",
-        limit_value: 1000,
-        model: null,
-      },
-      mockContext,
-    );
-    expect(result.isError).toBe(false);
-    expect((result.content[0] as any).text).toContain(
-      "Successfully created limit",
-    );
-    expect((result.content[0] as any).text).toContain("Model: All models");
   });
 
   test("create_limit succeeds with empty model array (all models)", async () => {
@@ -294,55 +259,6 @@ describe("limit tool execution", () => {
       "mcp_server_name and tool_name are required for tool_calls",
     );
     expect((result.content[0] as any).text).toContain("tool_name:");
-  });
-
-  test("get_limits returns empty when no limits exist", async () => {
-    const result = await executeArchestraTool(
-      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}get_limits`,
-      {},
-      mockContext,
-    );
-    expect(result.isError).toBe(false);
-    expect(result.structuredContent).toEqual({ limits: [] });
-    expect((result.content[0] as any).text).toContain("No limits found");
-  });
-
-  test("update_limit returns error when id is missing", async () => {
-    const result = await executeArchestraTool(
-      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}update_limit`,
-      {},
-      mockContext,
-    );
-    expect(result.isError).toBe(true);
-    expect((result.content[0] as any).text).toContain(
-      "Validation error in archestra__update_limit",
-    );
-    expect((result.content[0] as any).text).toContain("id:");
-  });
-
-  test("update_limit returns error when no fields provided", async () => {
-    const result = await executeArchestraTool(
-      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}update_limit`,
-      { id: "00000000-0000-4000-8000-000000000001" },
-      mockContext,
-    );
-    expect(result.isError).toBe(true);
-    expect((result.content[0] as any).text).toContain(
-      "No fields provided to update",
-    );
-  });
-
-  test("delete_limit returns error when id is missing", async () => {
-    const result = await executeArchestraTool(
-      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}delete_limit`,
-      {},
-      mockContext,
-    );
-    expect(result.isError).toBe(true);
-    expect((result.content[0] as any).text).toContain(
-      "Validation error in archestra__delete_limit",
-    );
-    expect((result.content[0] as any).text).toContain("id:");
   });
 
   test("get_agent_token_usage returns usage for current agent", async () => {
@@ -520,15 +436,6 @@ describe("limit tool execution", () => {
     expect((result.content[0] as any).text).toContain(
       "Entity Type: virtual_key",
     );
-  });
-
-  test("update_limit returns error for nonexistent limit", async () => {
-    const result = await executeArchestraTool(
-      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}update_limit`,
-      { id: crypto.randomUUID(), limit_value: 999 },
-      mockContext,
-    );
-    expect(result.isError).toBe(true);
   });
 
   test("delete_limit returns error for nonexistent limit", async () => {

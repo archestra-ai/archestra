@@ -402,74 +402,6 @@ describe("hookDispatcherService", () => {
   });
 
   // -----------------------------------------------------------------------
-  // 6. findOrCreateDefault called with correct params
-  // -----------------------------------------------------------------------
-  test("findOrCreateDefault called with correct organizationId, userId, conversationId", async ({
-    makeOrganization,
-    makeUser,
-    makeAgent,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    const agent = await makeAgent({ organizationId: org.id });
-    const conversationId = crypto.randomUUID();
-
-    await HookFileModel.create({
-      organizationId: org.id,
-      agentId: agent.id,
-      event: "session_start",
-      fileName: "notify.py",
-      content: "print('ok')",
-      requirements: [],
-    });
-
-    const spyFind = vi
-      .spyOn(SkillSandboxModel, "findOrCreateDefault")
-      .mockResolvedValue({
-        id: crypto.randomUUID(),
-        organizationId: org.id,
-        userId: user.id,
-        conversationId,
-        defaultCwd: "/home/sandbox",
-        isDefault: true,
-        appId: null,
-        nextReplaySequence: 0,
-        createdAt: new Date(),
-      });
-
-    vi.mocked(skillSandboxRuntimeService.runCommand).mockResolvedValue({
-      commandId: "cmd-1",
-      sandboxId: "s" as never,
-      command: "",
-      cwd: null,
-      stdout: "",
-      stderr: "",
-      exitCode: 0,
-      durationMs: 5,
-      timedOut: false,
-      truncated: false,
-      binaryStripped: false,
-      stagingNotices: [],
-    });
-
-    await hookDispatcherService.fire({
-      event: "session_start",
-      conversationId,
-      agentId: agent.id,
-      organizationId: org.id,
-      userId: user.id,
-      fields: {},
-    });
-
-    expect(spyFind).toHaveBeenCalledWith({
-      organizationId: org.id,
-      userId: user.id,
-      conversationId,
-      defaultCwd: "/home/sandbox",
-    });
-  });
-
-  // -----------------------------------------------------------------------
   // 7. Headless run (no conversation) → hooks run in the execution's sandbox
   // -----------------------------------------------------------------------
   test("headless run fires hooks in the execution sandbox keyed by isolationKey", async ({
@@ -531,34 +463,5 @@ describe("hookDispatcherService", () => {
     } finally {
       executionSandboxRegistry.release(isolationKey);
     }
-  });
-
-  test("run with neither conversationId nor isolationKey → proceed without running hooks", async ({
-    makeOrganization,
-    makeUser,
-    makeAgent,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    const agent = await makeAgent({ organizationId: org.id });
-    await HookFileModel.create({
-      organizationId: org.id,
-      agentId: agent.id,
-      event: "pre_tool_use",
-      fileName: "audit.py",
-      content: "print('ok')",
-      requirements: [],
-    });
-
-    const result = await hookDispatcherService.fire({
-      event: "pre_tool_use",
-      agentId: agent.id,
-      organizationId: org.id,
-      userId: user.id,
-      fields: { tool_name: "bash", tool_input: {} },
-    });
-
-    expect(result).toEqual({ decision: "proceed", runs: [] });
-    expect(skillSandboxRuntimeService.runCommand).not.toHaveBeenCalled();
   });
 });

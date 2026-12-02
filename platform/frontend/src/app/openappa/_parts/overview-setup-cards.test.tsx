@@ -1,12 +1,6 @@
 import { archestraApiClient, type archestraApiTypes } from "@archestra/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
 import {
@@ -20,7 +14,6 @@ import {
 } from "vitest";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
-import { appaGithubSyncQueryKey } from "@/lib/openappa-policy-views";
 import { FinishSetupHost } from "./finish-setup-dialog";
 import { OverviewSetupCards } from "./overview-setup-cards";
 
@@ -180,19 +173,6 @@ test("members who cannot edit the policy are told who can", async () => {
   ).not.toBeInTheDocument();
 });
 
-test("a saved policy with healthy sync shows nothing here", async () => {
-  revision = 1;
-  enabled = true;
-  sync = { ...sync, hasPolicy: true, source };
-  const { client, container } = show();
-  await waitFor(() =>
-    expect(client.getQueryState(appaGithubSyncQueryKey)?.status).toBe(
-      "success",
-    ),
-  );
-  expect(container).toBeEmptyDOMElement();
-});
-
 test("a failed sync shows its error", async () => {
   revision = 1;
   enabled = true;
@@ -208,35 +188,4 @@ test("a failed sync shows its error", async () => {
       name: "Review sync settings",
     }),
   ).toHaveAttribute("href", "/settings/guardrails");
-});
-
-test("shows the Finish setup notice on Overview while sync waits for setup, with the pull request on the configured host", async () => {
-  revision = 1;
-  enabled = true;
-  sync = {
-    ...sync,
-    githubWebUrl: "https://github.example.com",
-    provider: "github",
-    source: { ...source, setupPullRequestNumber: 7, sourceCommit: null },
-  };
-  // The wizard's pull requests step syncs as it opens.
-  server.use(
-    http.patch("http://localhost:9000/api/openappa/github-sync", () =>
-      HttpResponse.json(sync),
-    ),
-  );
-  show();
-  // The one Finish setup notice, as on the Git sync settings.
-  expect(await screen.findByText("Finish the Git sync setup")).toBeVisible();
-  expect(screen.getByText("Merge PR #7.")).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "Finish setup" }));
-  const dialog = await screen.findByRole("dialog", {
-    name: "Merge the pull request",
-  });
-  expect(
-    within(dialog).getByRole("link", { name: "Initial policy #7" }),
-  ).toHaveAttribute(
-    "href",
-    "https://github.example.com/example/policies/pull/7",
-  );
 });

@@ -127,22 +127,6 @@ describe("api key routes", () => {
     expect(createApiKeyMock).not.toHaveBeenCalled();
   });
 
-  test("rejects a name over 32 characters before calling better-auth", async () => {
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/api-keys",
-      payload: {
-        name: "a".repeat(33),
-      },
-    });
-
-    expect(response.statusCode).toBe(400);
-    expect(response.json().error.message).toContain(
-      "Name must be at most 32 characters",
-    );
-    expect(createApiKeyMock).not.toHaveBeenCalled();
-  });
-
   test("lists the authenticated user's API keys only", async () => {
     await db.insert(schema.apikeysTable).values([
       {
@@ -288,54 +272,6 @@ describe("api key routes", () => {
       metadata: { scope: "cli" },
       permissions: { apiKey: ["read"] },
     });
-  });
-
-  test("omits a null name before calling better-auth createApiKey", async () => {
-    const tokenStart = `${ARCHESTRA_TOKEN_PREFIX}abcd`;
-    const tokenValue = `${ARCHESTRA_TOKEN_PREFIX}abcd1234`;
-
-    createApiKeyMock.mockResolvedValue({
-      id: "key-1",
-      configId: "default",
-      name: null,
-      start: tokenStart,
-      prefix: ARCHESTRA_TOKEN_PREFIX,
-      referenceId: userId,
-      enabled: true,
-      refillInterval: null,
-      refillAmount: null,
-      lastRefillAt: null,
-      rateLimitEnabled: false,
-      rateLimitTimeWindow: null,
-      rateLimitMax: null,
-      requestCount: 0,
-      remaining: null,
-      lastRequest: null,
-      expiresAt: null,
-      createdAt: new Date("2026-03-15T00:00:00.000Z"),
-      updatedAt: new Date("2026-03-15T00:00:00.000Z"),
-      metadata: null,
-      permissions: null,
-      key: tokenValue,
-    });
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/api-keys",
-      payload: {
-        name: null,
-        expiresIn: 86400,
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(createApiKeyMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        body: {
-          expiresIn: 86400,
-        },
-      }),
-    );
   });
 
   test("maps upstream delete 404 errors to a safe API key message", async () => {

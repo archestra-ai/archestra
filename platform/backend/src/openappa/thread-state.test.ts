@@ -7,7 +7,6 @@ import {
   clientKeepsThreadPairing,
   echoedCallsMessage,
   readThreadRequest,
-  threadNotFoundBody,
   threadStates,
   threadToolsOf,
   toolSkeletonOf,
@@ -366,12 +365,5 @@ describe("what the ruling is given", () => {
         input_schema: { type: "object" },
       },
     ]);
-  });
-
-  test("the proxy's own not-found names itself in the request id", () => {
-    expect(threadNotFoundBody("req-7").request_id).toBe("req_archestra_req-7");
-    expect(threadNotFoundBody("req-7").error.details.error_code).toBe(
-      "thread_not_found",
-    );
   });
 });

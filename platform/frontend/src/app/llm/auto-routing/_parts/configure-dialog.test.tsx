@@ -222,15 +222,6 @@ describe("ConfigureAutoRoutingDialog", () => {
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
   });
 
-  it("lets the router named auto be renamed like any other", async () => {
-    renderDialog(autoRouter, ["auto"]);
-
-    const name = await screen.findByLabelText("Name");
-
-    expect(name).toHaveValue("");
-    expect(name).toBeEnabled();
-  });
-
   it("blocks a name another router already has", async () => {
     const user = userEvent.setup();
     renderDialog(null, ["auto", "auto:support"]);

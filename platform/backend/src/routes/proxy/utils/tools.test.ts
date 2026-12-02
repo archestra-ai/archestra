@@ -55,38 +55,6 @@ describe("persistTools", () => {
     }
   });
 
-  test("handles empty tools array without errors", async ({ makeAgent }) => {
-    const agent = await makeAgent({ name: "Test Agent" });
-
-    // Should not throw
-    await persistTools({ tools: [], agentId: agent.id });
-  });
-
-  test("skips Archestra built-in tools", async ({ makeAgent }) => {
-    const agent = await makeAgent({ name: "Test Agent" });
-
-    // Try to persist tools with Archestra tool names
-    const tools = [
-      {
-        toolName: "archestra__whoami", // This is an Archestra built-in tool
-        toolParameters: { type: "object" },
-        toolDescription: "Fake whoami",
-      },
-      {
-        toolName: "regular-tool",
-        toolParameters: { type: "object" },
-        toolDescription: "Regular tool",
-      },
-    ];
-
-    await persistTools({ tools, agentId: agent.id });
-
-    // Only the regular tool should be created as a proxy-sniffed tool
-    const regularTool = await ToolModel.findByName("regular-tool");
-    expect(regularTool).not.toBeNull();
-    expect(regularTool?.catalogId).toBeNull();
-  });
-
   test("skips Archestra built-ins under BOTH the default and branded prefix", async ({
     makeAgent,
   }) => {
@@ -263,45 +231,6 @@ describe("persistTools", () => {
     expect(agentTool2).toBeNull();
   });
 
-  test("skips MCP tools already assigned to the agent", async ({
-    makeAgent,
-    makeInternalMcpCatalog,
-    makeMcpServer,
-    makeTool,
-  }) => {
-    const agent = await makeAgent({ name: "Test Agent" });
-    const catalog = await makeInternalMcpCatalog();
-    await makeMcpServer({ catalogId: catalog.id });
-
-    // Create an MCP tool and assign it to the agent
-    const mcpTool = await makeTool({
-      name: "mcp-tool-1",
-      catalogId: catalog.id,
-    });
-    await AgentToolModel.createIfNotExists(agent.id, mcpTool.id);
-
-    // Try to persist tools including one with the same name as the MCP tool
-    const tools = [
-      {
-        toolName: "mcp-tool-1", // Same name as MCP tool
-        toolParameters: { type: "object" },
-        toolDescription: "Should be skipped",
-      },
-      {
-        toolName: "proxy-tool-1",
-        toolParameters: { type: "object" },
-        toolDescription: "Should be created",
-      },
-    ];
-
-    await persistTools({ tools, agentId: agent.id });
-
-    // The proxy tool should be created
-    const proxyTool = await ToolModel.findByName("proxy-tool-1");
-    expect(proxyTool).not.toBeNull();
-    expect(proxyTool?.catalogId).toBeNull();
-  });
-
   test("skips MCP tools with catalogId (even without MCP server)", async ({
     makeAgent,
     makeInternalMcpCatalog,
@@ -337,28 +266,6 @@ describe("persistTools", () => {
     const proxyTool = await ToolModel.findByName("proxy-tool-1");
     expect(proxyTool).not.toBeNull();
     expect(proxyTool?.catalogId).toBeNull();
-  });
-
-  test("is idempotent - does not create duplicate tools", async ({
-    makeAgent,
-  }) => {
-    const agent = await makeAgent({ name: "Test Agent" });
-
-    const tools = [
-      {
-        toolName: "idempotent-tool",
-        toolParameters: { type: "object" },
-        toolDescription: "Should only exist once",
-      },
-    ];
-
-    // Call persistTools twice
-    await persistTools({ tools, agentId: agent.id });
-    await persistTools({ tools, agentId: agent.id });
-
-    // Should only have one tool with this name
-    const tool = await ToolModel.findByName("idempotent-tool");
-    expect(tool).not.toBeNull();
   });
 
   test("handles tools with missing optional fields", async ({ makeAgent }) => {

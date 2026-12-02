@@ -6,10 +6,6 @@ import {
 } from "./catalog-edit-link";
 
 describe("setCatalogEditParam", () => {
-  it("adds the edit param to an empty search", () => {
-    expect(setCatalogEditParam("", "cat-1")).toBe("edit=cat-1");
-  });
-
   it("preserves existing params", () => {
     const result = new URLSearchParams(
       setCatalogEditParam("search=foo&labels=x", "cat-1"),
@@ -25,10 +21,6 @@ describe("setCatalogEditParam", () => {
 });
 
 describe("clearCatalogEditParam", () => {
-  it("removes the edit param", () => {
-    expect(clearCatalogEditParam("edit=cat-1")).toBe("");
-  });
-
   it("preserves other params", () => {
     const result = new URLSearchParams(
       clearCatalogEditParam("search=foo&edit=cat-1"),

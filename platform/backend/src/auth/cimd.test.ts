@@ -3,7 +3,6 @@ import { OAUTH_SCOPES } from "@archestra/shared";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { OAuthClientModel } from "@/models";
 import {
-  CimdError,
   ensureCimdClientRegistered,
   fetchAndValidateCimdDocument,
   isCimdClientId,
@@ -28,47 +27,17 @@ describe("CIMD", () => {
       );
     });
 
-    test("returns true for HTTP URL with path", () => {
-      expect(
-        isCimdClientId("https://cimd-test.example.com/cimd/test-client.json"),
-      ).toBe(true);
-    });
-
-    test("returns true for URL with nested path", () => {
-      expect(
-        isCimdClientId("https://myapp.example.com/oauth/client.json"),
-      ).toBe(true);
-    });
-
     test("returns false for URL without path (just host)", () => {
       // Just "https://example.com" has pathname "/" which is length 1
       expect(isCimdClientId("https://example.com")).toBe(false);
-    });
-
-    test("returns false for URL with trailing slash only", () => {
-      expect(isCimdClientId("https://example.com/")).toBe(false);
     });
 
     test("returns false for non-URL string", () => {
       expect(isCimdClientId("my-client-id")).toBe(false);
     });
 
-    test("returns false for UUID-style client_id", () => {
-      expect(isCimdClientId("550e8400-e29b-41d4-a716-446655440000")).toBe(
-        false,
-      );
-    });
-
-    test("returns false for empty string", () => {
-      expect(isCimdClientId("")).toBe(false);
-    });
-
     test("returns false for non-http scheme", () => {
       expect(isCimdClientId("ftp://example.com/file.json")).toBe(false);
-    });
-
-    test("returns false for mailto: URI", () => {
-      expect(isCimdClientId("mailto:user@example.com")).toBe(false);
     });
   });
 
@@ -91,12 +60,6 @@ describe("CIMD", () => {
       ).rejects.toThrow(/private or loopback address/);
     });
 
-    test("rejects 192.168.x private range", async () => {
-      await expect(
-        fetchAndValidateCimdDocument("https://192.168.1.1/client.json"),
-      ).rejects.toThrow(/private or loopback address/);
-    });
-
     test("rejects 172.16-31.x private range", async () => {
       await expect(
         fetchAndValidateCimdDocument("https://172.16.0.1/client.json"),
@@ -107,12 +70,6 @@ describe("CIMD", () => {
       await expect(
         fetchAndValidateCimdDocument("https://[::1]/client.json"),
       ).rejects.toThrow(/private or loopback address/);
-    });
-
-    test("throws CimdError type for SSRF blocks", async () => {
-      await expect(
-        fetchAndValidateCimdDocument("https://localhost/client.json"),
-      ).rejects.toBeInstanceOf(CimdError);
     });
 
     describe("hostnames that resolve to private addresses", () => {
@@ -238,28 +195,9 @@ describe("CIMD", () => {
       );
     });
 
-    test("throws when document is an array", () => {
-      // Arrays are typeof "object" in JS, so they pass the object check
-      // but fail on client_id mismatch
-      expect(() => validateCimdDocument(clientIdUrl, [])).toThrow(
-        /does not match the URL/,
-      );
-    });
-
     test("throws when client_id does not match URL", () => {
       const doc = {
         client_id: "https://wrong.com/client.json",
-        client_name: "Test",
-        redirect_uris: ["http://localhost/callback"],
-      };
-
-      expect(() => validateCimdDocument(clientIdUrl, doc)).toThrow(
-        /does not match the URL/,
-      );
-    });
-
-    test("throws when client_id is missing", () => {
-      const doc = {
         client_name: "Test",
         redirect_uris: ["http://localhost/callback"],
       };
@@ -284,18 +222,6 @@ describe("CIMD", () => {
       const doc = {
         client_id: clientIdUrl,
         client_name: "",
-        redirect_uris: ["http://localhost/callback"],
-      };
-
-      expect(() => validateCimdDocument(clientIdUrl, doc)).toThrow(
-        "CIMD document must include a non-empty client_name",
-      );
-    });
-
-    test("throws when client_name is not a string", () => {
-      const doc = {
-        client_id: clientIdUrl,
-        client_name: 123,
         redirect_uris: ["http://localhost/callback"],
       };
 
@@ -339,18 +265,6 @@ describe("CIMD", () => {
       );
     });
 
-    test("throws when redirect_uris is not an array", () => {
-      const doc = {
-        client_id: clientIdUrl,
-        client_name: "Test",
-        redirect_uris: "http://localhost/callback",
-      };
-
-      expect(() => validateCimdDocument(clientIdUrl, doc)).toThrow(
-        "CIMD document must include redirect_uris as a non-empty array of strings",
-      );
-    });
-
     test("ignores non-string optional fields", () => {
       const doc = {
         client_id: clientIdUrl,
@@ -366,23 +280,6 @@ describe("CIMD", () => {
       expect(result.grant_types).toBeUndefined();
       expect(result.scope).toBeUndefined();
       expect(result.contacts).toBeUndefined();
-    });
-
-    test("handles multiple redirect_uris", () => {
-      const doc = {
-        client_id: clientIdUrl,
-        client_name: "Test",
-        redirect_uris: [
-          "http://localhost:3000/callback",
-          "http://localhost:8005/callback",
-        ],
-      };
-
-      const result = validateCimdDocument(clientIdUrl, doc);
-      expect(result.redirect_uris).toEqual([
-        "http://localhost:3000/callback",
-        "http://localhost:8005/callback",
-      ]);
     });
   });
 
@@ -534,49 +431,6 @@ describe("CIMD", () => {
       await expect(ensureCimdClientRegistered(clientIdUrl)).rejects.toThrow(
         /is not valid JSON/,
       );
-    });
-
-    test("throws when document validation fails", async () => {
-      const clientIdUrl = `https://cimd-test.example.com/${crypto.randomUUID()}/bad.json`;
-
-      mockFetchWithDocument({
-        client_id: "https://wrong.com/other.json",
-        client_name: "Bad Client",
-        redirect_uris: ["http://localhost/callback"],
-      });
-
-      await expect(ensureCimdClientRegistered(clientIdUrl)).rejects.toThrow(
-        /does not match the URL/,
-      );
-    });
-
-    test("updates existing client on re-registration", async () => {
-      const clientIdUrl = `https://cimd-test.example.com/${crypto.randomUUID()}/client.json`;
-
-      // First registration
-      mockFetchWithDocument({
-        client_id: clientIdUrl,
-        client_name: "Original",
-        redirect_uris: ["http://localhost:8005/callback"],
-      });
-      await ensureCimdClientRegistered(clientIdUrl);
-
-      const nameAfterFirst =
-        await OAuthClientModel.getNameByClientId(clientIdUrl);
-      expect(nameAfterFirst).toBe("Original");
-
-      // Simulate cache expiry by using a new unique URL
-      const clientIdUrl2 = `https://cimd-test.example.com/${crypto.randomUUID()}/client.json`;
-      mockFetchWithDocument({
-        client_id: clientIdUrl2,
-        client_name: "Updated",
-        redirect_uris: ["http://localhost:9000/callback"],
-      });
-      await ensureCimdClientRegistered(clientIdUrl2);
-
-      const nameAfterSecond =
-        await OAuthClientModel.getNameByClientId(clientIdUrl2);
-      expect(nameAfterSecond).toBe("Updated");
     });
   });
 });

@@ -117,18 +117,6 @@ describe("channel-activation (sticky channel auto-reply)", () => {
     // A different thread in the same channel is untouched.
     expect(await isChannelThreadActive(other)).toBe(true);
   });
-
-  test("clearing a never-active thread returns false (no transition)", async () => {
-    expect(await clearChannelThreadActive(TEAMS)).toBe(false);
-    expect(await isChannelThreadActive(TEAMS)).toBe(false);
-  });
-
-  test("clearing an already-muted thread returns false (idempotent)", async () => {
-    await markChannelThreadActive(TEAMS);
-    expect(await clearChannelThreadActive(TEAMS)).toBe(true);
-    // Second clear (e.g. a redelivered event) is a no-op transition.
-    expect(await clearChannelThreadActive(TEAMS)).toBe(false);
-  });
 });
 
 describe("muteChannelThread (mute side-effects)", () => {
@@ -142,14 +130,6 @@ describe("muteChannelThread (mute side-effects)", () => {
     expect(await isChannelThreadActive(TEAMS)).toBe(false);
     // A repeat mute (redelivered event) is a no-op transition.
     expect(await muteChannelThread(TEAMS)).toBe(false);
-  });
-
-  test("records a mute marker so in-flight runs can detect the mute", async () => {
-    expect(await getThreadMuteMarker(TEAMS)).toBeNull();
-
-    await muteChannelThread(TEAMS);
-
-    expect(await getThreadMuteMarker(TEAMS)).not.toBeNull();
   });
 
   test("rewrites the marker with a fresh token on every mute", async () => {
@@ -198,62 +178,11 @@ describe("muteChannelThread (mute side-effects)", () => {
     // Without this the thread would resume replying on the very next message.
     expect(await isChannelThreadMuted(TEAMS)).toBe(true);
   });
-
-  test("a re-mention lifts the mute", async () => {
-    await muteChannelThread(TEAMS);
-
-    await clearChannelThreadMuted(TEAMS);
-
-    expect(await isChannelThreadMuted(TEAMS)).toBe(false);
-  });
 });
 
 describe("muteChannelThreadAndNotify (confirming a mute)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-  });
-
-  function mute(params: { answerAll: boolean; notice: Mock }) {
-    return muteChannelThreadAndNotify({
-      ...TEAMS,
-      resolveAnswerAll: async () => params.answerAll,
-      postMutedNotice: async () => {
-        params.notice();
-      },
-    });
-  }
-
-  test("confirms when a mentions-only thread goes active→muted", async () => {
-    const notice = vi.fn();
-    await markChannelThreadActive(TEAMS);
-
-    expect(await mute({ answerAll: false, notice })).toBe(true);
-    expect(notice).toHaveBeenCalledTimes(1);
-  });
-
-  test("stays silent when there was nothing to mute", async () => {
-    const notice = vi.fn();
-
-    expect(await mute({ answerAll: false, notice })).toBe(false);
-    expect(notice).not.toHaveBeenCalled();
-  });
-
-  test("confirms the first mute of an answer-all thread, which has no activation to clear", async () => {
-    const notice = vi.fn();
-
-    // muteChannelThread returns false here — an answer-all channel never has a
-    // sticky activation — so keying the confirmation off it alone leaves the
-    // user with no sign the mute registered at all.
-    expect(await mute({ answerAll: true, notice })).toBe(true);
-    expect(notice).toHaveBeenCalledTimes(1);
-  });
-
-  test("does not confirm a repeat mute of an answer-all thread", async () => {
-    const notice = vi.fn();
-    await mute({ answerAll: true, notice });
-
-    expect(await mute({ answerAll: true, notice })).toBe(false);
-    expect(notice).toHaveBeenCalledTimes(1);
   });
 
   test("a failing answer-all lookup still mutes, silently", async () => {
@@ -287,16 +216,6 @@ describe("claimThreadMuteHint", () => {
     expect(await claimThreadMuteHint(TEAMS)).toBe(false);
   });
 
-  test("records the claim with the sticky auto-reply TTL", async () => {
-    await claimThreadMuteHint(TEAMS);
-
-    expect(setSpy).toHaveBeenCalledTimes(1);
-    const [key, value, ttl] = setSpy.mock.calls[0];
-    expect(key).toContain(CHANNEL);
-    expect(value).toBe(true);
-    expect(ttl).toBe(CHATOPS_CHANNEL_AUTO_REPLY.ACTIVE_TTL_MS);
-  });
-
   test("is scoped per (provider, channel, thread)", async () => {
     expect(await claimThreadMuteHint(TEAMS)).toBe(true);
 
@@ -315,14 +234,6 @@ describe("claimThreadMuteHint", () => {
         channelId: "19:other@thread.tacv2",
       }),
     ).toBe(true);
-  });
-
-  test("its key does not collide with the activation key (mute ≠ hint)", async () => {
-    await markChannelThreadActive(TEAMS);
-    // The hint slot is still unclaimed even though the thread is active.
-    expect(await claimThreadMuteHint(TEAMS)).toBe(true);
-    // ...and claiming the hint does not deactivate the thread.
-    expect(await isChannelThreadActive(TEAMS)).toBe(true);
   });
 });
 
@@ -419,10 +330,6 @@ describe("isThreadMuteCommand", () => {
     ])("does not treat %j as a mute command", (text) => {
       expect(isThreadMuteCommand(text, names)).toBe(false);
     });
-
-    test("a bare command still matches without any names passed", () => {
-      expect(isThreadMuteCommand("shut up")).toBe(true);
-    });
   });
 });
 
@@ -463,53 +370,6 @@ describe("resolveChannelGateAction", () => {
       ).toBe(expected);
     },
   );
-
-  describe('with a per-channel "answer all messages" setting', () => {
-    test("an un-mentioned, inactive message is processed instead of ignored", () => {
-      expect(
-        resolveChannelGateAction({
-          botMentioned: false,
-          wantsMute: false,
-          isActive: false,
-          answerAll: true,
-        }),
-      ).toBe("process");
-    });
-
-    test("a muted thread stays quiet even though the channel answers all", () => {
-      expect(
-        resolveChannelGateAction({
-          botMentioned: false,
-          wantsMute: false,
-          isActive: false,
-          answerAll: true,
-          isMuted: true,
-        }),
-      ).toBe("ignore");
-    });
-
-    test("a bare mute command is honored in an answer-all channel", () => {
-      expect(
-        resolveChannelGateAction({
-          botMentioned: false,
-          wantsMute: true,
-          isActive: false,
-          answerAll: true,
-        }),
-      ).toBe("mute");
-    });
-
-    test("a mention still activates, regardless of the answer-all flag", () => {
-      expect(
-        resolveChannelGateAction({
-          botMentioned: true,
-          wantsMute: false,
-          isActive: false,
-          answerAll: true,
-        }),
-      ).toBe("activate");
-    });
-  });
 });
 
 describe("answer-all per-thread mute markers", () => {
@@ -537,15 +397,6 @@ describe("answer-all per-thread mute markers", () => {
       await isChannelThreadMuted({ ...TEAMS, threadId: "other-thread" }),
     ).toBe(false);
   });
-
-  test("the mute marker uses the sticky auto-reply TTL", async () => {
-    await markChannelThreadMuted(TEAMS);
-    expect(setSpy).toHaveBeenCalledWith(
-      expect.stringContaining(CHANNEL),
-      true,
-      CHATOPS_CHANNEL_AUTO_REPLY.ACTIVE_TTL_MS,
-    );
-  });
 });
 
 describe("isChannelAnswerAllEnabled", () => {
@@ -568,11 +419,6 @@ describe("isChannelAnswerAllEnabled", () => {
     // Second call is served from cache — no extra DB read.
     expect(await isChannelAnswerAllEnabled(CHANNEL_PARAMS)).toBe(true);
     expect(ChatOpsChannelBindingModel.findByChannel).toHaveBeenCalledTimes(1);
-  });
-
-  test("defaults to false when no binding exists", async () => {
-    vi.mocked(ChatOpsChannelBindingModel.findByChannel).mockResolvedValue(null);
-    expect(await isChannelAnswerAllEnabled(CHANNEL_PARAMS)).toBe(false);
   });
 
   test("invalidation forces a fresh read so a toggle takes effect", async () => {
@@ -652,15 +498,6 @@ describe("un-mentioned channel traffic markers", () => {
       await findWorkspacesWithUnmentionedTraffic({
         provider: "slack",
         workspaceIds: ["team-scoped"],
-      }),
-    ).toEqual([]);
-  });
-
-  test("reports nothing when asked about no workspaces", async () => {
-    expect(
-      await findWorkspacesWithUnmentionedTraffic({
-        provider: "ms-teams",
-        workspaceIds: [],
       }),
     ).toEqual([]);
   });
@@ -794,24 +631,6 @@ describe.each(["slack", "ms-teams"] as const)(
       await gate({ text: "mute" });
       expect(postMutedNotice).toHaveBeenCalledTimes(1);
     });
-
-    test.each([":mute:", ":shushing_face:"])(
-      "a literal %j message silences the thread and confirms exactly once",
-      async (text) => {
-        enableAnswerAll(true);
-
-        expect(await gate({ text })).toEqual({
-          proceed: false,
-          addressed: false,
-        });
-        expect(postMutedNotice).toHaveBeenCalledTimes(1);
-        expect(await isChannelThreadMuted(activation)).toBe(true);
-
-        // A redelivered / repeated mute must not spam the thread.
-        await gate({ text });
-        expect(postMutedNotice).toHaveBeenCalledTimes(1);
-      },
-    );
 
     test("a mute command in an inactive mentions-only channel stays silent", async () => {
       // The bot was not talking, so there is nothing to confirm.

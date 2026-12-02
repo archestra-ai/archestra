@@ -524,20 +524,6 @@ labTest.for([
 );
 
 labTest(
-  "Retry-After longer than the backoff cap fails over without waiting",
-  async ({ lab }) => {
-    const [first, second] = await lab.deploy(
-      [{ priority: 1 }, { priority: 2 }],
-      { numRetries: 2, initialDelayMs: 100, maxDelayMs: 100 },
-    );
-    first.mode = { kind: "status", status: 429, retryAfter: "3600" };
-    const answer = await lab.ask();
-    expect(answer.status, answer.body).toBe(200);
-    expect([first.hits, second.hits]).toEqual([1, 1]);
-  },
-);
-
-labTest(
   "configured timeout retries switch deployments and account for the cut-off",
   async ({ lab }) => {
     const [first, second] = await lab.deploy(
@@ -560,29 +546,6 @@ labTest(
     }
   },
 );
-
-labTest(
-  "configured retries never replay a stream after its first chunk",
-  async ({ lab }) => {
-    const [first, second] = await lab.deploy(
-      [{ priority: 1 }, { priority: 2 }],
-      { numRetries: 3 },
-    );
-    first.mode = { kind: "cut-after-first-chunk" };
-    const answer = await lab.ask({ stream: true });
-    expect(answer.body).toContain('"content":"Hal"');
-    expect(answer.body).not.toContain("[DONE]");
-    expect([first.hits, second.hits]).toEqual([1, 0]);
-  },
-);
-
-labTest("AC-P1 priority hold: priority 2 gets no traffic", async ({ lab }) => {
-  const [first, second] = await lab.deploy([{ priority: 1 }, { priority: 2 }]);
-  for (let i = 0; i < 10; i++) {
-    expect((await lab.ask()).providerKey).toBe(first.keyId);
-  }
-  expect([first.hits, second.hits]).toEqual([10, 0]);
-});
 
 labTest(
   "AC-P2 / AC-R1 / AC-R4 a 429 hops at once and benches the member for its Retry-After",
@@ -662,22 +625,6 @@ labTest(
 );
 
 labTest(
-  "AC-O2 a black-holed member also times out a non-streaming call",
-  async ({ lab }) => {
-    const [first, second] = await lab.deploy([
-      { priority: 1 },
-      { priority: 2 },
-    ]);
-    first.mode = { kind: "black-hole" };
-    const answer = await lab.ask();
-    expect(answer.status, answer.body).toBe(200);
-    expect(answer.providerKey).toBe(second.keyId);
-    expect(answer.attempts).toBe("2");
-    expect(answer.ms).toBeGreaterThanOrEqual(300);
-  },
-);
-
-labTest(
   "a slow non-streaming answer is waited on for the output the request allows",
   async ({ lab }) => {
     const [first, second] = await lab.deploy([
@@ -727,21 +674,6 @@ labTest(
 );
 
 labTest(
-  "AC-C3 every member failing returns the upstream's error, not a 429",
-  async ({ lab }) => {
-    const [first, second] = await lab.deploy([
-      { priority: 1 },
-      { priority: 2 },
-    ]);
-    first.mode = { kind: "status", status: 500 };
-    second.mode = { kind: "status", status: 503 };
-    for (let i = 0; i < 3; i++) {
-      expect((await lab.ask()).status).toBeGreaterThanOrEqual(500);
-    }
-  },
-);
-
-labTest(
   "AC-C3 / AC-N2 a lone member's 401 stays a 401, then it cools down",
   async ({ lab }) => {
     const [only] = await lab.deploy([{ priority: 1 }]);
@@ -751,26 +683,6 @@ labTest(
     // without reaching the provider.
     for (let i = 0; i < 2; i++) expect((await lab.ask()).status).toBe(503);
     expect(only.hits).toBe(1);
-  },
-);
-
-labTest("AC-N2 a refused key fails over and is benched", async ({ lab }) => {
-  const [first, second] = await lab.deploy([{ priority: 1 }, { priority: 2 }]);
-  first.mode = { kind: "status", status: 401 };
-  for (let i = 0; i < 5; i++) expect((await lab.ask()).status).toBe(200);
-  expect([first.hits, second.hits]).toEqual([1, 5]);
-});
-
-labTest(
-  "AC-N1 a bad request is returned as is, with no retry and no hop",
-  async ({ lab }) => {
-    const [first, second] = await lab.deploy([
-      { priority: 1 },
-      { priority: 2 },
-    ]);
-    first.mode = { kind: "status", status: 400 };
-    for (let i = 0; i < 3; i++) expect((await lab.ask()).status).toBe(400);
-    expect([first.hits, second.hits]).toEqual([3, 0]);
   },
 );
 

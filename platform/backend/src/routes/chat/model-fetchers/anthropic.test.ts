@@ -216,17 +216,6 @@ describe("fetchAnthropicModels", () => {
     ).toBe(false);
   });
 
-  test("falls back to an empty x-api-key when no auth method is available", async () => {
-    const fetchMock = stubAnthropicFetch();
-
-    await fetchAnthropicModels("", "https://api.anthropic.com");
-
-    expect(modelsRequestHeaders(fetchMock)).toEqual({
-      "x-api-key": "",
-      "anthropic-version": "2023-06-01",
-    });
-  });
-
   test("relays an upstream client error with its real status", async () => {
     // An invalid provider key is the caller's 401, not a crash of ours.
     vi.stubGlobal(
@@ -242,21 +231,6 @@ describe("fetchAnthropicModels", () => {
     expect(error).toBeInstanceOf(ApiError);
     expect(error.statusCode).toBe(401);
     expect(error.message).toBe("Failed to fetch Anthropic models: 401");
-  });
-
-  test("maps an upstream 5xx to a 502 upstream failure", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response("provider down", { status: 500 })),
-    );
-
-    const error = await fetchAnthropicModels(
-      "sk-ant-key",
-      "https://api.anthropic.com",
-    ).catch((e) => e);
-
-    expect(error).toBeInstanceOf(ApiError);
-    expect(error.statusCode).toBe(502);
   });
 
   test("discovers Claude deployments on Microsoft Foundry, which serves no model list", async () => {

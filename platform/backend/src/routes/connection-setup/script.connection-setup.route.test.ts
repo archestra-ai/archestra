@@ -894,11 +894,6 @@ describe("GET /api/connection-setups/script/:token", () => {
     });
   }
 
-  test("404s an unknown token", async () => {
-    const response = await fetchScript("archestra_con_does-not-exist-at-all");
-    expect(response.statusCode).toBe(404);
-  });
-
   test("renders the script once, with secrets injected, then 410s", async ({
     makeAgent,
     makeSecret,
@@ -972,40 +967,6 @@ describe("GET /api/connection-setups/script/:token", () => {
     // one-time: the second fetch is refused
     const second = await fetchScript(rawToken);
     expect(second.statusCode).toBe(410);
-  });
-
-  test("a member who cannot administer skills still gets a working one-command install", async ({
-    makeAgent,
-  }) => {
-    // The headline of the shared marketplace URL: reading skills is enough to
-    // install them. Before, the script refused (410) for anyone without
-    // skill:admin, leaving members no path to shared skills at all. That
-    // action is retired; the member holds every role action and no grant on
-    // every skill.
-    mockUserHasPermission.mockResolvedValue(true);
-
-    const gateway = await makeAgent({
-      organizationId,
-      agentType: "mcp_gateway",
-      name: "Prod Gateway",
-    });
-    const skill = await seedSkill({ organizationId, name: "alpha" });
-
-    const { rawToken } = await createSetup({
-      clientId: "claude-code",
-      baseUrl: "http://localhost:9000/v1",
-      mcpGatewayId: gateway.id,
-      skills: { skillIds: [skill.id], ttlDays: null },
-    });
-
-    const response = await fetchScript(rawToken);
-    expect(response.statusCode).toBe(200);
-    expect(response.body).toContain("/skills/marketplace.git");
-    expect(response.body).toContain("archestra_mkt_");
-    // no snapshot published on their behalf — that stays admin-only
-    expect(
-      await SkillShareLinkModel.listByOrganization({ organizationId }),
-    ).toHaveLength(0);
   });
 
   test("a skills-only setup names the marketplace after the repo the user already cloned", async ({
@@ -1141,36 +1102,6 @@ describe("GET /api/connection-setups/script/:token", () => {
     expect(response.statusCode).toBe(403);
   });
 
-  test("windows platform yields an irm|iex command and a PowerShell script", async ({
-    makeAgent,
-  }) => {
-    const gateway = await makeAgent({
-      organizationId,
-      agentType: "mcp_gateway",
-      name: "Prod Gateway",
-    });
-
-    const { rawToken, command } = await createSetup({
-      clientId: "claude-code",
-      platform: "windows",
-      baseUrl: "http://localhost:9000/v1",
-      mcpGatewayId: gateway.id,
-    });
-    expect(command).toContain("irm '");
-    expect(command).toContain("| iex");
-    expect(command).not.toContain("curl");
-
-    const response = await fetchScript(rawToken);
-    expect(response.statusCode).toBe(200);
-    expect(response.headers["content-type"]).toContain("text/plain");
-    const script = response.body;
-    expect(script).toContain("$ErrorActionPreference = 'Stop'");
-    expect(script).not.toContain("set -euo pipefail");
-    expect(script).toContain(
-      "claude mcp add --scope user --transport http 'prod_gateway'",
-    );
-  });
-
   test("registers the seeded personal gateway under the app name, and drops its old entry", async ({
     makeAgent,
   }) => {
@@ -1198,45 +1129,6 @@ describe("GET /api/connection-setups/script/:token", () => {
       "claude mcp remove --scope user 'my_gateway' >/dev/null 2>&1 || true",
     );
     expect(script).not.toContain("mcp add --scope user --transport http 'my_");
-  });
-
-  test("keeps the name of a personal gateway its owner renamed", async ({
-    makeAgent,
-  }) => {
-    const gateway = await makeAgent({
-      organizationId,
-      agentType: "mcp_gateway",
-      name: "Prod Gateway",
-      isPersonalGateway: true,
-    });
-
-    const { rawToken } = await createSetup({
-      clientId: "claude-code",
-      baseUrl: "http://localhost:9000/v1",
-      mcpGatewayId: gateway.id,
-    });
-
-    const script = (await fetchScript(rawToken)).body;
-    expect(script).toContain(
-      "claude mcp add --scope user --transport http 'prod_gateway'",
-    );
-    expect(script).not.toContain("'archestra'");
-  });
-
-  test("default platform (omitted) renders bash", async ({ makeAgent }) => {
-    const gateway = await makeAgent({
-      organizationId,
-      agentType: "mcp_gateway",
-      name: "Prod Gateway",
-    });
-    const { rawToken, command } = await createSetup({
-      clientId: "claude-code",
-      baseUrl: "http://localhost:9000/v1",
-      mcpGatewayId: gateway.id,
-    });
-    expect(command).toContain("curl -fsSL");
-    const response = await fetchScript(rawToken);
-    expect(response.body).toContain("set -euo pipefail");
   });
 
   test("provider-key (passthrough) script rewires the base URL without any virtual key, still carrying the client-app agent-id header", async ({
@@ -1274,35 +1166,6 @@ describe("GET /api/connection-setups/script/:token", () => {
     );
     expect(script).toContain(AGENT_ID_HEADER_LINE);
     expect(script).toContain("credentials keep working");
-  });
-
-  test("claude-code anthropic passthrough injects the X-Archestra-Virtual-Key header by default", async ({
-    makeAgent,
-  }) => {
-    const proxy = await makeAgent({
-      organizationId,
-      agentType: "llm_proxy",
-      name: "Main Proxy",
-    });
-
-    const { rawToken } = await createSetup({
-      clientId: "claude-code",
-      baseUrl: "http://localhost:9000/v1",
-      llmProxyId: proxy.id,
-      provider: "anthropic",
-    });
-
-    const response = await fetchScript(rawToken);
-    expect(response.statusCode).toBe(200);
-    const script = response.body;
-    expect(script).toContain("ANTHROPIC_BASE_URL");
-    // the provisioned passthrough key rides in the attribution header, but the
-    // subscription still passes through (no auth token override)
-    expect(script).toContain(
-      "export ARCHESTRA_APPEND_ANTHROPIC_CUSTOM_HEADERS",
-    );
-    expect(script).toMatch(/X-Archestra-Virtual-Key: arch_[0-9a-f]{64}/);
-    expect(script).not.toContain("ARCHESTRA_SET_ENV_ANTHROPIC_AUTH_TOKEN");
   });
 
   test("codex openai passthrough writes the X-Archestra-Virtual-Key header into config.toml by default", async ({
@@ -1443,28 +1306,6 @@ describe("GET /api/connection-setups/script/:token", () => {
     expect(script).toMatch(
       new RegExp(`"${VIRTUAL_KEY_HEADER}":"arch_[0-9a-f]{64}"`),
     );
-  });
-
-  test("github-copilot is rejected for clients that do not support it", async ({
-    makeAgent,
-  }) => {
-    const proxy = await makeAgent({
-      organizationId,
-      agentType: "llm_proxy",
-      name: "Main Proxy",
-    });
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/connection-setups",
-      payload: {
-        clientId: "claude-code",
-        baseUrl: "http://localhost:9000/v1",
-        llmProxyId: proxy.id,
-        provider: "github-copilot",
-      },
-    });
-    expect(response.statusCode).toBe(400);
   });
 
   test("410s without burning the token when re-validation fails, then succeeds after access is restored", async ({

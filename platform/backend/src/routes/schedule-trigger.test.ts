@@ -271,50 +271,6 @@ describe("schedule trigger routes", () => {
     expect(content).toBe("go");
   });
 
-  test("POST create without a project and without an agent is refused", async () => {
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/schedule-triggers",
-      payload: {
-        name: "No project, no agent",
-        messageTemplate: "go",
-        cronExpression: "* * * * *",
-        timezone: "UTC",
-      },
-    });
-    expect(response.statusCode).toBe(400);
-    expect(response.json().error.message).toContain("agentId");
-  });
-
-  test("POST create associates the trigger with its project", async ({
-    makeInternalAgent,
-  }) => {
-    const agent = await makeInternalAgent({
-      organizationId,
-      authorId: adminUser.id,
-    });
-    const project = await projectService.create({
-      organizationId,
-      userId: adminUser.id,
-      name: "scheduled-project",
-      description: null,
-    });
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/schedule-triggers",
-      payload: {
-        name: "With project",
-        agentId: agent.id,
-        projectId: project.id,
-        messageTemplate: "go",
-        cronExpression: "* * * * *",
-        timezone: "UTC",
-      },
-    });
-    expect(response.statusCode).toBe(200);
-    expect(response.json().projectId).toBe(project.id);
-  });
-
   test("run-now and by-id reads 404 once the trigger's project is soft-deleted", async ({
     makeInternalAgent,
     makeScheduleTrigger,

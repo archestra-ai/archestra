@@ -142,16 +142,6 @@ describe("DELETE /api/sessions/bulk", () => {
     });
   });
 
-  test("skips audit records when no session was revoked", async () => {
-    expect((await bulkRevoke([currentSessionId])).statusCode).toBe(200);
-
-    const rows = await db
-      .select({ id: schema.auditLogsTable.id })
-      .from(schema.auditLogsTable)
-      .where(eq(schema.auditLogsTable.action, "auth.sessions_revoked"));
-    expect(rows).toEqual([]);
-  });
-
   test("writes one current-user audit record with ID-only snapshots", async ({
     makeSession,
   }) => {

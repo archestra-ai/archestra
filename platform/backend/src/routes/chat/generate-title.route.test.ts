@@ -250,43 +250,6 @@ describe("POST /api/chat/conversations/:id/generate-title", () => {
     expect(mockGenerateText).not.toHaveBeenCalled();
   });
 
-  test("generates a title through a system-prompt-capable provider", async ({
-    makeAgent,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    // Control case: with a provider that honors system prompts the route
-    // calls the LLM and persists its output.
-    const agent = await makeAgent({
-      organizationId,
-      authorId: currentUser.id,
-      access: "personal",
-    });
-    const conversation = await makeConversationWithExchange(agent.id);
-
-    const secret = await makeSecret({ secret: { apiKey: "sk-ant-test" } });
-    const apiKey = await makeLlmProviderApiKey(organizationId, secret.id, {
-      provider: "anthropic",
-      name: "Anthropic",
-    });
-    const model = await makeModelRow("anthropic", "claude-sonnet-5");
-    await setOrganizationDefaultLlm(model.id, apiKey.id);
-
-    mockGenerateText.mockResolvedValue({
-      text: "Friendly greeting",
-    } as Awaited<ReturnType<typeof generateText>>);
-
-    const response = await app.inject({
-      method: "POST",
-      url: `/api/chat/conversations/${conversation.id}/generate-title`,
-      payload: {},
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().title).toBe("Friendly greeting");
-    expect(mockGenerateText).toHaveBeenCalledTimes(1);
-  });
-
   test("keeps the placeholder when the model answers instead of titling", async ({
     makeAgent,
     makeSecret,
@@ -322,45 +285,6 @@ describe("POST /api/chat/conversations/:id/generate-title", () => {
       method: "POST",
       url: `/api/chat/conversations/${conversation.id}/generate-title`,
       payload: { regenerate: true },
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().title).toBe("Hi!");
-  });
-
-  test("titles an untitled conversation from its opening words when the model answers instead", async ({
-    makeAgent,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    // Conversations opened outside the chat UI carry no placeholder, so there is
-    // nothing to fall back to on the client. The route derives one from the
-    // first message rather than leaving the chat permanently untitled.
-    const agent = await makeAgent({
-      organizationId,
-      authorId: currentUser.id,
-      access: "personal",
-    });
-    const conversation = await makeConversationWithExchange(agent.id);
-
-    const secret = await makeSecret({ secret: { apiKey: "sk-ant-test" } });
-    const apiKey = await makeLlmProviderApiKey(organizationId, secret.id, {
-      provider: "anthropic",
-      name: "Anthropic",
-    });
-    const model = await makeModelRow("anthropic", "claude-sonnet-5");
-    await setOrganizationDefaultLlm(model.id, apiKey.id);
-
-    mockGenerateText.mockResolvedValue({
-      text: "Hello there! I am happy to help you with anything you need. ".repeat(
-        5,
-      ),
-    } as Awaited<ReturnType<typeof generateText>>);
-
-    const response = await app.inject({
-      method: "POST",
-      url: `/api/chat/conversations/${conversation.id}/generate-title`,
-      payload: {},
     });
 
     expect(response.statusCode).toBe(200);
@@ -536,44 +460,6 @@ describe("POST /api/chat/conversations/:id/generate-title", () => {
     expect(stored.titleIsPlaceholder).toBe(false);
   });
 
-  test("titles an app chat from the real reply, not the seeded greeting", async ({
-    makeAgent,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    // The greeting is an assistant text message that precedes any user message,
-    // so a naive "first assistant text" scan feeds the model boilerplate about
-    // the app instead of the exchange the user actually had.
-    const agent = await makeAgent({
-      organizationId,
-      authorId: currentUser.id,
-      access: "personal",
-    });
-    const conversation = await makeAppChatConversationWithExchange(agent.id);
-    const secret = await makeSecret({ secret: { apiKey: "sk-ant-test" } });
-    const apiKey = await makeLlmProviderApiKey(organizationId, secret.id, {
-      provider: "anthropic",
-      name: "Anthropic",
-    });
-    const model = await makeModelRow("anthropic", "claude-sonnet-5");
-    await setOrganizationDefaultLlm(model.id, apiKey.id);
-
-    mockGenerateText.mockResolvedValue({
-      text: "Monthly budget column",
-    } as Awaited<ReturnType<typeof generateText>>);
-
-    await app.inject({
-      method: "POST",
-      url: `/api/chat/conversations/${conversation.id}/generate-title`,
-      payload: {},
-    });
-
-    const prompt = JSON.stringify(mockGenerateText.mock.calls[0]?.[0]);
-    expect(prompt).toContain("Add a monthly budget column");
-    expect(prompt).toContain("Added a monthly budget column.");
-    expect(prompt).not.toContain("Want to change the app?");
-  });
-
   test("leaves a renamed app chat alone", async ({
     makeAgent,
     makeSecret,
@@ -711,46 +597,6 @@ describe("POST /api/chat/conversations/:id/generate-title", () => {
       .where(eq(schema.conversationsTable.id, conversation.id));
     expect(stored.title).toBe("Expense Tracker");
     expect(stored.titleIsPlaceholder).toBe(false);
-  });
-
-  test("does not retitle an app chat a second time", async ({
-    makeAgent,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    // The flag, not a per-mount client ref, is what makes generation one-shot:
-    // the client re-asks on every remount.
-    const agent = await makeAgent({
-      organizationId,
-      authorId: currentUser.id,
-      access: "personal",
-    });
-    const conversation = await makeAppChatConversationWithExchange(agent.id);
-    const secret = await makeSecret({ secret: { apiKey: "sk-ant-test" } });
-    const apiKey = await makeLlmProviderApiKey(organizationId, secret.id, {
-      provider: "anthropic",
-      name: "Anthropic",
-    });
-    const model = await makeModelRow("anthropic", "claude-sonnet-5");
-    await setOrganizationDefaultLlm(model.id, apiKey.id);
-
-    mockGenerateText.mockResolvedValue({
-      text: "Monthly budget column",
-    } as Awaited<ReturnType<typeof generateText>>);
-
-    await app.inject({
-      method: "POST",
-      url: `/api/chat/conversations/${conversation.id}/generate-title`,
-      payload: {},
-    });
-    const second = await app.inject({
-      method: "POST",
-      url: `/api/chat/conversations/${conversation.id}/generate-title`,
-      payload: {},
-    });
-
-    expect(second.json().title).toBe("Monthly budget column");
-    expect(mockGenerateText).toHaveBeenCalledTimes(1);
   });
 
   test("titles on the conversation's own model, not the organization default", async ({

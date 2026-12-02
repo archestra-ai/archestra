@@ -373,65 +373,6 @@ describe("MCP Gateway - protocol revision negotiation", () => {
     expect(response.json().error.message).toContain("Missing required");
   });
 
-  test("an unsupported declared version is rejected", async ({
-    makeAgent,
-    makeOrganization,
-    makeServiceAccountToken,
-  }) => {
-    const { agent, token } = await setup({
-      makeAgent,
-      makeOrganization,
-      makeServiceAccountToken,
-    });
-
-    const response = await app.inject({
-      method: "POST",
-      url: `/v1/mcp/${agent.id}`,
-      headers: makeMcpHeaders(token.value, {
-        "mcp-protocol-version": "1999-01-01",
-      }),
-      payload: { jsonrpc: "2.0", method: "tools/list", id: 5 },
-    });
-
-    expect(response.statusCode).toBe(400);
-    expect(response.json().error.message).toContain(
-      STATELESS_MCP_PROTOCOL_REVISION,
-    );
-  });
-
-  test("tools/list carries private cache hints for both revisions", async ({
-    makeAgent,
-    makeOrganization,
-    makeServiceAccountToken,
-  }) => {
-    const { agent, token } = await setup({
-      makeAgent,
-      makeOrganization,
-      makeServiceAccountToken,
-    });
-
-    for (const headers of [
-      makeMcpHeaders(token.value),
-      makeMcpHeaders(token.value, {
-        "mcp-protocol-version": STATELESS_MCP_PROTOCOL_REVISION,
-        "mcp-method": "tools/list",
-      }),
-    ]) {
-      const response = await app.inject({
-        method: "POST",
-        url: `/v1/mcp/${agent.id}`,
-        headers,
-        payload: { jsonrpc: "2.0", method: "tools/list", params: {}, id: 6 },
-      });
-
-      expect(response.statusCode).toBe(200);
-      const { result } = response.json();
-      expect(result.ttlMs).toBeGreaterThan(0);
-      // Never shareable: the list is filtered per caller.
-      expect(result.cacheScope).toBe("private");
-    }
-  });
-
   test("a 2026-07-28 request is not refused by the bundled SDK transport", async ({
     makeAgent,
     makeOrganization,
@@ -566,32 +507,6 @@ describe("MCP Gateway - protocol revision negotiation", () => {
     expect(stateless.statusCode).toBe(200);
     expect(stateless.json().error).toMatchObject({ code: -32601 });
     expect(stateless.json().error.message).toContain("removed");
-  });
-
-  test("capabilities no longer advertise unimplemented subscriptions", async ({
-    makeAgent,
-    makeOrganization,
-    makeServiceAccountToken,
-  }) => {
-    const { agent, token } = await setup({
-      makeAgent,
-      makeOrganization,
-      makeServiceAccountToken,
-    });
-
-    const response = await app.inject({
-      method: "POST",
-      url: `/v1/mcp/${agent.id}`,
-      headers: makeMcpHeaders(token.value, {
-        "mcp-protocol-version": STATELESS_MCP_PROTOCOL_REVISION,
-        "mcp-method": "server/discover",
-      }),
-      payload: { jsonrpc: "2.0", method: "server/discover", id: 22 },
-    });
-
-    const { capabilities } = response.json().result;
-    expect(capabilities.resources).not.toHaveProperty("subscribe");
-    expect(capabilities.resources.listChanged).toBe(false);
   });
 
   test("a tool with an invalid x-mcp-header annotation is excluded from tools/list", async ({

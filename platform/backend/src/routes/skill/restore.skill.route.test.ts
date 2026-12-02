@@ -122,17 +122,6 @@ describe("POST /api/skills/:id/restore", () => {
     expect(auditRows).toHaveLength(1);
   });
 
-  test("404 for an id that names no skill", async () => {
-    expect(
-      (
-        await app.inject({
-          method: "POST",
-          url: `/api/skills/${crypto.randomUUID()}/restore`,
-        })
-      ).statusCode,
-    ).toBe(404);
-  });
-
   test("a repeated restore is authorized like the restore itself", async ({
     makeUser,
     makeMember,

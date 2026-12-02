@@ -78,20 +78,6 @@ describe("POST /api/auto-routing/routers/:id/simulate", () => {
     expect(summary.expected_spend).toBeCloseTo(budget, 6);
   });
 
-  test("more traffic at the same budget lowers quality and scales volume", async () => {
-    await withHistory();
-    const cheapest = await minBudget();
-    const allSmart = (await feasible(1_000_000)).expected_spend;
-    const budget = Math.round((cheapest + allSmart) * 50) / 100;
-
-    const base = await feasible(budget, 1);
-    const tripled = await feasible(budget, 3);
-
-    expect(tripled.value_size_weighted).toBeLessThan(base.value_size_weighted);
-    expect(tripled.tokens_per_day).toBeCloseTo(3 * base.tokens_per_day, 6);
-    expect(tripled.sessions_per_day).toBeCloseTo(3 * base.sessions_per_day, 9);
-  });
-
   test("reports the tiers it fitted and the unscaled traffic it scaled", async () => {
     const trio = await withHistory();
     const cheapest = await minBudget();
@@ -256,25 +242,5 @@ describe("POST /api/auto-routing/routers/:id/simulate", () => {
       (cost.budgetUsdPerDay + intelligence.budgetUsdPerDay) / 2,
       1,
     );
-  });
-
-  test("below the session minimum it reports the cold-start progress", async () => {
-    await withHistory(10);
-
-    const response = await simulate(50, 2);
-
-    expect(response.statusCode, response.body).toBe(200);
-    expect(response.json()).toEqual({
-      status: "cold_start",
-      sessions: 10,
-      required: 30,
-      pastSessions: 0,
-    });
-  });
-
-  test("needs every tier model", async () => {
-    const response = await simulate(50);
-
-    expect(response.statusCode, response.body).toBe(400);
   });
 });

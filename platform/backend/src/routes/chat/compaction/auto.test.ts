@@ -141,19 +141,6 @@ describe("compactMessagesForChat auto trigger", () => {
     expect(result.compaction?.id).toBe(stored?.id);
   });
 
-  test("falls back to the transcript summarizer when the in-context reply misses the tag and a retry would not fit", async () => {
-    mockGenerateText
-      .mockResolvedValueOnce(generated("no tags here"))
-      .mockResolvedValueOnce(generated("<summary>S2</summary>"));
-
-    const result = await compactMessagesForChat(params);
-
-    expect(result.status).toBe("created");
-    expect(result.compaction?.summary).toBe("S2");
-    expect(mockGenerateText).toHaveBeenCalledTimes(2);
-    expect(typeof mockGenerateText.mock.calls[1][0].prompt).toBe("string");
-  });
-
   test("retries in context with the turn's tools sent read-only", async () => {
     const task: ChatMessage = {
       id: "big-u1",

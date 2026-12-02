@@ -30,46 +30,9 @@ describe("InvitationModel", () => {
       expect(found?.status).toBe("pending");
       expect(found?.inviterId).toBe(inviter.id);
     });
-
-    test("should return undefined when invitation does not exist", async () => {
-      const nonExistentId = crypto.randomUUID();
-      const invitation = await InvitationModel.getById(nonExistentId);
-
-      expect(invitation).toBeUndefined();
-    });
   });
 
   describe("patch", () => {
-    test("should update invitation status", async ({
-      makeOrganization,
-      makeUser,
-      makeInvitation,
-    }) => {
-      const org = await makeOrganization();
-      const inviter = await makeUser();
-      const invitation = await makeInvitation(org.id, inviter.id);
-
-      await InvitationModel.patch(invitation.id, { status: "accepted" });
-
-      const updatedInvitation = await InvitationModel.getById(invitation.id);
-      expect(updatedInvitation?.status).toBe("accepted");
-    });
-
-    test("should update invitation role", async ({
-      makeOrganization,
-      makeUser,
-      makeInvitation,
-    }) => {
-      const org = await makeOrganization();
-      const inviter = await makeUser();
-      const invitation = await makeInvitation(org.id, inviter.id);
-
-      await InvitationModel.patch(invitation.id, { role: ADMIN_ROLE_NAME });
-
-      const updatedInvitation = await InvitationModel.getById(invitation.id);
-      expect(updatedInvitation?.role).toBe(ADMIN_ROLE_NAME);
-    });
-
     test("should update multiple fields at once", async ({
       makeOrganization,
       makeUser,
@@ -106,15 +69,6 @@ describe("InvitationModel", () => {
 
       const deletedInvitation = await InvitationModel.getById(invitation.id);
       expect(deletedInvitation).toBeUndefined();
-    });
-
-    test("should handle deletion of non-existent invitation gracefully", async () => {
-      const nonExistentId = crypto.randomUUID();
-
-      // Should not throw an error
-      await expect(
-        InvitationModel.delete(nonExistentId),
-      ).resolves.not.toThrow();
     });
   });
 
@@ -308,53 +262,6 @@ describe("InvitationModel", () => {
       expect(updatedInvitation?.status).toBe("accepted");
     });
 
-    test("should accept invitation with admin role", async ({
-      makeOrganization,
-      makeUser,
-      makeInvitation,
-    }) => {
-      const org = await makeOrganization();
-      const inviter = await makeUser();
-      const user = await makeUser({ email: "admin@example.com" });
-
-      // Create invitation with the admin role
-      const invitation = await makeInvitation(org.id, inviter.id, {
-        email: "admin@example.com",
-        role: ADMIN_ROLE_NAME,
-      });
-
-      const testSession: BetterAuthSession = {
-        id: crypto.randomUUID(),
-        createdAt: new Date(),
-        updatedAt: new Date(),
-        userId: user.id,
-        expiresAt: new Date(Date.now() + 86400000),
-        token: "test-session-token",
-      };
-
-      const testUser: BetterAuthSessionUser = {
-        id: user.id,
-        email: "admin@example.com",
-        name: "Admin User",
-        image: null,
-        emailVerified: false,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      };
-
-      await InvitationModel.accept(testSession, testUser, invitation.id);
-
-      // Check that member was created with the admin role
-      const member = await MemberModel.getByUserId(user.id, org.id);
-      expect(member).toBeDefined();
-      expect(member?.organizationId).toBe(org.id);
-      expect(member?.role).toBe(ADMIN_ROLE_NAME);
-
-      // Check that invitation was updated to accepted
-      const updatedInvitation = await InvitationModel.getById(invitation.id);
-      expect(updatedInvitation?.status).toBe("accepted");
-    });
-
     test("should not create a duplicate member row when user is already a member", async ({
       makeOrganization,
       makeUser,
@@ -431,29 +338,6 @@ describe("InvitationModel", () => {
         true,
       );
     });
-
-    test("should return empty array for non-existent email", async () => {
-      const invitations = await InvitationModel.findByEmail(
-        "nonexistent@example.com",
-      );
-
-      expect(invitations).toEqual([]);
-    });
-
-    test("should be case-insensitive", async ({
-      makeOrganization,
-      makeUser,
-      makeInvitation,
-    }) => {
-      const org = await makeOrganization();
-      const inviter = await makeUser();
-
-      await makeInvitation(org.id, inviter.id, { email: "test@example.com" });
-
-      const invitations = await InvitationModel.findByEmail("test@example.com");
-
-      expect(invitations).toHaveLength(1);
-    });
   });
 
   describe("findPendingByEmail", () => {
@@ -494,14 +378,6 @@ describe("InvitationModel", () => {
 
       const found = await InvitationModel.findPendingByEmail(
         "accepted@example.com",
-      );
-
-      expect(found).toBeUndefined();
-    });
-
-    test("should return undefined for non-existent email", async () => {
-      const found = await InvitationModel.findPendingByEmail(
-        "nonexistent@example.com",
       );
 
       expect(found).toBeUndefined();

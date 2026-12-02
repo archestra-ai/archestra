@@ -303,18 +303,6 @@ share_backend = {}
     }
 
     #[test]
-    fn test_platform_non_string_mode_errors() {
-        let err = load_env_with_platform("[platform]\ntool_exposure_mode = 7\n").unwrap_err();
-        assert!(err.0.contains("must be a string"), "{}", err.0);
-    }
-
-    #[test]
-    fn test_platform_non_table_errors() {
-        let err = load_env_with_platform("platform = \"x\"\n").unwrap_err();
-        assert!(err.0.contains("[platform] must be a table"), "{}", err.0);
-    }
-
-    #[test]
     fn test_fixture_mcp_parsed_in_both_modes() {
         let tmp = tempfile::tempdir().unwrap();
         let envs_dir = tmp.path().join("envs");

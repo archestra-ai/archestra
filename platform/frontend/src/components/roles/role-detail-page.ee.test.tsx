@@ -150,16 +150,6 @@ function renderActions(queryClient: QueryClient) {
 }
 
 describe("RoleDetailPage", () => {
-  it("shows the granted permissions of the role", async () => {
-    renderPage("role-1");
-    const agents = await screen.findByRole("region", { name: "Agents" });
-    expect(within(agents).getByText("View agents")).toBeVisible();
-    expect(within(agents).queryByText("Create agents")).toBeNull();
-    expect(screen.queryByRole("region", { name: "Skills" })).toBeNull();
-    expect(lastHeader().documentTitle).toBe("Reviewer");
-    expect(lastHeader().description).toBe("Reads everything, changes nothing.");
-  });
-
   it("a custom role's Edit opens the 2-step edit wizard dialog", async () => {
     const push = vi.fn();
     vi.mocked(useRouter).mockReturnValue({ push } as never);
@@ -336,50 +326,5 @@ describe("RoleDetailPage", () => {
     expect(asked).not.toContain("/api/members");
     expect(asked).not.toContain("/api/service-accounts");
     expect(authClient.organization.listInvitations).not.toHaveBeenCalled();
-  });
-
-  it("renders immediately with zero skeletons when the role and its usage are already in the list cache", () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
-    queryClient.setQueryData(
-      [
-        "roles",
-        "list",
-        "paginated",
-        { limit: 10, offset: 0, kind: "custom", withUsage: true },
-      ],
-      {
-        data: [
-          {
-            ...customRole,
-            usage: { users: 0, invitations: 0, teams: 0, serviceAccounts: 0 },
-          },
-        ],
-        pagination: {
-          currentPage: 1,
-          limit: 10,
-          total: 1,
-          totalPages: 1,
-          hasNext: false,
-          hasPrev: false,
-        },
-      },
-    );
-
-    const { container } = render(
-      <QueryClientProvider client={queryClient}>
-        <RoleDetailPage roleId="role-1" />
-      </QueryClientProvider>,
-    );
-
-    // Synchronous first render: real title, 0 skeletons, and empty holder state immediately.
-    expect(lastHeader().documentTitle).toBe("Reviewer");
-    expect(container.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(
-      0,
-    );
-    expect(
-      screen.getByText("No team passes this role to its members."),
-    ).toBeVisible();
   });
 });

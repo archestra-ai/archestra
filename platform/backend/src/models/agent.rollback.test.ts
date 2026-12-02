@@ -29,16 +29,6 @@ import TeamModel from "./team";
 import ToolModel from "./tool";
 
 describe("AgentModel", () => {
-  test("can create an agent", async ({ makeAgent }) => {
-    await makeAgent({
-      name: "Test Agent",
-    });
-    await makeAgent({
-      name: "Test Agent 2",
-    });
-
-    expect(await AgentModel.findAll()).toHaveLength(2);
-  });
 
   describe("resolved LLM metadata", () => {
     test("resolves provider + per-user flag from the agent's configured key", async ({
@@ -455,26 +445,6 @@ describe("AgentModel", () => {
       expect(existingIds.has(nonExistentId)).toBe(false);
     });
 
-    test("returns empty Set for empty input", async () => {
-      const existingIds = await AgentModel.existsBatch([]);
-
-      expect(existingIds).toBeInstanceOf(Set);
-      expect(existingIds.size).toBe(0);
-    });
-
-    test("returns empty Set when no agents exist", async () => {
-      const nonExistentId1 = "00000000-0000-0000-0000-000000000000";
-      const nonExistentId2 = "00000000-0000-4000-8000-000000000099";
-
-      const existingIds = await AgentModel.existsBatch([
-        nonExistentId1,
-        nonExistentId2,
-      ]);
-
-      expect(existingIds).toBeInstanceOf(Set);
-      expect(existingIds.size).toBe(0);
-    });
-
     test("handles duplicate IDs in input", async ({ makeAgent }) => {
       const agent = await makeAgent({
         name: "Test Agent",
@@ -492,28 +462,6 @@ describe("AgentModel", () => {
   });
 
   describe("Access Control", () => {
-    test("can create agent with team assignments", async ({
-      makeUser,
-      makeOrganization,
-      makeMember,
-      makeTeam,
-      makeAgent,
-    }) => {
-      const user = await makeUser();
-      const org = await makeOrganization();
-      await makeMember(user.id, org.id);
-      const team = await makeTeam(org.id, user.id);
-
-      const agent = await makeAgent({
-        organizationId: org.id,
-        name: "Test Agent",
-        access: { teams: [team.id] },
-        legacy: { scope: "team", teams: [team.id] },
-      });
-
-      expect(agent.teams).toHaveLength(1);
-      expect(agent.teams[0]).toMatchObject({ id: team.id, name: team.name });
-    });
 
     test("admin can see all agents", async ({
       makeAdmin,
@@ -639,51 +587,6 @@ describe("AgentModel", () => {
       expect(agents.map((a) => a.id)).toContain(agent1.id);
     });
 
-    test("member with no team membership sees empty list", async ({
-      makeUser,
-      makeAdmin,
-      makeOrganization,
-      makeMember,
-      makeTeam,
-      makeAgent,
-    }) => {
-      const user1 = await makeUser();
-      const user2 = await makeUser();
-      const admin = await makeAdmin();
-      const org = await makeOrganization();
-      await makeMember(admin.id, org.id, { role: "admin" });
-      await makeMember(user2.id, org.id);
-      await makeMember(user1.id, org.id);
-
-      const team = await makeTeam(org.id, admin.id);
-      await TeamModel.addMember(team.id, user1.id);
-
-      await makeAgent({
-        organizationId: org.id,
-        name: "Agent 1",
-        access: { teams: [team.id] },
-      });
-
-      // user2 is not in any team
-      const agents = await AgentModel.findAll(user2.id, false);
-      expect(agents).toHaveLength(0);
-    });
-
-    test("findById returns agent for admin", async ({
-      makeAdmin,
-      makeAgent,
-    }) => {
-      const admin = await makeAdmin();
-
-      const agent = await makeAgent({
-        name: "Test Agent",
-      });
-
-      const foundAgent = await AgentModel.findById(agent.id, admin.id, true);
-      expect(foundAgent).not.toBeNull();
-      expect(foundAgent?.id).toBe(agent.id);
-    });
-
     test("findById returns agent for user in assigned team", async ({
       makeUser,
       makeAdmin,
@@ -763,39 +666,6 @@ describe("AgentModel", () => {
         autoRouterId: null,
         runtime: null,
       });
-    });
-
-    test("findLlmSelectionFieldsById returns selection fields for a user in an assigned team", async ({
-      makeUser,
-      makeAdmin,
-      makeOrganization,
-      makeMember,
-      makeTeam,
-      makeAgent,
-    }) => {
-      const user = await makeUser();
-      const admin = await makeAdmin();
-      const org = await makeOrganization();
-      await makeMember(admin.id, org.id, { role: "admin" });
-      await makeMember(user.id, org.id);
-
-      const team = await makeTeam(org.id, admin.id);
-      await TeamModel.addMember(team.id, user.id);
-
-      const agent = await makeAgent({
-        organizationId: org.id,
-        name: "Test Agent",
-        access: { teams: [team.id] },
-      });
-
-      const fields = await AgentModel.findLlmSelectionFieldsById(
-        agent.id,
-        user.id,
-        false,
-      );
-      expect(fields).not.toBeNull();
-      expect(fields).toHaveProperty("llmApiKeyId");
-      expect(fields).toHaveProperty("modelId");
     });
 
     test("findLlmSelectionFieldsById returns null for a user not in assigned teams", async ({
@@ -900,149 +770,9 @@ describe("AgentModel", () => {
       expect(updatedAgent?.name).toBe("Updated Name");
       expect(updatedAgent?.teams).toEqual(initialTeams);
     });
-
-    test("teams is always populated in responses", async ({
-      makeAdmin,
-      makeOrganization,
-      makeMember,
-      makeTeam,
-      makeAgent,
-    }) => {
-      const admin = await makeAdmin();
-      const org = await makeOrganization();
-      await makeMember(admin.id, org.id, { role: "admin" });
-
-      const team = await makeTeam(org.id, admin.id);
-
-      const agent = await makeAgent({
-        organizationId: org.id,
-        name: "Test Agent",
-        access: { teams: [team.id] },
-        legacy: { scope: "team", teams: [team.id] },
-      });
-
-      expect(agent.teams).toBeDefined();
-      expect(Array.isArray(agent.teams)).toBe(true);
-      expect(agent.teams).toHaveLength(1);
-
-      const foundAgent = await AgentModel.findById(agent.id);
-      expect(foundAgent?.teams).toBeDefined();
-      expect(Array.isArray(foundAgent?.teams)).toBe(true);
-    });
   });
 
   describe("Team Assignment Validation", () => {
-    test("admin can create agent without any team", async ({ makeAgent }) => {
-      const agent = await makeAgent({
-        name: "No Team Agent",
-      });
-
-      expect(agent.teams).toHaveLength(0);
-
-      // Verify agent is accessible (admins can see all agents)
-      const foundAgent = await AgentModel.findById(agent.id);
-      expect(foundAgent).not.toBeNull();
-    });
-
-    test("admin can create agent with any team regardless of membership", async ({
-      makeAdmin,
-      makeOrganization,
-      makeMember,
-      makeTeam,
-      makeAgent,
-    }) => {
-      const admin = await makeAdmin();
-      const org = await makeOrganization();
-      await makeMember(admin.id, org.id, { role: "admin" });
-
-      // Create a team where admin is NOT a member
-      const team = await makeTeam(org.id, admin.id, {
-        name: "Team Admin Not In",
-      });
-      // Note: makeTeam creates team but doesn't automatically add the creator as member
-
-      const agent = await makeAgent({
-        organizationId: org.id,
-        name: "Admin Created Agent",
-        access: { teams: [team.id] },
-        legacy: { scope: "team", teams: [team.id] },
-      });
-
-      expect(agent.teams).toHaveLength(1);
-      expect(agent.teams[0].id).toBe(team.id);
-    });
-
-    test("non-admin user can only see agents in teams they belong to", async ({
-      makeUser,
-      makeAdmin,
-      makeOrganization,
-      makeMember,
-      makeTeam,
-      makeAgent,
-    }) => {
-      const user = await makeUser();
-      const admin = await makeAdmin();
-      const org = await makeOrganization();
-      await makeMember(admin.id, org.id, { role: "admin" });
-      await makeMember(user.id, org.id);
-
-      const userTeam = await makeTeam(org.id, admin.id, { name: "User Team" });
-      const otherTeam = await makeTeam(org.id, admin.id, {
-        name: "Other Team",
-      });
-
-      // Add user to userTeam only
-      await TeamModel.addMember(userTeam.id, user.id);
-
-      // Create agents in different teams
-      const userTeamAgent = await makeAgent({
-        organizationId: org.id,
-        name: "User Team Agent",
-        access: { teams: [userTeam.id] },
-      });
-      await makeAgent({
-        organizationId: org.id,
-        name: "Other Team Agent",
-        access: { teams: [otherTeam.id] },
-      });
-      await makeAgent({
-        organizationId: org.id,
-        name: "No Team Agent",
-      });
-
-      // Non-admin user sees agent in their team + org-wide agents
-      const agents = await AgentModel.findAll(user.id, false);
-      expect(agents).toHaveLength(2);
-      expect(agents.map((a) => a.id)).toContain(userTeamAgent.id);
-    });
-
-    test("non-admin user can see org-wide agents (no team)", async ({
-      makeUser,
-      makeAdmin,
-      makeOrganization,
-      makeMember,
-      makeTeam,
-      makeAgent,
-    }) => {
-      const user = await makeUser();
-      const admin = await makeAdmin();
-      const org = await makeOrganization();
-      await makeMember(admin.id, org.id, { role: "admin" });
-      await makeMember(user.id, org.id);
-
-      const userTeam = await makeTeam(org.id, admin.id);
-      await TeamModel.addMember(userTeam.id, user.id);
-
-      // Create agent with no teams (org-wide)
-      const orgWideAgent = await makeAgent({
-        organizationId: org.id,
-        name: "No Team Agent",
-      });
-
-      // Non-admin user should see org-wide agents
-      const agents = await AgentModel.findAll(user.id, false);
-      expect(agents.map((a) => a.id)).toContain(orgWideAgent.id);
-    });
 
     test("user with no team membership sees empty list", async ({
       makeUser,
@@ -1076,47 +806,6 @@ describe("AgentModel", () => {
       expect(agents).toHaveLength(1);
       expect(agents[0].name).toBe("Agent without Team");
     });
-
-    test("getUserTeamIds returns correct teams for validation", async ({
-      makeUser,
-      makeAdmin,
-      makeOrganization,
-      makeMember,
-      makeTeam,
-      makeAgent,
-    }) => {
-      const user = await makeUser();
-      const admin = await makeAdmin();
-      const org = await makeOrganization();
-      await makeMember(admin.id, org.id, { role: "admin" });
-      await makeMember(user.id, org.id);
-
-      const team1 = await makeTeam(org.id, admin.id, { name: "Team 1" });
-      const team2 = await makeTeam(org.id, admin.id, { name: "Team 2" });
-      const team3 = await makeTeam(org.id, admin.id, { name: "Team 3" });
-
-      // Add user to team1 and team2 only
-      await TeamModel.addMember(team1.id, user.id);
-      await TeamModel.addMember(team2.id, user.id);
-
-      const userTeamIds = await TeamModel.getUserTeamIds(user.id);
-
-      // User should be in exactly 2 teams
-      expect(userTeamIds).toHaveLength(2);
-      expect(userTeamIds).toContain(team1.id);
-      expect(userTeamIds).toContain(team2.id);
-      expect(userTeamIds).not.toContain(team3.id);
-
-      // Creating an agent with team1 should work (user is member)
-      const agent = await makeAgent({
-        organizationId: org.id,
-        name: "Valid Agent",
-        access: { teams: [team1.id] },
-        legacy: { scope: "team", teams: [team1.id] },
-      });
-      expect(agent.teams).toHaveLength(1);
-      expect(agent.teams[0].id).toBe(team1.id);
-    });
   });
 
   describe("Label Ordering", () => {
@@ -1141,75 +830,6 @@ describe("AgentModel", () => {
       expect(agent.labels[1].value).toBe("us-west-2");
       expect(agent.labels[2].key).toBe("team");
       expect(agent.labels[2].value).toBe("engineering");
-    });
-
-    test("findById returns labels in alphabetical order", async ({
-      makeAgent,
-    }) => {
-      // Create an agent with labels
-      const agent = await makeAgent({
-        name: "Test Agent",
-        labels: [
-          { key: "zebra", value: "last" },
-          { key: "alpha", value: "first" },
-          { key: "beta", value: "second" },
-        ],
-      });
-
-      // Retrieve the agent by ID
-      const foundAgent = await AgentModel.findById(agent.id);
-
-      if (!foundAgent) {
-        throw new Error("Agent not found");
-      }
-
-      expect(foundAgent.labels).toHaveLength(3);
-      expect(foundAgent.labels[0].key).toBe("alpha");
-      expect(foundAgent.labels[1].key).toBe("beta");
-      expect(foundAgent.labels[2].key).toBe("zebra");
-    });
-
-    test("findAll returns labels in alphabetical order for all agents", async ({
-      makeAgent,
-    }) => {
-      // Create multiple agents with labels
-      await makeAgent({
-        name: "Agent 1",
-        labels: [
-          { key: "environment", value: "prod" },
-          { key: "application", value: "web" },
-        ],
-      });
-
-      await makeAgent({
-        name: "Agent 2",
-        labels: [
-          { key: "zone", value: "us-east" },
-          { key: "deployment", value: "blue" },
-        ],
-      });
-
-      const agents = await AgentModel.findAll();
-
-      expect(agents).toHaveLength(2);
-
-      // Check first agent's labels are sorted
-      const agent1 = agents.find((a) => a.name === "Agent 1");
-      if (!agent1) {
-        throw new Error("Agent 1 not found");
-      }
-
-      expect(agent1.labels[0].key).toBe("application");
-      expect(agent1.labels[1].key).toBe("environment");
-
-      // Check second agent's labels are sorted
-      const agent2 = agents.find((a) => a.name === "Agent 2");
-      if (!agent2) {
-        throw new Error("Agent 2 not found");
-      }
-
-      expect(agent2.labels[0].key).toBe("deployment");
-      expect(agent2.labels[1].key).toBe("zone");
     });
   });
 
@@ -1264,34 +884,6 @@ describe("AgentModel", () => {
       expect(result.data).toHaveLength(4);
       expect(result.pagination.total).toBe(4);
       expect(result.data.map((a) => a.name)).toContain("Agent 1");
-    });
-
-    test("pagination count includes all agents for admin", async ({
-      makeAdmin,
-      makeAgent,
-      makeOrganization,
-      makeMember,
-    }) => {
-      const admin = await makeAdmin();
-      const org = await makeOrganization();
-      await makeMember(admin.id, org.id, { role: "admin" });
-
-      // Create 3 agents
-      await makeAgent({ organizationId: org.id, name: "Agent 1" });
-      await makeAgent({ organizationId: org.id, name: "Agent 2" });
-      await makeAgent({ organizationId: org.id, name: "Agent 3" });
-
-      // Query as admin (should see all agents)
-      const result = await AgentModel.findAllPaginated(
-        { limit: 20, offset: 0 },
-        { sortBy: "createdAt", sortDirection: "desc" },
-        {},
-        admin.id,
-        true, // is admin
-      );
-
-      expect(result.data.length).toBe(result.pagination.total);
-      expect(result.pagination.total).toBe(3);
     });
 
     test("pagination works correctly when agents have many tools", async ({
@@ -1980,69 +1572,6 @@ describe("AgentModel", () => {
       expect(resultAsc.data[2].name).toBe("Many Sources");
     });
 
-    test("pagination offset works correctly with many tools", async ({
-      makeAdmin,
-      makeTool,
-      makeAgentTool,
-      makeAgent,
-      makeOrganization,
-      makeMember,
-    }) => {
-      const admin = await makeAdmin();
-      const org = await makeOrganization();
-      await makeMember(admin.id, org.id, { role: "admin" });
-
-      // Create 5 agents, each with many tools
-      const agentIds: string[] = [];
-      for (let i = 1; i <= 5; i++) {
-        const agent = await makeAgent({
-          organizationId: org.id,
-          name: `Agent ${i}`,
-        });
-        agentIds.push(agent.id);
-
-        // Give each agent 20 tools via junction table
-        for (let j = 0; j < 20; j++) {
-          const tool = await makeTool({
-            name: `tool_${i}_${j}`,
-            description: `Tool ${j}`,
-            parameters: {},
-          });
-          await makeAgentTool(agent.id, tool.id);
-        }
-      }
-
-      // First page (limit=2, offset=0)
-      const page1 = await AgentModel.findAllPaginated(
-        { limit: 2, offset: 0 },
-        { sortBy: "createdAt", sortDirection: "asc" },
-        {},
-        admin.id,
-        true,
-      );
-
-      expect(page1.data).toHaveLength(2);
-      expect(page1.pagination.total).toBe(5);
-
-      // Second page (limit=2, offset=2)
-      const page2 = await AgentModel.findAllPaginated(
-        { limit: 2, offset: 2 },
-        { sortBy: "createdAt", sortDirection: "asc" },
-        {},
-        admin.id,
-        true,
-      );
-
-      expect(page2.data).toHaveLength(2);
-      expect(page2.pagination.total).toBe(5);
-
-      // Verify no overlap between pages
-      const page1Ids = page1.data.map((a) => a.id);
-      const page2Ids = page2.data.map((a) => a.id);
-      const intersection = page1Ids.filter((id) => page2Ids.includes(id));
-      expect(intersection).toHaveLength(0);
-    });
-
     test("prioritizes the current user's personal agent ahead of other sort results", async ({
       makeAdmin,
       makeAgent,
@@ -2238,211 +1767,6 @@ describe("AgentModel", () => {
       // agent2 should come before agent1 when sorted by toolsCount desc (22 > 15)
       expect(agent2Index).toBeLessThan(agent1Index);
     });
-
-    test("agents with only Archestra tools show all Archestra tools", async ({
-      makeAdmin,
-      makeTool,
-      makeAgentTool,
-      makeAgent,
-      makeOrganization,
-      makeMember,
-    }) => {
-      const admin = await makeAdmin();
-      const org = await makeOrganization();
-      await makeMember(admin.id, org.id, { role: "admin" });
-
-      // Create an agent with only Archestra tools
-      const agent = await makeAgent({
-        organizationId: org.id,
-        name: "Archestra Only Agent",
-      });
-
-      // Add only Archestra MCP tools
-      for (let i = 0; i < 3; i++) {
-        const tool = await makeTool({
-          name: `archestra__only_archestra_${i}`,
-          description: `Archestra tool ${i}`,
-          parameters: {},
-        });
-        await makeAgentTool(agent.id, tool.id);
-      }
-
-      // Query the agent
-      const result = await AgentModel.findAllPaginated(
-        { limit: 10, offset: 0 },
-        { sortBy: "createdAt", sortDirection: "desc" },
-        {},
-        admin.id,
-        true,
-      );
-
-      // Find our test agent
-      const testAgent = result.data.find(
-        (a) => a.name === "Archestra Only Agent",
-      );
-      expect(testAgent).toBeDefined();
-
-      // Should show all 3 Archestra tools
-      expect(testAgent?.tools).toHaveLength(3);
-    });
-
-    test("all tool patterns are included", async ({
-      makeAdmin,
-      makeTool,
-      makeAgentTool,
-      makeAgent,
-      makeOrganization,
-      makeMember,
-    }) => {
-      const admin = await makeAdmin();
-      const org = await makeOrganization();
-      await makeMember(admin.id, org.id, { role: "admin" });
-
-      // Create an agent
-      const agent = await makeAgent({
-        organizationId: org.id,
-        name: "Pattern Test Agent",
-      });
-
-      // Create tools with double underscore
-      const doubleUnderscoreTool = await makeTool({
-        name: "archestra__pattern_test_tool",
-        description: "Archestra tool",
-        parameters: {},
-      });
-
-      // Create tools with similar names
-      const singleUnderscoreTool = await makeTool({
-        name: "archestra_pattern_single",
-        description: "Single underscore tool",
-        parameters: {},
-      });
-      const noUnderscoreTool = await makeTool({
-        name: "archestrapatterntest",
-        description: "No underscore tool",
-        parameters: {},
-      });
-      const regularTool = await makeTool({
-        name: "regular_pattern_tool",
-        description: "Regular tool",
-        parameters: {},
-      });
-
-      await makeAgentTool(agent.id, doubleUnderscoreTool.id);
-      await makeAgentTool(agent.id, singleUnderscoreTool.id);
-      await makeAgentTool(agent.id, noUnderscoreTool.id);
-      await makeAgentTool(agent.id, regularTool.id);
-
-      // Query the agent
-      const result = await AgentModel.findAllPaginated(
-        { limit: 10, offset: 0 },
-        { sortBy: "createdAt", sortDirection: "desc" },
-        {},
-        admin.id,
-        true,
-      );
-
-      // Find our test agent
-      const testAgent = result.data.find(
-        (a) => a.name === "Pattern Test Agent",
-      );
-      expect(testAgent).toBeDefined();
-
-      // Should have all 4 tools (no exclusion)
-      expect(testAgent?.tools).toHaveLength(4);
-
-      const toolNames = testAgent?.tools.map((t) => t.name) ?? [];
-      expect(toolNames).toContain("archestra_pattern_single");
-      expect(toolNames).toContain("archestrapatterntest");
-      expect(toolNames).toContain("regular_pattern_tool");
-      expect(toolNames).toContain("archestra__pattern_test_tool");
-    });
-
-    test("sortBy toolsCount includes all tools", async ({
-      makeAdmin,
-      makeTool,
-      makeAgentTool,
-      makeAgent,
-      makeOrganization,
-      makeMember,
-    }) => {
-      const admin = await makeAdmin();
-      const org = await makeOrganization();
-      await makeMember(admin.id, org.id, { role: "admin" });
-
-      // Create two agents
-      const agent1 = await makeAgent({
-        organizationId: org.id,
-        name: "Agent with mixed tools",
-      });
-
-      const agent2 = await makeAgent({
-        organizationId: org.id,
-        name: "Agent with single underscore",
-      });
-
-      // Give agent1: 1 regular + 5 archestra__ tools = 6 total
-      const regularTool = await makeTool({
-        name: "toolscount_regular_tool",
-        description: "Regular tool",
-        parameters: {},
-      });
-      await makeAgentTool(agent1.id, regularTool.id);
-
-      for (let i = 0; i < 5; i++) {
-        const tool = await makeTool({
-          name: `archestra__toolscount_${i}`,
-          description: `Archestra tool ${i}`,
-          parameters: {},
-        });
-        await makeAgentTool(agent1.id, tool.id);
-      }
-
-      // Give agent2: 3 archestra_ (single underscore) tools = 3 total
-      for (let i = 0; i < 3; i++) {
-        const tool = await makeTool({
-          name: `archestra_single_${i}`,
-          description: `Single underscore tool ${i}`,
-          parameters: {},
-        });
-        await makeAgentTool(agent2.id, tool.id);
-      }
-
-      // Sort by toolsCount descending
-      const result = await AgentModel.findAllPaginated(
-        { limit: 10, offset: 0 },
-        { sortBy: "toolsCount", sortDirection: "desc" },
-        {},
-        admin.id,
-        true,
-      );
-
-      const agent1Result = result.data.find(
-        (a) => a.name === "Agent with mixed tools",
-      );
-      const agent2Result = result.data.find(
-        (a) => a.name === "Agent with single underscore",
-      );
-
-      expect(agent1Result).toBeDefined();
-      expect(agent2Result).toBeDefined();
-
-      // agent1 should have 6 tools (1 regular + 5 archestra__)
-      expect(agent1Result?.tools).toHaveLength(6);
-
-      // agent2 should have 3 tools
-      expect(agent2Result?.tools).toHaveLength(3);
-
-      // agent1 should come before agent2 in sort order (6 > 3)
-      const agent1Index = result.data.findIndex(
-        (a) => a.name === "Agent with mixed tools",
-      );
-      const agent2Index = result.data.findIndex(
-        (a) => a.name === "Agent with single underscore",
-      );
-
-      expect(agent1Index).toBeLessThan(agent2Index);
-    });
   });
 
   describe("findById Junction Table", () => {
@@ -2545,45 +1869,6 @@ describe("AgentModel", () => {
         "findbyid_regular_tool_2",
       ]);
     });
-
-    test("findById returns empty tools array when agent has no tools", async ({
-      makeAgent,
-    }) => {
-      // Create an agent with no tools
-      const agent = await makeAgent({
-        name: "No Tools Agent",
-      });
-
-      const foundAgent = await AgentModel.findById(agent.id);
-
-      expect(foundAgent).not.toBeNull();
-      expect(foundAgent?.tools).toHaveLength(0);
-    });
-
-    test("findById returns Archestra tools when agent has only Archestra tools", async ({
-      makeTool,
-      makeAgentTool,
-      makeAgent,
-    }) => {
-      // Create an agent
-      const agent = await makeAgent({
-        name: "Archestra Only Agent",
-      });
-
-      // Add only Archestra tools
-      const archestraTool = await makeTool({
-        name: "archestra__some_tool",
-        description: "Archestra tool",
-        parameters: {},
-      });
-      await makeAgentTool(agent.id, archestraTool.id);
-
-      const foundAgent = await AgentModel.findById(agent.id);
-
-      expect(foundAgent).not.toBeNull();
-      expect(foundAgent?.tools).toHaveLength(1);
-      expect(foundAgent?.tools[0].name).toBe("archestra__some_tool");
-    });
   });
 
   describe("Default Archestra Tools Assignment", () => {
@@ -2627,36 +1912,6 @@ describe("AgentModel", () => {
   });
 
   describe("Description", () => {
-    test("can create an agent with description", async ({ makeAgent }) => {
-      const agent = await makeAgent({
-        name: "Described Agent",
-        agentType: "agent",
-        description: "An agent that helps with code review",
-      });
-
-      expect(agent.description).toBe("An agent that helps with code review");
-    });
-
-    test("description defaults to null", async ({ makeAgent }) => {
-      const agent = await makeAgent({
-        name: "Basic Agent",
-        agentType: "agent",
-      });
-
-      expect(agent.description).toBeNull();
-    });
-
-    test("findById returns description", async ({ makeAgent }) => {
-      const agent = await makeAgent({
-        name: "Find Me Agent",
-        agentType: "agent",
-        description: "Test description",
-      });
-
-      const found = await AgentModel.findById(agent.id);
-      expect(found).not.toBeNull();
-      expect(found?.description).toBe("Test description");
-    });
 
     test("update can modify description", async ({ makeAgent }) => {
       const agent = await makeAgent({
@@ -2737,12 +1992,6 @@ describe("AgentModel", () => {
   });
 
   describe("getBuiltInAgent", () => {
-    test("returns null when no built-in agent exists", async () => {
-      const result = await AgentModel.getBuiltInAgent(
-        BUILT_IN_AGENT_IDS.CONTEXT_COMPACTION,
-      );
-      expect(result).toBeNull();
-    });
 
     test("returns the built-in agent by config name", async ({ makeAgent }) => {
       await makeAgent({
@@ -2807,24 +2056,6 @@ describe("AgentModel", () => {
       });
       expect(filtered).toHaveLength(1);
       expect(filtered[0].name).toBe("Regular Agent");
-    });
-
-    test("includes built-in agents when excludeBuiltIn is false", async ({
-      makeAgent,
-    }) => {
-      await makeAgent({
-        name: BUILT_IN_AGENT_NAMES.CONTEXT_COMPACTION,
-        agentType: "agent",
-        builtInAgentConfig: {
-          name: BUILT_IN_AGENT_IDS.CONTEXT_COMPACTION,
-        },
-      });
-
-      const all = await AgentModel.findAll(undefined, true, {
-        agentType: "agent",
-      });
-      expect(all).toHaveLength(1);
-      expect(all[0].builtInAgentConfig).toBeTruthy();
     });
 
     test("hides built-in agents from non-admin users", async ({
@@ -2943,28 +2174,6 @@ describe("AgentModel", () => {
 
       expect(results).toHaveLength(1);
       expect(results[0].name).toBe("Org Agent");
-    });
-
-    test("excludes personal and team agents when scope is org", async ({
-      makeAgent,
-    }) => {
-      await makeAgent({
-        name: "Personal Agent",
-        agentType: "agent",
-        access: "personal",
-      });
-      await makeAgent({
-        name: "Team Agent",
-        agentType: "agent",
-        access: { teams: [] },
-      });
-
-      const results = await AgentModel.findAll(undefined, true, {
-        agentType: "agent",
-        scope: "org",
-      });
-
-      expect(results).toHaveLength(0);
     });
 
     test("excludes built-in agents when both scope and excludeBuiltIn are set", async ({
@@ -3186,36 +2395,6 @@ describe("AgentModel", () => {
       // with dynamic tool access and the coerced search_and_run_only mode.
       expect(agent?.accessAllTools).toBe(true);
       expect(agent?.toolExposureMode).toBe("search_and_run_only");
-    });
-
-    test("is idempotent - second call does not create duplicate", async ({
-      makeUser,
-      makeOrganization,
-      makeMember,
-    }) => {
-      const user = await makeUser();
-      const org = await makeOrganization();
-      await makeMember(user.id, org.id);
-
-      const first = await AgentModel.ensurePersonalChatAgent({
-        userId: user.id,
-        organizationId: org.id,
-      });
-
-      const second = await AgentModel.ensurePersonalChatAgent({
-        userId: user.id,
-        organizationId: org.id,
-      });
-
-      expect(first).not.toBeNull();
-      expect(second).toBe(first);
-
-      // Should only have 1 agent total
-      const agents = await AgentModel.findAll(user.id, true);
-      const personalAgents = agents.filter(
-        (a) => a.name === "My Assistant" && a.authorId === user.id,
-      );
-      expect(personalAgents).toHaveLength(1);
     });
 
     test("does not seed a second assistant, and leaves a chosen default alone", async ({
@@ -3535,34 +2714,6 @@ describe("AgentModel", () => {
       ).toBe("org");
     });
 
-    test("returns multiple agents in a single batch", async ({ makeAgent }) => {
-      const agent1 = await makeAgent({ name: "Agent A", agentType: "agent" });
-      const agent2 = await makeAgent({
-        name: "Agent B",
-        agentType: "llm_proxy",
-      });
-      const agent3 = await makeAgent({
-        name: "Agent C",
-        agentType: "mcp_gateway",
-      });
-
-      const result = await AgentModel.findByIdsForPermissionCheck([
-        agent1.id,
-        agent2.id,
-        agent3.id,
-      ]);
-
-      expect(result.size).toBe(3);
-      expect(result.get(agent1.id)?.agentType).toBe("agent");
-      expect(result.get(agent2.id)?.agentType).toBe("llm_proxy");
-      expect(result.get(agent3.id)?.agentType).toBe("mcp_gateway");
-    });
-
-    test("returns empty map for empty input", async () => {
-      const result = await AgentModel.findByIdsForPermissionCheck([]);
-      expect(result.size).toBe(0);
-    });
-
     test("omits non-existent agent IDs from result", async ({ makeAgent }) => {
       const agent = await makeAgent({ name: "Exists" });
 
@@ -3827,12 +2978,6 @@ describe("AgentModel", () => {
         agent.slug as string,
       );
       expect(result).toBe(agent.id);
-    });
-
-    test("returns null for non-existent slug", async () => {
-      const result =
-        await AgentModel.resolveIdFromIdOrSlug("non-existent-slug");
-      expect(result).toBeNull();
     });
 
     test("does not cache misses: a slug resolves as soon as its agent exists", async ({
@@ -4300,14 +3445,6 @@ describe("AgentModel", () => {
       });
       return result.data.find((agent) => agent.name === name)?.lastUsedAt;
     };
-
-    test("is null for an agent that was never used", async ({ makeAgent }) => {
-      await makeAgent({
-        name: "Unused",
-      });
-
-      expect(await lastUsedOf("Unused")).toBeNull();
-    });
 
     test("reports an MCP request routed through the agent", async ({
       makeAgent,

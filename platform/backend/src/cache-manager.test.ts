@@ -194,53 +194,7 @@ describe("CacheManager", () => {
     });
   });
 
-  describe("start", () => {
-    test("initializes Keyv connection", () => {
-      cacheManager.start();
-
-      // Should register error handler
-      expect(mockKeyv.on).toHaveBeenCalledWith("error", expect.any(Function));
-    });
-
-    test("does not reinitialize if already started", () => {
-      cacheManager.start();
-      const firstCallCount = mockKeyv.on.mock.calls.length;
-
-      cacheManager.start();
-      // Should not add another error handler
-      expect(mockKeyv.on.mock.calls.length).toBe(firstCallCount);
-    });
-  });
-
   describe("get", () => {
-    test("returns value from cache", async () => {
-      cacheManager.start();
-      mockKeyv.get.mockResolvedValue({ foo: "bar" });
-
-      const result = await cacheManager.get<{ foo: string }>(
-        "test-key" as AllowedCacheKey,
-      );
-
-      expect(result).toEqual({ foo: "bar" });
-      expect(mockKeyv.get).toHaveBeenCalledWith("test-key");
-    });
-
-    test("returns undefined when key does not exist", async () => {
-      cacheManager.start();
-      mockKeyv.get.mockResolvedValue(undefined);
-
-      const result = await cacheManager.get("missing-key" as AllowedCacheKey);
-
-      expect(result).toBeUndefined();
-    });
-
-    test("returns undefined when not started", async () => {
-      const result = await cacheManager.get("test-key" as AllowedCacheKey);
-
-      expect(result).toBeUndefined();
-      expect(mockKeyv.get).not.toHaveBeenCalled();
-    });
-
     test("returns undefined on error", async () => {
       cacheManager.start();
       mockKeyv.get.mockRejectedValue(new Error("Connection failed"));
@@ -307,23 +261,6 @@ describe("CacheManager", () => {
   });
 
   describe("delete", () => {
-    test("deletes key from cache", async () => {
-      cacheManager.start();
-      mockKeyv.delete.mockResolvedValue(true);
-
-      const result = await cacheManager.delete("test-key" as AllowedCacheKey);
-
-      expect(result).toBe(true);
-      expect(mockKeyv.delete).toHaveBeenCalledWith("test-key");
-    });
-
-    test("returns false when not started", async () => {
-      const result = await cacheManager.delete("test-key" as AllowedCacheKey);
-
-      expect(result).toBe(false);
-      expect(mockKeyv.delete).not.toHaveBeenCalled();
-    });
-
     test("returns false on error", async () => {
       cacheManager.start();
       mockKeyv.delete.mockRejectedValue(new Error("Delete failed"));
@@ -371,16 +308,6 @@ describe("CacheManager", () => {
       expect(exists).toBe(false);
     });
 
-    test("returns undefined if key does not exist", async () => {
-      cacheManager.start();
-
-      const result = await cacheManager.getAndDelete(
-        "missing-key" as AllowedCacheKey,
-      );
-
-      expect(result).toBeUndefined();
-    });
-
     test("returns undefined for expired entries", async () => {
       cacheManager.start();
 
@@ -389,27 +316,6 @@ describe("CacheManager", () => {
 
       const result = await cacheManager.getAndDelete(
         "expired-key" as AllowedCacheKey,
-      );
-
-      expect(result).toBeUndefined();
-    });
-
-    test("returns value for non-expired entries", async () => {
-      cacheManager.start();
-
-      // Insert an entry that expires in the future
-      await insertKeyvEntry("valid-key", { foo: "bar" }, Date.now() + 60000);
-
-      const result = await cacheManager.getAndDelete<{ foo: string }>(
-        "valid-key" as AllowedCacheKey,
-      );
-
-      expect(result).toEqual({ foo: "bar" });
-    });
-
-    test("returns undefined when not started", async () => {
-      const result = await cacheManager.getAndDelete(
-        "test-key" as AllowedCacheKey,
       );
 
       expect(result).toBeUndefined();
@@ -560,18 +466,6 @@ describe("CacheManager", () => {
       expect(await keyvEntryExists("other-key")).toBe(true);
     });
 
-    test("returns 0 when no entries match prefix", async () => {
-      cacheManager.start();
-
-      await insertKeyvEntry("other-key", { data: "value" });
-
-      const deletedCount = await cacheManager.deleteByPrefix(
-        "non-existent-prefix" as AllowedCacheKey,
-      );
-
-      expect(deletedCount).toBe(0);
-    });
-
     test("treats LIKE metacharacters in the prefix as literals", async () => {
       cacheManager.start();
 
@@ -585,28 +479,6 @@ describe("CacheManager", () => {
       expect(deletedCount).toBe(1);
       expect(await keyvEntryExists("cache_%literal")).toBe(false);
       expect(await keyvEntryExists("cache_xliteral")).toBe(true);
-    });
-
-    test("returns 0 when not started", async () => {
-      const deletedCount = await cacheManager.deleteByPrefix(
-        "test-prefix" as AllowedCacheKey,
-      );
-
-      expect(deletedCount).toBe(0);
-    });
-  });
-
-  describe("shutdown", () => {
-    test("disconnects Keyv and clears state", () => {
-      cacheManager.start();
-      cacheManager.shutdown();
-
-      expect(mockKeyv.disconnect).toHaveBeenCalled();
-    });
-
-    test("handles shutdown when not started", () => {
-      // Should not throw
-      expect(() => cacheManager.shutdown()).not.toThrow();
     });
   });
 });

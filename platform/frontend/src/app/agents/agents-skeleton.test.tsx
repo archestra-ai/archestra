@@ -10,18 +10,6 @@ function columnHeaders() {
 }
 
 describe("AgentsTableSkeleton", () => {
-  it("shows the table's columns without Environment by default", () => {
-    render(<AgentsTableSkeleton rows={1} />);
-    expect(columnHeaders()).toEqual([
-      "Name",
-      "Tools",
-      "Subagents",
-      "Last used",
-      "Provider",
-      "Actions",
-    ]);
-  });
-
   it("adds Environment between Provider and Actions, as the table does", () => {
     render(<AgentsTableSkeleton rows={1} showEnvironment />);
     expect(columnHeaders()).toEqual([

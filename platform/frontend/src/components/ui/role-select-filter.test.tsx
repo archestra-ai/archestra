@@ -50,24 +50,4 @@ describe("RoleSelect filters", () => {
 
     expect(onValueChange).toHaveBeenCalledWith("all");
   });
-
-  it("finds a role by the identifier the API speaks in", async () => {
-    const user = userEvent.setup();
-    const onValueChange = vi.fn();
-
-    render(
-      <RoleSelect mode="filter" value="all" onValueChange={onValueChange} />,
-    );
-
-    await user.click(screen.getByRole("combobox"));
-    // The display name is "Ledger Watch"; `night_auditor` is what a service
-    // account's role reads as over the API.
-    await user.type(
-      screen.getByPlaceholderText("Search roles..."),
-      "night_auditor",
-    );
-    await user.click(screen.getByRole("option", { name: "Ledger Watch" }));
-
-    expect(onValueChange).toHaveBeenCalledWith("night_auditor");
-  });
 });

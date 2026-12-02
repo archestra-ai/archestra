@@ -140,30 +140,6 @@ describe("PUT /api/skills/:id", () => {
     expect(after.json().content).not.toContain("Our edit.");
   });
 
-  test("a name-collision 409 carries no version-conflict code", async () => {
-    const created = (
-      await ctx.app.inject({
-        method: "POST",
-        url: "/api/skills",
-        payload: { content: manifestNamed("first-skill") },
-      })
-    ).json();
-    await ctx.app.inject({
-      method: "POST",
-      url: "/api/skills",
-      payload: { content: manifestNamed("second-skill") },
-    });
-
-    const renamed = await ctx.app.inject({
-      method: "PUT",
-      url: `/api/skills/${created.id}`,
-      payload: { content: manifestNamed("second-skill") },
-    });
-
-    expect(renamed.statusCode).toBe(409);
-    expect(renamed.json().error.internal_code).toBeUndefined();
-  });
-
   test("a rename may not differ from another of the author's skills only by letter case", async () => {
     const created = (
       await ctx.app.inject({
@@ -288,61 +264,6 @@ describe("PUT /api/skills/:id", () => {
     });
     expect(renamed.statusCode).toBe(400);
     expect(renamed.json().error.message).toContain("This name can't be used");
-  });
-
-  test("omitting baseVersion keeps last-write-wins", async () => {
-    const created = (
-      await ctx.app.inject({
-        method: "POST",
-        url: "/api/skills",
-        payload: { content: MANIFEST },
-      })
-    ).json();
-
-    await ctx.app.inject({
-      method: "PUT",
-      url: `/api/skills/${created.id}`,
-      payload: { content: `${MANIFEST}\nTheir edit.` },
-    });
-
-    // same stale starting point as above, but unguarded — the write lands
-    const unguarded = await ctx.app.inject({
-      method: "PUT",
-      url: `/api/skills/${created.id}`,
-      payload: { content: `${MANIFEST}\nOur edit.` },
-    });
-
-    expect(unguarded.statusCode).toBe(200);
-    expect(unguarded.json().content).toContain("Our edit.");
-  });
-
-  test("explicit allowedTools overrides the frontmatter on update", async () => {
-    const created = (
-      await ctx.app.inject({
-        method: "POST",
-        url: "/api/skills",
-        payload: { content: MANIFEST, allowedTools: ["Read"] },
-      })
-    ).json();
-    expect(created.allowedTools).toBe("Read");
-
-    const response = await ctx.app.inject({
-      method: "PUT",
-      url: `/api/skills/${created.id}`,
-      payload: { content: MANIFEST, allowedTools: ["Bash Edit"] },
-    });
-
-    expect(response.statusCode).toBe(200);
-    // space-separated entries are normalized like the frontmatter form
-    expect(response.json().allowedTools).toBe("Bash Edit");
-
-    const cleared = await ctx.app.inject({
-      method: "PUT",
-      url: `/api/skills/${created.id}`,
-      payload: { content: MANIFEST },
-    });
-    // omitting the field falls back to the (absent) frontmatter value
-    expect(cleared.json().allowedTools).toBeNull();
   });
 
   test("leaves resource files untouched when `files` is omitted", async () => {

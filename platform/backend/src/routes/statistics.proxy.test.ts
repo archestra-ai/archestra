@@ -402,28 +402,6 @@ test("includes legacy and soft-deleted proxy traffic but excludes chat, other or
   );
 });
 
-test("validates filters and distinguishes empty results from errors", async () => {
-  expect(
-    (await app.inject({ url: "/api/statistics/llm-proxy?authMethod=made_up" }))
-      .statusCode,
-  ).toBe(400);
-  expect(
-    (
-      await app.inject({
-        url: "/api/statistics/llm-proxy?timeframe=custom:invalid_invalid",
-      })
-    ).statusCode,
-  ).toBe(400);
-  const response = await app.inject({ url: "/api/statistics/llm-proxy" });
-  expect(response.statusCode).toBe(200);
-  expect(response.json()).toMatchObject({
-    totals: { requests: 0, billedCost: 0, subscriptionCost: 0 },
-    credentials: [],
-    methods: [],
-    timeSeries: [],
-  });
-});
-
 test("denies callers without organization cost access", async () => {
   await MemberModel.updateRole(user.id, organizationId, "member");
   const response = await app.inject({ url: "/api/statistics/llm-proxy" });

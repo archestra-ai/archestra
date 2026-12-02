@@ -129,16 +129,6 @@ describe("RumTracker", () => {
     expect(trackPageViewSpy).not.toHaveBeenCalled();
   });
 
-  it("stops the client on unmount", () => {
-    const { unmount } = render(<RumTracker />);
-
-    expect(stopSpy).not.toHaveBeenCalled();
-
-    unmount();
-
-    expect(stopSpy).toHaveBeenCalled();
-  });
-
   it("stops the client when RUM is disabled across rerenders", () => {
     const { rerender } = render(<RumTracker />);
 

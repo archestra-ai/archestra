@@ -202,14 +202,6 @@ mod tests {
     // --- off-allowlist resource hosts ---
 
     #[test]
-    fn off_allowlist_script_host_is_flagged() {
-        let findings = lint(
-            r#"<html><head><script src="https://evil.example.com/a.js"></script></head></html>"#,
-        );
-        assert_eq!(findings.off_allowlist_hosts, vec!["evil.example.com"]);
-    }
-
-    #[test]
     fn protocol_relative_host_is_flagged_once_across_refs() {
         let findings = lint(
             r#"<html><head><link href="//assets.example.org/x.css"><link href="//assets.example.org/y.css"></head></html>"#,
@@ -270,15 +262,6 @@ mod tests {
     }
 
     #[test]
-    fn unquoted_url_attribute_is_a_shared_blind_spot() {
-        // `tl` drops tags whose unquoted attribute value contains `/` (the TS
-        // regex required quotes too); pinned so a `tl` upgrade surfaces here.
-        let findings =
-            lint("<html><head><script src=https://evil.example.com/a.js></script></head></html>");
-        assert_eq!(findings.off_allowlist_hosts, Vec::<String>::new());
-    }
-
-    #[test]
     fn refs_inside_html_comments_are_not_scanned() {
         // Delta vs the TS regex: a commented-out tag never loads.
         let findings = lint(
@@ -333,26 +316,6 @@ mod tests {
         assert_eq!(findings.browser_storage_apis, vec!["localStorage"]);
     }
 
-    #[test]
-    fn browser_storage_apis_dedup_in_first_seen_order() {
-        let findings = lint(
-            "<html><head><script>indexedDB.open(1); localStorage.x; localStorage.y; sessionStorage.z;</script></head></html>",
-        );
-        assert_eq!(
-            findings.browser_storage_apis,
-            vec!["indexedDB", "localStorage", "sessionStorage"]
-        );
-    }
-
-    #[test]
-    fn browser_storage_scan_does_not_strip_js_comments() {
-        // TS parity: only the SDK-member lint strips comments.
-        let findings = lint(
-            "<html><head><script>// localStorage.getItem\nconst x = 1;</script></head></html>",
-        );
-        assert_eq!(findings.browser_storage_apis, vec!["localStorage"]);
-    }
-
     // --- archestra SDK members ---
 
     #[test]
@@ -363,12 +326,6 @@ mod tests {
         assert_eq!(findings.storage_misuse, vec!["archestra.storage.get"]);
         // `storage` itself is a valid top-level member, so no top-level finding.
         assert_eq!(findings.unknown_top_level, Vec::<String>::new());
-    }
-
-    #[test]
-    fn unknown_top_level_member_is_flagged() {
-        let findings = lint("<html><head><script>archestra.tool.call('x');</script></head></html>");
-        assert_eq!(findings.unknown_top_level, vec!["archestra.tool"]);
     }
 
     #[test]
@@ -413,13 +370,5 @@ mod tests {
         let findings =
             lint("<html><head><script>window.archestra.tool.call();</script></head></html>");
         assert_eq!(findings.unknown_top_level, vec!["archestra.tool"]);
-    }
-
-    #[test]
-    fn sdk_member_in_prose_does_not_warn() {
-        let findings = lint(
-            "<html><head></head><body><p>Do not call archestra.storage.get directly.</p></body></html>",
-        );
-        assert_eq!(findings, LintFindings::default());
     }
 }

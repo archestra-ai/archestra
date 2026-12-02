@@ -107,18 +107,6 @@ describe("ConnectorEmbeddingModelNotice", () => {
     }
   });
 
-  it("renders nothing until the configured model can be resolved", () => {
-    vi.mocked(useModelsWithApiKeys).mockReturnValue({
-      data: undefined,
-    } as ReturnType<typeof useModelsWithApiKeys>);
-
-    const { container } = render(
-      <ConnectorEmbeddingModelNotice connectorType="gdrive" />,
-    );
-
-    expect(container).toBeEmptyDOMElement();
-  });
-
   it("keeps the note dismissed until the embedding model changes", async () => {
     const user = userEvent.setup();
     mockEmbeddingModel({

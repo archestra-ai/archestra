@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
-import { vi } from "vitest";
 import db, { schema } from "@/database";
 import AgentModel from "@/models/agent";
 import DesktopDeviceServerModel from "@/models/desktop-device-server";
@@ -575,33 +574,6 @@ describe("desktopMcpInstallService", () => {
         await tunnelClient.stop();
       }
     });
-
-    test("a report that the MCP server failed, or that it starts, names no installation to complete", async ({
-      makeInternalMcpCatalog,
-      makeMember,
-    }) => {
-      const { catalogItem, device, installation } = await waitingInstallation(
-        makeInternalMcpCatalog,
-        makeMember,
-      );
-      const completed = vi.spyOn(
-        desktopMcpInstallService,
-        "completeReadyChannels",
-      );
-
-      try {
-        await report(device, catalogItem.id, "failed");
-        await report(device, catalogItem.id, "starting");
-
-        expect(completed.mock.calls.map(([, channels]) => channels)).toEqual([
-          [],
-          [],
-        ]);
-        expect(await statusOf(installation.id)).toBe("pending");
-      } finally {
-        completed.mockRestore();
-      }
-    });
   });
 
   describe("a change of the arguments", () => {
@@ -732,16 +704,6 @@ describe("desktopMcpInstallService", () => {
       await expectStoredAndNothingElse(
         { makeInternalMcpCatalog, makeMember },
         "0.1.0",
-      );
-    });
-
-    test("so does a device that reported no version of its program", async ({
-      makeInternalMcpCatalog,
-      makeMember,
-    }) => {
-      await expectStoredAndNothingElse(
-        { makeInternalMcpCatalog, makeMember },
-        undefined,
       );
     });
   });

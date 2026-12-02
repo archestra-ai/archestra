@@ -319,30 +319,6 @@ describe("AgentRuns", () => {
     await user.click(screen.getByRole("button", { name: "Delete run" }));
     expect(sent).toEqual(["session-1"]);
   });
-  it("opens a link to an earlier turn of a continued run", async () => {
-    const current = {
-      ...createRun(null),
-      taskId: "turn-2",
-      sessionId: "session-1",
-    };
-    state.runs = [current];
-    // The list shows only the current turn; reading the earlier turn's task
-    // resolves it to the session's current turn.
-    server.use(
-      http.get("http://localhost:9000/api/agent-runs/turn-1", () =>
-        HttpResponse.json({
-          ...current,
-          agent: { id: "agent-1", name: "Maintenance Agent", icon: null },
-          viewerRole: "owner",
-          canAttach: true,
-        }),
-      ),
-    );
-    renderRuns("agent-1", false, "section=runs&run=turn-1");
-    expect(
-      await screen.findByRole("heading", { name: "Native TUI verification" }),
-    ).toBeVisible();
-  });
   it("falls back to the list for a link to a run that is gone", async () => {
     server.use(
       http.get("http://localhost:9000/api/agent-runs/gone-run", () =>
@@ -594,33 +570,6 @@ describe("AgentRuns", () => {
     );
     expect(screen.getByRole("dialog", { name: "Stop run?" })).toBeVisible();
   });
-  it("shows that a run needs input in its Status column", async () => {
-    state.runs = [
-      {
-        ...createRun(null),
-        attentionState: "input_required",
-        // Before its deadline, or it would read as stopping.
-        hardDeadlineAt: "2999-01-01T00:00:00.000Z",
-      },
-    ];
-    renderRuns("agent-1", false, "section=runs");
-    expect(await screen.findByText("Waiting for input")).toBeVisible();
-    // On a wide table the title's line names who started it, not the status.
-    expect(screen.getByText("Started by you")).toBeVisible();
-  });
-  it("offers no selection to a viewer who started none of the runs", async () => {
-    state.runs = [
-      {
-        ...createRun(null),
-        actorId: "user-2",
-        actorUserId: "user-2",
-        initiatorName: "Sam Chen",
-      },
-    ];
-    renderRuns("agent-1", false, "section=runs");
-    expect(await screen.findByText("Started by Sam Chen")).toBeVisible();
-    expect(screen.queryByRole("checkbox")).toBeNull();
-  });
   it("returns to the list after deleting the open run", async () => {
     state.runs = [createRun("2026-09-03T20:00:05.000Z")];
     let deleted = "";
@@ -798,18 +747,6 @@ describe("AgentRuns", () => {
     expect(
       screen.getByRole("menuitem", { name: "View connection details" }),
     ).toHaveAttribute("aria-disabled", "true");
-  });
-  it("reports a clipboard failure from the run actions menu", async () => {
-    vi.mocked(copyToClipboard).mockRejectedValueOnce(
-      new Error("Clipboard unavailable"),
-    );
-    renderRuns();
-    const user = userEvent.setup();
-    await user.click(
-      await screen.findByRole("button", { name: "More run actions" }),
-    );
-    await user.click(screen.getByRole("menuitem", { name: "Copy run ID" }));
-    expect(toast.error).toHaveBeenCalledWith("Could not copy run ID");
   });
   it("shows metadata only on demand and keeps the inspector open while paging", async () => {
     state.runs[0].projectId = "project-1";

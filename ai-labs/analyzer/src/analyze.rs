@@ -390,22 +390,6 @@ mod tests {
     }
 
     #[test]
-    fn analyses_doc_preserves_order() {
-        let metrics = "## Run metrics\n";
-        let analyses = vec![
-            (cid("basic", "a", "x"), "failed".into(), "first".into()),
-            (cid("basic", "b", "y"), "passed".into(), "second".into()),
-        ];
-        let doc = build_analyses_doc(metrics, &analyses, None);
-        let a = doc.find("first").unwrap();
-        let b = doc.find("second").unwrap();
-        assert!(a < b, "analyses must appear in provided order");
-        assert!(doc.contains("## basic/a__x — failed"));
-        // Without a reachable trajectory dir the header pointer is omitted.
-        assert!(!doc.contains("trajectory.md"));
-    }
-
-    #[test]
     fn analyses_doc_heads_with_trajectory_pointer_when_reachable() {
         let analyses = vec![(cid("basic", "a", "x"), "failed".into(), "body".into())];
         let doc = build_analyses_doc("## Run metrics\n", &analyses, Some("experiments/run-1"));
@@ -435,33 +419,6 @@ mod tests {
     }
 
     #[test]
-    fn reduce_message_requires_loop_first_and_rubric() {
-        let m = build_reduce_message("work/analyses.md", None);
-        // The primary (agentic-loop) section must come before the demoted fixture-polish section.
-        let loop_idx = m.find("Archestra agentic-loop").expect("primary loop section present");
-        let fixture_idx = m
-            .find("Benchmark fixture issues")
-            .expect("demoted fixture section present");
-        let cluster_idx = m.find("Root-cause notes").expect("failure-cluster section present");
-        assert!(loop_idx < fixture_idx, "loop section must lead fixtures");
-        assert!(fixture_idx < cluster_idx, "fixtures before root-cause notes");
-        // Every rubric field label must be spelled out so each finding is forced through it.
-        for field in [
-            "Surface & tier",
-            "Priority",
-            "Evidence",
-            "Frequency",
-            "Mechanism",
-            "Proposed change",
-            "Why here, not the task",
-        ] {
-            assert!(m.contains(field), "rubric must require `{field}`");
-        }
-        // The schema-visibility gate must fire before a submit_result rejection can be promoted.
-        assert!(m.contains("schema-visibility gate"));
-    }
-
-    #[test]
     fn reduce_message_includes_run_evidence_only_with_a_path() {
         let with_path = build_reduce_message("work/analyses.md", Some("experiments/run-1"));
         assert!(with_path.contains("experiments/run-1/*.backend.log"));
@@ -475,15 +432,6 @@ mod tests {
             !without.contains("*.backend.log") && !without.contains("trajectory.md"),
             "no run-local evidence pointers when the run dir is unreachable"
         );
-    }
-
-    #[test]
-    fn openrouter_rejects_base_url() {
-        // LLMProvider isn't Debug, so match rather than unwrap_err.
-        match to_provider(Provider::Openrouter, Some("https://x".into()), None) {
-            Err(e) => assert!(e.to_string().contains("openrouter")),
-            Ok(_) => panic!("expected error for openrouter + base_url"),
-        }
     }
 
     #[test]

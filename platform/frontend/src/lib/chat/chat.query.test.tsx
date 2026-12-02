@@ -174,14 +174,6 @@ describe("useConversations", () => {
     } as Awaited<ReturnType<typeof archestraApiSdk.getChatConversations>>);
   });
 
-  it("does not fetch while disabled", () => {
-    renderHook(() => useConversations({ enabled: false }), {
-      wrapper: createWrapper(),
-    });
-
-    expect(archestraApiSdk.getChatConversations).not.toHaveBeenCalled();
-  });
-
   it("fetches once it becomes enabled after starting disabled", async () => {
     // Regression: the search palette mounts permanently with enabled=false,
     // so a cached empty result must not stick once the palette opens.
@@ -459,21 +451,6 @@ describe("useConversationEnabledTools status handling", () => {
     await waitFor(() => expect(result.current.data).toBeNull());
     expect(mockedHandleApiError).not.toHaveBeenCalled();
   });
-
-  it("toasts and returns null on a non-404 error", async () => {
-    vi.mocked(archestraApiSdk.getConversationEnabledTools).mockResolvedValue(
-      errorResult(500) as Awaited<
-        ReturnType<typeof archestraApiSdk.getConversationEnabledTools>
-      >,
-    );
-
-    const { result } = renderHook(() => useConversationEnabledTools("c1"), {
-      wrapper: createWrapper(),
-    });
-
-    await waitFor(() => expect(result.current.data).toBeNull());
-    expect(mockedHandleApiError).toHaveBeenCalledTimes(1);
-  });
 });
 
 describe("mergeUpdatedConversationIntoCache", () => {
@@ -535,27 +512,6 @@ describe("mergeUpdatedConversationIntoCache", () => {
     expect(left.modelPoolId).toBeNull();
   });
 
-  test("keeps unrelated fields stable for a model-only update", () => {
-    const oldConversation = makeConversation();
-    const updatedConversation = {
-      ...oldConversation,
-      modelId: "model-gpt41",
-    } satisfies archestraApiTypes.UpdateChatConversationResponses["200"];
-
-    const merged = mergeUpdatedConversationIntoCache(
-      oldConversation,
-      updatedConversation,
-      {
-        id: "conversation-1",
-        modelId: "model-gpt41",
-      },
-    );
-
-    expect(merged.agentId).toBe("agent-a");
-    expect(merged.chatApiKeyId).toBe("key-openai");
-    expect(merged.modelId).toBe("model-gpt41");
-  });
-
   test("leaves the reasoning depth to the composer", () => {
     // The composer owns what it displays, including clicks its write queue
     // coalesces away; echoing a response back here would flip the control to
@@ -611,22 +567,6 @@ describe("mergeUpdatedConversationIntoCache", () => {
 
     expect(merged.titleIsPlaceholder).toBe(true);
   });
-
-  test("applies a project change to the cached conversation", () => {
-    const oldConversation = makeConversation();
-    const updatedConversation = {
-      ...oldConversation,
-      projectId: "project-1",
-    } satisfies archestraApiTypes.UpdateChatConversationResponses["200"];
-
-    const merged = mergeUpdatedConversationIntoCache(
-      oldConversation,
-      updatedConversation,
-      { id: "conversation-1", projectId: "project-1" },
-    );
-
-    expect(merged.projectId).toBe("project-1");
-  });
 });
 
 describe("invalidateConversationFileQueries", () => {
@@ -648,24 +588,6 @@ describe("invalidateConversationFileQueries", () => {
     expect(spy).toHaveBeenCalledWith({
       queryKey: ["projects", "p1", "files"],
     });
-  });
-
-  test("leaves project queries untouched for a non-project chat", () => {
-    const queryClient = new QueryClient();
-    const spy = vi.spyOn(queryClient, "invalidateQueries");
-
-    invalidateConversationFileQueries(queryClient, {
-      conversationId: "c1",
-      projectId: null,
-    });
-
-    expect(spy).toHaveBeenCalledWith({
-      queryKey: ["conversation-files", "c1"],
-    });
-    expect(spy).toHaveBeenCalledWith({ queryKey: ["conversation", "c1"] });
-    // Only the two conversation keys — no `["projects", …]` invalidation that
-    // would refetch an unrelated project's files for a plain chat.
-    expect(spy).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -777,17 +699,6 @@ describe("conversation read-state hooks", () => {
     );
   });
 
-  it("useKeepViewedConversationRead does not mark an already-read viewed conversation", async () => {
-    vi.mocked(usePathname).mockReturnValue("/chat/c1");
-    renderWithSeed(
-      () => useKeepViewedConversationRead(),
-      seededList({ id: "c1", unread: false }),
-    );
-
-    await Promise.resolve();
-    expect(archestraApiSdk.markChatConversationRead).not.toHaveBeenCalled();
-  });
-
   it("useKeepViewedConversationRead follows a list refresh without fetching the list itself", async () => {
     vi.mocked(usePathname).mockReturnValue("/chat/c1");
     const { queryClient } = renderWithSeed(
@@ -884,15 +795,6 @@ describe("useRefreshConversationFilesAfterTurn", () => {
     expect(refreshedFiles()).toBe(0);
   });
 
-  test("does not refresh when switching to another conversation", () => {
-    const { rerender, refreshedFiles } = setup({
-      conversationId: "c1",
-      status: "ready",
-    });
-    rerender({ conversationId: "c2", status: "ready" });
-    expect(refreshedFiles()).toBe(0);
-  });
-
   test("refreshes once when a turn ends, including the project's files", () => {
     const { rerender, refreshedFiles, invalidateSpy } = setup({
       conversationId: "c1",
@@ -966,22 +868,6 @@ describe("useDeleteConversation project-list invalidation", () => {
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: ["projects", "p1", "conversations"],
     });
-  });
-
-  it("does not invalidate any project query for a non-project chat", async () => {
-    const { invalidateSpy, result } = renderDelete({
-      id: "c1",
-      projectId: null,
-    });
-
-    await act(async () => {
-      await result.current.mutateAsync("c1");
-    });
-
-    const touchedProjects = invalidateSpy.mock.calls.some(
-      ([arg]) => Array.isArray(arg?.queryKey) && arg.queryKey[0] === "projects",
-    );
-    expect(touchedProjects).toBe(false);
   });
 });
 

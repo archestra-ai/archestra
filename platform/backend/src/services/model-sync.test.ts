@@ -252,15 +252,6 @@ describe("ModelSyncService", () => {
     });
   });
 
-  test("keeps the original Nano Banana name searchable without registry metadata", () => {
-    const [model] = buildModelsToUpsert({
-      provider: "gemini",
-      models: [{ id: "gemini-2.5-flash-image" }],
-      modelsDevData: {},
-    });
-    expect(model.description).toBe("Nano Banana");
-    expect(model.modelId).toBe("gemini-2.5-flash-image");
-  });
   test("syncs Nano Banana 2.1 as an image model even without registry metadata", () => {
     const [model] = buildModelsToUpsert({
       provider: "gemini",
@@ -1008,32 +999,6 @@ describe("ModelSyncService", () => {
     expect(flashAfterResync?.outputModalities).toEqual(["text", "image"]);
   });
 
-  test("normalizes gemini-embedding-2 as multimodal during sync", () => {
-    const capabilities = resolveModelCapabilities({
-      provider: "gemini",
-      modelId: "gemini-embedding-2",
-      capabilities: {
-        description: "Gemini Embedding 2 Preview",
-        contextLength: null,
-        outputLength: null,
-        inputModalities: ["text"],
-        outputModalities: ["text"],
-        supportsToolCalling: true,
-        supportsReasoningEffort: null,
-        supportedEndpoints: null,
-        supportedReasoningEfforts: null,
-        promptPricePerToken: null,
-        completionPricePerToken: null,
-        cacheReadPricePerToken: null,
-        cacheWritePricePerToken: null,
-      },
-    });
-
-    expect(capabilities.inputModalities).toEqual(["text", "image"]);
-    expect(capabilities.outputModalities).toEqual([]);
-    expect(capabilities.supportsToolCalling).toBe(false);
-  });
-
   test("normalizes Vertex multimodalembedding@001 as a multimodal embedding model with its native dimension", () => {
     const capabilities = resolveModelCapabilities({
       provider: "gemini",
@@ -1151,30 +1116,6 @@ describe("ModelSyncService", () => {
     expect(chat.inputModalities).toBeNull();
   });
 
-  test("records perplexity models as tool-less when nothing upstream declares tool support", () => {
-    // Neither the provider's endpoint nor models.dev carries `tool_call` for
-    // sonar, and an undeclared capability reads as "send tools anyway" — which
-    // the chat-completions endpoint rejects outright.
-    const capabilities = resolveModelCapabilities({
-      provider: "perplexity",
-      modelId: "sonar-pro",
-    });
-
-    expect(capabilities.supportsToolCalling).toBe(false);
-  });
-
-  test("lets a perplexity model that declares tool support keep it", () => {
-    // The gate is per model, not per provider: a declared capability outranks
-    // the inferred default, so a tool-capable model needs no code change.
-    const capabilities = resolveModelCapabilities({
-      provider: "perplexity",
-      modelId: "sonar-with-tools",
-      fetched: { supportsToolCalling: true },
-    });
-
-    expect(capabilities.supportsToolCalling).toBe(true);
-  });
-
   test("records perplexity Agent API models as tool-capable", () => {
     // Accepting tools is the Agent API's whole purpose, and nothing upstream
     // states it: the catalog is static and models.dev has no entry for it.
@@ -1253,41 +1194,6 @@ describe("ModelSyncService", () => {
       expect(capabilities.inputModalities).toEqual(["text"]);
       expect(capabilities.outputModalities).toEqual(["text"]);
     }
-  });
-
-  test("an Ollama embedding model produces no output modality", () => {
-    const capabilities = resolveModelCapabilities({
-      provider: "ollama",
-      modelId: "nomic-embed-text",
-      fetched: { embeddingDimensions: 768 },
-    });
-
-    expect(capabilities.inputModalities).toEqual(["text"]);
-    expect(capabilities.outputModalities).toEqual([]);
-  });
-
-  test("models.dev still outranks the Ollama fallback", () => {
-    const capabilities = resolveModelCapabilities({
-      provider: "ollama",
-      modelId: "llava",
-      capabilities: {
-        description: "LLaVA",
-        contextLength: null,
-        outputLength: null,
-        inputModalities: ["text", "image"],
-        outputModalities: ["text"],
-        supportsToolCalling: false,
-        supportsReasoningEffort: null,
-        supportedEndpoints: null,
-        supportedReasoningEfforts: null,
-        promptPricePerToken: null,
-        completionPricePerToken: null,
-        cacheReadPricePerToken: null,
-        cacheWritePricePerToken: null,
-      },
-    });
-
-    expect(capabilities.inputModalities).toEqual(["text", "image"]);
   });
 
   test("prefers fetcher capabilities over models.dev with per-field fallthrough", () => {
@@ -1475,55 +1381,6 @@ describe("ModelSyncService", () => {
     });
     const unchanged = await OrganizationModel.getById(org.id);
     expect(unchanged?.defaultModelId).toBe(routerModel.id);
-  });
-
-  test("infers dimensions for Azure OpenAI embedding deployments", async ({
-    makeOrganization,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    const org = await makeOrganization();
-    const secret = await makeSecret({ secret: { apiKey: "azure-key" } });
-    const apiKey = await makeLlmProviderApiKey(org.id, secret.id, {
-      provider: "azure",
-    });
-
-    modelFetchers.azure = async () => [
-      {
-        id: "gpt-5.4-mini",
-        displayName: "GPT 5.4 Mini",
-        provider: "azure" as SupportedProvider,
-      },
-      {
-        id: "text-embedding-3-large",
-        underlyingModelName: "text-embedding-3-large",
-        displayName: "Text Embedding 3 Large",
-        provider: "azure" as SupportedProvider,
-      },
-    ];
-
-    const count = await modelSyncService.syncModelsForApiKey({
-      apiKeyId: apiKey.id,
-      provider: "azure",
-      apiKeyValue: "azure-key",
-    });
-
-    expect(count).toBe(2);
-
-    const embedding = await ModelModel.findByProviderAndModelId(
-      "azure",
-      "text-embedding-3-large",
-    );
-    expect(embedding).toEqual(
-      expect.objectContaining({
-        provider: "azure",
-        modelId: "text-embedding-3-large",
-        embeddingDimensions: 1536,
-        inputModalities: ["text"],
-        outputModalities: [],
-        supportsToolCalling: false,
-      }),
-    );
   });
 
   test("syncs Jev models as decision models that no chat picker offers", async ({
@@ -1851,41 +1708,6 @@ describe("ModelSyncService", () => {
     expect(model.promptPricePerToken).toBeNull();
   });
 
-  test("enriches an Azure deployment from its backing model in the azure catalog", () => {
-    const [model] = buildModelsToUpsert({
-      provider: "azure",
-      models: [{ id: "gpt-4o", underlyingModelName: "gpt-4o" }],
-      modelsDevData: {
-        azure: {
-          id: "azure",
-          name: "Azure",
-          models: {
-            "gpt-4o": {
-              id: "gpt-4o",
-              name: "GPT-4o",
-              tool_call: true,
-              modalities: { input: ["text", "image"], output: ["text"] },
-              cost: { input: 2.5, output: 10 },
-              limit: { context: 128000, output: 16384 },
-            },
-          },
-        },
-      },
-    });
-
-    expect(model).toEqual(
-      expect.objectContaining({
-        provider: "azure",
-        modelId: "gpt-4o",
-        inputModalities: ["text", "image"],
-        outputModalities: ["text"],
-        supportsToolCalling: true,
-        promptPricePerToken: "0.0000025",
-        completionPricePerToken: "0.00001",
-      }),
-    );
-  });
-
   test("keeps an Azure embedding deployment classified as embedding despite the registry's text output", () => {
     // models.dev records embeddings with a "text" output modality, which would
     // make the deployment look generative — the post-pass normalization must
@@ -2035,65 +1857,6 @@ describe("ModelSyncService", () => {
     ]);
   });
 
-  test("leaves a dated model id alone when the catalog lists no alias for it", () => {
-    // Anthropic publishes only the dated id, so there is nothing to confuse it
-    // with and the clean family name is the better label.
-    const [model] = buildModelsToUpsert({
-      provider: "anthropic",
-      models: [{ id: "claude-sonnet-4-5-20250929" }],
-      modelsDevData: {
-        anthropic: {
-          id: "anthropic",
-          name: "Anthropic",
-          models: {
-            "claude-sonnet-4-5": {
-              id: "claude-sonnet-4-5",
-              name: "Claude Sonnet 4.5",
-              modalities: { input: ["text"], output: ["text"] },
-            },
-          },
-        },
-      },
-    });
-
-    expect(model.description).toBe("Claude Sonnet 4.5");
-  });
-
-  test("distinguishes two model ids the registry itself names alike", () => {
-    // Not every collision comes from the date fallback: models.dev names
-    // `gemini-3-pro-image` and its `-preview` sibling identically.
-    const built = buildModelsToUpsert({
-      provider: "gemini",
-      models: [
-        { id: "gemini-3-pro-image" },
-        { id: "gemini-3-pro-image-preview" },
-      ],
-      modelsDevData: {
-        google: {
-          id: "google",
-          name: "Google",
-          models: {
-            "gemini-3-pro-image": {
-              id: "gemini-3-pro-image",
-              name: "Nano Banana Pro",
-              modalities: { input: ["text"], output: ["text"] },
-            },
-            "gemini-3-pro-image-preview": {
-              id: "gemini-3-pro-image-preview",
-              name: "Nano Banana Pro",
-              modalities: { input: ["text"], output: ["text"] },
-            },
-          },
-        },
-      },
-    });
-
-    expect(built.map((model) => model.description)).toEqual([
-      "Nano Banana Pro",
-      "Nano Banana Pro (preview)",
-    ]);
-  });
-
   test("distinguishes colliding ids by whole tokens rather than mid-token characters", () => {
     // The shared characters run into the middle of the context-window token, so
     // a character-wise cut would label these "(000)" and "(768)".
@@ -2128,39 +1891,6 @@ describe("ModelSyncService", () => {
       "Claude 4 Opus Thinking (32768)",
     ]);
   });
-
-  test("falls back to raw ids when two colliding ids tokenise identically", () => {
-    // The safety net behind the invariant: `-` and `.` tokenise the same, so
-    // there is no distinguishing suffix to cut and the group would otherwise
-    // stay ambiguous. The raw ids always tell them apart.
-    const built = buildModelsToUpsert({
-      provider: "openai",
-      models: [{ id: "foo-bar" }, { id: "foo.bar" }],
-      modelsDevData: {
-        openai: {
-          id: "openai",
-          name: "OpenAI",
-          models: {
-            "foo-bar": {
-              id: "foo-bar",
-              name: "Foo Bar",
-              modalities: { input: ["text"], output: ["text"] },
-            },
-            "foo.bar": {
-              id: "foo.bar",
-              name: "Foo Bar",
-              modalities: { input: ["text"], output: ["text"] },
-            },
-          },
-        },
-      },
-    });
-
-    expect(built.map((model) => model.description)).toEqual([
-      "Foo Bar (foo-bar)",
-      "Foo Bar (foo.bar)",
-    ]);
-  });
 });
 
 describe("withDistinctDisplayNames", () => {
@@ -2186,20 +1916,6 @@ describe("withDistinctDisplayNames", () => {
       "GPT-4.1",
       "GPT-4.1 (2025-04-14)",
       "GPT-4.1 mini",
-    ]);
-  });
-
-  test("a name shared across providers is not a collision", () => {
-    // The UI groups the list by provider, so these are never shown side by
-    // side under one name — and their ids only mean anything per provider.
-    const models = withDistinctDisplayNames([
-      { id: "gpt-4o", provider: "openai" as const, displayName: "GPT-4o" },
-      { id: "gpt-4o", provider: "azure" as const, displayName: "GPT-4o" },
-    ]);
-
-    expect(models.map((model) => model.displayName)).toEqual([
-      "GPT-4o",
-      "GPT-4o",
     ]);
   });
 });

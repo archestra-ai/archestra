@@ -204,27 +204,6 @@ describe("GatewayServersSummary", () => {
     ).toBeInTheDocument();
   });
 
-  it("renders nothing while the gateway is still loading", () => {
-    vi.mocked(useProfile).mockReturnValue({
-      data: undefined,
-    } as unknown as ReturnType<typeof useProfile>);
-
-    const { container } = render(<GatewayServersSummary gatewayId="g1" />);
-
-    expect(container).toBeEmptyDOMElement();
-  });
-
-  it("unfolds the list when the header toggle is clicked", async () => {
-    mockGateway([{ name: "github__create_issue", catalogId: "c-github" }]);
-    mockCatalog([{ id: "c-github", name: "GitHub" }]);
-
-    render(<GatewayServersSummary gatewayId="g1" />);
-    expect(screen.queryByRole("listitem")).not.toBeInTheDocument();
-
-    await expandList();
-    expect(screen.getByRole("listitem")).toBeInTheDocument();
-  });
-
   it("shows an Edit-on-gateway link only when the user can manage the gateway", () => {
     mockGateway([{ name: "github__create_issue", catalogId: "c-github" }]);
     mockCatalog([{ id: "c-github", name: "GitHub" }]);

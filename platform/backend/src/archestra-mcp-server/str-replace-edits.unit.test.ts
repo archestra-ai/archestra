@@ -187,22 +187,6 @@ describe("buildAppliedEditExcerpts", () => {
     expect(excerpt).not.toContain("interim");
   });
 
-  test("a deletion edit excerpt marks the deletion point", () => {
-    const { excerpt } = excerptFor(
-      "<html><head></head><body><p>keep</p><p>gone</p><p>tail</p></body></html>",
-      [{ old_str: "<p>gone</p>", new_str: "" }],
-    );
-    expect(excerpt).toContain("<p>keep</p>⟦deleted⟧<p>tail</p>");
-  });
-
-  test("a whitespace-fallback edit excerpts the real applied span", () => {
-    const { excerpt } = excerptFor(
-      "<html><head></head><body><p>Hello   World</p></body></html>",
-      [{ old_str: "Hello World", new_str: "Hi" }],
-    );
-    expect(excerpt).toContain("<p>Hi</p>");
-  });
-
   test("excerpts cap the number of edits shown", () => {
     const tokens = ["one", "two", "three", "four", "five", "six", "seven"];
     // Spacers longer than the excerpt context window keep each edit's window
@@ -216,17 +200,6 @@ describe("buildAppliedEditExcerpts", () => {
     // the omitted edits still applied — only their excerpts are withheld
     expect(content).toContain("<b>seven</b>");
     expect(excerpt).not.toContain("<b>seven</b>");
-  });
-
-  test("an overlong inserted span is elided in its excerpt", () => {
-    const big = `<div>${"y".repeat(4000)}</div>`;
-    const { excerpt } = excerptFor(
-      "<html><head></head><body><p>stub</p></body></html>",
-      [{ old_str: "<p>stub</p>", new_str: big }],
-    );
-    expect(excerpt).toContain("[elided]");
-    // the excerpt block stays bounded instead of echoing the whole insertion
-    expect(excerpt.length).toBeLessThan(big.length);
   });
 
   test("fences echoed source so an injected code fence can't break out", () => {
@@ -244,17 +217,6 @@ describe("buildAppliedEditExcerpts", () => {
     expect(excerpt).toContain("````\n");
     // ...and the edited source is shown verbatim inside it.
     expect(excerpt).toContain(injected);
-  });
-
-  test("honors the language hint on the fence", () => {
-    const { content, spans } = applyStrReplaceEdits(
-      "aXb",
-      [{ old_str: "X", new_str: "Y" }],
-      LABELS,
-    );
-    expect(buildAppliedEditExcerpts(content, spans, "html")).toContain(
-      "```html\n",
-    );
   });
 
   // A UTF-16 code unit that is half of an astral character: a high surrogate

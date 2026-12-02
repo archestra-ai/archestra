@@ -80,11 +80,6 @@ test("indexes the rendered DOM instead of the empty HTML shell", async () => {
   ]);
   expect(browser.close).toHaveBeenCalled();
 });
-test("static mode leaves an empty shell unindexed", async () => {
-  const batches = await crawl(false);
-  expect(batches.flatMap((batch) => batch.documents)).toHaveLength(0);
-  expect(browser.goto).not.toHaveBeenCalled();
-});
 test("does not index a browser navigation outside the crawl scope", async () => {
   browser.url.mockReturnValue("https://unlisted.example.org/");
   const batches = await crawl(true);

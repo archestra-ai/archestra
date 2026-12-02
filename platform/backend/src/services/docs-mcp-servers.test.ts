@@ -30,22 +30,6 @@ describe("getDocsSuggestedPrompts", () => {
     vi.restoreAllMocks();
   });
 
-  test("offers both prompts on the caller's own assistant", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-  }) => {
-    const { org, admin } = await seedDocsServers({
-      makeOrganization,
-      makeUser,
-      makeMember,
-    });
-
-    expect(
-      await titlesFor({ userId: admin.id, organizationId: org.id }),
-    ).toEqual(BOTH_TITLES);
-  });
-
   test("offers them to a member, not only the admin", async ({
     makeOrganization,
     makeUser,

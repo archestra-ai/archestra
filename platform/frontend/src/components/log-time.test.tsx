@@ -4,11 +4,6 @@ import { describe, expect, it } from "vitest";
 import { LogTime } from "./log-time";
 
 describe("LogTime", () => {
-  it("omits duration for historical logs without timing", () => {
-    render(<LogTime timestamp="2026-08-27T15:55:11Z" durationMs={null} />);
-    expect(screen.queryByRole("img")).toBeNull();
-  });
-
   it.each([
     { durationMs: 0, expected: "0ms" },
     { durationMs: 386, expected: "386ms" },

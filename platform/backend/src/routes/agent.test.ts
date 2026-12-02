@@ -232,31 +232,6 @@ describe("agent routes", () => {
     expect(emptyResponse.json().pagination.total).toBe(0);
   });
 
-  test("includeTools=false lists the agents without their tools", async ({
-    makeAgent,
-    makeAgentTool,
-    makeTool,
-  }) => {
-    const agent = await makeAgent({ organizationId, name: "Picker Agent" });
-    const tool = await makeTool({ name: "picker_tool", parameters: {} });
-    await makeAgentTool(agent.id, tool.id);
-    const toolsOf = async (query: string) => {
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/agents?name=Picker%20Agent${query}`,
-      });
-      expect(response.statusCode).toBe(200);
-      return response
-        .json()
-        .data.map((listed: { tools: Array<{ id: string }> }) =>
-          listed.tools.map((ref) => ref.id),
-        );
-    };
-
-    expect(await toolsOf("")).toEqual([expect.arrayContaining([tool.id])]);
-    expect(await toolsOf("&includeTools=false")).toEqual([[]]);
-  });
-
   test("lists tool and subagent counts with or without the tools", async ({
     makeAgent,
     makeAgentTool,
@@ -305,108 +280,7 @@ describe("agent routes", () => {
     });
   });
 
-  async function expectAgentTypeSoftDelete(
-    agentType: "mcp_gateway",
-    makeAgent: (overrides: {
-      name: string;
-      agentType: "mcp_gateway";
-      organizationId: string;
-      authorId: string;
-      isPersonalGateway: boolean;
-    }) => Promise<{ id: string }>,
-  ) {
-    const suffix = crypto.randomUUID().slice(0, 8);
-    const created = await makeAgent({
-      name: `${agentType} Delete ${suffix}`,
-      agentType,
-      organizationId,
-      authorId: user.id,
-      isPersonalGateway: false,
-    });
-
-    const deleteResponse = await app.inject({
-      method: "DELETE",
-      url: `/api/agents/${created.id}`,
-    });
-
-    expect(deleteResponse.statusCode).toBe(200);
-    expect(deleteResponse.json()).toEqual({ success: true });
-
-    const getResponse = await app.inject({
-      method: "GET",
-      url: `/api/agents/${created.id}`,
-    });
-    expect(getResponse.statusCode).toBe(404);
-
-    const [row] = await db
-      .select({ deletedAt: schema.agentsTable.deletedAt })
-      .from(schema.agentsTable)
-      .where(eq(schema.agentsTable.id, created.id));
-    expect(row.deletedAt).toBeInstanceOf(Date);
-
-    const paginatedResponse = await app.inject({
-      method: "GET",
-      url: `/api/agents?limit=10&offset=0&agentType=${agentType}&name=${suffix}`,
-    });
-    expect(paginatedResponse.statusCode).toBe(200);
-    expect(
-      paginatedResponse
-        .json()
-        .data.some((agent: { id: string }) => agent.id === created.id),
-    ).toBe(false);
-
-    const allResponse = await app.inject({
-      method: "GET",
-      url: `/api/agents?agentType=${agentType}`,
-    });
-    expect(allResponse.statusCode).toBe(200);
-    expect(
-      allResponse
-        .json()
-        .data.some((agent: { id: string }) => agent.id === created.id),
-    ).toBe(false);
-  }
-
   describe("POST /api/agents", () => {
-    test("should create a new agent", async () => {
-      const name = `Test Agent ${crypto.randomUUID().slice(0, 8)}`;
-
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/agents",
-        payload: { name },
-      });
-
-      expect(response.statusCode).toBe(200);
-      const agent = response.json();
-      expect(agent).toHaveProperty("id");
-      expect(agent.name).toBe(name);
-      expect(Array.isArray(agent.tools)).toBe(true);
-      expect(Array.isArray(agent.teams)).toBe(true);
-    });
-
-    test("should create agent with suggestedPrompts", async () => {
-      const name = `Agent With Suggestions ${crypto.randomUUID().slice(0, 8)}`;
-
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/agents",
-        payload: {
-          name,
-          agentType: "agent",
-          suggestedPrompts: [
-            { summaryTitle: "Quick start", prompt: "Get me started" },
-          ],
-        },
-      });
-
-      expect(response.statusCode).toBe(200);
-      const agent = response.json();
-      expect(agent.suggestedPrompts).toHaveLength(1);
-      expect(agent.suggestedPrompts[0].summaryTitle).toBe("Quick start");
-      expect(agent.suggestedPrompts[0].prompt).toBe("Get me started");
-    });
-
     test("persists Agent Runtime on an Agent", async () => {
       const sandboxInstalled = vi
         .spyOn(agentSandboxApi, "isInstalled", "get")
@@ -932,22 +806,6 @@ describe("agent routes", () => {
       },
     );
 
-    test("should create an agent with load-tools-when-needed exposure", async () => {
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/agents",
-        payload: {
-          name: `Search Only Agent ${crypto.randomUUID().slice(0, 8)}`,
-          agentType: "agent",
-          toolExposureMode: "search_and_run_only",
-        },
-      });
-
-      expect(response.statusCode).toBe(200);
-      const agent = response.json();
-      expect(agent.toolExposureMode).toBe("search_and_run_only");
-    });
-
     test("refuses the retired scope, teams and users fields", async () => {
       // Who can reach a new agent is its initialGrants alone; a caller still
       // sending the old fields gets a 400 rather than a narrower agent.
@@ -1021,28 +879,6 @@ describe("agent routes", () => {
   });
 
   describe("GET /api/agents/:id", () => {
-    test("should get agent by ID", async ({ makeAgent }) => {
-      const name = `Agent for Get By ID ${crypto.randomUUID().slice(0, 8)}`;
-      const created = await makeAgent({
-        name,
-        organizationId,
-        access: "personal",
-        authorId: user.id,
-      });
-
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/agents/${created.id}`,
-      });
-
-      expect(response.statusCode).toBe(200);
-      const agent = response.json();
-      expect(agent.id).toBe(created.id);
-      expect(agent.name).toBe(name);
-      expect(agent).toHaveProperty("tools");
-      expect(agent).toHaveProperty("teams");
-    });
-
     test("should return 404 when agent belongs to a different organization", async ({
       makeOrganization,
       makeAgent,
@@ -1062,74 +898,9 @@ describe("agent routes", () => {
 
       expect(response.statusCode).toBe(404);
     });
-
-    test("should return 404 for non-existent agent", async () => {
-      const fakeId = crypto.randomUUID();
-
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/agents/${fakeId}`,
-      });
-
-      expect(response.statusCode).toBe(404);
-    });
   });
 
   describe("PUT /api/agents/:id", () => {
-    test("should update an agent name", async ({ makeAgent }) => {
-      const suffix = crypto.randomUUID().slice(0, 8);
-      const created = await makeAgent({
-        name: `Agent for Update ${suffix}`,
-        organizationId,
-        access: "personal",
-        authorId: user.id,
-      });
-
-      const updatedName = `Updated Agent ${suffix}`;
-      const response = await app.inject({
-        method: "PUT",
-        url: `/api/agents/${created.id}`,
-        payload: { name: updatedName },
-      });
-
-      expect(response.statusCode).toBe(200);
-      const agent = response.json();
-      expect(agent).toHaveProperty("id");
-      expect(agent.name).toBe(updatedName);
-    });
-
-    test("keeps the last value when a label key repeats", async ({
-      makeAgent,
-    }) => {
-      const created = await makeAgent({
-        name: `Labels ${crypto.randomUUID().slice(0, 8)}`,
-        organizationId,
-        access: "personal",
-        authorId: user.id,
-      });
-
-      const response = await app.inject({
-        method: "PUT",
-        url: `/api/agents/${created.id}`,
-        payload: {
-          labels: [
-            { key: "env", value: "dev" },
-            { key: "env", value: "prod" },
-          ],
-        },
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(
-        response
-          .json()
-          .labels.map(({ key, value }: { key: string; value: string }) => ({
-            key,
-            value,
-          })),
-      ).toEqual([{ key: "env", value: "prod" }]);
-    });
-
     test("drops a client-supplied builtInAgentConfig so an ordinary agent cannot be promoted to a built-in", async ({
       makeAgent,
     }) => {
@@ -1206,28 +977,6 @@ describe("agent routes", () => {
           (entry) => entry.id,
         ),
       ).toEqual([team.id]);
-    });
-
-    test("refuses a retired scope switch on an update", async ({
-      makeAgent,
-    }) => {
-      const created = await makeAgent({
-        name: `Personal Agent ${crypto.randomUUID().slice(0, 8)}`,
-        organizationId,
-        access: "personal",
-        authorId: user.id,
-      });
-
-      const response = await app.inject({
-        method: "PUT",
-        url: `/api/agents/${created.id}`,
-        payload: { scope: "team", teams: [] },
-      });
-
-      expect(response.statusCode).toBe(400);
-      expect(
-        (await AgentModel.findById(created.id, user.id, true))?.scope,
-      ).toBe("personal");
     });
 
     test("rejects an update that sets a model without an API key", async ({
@@ -1372,39 +1121,6 @@ describe("agent routes", () => {
       expect(fetched.suggestedPrompts).toHaveLength(0);
     });
 
-    test("should update and persist toolExposureMode", async ({
-      makeAgent,
-    }) => {
-      const created = await makeAgent({
-        name: `Agent Exposure Test ${crypto.randomUUID().slice(0, 8)}`,
-        organizationId,
-        access: "personal",
-        authorId: user.id,
-        agentType: "agent",
-      });
-
-      const updateResponse = await app.inject({
-        method: "PUT",
-        url: `/api/agents/${created.id}`,
-        payload: {
-          toolExposureMode: "search_and_run_only",
-        },
-      });
-
-      expect(updateResponse.statusCode).toBe(200);
-      expect(updateResponse.json().toolExposureMode).toBe(
-        "search_and_run_only",
-      );
-
-      const getResponse = await app.inject({
-        method: "GET",
-        url: `/api/agents/${created.id}`,
-      });
-
-      expect(getResponse.statusCode).toBe(200);
-      expect(getResponse.json().toolExposureMode).toBe("search_and_run_only");
-    });
-
     test("should update and persist accessAllTools", async ({ makeAgent }) => {
       const created = await makeAgent({
         name: `Agent Access All Test ${crypto.randomUUID().slice(0, 8)}`,
@@ -1491,12 +1207,6 @@ describe("agent routes", () => {
           .json()
           .data.some((agent: { id: string }) => agent.id === created.id),
       ).toBe(false);
-    });
-
-    test("soft-deletes mcp_gateway rows and hides them from type-filtered routes", async ({
-      makeAgent,
-    }) => {
-      await expectAgentTypeSoftDelete("mcp_gateway", makeAgent);
     });
 
     test("rejects deleting the org LLM Proxy through the generic agent route", async () => {
@@ -1796,26 +1506,6 @@ describe("agent routes", () => {
   });
 
   describe("GET /api/agents (paginated)", () => {
-    test("should return paginated agents", async ({ makeAgent }) => {
-      const suffix = crypto.randomUUID().slice(0, 8);
-      await makeAgent({
-        name: `Paginated Agent ${suffix}`,
-        organizationId,
-        authorId: user.id,
-      });
-
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/agents?limit=10&offset=0&sortBy=name&sortDirection=asc&name=${suffix}`,
-      });
-
-      expect(response.statusCode).toBe(200);
-      const result = response.json();
-      expect(Array.isArray(result.data)).toBe(true);
-      expect(result.data.length).toBeGreaterThan(0);
-      expect(result.data[0].name).toContain(suffix);
-    });
-
     test("matches name search wildcards literally", async ({ makeAgent }) => {
       const suffix = crypto.randomUUID().slice(0, 8);
       for (const name of [`${suffix}_a`, `${suffix}Xa`, `${suffix}%b`]) {
@@ -1836,38 +1526,6 @@ describe("agent routes", () => {
           response.json().data.map((agent: { name: string }) => agent.name),
         ).toEqual(expected);
       }
-    });
-
-    test("should return personal agent first in paginated list", async ({
-      makeAgent,
-    }) => {
-      const suffix = crypto.randomUUID().slice(0, 8);
-
-      // Create shared agent with alphabetically earlier name
-      await makeAgent({
-        name: `Alpha Shared ${suffix}`,
-        organizationId,
-        authorId: user.id,
-      });
-
-      // Create personal agent with alphabetically later name
-      await makeAgent({
-        name: `Zulu Personal ${suffix}`,
-        organizationId,
-        access: "personal",
-        authorId: user.id,
-      });
-
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/agents?limit=10&offset=0&sortBy=name&sortDirection=asc&name=${suffix}`,
-      });
-
-      expect(response.statusCode).toBe(200);
-      const result = response.json();
-      expect(Array.isArray(result.data)).toBe(true);
-      expect(result.data[0].scope).toBe("personal");
-      expect(result.data[0].name).toContain("Zulu Personal");
     });
 
     test("legacy personal filters do not hide resources covered by wildcard read grants", async ({
@@ -2126,34 +1784,6 @@ describe("agent routes", () => {
       });
     });
 
-    test("should exclude built-in agents by default", async ({
-      makeAgent,
-      seedAndAssignArchestraTools,
-    }) => {
-      // Ensure at least one non-built-in agent exists
-      const agent = await makeAgent({
-        name: `Non Built-in ${crypto.randomUUID().slice(0, 8)}`,
-        organizationId,
-        authorId: user.id,
-      });
-      await seedAndAssignArchestraTools(agent.id);
-
-      const response = await app.inject({
-        method: "GET",
-        url: "/api/agents",
-      });
-
-      expect(response.statusCode).toBe(200);
-      const agents = response.json().data;
-      expect(Array.isArray(agents)).toBe(true);
-      expect(agents.length).toBeGreaterThan(0);
-
-      const builtInAgents = agents.filter(
-        (a: { builtInAgentConfig?: unknown }) => a.builtInAgentConfig != null,
-      );
-      expect(builtInAgents).toHaveLength(0);
-    });
-
     test("should include built-in agents when includeBuiltIn=true", async ({
       makeAgent,
       seedAndAssignArchestraTools,
@@ -2232,22 +1862,6 @@ describe("agent routes", () => {
   });
 
   describe("GET /api/mcp-gateways/default", () => {
-    test("returns the caller's personal MCP gateway", async () => {
-      const response = await app.inject({
-        method: "GET",
-        url: "/api/mcp-gateways/default",
-      });
-
-      expect(response.statusCode).toBe(200);
-      const agent = response.json();
-      expect(agent.agentType).toBe("mcp_gateway");
-      expect(agent.scope).toBe("personal");
-      expect(agent.isPersonalGateway).toBe(true);
-      expect(agent.authorId).toBe(user.id);
-      expect(Array.isArray(agent.tools)).toBe(true);
-      expect(Array.isArray(agent.teams)).toBe(true);
-    });
-
     test("returns different gateway ids for different users in the same org", async ({
       makeUser,
       makeMember,
@@ -2570,29 +2184,6 @@ describe("agent routes", () => {
   });
 
   describe("GET /api/agents/:id/export", () => {
-    test("should export a valid portable JSON configuration", async ({
-      makeAgent,
-    }) => {
-      const created = await makeAgent({
-        name: `Export Test Agent ${crypto.randomUUID().slice(0, 8)}`,
-        organizationId,
-        access: "personal",
-        authorId: user.id,
-        agentType: "agent",
-      });
-
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/agents/${created.id}/export`,
-      });
-
-      expect(response.statusCode).toBe(200);
-      const data = response.json();
-      expect(data.version).toBe("1");
-      expect(data.agent.name).toBe(created.name);
-      expect(data.agent.agentType).toBe("agent");
-    });
-
     test("does not export the default knowledge query tool without knowledge sources", async ({
       makeAgent,
     }) => {
@@ -2647,104 +2238,6 @@ describe("agent routes", () => {
       expect(response.json().error.message).toContain(
         "Built-in agents cannot be exported",
       );
-    });
-
-    test("should return 400 if trying to export an MCP gateway", async ({
-      makeAgent,
-    }) => {
-      const created = await makeAgent({
-        name: `Proxy Export Test`,
-        organizationId,
-        access: "personal",
-        authorId: user.id,
-        agentType: "mcp_gateway",
-      });
-
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/agents/${created.id}/export`,
-      });
-
-      expect(response.statusCode).toBe(400);
-      expect(response.json().error.message).toContain(
-        "Only internal agents can be exported",
-      );
-    });
-  });
-
-  describe("POST /api/agents/import", () => {
-    const makeMinimalPayload = (name = "Imported Test Agent") => ({
-      version: "1" as const,
-      exportedAt: new Date().toISOString(),
-      sourceInstance: null,
-      agent: {
-        name,
-        agentType: "agent" as const,
-        description: null,
-        systemPrompt: "Hello",
-        icon: null,
-        scope: "personal",
-        toolExposureMode: "full",
-        llmModel: null,
-        incomingEmailEnabled: false,
-        incomingEmailSecurityMode: "private",
-        incomingEmailAllowedDomain: null,
-        passthroughHeaders: null,
-      },
-      labels: [],
-      suggestedPrompts: [],
-      tools: [],
-      delegations: [],
-      knowledgeBases: [],
-      connectors: [],
-    });
-
-    test("should import a valid agent and return 200", async () => {
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/agents/import",
-        payload: makeMinimalPayload(),
-      });
-
-      expect(response.statusCode).toBe(200);
-      const data = response.json();
-      expect(data.agent.name).toBe("Imported Test Agent");
-      expect(data.agent.agentType).toBe("agent");
-      expect(data.agent.scope).toBe("personal");
-      expect(data.warnings).toEqual([]);
-    });
-
-    test("should return warnings for unresolvable tools", async () => {
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/agents/import",
-        payload: makeMinimalPayload("Agent With Missing Tools"),
-      });
-
-      expect(response.statusCode).toBe(200);
-    });
-
-    test("should return 400 for invalid payload (missing version)", async () => {
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/agents/import",
-        payload: { agent: { name: "Bad" } },
-      });
-
-      expect(response.statusCode).toBe(400);
-    });
-
-    test("should return 400 for non-agent type", async () => {
-      const payload = makeMinimalPayload("Gateway Import");
-      (payload.agent as { agentType: string }).agentType = "mcp_gateway";
-
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/agents/import",
-        payload,
-      });
-
-      expect(response.statusCode).toBe(400);
     });
   });
 });

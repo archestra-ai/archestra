@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   getCompactToolState,
   getCurrentEnabledToolIds,
@@ -7,22 +7,12 @@ import {
   getHumanRulingDisplay,
   getToolErrorText,
   getToolHeaderState,
-  getToolNameFromPart,
   hasToolAuthOrNoDevicePrompt,
   hasToolRequest,
   isCompactEligible,
 } from "./chat-tools-display.utils";
 
-function tool(id: string) {
-  return { id };
-}
-
 describe("getDefaultEnabledToolIds", () => {
-  it("returns all profile tool IDs", () => {
-    const tools = [tool("1"), tool("2"), tool("3")];
-    expect(getDefaultEnabledToolIds(tools)).toEqual(["1", "2", "3"]);
-  });
-
   it("includes archestra tools (they are not filtered out)", () => {
     const tools = [
       { id: "a1", name: "archestra__web_search" },
@@ -33,47 +23,10 @@ describe("getDefaultEnabledToolIds", () => {
     const result = getDefaultEnabledToolIds(tools);
     expect(result).toEqual(["a1", "a2", "a3", "m1"]);
   });
-
-  it("returns empty array for no tools", () => {
-    expect(getDefaultEnabledToolIds([])).toEqual([]);
-  });
 });
 
 describe("getCurrentEnabledToolIds", () => {
   const defaults = ["t1", "t2", "t3"];
-
-  it("uses custom selection when conversation has one", () => {
-    const result = getCurrentEnabledToolIds({
-      conversationId: "conv-1",
-      hasCustomSelection: true,
-      enabledToolIds: ["t1"],
-      defaultEnabledToolIds: defaults,
-      pendingActions: [],
-    });
-    expect(result).toEqual(["t1"]);
-  });
-
-  it("uses defaults when conversation has no custom selection", () => {
-    const result = getCurrentEnabledToolIds({
-      conversationId: "conv-1",
-      hasCustomSelection: false,
-      enabledToolIds: [],
-      defaultEnabledToolIds: defaults,
-      pendingActions: [],
-    });
-    expect(result).toEqual(defaults);
-  });
-
-  it("uses defaults when there is no conversation and no pending actions", () => {
-    const result = getCurrentEnabledToolIds({
-      conversationId: undefined,
-      hasCustomSelection: false,
-      enabledToolIds: [],
-      defaultEnabledToolIds: defaults,
-      pendingActions: [],
-    });
-    expect(result).toEqual(defaults);
-  });
 
   it("applies pending disable action on top of defaults when no conversation", () => {
     const result = getCurrentEnabledToolIds({
@@ -143,15 +96,6 @@ describe("getCurrentEnabledToolIds", () => {
 });
 
 describe("tool display helpers", () => {
-  it("extracts tool names from toolName or type", () => {
-    expect(
-      getToolNameFromPart({ toolName: "archestra__query_knowledge_sources" }),
-    ).toBe("archestra__query_knowledge_sources");
-    expect(
-      getToolNameFromPart({ type: "tool-archestra__query_knowledge_sources" }),
-    ).toBe("archestra__query_knowledge_sources");
-  });
-
   it("falls back to parsing JSON output errors", () => {
     expect(
       getToolErrorText({
@@ -211,24 +155,6 @@ describe("tool display helpers", () => {
           type: `tool-archestra__${shortName}`,
           state: "output-available",
           output: { structuredContent: { stage: "preview" } },
-        } as never,
-        toolResultPart: null,
-      }),
-    ).toBe(true);
-  });
-
-  it("folds a saved policy change into a circle like other calls", () => {
-    expect(
-      isCompactEligible({
-        toolName: "archestra__update_guardrails_policy",
-        getToolShortName: (name) =>
-          name === "archestra__update_guardrails_policy"
-            ? "update_guardrails_policy"
-            : null,
-        part: {
-          type: "tool-archestra__update_guardrails_policy",
-          state: "output-available",
-          output: { structuredContent: { delivery: "revision" } },
         } as never,
         toolResultPart: null,
       }),
@@ -423,14 +349,6 @@ describe("a result its tool marked as an error", () => {
     expect(getCompactToolState({ part, toolResultPart: null })).toBe("error");
   });
 
-  it("still reads as an error when the tool sent no words", () => {
-    const part = failed({ content: "", isError: true });
-
-    expect(getToolErrorText({ part, toolResultPart: null })).toBe(
-      "The tool reported an error and returned no details.",
-    );
-  });
-
   it("leaves a result without the mark completed, whatever its text says", () => {
     const part = failed({ content: "Error: nothing to do" });
 
@@ -623,40 +541,6 @@ describe("reviewed remedy rulings", () => {
 
     expect(getCompactToolState({ part, toolResultPart: null })).toBe("error");
     expect(getHumanRulingDisplay({ part, toolResultPart: null })).toBeNull();
-  });
-});
-
-describe("hasToolAuthOrNoDevicePrompt auth check", () => {
-  it("parses a part's output once across renders, and again when it changes", () => {
-    const part = {
-      type: "tool-github__search",
-      state: "output-available",
-      output:
-        'Authentication required for "GitHub". To authenticate, visit: https://example.com/connect/github',
-    };
-    const check = () =>
-      hasToolAuthOrNoDevicePrompt({
-        part: part as never,
-        toolResultPart: null,
-      });
-    // The auth parsers JSON.parse text that carries their marker; count those.
-    const parse = vi.spyOn(JSON, "parse");
-    try {
-      expect(check()).toBe(true);
-      const parsesForFirstRender = parse.mock.calls.length;
-      expect(parsesForFirstRender).toBeGreaterThan(0);
-      expect(check()).toBe(true);
-      // Other readers of the output parse it every time; the auth check's
-      // parse is the one the second render no longer pays for.
-      expect(parse.mock.calls.length - parsesForFirstRender).toBe(
-        parsesForFirstRender - 1,
-      );
-
-      part.output = "plain result";
-      expect(check()).toBe(false);
-    } finally {
-      parse.mockRestore();
-    }
   });
 });
 

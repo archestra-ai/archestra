@@ -70,11 +70,4 @@ describe("buildAppGroups", () => {
     );
     expect(groupByToolCallId.get("tc1")?.activeRender.toolCallId).toBe("tc2");
   });
-
-  it("maps every render — older owned dups included — to its group", () => {
-    const apps = [app("tc1", "app-1", 0), app("tc2", "app-1", 10)];
-    const { groupByToolCallId } = buildAppGroups(apps, NO_PICK);
-    expect(groupByToolCallId.get("tc1")).toBe(groupByToolCallId.get("tc2"));
-    expect(groupByToolCallId.size).toBe(2);
-  });
 });

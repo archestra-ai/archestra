@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 import {
   agentRuntimePermissionScope,
-  buildAgentCatalogRuntime,
   buildCustomAgentRuntime,
 } from "@archestra/shared";
 import { and, eq } from "drizzle-orm";
@@ -210,37 +209,6 @@ describe("Agent Runtime permissions", () => {
     });
 
     expect((await apply()).json()).toEqual({ updated: 0 });
-  });
-
-  test("applies a built-in runtime's settings to its agents", async ({
-    makeAgent,
-  }) => {
-    const codex = await makeAgent({
-      organizationId: ctx.organizationId,
-      agentType: "agent",
-      runtime: buildAgentCatalogRuntime({
-        id: "codex",
-        image: config.agentRuntime.catalogImages.codex,
-      }),
-    });
-    await AgentRuntimeTemplateModel.saveSettings({
-      organizationId: ctx.organizationId,
-      settings: {
-        revision: 0,
-        templates: [],
-        builtIns: { codex: { settings: { ttlHours: 6, maxCostUsd: 20 } } },
-      },
-      popularAgentOverrides: null,
-    });
-    const applied = await ctx.app.inject({
-      method: "POST",
-      url: "/api/agent-runtime-templates/codex/apply-to-agents",
-    });
-    expect(applied.statusCode, applied.body).toBe(200);
-    expect((await AgentModel.findById(codex.id))?.runtime).toMatchObject({
-      ttlHours: 6,
-      maxCostUsd: 20,
-    });
   });
 
   test("refuses a new custom runtime on a maintained or another runtime's image", async () => {

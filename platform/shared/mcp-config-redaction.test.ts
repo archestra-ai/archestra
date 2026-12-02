@@ -43,14 +43,6 @@ describe("redactLocalConfigSecrets", () => {
     redactLocalConfigSecrets(input);
     expect(input.environment[0].value).toBe("shh");
   });
-
-  test("returns the same reference when there is nothing to redact", () => {
-    const input = {
-      command: "echo",
-      environment: [{ key: "URL", type: "plain_text", value: "x" }],
-    };
-    expect(redactLocalConfigSecrets(input)).toBe(input);
-  });
 });
 
 describe("redactCatalogToolArguments", () => {

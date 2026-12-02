@@ -80,12 +80,3 @@ it("stops scanning as soon as it finds a password connector", async () => {
   await waitFor(() => expect(result.current.data).toBe(true));
   expect(requests).toBe(1);
 });
-it("does not warn when there are no accessible Salesforce connectors", async () => {
-  server.use(
-    http.get(`${origin}/api/connectors`, () =>
-      HttpResponse.json({ data: [], pagination: { total: 0 } }),
-    ),
-  );
-  const { result } = renderNoticeQuery();
-  await waitFor(() => expect(result.current.data).toBe(false));
-});

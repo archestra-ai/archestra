@@ -152,17 +152,6 @@ fn generated_fixtures_match_committed_files() {
 }
 
 #[test]
-fn test_load_real_lanes() {
-    let lanes = load_lanes(&bench_dir().join("lanes.toml"), None).expect("should load lanes");
-    assert!(!lanes.is_empty());
-    for lane in &lanes {
-        assert!(!lane.name.is_empty());
-        assert!(!lane.provider.as_str().is_empty());
-        assert!(!lane.model.is_empty());
-    }
-}
-
-#[test]
 fn test_load_real_lanes_filtered() {
     // Derive the filter target from the actual catalog rather than hard-coding a lane name (the local
     // lanes.toml is edited per experiment). Loading unfiltered must preserve declaration order, so the

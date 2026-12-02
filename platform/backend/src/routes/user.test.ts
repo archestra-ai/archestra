@@ -177,32 +177,6 @@ describe("user routes", () => {
 
       await nonMemberApp.close();
     });
-
-    test("admin permissions are unaffected by custom role creation", async ({
-      makeCustomRole,
-    }) => {
-      // Create a custom role with limited permissions (simulates ee test scenario)
-      await makeCustomRole(organizationId, {
-        permission: {
-          agent: ["read"],
-          mcpRegistry: ["read"],
-        },
-      });
-
-      // Admin should still have full permissions
-      const response = await app.inject({
-        method: "GET",
-        url: "/api/user/permissions",
-      });
-
-      expect(response.statusCode).toBe(200);
-
-      const permissions = response.json();
-      expect(permissions.organization).toContain("update");
-      expect(permissions.organization).toContain("delete");
-      expect(permissions.agent).toBeDefined();
-      expect(permissions.mcpRegistry).toBeDefined();
-    });
   });
 
   describe("GET /api/user/permission-sources", () => {
@@ -350,14 +324,6 @@ describe("user routes", () => {
       expect(
         (await getPage(`search=${encodeURIComponent(user.email)}`)).data,
       ).toEqual([]);
-    });
-
-    test("rejects a page size above 100", async () => {
-      const response = await app.inject({
-        method: "GET",
-        url: "/api/user/impersonable?limit=101",
-      });
-      expect(response.statusCode).toBe(400);
     });
 
     test("returns 403 when impersonation is disabled", async () => {

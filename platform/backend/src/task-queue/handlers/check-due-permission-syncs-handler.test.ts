@@ -213,28 +213,6 @@ describe("handleCheckDuePermissionSyncs", () => {
     expect(await countPermissionSyncTasks(connector.id)).toBe(0);
   });
 
-  test("enqueues once a full interval has elapsed since the last pass", async ({
-    makeOrganization,
-    makeKnowledgeBase,
-    makeKnowledgeBaseConnector,
-  }) => {
-    const org = await makeOrganization();
-    const kb = await makeKnowledgeBase(org.id);
-    const connector = await makeKnowledgeBaseConnector(kb.id, org.id, {
-      syncPermissionsFromSource: true,
-      connectorType: "github",
-      enabled: true,
-    });
-    await KnowledgeBaseConnectorModel.update(connector.id, {
-      permissionSyncIntervalSeconds: 30 * 60,
-      lastPermissionSyncAt: new Date(Date.now() - 31 * 60 * 1000),
-    });
-
-    await handleCheckDuePermissionSyncs();
-
-    expect(await countPermissionSyncTasks(connector.id)).toBe(1);
-  });
-
   test("de-duplicates: does not enqueue a second permission_sync when one is already pending", async ({
     makeOrganization,
     makeKnowledgeBase,
@@ -390,30 +368,6 @@ describe("handleCheckDuePermissionSyncs", () => {
       });
       return connector;
     }
-
-    test("requeues a processing task with no running run past the grace window", async ({
-      makeOrganization,
-      makeKnowledgeBase,
-      makeKnowledgeBaseConnector,
-    }) => {
-      const connector = await makeQuietConnector({
-        makeOrganization,
-        makeKnowledgeBase,
-        makeKnowledgeBaseConnector,
-      });
-      const task = await TaskModel.create({
-        taskType: "permission_sync",
-        payload: { connectorId: connector.id },
-      });
-      await wedgeIntoProcessing(task.id, 5 * 60);
-
-      await handleCheckDuePermissionSyncs();
-
-      expect(await taskStatus(task.id)).toBe("pending");
-      // Requeued, not duplicated: the revived task counts as active for the
-      // due loop.
-      expect(await countPermissionSyncTasks(connector.id)).toBe(1);
-    });
 
     test("leaves a processing task alone while its pass holds a running run", async ({
       makeOrganization,

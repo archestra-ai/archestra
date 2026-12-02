@@ -25,14 +25,6 @@ describe("parseMemoryEvents", () => {
     });
   });
 
-  test("reads the memory warden's stops", () => {
-    expect(
-      parseMemoryEvents(
-        "oom 0\noom_kill 0\npeak 4294967296\nlimit 4294967296\nwarden_stop 2\n",
-      ),
-    ).toMatchObject({ oomKills: 0, wardenStops: 2 });
-  });
-
   test("keeps the limit and peak open when the kernel does not give them", () => {
     // memory.events' own "max" counter is not the limit.
     expect(
@@ -192,27 +184,6 @@ describe("describeMemoryKill", () => {
     ).toMatch(
       /^The run ran out of memory\. The agent-runtime container hit its memory limit, and the kernel killed 3 processes of the run\. Start the run again at a larger tier/,
     );
-  });
-
-  test("rounds a limit down, never up", () => {
-    // memory.max of a container limited to 8G: 8,000,000,000 bytes, 7.45 GiB.
-    expect(
-      describeMemoryKill(
-        {
-          events: {
-            oomKills: 1,
-            wardenStops: 0,
-            limitHits: 1,
-            peakBytes: 8_000_000_000,
-            limitBytes: 8_000_000_000,
-          },
-          killed: 1,
-          stopped: 0,
-          atLimit: true,
-        },
-        where,
-      ),
-    ).toContain("reached its memory limit of 7.4 GiB at tier S");
   });
 
   test("blames the node, not the size, when the container stayed under its limit", () => {

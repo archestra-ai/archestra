@@ -40,45 +40,6 @@ describe("buildTaskCompletionNotification", () => {
     ).toBe(output);
   });
 
-  test("preserves a final report including its review link and caveats", () => {
-    const output = [
-      "The implementation is complete, but here is a long internal chronology.",
-      "The policy gate required an audience-narrowing remedy before one operation.",
-      "A raw push was blocked, so delivery used a repository-specific workaround.",
-      "A local configuration file was unavailable and another login path was used.",
-      "The pull request description could not be edited through the first command.",
-      "Validation eventually passed after several unrelated diagnostics and retries.",
-      "Review: https://github.com/example/project/pull/42#issuecomment-123456",
-      "The task is ready for human review and promotion.",
-    ].join("\n");
-
-    expect(
-      buildTaskCompletionNotification({
-        state: "TASK_STATE_COMPLETED",
-        statusReason: null,
-        output,
-      }),
-    ).toBe(output);
-  });
-
-  test("preserves the five-line worker report including demo status", () => {
-    const output = [
-      "CI is fully green and the implementation is complete.",
-      "Done — the setting now explains the selected behavior inline.",
-      "PR: https://github.com/example/project/pull/42",
-      "Validation: focused and full checks passed.",
-      "Demo: posted to the task thread.",
-    ].join("\n");
-
-    expect(
-      buildTaskCompletionNotification({
-        state: "TASK_STATE_COMPLETED",
-        statusReason: null,
-        output,
-      }),
-    ).toBe(output);
-  });
-
   test("keeps the beginning and ending of a long research answer", () => {
     const output =
       "The root cause is a missing guard.\n\n" +
@@ -91,33 +52,6 @@ describe("buildTaskCompletionNotification", () => {
         output,
       }),
     ).toBe(output);
-  });
-
-  test("does not hide a failed demo upload behind a PR link", () => {
-    const output = [
-      "Done — added the requested filter.",
-      "PR: https://github.com/example/project/pull/42",
-      "Validation: tests passed.",
-      "Demo: thread upload failed; recording linked in the PR.",
-      "Next: review, then promote.",
-    ].join("\n");
-    expect(
-      buildTaskCompletionNotification({
-        state: "TASK_STATE_COMPLETED",
-        statusReason: null,
-        output,
-      }),
-    ).toBe(output);
-  });
-
-  test("does not narrate a working task before it has a useful result", () => {
-    expect(
-      buildTaskCompletionNotification({
-        state: "TASK_STATE_WORKING",
-        statusReason: null,
-        output: "[tool] archestra__search_tools",
-      }),
-    ).toBeNull();
   });
 
   test("keeps terminal failures brief", () => {

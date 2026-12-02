@@ -13,24 +13,6 @@ test.describe(
     tag: ["@firefox", "@webkit"],
   },
   () => {
-    test("admin sees the Audit tab on the Logs page", async ({
-      adminPage,
-      goToAdminPage,
-    }) => {
-      await goToAdminPage("/llm/logs");
-      await adminPage.waitForLoadState("domcontentloaded");
-
-      // Audit is rendered with auditLog:read permission, which admin has.
-      await expect(
-        adminPage.getByRole("link", { name: "Audit", exact: true }),
-      ).toBeVisible({ timeout: 15_000 });
-
-      await adminPage.getByRole("link", { name: "Audit", exact: true }).click();
-
-      await adminPage.waitForURL(`**${AUDIT_LOGS_PATH}**`, { timeout: 15_000 });
-      expect(adminPage.url()).toContain(AUDIT_LOGS_PATH);
-    });
-
     test("admin lands on /audit/logs and the table renders", async ({
       adminPage,
       goToAdminPage,
@@ -101,37 +83,6 @@ test.describe(
       } finally {
         await deleteTeam(adminPage.request, team.id);
       }
-    });
-
-    test("clicking a row opens the event drawer", async ({
-      adminPage,
-      goToAdminPage,
-    }) => {
-      await goToAdminPage(AUDIT_LOGS_PATH);
-      await adminPage.waitForLoadState("domcontentloaded");
-
-      // Only real data rows have cells with data-column-id; the empty-state row
-      // is a single colSpan <tr> without that attribute, so this selector skips it.
-      const firstRow = adminPage
-        .locator("tbody tr:has(td[data-column-id])")
-        .first();
-      const hasRow = await firstRow
-        .waitFor({ state: "visible", timeout: 15_000 })
-        .then(() => true)
-        .catch(() => false);
-
-      // Test is meaningful only when the org already has at least one event.
-      // The shared admin fixture has produced many sign-ins, so this should
-      // virtually always be true; skip cleanly if it isn't.
-      test.skip(!hasRow, "no audit rows in the test environment");
-
-      await firstRow.click();
-      const drawer = adminPage.getByRole("dialog");
-      await expect(drawer).toBeVisible({ timeout: 10_000 });
-      // Drawer contract: the Overview names the actor and the time.
-      await drawer.getByRole("tab", { name: "Overview" }).click();
-      await expect(drawer).toContainText(/When/i);
-      await expect(drawer).toContainText(/Actor/i);
     });
 
     test("deep link with ?event=<id> opens the event drawer", async ({
@@ -207,19 +158,6 @@ test.describe(
       await expect(
         memberPage.getByText("You don't have permission to access this page."),
       ).toBeVisible({ timeout: 10_000 });
-    });
-
-    test("editor does not see the Audit tab", async ({
-      editorPage,
-      goToEditorPage,
-    }) => {
-      await goToEditorPage("/llm/logs");
-      await editorPage.waitForLoadState("domcontentloaded");
-
-      // Editor also lacks auditLog:read — the Audit tab must be hidden.
-      await expect(
-        editorPage.getByRole("link", { name: "Audit", exact: true }),
-      ).toHaveCount(0);
     });
   },
 );

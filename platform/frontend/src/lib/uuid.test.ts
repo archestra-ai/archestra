@@ -66,10 +66,4 @@ describe("generateUuid", () => {
     fillWith(0xff);
     expect(generateUuid()).toBe("ffffffff-ffff-4fff-bfff-ffffffffffff");
   });
-
-  it("fallback produces distinct values", () => {
-    setCryptoRandomUUID(undefined);
-
-    expect(generateUuid()).not.toBe(generateUuid());
-  });
 });

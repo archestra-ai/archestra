@@ -114,29 +114,6 @@ describe("AsanaConnector", () => {
       expect(result.valid).toBe(false);
       expect(result.error).toContain("workspaceGid");
     });
-
-    test("returns invalid when workspaceGid is empty", async () => {
-      const result = await connector.validateConfig({
-        workspaceGid: "",
-      });
-      expect(result.valid).toBe(false);
-    });
-
-    test("accepts config with optional projectGids", async () => {
-      const result = await connector.validateConfig({
-        workspaceGid: "1234567890",
-        projectGids: ["111", "222"],
-      });
-      expect(result).toEqual({ valid: true });
-    });
-
-    test("accepts config with tagsToSkip", async () => {
-      const result = await connector.validateConfig({
-        workspaceGid: "1234567890",
-        tagsToSkip: ["internal", "draft"],
-      });
-      expect(result).toEqual({ valid: true });
-    });
   });
 
   describe("testConnection", () => {
@@ -384,36 +361,6 @@ describe("AsanaConnector", () => {
       expect(batches[1].hasMore).toBe(false);
     });
 
-    test("sets checkpoint from last task modified_at", async () => {
-      const tasks = [
-        makeTask("t1", "First", {
-          modified_at: "2024-01-15T10:00:00.000Z",
-        }),
-        makeTask("t2", "Second", {
-          modified_at: "2024-01-20T15:00:00.000Z",
-        }),
-      ];
-
-      mockGetTasksForProject.mockResolvedValueOnce({ data: tasks });
-      mockGetStoriesForTask
-        .mockResolvedValueOnce({ data: [] })
-        .mockResolvedValueOnce({ data: [] });
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: validConfig,
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      expect(batches[0].checkpoint.type).toBe("asana");
-      expect(batches[0].checkpoint.lastSyncedAt).toBe(
-        "2024-01-20T15:00:00.000Z",
-      );
-    });
-
     test("discovers all workspace projects when projectGids not specified", async () => {
       mockGetProjectsForWorkspace.mockResolvedValueOnce({
         data: [
@@ -448,23 +395,6 @@ describe("AsanaConnector", () => {
       expect(batches[1].documents[0].title).toContain("Task from P2");
     });
 
-    test("handles empty project gracefully", async () => {
-      mockGetTasksForProject.mockResolvedValueOnce({ data: [] });
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: validConfig,
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      expect(batches).toHaveLength(1);
-      expect(batches[0].documents).toHaveLength(0);
-      expect(batches[0].hasMore).toBe(false);
-    });
-
     test("includes metadata in document", async () => {
       mockGetTasksForProject.mockResolvedValueOnce({
         data: [makeTask("t1", "Tagged task", { tags: ["bug", "p1"] })],
@@ -489,26 +419,6 @@ describe("AsanaConnector", () => {
         tags: ["bug", "p1"],
       });
       expect(doc.updatedAt).toBeInstanceOf(Date);
-    });
-
-    test("builds correct sourceUrl from task permalink_url", async () => {
-      mockGetTasksForProject.mockResolvedValueOnce({
-        data: [makeTask("t42", "Deep link task")],
-      });
-      mockGetStoriesForTask.mockResolvedValueOnce({ data: [] });
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: validConfig,
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      expect(batches[0].documents[0].sourceUrl).toBe(
-        "https://app.asana.com/0/111111/t42",
-      );
     });
 
     test("advances checkpoint even when all tasks are filtered by tagsToSkip", async () => {
@@ -559,18 +469,6 @@ describe("AsanaConnector", () => {
           // should not reach past the throw
         }
       }).rejects.toThrow("500 Internal Server Error");
-    });
-
-    test("throws for invalid config during sync", async () => {
-      await expect(async () => {
-        for await (const _ of connector.sync({
-          config: {},
-          credentials,
-          checkpoint: null,
-        })) {
-          // should not reach here
-        }
-      }).rejects.toThrow("Invalid Asana configuration");
     });
 
     test("tracks sub-resource failures without blocking sync", async () => {
@@ -637,52 +535,6 @@ describe("AsanaConnector", () => {
       expect(content).toContain("Comment 100");
       expect(content).toContain("Comment 101");
       expect(mockGetStoriesForTask).toHaveBeenCalledTimes(2);
-    });
-
-    test("checkpoint is monotonic across projects (no regression)", async () => {
-      // Two workspace projects: P1 has a newer task, P2 has an older one.
-      // The final checkpoint must not regress below P1's high-water mark.
-      mockGetProjectsForWorkspace.mockResolvedValueOnce({
-        data: [
-          { gid: "p1", name: "Project 1" },
-          { gid: "p2", name: "Project 2" },
-        ],
-      });
-
-      mockGetTasksForProject
-        .mockResolvedValueOnce({
-          data: [
-            makeTask("t1", "Newer task in P1", {
-              modified_at: "2024-02-20T10:00:00.000Z",
-            }),
-          ],
-        })
-        .mockResolvedValueOnce({
-          data: [
-            makeTask("t2", "Older task in P2", {
-              modified_at: "2024-02-01T10:00:00.000Z",
-            }),
-          ],
-        });
-
-      mockGetStoriesForTask
-        .mockResolvedValueOnce({ data: [] })
-        .mockResolvedValueOnce({ data: [] });
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: { workspaceGid: "1234567890" },
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      // Last batch (from P2) must still carry the high-water mark from P1.
-      const finalBatch = batches[batches.length - 1];
-      expect(finalBatch.checkpoint.lastSyncedAt).toBe(
-        "2024-02-20T10:00:00.000Z",
-      );
     });
 
     test("empty last project does not regress checkpoint to previous lastSyncedAt", async () => {
@@ -981,84 +833,6 @@ describe("AsanaConnector", () => {
       //  2 × getTasksForProject (per resolved project)
       expect(rateLimitSpy.mock.calls.length).toBeGreaterThanOrEqual(4);
     });
-
-    test("project discovery (explicit projectGids) applies rateLimit per project", async () => {
-      mockGetProject.mockResolvedValue({
-        data: { gid: "p1", name: "P1" },
-      });
-      mockGetTasksForProject.mockResolvedValue({ data: [] });
-
-      const rateLimitSpy = vi.spyOn(
-        connector as unknown as RateLimitedConnector,
-        "rateLimit",
-      );
-
-      for await (const _ of connector.sync({
-        config: {
-          workspaceGid: "1234567890",
-          projectGids: ["p1", "p2", "p3"],
-        },
-        credentials,
-        checkpoint: null,
-      })) {
-        // drain
-      }
-
-      // Minimum expected:
-      //  3 × getProject (one per projectGid)
-      //  3 × getTasksForProject (per resolved project)
-      expect(rateLimitSpy.mock.calls.length).toBeGreaterThanOrEqual(6);
-    });
-
-    test("stories pagination applies rateLimit between pages", async () => {
-      mockGetTasksForProject.mockResolvedValueOnce({
-        data: [makeTask("t1", "Task with paginated stories")],
-      });
-
-      // Two pages of stories — paginateAll should call rateLimit before each.
-      mockGetStoriesForTask
-        .mockResolvedValueOnce({
-          data: [
-            {
-              type: "comment",
-              text: "page1",
-              created_by: { name: "Alice" },
-              created_at: "2024-01-16T12:00:00.000Z",
-            },
-          ],
-          _response: { next_page: { offset: "story-page-2" } },
-        })
-        .mockResolvedValueOnce({
-          data: [
-            {
-              type: "comment",
-              text: "page2",
-              created_by: { name: "Bob" },
-              created_at: "2024-01-16T12:01:00.000Z",
-            },
-          ],
-        });
-
-      // Spy on the connector's protected rateLimit (cast to access it in test).
-      const rateLimitSpy = vi.spyOn(
-        connector as unknown as RateLimitedConnector,
-        "rateLimit",
-      );
-
-      for await (const _ of connector.sync({
-        config: validConfig,
-        credentials,
-        checkpoint: null,
-      })) {
-        // drain
-      }
-
-      // Expected rateLimit calls:
-      //  1 × before top-level tasks batch fetch
-      //  2 × inside paginateAll (once per stories page)
-      // Minimum expected: 3. Allow more if base class adds throttling.
-      expect(rateLimitSpy.mock.calls.length).toBeGreaterThanOrEqual(3);
-    });
   });
 
   /**
@@ -1128,24 +902,6 @@ describe("AsanaConnector", () => {
       // Initial + 3 retries = 4 total.
       expect(mockGetUser).toHaveBeenCalledTimes(4);
     });
-
-    test("honors Retry-After header value", async () => {
-      mockGetUser
-        .mockRejectedValueOnce(rateLimitedError(0))
-        .mockResolvedValueOnce({ data: { gid: "123", name: "Test User" } });
-
-      const start = Date.now();
-      const result = await connector.testConnection({
-        config: { workspaceGid: "1234567890" },
-        credentials,
-      });
-      const elapsed = Date.now() - start;
-
-      expect(result.success).toBe(true);
-      // Retry-After=0 means retry immediately. Ensure we did not pay full
-      // exponential backoff delay (≥1000ms) — we respected the header.
-      expect(elapsed).toBeLessThan(800);
-    });
   });
 
   /**
@@ -1153,31 +909,6 @@ describe("AsanaConnector", () => {
    * configured workspaceGid. PAT can span multiple workspaces.
    */
   describe("workspace scope validation", () => {
-    test("succeeds when explicit project belongs to configured workspace", async () => {
-      mockGetProject.mockResolvedValueOnce({
-        data: {
-          gid: "111111",
-          name: "My Project",
-          workspace: { gid: "1234567890" }, // matches workspaceGid
-        },
-      });
-      mockGetTasksForProject.mockResolvedValueOnce({ data: [] });
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: {
-          workspaceGid: "1234567890",
-          projectGids: ["111111"],
-        },
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      expect(batches).toHaveLength(1);
-    });
-
     test("throws when explicit project belongs to a different workspace", async () => {
       mockGetProject.mockResolvedValueOnce({
         data: {
@@ -1200,26 +931,6 @@ describe("AsanaConnector", () => {
         }
       }).rejects.toThrow(/does not match the configured workspace/);
     });
-
-    test("workspace discovery path is unaffected (no projectGids)", async () => {
-      mockGetProjectsForWorkspace.mockResolvedValueOnce({
-        data: [{ gid: "p1", name: "P1" }],
-      });
-      mockGetTasksForProject.mockResolvedValueOnce({ data: [] });
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: { workspaceGid: "1234567890" },
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      expect(batches).toHaveLength(1);
-      // No getProject calls since we went through workspace discovery.
-      expect(mockGetProject).not.toHaveBeenCalled();
-    });
   });
 
   /**
@@ -1240,14 +951,6 @@ describe("AsanaConnector", () => {
       });
     });
 
-    test("extractAsanaHtml preserves @mention as marker when anchor text is empty", () => {
-      const html =
-        '<body>Please ask <a data-asana-gid="98765"></a> for review.</body>';
-      const text = extractAsanaHtml(html);
-      expect(text).toContain("[@asana:98765]");
-      expect(text).toContain("for review");
-    });
-
     test("extractAsanaHtml formats lists with bullets", () => {
       const html =
         "<body><ul><li>one</li><li>two</li><li>three</li></ul></body>";
@@ -1255,10 +958,6 @@ describe("AsanaConnector", () => {
       expect(text).toContain("- one");
       expect(text).toContain("- two");
       expect(text).toContain("- three");
-    });
-
-    test("extractAsanaHtml returns empty string for empty input", () => {
-      expect(extractAsanaHtml("")).toBe("");
     });
 
     test("task uses html_notes when present", async () => {

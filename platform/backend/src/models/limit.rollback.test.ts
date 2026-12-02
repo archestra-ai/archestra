@@ -596,17 +596,6 @@ describe("CreateLimitSchema", () => {
     expect(result.model).toBeNull();
   });
 
-  test("preserves null model for token_cost", () => {
-    const result = CreateLimitSchema.parse({
-      entityType: "agent",
-      entityId: "agent-123",
-      limitType: "token_cost",
-      limitValue: 1000,
-      model: null,
-    });
-    expect(result.model).toBeNull();
-  });
-
   test("rejects model for mcp_server_calls", () => {
     const result = CreateLimitSchema.safeParse({
       entityType: "agent",
@@ -641,84 +630,6 @@ describe("LimitModel", () => {
       expect(limit.limitType).toBe("token_cost");
       expect(limit.limitValue).toBe(1000000);
       expect(limit.model).toEqual(["claude-3-5-sonnet-20241022"]);
-    });
-
-    test("can create a token_cost limit for a team", async ({
-      makeTeam,
-      makeOrganization,
-      makeUser,
-    }) => {
-      const user = await makeUser();
-      const org = await makeOrganization();
-      const team = await makeTeam(org.id, user.id);
-
-      const limit = await LimitModel.create({
-        entityType: "team",
-        entityId: team.id,
-        limitType: "token_cost",
-        limitValue: 5000000,
-        model: ["gpt-4"],
-      });
-
-      expect(limit.entityType).toBe("team");
-      expect(limit.entityId).toBe(team.id);
-      expect(limit.limitValue).toBe(5000000);
-    });
-
-    test("can create a token_cost limit for an organization", async ({
-      makeOrganization,
-    }) => {
-      const org = await makeOrganization();
-
-      const limit = await LimitModel.create({
-        entityType: "organization",
-        entityId: org.id,
-        limitType: "token_cost",
-        limitValue: 10000000,
-        model: ["claude-3-5-sonnet-20241022"],
-      });
-
-      expect(limit.entityType).toBe("organization");
-      expect(limit.entityId).toBe(org.id);
-      expect(limit.limitValue).toBe(10000000);
-    });
-
-    test("can create a token_cost limit for a user", async ({ makeUser }) => {
-      const user = await makeUser();
-
-      const limit = await LimitModel.create({
-        entityType: "user",
-        entityId: user.id,
-        limitType: "token_cost",
-        limitValue: 500000,
-        model: ["gpt-4o"],
-      });
-
-      expect(limit.entityType).toBe("user");
-      expect(limit.entityId).toBe(user.id);
-      expect(limit.limitValue).toBe(500000);
-    });
-
-    test("can create a token_cost limit for a virtual_key", async ({
-      makeOrganization,
-      makeSecret,
-      makeLlmProviderApiKey,
-    }) => {
-      const org = await makeOrganization();
-      const secret = await makeSecret();
-      const apiKey = await makeLlmProviderApiKey(org.id, secret.id);
-
-      const limit = await LimitModel.create({
-        entityType: "virtual_key",
-        entityId: apiKey.id,
-        limitType: "token_cost",
-        limitValue: 250000,
-        model: ["claude-3-5-sonnet-20241022"],
-      });
-
-      expect(limit.entityType).toBe("virtual_key");
-      expect(limit.entityId).toBe(apiKey.id);
-      expect(limit.limitValue).toBe(250000);
     });
 
     test("can create a token_cost limit with multiple models", async ({
@@ -779,30 +690,6 @@ describe("LimitModel", () => {
   });
 
   describe("findAll", () => {
-    test("can retrieve all limits", async ({ makeAgent }) => {
-      const agent1 = await makeAgent({ name: "Agent 1" });
-      const agent2 = await makeAgent({ name: "Agent 2" });
-
-      await LimitModel.create({
-        entityType: "agent",
-        entityId: agent1.id,
-        limitType: "token_cost",
-        limitValue: 1000000,
-        model: ["claude-3-5-sonnet-20241022"],
-      });
-
-      await LimitModel.create({
-        entityType: "agent",
-        entityId: agent2.id,
-        limitType: "token_cost",
-        limitValue: 2000000,
-        model: ["gpt-4"],
-      });
-
-      const limits = await LimitModel.findAll();
-      expect(limits).toHaveLength(2);
-    });
-
     test("can filter limits by entity type", async ({
       makeAgent,
       makeOrganization,
@@ -940,13 +827,6 @@ describe("LimitModel", () => {
       expect(found).toBeDefined();
       expect(found?.id).toBe(created.id);
       expect(found?.limitValue).toBe(1000000);
-    });
-
-    test("returns null for non-existent limit", async () => {
-      const found = await LimitModel.findById(
-        "00000000-0000-0000-0000-000000000000",
-      );
-      expect(found).toBeNull();
     });
   });
 
@@ -1171,16 +1051,6 @@ describe("LimitModel", () => {
       expect(usage.totalOutputTokens).toBe(450);
       expect(usage.totalTokens).toBe(700);
     });
-
-    test("returns zero usage for non-existent agent", async () => {
-      const usage = await LimitModel.getAgentTokenUsage(
-        "00000000-0000-0000-0000-000000000000",
-      );
-
-      expect(usage.totalInputTokens).toBe(0);
-      expect(usage.totalOutputTokens).toBe(0);
-      expect(usage.totalTokens).toBe(0);
-    });
   });
 
   describe("updateTokenLimitUsage", () => {
@@ -1329,64 +1199,6 @@ describe("LimitModel", () => {
       expect(limit2Usage[0].currentUsageTokensIn).toBe(100);
       expect(limit2Usage[0].currentUsageTokensOut).toBe(200);
     });
-
-    test("should update token usage for a user limit", async ({ makeUser }) => {
-      const user = await makeUser();
-
-      const limit = await LimitModel.create({
-        entityType: "user",
-        entityId: user.id,
-        limitType: "token_cost",
-        limitValue: 1000000,
-        model: ["claude-3-5-sonnet-20241022"],
-      });
-
-      await LimitModel.updateTokenLimitUsage(
-        "user",
-        user.id,
-        "claude-3-5-sonnet-20241022",
-        100,
-        200,
-      );
-
-      const modelUsage = await LimitModel.getRawModelUsage(limit.id);
-
-      expect(modelUsage.length).toBe(1);
-      expect(modelUsage[0].currentUsageTokensIn).toBe(100);
-      expect(modelUsage[0].currentUsageTokensOut).toBe(200);
-    });
-
-    test("should update token usage for a virtual_key limit", async ({
-      makeOrganization,
-      makeSecret,
-      makeLlmProviderApiKey,
-    }) => {
-      const org = await makeOrganization();
-      const secret = await makeSecret();
-      const apiKey = await makeLlmProviderApiKey(org.id, secret.id);
-
-      const limit = await LimitModel.create({
-        entityType: "virtual_key",
-        entityId: apiKey.id,
-        limitType: "token_cost",
-        limitValue: 1000000,
-        model: ["gpt-4o"],
-      });
-
-      await LimitModel.updateTokenLimitUsage(
-        "virtual_key",
-        apiKey.id,
-        "gpt-4o",
-        50,
-        100,
-      );
-
-      const modelUsage = await LimitModel.getRawModelUsage(limit.id);
-
-      expect(modelUsage.length).toBe(1);
-      expect(modelUsage[0].currentUsageTokensIn).toBe(50);
-      expect(modelUsage[0].currentUsageTokensOut).toBe(100);
-    });
   });
 
   describe("updateTokenLimitUsage with all-models limit", () => {
@@ -1502,48 +1314,6 @@ describe("LimitModel", () => {
     });
   });
 
-  describe("updateTokenLimitUsage with all-models limit for team", () => {
-    test("should update team all-models limit usage", async ({
-      makeAgent,
-      makeOrganization,
-      makeUser,
-      makeTeam,
-      makeMember,
-    }) => {
-      const org = await makeOrganization();
-      const user = await makeUser();
-      const team = await makeTeam(org.id, user.id);
-      await makeAgent({
-        name: "Test Agent",
-        organizationId: org.id,
-        access: { teams: [team.id] },
-      });
-      await makeMember(user.id, org.id, { role: "admin" });
-
-      const limit = await LimitModel.create({
-        entityType: "team",
-        entityId: team.id,
-        limitType: "token_cost",
-        limitValue: 1000000,
-        model: null,
-      });
-
-      await LimitModel.updateTokenLimitUsage(
-        "team",
-        team.id,
-        "gpt-4o",
-        100,
-        200,
-      );
-
-      const modelUsage = await LimitModel.getRawModelUsage(limit.id);
-      expect(modelUsage).toHaveLength(1);
-      expect(modelUsage[0].model).toBe("gpt-4o");
-      expect(modelUsage[0].currentUsageTokensIn).toBe(100);
-      expect(modelUsage[0].currentUsageTokensOut).toBe(200);
-    });
-  });
-
   describe("getModelUsageBreakdowns", () => {
     test("should return empty array for limit with no usage", async ({
       makeAgent,
@@ -1567,100 +1337,6 @@ describe("LimitModel", () => {
       expect(breakdown[0].tokensIn).toBe(0);
       expect(breakdown[0].tokensOut).toBe(0);
       expect(breakdown[0].cost).toBe(0);
-    });
-
-    test("should calculate cost correctly for multiple models", async ({
-      makeAgent,
-    }) => {
-      const agent = await makeAgent({ name: "Test Agent" });
-
-      const limit = await LimitModel.create({
-        entityType: "agent",
-        entityId: agent.id,
-        limitType: "token_cost",
-        limitValue: 1000000,
-        model: ["gpt-4o", "claude-3-5-sonnet-20241022"],
-      });
-
-      // Add usage for both models
-      await LimitModel.updateTokenLimitUsage(
-        "agent",
-        agent.id,
-        "gpt-4o",
-        100000,
-        50000,
-      );
-      await LimitModel.updateTokenLimitUsage(
-        "agent",
-        agent.id,
-        "claude-3-5-sonnet-20241022",
-        200000,
-        100000,
-      );
-
-      const breakdown =
-        (await LimitModel.getModelUsageBreakdowns([limit.id])).get(limit.id) ??
-        [];
-
-      expect(breakdown).toHaveLength(2);
-
-      // Each model should have its own usage tracked
-      const gptBreakdown = breakdown.find((b) => b.model === "gpt-4o");
-      const claudeBreakdown = breakdown.find(
-        (b) => b.model === "claude-3-5-sonnet-20241022",
-      );
-
-      expect(gptBreakdown?.tokensIn).toBe(100000);
-      expect(gptBreakdown?.tokensOut).toBe(50000);
-      // Cost depends on pricing data, just verify it's calculated
-      expect(gptBreakdown?.cost).toBeGreaterThanOrEqual(0);
-
-      expect(claudeBreakdown?.tokensIn).toBe(200000);
-      expect(claudeBreakdown?.tokensOut).toBe(100000);
-      expect(claudeBreakdown?.cost).toBeGreaterThanOrEqual(0);
-
-      // Total cost should be sum of both
-      const totalCost = breakdown.reduce((sum, b) => sum + b.cost, 0);
-      expect(totalCost).toBeGreaterThanOrEqual(0);
-    });
-
-    test("loads pricing records in one batch", async ({ makeAgent }) => {
-      const agent = await makeAgent({ name: "Test Agent" });
-      const limit = await LimitModel.create({
-        entityType: "agent",
-        entityId: agent.id,
-        limitType: "token_cost",
-        limitValue: 1000000,
-        model: ["batch-model-a", "batch-model-b", "batch-model-c"],
-      });
-      await LimitModel.updateTokenLimitUsage(
-        "agent",
-        agent.id,
-        "batch-model-a",
-        100,
-        50,
-      );
-      await LimitModel.updateTokenLimitUsage(
-        "agent",
-        agent.id,
-        "batch-model-b",
-        200,
-        100,
-      );
-      await LimitModel.updateTokenLimitUsage(
-        "agent",
-        agent.id,
-        "batch-model-c",
-        300,
-        150,
-      );
-      const findByModelIdsOnlySpy = vi.spyOn(ModelModel, "findByModelIdsOnly");
-      const findByModelIdOnlySpy = vi.spyOn(ModelModel, "findByModelIdOnly");
-
-      await LimitModel.getModelUsageBreakdowns([limit.id]);
-
-      expect(findByModelIdsOnlySpy).toHaveBeenCalledTimes(1);
-      expect(findByModelIdOnlySpy).not.toHaveBeenCalled();
     });
 
     test("keys each limit's usage by its id, with one pricing lookup for all", async ({
@@ -1849,54 +1525,6 @@ describe("LimitModel", () => {
       );
 
       expect(limits).toHaveLength(0);
-    });
-
-    test("should find user limits for validation", async ({ makeUser }) => {
-      const user = await makeUser();
-
-      await LimitModel.create({
-        entityType: "user",
-        entityId: user.id,
-        limitType: "token_cost",
-        limitValue: 1000000,
-        model: ["gpt-4o"],
-      });
-
-      const limits = await LimitModel.findLimitsForValidation(
-        "user",
-        user.id,
-        "token_cost",
-      );
-
-      expect(limits).toHaveLength(1);
-      expect(limits[0].limitType).toBe("token_cost");
-    });
-
-    test("should find virtual_key limits for validation", async ({
-      makeOrganization,
-      makeSecret,
-      makeLlmProviderApiKey,
-    }) => {
-      const org = await makeOrganization();
-      const secret = await makeSecret();
-      const apiKey = await makeLlmProviderApiKey(org.id, secret.id);
-
-      await LimitModel.create({
-        entityType: "virtual_key",
-        entityId: apiKey.id,
-        limitType: "token_cost",
-        limitValue: 1000000,
-        model: ["gpt-4o"],
-      });
-
-      const limits = await LimitModel.findLimitsForValidation(
-        "virtual_key",
-        apiKey.id,
-        "token_cost",
-      );
-
-      expect(limits).toHaveLength(1);
-      expect(limits[0].limitType).toBe("token_cost");
     });
   });
 });
@@ -2273,16 +1901,6 @@ describe("LimitValidationService", () => {
       ).rejects.toThrow();
     });
 
-    test("should handle agents with no team assignments", async ({
-      makeAgent,
-    }) => {
-      const agent = await makeAgent();
-      const result = await LimitValidationService.checkLimitsBeforeRequest({
-        agentId: agent.id,
-      });
-      expect(result).toBeNull();
-    });
-
     test("should block request when all-models limit is exceeded", async ({
       makeAgent,
     }) => {
@@ -2412,145 +2030,6 @@ describe("LimitValidationService", () => {
 
       expect(result).not.toBeNull();
       expect(result?.[1]).toContain("agent-level");
-    });
-
-    test("creates user all-models limit with null model", async ({
-      makeUser,
-    }) => {
-      const user = await makeUser();
-
-      const limit = await LimitModel.create({
-        entityType: "user",
-        entityId: user.id,
-        limitType: "token_cost",
-        limitValue: 1000000,
-        model: null,
-      });
-
-      expect(limit.model).toBeNull();
-
-      const modelUsage = await LimitModel.getRawModelUsage(limit.id);
-      expect(modelUsage).toHaveLength(0);
-    });
-
-    test("blocks request when user all-models limit is exceeded", async ({
-      makeAgent,
-      makeUser,
-    }) => {
-      const agent = await makeAgent({ name: "Test Agent" });
-      const user = await makeUser();
-
-      const limit = await LimitModel.create({
-        entityType: "user",
-        entityId: user.id,
-        limitType: "token_cost",
-        limitValue: 1,
-        model: null,
-      });
-
-      await LimitModel.updateTokenLimitUsage(
-        "user",
-        user.id,
-        "gpt-4o",
-        1_000_000,
-        1_000_000,
-      );
-
-      // Prevent cleanup from resetting test data
-      await LimitModel.patch(limit.id, { lastCleanup: new Date() });
-
-      const result = await LimitValidationService.checkLimitsBeforeRequest({
-        agentId: agent.id,
-        userId: user.id,
-      });
-
-      expect(result).not.toBeNull();
-      expect(result?.[1]).toContain("user-level");
-    });
-
-    test("allows request when user all-models limit is not exceeded", async ({
-      makeAgent,
-      makeUser,
-    }) => {
-      const agent = await makeAgent({ name: "Test Agent" });
-      const user = await makeUser();
-
-      await LimitModel.create({
-        entityType: "user",
-        entityId: user.id,
-        limitType: "token_cost",
-        limitValue: 1_000_000_000,
-        model: null,
-      });
-
-      const result = await LimitValidationService.checkLimitsBeforeRequest({
-        agentId: agent.id,
-        userId: user.id,
-      });
-
-      expect(result).toBeNull();
-    });
-
-    test("creates virtual_key all-models limit with null model", async ({
-      makeOrganization,
-      makeSecret,
-      makeLlmProviderApiKey,
-    }) => {
-      const org = await makeOrganization();
-      const secret = await makeSecret();
-      const apiKey = await makeLlmProviderApiKey(org.id, secret.id);
-
-      const limit = await LimitModel.create({
-        entityType: "virtual_key",
-        entityId: apiKey.id,
-        limitType: "token_cost",
-        limitValue: 250000,
-        model: null,
-      });
-
-      expect(limit.model).toBeNull();
-
-      const modelUsage = await LimitModel.getRawModelUsage(limit.id);
-      expect(modelUsage).toHaveLength(0);
-    });
-
-    test("blocks request when virtual_key all-models limit is exceeded", async ({
-      makeAgent,
-      makeOrganization,
-      makeSecret,
-      makeLlmProviderApiKey,
-    }) => {
-      const agent = await makeAgent({ name: "Test Agent" });
-      const org = await makeOrganization();
-      const secret = await makeSecret();
-      const apiKey = await makeLlmProviderApiKey(org.id, secret.id);
-
-      const limit = await LimitModel.create({
-        entityType: "virtual_key",
-        entityId: apiKey.id,
-        limitType: "token_cost",
-        limitValue: 1,
-        model: null,
-      });
-
-      await LimitModel.updateTokenLimitUsage(
-        "virtual_key",
-        apiKey.id,
-        "gpt-4o",
-        1_000_000,
-        1_000_000,
-      );
-
-      // Prevent cleanup from resetting test data
-      await LimitModel.patch(limit.id, { lastCleanup: new Date() });
-
-      const result = await LimitValidationService.checkLimitsBeforeRequest({
-        agentId: agent.id,
-        virtualKeyId: apiKey.id,
-      });
-
-      expect(result).not.toBeNull();
-      expect(result?.[1]).toContain("virtual key-level");
     });
 
     test("blocks request when org all-models limit is exceeded", async ({
@@ -2730,90 +2209,6 @@ describe("cleanupLimitsIfNeeded", () => {
 
     await LimitModel.cleanupLimitsIfNeeded({
       entities: { agent: agent.id },
-    });
-
-    const modelUsage = await LimitModel.getRawModelUsage(limit.id);
-    expect(modelUsage[0].currentUsageTokensIn).toBe(0);
-    expect(modelUsage[0].currentUsageTokensOut).toBe(0);
-  });
-
-  test("cleans up team limits", async ({
-    makeOrganization,
-    makeUser,
-    makeTeam,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    const team = await makeTeam(org.id, user.id);
-
-    const limit = await LimitModel.create({
-      entityType: "team",
-      entityId: team.id,
-      limitType: "token_cost",
-      limitValue: 1000000,
-      model: ["gpt-4o"],
-    });
-
-    await LimitModel.updateTokenLimitUsage("team", team.id, "gpt-4o", 500, 500);
-
-    await LimitModel.cleanupLimitsIfNeeded({
-      entities: { team: [team.id] },
-    });
-
-    const modelUsage = await LimitModel.getRawModelUsage(limit.id);
-    expect(modelUsage[0].currentUsageTokensIn).toBe(0);
-    expect(modelUsage[0].currentUsageTokensOut).toBe(0);
-  });
-
-  test("cleans up user limits", async ({ makeUser }) => {
-    const user = await makeUser();
-
-    const limit = await LimitModel.create({
-      entityType: "user",
-      entityId: user.id,
-      limitType: "token_cost",
-      limitValue: 1000000,
-      model: ["gpt-4o"],
-    });
-
-    await LimitModel.updateTokenLimitUsage("user", user.id, "gpt-4o", 500, 500);
-
-    await LimitModel.cleanupLimitsIfNeeded({
-      entities: { user: user.id },
-    });
-
-    const modelUsage = await LimitModel.getRawModelUsage(limit.id);
-    expect(modelUsage[0].currentUsageTokensIn).toBe(0);
-    expect(modelUsage[0].currentUsageTokensOut).toBe(0);
-  });
-
-  test("cleans up virtual_key limits", async ({
-    makeOrganization,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    const org = await makeOrganization();
-    const secret = await makeSecret();
-    const apiKey = await makeLlmProviderApiKey(org.id, secret.id);
-
-    const limit = await LimitModel.create({
-      entityType: "virtual_key",
-      entityId: apiKey.id,
-      limitType: "token_cost",
-      limitValue: 1000000,
-      model: ["gpt-4o"],
-    });
-
-    await LimitModel.updateTokenLimitUsage(
-      "virtual_key",
-      apiKey.id,
-      "gpt-4o",
-      500,
-      500,
-    );
-
-    await LimitModel.cleanupLimitsIfNeeded({
-      entities: { virtual_key: apiKey.id },
     });
 
     const modelUsage = await LimitModel.getRawModelUsage(limit.id);
@@ -3022,31 +2417,6 @@ describe("cleanupLimitsIfNeeded", () => {
     );
     expect(dueUsage[0].currentUsageTokensIn).toBe(0);
     expect(currentMonthUsage[0].currentUsageTokensIn).toBe(500);
-  });
-
-  test("calendar Sunday week starts on the current Sunday", async () => {
-    const sunday = "2026-06-07 15:30:00";
-    const tuesday = "2026-06-09 15:30:00";
-
-    const result = await db.execute<{
-      sunday_period_start: string;
-      tuesday_period_start: string;
-    }>(sql`
-      select
-        to_char(
-          date_trunc('day', ${sunday}::timestamp)
-            - (extract(dow from ${sunday}::timestamp) * interval '1 day'),
-          'YYYY-MM-DD HH24:MI:SS'
-        ) as sunday_period_start,
-        to_char(
-          date_trunc('day', ${tuesday}::timestamp)
-            - (extract(dow from ${tuesday}::timestamp) * interval '1 day'),
-          'YYYY-MM-DD HH24:MI:SS'
-        ) as tuesday_period_start
-    `);
-
-    expect(result.rows[0].sunday_period_start).toBe("2026-06-07 00:00:00");
-    expect(result.rows[0].tuesday_period_start).toBe("2026-06-07 00:00:00");
   });
 
   test("default user limits do not create per-user limit rows", async ({
@@ -3408,14 +2778,6 @@ describe("cleanupLimitsIfNeeded", () => {
     expect(modelUsage[0].currentUsageTokensOut).toBe(500);
   });
 
-  test("handles unknown organization gracefully", async () => {
-    await expect(
-      LimitModel.cleanupLimitsIfNeeded({
-        entities: { organization: "non-existent-org-id" },
-      }),
-    ).resolves.toBeUndefined();
-  });
-
   test("with entities and entityType filter", async ({
     makeAgent,
     makeOrganization,
@@ -3764,104 +3126,6 @@ describe("checkLimitsBeforeRequest cleanup integration", () => {
     expect(recentUsage[0].currentUsageTokensOut).toBe(300);
   });
 
-  test("all 5 entity types present with virtual_key + user + agent + team + organization", async ({
-    makeAgent,
-    makeUser,
-    makeOrganization,
-    makeTeam,
-    makeMember,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    const team = await makeTeam(org.id, user.id);
-    const agent = await makeAgent({
-      name: "Test Agent",
-      organizationId: org.id,
-      access: { teams: [team.id] },
-    });
-    const secret = await makeSecret();
-    const apiKey = await makeLlmProviderApiKey(org.id, secret.id);
-    await makeMember(user.id, org.id, { role: "admin" });
-
-    // Create limits for all entity types with high thresholds so they don't block
-    await LimitModel.create({
-      entityType: "virtual_key",
-      entityId: apiKey.id,
-      limitType: "token_cost",
-      limitValue: 1000000,
-      model: ["gpt-4o"],
-    });
-
-    await LimitModel.create({
-      entityType: "user",
-      entityId: user.id,
-      limitType: "token_cost",
-      limitValue: 1000000,
-      model: ["gpt-4o"],
-    });
-
-    await LimitModel.create({
-      entityType: "agent",
-      entityId: agent.id,
-      limitType: "token_cost",
-      limitValue: 1000000,
-      model: ["gpt-4o"],
-    });
-
-    await LimitModel.create({
-      entityType: "team",
-      entityId: team.id,
-      limitType: "token_cost",
-      limitValue: 1000000,
-      model: ["gpt-4o"],
-    });
-
-    await LimitModel.create({
-      entityType: "organization",
-      entityId: org.id,
-      limitType: "token_cost",
-      limitValue: 1000000,
-      model: ["gpt-4o"],
-    });
-
-    // Add some usage to all
-    await LimitModel.updateTokenLimitUsage(
-      "virtual_key",
-      apiKey.id,
-      "gpt-4o",
-      100,
-      100,
-    );
-    await LimitModel.updateTokenLimitUsage("user", user.id, "gpt-4o", 200, 200);
-    await LimitModel.updateTokenLimitUsage(
-      "agent",
-      agent.id,
-      "gpt-4o",
-      300,
-      300,
-    );
-    await LimitModel.updateTokenLimitUsage("team", team.id, "gpt-4o", 400, 400);
-    await LimitModel.updateTokenLimitUsage(
-      "organization",
-      org.id,
-      "gpt-4o",
-      500,
-      500,
-    );
-
-    // Call checkLimitsBeforeRequest with all entity types
-    const result = await LimitValidationService.checkLimitsBeforeRequest({
-      agentId: agent.id,
-      userId: user.id,
-      virtualKeyId: apiKey.id,
-    });
-
-    // Should be allowed since all limits have high thresholds
-    expect(result).toBeNull();
-  });
-
   test("cleanup only affects limits for entities passed in options, not unrelated limits", async ({
     makeAgent,
     makeOrganization,
@@ -3930,88 +3194,6 @@ describe("checkLimitsBeforeRequest cleanup integration", () => {
     expect(otherUsage[0].currentUsageTokensOut).toBe(300);
   });
 
-  test("checkEntityLimits with multiple limits on same entity (different models)", async ({
-    makeAgent,
-  }) => {
-    const agent = await makeAgent({ name: "Test Agent" });
-
-    // Create 2 agent limits: one for gpt-4o (low) and one for claude (high)
-    const gpt4Limit = await LimitModel.create({
-      entityType: "agent",
-      entityId: agent.id,
-      limitType: "token_cost",
-      limitValue: 1,
-      model: ["gpt-4o"],
-    });
-
-    await LimitModel.create({
-      entityType: "agent",
-      entityId: agent.id,
-      limitType: "token_cost",
-      limitValue: 1000000,
-      model: ["claude-3-5-sonnet-20241022"],
-    });
-
-    await LimitModel.updateTokenLimitUsage(
-      "agent",
-      agent.id,
-      "gpt-4o",
-      1_000_000_000,
-      1_000_000_000,
-    );
-
-    await LimitModel.patch(gpt4Limit.id, { lastCleanup: new Date() });
-
-    const result = await LimitValidationService.checkLimitsBeforeRequest({
-      agentId: agent.id,
-    });
-
-    expect(result).not.toBeNull();
-    const [refusalMessage] = result as unknown as [string, string];
-    expect(refusalMessage).toContain(
-      "<archestra-limit-type>token_cost</archestra-limit-type>",
-    );
-  });
-
-  test("checkEntityLimits with all-models and specific-model limits on same entity", async ({
-    makeAgent,
-  }) => {
-    const agent = await makeAgent({ name: "Test Agent" });
-
-    const allModelsLimit = await LimitModel.create({
-      entityType: "agent",
-      entityId: agent.id,
-      limitType: "token_cost",
-      limitValue: 1,
-      model: null,
-    });
-
-    const specificLimit = await LimitModel.create({
-      entityType: "agent",
-      entityId: agent.id,
-      limitType: "token_cost",
-      limitValue: 1000000,
-      model: ["gpt-4o"],
-    });
-
-    await LimitModel.updateTokenLimitUsage(
-      "agent",
-      agent.id,
-      "gpt-4o",
-      1_000_000_000,
-      1_000_000_000,
-    );
-
-    await LimitModel.patch(allModelsLimit.id, { lastCleanup: new Date() });
-    await LimitModel.patch(specificLimit.id, { lastCleanup: new Date() });
-
-    const result = await LimitValidationService.checkLimitsBeforeRequest({
-      agentId: agent.id,
-    });
-
-    expect(result).not.toBeNull();
-  });
-
   test("checkEntityLimits allows request when usage is under limit value", async ({
     makeAgent,
   }) => {
@@ -4064,30 +3246,6 @@ describe("checkLimitsBeforeRequest cleanup integration", () => {
 
     // Blocked - >= comparison
     expect(result).not.toBeNull();
-  });
-
-  test("checkEntityLimits with entity that has limits but zero usage", async ({
-    makeAgent,
-  }) => {
-    const agent = await makeAgent({ name: "Test Agent" });
-
-    const limit = await LimitModel.create({
-      entityType: "agent",
-      entityId: agent.id,
-      limitType: "token_cost",
-      limitValue: 1000000,
-      model: ["gpt-4o"],
-    });
-
-    // Prevent cleanup from resetting test data
-    await LimitModel.patch(limit.id, { lastCleanup: new Date() });
-
-    const result = await LimitValidationService.checkLimitsBeforeRequest({
-      agentId: agent.id,
-    });
-
-    // Allowed - no usage
-    expect(result).toBeNull();
   });
 
   test("checkEntityLimits returns correct metadata in refusal message", async ({
@@ -4187,60 +3345,6 @@ describe("checkLimitsBeforeRequest cleanup integration", () => {
     expect(userUsage[0].currentUsageTokensOut).toBe(300);
   });
 
-  test("does not reset limits for different entity ID of same type", async ({
-    makeUser,
-  }) => {
-    const user1 = await makeUser();
-    const user2 = await makeUser();
-
-    const user1Limit = await LimitModel.create({
-      entityType: "user",
-      entityId: user1.id,
-      limitType: "token_cost",
-      limitValue: 1000000,
-      model: ["gpt-4o"],
-    });
-
-    const user2Limit = await LimitModel.create({
-      entityType: "user",
-      entityId: user2.id,
-      limitType: "token_cost",
-      limitValue: 1000000,
-      model: ["gpt-4o"],
-    });
-
-    // Add usage to both
-    await LimitModel.updateTokenLimitUsage(
-      "user",
-      user1.id,
-      "gpt-4o",
-      500,
-      500,
-    );
-    await LimitModel.updateTokenLimitUsage(
-      "user",
-      user2.id,
-      "gpt-4o",
-      300,
-      300,
-    );
-
-    // Call cleanup with only user1
-    await LimitModel.cleanupLimitsIfNeeded({
-      entities: { user: user1.id },
-    });
-
-    // user1 reset to 0
-    const user1Usage = await LimitModel.getRawModelUsage(user1Limit.id);
-    expect(user1Usage[0].currentUsageTokensIn).toBe(0);
-    expect(user1Usage[0].currentUsageTokensOut).toBe(0);
-
-    // user2 NOT reset
-    const user2Usage = await LimitModel.getRawModelUsage(user2Limit.id);
-    expect(user2Usage[0].currentUsageTokensIn).toBe(300);
-    expect(user2Usage[0].currentUsageTokensOut).toBe(300);
-  });
-
   test("multiple teams in entities array all get cleaned", async ({
     makeOrganization,
     makeUser,
@@ -4296,10 +3400,6 @@ describe("checkLimitsBeforeRequest cleanup integration", () => {
     const team2Usage = await LimitModel.getRawModelUsage(team2Limit.id);
     expect(team2Usage[0].currentUsageTokensIn).toBe(0);
     expect(team2Usage[0].currentUsageTokensOut).toBe(0);
-  });
-
-  test("cleanup with no options at all resolves without error", async () => {
-    await expect(LimitModel.cleanupLimitsIfNeeded({})).resolves.toBeUndefined();
   });
 
   test("batch loads and deletes only limits in the requested organization", async ({

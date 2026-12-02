@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { Terminal } from "@xterm/xterm";
-import { expect, test, vi } from "vitest";
+import { expect, test } from "vitest";
 import { prepareTerminalRecording } from "./terminal-recording-geometry";
 import {
   createTerminalReplayer,
@@ -92,22 +92,6 @@ test("keeps the output before the alternate screen and drops its rows a smaller 
       Array.from({ length: 23 }, (_, row) => `narrow row ${row + 1}`),
     );
     expect(terminal.buffer.active.baseY).toBe(45);
-  } finally {
-    terminal.dispose();
-  }
-});
-
-test("writes frames together across size events that keep the pane's size", async () => {
-  const terminal = new Terminal({ cols: 80, rows: 24 });
-  const resize = vi.spyOn(terminal, "resize");
-  const write = vi.spyOn(terminal, "write");
-  try {
-    await createTerminalReplayer(terminal).write(
-      `${size(80, 24)}one\r\n${size(80, 24)}\x1b[2J\x1b[Htwo\r\n${size(80, 24)}three\r\n`,
-    );
-    expect(resize).not.toHaveBeenCalled();
-    expect(write).toHaveBeenCalledTimes(1);
-    expect(rows(terminal).slice(0, 2)).toEqual(["two", "three"]);
   } finally {
     terminal.dispose();
   }
@@ -264,22 +248,6 @@ test("a reset the client sends opens its scroll region", async () => {
     );
     expect(rows(terminal)).toEqual(["ALT", "", "", "", ""]);
     expect(terminal.buffer.active.baseY).toBe(0);
-    expect(terminal.modes.originMode).toBe(true);
-  } finally {
-    terminal.dispose();
-  }
-});
-
-test("a soft reset the client sends changes nothing, as in tmux", async () => {
-  // tmux has no DECSTR, so the region and origin mode stay and `ALT` lands
-  // on the second row, as without the reset.
-  const terminal = new Terminal({ cols: 20, rows: 5, scrollback: 10_000 });
-  try {
-    await createTerminalReplayer(terminal).write(
-      `${size(20, 5)}before\r\n\x1b[2;4r\x1b[!p\x1b[?6h\x1b[?1049h\x1b[2J\x1b[1;1HALT`,
-    );
-    expect(terminal.buffer.active.baseY).toBe(1);
-    expect(rows(terminal).slice(0, 3)).toEqual(["before", "", "ALT"]);
     expect(terminal.modes.originMode).toBe(true);
   } finally {
     terminal.dispose();

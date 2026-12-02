@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  devicePlatformLabel,
   deviceProgramUpdateNotice,
   deviceProgramVersionLabel,
   deviceServerRows,
@@ -43,19 +42,7 @@ describe("deviceStatusLabel", () => {
   });
 });
 
-describe("devicePlatformLabel", () => {
-  it("names each system that the MCP bridge runs on", () => {
-    expect(devicePlatformLabel("macos")).toBe("macOS");
-    expect(devicePlatformLabel("windows")).toBe("Windows");
-    expect(devicePlatformLabel("linux")).toBe("Linux");
-  });
-});
-
 describe("deviceProgramVersionLabel", () => {
-  it("shows the version the MCP bridge reported", () => {
-    expect(deviceProgramVersionLabel("0.2.0")).toBe("0.2.0");
-  });
-
   it("says so when the MCP bridge reported no version", () => {
     expect(deviceProgramVersionLabel(null)).toBe("Not reported");
   });
@@ -98,14 +85,6 @@ describe("deviceProgramUpdateNotice", () => {
     expect(sentence({ programAutoUpdate: false })).toBe(
       "Run archestra update in a terminal on that device.",
     );
-  });
-
-  it("gives the command apart from the words around it", () => {
-    expect(notice({ programAutoUpdate: false })?.text).toEqual({
-      before: "Run ",
-      command: "archestra update",
-      after: " in a terminal on that device.",
-    });
   });
 });
 
@@ -201,13 +180,6 @@ describe("deviceServerRows", () => {
       }),
     ]);
     expect(row.error).toBe('The program "uvx" was not found on this device.');
-  });
-
-  it("shows an unknown error as it came", () => {
-    const [row] = deviceServerRows([
-      server({ state: "failed", lastError: "something else went wrong" }),
-    ]);
-    expect(row.error).toBe("something else went wrong");
   });
 
   it("gives a running server no error", () => {

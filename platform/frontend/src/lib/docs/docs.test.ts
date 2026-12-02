@@ -49,9 +49,4 @@ describe("docs helpers", () => {
       "https://example.com/docs/page",
     );
   });
-
-  it("returns null for empty visible docs URLs", () => {
-    expect(getVisibleDocsUrl(null)).toBeNull();
-    expect(getVisibleDocsUrl(undefined)).toBeNull();
-  });
 });

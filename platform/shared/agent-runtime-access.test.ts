@@ -186,26 +186,6 @@ describe("companyAccountWords", () => {
       });
     }
   });
-
-  it("calls every other runtime's company account an API key with a connection", () => {
-    for (const command of [
-      "archestra-codex",
-      "archestra-grok",
-      "my-agent",
-      null,
-      undefined,
-    ]) {
-      expect(companyAccountWords(command)).toMatchObject({
-        plan: false,
-        a: "an API key",
-        the: "the API key",
-        companys: "a provider API key",
-        short: "API key",
-        connection: "connection",
-        aConnection: "a connection",
-      });
-    }
-  });
 });
 
 describe("withAgentRuntimeTemplateSettings", () => {

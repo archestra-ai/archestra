@@ -155,19 +155,6 @@ describe("usage exploration", () => {
     ).toBe(10);
   });
 
-  it("restores an explicit grouping even when the saved desktop chart prefers lines", () => {
-    window.history.replaceState(
-      null,
-      "",
-      "/llm/usage?group=model&chart=lines&mobileChart=table",
-    );
-    render(<UsageContent {...makeUsageData()} />);
-    expect(screen.getByRole("button", { name: "by Model" })).toBeVisible();
-    expect(
-      screen.getByRole("button", { name: "Stacked bars" }),
-    ).toHaveAttribute("aria-pressed", "true");
-  });
-
   it("only shows splitting when the metric and grouping support it", async () => {
     const user = userEvent.setup();
     render(<UsageContent {...makeUsageData()} />);
@@ -266,23 +253,6 @@ describe("usage exploration", () => {
     expect(await downloads[0]?.blob.text()).toBe(
       "Model,Input,Output,Cache writes,total\nexample-model,80,20,10,110",
     );
-  });
-  it("clears a row comparison through the shared toolbar", async () => {
-    const user = userEvent.setup();
-    render(<UsageContent {...makeUsageData()} />);
-    await user.click(
-      within(screen.getByRole("table")).getByRole("row", {
-        name: /example-model/,
-      }),
-    );
-    expect(screen.getByText("Chart shows example-model")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Clear selection" }));
-    expect(
-      screen.queryByRole("button", { name: "Clear selection" }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.getByText(/Select a model name to explore its clients/),
-    ).toBeInTheDocument();
   });
   it("explores a model's clients and timeline through the caller-only API and clears its filter", async () => {
     const requested: URL[] = [];

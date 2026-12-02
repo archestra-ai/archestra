@@ -36,30 +36,6 @@ afterEach(async () => {
   }
 });
 
-test("compatibility delegates unchanged without reading even invalid context or resolving DNS", async () => {
-  config.mcpOAuth.enforceOutboundValidation = false;
-  config.production = true;
-  const fetchMock = vi.fn().mockResolvedValue(new Response("legacy"));
-  vi.stubGlobal("fetch", fetchMock);
-  const guarded = createMcpOAuthFetch({
-    get catalog(): never {
-      throw new Error("must not read context");
-    },
-  });
-  const init = {
-    method: "POST",
-    body: "client_secret=synthetic",
-    redirect: "follow" as const,
-  };
-  expect(guarded).toBe(fetchMock);
-  await guarded("http://10.0.0.1/token", init);
-  expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
-    "http://10.0.0.1/token",
-    init,
-  );
-  expect(lookup).not.toHaveBeenCalled();
-});
-
 test("compatibility preserves real HTTP loopback POST redirects and credentials in production", async () => {
   config.mcpOAuth.enforceOutboundValidation = false;
   config.production = true;

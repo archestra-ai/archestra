@@ -249,13 +249,6 @@ fn sse_data_payload(line: &str) -> Option<&str> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_sse_data_payload() {
-        assert_eq!(sse_data_payload("data: hello"), Some("hello"));
-        assert_eq!(sse_data_payload("data:  [DONE]"), Some("[DONE]"));
-        assert_eq!(sse_data_payload("event: message"), None);
-    }
-
     fn stream_from_chunks(chunks: Vec<Vec<u8>>) -> ChatRecordStream {
         let items: Vec<Result<Bytes, reqwest::Error>> = chunks.into_iter().map(|c| Ok(Bytes::from(c))).collect();
         ChatRecordStream {

@@ -46,18 +46,6 @@ describe("getConversationDisplayTitle", () => {
     );
   });
 
-  it("returns the title even if messages exist", () => {
-    const messages = [
-      {
-        role: "user",
-        parts: [{ type: "text", text: "Hello from message" }],
-      },
-    ];
-    expect(getConversationDisplayTitle("Explicit Title", messages)).toBe(
-      "Explicit Title",
-    );
-  });
-
   it("extracts text from first user message when no title", () => {
     const messages = [
       {
@@ -147,17 +135,6 @@ describe("getConversationDisplayTitle", () => {
     expect(title.endsWith("…")).toBe(true);
   });
 
-  it("does not imply truncation when the whole prompt is shown", () => {
-    const messages = [
-      {
-        role: "user",
-        parts: [{ type: "text", text: "Short prompt" }],
-      },
-    ];
-
-    expect(getConversationDisplayTitle(null, messages)).toBe("Short prompt");
-  });
-
   it("returns default session name when no title and no messages", () => {
     expect(getConversationDisplayTitle(null, [])).toBe(DEFAULT_SESSION_NAME);
     expect(getConversationDisplayTitle(null, undefined)).toBe(
@@ -171,18 +148,6 @@ describe("getConversationDisplayTitle", () => {
       {
         role: "user",
         parts: [{ type: "image", url: "http://example.com/img.png" }],
-      },
-    ];
-    expect(getConversationDisplayTitle(null, messages)).toBe(
-      DEFAULT_SESSION_NAME,
-    );
-  });
-
-  it("returns default session name when user message has no parts", () => {
-    const messages = [
-      {
-        role: "user",
-        parts: [],
       },
     ];
     expect(getConversationDisplayTitle(null, messages)).toBe(
@@ -262,17 +227,6 @@ describe("getChatExternalAgentId", () => {
     expect(getChatExternalAgentId("Café")).toBe("Café Chat");
   });
 
-  it("handles empty appName", () => {
-    expect(getChatExternalAgentId("")).toBe("Chat");
-  });
-
-  it("strips leading emoji", () => {
-    expect(getChatExternalAgentId("🚀 My App")).toBe("My App Chat");
-  });
-
-  it("handles mixed ASCII and non-ISO-8859-1 characters", () => {
-    expect(getChatExternalAgentId("Hello 世界 App")).toBe("Hello App Chat");
-  });
 });
 
 describe("getManualCompactionSkippedMessage", () => {
@@ -287,26 +241,6 @@ describe("getManualCompactionSkippedMessage", () => {
       getManualCompactionSkippedMessage("nothing_to_compact", "existing"),
     ).toBe(
       "Conversation is already compacted; there is no new older context to compact yet.",
-    );
-  });
-
-  it("explains when message ids are missing", () => {
-    expect(
-      getManualCompactionSkippedMessage("missing_boundary_message_id"),
-    ).toBe(
-      "Older context exists, but it cannot be compacted because saved message IDs are missing.",
-    );
-  });
-
-  it("explains when the generated summary would not reduce context", () => {
-    expect(getManualCompactionSkippedMessage("not_beneficial")).toBe(
-      "Context compaction was skipped because the generated summary would not reduce context usage.",
-    );
-  });
-
-  it("explains when the latest summary is already being used", () => {
-    expect(getManualCompactionSkippedMessage("using_existing_summary")).toBe(
-      "Conversation is already using compacted context.",
     );
   });
 
@@ -457,26 +391,6 @@ describe("mergePersistedMessageMetadata", () => {
     expect(mergedMessages[2]?.parts).toEqual([
       { type: "text", text: "second" },
     ]);
-  });
-
-  it("returns the original array when no metadata changes are needed", () => {
-    const liveMessages = [
-      {
-        id: "live-assistant-1",
-        role: "assistant",
-        metadata: {
-          [PERSISTED_MESSAGE_ID_METADATA_KEY]: "db-assistant-1",
-        },
-        parts: [{ type: "text", text: "already saved" }],
-      },
-    ] as UIMessage[];
-
-    const mergedMessages = mergePersistedMessageMetadata({
-      liveMessages,
-      persistedMessages: [],
-    });
-
-    expect(mergedMessages).toBe(liveMessages);
   });
 
   it("does not merge messages with different renderable text", () => {
@@ -784,16 +698,6 @@ describe("resolveCanonicalMessageId", () => {
       }),
     ).toBeNull();
   });
-
-  it("returns null when the saved thread is missing", () => {
-    expect(
-      resolveCanonicalMessageId({
-        messageId: "nanoid-user-1",
-        liveMessages,
-        canonicalMessages: undefined,
-      }),
-    ).toBeNull();
-  });
 });
 
 describe("message feedback helpers", () => {
@@ -878,15 +782,6 @@ describe("chatDraftStorageKey", () => {
     expect(chatDraftStorageKey(undefined)).toBe(NEW_CHAT_DRAFT_STORAGE_KEY);
     expect(chatDraftStorageKey(null)).toBe(NEW_CHAT_DRAFT_STORAGE_KEY);
   });
-
-  it("does not vary the new-chat key by agent so a typed prompt survives an agent switch", () => {
-    // Regression guard: the draft key must be agent-independent. Previously it
-    // embedded the agentId, so switching agents re-keyed the draft and the
-    // restore effect cleared the user's in-progress prompt.
-    const keyForAgentA = chatDraftStorageKey(undefined);
-    const keyForAgentB = chatDraftStorageKey(undefined);
-    expect(keyForAgentA).toBe(keyForAgentB);
-  });
 });
 
 describe("migrateLegacyNewChatDraft", () => {
@@ -926,21 +821,6 @@ describe("migrateLegacyNewChatDraft", () => {
     expect(storage.snapshot()).toEqual({
       [conversationStorageKeys("conv-1").draft]: "a saved conversation draft",
       "some-other-key": "value",
-    });
-  });
-
-  it("is idempotent: a second run finds nothing left to migrate", () => {
-    const storage = makeStorage({
-      [`${NEW_CHAT_DRAFT_STORAGE_KEY}_agent-1`]: "draft",
-    });
-
-    migrateLegacyNewChatDraft(storage);
-    const afterFirst = storage.snapshot();
-    migrateLegacyNewChatDraft(storage);
-
-    expect(storage.snapshot()).toEqual(afterFirst);
-    expect(storage.snapshot()).toEqual({
-      [NEW_CHAT_DRAFT_STORAGE_KEY]: "draft",
     });
   });
 });

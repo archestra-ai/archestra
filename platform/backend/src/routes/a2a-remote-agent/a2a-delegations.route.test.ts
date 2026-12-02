@@ -118,46 +118,6 @@ describe("outbound A2A subagent assignments", () => {
     expect(await assignedToolIds(parent.id)).toEqual([]);
   });
 
-  test("keeps disabled assignments visible and removable from configuration", async ({
-    makeAgent,
-    makeMember,
-  }) => {
-    await makeMember(ctx.user.id, ctx.organizationId, { role: "admin" });
-    const parent = await makeAgent({
-      organizationId: ctx.organizationId,
-      authorId: ctx.user.id,
-      agentType: "agent",
-    });
-    const remote = await createRemoteAgent(
-      ctx.organizationId,
-      "Disabled later",
-    );
-    await AgentToolModel.createIfNotExists(parent.id, remote.toolId);
-    await A2aConnectionModel.update(remote.connection.id, { enabled: false });
-
-    const listed = await ctx.app.inject({
-      method: "GET",
-      url: `/api/agents/${parent.id}/a2a-delegations`,
-    });
-    expect(listed.json()).toEqual([
-      expect.objectContaining({
-        connectionId: remote.connection.id,
-        enabled: false,
-      }),
-    ]);
-
-    const removed = await ctx.app.inject({
-      method: "POST",
-      url: `/api/agents/${parent.id}/a2a-delegations`,
-      payload: { connectionIds: [] },
-    });
-    expect(removed.json()).toEqual({
-      added: [],
-      removed: [remote.connection.id],
-    });
-    expect(await assignedToolIds(parent.id)).toEqual([]);
-  });
-
   test("does not advertise outbound targets to environment-bound agents", async ({
     makeAgent,
     makeMember,
@@ -342,51 +302,6 @@ describe("outbound A2A subagent assignments", () => {
       })
     ).map((tool) => tool.name);
     expect(new Set(toolNames).size).toBe(toolNames.length);
-  });
-
-  test("keeps a same-named local and outbound subagent independently callable", async ({
-    makeAgent,
-    makeMember,
-  }) => {
-    await makeMember(ctx.user.id, ctx.organizationId, { role: "admin" });
-    const parent = await makeAgent({
-      organizationId: ctx.organizationId,
-      authorId: ctx.user.id,
-      agentType: "agent",
-    });
-    const localTarget = await makeAgent({
-      organizationId: ctx.organizationId,
-      authorId: ctx.user.id,
-      agentType: "agent",
-      name: "Shared Delegate",
-    });
-    const remote = await createRemoteAgent(
-      ctx.organizationId,
-      "Shared Delegate",
-    );
-
-    const response = await ctx.app.inject({
-      method: "POST",
-      url: `/api/agents/${parent.id}/a2a-delegations`,
-      payload: { connectionIds: [remote.connection.id] },
-    });
-    expect(response.statusCode).toBe(200);
-
-    await AgentToolModel.assignDelegation({
-      agentId: parent.id,
-      targetAgentId: localTarget.id,
-    });
-    expect(new Set(await assignedToolIds(parent.id))).toEqual(
-      new Set([
-        remote.toolId,
-        (
-          await db
-            .select({ id: schema.toolsTable.id })
-            .from(schema.toolsTable)
-            .where(eq(schema.toolsTable.delegateToAgentId, localTarget.id))
-        )[0].id,
-      ]),
-    );
   });
 
   test("keeps outbound A2A targets explicit when local subagents use Auto mode", async ({

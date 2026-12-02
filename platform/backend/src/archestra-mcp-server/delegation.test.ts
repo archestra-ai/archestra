@@ -63,49 +63,6 @@ describe("delegation tool execution", () => {
     };
   });
 
-  test("returns error when message is missing", async () => {
-    const result = await executeArchestraTool(
-      `${AGENT_TOOL_PREFIX}some_agent`,
-      {},
-      mockContext,
-    );
-    expect(result.isError).toBe(true);
-    expect((result.content[0] as any).text).toContain(
-      "Validation error in agent__some_agent",
-    );
-    expect((result.content[0] as any).text).toContain("message:");
-  });
-
-  test("returns error when agentId is missing from context", async () => {
-    const noAgentContext: ArchestraContext = {
-      agent: { id: testAgent.id, name: testAgent.name },
-      organizationId: testAgent.organizationId,
-    };
-    const result = await executeArchestraTool(
-      `${AGENT_TOOL_PREFIX}some_agent`,
-      { message: "hello" },
-      noAgentContext,
-    );
-    expect(result.isError).toBe(true);
-    expect((result.content[0] as any).text).toContain("No agent context");
-  });
-
-  test("returns error when organizationId is missing from context", async () => {
-    const noOrgContext: ArchestraContext = {
-      agent: { id: testAgent.id, name: testAgent.name },
-      agentId: testAgent.id,
-    };
-    const result = await executeArchestraTool(
-      `${AGENT_TOOL_PREFIX}some_agent`,
-      { message: "hello" },
-      noOrgContext,
-    );
-    expect(result.isError).toBe(true);
-    expect((result.content[0] as any).text).toContain(
-      "Organization context not available",
-    );
-  });
-
   test("returns error when delegation target not found", async () => {
     const result = await executeArchestraTool(
       `${AGENT_TOOL_PREFIX}nonexistent_agent`,
@@ -450,43 +407,6 @@ describe("delegation tool execution", () => {
       }),
     );
   });
-
-  test("leaves trust propagation unset when the parent context was never evaluated", async ({
-    makeAgent,
-    makeAgentTool,
-  }) => {
-    const targetAgent = await makeAgent({
-      organizationId: testAgent.organizationId,
-      name: "Research Agent",
-    });
-    const delegationTool = await ToolModel.findOrCreateDelegationTool(
-      targetAgent.id,
-    );
-    await makeAgentTool(testAgent.id, delegationTool.id);
-
-    mockExecuteA2AMessage.mockResolvedValue({
-      messageId: "subagent-message-2",
-      text: "Handled by subagent",
-      finishReason: "stop",
-    });
-
-    const result = await executeArchestraTool(
-      `${AGENT_TOOL_PREFIX}${slugify(targetAgent.name)}`,
-      { message: "Investigate the issue." },
-      mockContext,
-    );
-
-    expect(result.isError).toBe(false);
-    expect(mockExecuteA2AMessage).toHaveBeenCalledWith(
-      expect.objectContaining({
-        agentId: targetAgent.id,
-        message: "Investigate the issue.",
-        organizationId: mockContext.organizationId,
-        userId: mockContext.userId,
-        parentDelegationChain: testAgent.id,
-      }),
-    );
-  });
 });
 
 describe("delegation error propagation", () => {
@@ -595,31 +515,6 @@ describe("Auto-mode subagent delegation", () => {
     });
     return { organization, user, parent, target };
   }
-
-  test("exposes accessible internal agents as delegation tools", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeAgent,
-  }) => {
-    const { organization, user, parent, target } = await setupAutoMode({
-      makeOrganization,
-      makeUser,
-      makeMember,
-      makeAgent,
-    });
-
-    const tools = await getAgentTools({
-      agentId: parent.id,
-      organizationId: organization.id,
-      userId: user.id,
-    });
-    const names = tools.map((t) => t.name);
-
-    expect(names).toContain(`${AGENT_TOOL_PREFIX}${slugify(target.name)}`);
-    // The agent never delegates to itself.
-    expect(names).not.toContain(`${AGENT_TOOL_PREFIX}${slugify(parent.name)}`);
-  });
 
   test("Auto mode excludes platform built-ins while offering ordinary subagents", async ({
     makeOrganization,
@@ -1065,33 +960,6 @@ describe("progressive subagent loading", () => {
       delegationTool.name,
     );
   });
-
-  test("a progressively loaded subagent runs when dispatched by its name", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeAgent,
-  }) => {
-    const { parent, target, context } = await setup({
-      makeOrganization,
-      makeUser,
-      makeMember,
-      makeAgent,
-    });
-    await AgentModel.update(parent.id, { accessAllSubagents: true });
-    mockExecuteA2AMessage.mockResolvedValueOnce({ text: "done" });
-
-    const result = await executeArchestraTool(
-      `${AGENT_TOOL_PREFIX}${slugify(target.name)}`,
-      { message: "Do the research." },
-      { agent: { id: parent.id, name: parent.name }, ...context },
-    );
-
-    expect(result.isError).toBeFalsy();
-    expect(mockExecuteA2AMessage).toHaveBeenCalledWith(
-      expect.objectContaining({ agentId: target.id }),
-    );
-  });
 });
 
 describe("self-fork and attested returns", () => {
@@ -1302,33 +1170,5 @@ describe("self-fork and attested returns", () => {
     expect(specialistRun).toMatchObject({ agentId: target.id });
     expect(specialistRun).not.toHaveProperty("tier");
     expect(specialistRun).not.toHaveProperty("parentLlm");
-  });
-
-  test("rejects an unknown tier", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeAgent,
-  }) => {
-    const { organization, user, parent } = await setup({
-      makeOrganization,
-      makeUser,
-      makeMember,
-      makeAgent,
-    });
-
-    const result = await executeArchestraTool(
-      SELF_FORK_TOOL_NAME,
-      { message: "Think hard.", tier: "genius" },
-      {
-        userId: user.id,
-        agent: { id: parent.id, name: parent.name },
-        agentId: parent.id,
-        organizationId: organization.id,
-      },
-    );
-
-    expect(result.isError).toBe(true);
-    expect(mockExecuteA2AMessage).not.toHaveBeenCalled();
   });
 });

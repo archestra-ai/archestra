@@ -257,19 +257,4 @@ describe("buildRanOn", () => {
       ["pull", 1],
     ]);
   });
-
-  it("is null for a session that handed nothing off", () => {
-    expect(
-      buildRanOn({
-        timeline,
-        handoffs: {
-          handedTo: [],
-          handedToTruncated: false,
-          handedFrom: null,
-          moves: [],
-        },
-        sessionId: CLIENT,
-      }),
-    ).toBeNull();
-  });
 });

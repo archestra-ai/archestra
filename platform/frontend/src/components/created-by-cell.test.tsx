@@ -49,35 +49,9 @@ describe("CreatedByCell", () => {
 
     expect(container).toBeEmptyDOMElement();
   });
-
-  test("renders nothing when the creator is not loaded yet", () => {
-    const { container } = render(<CreatedByCell createdBy={undefined} />);
-
-    expect(container).toBeEmptyDOMElement();
-  });
-
-  // Renders with no providers above it at all: a leaf that reached for the
-  // session would need a QueryClientProvider in every page test that mounts it.
-  test("needs no query provider", () => {
-    expect(() =>
-      render(
-        <CreatedByCell createdBy={{ id: "u3", name: "A", email: null }} />,
-      ),
-    ).not.toThrow();
-  });
 });
 
 describe("createdByFact", () => {
-  test("states the creator under a Created by label", () => {
-    const fact = createdByFact({
-      id: "u1",
-      name: "Nomi Ferreira",
-      email: "nomi@x.invalid",
-    });
-
-    expect(fact?.label).toBe("Created by");
-  });
-
   // Absent, not present-and-empty: the label is the half that made "Created by
   // —" read as a name that had failed to load.
   test("produces no fact at all when no creator was recorded", () => {

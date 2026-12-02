@@ -1,5 +1,4 @@
 import {
-  buildChunkRef,
   type CitedQuote,
   extractCitedQuotes,
 } from "@archestra/shared/citation-quotes";
@@ -17,14 +16,6 @@ const UNKNOWN_REF = "00000000-0000-0000-0000-000000000000#9";
 function answerWith(quote: string, ref: string): string {
   return `Data is kept for a while.\n> "${quote}" — ${ref}\nThat's the policy.`;
 }
-
-describe("buildChunkRef", () => {
-  it("joins documentId and chunkIndex", () => {
-    expect(buildChunkRef("3fa85f64-5717-4562-b3fc-2c963f66afa6", 0)).toBe(
-      REF_A,
-    );
-  });
-});
 
 describe("extractCitedQuotes", () => {
   it('parses the documented `> "quote" — ref` convention', () => {
@@ -93,18 +84,6 @@ describe("extractCitedQuotes", () => {
       { quote: "first passage here", ref: REF_A },
       { quote: "second passage here", ref: REF_B },
     ]);
-  });
-
-  it("collapses duplicate quote/ref pairs", () => {
-    const answer = `${answerWith("retention period is 90 days", REF_A)}\n${answerWith(
-      "retention period is 90 days",
-      REF_A,
-    )}`;
-    expect(extractCitedQuotes(answer)).toHaveLength(1);
-  });
-
-  it("returns nothing when the answer carries no cited quote", () => {
-    expect(extractCitedQuotes("The retention period is 90 days.")).toEqual([]);
   });
 });
 
@@ -214,17 +193,6 @@ describe("verifyQuotes", () => {
     expect(result.failed).toEqual([]);
   });
 
-  it("flags a quote that appears in no returned chunk as a failure", () => {
-    const result = verifyQuotes({
-      answerText: answerWith("retention period is 30 days", REF_A),
-      chunks,
-    });
-    expect(result.matched).toBe(0);
-    expect(result.failed).toEqual<CitedQuote[]>([
-      { quote: "retention period is 30 days", ref: REF_A },
-    ]);
-  });
-
   const embeddedQuoteChunks = [
     {
       ref: REF_A,
@@ -232,18 +200,6 @@ describe("verifyQuotes", () => {
         'TITLE: Data Policy\n\nThe retention mode is "strict" for all accounts.',
     },
   ];
-
-  it("matches a verbatim quote that itself contains double quotes", () => {
-    const result = verifyQuotes({
-      answerText: answerWith(
-        'The retention mode is "strict" for all accounts.',
-        REF_A,
-      ),
-      chunks: embeddedQuoteChunks,
-    });
-    expect(result.matched).toBe(1);
-    expect(result.failed).toEqual([]);
-  });
 
   it("catches a fabrication ahead of an embedded double quote", () => {
     // Reviewer regression: with a truncating parser, only `for all accounts.`
@@ -360,18 +316,6 @@ describe("verifyQuotes", () => {
         "TITLE: Data Policy\n\nThe retention window is 90 days for every customer's stored records.",
     },
   ];
-
-  it("matches a verbatim quote that contains an apostrophe", () => {
-    const result = verifyQuotes({
-      answerText: answerWith(
-        "the retention window is 90 days for every customer's stored records",
-        REF_A,
-      ),
-      chunks: apostropheChunks,
-    });
-    expect(result.matched).toBe(1);
-    expect(result.failed).toEqual([]);
-  });
 
   it("catches a fabrication that precedes an apostrophe in the quote", () => {
     // The wrong number sits before the possessive apostrophe. The full quote

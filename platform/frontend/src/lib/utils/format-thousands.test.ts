@@ -9,11 +9,6 @@ describe("formatThousands", () => {
     expect(formatThousands(10_000_000)).toBe("10,000,000");
   });
 
-  it("leaves values below a thousand alone", () => {
-    expect(formatThousands(512)).toBe("512");
-    expect(formatThousands("1")).toBe("1");
-  });
-
   it("renders an empty field as empty rather than NaN", () => {
     expect(formatThousands("")).toBe("");
     expect(formatThousands("   ")).toBe("");

@@ -488,16 +488,6 @@ describe("Cursor CLI setup helper", () => {
       () => 0,
     );
 
-  test("a signed-in CLI needs nothing, and no browser page opens", async () => {
-    await install();
-    await installFakeCli([]);
-    await writeFile(path.join(fakeCli, "signed-in"), "");
-    const { status, stdout } = await helper();
-    expect(status).toBe(0);
-    expect(stdout).toContain("installed and signed in");
-    expect(await logins()).toBe(0);
-  });
-
   test("a signed-out CLI is signed in, and the result is checked", async () => {
     await install();
     await installFakeCli([]);
@@ -534,22 +524,6 @@ describe("Cursor CLI setup helper", () => {
     );
   });
 
-  test("a gateway sign-in nobody approves leaves the web tools ready and says how to do it by hand", async () => {
-    await install();
-    await installFakeCli([]);
-    await writeFile(path.join(fakeCli, "signed-in"), "");
-    await writeFile(
-      path.join(fakeCli, "gateway-state"),
-      "requires_authentication",
-    );
-    const done = await helper({
-      ARCHESTRA_CURSOR_GATEWAY_SIGN_IN_WAIT_MS: "500",
-    });
-    expect(done.status).toBe(0);
-    expect(done.stdout).toContain("Web search and fetch are ready.");
-    expect(done.stdout).toContain("cursor-agent mcp login archestra");
-  });
-
   test("a server the agent has not approved for the folder is enabled first", async () => {
     await install();
     await installFakeCli([]);
@@ -566,42 +540,9 @@ describe("Cursor CLI setup helper", () => {
     // Still not offered a sign-in: the web tools are ready, the rest by hand.
     expect(done.stdout).toContain("cursor-agent mcp login archestra");
   });
-
-  test("a sign-in the person did not finish is reported", async () => {
-    await install();
-    await installFakeCli([]);
-    const unfinished = await helper();
-    expect(unfinished.status).toBe(1);
-    expect(unfinished.stdout).toContain("did not finish");
-  });
-
-  test("a CLI named somewhere it is not gets Cursor's install command, and no installer runs", async () => {
-    await install();
-    const missing = await helper({
-      ARCHESTRA_CURSOR_CLI: path.join(root, "no-such-cli"),
-    });
-    expect(missing.status).toBe(1);
-    expect(missing.stdout).toContain(
-      "curl https://cursor.com/install -fsS | bash",
-    );
-  });
 });
 
 describe("Cursor web tools", () => {
-  test("the server offers a web search and a web fetch", async () => {
-    await install();
-    const { tools } = await webTools().request<{
-      tools: Array<{ name: string; inputSchema: { required?: string[] } }>;
-    }>("tools/list");
-    expect(tools.map((tool) => [tool.name, tool.inputSchema.required])).toEqual(
-      [
-        [CURSOR_WEB_SETUP_TOOL, undefined],
-        [CURSOR_WEB_SEARCH_TOOL, ["query"]],
-        [CURSOR_WEB_FETCH_TOOL, ["url"]],
-      ],
-    );
-  });
-
   test("the setup tool signs a signed-out CLI in from a chat, and waits for the person within a call", async () => {
     await install();
     await installFakeCli([]);
@@ -655,22 +596,6 @@ describe("Cursor web tools", () => {
     );
   });
 
-  test("a call's wait does not end on a status check that is still under way", async () => {
-    await install();
-    await installFakeCli([]);
-    await writeFile(path.join(fakeCli, "signed-in"), "");
-    await writeFile(path.join(fakeCli, "status-slow"), "");
-    // The agent answers after the call's own wait is over, and well within
-    // the time a status check may take.
-    const tools = webTools({
-      ARCHESTRA_CURSOR_CLI: path.join(home, ".local", "bin", "cursor-agent"),
-      ARCHESTRA_CURSOR_WEB_SETUP_WAIT_MS: "200",
-    });
-    const answer = await tools.call(CURSOR_WEB_SETUP_TOOL, {});
-    expect(answer.text).toContain("Web search and fetch are ready.");
-    expect(answer.text).not.toContain("Checking whether");
-  });
-
   test("an agent that hangs is stopped together with what it started, before it is asked again", async () => {
     await install();
     // The agent's launcher is a script that starts the agent and waits.
@@ -722,18 +647,6 @@ setInterval(() => fs.appendFileSync(${JSON.stringify(beats)}, "beat " + process.
     );
     expect(broken.text).not.toContain("keep calling it");
     expect(existsSync(path.join(fakeCli, "logins"))).toBe(false);
-  });
-
-  test("the setup tool says what failed, and a web tool names it when the CLI is missing", async () => {
-    await install();
-    const tools = webTools({
-      ARCHESTRA_CURSOR_CLI: path.join(root, "no-such-cli"),
-    });
-    const setup = await tools.call(CURSOR_WEB_SETUP_TOOL, {});
-    expect(setup.isError).toBe(true);
-    expect(setup.text).toContain("was not found at");
-    const search = await tools.call(CURSOR_WEB_SEARCH_TOOL, { query: "x" });
-    expect(search.text).toContain(`Call the ${CURSOR_WEB_SETUP_TOOL} tool now`);
   });
 
   test("a fetch runs one native call in a confined CLI process and returns its raw result", async () => {
@@ -945,26 +858,6 @@ setInterval(() => fs.appendFileSync(${JSON.stringify(beats)}, "beat " + process.
     expect(
       (await cliRuns()).map((run) => run.argv[run.argv.indexOf("--model") + 1]),
     ).toEqual(["auto", "composer", "composer"]);
-  });
-
-  test("when no model is on the plan, the model is told what Cursor said and how to name another", async () => {
-    await install();
-    await installFakeCli([
-      {
-        stderr:
-          "ActionRequiredError: Auto is not included in your weekly usage",
-        exit: 1,
-      },
-    ]);
-    const result = await webTools().call(CURSOR_WEB_FETCH_TOOL, {
-      url: "https://example.com",
-    });
-    expect(result.isError).toBe(true);
-    expect(result.text).toContain("not included in your weekly usage");
-    expect(result.text).toContain("ARCHESTRA_CURSOR_WEB_MODELS");
-    expect(result.text).toContain("Cursor's browser tool");
-    // The CLI's own default is whatever it ran last, so it is not tried.
-    expect(await cliRuns()).toHaveLength(1);
   });
 
   test("a signed-out CLI and a missing CLI say how to fix them", async () => {

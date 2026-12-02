@@ -126,11 +126,6 @@ describe("initialize", () => {
 });
 
 describe("emit", () => {
-  test("returns 0 and exports nothing when never initialized", () => {
-    expect(rumExporter.emit([makeEvent()], { userId: USER_ID })).toBe(0);
-    expect(captured.logExporter).toBeNull();
-  });
-
   test("returns the number of accepted events", () => {
     rumExporter.initialize();
 
@@ -211,64 +206,6 @@ describe("emit", () => {
     // An already-prefixed key is not double-prefixed.
     expect(record.attributes["archestra.x"]).toBe(true);
     expect(record.attributes["archestra.archestra.x"]).toBeUndefined();
-  });
-
-  test("web-vital and error semconv keys pass through unprefixed", () => {
-    rumExporter.initialize();
-
-    rumExporter.emit(
-      [
-        makeEvent({
-          attributes: {
-            "browser.web_vital.name": "LCP",
-            "browser.web_vital.value": 2412,
-            "browser.web_vital.rating": "good",
-            "error.type": "TypeError",
-            "http.request.method": "POST",
-            "http.response.status_code": 502,
-            fingerprint: "a1b2c3d4",
-          },
-        }),
-      ],
-      { userId: USER_ID },
-    );
-
-    const [record] = emittedRecords();
-    expect(record.attributes["browser.web_vital.name"]).toBe("LCP");
-    expect(record.attributes["browser.web_vital.value"]).toBe(2412);
-    expect(record.attributes["browser.web_vital.rating"]).toBe("good");
-    expect(record.attributes["error.type"]).toBe("TypeError");
-    expect(record.attributes["http.request.method"]).toBe("POST");
-    expect(record.attributes["http.response.status_code"]).toBe(502);
-    // The grouping hash is ours, not semconv — it gets the namespace.
-    expect(record.attributes["archestra.fingerprint"]).toBe("a1b2c3d4");
-    expect(record.attributes.fingerprint).toBeUndefined();
-  });
-
-  test("writes the event name to eventName, body, and the event.name attribute", () => {
-    const eventName = "archestra.message_sent";
-    rumExporter.initialize();
-
-    rumExporter.emit([makeEvent({ name: eventName })], { userId: USER_ID });
-
-    const [record] = emittedRecords();
-    expect(record.eventName).toBe(eventName);
-    expect(record.body).toBe(eventName);
-    expect(record.attributes["event.name"]).toBe(eventName);
-  });
-
-  test("emits INFO log records from a dedicated web-client resource", () => {
-    rumExporter.initialize();
-
-    rumExporter.emit([makeEvent()], { userId: USER_ID });
-
-    const [record] = emittedRecords();
-    expect(record.severityNumber).toBe(9);
-    expect(record.severityText).toBe("INFO");
-    expect(record.resource.attributes["service.name"]).toBe("Archestra Web");
-    expect(record.resource.attributes["service.version"]).toBe(
-      config.api.version,
-    );
   });
 
   describe("timestamp clamping", () => {

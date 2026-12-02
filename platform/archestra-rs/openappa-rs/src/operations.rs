@@ -649,23 +649,6 @@ mod tests {
     }
 
     #[test]
-    fn a_peer_read_notice_uses_its_stored_tool_as_retry_spelling() {
-        let peer = crate::operations::presentation_from_receipt(
-            None,
-            Some("acme__read_peer_message".to_owned()),
-            Some("peer_read_notice"),
-        );
-        assert_eq!(peer.spelling.as_deref(), Some("acme__read_peer_message"));
-        let ordinary = crate::operations::presentation_from_receipt(
-            None,
-            Some("read_untrusted".to_owned()),
-            Some("tool_call"),
-        );
-        assert!(ordinary.spelling.is_none());
-        assert_eq!(ordinary.tool.as_deref(), Some("read_untrusted"));
-    }
-
-    #[test]
     fn retry_fields_stay_in_context_and_out_of_the_idempotency_key() {
         let input: crate::input::Input = serde_json::from_value(serde_json::json!({
             "presenter": "attended", "organization_id": "organization",

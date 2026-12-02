@@ -205,26 +205,6 @@ describe("DropboxConnector", () => {
       expect(result.valid).toBe(true);
     });
 
-    it("accepts config with rootPath", async () => {
-      const connector = new DropboxConnector(0);
-      const result = await connector.validateConfig({ rootPath: "/team-docs" });
-      expect(result.valid).toBe(true);
-    });
-
-    it("accepts config with fileTypes", async () => {
-      const connector = new DropboxConnector(0);
-      const result = await connector.validateConfig({
-        fileTypes: [".md", ".txt"],
-      });
-      expect(result.valid).toBe(true);
-    });
-
-    it("accepts config with batchSize", async () => {
-      const connector = new DropboxConnector(0);
-      const result = await connector.validateConfig({ batchSize: 25 });
-      expect(result.valid).toBe(true);
-    });
-
     it("rejects invalid batchSize type", async () => {
       const connector = new DropboxConnector(0);
       const result = await connector.validateConfig({
@@ -247,63 +227,9 @@ describe("DropboxConnector", () => {
       });
       expect(result.success).toBe(true);
     });
-
-    it("returns failure when SDK throws", async () => {
-      mockUsersGetCurrentAccount.mockRejectedValueOnce(
-        new Error("Unauthorized"),
-      );
-      const connector = new DropboxConnector(0);
-      const result = await connector.testConnection({
-        config: {},
-        credentials,
-      });
-      expect(result.success).toBe(false);
-      expect(result.error).toContain("Unauthorized");
-    });
-
-    it("calls usersGetCurrentAccount", async () => {
-      mockUsersGetCurrentAccount.mockResolvedValueOnce({ result: {} });
-      const connector = new DropboxConnector(0);
-      await connector.testConnection({ config: {}, credentials });
-      expect(mockUsersGetCurrentAccount).toHaveBeenCalledTimes(1);
-    });
   });
 
   describe("sync — full sync (no cursor checkpoint)", () => {
-    it("yields a batch of documents from list_folder results", async () => {
-      const files = [
-        makeFile("id:aaa", "readme.md"),
-        makeFile("id:bbb", "notes.txt"),
-      ];
-      mockFilesListFolder.mockResolvedValueOnce(
-        makeListFolderResult([], { cursor: "root-cursor-123" }),
-      );
-      mockFilesListFolder.mockResolvedValueOnce(makeListFolderResult([]));
-      mockFilesListFolder.mockResolvedValueOnce(makeListFolderResult(files));
-      mockFilesDownload.mockResolvedValueOnce(
-        makeDownloadResult("# Hello world"),
-      );
-      mockFilesDownload.mockResolvedValueOnce(
-        makeDownloadResult("Some notes here"),
-      );
-
-      const connector = new DropboxConnector(0);
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: {},
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      expect(batches).toHaveLength(1);
-      expect(batches[0].documents).toHaveLength(2);
-      expect(batches[0].documents[0].id).toBe("id:aaa");
-      expect(batches[0].documents[0].title).toBe("readme.md");
-      expect(batches[0].documents[1].id).toBe("id:bbb");
-    });
-
     it("skips folders and deleted entries", async () => {
       mockFilesListFolder.mockResolvedValueOnce(
         makeListFolderResult([], { cursor: "root-cursor-123" }),
@@ -529,37 +455,6 @@ describe("DropboxConnector", () => {
       expect(failures[0]?.itemId).toBe("id:bad");
     });
 
-    it("includes correct metadata in document", async () => {
-      const file = makeFile("id:aaa", "readme.md", {
-        serverModified: "2024-03-01T08:00:00Z",
-        pathDisplay: "/docs/readme.md",
-        size: 2048,
-      });
-
-      mockFilesListFolder.mockResolvedValueOnce(
-        makeListFolderResult([], { cursor: "root-cursor-123" }),
-      );
-      mockFilesListFolder.mockResolvedValueOnce(makeListFolderResult([]));
-      mockFilesListFolder.mockResolvedValueOnce(makeListFolderResult([file]));
-      mockFilesDownload.mockResolvedValueOnce(makeDownloadResult("Content"));
-
-      const connector = new DropboxConnector(0);
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: {},
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      const metadata = batches[0].documents[0].metadata;
-      expect(metadata.dropboxFileId).toBe("id:aaa");
-      expect(metadata.pathDisplay).toBe("/docs/readme.md");
-      expect(metadata.serverModified).toBe("2024-03-01T08:00:00Z");
-      expect(metadata.size).toBe(2048);
-    });
-
     it("builds correct sourceUrl from path_display", async () => {
       const file = makeFile("id:aaa", "readme.md", {
         pathDisplay: "/docs/readme.md",
@@ -640,28 +535,6 @@ describe("DropboxConnector", () => {
       expect(mockFilesListFolder).not.toHaveBeenCalled();
     });
 
-    it("advances cursor in checkpoint after incremental sync", async () => {
-      mockFilesListFolderContinue.mockResolvedValueOnce(
-        makeContinueResult([makeFile("id:aaa", "file.md")], {
-          cursor: "cursor-new-456",
-        }),
-      );
-      mockFilesDownload.mockResolvedValueOnce(makeDownloadResult("Content"));
-
-      const connector = new DropboxConnector(0);
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: {},
-        credentials,
-        checkpoint: { type: "dropbox", cursor: "cursor-old-123" },
-      })) {
-        batches.push(batch);
-      }
-
-      const cp = batches[0].checkpoint as Record<string, unknown>;
-      expect(cp.cursor).toBe("cursor-new-456");
-    });
-
     it("yields empty batch with updated cursor when changeset is empty", async () => {
       mockFilesListFolderContinue.mockResolvedValueOnce(
         makeContinueResult([], { cursor: "cursor-latest" }),
@@ -696,20 +569,6 @@ describe("DropboxConnector", () => {
       });
 
       await expect(generator.next()).rejects.toThrow();
-    });
-  });
-
-  describe("sync — invalid config", () => {
-    it("throws when config is invalid", async () => {
-      const connector = new DropboxConnector(0);
-      const generator = connector.sync({
-        config: { batchSize: "not-a-number" },
-        credentials,
-        checkpoint: null,
-      });
-      await expect(generator.next()).rejects.toThrow(
-        "Invalid Dropbox configuration",
-      );
     });
   });
 

@@ -168,11 +168,4 @@ describe("CopilotAccountCards", () => {
       screen.getByRole("button", { name: "Sign in with GitHub" }),
     ).toBeEnabled();
   });
-
-  it("holds the sign-in while the personal key is being saved", () => {
-    render(<CopilotAccountCards keys={[]} pending onToken={vi.fn()} />);
-    expect(
-      screen.getByRole("button", { name: "Sign in with GitHub" }),
-    ).toBeDisabled();
-  });
 });

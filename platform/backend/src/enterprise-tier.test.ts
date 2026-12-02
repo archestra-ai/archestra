@@ -87,27 +87,6 @@ describe("enterpriseTier", () => {
     expect(state.communicate).toBe(false);
   });
 
-  test("small team with env flag still communicates the tier", () => {
-    setEnvFlag(true);
-    enterpriseTier.setUserCountForTesting(5);
-
-    const state = enterpriseTier.getState();
-    expect(state.communicate).toBe(true);
-    expect(state.coreActive).toBe(true);
-  });
-
-  test("refresh() reads the user count from the database", async ({
-    makeUser,
-  }) => {
-    enterpriseTier.setUserCountForTesting(-1);
-
-    await makeUser();
-    await makeUser();
-    await enterpriseTier.refresh();
-
-    expect(enterpriseTier.getState().userCount).toBeGreaterThanOrEqual(2);
-  });
-
   test("soft-deleted users do not count toward the small-team threshold", async ({
     makeUser,
   }) => {

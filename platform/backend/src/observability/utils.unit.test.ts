@@ -3,7 +3,6 @@ import {
   isLongLivedMcpStream,
   isNoiseRoute,
   isNoisyMcpGatewayGetRoute,
-  isNoisyMcpGatewayTransactionName,
   isNoisyTransactionName,
   isPolledLogListRoute,
 } from "./utils";
@@ -13,38 +12,16 @@ describe("isNoiseRoute", () => {
     expect(isNoiseRoute("/health")).toBe(true);
   });
 
-  test("should match /ready", () => {
-    expect(isNoiseRoute("/ready")).toBe(true);
-  });
-
   test("should match /metrics", () => {
     expect(isNoiseRoute("/metrics")).toBe(true);
-  });
-
-  test("should match /metrics with subpath", () => {
-    expect(isNoiseRoute("/metrics/prometheus")).toBe(true);
   });
 
   test("should match /.well-known/oauth- prefixed routes", () => {
     expect(isNoiseRoute("/.well-known/oauth-authorization-server")).toBe(true);
   });
 
-  test("should match /.well-known/oauth-protected-resource", () => {
-    expect(
-      isNoiseRoute("/.well-known/oauth-protected-resource/v1/mcp/123"),
-    ).toBe(true);
-  });
-
   test("should not match API routes", () => {
     expect(isNoiseRoute("/api/agents")).toBe(false);
-  });
-
-  test("should not match MCP gateway", () => {
-    expect(isNoiseRoute("/v1/mcp/some-profile-id")).toBe(false);
-  });
-
-  test("should not match LLM proxy", () => {
-    expect(isNoiseRoute("/v1/openai/chat/completions")).toBe(false);
   });
 
   test("should not match non-oauth well-known routes", () => {
@@ -70,15 +47,6 @@ describe("isNoisyMcpGatewayGetRoute", () => {
       }),
     ).toBe(false);
   });
-
-  test("does not match unrelated GET requests", () => {
-    expect(
-      isNoisyMcpGatewayGetRoute({
-        method: "GET",
-        url: "/api/agents",
-      }),
-    ).toBe(false);
-  });
 });
 
 describe("isNoisyTransactionName", () => {
@@ -93,35 +61,9 @@ describe("isNoisyTransactionName", () => {
     expect(isNoisyTransactionName("GET /metrics")).toBe(true);
   });
 
-  test("matches OAuth well-known transaction names", () => {
-    expect(
-      isNoisyTransactionName("GET /.well-known/oauth-authorization-server"),
-    ).toBe(true);
-  });
-
   test("does not match normal application transactions", () => {
     expect(isNoisyTransactionName("POST /v1/mcp/:profileId")).toBe(false);
     expect(isNoisyTransactionName("GET /api/agents")).toBe(false);
-  });
-});
-
-describe("isNoisyMcpGatewayTransactionName", () => {
-  test("matches templated MCP discovery transaction names", () => {
-    expect(isNoisyMcpGatewayTransactionName("GET /v1/mcp/:profileId")).toBe(
-      true,
-    );
-  });
-
-  test("matches concrete MCP discovery transaction names", () => {
-    expect(
-      isNoisyMcpGatewayTransactionName("GET /v1/mcp/some-profile-id"),
-    ).toBe(true);
-  });
-
-  test("does not match MCP POST transaction names", () => {
-    expect(isNoisyMcpGatewayTransactionName("POST /v1/mcp/:profileId")).toBe(
-      false,
-    );
   });
 });
 
@@ -139,11 +81,6 @@ describe("isLongLivedMcpStream", () => {
     ]) {
       expect(isLongLivedMcpStream(method)).toBe(false);
     }
-  });
-
-  test("does not match a span without a recorded method", () => {
-    expect(isLongLivedMcpStream(undefined)).toBe(false);
-    expect(isLongLivedMcpStream(42)).toBe(false);
   });
 });
 

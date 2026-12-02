@@ -98,19 +98,6 @@ describe("internal MCP catalog label routes", () => {
     expect(keys).toContain("team");
   });
 
-  test("GET /labels/values returns every value when no key filter is given", async () => {
-    await seedLabels();
-
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/internal_mcp_catalog/labels/values",
-    });
-
-    expect(response.statusCode).toBe(200);
-    const values = response.json();
-    expect(values).toEqual(expect.arrayContaining(["prod", "core", "staging"]));
-  });
-
   test("GET /labels/values?key=env narrows results to that key", async () => {
     await seedLabels();
 

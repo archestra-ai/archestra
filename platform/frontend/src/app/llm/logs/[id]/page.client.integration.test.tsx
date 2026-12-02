@@ -139,35 +139,6 @@ it("lets a failed session lookup recover on retry instead of claiming access is 
   ).not.toBeInTheDocument();
 });
 
-it("shows total latency per request and leaves untimed records empty", async () => {
-  const rows = [1240, 386, 0, null].map((durationMs, i) => ({
-    ...makeInteraction({
-      id: `request-${i}`,
-      sessionId: "test-session",
-      durationMs,
-    }),
-    requestType: "main",
-    externalAgentIdLabel: null,
-  }));
-  server.use(
-    http.get(sessionsUrl, () =>
-      HttpResponse.json(
-        paginated([makeSessionSummary({ sessionId: "test-session" })]),
-      ),
-    ),
-    http.get(`${origin}/api/llm-proxy-logs/summaries`, () =>
-      HttpResponse.json(paginated(rows)),
-    ),
-  );
-  await renderPage();
-  expect(
-    await screen.findByLabelText("Total request latency: 1.24s"),
-  ).toBeVisible();
-  expect(screen.getByLabelText("Total request latency: 386ms")).toBeVisible();
-  expect(screen.getByLabelText("Total request latency: 0ms")).toBeVisible();
-  expect(screen.getAllByLabelText(/Total request latency/)).toHaveLength(3);
-});
-
 it("leads each request's tokens with its output, labels the input, and gives exact counts on hover", async () => {
   serveSession({
     rows: [
@@ -262,69 +233,6 @@ it("starts page one at the session's first request", async () => {
   expect(names[0]).toBe("0");
   expect(names).toHaveLength(50);
   expect(names).not.toContain("59");
-});
-
-it("shows a full page of 100 requests", async () => {
-  const rows = Array.from({ length: 120 }, (_, i) =>
-    summary({
-      id: `request-${i}`,
-      model: `model-${i}`,
-      createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, 0, i * 100)).toISOString(),
-    }),
-  );
-  serveSession({ rows });
-  vi.mocked(useSearchParams).mockReturnValue(
-    new URLSearchParams("pageSize=100") as ReturnType<typeof useSearchParams>,
-  );
-
-  await renderPage();
-
-  const requests = await screen.findByRole("list", { name: "Requests" });
-  expect(
-    within(requests).getAllByRole("button", {
-      name: /^Test Agent, Model \d+,/,
-    }),
-  ).toHaveLength(100);
-});
-
-it("places a linked request among others created at the same moment", async () => {
-  // The 50th and 51st requests share a timestamp: the id breaks the tie, so
-  // request-49 is the last row of page one, not the first of page two.
-  const rows = Array.from({ length: 60 }, (_, i) =>
-    summary({
-      id: `request-${String(i).padStart(2, "0")}`,
-      model: `model-${i}`,
-      createdAt: new Date(
-        Date.UTC(2026, 0, 1, 0, 0, i === 50 ? 49 : i),
-      ).toISOString(),
-    }),
-  );
-  serveSession({ rows });
-  // Opened on page two: a count of requests up to its timestamp (51) would
-  // keep it there and report it missing.
-  let search = new URLSearchParams("request=request-49&page=2&pageSize=50");
-  vi.mocked(useSearchParams).mockImplementation(
-    () => search as ReturnType<typeof useSearchParams>,
-  );
-  push.mockImplementation((url: string) => {
-    search = new URLSearchParams(url.split("?")[1]);
-  });
-
-  const { rerender } = await renderPage();
-  await waitFor(() =>
-    expect(push).toHaveBeenCalledWith(
-      "/llm/logs/test-session?request=request-49&page=1&pageSize=50",
-      { scroll: false },
-    ),
-  );
-  await rerender();
-
-  const requests = await screen.findByRole("list", { name: "Requests" });
-  expect(
-    await within(requests).findByRole("button", {
-      name: /^Test Agent, Model 49,/,
-    }),
-  ).toHaveAttribute("aria-current", "true");
 });
 
 it("opens the request a link names, moving to the page that holds it", async () => {

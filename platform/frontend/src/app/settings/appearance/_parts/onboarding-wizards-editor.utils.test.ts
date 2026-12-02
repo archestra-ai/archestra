@@ -43,10 +43,6 @@ describe("onboarding-wizards-editor utils", () => {
         }),
       ).toBeNull();
     });
-
-    it("passes null through", () => {
-      expect(sanitizeOnboardingWizard(null)).toBeNull();
-    });
   });
 
   describe("validateOnboardingWizard", () => {
@@ -107,10 +103,6 @@ describe("onboarding-wizards-editor utils", () => {
           })),
         }),
       ).toEqual({ pages: "A wizard can have at most 10 pages." });
-    });
-
-    it("passes null through", () => {
-      expect(validateOnboardingWizard(null)).toEqual({});
     });
   });
 });

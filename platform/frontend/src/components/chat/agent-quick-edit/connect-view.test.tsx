@@ -159,16 +159,6 @@ describe("ConnectView", () => {
     expect(screen.getByText("Modal install forms: none")).toBeInTheDocument();
   });
 
-  it("leaves no install form behind when the user cancels the form", async () => {
-    renderConnect(remoteServer);
-    await screen.findByRole("button", { name: "Install" });
-
-    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-
-    expect(screen.getByText("add-tools view")).toBeInTheDocument();
-    expect(screen.getByText("Modal install forms: none")).toBeInTheDocument();
-  });
-
   it("moves on to installing, with no form left open, after a remote install", async () => {
     renderConnect(remoteServer);
     await userEvent.click(

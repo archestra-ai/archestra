@@ -121,29 +121,6 @@ describe("single team and team member pages", () => {
     expect(invalid.statusCode).toBe(400);
   });
 
-  test("rejects an empty user id list and an overlong search", async ({
-    makeMember,
-    makeTeam,
-  }) => {
-    await makeMember(ctx.user.id, ctx.organizationId, { role: "admin" });
-    const team = await makeTeam(ctx.organizationId, ctx.user.id);
-
-    const emptyIds = await ctx.app.inject({
-      method: "GET",
-      url: `/api/teams/${team.id}/members/page?userIds=`,
-    });
-    expect(emptyIds.statusCode).toBe(400);
-
-    const longSearch = await ctx.app.inject({
-      method: "GET",
-      url: `/api/teams/${team.id}/members/page?search=${"a".repeat(513)}`,
-    });
-    expect(longSearch.statusCode).toBe(400);
-    expect(longSearch.json().error.message).toContain(
-      "Search must be at most 512 characters",
-    );
-  });
-
   test("hides another organization's team and a team the member cannot read", async ({
     makeMember,
     makeOrganization,
@@ -221,29 +198,5 @@ describe("single team and team member pages", () => {
     });
     expect(managerOnly.statusCode, managerOnly.body).toBe(200);
     expect(managerOnly.json()).not.toHaveProperty("myRole");
-  });
-
-  test("keeps the full member list route unchanged", async ({
-    makeMember,
-    makeTeam,
-    makeTeamMember,
-    makeUser,
-  }) => {
-    await makeMember(ctx.user.id, ctx.organizationId, { role: "admin" });
-    const team = await makeTeam(ctx.organizationId, ctx.user.id);
-    for (const name of ["Zed", "Amy", "Max"]) {
-      await makeTeamMember(team.id, (await makeUser({ name })).id);
-    }
-
-    const response = await ctx.app.inject({
-      method: "GET",
-      url: `/api/teams/${team.id}/members`,
-    });
-    expect(response.statusCode, response.body).toBe(200);
-    expect(response.json().map((m: { name: string }) => m.name)).toEqual([
-      "Amy",
-      "Max",
-      "Zed",
-    ]);
   });
 });

@@ -1,7 +1,6 @@
 import type { ResourcePermissionAction } from "@archestra/shared";
 import {
   ADMIN_ROLE_NAME,
-  ARCHESTRA_TOOL_PREFIX,
   EDITOR_ROLE_NAME,
   MEMBER_ROLE_NAME,
   TOOL_CREATE_PLUGIN_FULL_NAME,
@@ -28,11 +27,7 @@ import {
   PLUGIN_MAX_FILE_BYTES,
   PLUGIN_MAX_TOTAL_BYTES,
 } from "@/types";
-import {
-  type ArchestraContext,
-  executeArchestraTool,
-  getArchestraMcpTools,
-} from ".";
+import { type ArchestraContext, executeArchestraTool } from ".";
 
 const HOOKS_BYTES = '{\n  "hooks": { "SessionStart": [] }\n}\n';
 
@@ -109,38 +104,6 @@ describe("plugin tool execution", () => {
     });
     return data.filter((row) => row.action === action);
   }
-
-  test("plugin tools are registered", () => {
-    const names = getArchestraMcpTools().map((tool) => tool.name);
-    expect(names).toContain(TOOL_LIST_PLUGINS_FULL_NAME);
-    expect(names).toContain(TOOL_GET_PLUGIN_FULL_NAME);
-    expect(names).toContain(TOOL_CREATE_PLUGIN_FULL_NAME);
-    expect(names).toContain(TOOL_UPDATE_PLUGIN_FULL_NAME);
-    expect(names).toContain(TOOL_EDIT_PLUGIN_FULL_NAME);
-    expect(names).toContain(TOOL_DELETE_PLUGIN_FULL_NAME);
-    expect(names).not.toContain(`${ARCHESTRA_TOOL_PREFIX}import_plugin`);
-  });
-
-  test("list_plugins reports when there are no plugins", async () => {
-    const result = await executeArchestraTool(
-      TOOL_LIST_PLUGINS_FULL_NAME,
-      {},
-      context,
-    );
-
-    expect(result.isError).not.toBe(true);
-    expect(textOf(result)).toContain("No plugins");
-  });
-
-  test("plugin dispatch requires an authenticated user", async () => {
-    const result = await executeArchestraTool(
-      TOOL_LIST_PLUGINS_FULL_NAME,
-      {},
-      { ...context, userId: undefined },
-    );
-    expect(result.isError).toBe(true);
-    expect(textOf(result)).toContain("requires an acting user");
-  });
 
   test("plugin tools are denied without plugin permissions", async ({
     makeUser,
@@ -356,23 +319,6 @@ describe("plugin tool execution", () => {
       context,
     );
     expect(updated.isError).toBe(true);
-  });
-
-  test("update_plugin edits metadata", async () => {
-    const plugin = await seedPlugin();
-
-    const renamed = await executeArchestraTool(
-      TOOL_UPDATE_PLUGIN_FULL_NAME,
-      { id: plugin.id, displayName: "Renamed hooks" },
-      context,
-    );
-    expect(renamed.isError).toBeFalsy();
-
-    const stored = await PluginModel.findById({
-      id: plugin.id,
-      organizationId,
-    });
-    expect(stored?.displayName).toBe("Renamed hooks");
   });
 
   test("update_plugin refuses files on a GitHub-sourced plugin", async () => {

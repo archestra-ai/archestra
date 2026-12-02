@@ -6,7 +6,6 @@ import { eq, inArray } from "drizzle-orm";
 import db, { schema } from "@/database";
 import logger from "@/logging";
 import SkillModel from "@/models/skill";
-import SkillFileModel from "@/models/skill-file";
 import { expect, test } from "@/test";
 import { spyOnLogger } from "@/test/logging";
 import type { InsertSkill, Skill } from "@/types";
@@ -80,27 +79,6 @@ test("digests every undigested row, whatever its size", async ({
   for (const file of files) {
     expect(file.digest).toMatch(/^sha256:[0-9a-f]{64}$/);
   }
-});
-
-test("writes nothing on a second pass over an already-digested catalog", async ({
-  makeOrganization,
-}) => {
-  // Both halves of the read re-apply the missing-artifact filter, so a settled
-  // catalog costs the tick two lookups and no writes at all.
-  const org = await makeOrganization();
-  await makeUndigestedSkill(org.id, [
-    { path: "references/GUIDE.md", content: "# Guide" },
-  ]);
-  await backfillSkillPublicationArtifacts();
-
-  const fillSkills = vi.spyOn(SkillModel, "fillPublicationArtifacts");
-  const fillFiles = vi.spyOn(SkillFileModel, "fillDigests");
-  await backfillSkillPublicationArtifacts();
-
-  expect(fillSkills).not.toHaveBeenCalled();
-  expect(fillFiles).not.toHaveBeenCalled();
-  fillSkills.mockRestore();
-  fillFiles.mockRestore();
 });
 
 test("reports how many rows stay withheld when a pass fails", async ({

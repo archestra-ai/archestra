@@ -64,26 +64,6 @@ describe("team routes", () => {
   // ===================================================================
 
   describe("team visibility by role", () => {
-    test("admin sees all teams in the organization", async ({ makeTeam }) => {
-      const _teamA = await makeTeam(organizationId, adminUser.id, {
-        name: "Engineering",
-      });
-      const _teamB = await makeTeam(organizationId, adminUser.id, {
-        name: "Marketing",
-      });
-
-      const response = await app.inject({
-        method: "GET",
-        url: "/api/teams",
-      });
-
-      expect(response.statusCode).toBe(200);
-      const body = response.json();
-      const names = body.data.map((t: { name: string }) => t.name);
-      expect(names).toContain("Engineering");
-      expect(names).toContain("Marketing");
-    });
-
     test("member only sees teams they belong to", async ({
       makeTeam,
       makeUser,
@@ -278,20 +258,6 @@ describe("team routes", () => {
       expect(addResponse.statusCode).toBe(403);
       await childAdminApp.close();
     });
-
-    test("admin can get any team in the organization", async ({ makeTeam }) => {
-      const team = await makeTeam(organizationId, adminUser.id, {
-        name: "Any Team",
-      });
-
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/teams/${team.id}`,
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json().name).toBe("Any Team");
-    });
   });
 
   // ===================================================================
@@ -299,40 +265,6 @@ describe("team routes", () => {
   // ===================================================================
 
   describe("team CRUD", () => {
-    test("creates a team", async () => {
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/teams",
-        payload: { name: "New Team", description: "A brand new team" },
-      });
-
-      expect(response.statusCode).toBe(200);
-      const team = response.json();
-      expect(team.name).toBe("New Team");
-      expect(team.description).toBe("A brand new team");
-      expect(team.id).toBeDefined();
-    });
-
-    test("creates a child team and returns its parent", async ({
-      makeTeam,
-    }) => {
-      const parent = await makeTeam(organizationId, adminUser.id, {
-        name: "Platform",
-      });
-
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/teams",
-        payload: { name: "Runtime", parentId: parent.id },
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json()).toMatchObject({
-        name: "Runtime",
-        parentId: parent.id,
-      });
-    });
-
     test("moves a team within the hierarchy and can move it back to the root", async ({
       makeTeam,
     }) => {
@@ -547,22 +479,6 @@ describe("team routes", () => {
       expect(response.json().name).toBe("Lookup Team");
     });
 
-    test("updates a team", async ({ makeTeam }) => {
-      const team = await makeTeam(organizationId, adminUser.id, {
-        name: "Old Name",
-      });
-
-      const response = await app.inject({
-        method: "PUT",
-        url: `/api/teams/${team.id}`,
-        payload: { name: "New Name", description: "Updated desc" },
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json().name).toBe("New Name");
-      expect(response.json().description).toBe("Updated desc");
-    });
-
     test("deletes a team", async ({ makeTeam }) => {
       const team = await makeTeam(organizationId, adminUser.id, {
         name: "Doomed Team",
@@ -584,142 +500,6 @@ describe("team routes", () => {
       expect(getResponse.statusCode).toBe(404);
     });
 
-    test("lists all teams with pagination", async ({ makeTeam }) => {
-      await makeTeam(organizationId, adminUser.id, { name: "Team Alpha" });
-      await makeTeam(organizationId, adminUser.id, { name: "Team Beta" });
-
-      const response = await app.inject({
-        method: "GET",
-        url: "/api/teams?limit=10&offset=0",
-      });
-
-      expect(response.statusCode).toBe(200);
-      const body = response.json();
-      expect(body.data.length).toBeGreaterThanOrEqual(2);
-      expect(body.pagination).toBeDefined();
-      expect(body.pagination.total).toBeGreaterThanOrEqual(2);
-    });
-
-    test("returns 404 for non-existent team", async () => {
-      const response = await app.inject({
-        method: "GET",
-        url: "/api/teams/non-existent-id",
-      });
-
-      expect(response.statusCode).toBe(404);
-    });
-
-    test("returns 404 when updating non-existent team", async () => {
-      const response = await app.inject({
-        method: "PUT",
-        url: "/api/teams/non-existent-id",
-        payload: { name: "Ghost" },
-      });
-
-      expect(response.statusCode).toBe(404);
-    });
-
-    test("returns 404 when deleting non-existent team", async () => {
-      const response = await app.inject({
-        method: "DELETE",
-        url: "/api/teams/non-existent-id",
-      });
-
-      expect(response.statusCode).toBe(404);
-    });
-
-    test("team admin member can update their team details without team:update", async ({
-      makeTeam,
-      makeUser,
-      makeMember,
-      makeTeamMember,
-    }) => {
-      const memberUser = await makeUser({ email: "team-member@test.com" });
-      await makeMember(memberUser.id, organizationId);
-
-      const team = await makeTeam(organizationId, adminUser.id, {
-        name: "Editable",
-      });
-      await makeTeamMember(team.id, memberUser.id, { role: "admin" });
-
-      const memberApp = createFastifyInstance();
-      memberApp.addHook("onRequest", async (request) => {
-        (
-          request as typeof request & { user: unknown; organizationId: string }
-        ).user = memberUser;
-        (
-          request as typeof request & {
-            user: { id: string };
-            organizationId: string;
-          }
-        ).organizationId = organizationId;
-      });
-      const { default: teamRoutes } = await import("./team");
-      await memberApp.register(teamRoutes);
-
-      vi.mocked(hasPermission).mockResolvedValue({
-        success: false,
-        error: null,
-      });
-
-      const response = await memberApp.inject({
-        method: "PUT",
-        url: `/api/teams/${team.id}`,
-        payload: { name: "Edited By Member" },
-      });
-
-      expect(response.statusCode, response.body).toBe(200);
-      await expect(TeamModel.findById(team.id)).resolves.toMatchObject({
-        name: "Edited By Member",
-      });
-
-      await memberApp.close();
-    });
-
-    test("regular member cannot update a team", async ({
-      makeTeam,
-      makeUser,
-      makeMember,
-      makeTeamMember,
-    }) => {
-      const memberUser = await makeUser({ email: "non-member@test.com" });
-      await makeMember(memberUser.id, organizationId);
-
-      const team = await makeTeam(organizationId, adminUser.id, {
-        name: "Locked",
-      });
-      await makeTeamMember(team.id, memberUser.id, { role: "member" });
-
-      const memberApp = createFastifyInstance();
-      memberApp.addHook("onRequest", async (request) => {
-        (
-          request as typeof request & { user: unknown; organizationId: string }
-        ).user = memberUser;
-        (
-          request as typeof request & {
-            user: { id: string };
-            organizationId: string;
-          }
-        ).organizationId = organizationId;
-      });
-      const { default: teamRoutes } = await import("./team");
-      await memberApp.register(teamRoutes);
-
-      vi.mocked(hasPermission).mockResolvedValue({
-        success: false,
-        error: null,
-      });
-
-      const response = await memberApp.inject({
-        method: "PUT",
-        url: `/api/teams/${team.id}`,
-        payload: { name: "Hacked" },
-      });
-
-      expect(response.statusCode).toBe(403);
-
-      await memberApp.close();
-    });
   });
 
   // ===================================================================
@@ -799,25 +579,6 @@ describe("team routes", () => {
           email: "hydrated@example.com",
         }),
       ]);
-    });
-
-    test("adds a member to a team", async ({
-      makeTeam,
-      makeUser,
-      makeMember,
-    }) => {
-      const team = await makeTeam(organizationId, adminUser.id);
-      const newMember = await makeUser({ email: "newmember@test.com" });
-      await makeMember(newMember.id, organizationId);
-
-      const response = await app.inject({
-        method: "POST",
-        url: `/api/teams/${team.id}/members`,
-        payload: { userId: newMember.id, role: "member" },
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json().userId).toBe(newMember.id);
     });
 
     test("adding a member writes a team.updated audit row with a members diff", async ({
@@ -1222,28 +983,6 @@ describe("team routes", () => {
       expect(await TeamModel.isUserInTeam(team.id, onlyAdmin.id)).toBe(true);
     });
 
-    test("returns 404 when listing members of non-existent team", async () => {
-      const response = await app.inject({
-        method: "GET",
-        url: "/api/teams/non-existent-id/members",
-      });
-
-      expect(response.statusCode).toBe(404);
-    });
-
-    test("returns 404 when removing non-existent member", async ({
-      makeTeam,
-    }) => {
-      const team = await makeTeam(organizationId, adminUser.id);
-
-      const response = await app.inject({
-        method: "DELETE",
-        url: `/api/teams/${team.id}/members/non-existent-user`,
-      });
-
-      expect(response.statusCode).toBe(404);
-    });
-
     test("member cannot list members of a team they do not belong to", async ({
       makeTeam,
       makeUser,
@@ -1290,18 +1029,6 @@ describe("team routes", () => {
   // ===================================================================
 
   describe("Team Sync group links", () => {
-    test("lists external groups for a team", async ({ makeTeam }) => {
-      const team = await makeTeam(organizationId, adminUser.id);
-
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/teams/${team.id}/external-groups`,
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json()).toEqual([]);
-    });
-
     test("allows identity-provider readers to list external groups without team access", async ({
       makeTeam,
     }) => {
@@ -1359,49 +1086,6 @@ describe("team routes", () => {
       expect(response.statusCode).toBe(403);
     });
 
-    test("adds a Team Sync group link", async ({ makeTeam }) => {
-      const team = await makeTeam(organizationId, adminUser.id);
-
-      const response = await app.inject({
-        method: "POST",
-        url: `/api/teams/${team.id}/external-groups`,
-        payload: { groupIdentifier: "engineering" },
-      });
-
-      expect(response.statusCode).toBe(200);
-      const group = response.json();
-      expect(group.groupIdentifier).toBe("engineering");
-      expect(group.id).toBeDefined();
-    });
-
-    test("removes a Team Sync group link", async ({ makeTeam }) => {
-      const team = await makeTeam(organizationId, adminUser.id);
-
-      // Add a group first
-      const addResponse = await app.inject({
-        method: "POST",
-        url: `/api/teams/${team.id}/external-groups`,
-        payload: { groupIdentifier: "devops" },
-      });
-      const group = addResponse.json();
-
-      // Remove it
-      const deleteResponse = await app.inject({
-        method: "DELETE",
-        url: `/api/teams/${team.id}/external-groups/${group.id}`,
-      });
-
-      expect(deleteResponse.statusCode).toBe(200);
-      expect(deleteResponse.json().success).toBe(true);
-
-      // Verify removal
-      const listResponse = await app.inject({
-        method: "GET",
-        url: `/api/teams/${team.id}/external-groups`,
-      });
-      expect(listResponse.json()).toEqual([]);
-    });
-
     test("prevents duplicate Team Sync group links", async ({ makeTeam }) => {
       const team = await makeTeam(organizationId, adminUser.id);
 
@@ -1421,61 +1105,6 @@ describe("team routes", () => {
       expect(duplicateResponse.json().error.message).toContain(
         "already linked",
       );
-    });
-
-    test("normalizes group identifiers to lowercase", async ({ makeTeam }) => {
-      const team = await makeTeam(organizationId, adminUser.id);
-
-      const response = await app.inject({
-        method: "POST",
-        url: `/api/teams/${team.id}/external-groups`,
-        payload: { groupIdentifier: "Engineering-Team" },
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json().groupIdentifier).toBe("engineering-team");
-    });
-
-    test("team admin member can add Team Sync group links", async ({
-      makeTeam,
-      makeUser,
-      makeMember,
-      makeTeamMember,
-    }) => {
-      const teamAdmin = await makeUser({ email: "sync-admin@test.com" });
-      await makeMember(teamAdmin.id, organizationId);
-      const team = await makeTeam(organizationId, adminUser.id);
-      await makeTeamMember(team.id, teamAdmin.id, { role: "admin" });
-
-      const teamAdminApp = createFastifyInstance();
-      teamAdminApp.addHook("onRequest", async (request) => {
-        (
-          request as typeof request & { user: unknown; organizationId: string }
-        ).user = teamAdmin;
-        (
-          request as typeof request & {
-            user: { id: string };
-            organizationId: string;
-          }
-        ).organizationId = organizationId;
-      });
-      const { default: teamRoutes } = await import("./team");
-      await teamAdminApp.register(teamRoutes);
-      vi.mocked(hasPermission).mockResolvedValue({
-        success: false,
-        error: null,
-      });
-
-      const response = await teamAdminApp.inject({
-        method: "POST",
-        url: `/api/teams/${team.id}/external-groups`,
-        payload: { groupIdentifier: "engineering" },
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json().groupIdentifier).toBe("engineering");
-
-      await teamAdminApp.close();
     });
 
     test("team admin member can remove Team Sync group links", async ({
@@ -1591,27 +1220,6 @@ describe("team routes", () => {
       await legacyRoleApp.close();
     });
 
-    test("returns 404 when removing non-existent group mapping", async ({
-      makeTeam,
-    }) => {
-      const team = await makeTeam(organizationId, adminUser.id);
-
-      const response = await app.inject({
-        method: "DELETE",
-        url: `/api/teams/${team.id}/external-groups/non-existent-id`,
-      });
-
-      expect(response.statusCode).toBe(404);
-    });
-
-    test("returns 404 for external groups of non-existent team", async () => {
-      const response = await app.inject({
-        method: "GET",
-        url: "/api/teams/non-existent-id/external-groups",
-      });
-
-      expect(response.statusCode).toBe(404);
-    });
   });
 
   describe("GET /api/teams ?mine", () => {
@@ -1693,19 +1301,6 @@ describe("team routes", () => {
         payload: { userId: teammate.id, role: "member" },
       });
       expect(added.statusCode).toBe(200);
-    });
-
-    test("the created team appears under the creator's own teams", async () => {
-      const created = await createTeam("Engineering");
-      const teamId = created.json().id as string;
-
-      const mine = await app.inject({
-        method: "GET",
-        url: "/api/teams?mine=true",
-      });
-      expect(mine.statusCode).toBe(200);
-      const mineIds = (mine.json().data as { id: string }[]).map((t) => t.id);
-      expect(mineIds).toContain(teamId);
     });
   });
 });

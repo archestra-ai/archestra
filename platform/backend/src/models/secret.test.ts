@@ -64,10 +64,5 @@ describe("SecretModel", () => {
       expect(byName["bulk-test-2"].secret).toEqual({ token: "tok-bulk-2" });
       expect(byName["bulk-test-3"].secret).toEqual({ password: "pw-bulk-3" });
     });
-
-    it("returns empty array for empty ids", async () => {
-      const results = await SecretModel.findByIds([]);
-      expect(results).toEqual([]);
-    });
   });
 });

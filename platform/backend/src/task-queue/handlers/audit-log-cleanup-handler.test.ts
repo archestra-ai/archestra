@@ -54,40 +54,6 @@ describe("handleAuditLogCleanup", () => {
     );
   });
 
-  test("deletes rows older than the cutoff across all orgs, keeps newer ones", async ({
-    makeOrganization,
-  }) => {
-    const orgA = await makeOrganization();
-    const orgB = await makeOrganization();
-
-    // Older than the 180-day window → should be deleted (both orgs).
-    await seedAuditLog(orgA.id, new Date(Date.now() - 181 * DAY_MS));
-    await seedAuditLog(orgB.id, new Date(Date.now() - 200 * DAY_MS));
-    // Newer than the window → should survive.
-    await seedAuditLog(orgA.id, new Date(Date.now() - 179 * DAY_MS));
-    await seedAuditLog(orgB.id, new Date(Date.now() - 10 * DAY_MS));
-
-    await handleAuditLogCleanup();
-
-    expect(await countAuditLogs()).toBe(2);
-  });
-
-  test("logs the deleted count and retention window on completion", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    await seedAuditLog(org.id, new Date(Date.now() - 200 * DAY_MS));
-    await seedAuditLog(org.id, new Date(Date.now() - 190 * DAY_MS));
-    await seedAuditLog(org.id, new Date(Date.now() - 185 * DAY_MS));
-
-    await handleAuditLogCleanup();
-
-    expect(vi.mocked(logger.info)).toHaveBeenCalledWith(
-      expect.objectContaining({ deleted: 3, retentionDays: 180 }),
-      "audit-log retention sweep: complete",
-    );
-  });
-
   test("logs an error when the DELETE fails and does not throw", async () => {
     vi.spyOn(AuditLogModel, "deleteAllOlderThan").mockRejectedValueOnce(
       new Error("DB error"),

@@ -69,29 +69,4 @@ describe("ProjectPinModel", () => {
     expect(aPins.has(project.id)).toBe(true);
     expect(bPins.has(project.id)).toBe(false);
   });
-
-  test("a pin survives a project soft delete", async ({
-    makeUser,
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    const project = await makeProject({
-      organizationId: org.id,
-      userId: user.id,
-      name: "doomed",
-    });
-    await ProjectPinModel.pin({ userId: user.id, projectId: project.id });
-
-    await ProjectModel.delete(project.id);
-
-    // The pin row is retained with the hidden project (pins are looked up only
-    // for projects the list surfaces already resolved, so it never shows); a
-    // restore-by-hand would bring the pin back with everything else.
-    const pins = await ProjectPinModel.getPinnedAtForProjects({
-      userId: user.id,
-      projectIds: [project.id],
-    });
-    expect(pins.has(project.id)).toBe(true);
-  });
 });

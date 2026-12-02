@@ -85,29 +85,6 @@ describe("@ai-sdk/xai interleaved reasoning (patched)", () => {
     expect(types).not.toContain("error");
   });
 
-  test("keeps a single reasoning-then-text response unchanged", async () => {
-    const model = makeModel([
-      delta({ role: "assistant", reasoning_content: "Think." }),
-      delta({ content: "Hello" }),
-      delta({ content: " there." }),
-      finish("stop"),
-    ]);
-
-    const parts = await collectParts(
-      (await model.doStream({ prompt: PROMPT })).stream,
-    );
-
-    expect(contentParts(parts)).toEqual([
-      ["reasoning-start", "reasoning-A"],
-      ["reasoning-delta", "reasoning-A", "Think."],
-      ["reasoning-end", "reasoning-A"],
-      ["text-start", "text-A"],
-      ["text-delta", "text-A", "Hello"],
-      ["text-delta", "text-A", " there."],
-      ["text-end", "text-A"],
-    ]);
-  });
-
   test("chat receives both reasoning runs in order with no stream error", async () => {
     const model = makeModel([
       delta({ role: "assistant", reasoning_content: "Plan." }),

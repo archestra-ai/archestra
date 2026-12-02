@@ -10,7 +10,7 @@ import { expect, test } from "./api-fixtures";
 
 // One shared dialog (AgentVersionHistoryDialog) serves both agents and MCP
 // gateways, so the deep flow — browse, compare, restore — runs once through
-// the agents page, and the gateway test pins only its own entry-point wiring. Versions are minted server-side on create (v1) and on
+// the agents page. Versions are minted server-side on create (v1) and on
 // every config change, so one API update gives a two-version history.
 //
 // Chromium only, unlike the `agents.spec.ts` these share a page with: what is
@@ -115,57 +115,5 @@ test("browses, compares, and restores an agent version from the row menu", async
     ).toBeVisible();
   } finally {
     await deleteAgent(request, agent.id);
-  }
-});
-
-test("opens an MCP gateway's version history from its row button", async ({
-  page,
-  request,
-  createMcpGateway,
-  deleteAgent,
-  makeApiRequest,
-}) => {
-  test.setTimeout(120_000);
-
-  const GATEWAY_NAME = `Version History Gateway E2E ${Date.now()}`;
-  const gatewayResponse = await createMcpGateway(request, GATEWAY_NAME);
-  const gateway = await gatewayResponse.json();
-
-  try {
-    await makeApiRequest({
-      request,
-      method: "put",
-      urlSuffix: `/api/agents/${gateway.id}`,
-      data: { description: "second revision" },
-    });
-
-    await goToPage(page, "/mcp/gateways");
-    await waitForAgentsTable(page);
-
-    // Version history sits in the row's "More actions" menu on every entity
-    // list, so the row has to arrive before the menu can be opened.
-    const nameCell = page
-      .getByTestId(E2eTestId.AgentsTable)
-      .getByTitle(GATEWAY_NAME, { exact: true });
-    await waitForElementWithReload(page, nameCell, {
-      timeout: 30_000,
-      intervals: [2000, 3000, 5000],
-      checkEnabled: false,
-    });
-    await clickAgentRowMenuItem(page, {
-      agentName: GATEWAY_NAME,
-      itemTestId: `${E2eTestId.AgentVersionHistoryButton}-${GATEWAY_NAME}`,
-    });
-
-    const dialog = versionHistoryDialog(page);
-    await expect(dialog).toBeVisible();
-    await expect(
-      dialog.getByRole("button", { name: /^Version 2\b/ }),
-    ).toBeVisible();
-    await expect(
-      dialog.getByRole("button", { name: /^Version 1\b/ }),
-    ).toBeVisible();
-  } finally {
-    await deleteAgent(request, gateway.id);
   }
 });

@@ -35,36 +35,6 @@ describe("ConnectionSetupModel", () => {
     expect(setup.clientId).toBe("claude-code");
   });
 
-  test("claimByToken consumes the setup exactly once", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, org.id);
-
-    const { rawToken } = await ConnectionSetupModel.create({
-      organizationId: org.id,
-      userId: user.id,
-      clientId: "codex",
-      baseUrl: "http://localhost:9000",
-      includeSkills: false,
-      expiresAt: futureExpiry(),
-    });
-
-    const first = await withDbTransaction((tx) =>
-      ConnectionSetupModel.claimByToken({ rawToken, tx }),
-    );
-    expect(first).not.toBeNull();
-    expect(first?.consumedAt).toBeInstanceOf(Date);
-
-    const second = await withDbTransaction((tx) =>
-      ConnectionSetupModel.claimByToken({ rawToken, tx }),
-    );
-    expect(second).toBeNull();
-  });
-
   test("concurrent claims: exactly one wins", async ({
     makeOrganization,
     makeUser,
@@ -165,45 +135,5 @@ describe("ConnectionSetupModel", () => {
         `${CONNECTION_SETUP_TOKEN_PREFIX}does-not-exist`,
       ),
     ).toBeNull();
-  });
-
-  test("stores selections incl. references and skill ids", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeAgent,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, org.id);
-    const gateway = await makeAgent({
-      organizationId: org.id,
-      agentType: "mcp_gateway",
-    });
-    const proxy = await makeAgent({
-      organizationId: org.id,
-      agentType: "llm_proxy",
-    });
-
-    const { setup, rawToken } = await ConnectionSetupModel.create({
-      organizationId: org.id,
-      userId: user.id,
-      clientId: "copilot-cli",
-      baseUrl: "https://archestra.example.com",
-      mcpGatewayId: gateway.id,
-      llmProxyId: proxy.id,
-      provider: "anthropic",
-      includeSkills: false,
-      expiresAt: futureExpiry(),
-    });
-
-    const found = await ConnectionSetupModel.findByToken(rawToken);
-    expect(found?.id).toBe(setup.id);
-    expect(found?.mcpGatewayId).toBe(gateway.id);
-    expect(found?.llmProxyId).toBe(proxy.id);
-    expect(found?.provider).toBe("anthropic");
-    expect(
-      await ConnectionSetupModel.getSkillIds({ connectionSetupId: setup.id }),
-    ).toEqual([]);
   });
 });

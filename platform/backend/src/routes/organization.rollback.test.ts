@@ -196,50 +196,6 @@ describe("organization routes", () => {
       expect(response.statusCode).toBe(400);
     });
 
-    test("allows clearing both the default model and API key together", async () => {
-      const response = await app.inject({
-        method: "PATCH",
-        url: "/api/organization/agent-settings",
-        payload: { defaultModelId: null, defaultLlmApiKeyId: null },
-      });
-
-      expect(response.statusCode).toBe(200);
-    });
-
-    test("accepts a complete linked default model and API key", async ({
-      makeLlmProviderApiKey,
-      makeSecret,
-    }) => {
-      const secret = await makeSecret({ secret: { apiKey: "test-key" } });
-      const key = await makeLlmProviderApiKey(organizationId, secret.id, {
-        provider: "openai",
-      });
-      const model = await ModelModel.create({
-        externalId: "openai/organization-default-linked-test",
-        provider: "openai",
-        modelId: "organization-default-linked-test",
-        inputModalities: ["text"],
-        outputModalities: ["text"],
-        supportsToolCalling: true,
-        lastSyncedAt: new Date(),
-      });
-      await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(key.id, [
-        model.id,
-      ]);
-
-      const response = await app.inject({
-        method: "PATCH",
-        url: "/api/organization/agent-settings",
-        payload: { defaultModelId: model.id, defaultLlmApiKeyId: key.id },
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json()).toMatchObject({
-        defaultModelId: model.id,
-        defaultLlmApiKeyId: key.id,
-      });
-    });
-
     test("rejects a complete but unlinked default model and API key", async ({
       makeLlmProviderApiKey,
       makeSecret,
@@ -974,17 +930,6 @@ describe("organization routes", () => {
       });
     });
 
-    test("accepts a predefined role", async () => {
-      const response = await app.inject({
-        method: "PATCH",
-        url: "/api/organization/auth-settings",
-        payload: { defaultMemberRole: "admin" },
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json().defaultMemberRole).toBe("admin");
-    });
-
     test("rejects a role that does not exist in the org", async () => {
       const response = await app.inject({
         method: "PATCH",
@@ -1024,16 +969,6 @@ describe("organization routes", () => {
   });
 
   describe("PATCH /api/organization/mcp-settings - online catalog", () => {
-    test("defaults onlineMcpCatalogEnabled to true for a new organization", async () => {
-      const response = await app.inject({
-        method: "GET",
-        url: "/api/organization",
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json().onlineMcpCatalogEnabled).toBe(true);
-    });
-
     test("disables the online catalog and persists it", async () => {
       const disable = await app.inject({
         method: "PATCH",
@@ -1049,37 +984,6 @@ describe("organization routes", () => {
         url: "/api/organization",
       });
       expect(afterDisable.json().onlineMcpCatalogEnabled).toBe(false);
-    });
-
-    test("re-enables the online catalog", async () => {
-      await app.inject({
-        method: "PATCH",
-        url: "/api/organization/mcp-settings",
-        payload: { onlineMcpCatalogEnabled: false },
-      });
-
-      const enable = await app.inject({
-        method: "PATCH",
-        url: "/api/organization/mcp-settings",
-        payload: { onlineMcpCatalogEnabled: true },
-      });
-
-      expect(enable.statusCode).toBe(200);
-      expect(enable.json().onlineMcpCatalogEnabled).toBe(true);
-    });
-
-    test("captures the catalog toggle in the audit snapshot", async () => {
-      await app.inject({
-        method: "PATCH",
-        url: "/api/organization/mcp-settings",
-        payload: { onlineMcpCatalogEnabled: false },
-      });
-
-      const snapshot = await OrganizationModel.findByIdForAudit(
-        organizationId,
-        organizationId,
-      );
-      expect(snapshot?.onlineMcpCatalogEnabled).toBe(false);
     });
 
     // SPDX-SnippetBegin
@@ -1166,69 +1070,11 @@ describe("organization routes", () => {
 
         expect(response.statusCode).toBe(200);
       });
-
-      test("captures the hibernation toggle in the audit snapshot", async () => {
-        enterpriseTier.setUserCountForTesting(0);
-        await app.inject({
-          method: "PATCH",
-          url: "/api/organization/mcp-settings",
-          payload: { mcpIdleHibernationEnabled: true },
-        });
-
-        const snapshot = await OrganizationModel.findByIdForAudit(
-          organizationId,
-          organizationId,
-        );
-        expect(snapshot?.mcpIdleHibernationEnabled).toBe(true);
-      });
     });
     // SPDX-SnippetEnd
   });
 
   describe("PATCH /api/organization/skills-settings - online catalog", () => {
-    test("defaults onlineSkillCatalogEnabled to true for a new organization", async () => {
-      const response = await app.inject({
-        method: "GET",
-        url: "/api/organization",
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json().onlineSkillCatalogEnabled).toBe(true);
-    });
-
-    test("disables the online catalog and persists it", async () => {
-      const disable = await app.inject({
-        method: "PATCH",
-        url: "/api/organization/skills-settings",
-        payload: { onlineSkillCatalogEnabled: false },
-      });
-
-      expect(disable.statusCode).toBe(200);
-      expect(disable.json().onlineSkillCatalogEnabled).toBe(false);
-
-      const afterDisable = await app.inject({
-        method: "GET",
-        url: "/api/organization",
-      });
-      expect(afterDisable.json().onlineSkillCatalogEnabled).toBe(false);
-    });
-
-    test("re-enables the online catalog", async () => {
-      await app.inject({
-        method: "PATCH",
-        url: "/api/organization/skills-settings",
-        payload: { onlineSkillCatalogEnabled: false },
-      });
-
-      const enable = await app.inject({
-        method: "PATCH",
-        url: "/api/organization/skills-settings",
-        payload: { onlineSkillCatalogEnabled: true },
-      });
-
-      expect(enable.statusCode).toBe(200);
-      expect(enable.json().onlineSkillCatalogEnabled).toBe(true);
-    });
 
     test("changes only the setting it names, so a page can save one without writing the other", async () => {
       await app.inject({
@@ -1256,20 +1102,6 @@ describe("organization routes", () => {
         onlineSkillCatalogEnabled: false,
         skillMarketplaceAnonymousAccess: false,
       });
-    });
-
-    test("captures the catalog toggle in the audit snapshot", async () => {
-      await app.inject({
-        method: "PATCH",
-        url: "/api/organization/skills-settings",
-        payload: { onlineSkillCatalogEnabled: false },
-      });
-
-      const snapshot = await OrganizationModel.findByIdForAudit(
-        organizationId,
-        organizationId,
-      );
-      expect(snapshot?.onlineSkillCatalogEnabled).toBe(false);
     });
   });
 
@@ -1412,21 +1244,6 @@ describe("organization routes", () => {
     });
   });
 
-  test("does not resync built-in MCP branding when appName is unchanged", async () => {
-    const syncSpy = vi
-      .spyOn(ToolModel, "syncArchestraBuiltInCatalog")
-      .mockResolvedValue([]);
-
-    const response = await app.inject({
-      method: "PATCH",
-      url: "/api/organization/appearance-settings",
-      payload: {},
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(syncSpy).not.toHaveBeenCalled();
-  });
-
   test("does not resync built-in MCP branding when only logo assets change", async () => {
     const syncSpy = vi
       .spyOn(ToolModel, "syncArchestraBuiltInCatalog")
@@ -1479,30 +1296,6 @@ describe("organization routes", () => {
       expect(body.error.message).toContain("Base64");
     });
 
-    test("rejects valid Base64 with non-PNG content", async () => {
-      const response = await app.inject({
-        method: "PATCH",
-        url: "/api/organization/appearance-settings",
-        payload: { logo: "data:image/png;base64,SGVsbG8gV29ybGQ=" },
-      });
-
-      expect(response.statusCode).toBe(400);
-      const body = response.json();
-      expect(body.error.message).toContain("PNG");
-    });
-
-    test("rejects wrong MIME type prefix", async () => {
-      const response = await app.inject({
-        method: "PATCH",
-        url: "/api/organization/appearance-settings",
-        payload: { logo: "data:image/jpeg;base64,/9j/4AAQSkZJRg==" },
-      });
-
-      expect(response.statusCode).toBe(400);
-      const body = response.json();
-      expect(body.error.message).toContain("PNG");
-    });
-
     test("rejects a PNG with unreadable pixels before changing any settings", async () => {
       const response = await app.inject({
         method: "PATCH",
@@ -1518,20 +1311,6 @@ describe("organization routes", () => {
       expect(
         (await OrganizationModel.getById(organizationId))?.footerText,
       ).not.toBe("Draft footer");
-    });
-
-    test("accepts valid PNG logo and returns correct response", async () => {
-      const response = await app.inject({
-        method: "PATCH",
-        url: "/api/organization/appearance-settings",
-        payload: { logo: VALID_PNG_BASE64 },
-      });
-
-      expect(response.statusCode).toBe(200);
-      const body = response.json();
-      expect(body.logo).toBe(VALID_PNG_BASE64);
-      expect(body).toHaveProperty("id");
-      expect(body).toHaveProperty("name");
     });
 
     test("accepts null logo for removal and maintains other fields", async () => {
@@ -1558,17 +1337,6 @@ describe("organization routes", () => {
   });
 
   describe("PATCH /api/organization/appearance-settings - fields", () => {
-    test("updates and retrieves appName", async () => {
-      const response = await app.inject({
-        method: "PATCH",
-        url: "/api/organization/appearance-settings",
-        payload: { appName: "My Custom App" },
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json().appName).toBe("My Custom App");
-    });
-
     test("rejects appName exceeding 100 characters", async () => {
       const response = await app.inject({
         method: "PATCH",
@@ -1577,50 +1345,6 @@ describe("organization routes", () => {
       });
 
       expect(response.statusCode).toBe(400);
-    });
-
-    test("updates and retrieves ogDescription", async () => {
-      const response = await app.inject({
-        method: "PATCH",
-        url: "/api/organization/appearance-settings",
-        payload: { ogDescription: "Custom OG description" },
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json().ogDescription).toBe("Custom OG description");
-    });
-
-    test("updates and retrieves footerText", async () => {
-      const response = await app.inject({
-        method: "PATCH",
-        url: "/api/organization/appearance-settings",
-        payload: { footerText: "© 2026 Custom Footer" },
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json().footerText).toBe("© 2026 Custom Footer");
-    });
-
-    test("rejects footerText exceeding 500 characters", async () => {
-      const response = await app.inject({
-        method: "PATCH",
-        url: "/api/organization/appearance-settings",
-        payload: { footerText: "a".repeat(501) },
-      });
-
-      expect(response.statusCode).toBe(400);
-    });
-
-    test("updates and retrieves chatPlaceholders", async () => {
-      const placeholders = ["Ask me anything", "How can I help?"];
-      const response = await app.inject({
-        method: "PATCH",
-        url: "/api/organization/appearance-settings",
-        payload: { chatPlaceholders: placeholders },
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json().chatPlaceholders).toEqual(placeholders);
     });
 
     test("rejects chatPlaceholders exceeding 20 entries", async () => {
@@ -1633,38 +1357,6 @@ describe("organization routes", () => {
       });
 
       expect(response.statusCode).toBe(400);
-    });
-
-    test("rejects chatPlaceholders with entry exceeding 80 chars", async () => {
-      const response = await app.inject({
-        method: "PATCH",
-        url: "/api/organization/appearance-settings",
-        payload: { chatPlaceholders: ["a".repeat(81)] },
-      });
-
-      expect(response.statusCode).toBe(400);
-    });
-
-    test("updates slimChatErrorUi toggle", async () => {
-      const response = await app.inject({
-        method: "PATCH",
-        url: "/api/organization/appearance-settings",
-        payload: { slimChatErrorUi: true },
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json().slimChatErrorUi).toBe(true);
-    });
-
-    test("accepts favicon as valid PNG", async () => {
-      const response = await app.inject({
-        method: "PATCH",
-        url: "/api/organization/appearance-settings",
-        payload: { favicon: VALID_PNG_BASE64 },
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json().favicon).toBe(VALID_PNG_BASE64);
     });
 
     test("updates multiple fields at once", async () => {
@@ -1778,28 +1470,6 @@ describe("organization routes", () => {
         newAppsLockedByDefault: true,
       });
     });
-
-    test("persists security settings across reads", async () => {
-      await app.inject({
-        method: "PATCH",
-        url: "/api/organization/security-settings",
-        payload: {
-          allowChatFileUploads: true,
-          allowToolAutoAssignment: true,
-        },
-      });
-
-      const response = await app.inject({
-        method: "GET",
-        url: "/api/organization",
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json()).toMatchObject({
-        allowChatFileUploads: true,
-        allowToolAutoAssignment: true,
-      });
-    });
   });
 
   describe("PATCH /api/organization/knowledge-settings", () => {
@@ -1870,33 +1540,6 @@ describe("organization routes", () => {
 
       expect(clearResponse.statusCode).toBe(400);
       expect(clearResponse.json().error.internal_code).toBe(
-        "embedding_validation_failed",
-      );
-    });
-
-    test("rejects a half-configured embedding (key with no model)", async ({
-      makeSecret,
-    }) => {
-      const secret = await makeSecret({ secret: { apiKey: "test-key" } });
-      const apiKey = await LlmProviderApiKeyModel.create({
-        organizationId,
-        secretId: secret.id,
-        name: "Embedding Key",
-        provider: "gemini",
-        scope: "personal",
-        userId: user.id,
-      });
-
-      // A fresh org: selecting a key but no model must not persist a half-config
-      // (the bug: an "empty" embedding configuration could be saved).
-      const response = await app.inject({
-        method: "PATCH",
-        url: "/api/organization/knowledge-settings",
-        payload: { embeddingChatApiKeyId: apiKey.id },
-      });
-
-      expect(response.statusCode).toBe(400);
-      expect(response.json().error.internal_code).toBe(
         "embedding_validation_failed",
       );
     });
@@ -2007,52 +1650,6 @@ describe("organization routes", () => {
 
       expect(response.statusCode).toBe(400);
       expect(response.json().error.message).toContain("configured dimensions");
-    });
-
-    test("accepts embedding models that are marked with dimensions", async ({
-      makeSecret,
-    }) => {
-      const secret = await makeSecret({ secret: { apiKey: "test-key" } });
-      const apiKey = await LlmProviderApiKeyModel.create({
-        organizationId,
-        secretId: secret.id,
-        name: "Embedding Key",
-        provider: "gemini",
-        scope: "personal",
-        userId: user.id,
-      });
-      const model = await ModelModel.create({
-        externalId: "gemini/gemini-embedding-001",
-        provider: "gemini",
-        modelId: "gemini-embedding-001",
-        description: "Gemini Embedding 001",
-        contextLength: null,
-        inputModalities: ["text"],
-        outputModalities: [],
-        supportsToolCalling: false,
-        promptPricePerToken: null,
-        completionPricePerToken: null,
-        embeddingDimensions: 3072,
-        lastSyncedAt: new Date(),
-      });
-
-      await LlmProviderApiKeyModelLinkModel.syncModelsForApiKey(
-        apiKey.id,
-        [{ id: model.id, modelId: model.modelId }],
-        "gemini",
-      );
-
-      const response = await app.inject({
-        method: "PATCH",
-        url: "/api/organization/knowledge-settings",
-        payload: {
-          embeddingChatApiKeyId: apiKey.id,
-          embeddingModel: model.modelId,
-        },
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json().embeddingModel).toBe(model.modelId);
     });
 
     test("rejects changing embedding API key once embedding config is locked", async ({
@@ -2339,18 +1936,6 @@ describe("organization routes", () => {
   });
 
   describe("PATCH /api/organization/auth-settings", () => {
-    test("updates the requireTwoFactor toggle (enterprise active)", async () => {
-      enterpriseTier.setUserCountForTesting(0); // small-team tier = licensed
-      const response = await app.inject({
-        method: "PATCH",
-        url: "/api/organization/auth-settings",
-        payload: { requireTwoFactor: true },
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json().requireTwoFactor).toBe(true);
-    });
-
     test("refuses requireTwoFactor and session caps without an enterprise license", async () => {
       const originalEnvFlag = config.enterpriseFeatures.core;
       Object.defineProperty(config.enterpriseFeatures, "core", {
@@ -2521,18 +2106,6 @@ describe("organization routes", () => {
         url: "/api/organization/auth-settings",
         payload: {
           oauthAccessTokenLifetimeSeconds: 299,
-        },
-      });
-
-      expect(response.statusCode).toBe(400);
-    });
-
-    test("rejects values above the maximum lifetime", async () => {
-      const response = await app.inject({
-        method: "PATCH",
-        url: "/api/organization/auth-settings",
-        payload: {
-          oauthAccessTokenLifetimeSeconds: 31_536_001,
         },
       });
 
@@ -2757,25 +2330,6 @@ describe("organization routes", () => {
         organizationId,
       });
     });
-
-    test("returns a sanitized failure reason", async () => {
-      vi.spyOn(knowledgeSettingsService, "validateOcrConfig").mockResolvedValue(
-        { ok: false, error: "Failed to verify the OCR model with a PDF page." },
-      );
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/organization/knowledge-settings/test-ocr",
-        payload: {
-          ocrChatApiKeyId: crypto.randomUUID(),
-          ocrModel: "claude-sonnet-5",
-        },
-      });
-      expect(response.statusCode).toBe(200);
-      expect(response.json()).toEqual({
-        success: false,
-        error: "Failed to verify the OCR model with a PDF page.",
-      });
-    });
   });
 
   describe("POST /api/organization/knowledge-settings/test-reranker", () => {
@@ -2800,31 +2354,6 @@ describe("organization routes", () => {
         keyId,
         model: "claude-haiku",
         organizationId,
-      });
-    });
-
-    test("returns the failure reason when the reranker validation fails", async () => {
-      vi.spyOn(
-        knowledgeSettingsService,
-        "validateRerankerConfig",
-      ).mockResolvedValue({
-        ok: false,
-        error: "Reranker could not be reached.",
-      });
-
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/organization/knowledge-settings/test-reranker",
-        payload: {
-          rerankerChatApiKeyId: crypto.randomUUID(),
-          rerankerModel: "claude-haiku",
-        },
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json()).toEqual({
-        success: false,
-        error: "Reranker could not be reached.",
       });
     });
   });

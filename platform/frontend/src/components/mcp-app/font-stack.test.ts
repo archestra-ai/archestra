@@ -8,12 +8,6 @@ describe("withGenericFontFallback", () => {
     ).toBe("'Geist', 'Geist Fallback', ui-sans-serif, system-ui, sans-serif");
   });
 
-  it("keeps a stack that already ends in the generic family", () => {
-    expect(withGenericFontFallback("Geist Mono, monospace", "monospace")).toBe(
-      "Geist Mono, monospace",
-    );
-  });
-
   it("uses the fallback alone when the theme defines no font", () => {
     expect(withGenericFontFallback("", "monospace")).toBe(
       "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",

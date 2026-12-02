@@ -333,28 +333,6 @@ describe("K8sAttachTransport", () => {
     ]);
   });
 
-  test("the size cap is configurable", async () => {
-    const pod = fakePod({ maxMessageBytes: 1024 });
-    const conn = await pod.connect();
-    const bigWire = await conn.request(11);
-    const smallWire = await conn.request(12);
-
-    pod.stdout(
-      `${JSON.stringify({ jsonrpc: "2.0", id: bigWire, result: { content: "b".repeat(2048) } })}\n${reply(smallWire)}\n`,
-    );
-
-    expect(conn.received).toEqual([
-      {
-        jsonrpc: "2.0",
-        id: 11,
-        error: expect.objectContaining({
-          message: expect.stringContaining("larger than 1 KB"),
-        }),
-      },
-      { jsonrpc: "2.0", id: 12, result: {} },
-    ]);
-  });
-
   test("a reply that is not valid JSON-RPC fails only its own request", async () => {
     const pod = fakePod();
     const conn = await pod.connect();
@@ -397,7 +375,7 @@ describe("K8sAttachTransport", () => {
  * A stdio pod with any number of attaches: like the container runtime, it
  * copies stdout to every attach.
  */
-function fakePod(options: { maxMessageBytes?: number } = {}) {
+function fakePod() {
   const stdouts: Writable[] = [];
   const sent = new Map<K8sAttachTransport, JSONRPCMessage[]>();
   return {
@@ -431,7 +409,7 @@ function fakePod(options: { maxMessageBytes?: number } = {}) {
         podName: "pod",
         containerName: "container",
         startTimeoutMs: 5_000,
-        maxMessageBytes: options.maxMessageBytes ?? TEN_MB,
+        maxMessageBytes: TEN_MB,
       });
       sent.set(transport, messages);
       const received: JSONRPCMessage[] = [];

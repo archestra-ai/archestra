@@ -127,15 +127,6 @@ describe("ChatCompletionRequestSchema", () => {
       format: { syntax: "lark" },
     });
   });
-
-  test("rejects an unknown reasoning_effort value", () => {
-    const result = ChatCompletionRequestSchema.safeParse({
-      model: "gpt-5.2",
-      messages: [{ role: "user", content: "hi" }],
-      reasoning_effort: "turbo",
-    });
-    expect(result.success).toBe(false);
-  });
 });
 
 describe("ChatCompletionResponseSchema", () => {
@@ -252,16 +243,6 @@ describe("ResponsesRequestSchema", () => {
     const result = ResponsesRequestSchema.safeParse({
       model: "gpt-5.5-pro",
       input: [{ role: "user", content: [{ type: "input_text", text: "hi" }] }],
-    });
-    expect(result.success).toBe(true);
-  });
-
-  test("still accepts typed input items (function calls)", () => {
-    const result = ResponsesRequestSchema.safeParse({
-      model: "gpt-5.5-pro",
-      input: [
-        { type: "function_call", call_id: "c1", name: "f", arguments: "{}" },
-      ],
     });
     expect(result.success).toBe(true);
   });

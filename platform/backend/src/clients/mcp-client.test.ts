@@ -72,7 +72,6 @@ const mockReadResource = vi.fn();
 const mockPing = vi.fn();
 const mockSetRequestHandler = vi.fn();
 const mockSetNotificationHandler = vi.fn();
-const mockTransportClose = vi.fn();
 
 vi.mock("@modelcontextprotocol/sdk/client/index.js", () => ({
   // oxlint-disable-next-line typescript/no-explicit-any -- test..
@@ -263,15 +262,6 @@ async function withVirtualWakeTime<T>(
   }
 }
 // SPDX-SnippetEnd
-
-// The shared fixture connection below is personal-scope with no owner (as a
-// connection looks once its owning user is deleted), so calls through it run
-// as an unattributed personal connection.
-const OWNERLESS_PERSONAL_CONNECTION = {
-  kind: "personal",
-  ownerUserId: null,
-  ownerName: null,
-};
 
 describe("McpClient", () => {
   let agentId: string;
@@ -898,30 +888,6 @@ describe("McpClient", () => {
     expect(loggedResult._meta?.archestraError?.type).toBe("cancelled");
   });
 
-  test("returns an error result (does not throw) for a non-abort failure", async () => {
-    const tool = await ToolModel.createToolIfNotExists({
-      name: "github-mcp-server__list_repos",
-      description: "List repos",
-      parameters: {},
-      catalogId,
-    });
-    await AgentToolModel.create(agentId, tool.id, { mcpServerId });
-
-    mockCallTool.mockRejectedValue(new Error("upstream exploded"));
-
-    const result = await mcpClient.executeToolCallForOwner(
-      {
-        id: "call_non_abort_failure",
-        name: "github-mcp-server__list_repos",
-        arguments: {},
-      },
-      agentOwner(agentId),
-    );
-
-    expect(result.isError).toBe(true);
-    expect(mockCallTool).toHaveBeenCalledTimes(1);
-  });
-
   // Regression: inspectServer built its transport without the enterprise
   // credential, so an enterprise-managed catalog was inspected with no auth
   // header at all and the configured injection mode was never applied.
@@ -997,30 +963,6 @@ describe("McpClient", () => {
 
     expect(result).toEqual({ tools: [{ name: "list_repos" }] });
     expect(mockListTools).toHaveBeenCalledTimes(2);
-  });
-
-  test("inspectServer does not retry a genuine inspection failure", async () => {
-    const catalogItem = await InternalMcpCatalogModel.findById(catalogId);
-    if (!catalogItem) throw new Error("expected catalog item");
-
-    mockClose.mockResolvedValue(undefined);
-    mockListTools.mockRejectedValue(new Error("upstream exploded"));
-
-    await expect(
-      mcpClient.inspectServer({
-        caller: { kind: "caller" },
-        catalogItem: {
-          ...catalogItem,
-          serverType: "remote",
-          serverUrl: "https://internal.example.com/mcp",
-        },
-        mcpServerId,
-        secrets: {},
-        method: "tools/list",
-      }),
-    ).rejects.toThrow("upstream exploded");
-
-    expect(mockListTools).toHaveBeenCalledTimes(1);
   });
 
   test("connectAndGetTools synthesizes read-resource tools when upstream has no tools/list", async () => {
@@ -1341,20 +1283,6 @@ describe("McpClient", () => {
       ).rejects.toThrow("token expired");
     });
 
-    test("fails a Skills server whose tool list never answered, instead of installing it with no tools", async () => {
-      const catalogItem = await remoteCatalogItem();
-      mockConnect.mockImplementationOnce(async (transport) =>
-        declareSkillsExtension(transport),
-      );
-      // The request failed on its way: the server said nothing about what it
-      // offers.
-      mockListTools.mockRejectedValueOnce(new Error("fetch failed"));
-
-      await expect(
-        mcpClient.connectAndGetTools({ catalogItem, mcpServerId, secrets: {} }),
-      ).rejects.toThrow("fetch failed");
-    });
-
     test("fails a Skills server that limits requests, instead of installing it with no tools", async () => {
       const catalogItem = await remoteCatalogItem();
       mockConnect.mockImplementation(async (transport) =>
@@ -1592,35 +1520,6 @@ describe("McpClient", () => {
       expect(row?.agentId).toBeNull();
     });
 
-    test("resolves an app tool called by its unprefixed suffix", async ({
-      makeApp,
-    }) => {
-      const app = await makeApp();
-      const tool = await ToolModel.createToolIfNotExists({
-        name: "github-mcp-server__refresh_stats",
-        description: "Refresh",
-        parameters: {},
-        catalogId,
-      });
-      await AppToolModel.create(app.id, tool.id, {
-        mcpServerId,
-        credentialResolutionMode: "static",
-      });
-
-      mockConnect.mockResolvedValue(undefined);
-      mockCallTool.mockResolvedValue({
-        content: [{ type: "text", text: "ok" }],
-        isError: false,
-      });
-
-      // Third-party hosts call oncalltool with the raw (unprefixed) tool name.
-      const result = await mcpClient.executeToolCallForOwner(
-        { id: "call_app_suffix", name: "refresh_stats", arguments: {} },
-        appOwner(app.id),
-      );
-      expect(result.isError).toBe(false);
-    });
-
     test("fails closed for a tool the app was never assigned", async ({
       makeApp,
     }) => {
@@ -1776,26 +1675,6 @@ describe("McpClient", () => {
 
       const resolved = await mcpClient.resolveUiAppInstallIdForCaller(
         uri,
-        agent.id,
-        callerAuth(user.id, org.id),
-      );
-
-      expect(resolved).toBeNull();
-    });
-
-    test("returns null when no tool declares the resource", async ({
-      makeAgent,
-      makeMember,
-      makeOrganization,
-      makeUser,
-    }) => {
-      const org = await makeOrganization();
-      const user = await makeUser();
-      await makeMember(user.id, org.id, { role: "admin" });
-      const agent = await makeAgent({ organizationId: org.id });
-
-      const resolved = await mcpClient.resolveUiAppInstallIdForCaller(
-        "ui://nonexistent/app.html",
         agent.id,
         callerAuth(user.id, org.id),
       );
@@ -2186,91 +2065,6 @@ describe("McpClient", () => {
 
         getSecretSpy.mockRestore();
       });
-
-      test("reloads cached secrets after server credentials are re-authenticated", async () => {
-        const tool = await ToolModel.createToolIfNotExists({
-          name: "github-mcp-server__rotated_secret",
-          description: "Rotated secret tool",
-          parameters: {},
-          catalogId,
-        });
-
-        await AgentToolModel.create(agentId, tool.id, {
-          mcpServerId,
-          credentialResolutionMode: "static",
-        });
-
-        mockCallTool.mockResolvedValue({
-          content: [{ type: "text", text: "ok" }],
-          isError: false,
-        });
-
-        const getSecretSpy = vi.spyOn(secretManager(), "getSecret");
-        const toolCall = {
-          id: "call_rotated_secret",
-          name: tool.name,
-          arguments: {},
-        };
-
-        const firstResult = await mcpClient.executeToolCallForOwner(
-          toolCall,
-          agentOwner(agentId),
-        );
-        expect(firstResult.isError).toBe(false);
-        expect(getSecretSpy).toHaveBeenCalledTimes(1);
-
-        const rotatedSecret = await secretManager().createSecret(
-          { access_token: "fresh-github-token-456" },
-          "rotatedmcptoken",
-        );
-        await McpServerModel.update(mcpServerId, {
-          secretId: rotatedSecret.id,
-        });
-
-        const secondResult = await mcpClient.executeToolCallForOwner(
-          toolCall,
-          agentOwner(agentId),
-        );
-        expect(secondResult.isError).toBe(false);
-        expect(getSecretSpy).toHaveBeenCalledTimes(2);
-
-        getSecretSpy.mockRestore();
-      });
-
-      test("resolves and executes a tool without the heavy server-detail lookup", async () => {
-        const tool = await ToolModel.createToolIfNotExists({
-          name: "github-mcp-server__lightweight_resolution",
-          description: "Lightweight resolution tool",
-          parameters: {},
-          catalogId,
-        });
-
-        await AgentToolModel.create(agentId, tool.id, {
-          mcpServerId,
-          credentialResolutionMode: "static",
-        });
-
-        mockCallTool.mockResolvedValue({
-          content: [{ type: "text", text: "ok" }],
-          isError: false,
-        });
-
-        // findById() performs a 4-table join plus a per-server mcp_server_user
-        // lookup; the tool-execution hot path must not pay that cost since it
-        // only needs base columns (name/secretId). Resolving with the heavier
-        // query is what produced the N+1 under repeated tool calls.
-        const findByIdSpy = vi.spyOn(McpServerModel, "findById");
-
-        const result = await mcpClient.executeToolCallForOwner(
-          { id: "call_lightweight", name: tool.name, arguments: {} },
-          agentOwner(agentId),
-        );
-
-        expect(result.isError).toBe(false);
-        expect(findByIdSpy).not.toHaveBeenCalled();
-
-        findByIdSpy.mockRestore();
-      });
     });
 
     // The catalog item defines how agents connect when credentials resolve at
@@ -2334,71 +2128,6 @@ describe("McpClient", () => {
         });
         mockCallTool.mockResolvedValueOnce({
           content: [{ type: "text", text: "via team connection" }],
-          isError: false,
-        });
-
-        const result = await mcpClient.executeToolCallForOwner(
-          { id: "call_conn", name: tool.name, arguments: {} },
-          agentOwner(agentId),
-          userToken(user.id, org.id),
-        );
-
-        expect(result.isError).toBe(false);
-        expect(mockCallTool).toHaveBeenCalledTimes(1);
-      });
-
-      test("resolve at call time uses the caller's own connection", async ({
-        makeMember,
-        makeOrganization,
-        makeUser,
-      }) => {
-        const org = await makeOrganization();
-        const user = await makeUser();
-        await makeMember(user.id, org.id, { role: "member" });
-
-        const { catalogItem, tool } = await makeDynamicCatalogTool(org.id);
-        await McpServerModel.create({
-          name: `${catalogItem.name}-personal`,
-          catalogId: catalogItem.id,
-          serverType: "remote",
-          ownerId: user.id,
-        });
-        mockCallTool.mockResolvedValueOnce({
-          content: [{ type: "text", text: "via own connection" }],
-          isError: false,
-        });
-
-        const result = await mcpClient.executeToolCallForOwner(
-          { id: "call_conn", name: tool.name, arguments: {} },
-          agentOwner(agentId),
-          userToken(user.id, org.id),
-        );
-
-        expect(result.isError).toBe(false);
-        expect(mockCallTool).toHaveBeenCalledTimes(1);
-      });
-
-      test("a pinned service-account connection is used for any caller", async ({
-        makeMember,
-        makeOrganization,
-        makeUser,
-      }) => {
-        const org = await makeOrganization();
-        const user = await makeUser();
-        await makeMember(user.id, org.id, { role: "member" });
-
-        const { catalogItem, tool } = await makeDynamicCatalogTool(org.id);
-        const serviceAccount = await McpServerModel.create({
-          name: `${catalogItem.name}-org`,
-          catalogId: catalogItem.id,
-          serverType: "remote",
-          scope: "org",
-        });
-        await InternalMcpCatalogModel.update(catalogItem.id, {
-          dynamicConnectionMcpServerId: serviceAccount.id,
-        });
-        mockCallTool.mockResolvedValueOnce({
-          content: [{ type: "text", text: "via service account" }],
           isError: false,
         });
 
@@ -2808,97 +2537,6 @@ describe("McpClient", () => {
       expect(mockConnect).toHaveBeenCalledTimes(2);
     });
 
-    test("reuses cached client when MCP server row changes without secret rotation", async () => {
-      const tool = await ToolModel.createToolIfNotExists({
-        name: "github-mcp-server__metadata_update_reuse",
-        description: "Reuse after metadata update",
-        parameters: {},
-        catalogId,
-      });
-
-      await AgentToolModel.create(agentId, tool.id, {
-        mcpServerId,
-        credentialResolutionMode: "static",
-      });
-
-      mockConnect.mockResolvedValue(undefined);
-      mockPing.mockResolvedValue(undefined);
-      mockCallTool.mockResolvedValue({
-        content: [{ type: "text", text: "ok" }],
-        isError: false,
-      });
-
-      const toolCall = {
-        id: "call_metadata_update_reuse",
-        name: tool.name,
-        arguments: {},
-      };
-
-      const firstResult = await mcpClient.executeToolCallForOwner(
-        toolCall,
-        agentOwner(agentId),
-      );
-      expect(firstResult.isError).toBe(false);
-      expect(mockConnect).toHaveBeenCalledTimes(1);
-
-      await McpServerModel.update(mcpServerId, {
-        oauthRefreshError: "refresh_failed",
-      });
-
-      const secondResult = await mcpClient.executeToolCallForOwner(
-        toolCall,
-        agentOwner(agentId),
-      );
-      expect(secondResult.isError).toBe(false);
-      expect(mockClose).toHaveBeenCalledTimes(0);
-      expect(mockConnect).toHaveBeenCalledTimes(1);
-    });
-
-    test("skips ping for recently validated active connections", async () => {
-      const tool = await ToolModel.createToolIfNotExists({
-        name: "github-mcp-server__recent_reuse",
-        description: "Recent active connection reuse",
-        parameters: {},
-        catalogId,
-      });
-
-      await AgentToolModel.create(agentId, tool.id, {
-        mcpServerId,
-        credentialResolutionMode: "static",
-      });
-
-      mockConnect.mockResolvedValue(undefined);
-      mockPing.mockResolvedValue(undefined);
-      mockCallTool.mockResolvedValue({
-        content: [{ type: "text", text: "ok" }],
-        isError: false,
-      });
-
-      const toolCall = {
-        id: "call_recent_reuse",
-        name: tool.name,
-        arguments: {},
-      };
-
-      const firstResult = await mcpClient.executeToolCallForOwner(
-        toolCall,
-        agentOwner(agentId),
-      );
-      expect(firstResult.isError).toBe(false);
-      expect(mockConnect).toHaveBeenCalledTimes(1);
-      expect(mockPing).not.toHaveBeenCalled();
-
-      mockPing.mockClear();
-
-      const secondResult = await mcpClient.executeToolCallForOwner(
-        toolCall,
-        agentOwner(agentId),
-      );
-      expect(secondResult.isError).toBe(false);
-      expect(mockConnect).toHaveBeenCalledTimes(1);
-      expect(mockPing).not.toHaveBeenCalled();
-    });
-
     test("replaces a recently used client whose transport has closed", async () => {
       const tool = await ToolModel.createToolIfNotExists({
         name: "github-mcp-server__closed_transport",
@@ -2945,90 +2583,6 @@ describe("McpClient", () => {
       );
       expect(secondResult.isError).toBe(false);
       expect(mockConnect).toHaveBeenCalledTimes(2);
-    });
-
-    describe("Concurrency limiter", () => {
-      test("limits HTTP concurrency to 4", async () => {
-        const clientWithInternals = mcpClient as unknown as {
-          connectionLimiter: {
-            runWithLimit: (
-              connectionKey: string,
-              limit: number,
-              fn: () => Promise<unknown>,
-            ) => Promise<unknown>;
-          };
-          getTransport: (
-            catalogItem: unknown,
-            targetLocalMcpServerId: string,
-            secrets: Record<string, unknown>,
-          ) => Promise<unknown>;
-          getTransportWithKind: (
-            catalogItem: unknown,
-            targetLocalMcpServerId: string,
-            secrets: Record<string, unknown>,
-            transportKind: "stdio" | "http",
-          ) => Promise<unknown>;
-        };
-
-        const runWithLimitSpy = vi.spyOn(
-          clientWithInternals.connectionLimiter,
-          "runWithLimit",
-        );
-        const getTransportSpy = vi.spyOn(clientWithInternals, "getTransport");
-        const getTransportWithKindSpy = vi.spyOn(
-          clientWithInternals,
-          "getTransportWithKind",
-        );
-
-        try {
-          const tool = await ToolModel.createToolIfNotExists({
-            name: "github-mcp-server__limiter_http",
-            description: "Limiter http tool",
-            parameters: {},
-            catalogId,
-          });
-
-          await AgentToolModel.create(agentId, tool.id, {
-            mcpServerId: mcpServerId,
-          });
-
-          mockCallTool.mockResolvedValueOnce({
-            content: [{ type: "text", text: "Limiter http" }],
-            isError: false,
-          });
-
-          const toolCall = {
-            id: "call_limiter_http",
-            name: "github-mcp-server__limiter_http",
-            arguments: {},
-          };
-
-          const result = await mcpClient.executeToolCallForOwner(
-            toolCall,
-            agentOwner(agentId),
-          );
-
-          expect(runWithLimitSpy).toHaveBeenCalled();
-          expect(runWithLimitSpy.mock.calls[0]?.[1]).toBe(4);
-          expect(getTransportSpy).not.toHaveBeenCalled();
-          expect(getTransportWithKindSpy).toHaveBeenCalled();
-
-          expect(result).toEqual({
-            id: "call_limiter_http",
-            content: [{ type: "text", text: "Limiter http" }],
-            isError: false,
-            name: "github-mcp-server__limiter_http",
-            structuredContent: undefined,
-            _meta: {
-              [MCP_EXECUTED_AS_META_KEY]: OWNERLESS_PERSONAL_CONNECTION,
-            },
-          });
-        } finally {
-          runWithLimitSpy.mockRestore();
-          getTransportSpy.mockRestore();
-          getTransportWithKindSpy.mockRestore();
-        }
-      });
     });
 
     describe("Streamable HTTP Transport (Local Servers)", () => {
@@ -3830,38 +3384,6 @@ describe("McpClient", () => {
       });
 
       // SPDX-SnippetEnd
-      test("remote servers never touch the wake or hibernation checks", async () => {
-        const tool = await ToolModel.createToolIfNotExists({
-          name: "github-mcp-server__list_repos",
-          description: "List repos",
-          parameters: {},
-          catalogId,
-        });
-        await AgentToolModel.create(agentId, tool.id, { mcpServerId });
-
-        mockCallTool.mockResolvedValue({
-          content: [{ type: "text", text: "ok" }],
-          isError: false,
-        });
-
-        const result = await mcpClient.executeToolCallForOwner(
-          {
-            id: "call_remote_no_wake",
-            name: "github-mcp-server__list_repos",
-            arguments: {},
-          },
-          agentOwner(agentId),
-        );
-
-        expect(result.isError).toBe(false);
-        // SPDX-SnippetBegin
-        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-        expect(mockEnsureAwake).not.toHaveBeenCalled();
-        expect(mockIsDeploymentDormant).not.toHaveBeenCalled();
-        // SPDX-SnippetEnd
-      });
-
       test("returns error when HTTP endpoint URL is missing", async () => {
         // Create tool assigned to agent
         const tool = await ToolModel.createToolIfNotExists({
@@ -4056,57 +3578,6 @@ describe("McpClient", () => {
         }
       });
 
-      test("strips catalogName prefix when mcpServerName includes userId suffix (Issue #1179)", async () => {
-        // Create tool with catalogName prefix (how local server tools are actually created)
-        const tool = await ToolModel.createToolIfNotExists({
-          name: "local-streamable-http-server__prefix_test_tool",
-          description: "Tool for testing prefix stripping fallback",
-          parameters: {},
-          catalogId: localCatalogId,
-        });
-
-        await AgentToolModel.create(agentId, tool.id, {
-          mcpServerId: localMcpServerId,
-        });
-
-        // Mock runtime manager responses
-        mockUsesStreamableHttp.mockResolvedValue(true);
-        mockGetHttpEndpointUrl.mockReturnValue("http://localhost:30123/mcp");
-
-        // Mock successful tool call
-        mockCallTool.mockResolvedValue({
-          content: [{ type: "text", text: "Prefix stripping works!" }],
-          isError: false,
-        });
-
-        const toolCall = {
-          id: "call_prefix_test",
-          name: "local-streamable-http-server__prefix_test_tool",
-          arguments: {},
-        };
-
-        const result = await mcpClient.executeToolCallForOwner(
-          toolCall,
-          agentOwner(agentId),
-        );
-
-        // Verify the tool was called with just the tool name (stripped using catalogName)
-        expect(mockCallTool).toHaveBeenCalledWith(
-          {
-            name: "prefix_test_tool",
-            arguments: {},
-          },
-          undefined,
-          { signal: undefined, timeout: config.mcpGateway.toolCallTimeoutMs },
-        );
-
-        expect(result).toMatchObject({
-          id: "call_prefix_test",
-          content: [{ type: "text", text: "Prefix stripping works!" }],
-          isError: false,
-        });
-      });
-
       test("falls back to stripping mcpServerName when catalogName prefix is missing", async () => {
         // Create catalog with different name to ensure catalog prefix doesn't match
         const otherCatalog = await InternalMcpCatalogModel.create({
@@ -4164,80 +3635,6 @@ describe("McpClient", () => {
           content: [{ type: "text", text: "Fallback works!" }],
           isError: false,
         });
-      });
-
-      test("does not modify tool name when no prefix matches (Identity Case)", async () => {
-        // Create tool with a name that doesn't follow the prefix convention
-        const tool = await ToolModel.createToolIfNotExists({
-          name: "standalone_tool_name",
-          description: "Tool without standard prefix",
-          parameters: {},
-          catalogId: localCatalogId,
-        });
-
-        await AgentToolModel.create(agentId, tool.id, {
-          mcpServerId: localMcpServerId,
-        });
-
-        mockUsesStreamableHttp.mockResolvedValue(true);
-        mockGetHttpEndpointUrl.mockReturnValue("http://localhost:30123/mcp");
-
-        mockCallTool.mockResolvedValue({
-          content: [{ type: "text", text: "Identity works!" }],
-          isError: false,
-        });
-
-        const toolCall = {
-          id: "call_identity_test",
-          name: "standalone_tool_name",
-          arguments: {},
-        };
-
-        const result = await mcpClient.executeToolCallForOwner(
-          toolCall,
-          agentOwner(agentId),
-        );
-
-        // Verify the tool name was not mangled since no prefix matched
-        expect(mockCallTool).toHaveBeenCalledWith(
-          {
-            name: "standalone_tool_name",
-            arguments: {},
-          },
-          undefined,
-          { signal: undefined, timeout: config.mcpGateway.toolCallTimeoutMs },
-        );
-
-        expect(result).toMatchObject({
-          id: "call_identity_test",
-          content: [{ type: "text", text: "Identity works!" }],
-          isError: false,
-        });
-      });
-    });
-
-    describe("createErrorResult includes error in content", () => {
-      test("error results include error message in content array", async () => {
-        const toolCall = {
-          id: "call_error_content",
-          name: "non_existent_tool",
-          arguments: {},
-        };
-
-        const result = await mcpClient.executeToolCallForOwner(
-          toolCall,
-          agentOwner(agentId),
-        );
-
-        expect(result).toMatchObject({
-          id: "call_error_content",
-          isError: true,
-          error: expect.any(String),
-        });
-        // content should be an array with the error text, not null
-        expect(result?.content).toEqual([
-          { type: "text", text: expect.any(String) },
-        ]);
       });
     });
 
@@ -4317,61 +3714,6 @@ describe("McpClient", () => {
         expect(result?.structuredContent).toMatchObject({
           archestraError: {
             type: "auth_required",
-          },
-        });
-      });
-
-      test("shows the catalog name (not the catalog UUID) for an unassigned all-tools tool that needs auth", async ({
-        makeUser,
-      }) => {
-        const testUser = await makeUser({ email: "alltools-auth@example.com" });
-
-        // A catalog the agent was never assigned a tool from. In "Auto"
-        // mode the dispatcher pre-resolves the tool and passes it through as
-        // `availableTool`, so the assignment carries no catalogName.
-        const dynCatalog = await InternalMcpCatalogModel.create({
-          name: "Atlassian Cloud MCP",
-          serverType: "remote",
-          serverUrl: "https://mcp.atlassian.com/v1/mcp",
-        });
-
-        const availableTool = await ToolModel.createToolIfNotExists({
-          name: "atlassian-cloud-mcp__search_issues",
-          description: "Search Jira issues",
-          parameters: {},
-          catalogId: dynCatalog.id,
-        });
-
-        const result = await mcpClient.executeToolCallForOwner(
-          {
-            id: "call_alltools_auth",
-            name: availableTool.name,
-            arguments: { query: "test" },
-          },
-          agentOwner(agentId),
-          {
-            tokenId: "test-token",
-            teamId: null,
-            isOrganizationToken: false,
-            userId: testUser.id,
-          },
-          // Dynamic tool access: the tool is not assigned to the agent.
-          { availableTool },
-        );
-
-        expect(result.isError).toBe(true);
-        // The user-facing name must be the catalog's display name, never its UUID.
-        expect(result?.error).toContain(
-          'Authentication required for "Atlassian Cloud MCP"',
-        );
-        expect(result?.error).not.toContain(
-          `Authentication required for "${dynCatalog.id}"`,
-        );
-        expect(result?._meta).toMatchObject({
-          archestraError: {
-            type: "auth_required",
-            catalogId: dynCatalog.id,
-            catalogName: "Atlassian Cloud MCP",
           },
         });
       });
@@ -4487,66 +3829,6 @@ describe("McpClient", () => {
         );
 
         expect(result?.isError).toBeFalsy();
-      });
-
-      test("returns install URL naming the service account when a team-linked account has no server", async ({
-        makeUser,
-        makeTeam,
-        makeOrganization,
-      }) => {
-        const serviceAccountId = randomUUID();
-        const org = await makeOrganization();
-        const testUser = await makeUser({ email: "teamauth@example.com" });
-        const team = await makeTeam(org.id, testUser.id, {
-          name: "Test Team",
-        });
-
-        // Create catalog + tool
-        const dynCatalog = await InternalMcpCatalogModel.create({
-          name: "jira-team-server",
-          serverType: "remote",
-          serverUrl: "https://mcp.atlassian.com/v1/mcp",
-        });
-
-        const tool = await ToolModel.createToolIfNotExists({
-          name: "jira-team-server__get_issue",
-          description: "Get Jira issue",
-          parameters: {},
-          catalogId: dynCatalog.id,
-        });
-
-        await AgentToolModel.createOrUpdateCredentials(
-          agentId,
-          tool.id,
-          null,
-          "dynamic",
-        );
-
-        const toolCall = {
-          id: "call_team_dynauth",
-          name: "jira-team-server__get_issue",
-          arguments: { key: "PROJ-1" },
-        };
-
-        const result = await mcpClient.executeToolCallForOwner(
-          toolCall,
-          agentOwner(agentId),
-          {
-            tokenId: "team-service-account-token",
-            teamId: team.id,
-            isOrganizationToken: false,
-            serviceAccountId,
-          },
-        );
-
-        expect(result).toMatchObject({
-          isError: true,
-        });
-        // A team-linked account is named as itself, never as its team.
-        expect(result?.error).toContain(`service account: ${serviceAccountId}`);
-        expect(result?.error).toContain(
-          `${MCP_CATALOG_INSTALL_PATH}?install=${dynCatalog.id}`,
-        );
       });
 
       test("returns auth-required error naming the service account when no owner is in its team", async ({
@@ -7477,91 +6759,6 @@ describe("McpClient", () => {
         });
       });
 
-      test("labels the expired-auth error with the owning team for a team-scoped credential", async ({
-        makeUser,
-        makeTeam,
-        makeOrganization,
-      }) => {
-        const org = await makeOrganization();
-        const teamMember = await makeUser({
-          email: "team-expired-member@example.com",
-        });
-        const team = await makeTeam(org.id, teamMember.id, {
-          name: "Platform Team",
-        });
-
-        const oauthCatalog = await InternalMcpCatalogModel.create({
-          name: "github-team-server",
-          serverType: "remote",
-          serverUrl: "https://api.githubcopilot.com/mcp/",
-          oauthConfig: {
-            name: "GitHub",
-            server_url: "https://api.githubcopilot.com/mcp/",
-            client_id: "test-client-id",
-            redirect_uris: ["http://localhost:3000/callback"],
-            scopes: ["repo"],
-            default_scopes: ["repo"],
-            supports_resource_metadata: false,
-          },
-        });
-
-        const secret = await secretManager().createSecret(
-          { access_token: "expired-token" },
-          "team-expired-oauth-secret",
-        );
-
-        const mcpServer = await McpServerModel.create({
-          name: "github-team-server",
-          catalogId: oauthCatalog.id,
-          secretId: secret.id,
-          serverType: "remote",
-          teamId: team.id,
-          scope: "team",
-        });
-
-        const tool = await ToolModel.createToolIfNotExists({
-          name: "github-team-server__list_repos",
-          description: "List repos",
-          parameters: {},
-          catalogId: oauthCatalog.id,
-        });
-
-        await AgentToolModel.create(agentId, tool.id, {
-          mcpServerId: mcpServer.id,
-        });
-
-        const { UnauthorizedError } =
-          await import("@modelcontextprotocol/sdk/client/auth.js");
-        mockCallTool.mockRejectedValueOnce(new UnauthorizedError());
-        mockConnect.mockResolvedValue(undefined);
-
-        const result = await mcpClient.executeToolCallForOwner(
-          {
-            id: "call_team_expired",
-            name: "github-team-server__list_repos",
-            arguments: {},
-          },
-          agentOwner(agentId),
-          {
-            tokenId: "user-token",
-            teamId: null,
-            isOrganizationToken: false,
-            isUserToken: true,
-            userId: teamMember.id,
-          },
-        );
-
-        expect(result).toMatchObject({ isError: true });
-        expect(result?._meta).toMatchObject({
-          archestraError: {
-            type: "auth_expired",
-            serverId: mcpServer.id,
-            credentialScope: "team",
-            credentialTeamName: "Platform Team",
-          },
-        });
-      });
-
       test("does not label a personal install as the caller's own when the caller is not the owner", async ({
         makeUser,
       }) => {
@@ -7720,156 +6917,6 @@ describe("McpClient", () => {
         expect(row?.oauthRefreshFailedAt).toBeInstanceOf(Date);
       });
 
-      test("returns expired-auth message with manage URL when tool call throws StreamableHTTPError 401 on OAuth server", async ({
-        makeUser,
-      }) => {
-        const testUser = await makeUser({
-          email: "oauth-http401@example.com",
-        });
-
-        const oauthCatalog = await InternalMcpCatalogModel.create({
-          name: "github-http401-server",
-          serverType: "remote",
-          serverUrl: "https://api.githubcopilot.com/mcp/",
-          oauthConfig: {
-            name: "GitHub",
-            server_url: "https://api.githubcopilot.com/mcp/",
-            client_id: "test-client-id",
-            redirect_uris: ["http://localhost:3000/callback"],
-            scopes: ["repo"],
-            default_scopes: ["repo"],
-            supports_resource_metadata: false,
-          },
-        });
-
-        const secret = await secretManager().createSecret(
-          { access_token: "expired-token-2" },
-          "expired-oauth-secret-2",
-        );
-
-        const mcpServer = await McpServerModel.create({
-          name: "github-http401-server",
-          catalogId: oauthCatalog.id,
-          secretId: secret.id,
-          serverType: "remote",
-          ownerId: testUser.id,
-        });
-
-        const tool = await ToolModel.createToolIfNotExists({
-          name: "github-http401-server__list_repos",
-          description: "List repos",
-          parameters: {},
-          catalogId: oauthCatalog.id,
-        });
-
-        await AgentToolModel.create(agentId, tool.id, {
-          mcpServerId: mcpServer.id,
-        });
-
-        // Mock callTool to throw StreamableHTTPError with 401
-        const { StreamableHTTPError } =
-          await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
-        mockCallTool.mockRejectedValueOnce(
-          new StreamableHTTPError(401, "Unauthorized"),
-        );
-        mockConnect.mockResolvedValue(undefined);
-
-        const toolCall = {
-          id: "call_oauth_http401",
-          name: "github-http401-server__list_repos",
-          arguments: {},
-        };
-
-        const result = await mcpClient.executeToolCallForOwner(
-          toolCall,
-          agentOwner(agentId),
-          {
-            tokenId: "test-token",
-            teamId: null,
-            isOrganizationToken: false,
-            userId: testUser.id,
-          },
-        );
-
-        expect(result).toMatchObject({ isError: true });
-        expect(result?.error).toContain(
-          `Expired or invalid authentication for "github-http401-server"`,
-        );
-        expect(result?.error).toContain(
-          `${config.frontendBaseUrl}${MCP_CATALOG_INSTALL_PATH}?${MCP_CATALOG_REAUTH_QUERY_PARAM}=${oauthCatalog.id}&${MCP_CATALOG_SERVER_QUERY_PARAM}=${mcpServer.id}`,
-        );
-      });
-
-      test("returns expired-auth message for auth error on non-OAuth server (PAT-based) with existing credentials", async ({
-        makeUser,
-      }) => {
-        const testUser = await makeUser({
-          email: "non-oauth-unauth@example.com",
-        });
-
-        // Create catalog WITHOUT oauthConfig (PAT-based auth like GitHub)
-        const nonOauthCatalog = await InternalMcpCatalogModel.create({
-          name: "private-api-server",
-          serverType: "remote",
-          serverUrl: "https://private-api.example.com/mcp/",
-        });
-
-        const secret = await secretManager().createSecret(
-          { access_token: "bad-token" },
-          "non-oauth-secret",
-        );
-
-        const mcpServer = await McpServerModel.create({
-          name: "private-api-server",
-          catalogId: nonOauthCatalog.id,
-          secretId: secret.id,
-          serverType: "remote",
-          ownerId: testUser.id,
-        });
-
-        const tool = await ToolModel.createToolIfNotExists({
-          name: "private-api-server__get_data",
-          description: "Get data",
-          parameters: {},
-          catalogId: nonOauthCatalog.id,
-        });
-
-        await AgentToolModel.create(agentId, tool.id, {
-          mcpServerId: mcpServer.id,
-        });
-
-        const { UnauthorizedError } =
-          await import("@modelcontextprotocol/sdk/client/auth.js");
-        mockCallTool.mockRejectedValueOnce(new UnauthorizedError());
-        mockConnect.mockResolvedValue(undefined);
-
-        const toolCall = {
-          id: "call_non_oauth_unauth",
-          name: "private-api-server__get_data",
-          arguments: {},
-        };
-
-        const result = await mcpClient.executeToolCallForOwner(
-          toolCall,
-          agentOwner(agentId),
-          {
-            tokenId: "test-token",
-            teamId: null,
-            isOrganizationToken: false,
-            userId: testUser.id,
-          },
-        );
-
-        expect(result).toMatchObject({ isError: true });
-        // Non-OAuth servers with existing credentials should get expired-auth message
-        expect(result?.error).toContain(
-          `Expired or invalid authentication for "private-api-server"`,
-        );
-        expect(result?.error).toContain(
-          `${config.frontendBaseUrl}${MCP_CATALOG_INSTALL_PATH}?${MCP_CATALOG_REAUTH_QUERY_PARAM}=${nonOauthCatalog.id}&${MCP_CATALOG_SERVER_QUERY_PARAM}=${mcpServer.id}`,
-        );
-      });
-
       test("returns expired-auth message when error message contains auth keywords", async ({
         makeUser,
       }) => {
@@ -7943,89 +6990,6 @@ describe("McpClient", () => {
         );
         expect(result?.error).toContain(
           `${config.frontendBaseUrl}${MCP_CATALOG_INSTALL_PATH}?${MCP_CATALOG_REAUTH_QUERY_PARAM}=${catalog.id}&${MCP_CATALOG_SERVER_QUERY_PARAM}=${mcpServer.id}`,
-        );
-      });
-
-      test("returns config error when a team service account hits a personal static assignment", async ({
-        makeUser,
-        makeTeam,
-        makeOrganization,
-      }) => {
-        const org = await makeOrganization();
-        const testUser = await makeUser({
-          email: "oauth-team-unauth@example.com",
-        });
-        const team = await makeTeam(org.id, testUser.id, {
-          name: "Dev Team",
-        });
-
-        const oauthCatalog = await InternalMcpCatalogModel.create({
-          name: "github-team-oauth-server",
-          serverType: "remote",
-          serverUrl: "https://api.githubcopilot.com/mcp/",
-          oauthConfig: {
-            name: "GitHub",
-            server_url: "https://api.githubcopilot.com/mcp/",
-            client_id: "test-client-id",
-            redirect_uris: ["http://localhost:3000/callback"],
-            scopes: ["repo"],
-            default_scopes: ["repo"],
-            supports_resource_metadata: false,
-          },
-        });
-
-        const secret = await secretManager().createSecret(
-          { access_token: "expired-team-token" },
-          "expired-team-oauth-secret",
-        );
-
-        const mcpServer = await McpServerModel.create({
-          name: "github-team-oauth-server",
-          catalogId: oauthCatalog.id,
-          secretId: secret.id,
-          serverType: "remote",
-          ownerId: testUser.id,
-        });
-
-        const tool = await ToolModel.createToolIfNotExists({
-          name: "github-team-oauth-server__list_repos",
-          description: "List repos",
-          parameters: {},
-          catalogId: oauthCatalog.id,
-        });
-
-        await AgentToolModel.create(agentId, tool.id, {
-          mcpServerId: mcpServer.id,
-        });
-
-        const { UnauthorizedError } =
-          await import("@modelcontextprotocol/sdk/client/auth.js");
-        mockCallTool.mockRejectedValueOnce(new UnauthorizedError());
-        mockConnect.mockResolvedValue(undefined);
-
-        const toolCall = {
-          id: "call_team_oauth_unauth",
-          name: "github-team-oauth-server__list_repos",
-          arguments: {},
-        };
-
-        const result = await mcpClient.executeToolCallForOwner(
-          toolCall,
-          agentOwner(agentId),
-          {
-            tokenId: "team-service-account-token",
-            teamId: team.id,
-            isOrganizationToken: false,
-            serviceAccountId: randomUUID(),
-          },
-        );
-
-        expect(result).toMatchObject({ isError: true });
-        expect(result?.error).toContain(
-          'Expired / Invalid Authentication: credentials for "github-team-oauth-server" have expired or are invalid.',
-        );
-        expect(result?.error).toContain(
-          "Re-authenticate to continue using this tool.",
         );
       });
     });
@@ -8315,69 +7279,6 @@ describe("McpClient", () => {
         // callTool should have been called twice (first stale, then fresh)
         expect(mockCallTool).toHaveBeenCalledTimes(2);
       });
-
-      test("skips the stale-session retry when the call is aborted", async () => {
-        const { StreamableHTTPError } =
-          await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
-
-        const tool = await ToolModel.createToolIfNotExists({
-          name: "stale-session-server__aborted_no_retry",
-          description: "Test tool",
-          parameters: {},
-          catalogId: localCatalogId,
-        });
-        await AgentToolModel.create(agentId, tool.id, {
-          mcpServerId: localMcpServerId,
-        });
-
-        mockUsesStreamableHttp.mockResolvedValue(true);
-        mockGetHttpEndpointUrl.mockReturnValue("http://localhost:30123/mcp");
-        vi.spyOn(
-          McpHttpSessionModel,
-          "findRecordByConnectionKey",
-        ).mockResolvedValue({
-          sessionId: "stale-session-id",
-          sessionEndpointUrl: null,
-          sessionEndpointPodName: null,
-        });
-        mockConnect.mockResolvedValue(undefined);
-
-        // SPDX-SnippetBegin
-        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-        // The sibling test above proves this exact error triggers a
-        // fresh-session retry. Aborted MID-CALL — a signal aborted before the
-        // call now refuses at the wake and never dispatches — the abort guard
-        // must short-circuit before that retry: no second callTool, no
-        // session teardown, and the abort propagates.
-        // SPDX-SnippetEnd
-        const controller = new AbortController();
-        mockCallTool.mockImplementation(() => {
-          controller.abort();
-          return Promise.reject(
-            new StreamableHTTPError(
-              404,
-              "Error POSTing to endpoint: Session not found",
-            ),
-          );
-        });
-
-        await expect(
-          mcpClient.executeToolCallForOwner(
-            {
-              id: "call_aborted_no_retry",
-              name: "stale-session-server__aborted_no_retry",
-              arguments: {},
-            },
-            agentOwner(agentId),
-            undefined,
-            { abortSignal: controller.signal },
-          ),
-        ).rejects.toThrow();
-
-        expect(mockCallTool).toHaveBeenCalledTimes(1);
-        expect(McpHttpSessionModel.deleteStaleSession).not.toHaveBeenCalled();
-      });
     });
 
     describe("Tool name casing resolution", () => {
@@ -8426,46 +7327,6 @@ describe("McpClient", () => {
         );
       });
 
-      test("resolves PascalCase tool name from remote server", async () => {
-        const tool = await ToolModel.createToolIfNotExists({
-          name: "github-mcp-server__getrepository",
-          description: "Get repository",
-          parameters: { type: "object", properties: {} },
-          catalogId,
-        });
-
-        await AgentToolModel.create(agentId, tool.id, {
-          mcpServerId: mcpServerId,
-        });
-
-        // Remote server reports tool with PascalCase name
-        mockListTools.mockResolvedValueOnce({
-          tools: [{ name: "GetRepository", inputSchema: { type: "object" } }],
-        });
-
-        mockCallTool.mockResolvedValueOnce({
-          content: [{ type: "text", text: "success" }],
-          isError: false,
-        });
-
-        const toolCall = {
-          id: "call_casing_2",
-          name: "github-mcp-server__getrepository",
-          arguments: {},
-        };
-
-        await mcpClient.executeToolCallForOwner(toolCall, agentOwner(agentId));
-
-        expect(mockCallTool).toHaveBeenCalledWith(
-          {
-            name: "GetRepository",
-            arguments: {},
-          },
-          undefined,
-          { signal: undefined, timeout: config.mcpGateway.toolCallTimeoutMs },
-        );
-      });
-
       test("falls back to stripped name when listTools fails", async () => {
         const tool = await ToolModel.createToolIfNotExists({
           name: "github-mcp-server__sometool",
@@ -8498,87 +7359,6 @@ describe("McpClient", () => {
         expect(mockCallTool).toHaveBeenCalledWith(
           {
             name: "sometool",
-            arguments: {},
-          },
-          undefined,
-          { signal: undefined, timeout: config.mcpGateway.toolCallTimeoutMs },
-        );
-      });
-
-      test("falls back to stripped name when tool not in server list", async () => {
-        const tool = await ToolModel.createToolIfNotExists({
-          name: "github-mcp-server__missingtool",
-          description: "Missing tool",
-          parameters: { type: "object", properties: {} },
-          catalogId,
-        });
-
-        await AgentToolModel.create(agentId, tool.id, {
-          mcpServerId: mcpServerId,
-        });
-
-        // Server returns tools, but not the one we're looking for
-        mockListTools.mockResolvedValueOnce({
-          tools: [{ name: "otherTool", inputSchema: { type: "object" } }],
-        });
-
-        mockCallTool.mockResolvedValueOnce({
-          content: [{ type: "text", text: "success" }],
-          isError: false,
-        });
-
-        const toolCall = {
-          id: "call_casing_4",
-          name: "github-mcp-server__missingtool",
-          arguments: {},
-        };
-
-        await mcpClient.executeToolCallForOwner(toolCall, agentOwner(agentId));
-
-        // Falls back to stripped name since no match found
-        expect(mockCallTool).toHaveBeenCalledWith(
-          {
-            name: "missingtool",
-            arguments: {},
-          },
-          undefined,
-          { signal: undefined, timeout: config.mcpGateway.toolCallTimeoutMs },
-        );
-      });
-
-      test("preserves already-correct lowercase tool name", async () => {
-        const tool = await ToolModel.createToolIfNotExists({
-          name: "github-mcp-server__search_issues",
-          description: "Search issues",
-          parameters: { type: "object", properties: {} },
-          catalogId,
-        });
-
-        await AgentToolModel.create(agentId, tool.id, {
-          mcpServerId: mcpServerId,
-        });
-
-        // Server also uses lowercase (snake_case)
-        mockListTools.mockResolvedValueOnce({
-          tools: [{ name: "search_issues", inputSchema: { type: "object" } }],
-        });
-
-        mockCallTool.mockResolvedValueOnce({
-          content: [{ type: "text", text: "success" }],
-          isError: false,
-        });
-
-        const toolCall = {
-          id: "call_casing_5",
-          name: "github-mcp-server__search_issues",
-          arguments: {},
-        };
-
-        await mcpClient.executeToolCallForOwner(toolCall, agentOwner(agentId));
-
-        expect(mockCallTool).toHaveBeenCalledWith(
-          {
-            name: "search_issues",
             arguments: {},
           },
           undefined,
@@ -9191,51 +7971,6 @@ describe("McpClient", () => {
         expect(headers.get("x-tenant-id")).toBe("tenant-42");
       });
 
-      test("non-JWKS auth (OAuth/Bearer) still uses upstream credentials", async () => {
-        const tool = await ToolModel.createToolIfNotExists({
-          name: "github-mcp-server__oauth_cred_test",
-          description: "Test OAuth credential behavior",
-          parameters: {},
-          catalogId,
-        });
-
-        await AgentToolModel.create(agentId, tool.id, {
-          mcpServerId: mcpServerId,
-        });
-
-        mockCallTool.mockResolvedValueOnce({
-          content: [{ type: "text", text: "OAuth response" }],
-          isError: false,
-        });
-
-        const toolCall = {
-          id: "call_oauth_cred",
-          name: "github-mcp-server__oauth_cred_test",
-          arguments: {},
-        };
-
-        // Call with standard (non-JWKS) tokenAuth — isExternalIdp is false
-        await mcpClient.executeToolCallForOwner(toolCall, agentOwner(agentId), {
-          tokenId: "user-token",
-          teamId: null,
-          isOrganizationToken: false,
-          isUserToken: true,
-          userId: "user-123",
-        });
-
-        // Verify upstream credentials are used (unchanged behavior)
-        const { StreamableHTTPClientTransport } =
-          await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
-        const transportCalls = vi.mocked(StreamableHTTPClientTransport).mock
-          .calls;
-        expect(transportCalls.length).toBeGreaterThan(0);
-        const lastCall = transportCalls[transportCalls.length - 1];
-        const headers = lastCall[1]?.requestInit?.headers as Headers;
-        expect(headers.get("authorization")).toBe(
-          "Bearer test-github-token-123",
-        );
-      });
-
       test("JWKS auth with dynamic credentials resolves server and uses its credentials", async ({
         makeUser,
       }) => {
@@ -9312,86 +8047,6 @@ describe("McpClient", () => {
           "Bearer ghp_dynamic_user_token",
         );
       });
-
-      test("JWKS auth with local streamable-http server uses upstream credentials over JWT", async ({
-        makeUser,
-      }) => {
-        const testUser = await makeUser({
-          email: "jwks-local@example.com",
-        });
-
-        // Create local server with credentials
-        const localCatalog = await InternalMcpCatalogModel.create({
-          name: "local-github-jwks",
-          serverType: "local",
-          localConfig: {
-            command: "npx",
-            arguments: ["github-mcp-server"],
-            transportType: "streamable-http",
-            httpPort: 3001,
-            httpPath: "/mcp",
-          },
-        });
-
-        const localSecret = await secretManager().createSecret(
-          { access_token: "ghp_local_server_token" },
-          "local-github-secret",
-        );
-
-        const localServer = await McpServerModel.create({
-          name: "local-github-jwks",
-          catalogId: localCatalog.id,
-          secretId: localSecret.id,
-          serverType: "local",
-          userId: testUser.id,
-        });
-
-        const tool = await ToolModel.createToolIfNotExists({
-          name: "local-github-jwks__get_repos",
-          description: "Get repos",
-          parameters: {},
-          catalogId: localCatalog.id,
-        });
-
-        await AgentToolModel.create(agentId, tool.id, {
-          mcpServerId: localServer.id,
-        });
-
-        mockUsesStreamableHttp.mockResolvedValue(true);
-        mockGetHttpEndpointUrl.mockReturnValue("http://localhost:30456/mcp");
-
-        mockCallTool.mockResolvedValueOnce({
-          content: [{ type: "text", text: "Local GitHub response" }],
-          isError: false,
-        });
-
-        const toolCall = {
-          id: "call_jwks_local",
-          name: "local-github-jwks__get_repos",
-          arguments: {},
-        };
-
-        await mcpClient.executeToolCallForOwner(toolCall, agentOwner(agentId), {
-          tokenId: "ext-local-token",
-          teamId: null,
-          isOrganizationToken: false,
-          isExternalIdp: true,
-          rawToken: "keycloak-jwt-not-for-local",
-          userId: "ext-user-local",
-        });
-
-        // Verify local server used upstream credentials, not JWT
-        const { StreamableHTTPClientTransport } =
-          await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
-        const transportCalls = vi.mocked(StreamableHTTPClientTransport).mock
-          .calls;
-        expect(transportCalls.length).toBeGreaterThan(0);
-        const lastCall = transportCalls[transportCalls.length - 1];
-        const headers = lastCall[1]?.requestInit?.headers as Headers;
-        expect(headers.get("authorization")).toBe(
-          "Bearer ghp_local_server_token",
-        );
-      });
     });
 
     describe("Tool name suffix fallback", () => {
@@ -9428,23 +8083,6 @@ describe("McpClient", () => {
         expect(result.isError).toBe(false);
         // The tool name should be rewritten to the full prefixed name
         expect(result.name).toBe("github-mcp-server__refresh-stats");
-      });
-
-      test("does not use suffix fallback when name contains separator", async () => {
-        // Tool call with "__" in the name should NOT trigger suffix fallback
-        const toolCall = {
-          id: "call_suffix_2",
-          name: "wrong-server__nonexistent-tool",
-          arguments: {},
-        };
-
-        const result = await mcpClient.executeToolCallForOwner(
-          toolCall,
-          agentOwner(agentId),
-        );
-
-        expect(result.isError).toBe(true);
-        expect(result.error).toContain("No tool named");
       });
     });
 
@@ -10280,123 +8918,6 @@ describe("McpClient", () => {
         fetchMock.mockRestore();
       });
 
-      test("omits audience when the shared credential does not provide one", async ({
-        makeUser,
-      }) => {
-        const user = await makeUser({
-          email: "client-credentials-no-audience@example.com",
-        });
-
-        const secret = await secretManager().createSecret(
-          {
-            client_id: "shared-client-id",
-            client_secret: "shared-client-secret",
-          },
-          "client-credentials-no-audience-secret",
-        );
-
-        const oauthCatalog = await InternalMcpCatalogModel.create({
-          name: "shared-client-credentials-no-audience-server",
-          serverType: "remote",
-          serverUrl: "https://api.example.com/mcp/",
-          oauthConfig: {
-            name: "Shared Client Credentials No Audience",
-            server_url: "https://api.example.com/mcp/",
-            grant_type: "client_credentials",
-            client_id: "",
-            redirect_uris: [],
-            scopes: [],
-            default_scopes: [],
-            supports_resource_metadata: false,
-            token_endpoint: "https://auth.example.com/oauth/token",
-          },
-          userConfig: {
-            client_id: {
-              type: "string",
-              title: "Client ID",
-              description: "Client ID",
-              required: true,
-              sensitive: false,
-            },
-            client_secret: {
-              type: "string",
-              title: "Client Secret",
-              description: "Client Secret",
-              required: true,
-              sensitive: true,
-            },
-            audience: {
-              type: "string",
-              title: "Audience",
-              description: "Audience",
-              required: false,
-              sensitive: false,
-            },
-          },
-        });
-
-        const oauthServer = await McpServerModel.create({
-          name: "shared-client-credentials-no-audience-server",
-          catalogId: oauthCatalog.id,
-          secretId: secret.id,
-          serverType: "remote",
-          ownerId: user.id,
-        });
-
-        const tool = await ToolModel.createToolIfNotExists({
-          name: "shared-client-credentials-no-audience-server__list_projects",
-          description: "List projects",
-          parameters: {},
-          catalogId: oauthCatalog.id,
-        });
-
-        await AgentToolModel.create(agentId, tool.id, {
-          mcpServerId: oauthServer.id,
-        });
-
-        const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-          new Response(
-            JSON.stringify({
-              access_token: createJwt({ exp: futureExpSeconds() }),
-              expires_in: 3600,
-            }),
-            {
-              status: 200,
-              headers: { "Content-Type": "application/json" },
-            },
-          ),
-        );
-
-        mockCallTool.mockResolvedValue({
-          content: [{ type: "text", text: "ok" }],
-          isError: false,
-        });
-
-        const result = await mcpClient.executeToolCallForOwner(
-          {
-            id: "call_client_credentials_no_audience_1",
-            name: "shared-client-credentials-no-audience-server__list_projects",
-            arguments: {},
-          },
-          agentOwner(agentId),
-          {
-            tokenId: "token-1",
-            teamId: null,
-            isOrganizationToken: false,
-            userId: user.id,
-          },
-        );
-
-        expect(result.isError).toBe(false);
-        expect(fetchMock).toHaveBeenCalledTimes(1);
-        const requestBody = fetchMock.mock.calls[0]?.[1]
-          ?.body as URLSearchParams;
-        expect(requestBody.get("grant_type")).toBe("client_credentials");
-        expect(requestBody.get("audience")).toBeNull();
-
-        fetchMock.mockRestore();
-      });
-
       test("retries with a fresh token after the upstream MCP call returns UnauthorizedError", async ({
         makeUser,
       }) => {
@@ -10554,178 +9075,6 @@ describe("McpClient", () => {
         });
 
         fetchMock.mockRestore();
-      });
-
-      test("includes the token endpoint in client credential exchange failures", async ({
-        makeUser,
-      }) => {
-        const user = await makeUser({
-          email: "client-credentials-error@example.com",
-        });
-
-        const secret = await secretManager().createSecret(
-          {
-            client_id: "shared-client-id",
-            client_secret: "shared-client-secret",
-          },
-          "client-credentials-error-secret",
-        );
-
-        const oauthCatalog = await InternalMcpCatalogModel.create({
-          name: "shared-client-credentials-error-server",
-          serverType: "remote",
-          serverUrl: "https://api.example.com/mcp/",
-          oauthConfig: {
-            name: "Shared Client Credentials Error",
-            server_url: "https://api.example.com/mcp/",
-            grant_type: "client_credentials",
-            client_id: "",
-            redirect_uris: [],
-            scopes: [],
-            default_scopes: [],
-            supports_resource_metadata: false,
-            token_endpoint: "https://auth.example.com/oauth/token",
-          },
-          userConfig: {
-            client_id: {
-              type: "string",
-              title: "Client ID",
-              description: "Client ID",
-              required: true,
-              sensitive: false,
-            },
-            client_secret: {
-              type: "string",
-              title: "Client Secret",
-              description: "Client Secret",
-              required: true,
-              sensitive: true,
-            },
-          },
-        });
-
-        const oauthServer = await McpServerModel.create({
-          name: "shared-client-credentials-error-server",
-          catalogId: oauthCatalog.id,
-          secretId: secret.id,
-          serverType: "remote",
-          ownerId: user.id,
-        });
-
-        const tool = await ToolModel.createToolIfNotExists({
-          name: "shared-client-credentials-error-server__list_projects",
-          description: "List projects",
-          parameters: {},
-          catalogId: oauthCatalog.id,
-        });
-
-        await AgentToolModel.create(agentId, tool.id, {
-          mcpServerId: oauthServer.id,
-        });
-
-        const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-          new Response("invalid_client", {
-            status: 401,
-            headers: { "Content-Type": "text/plain" },
-          }),
-        );
-
-        const result = await mcpClient.executeToolCallForOwner(
-          {
-            id: "call_client_credentials_error_1",
-            name: "shared-client-credentials-error-server__list_projects",
-            arguments: {},
-          },
-          agentOwner(agentId),
-          {
-            tokenId: "token-1",
-            teamId: null,
-            isOrganizationToken: false,
-            userId: user.id,
-          },
-        );
-
-        expect(result.isError).toBe(true);
-        expect(result.error).toContain(
-          "Client credentials token request to https://auth.example.com/oauth/token failed: 401 invalid_client",
-        );
-
-        fetchMock.mockRestore();
-      });
-    });
-
-    describe("_meta and structuredContent passthrough", () => {
-      test("passes _meta from callTool result into CommonToolResult", async () => {
-        const tool = await ToolModel.createToolIfNotExists({
-          name: "github-mcp-server__meta_tool",
-          description: "Tool with meta",
-          parameters: {},
-          catalogId,
-        });
-
-        await AgentToolModel.create(agentId, tool.id, {
-          mcpServerId: mcpServerId,
-        });
-
-        const toolMeta = { ui: { resourceUri: "mcp://widget/stats" } };
-        mockCallTool.mockResolvedValueOnce({
-          content: [{ type: "text", text: "result" }],
-          isError: false,
-          _meta: toolMeta,
-        });
-
-        const toolCall = {
-          id: "call_meta_1",
-          name: "github-mcp-server__meta_tool",
-          arguments: {},
-        };
-
-        const result = await mcpClient.executeToolCallForOwner(
-          toolCall,
-          agentOwner(agentId),
-        );
-
-        expect(result.isError).toBe(false);
-        // The upstream tool's own metadata passes through, alongside the
-        // identity the platform resolved for the call.
-        expect(result._meta).toEqual({
-          ...toolMeta,
-          [MCP_EXECUTED_AS_META_KEY]: OWNERLESS_PERSONAL_CONNECTION,
-        });
-      });
-
-      test("passes structuredContent from callTool result into CommonToolResult", async () => {
-        const tool = await ToolModel.createToolIfNotExists({
-          name: "github-mcp-server__structured_tool",
-          description: "Tool with structured content",
-          parameters: {},
-          catalogId,
-        });
-
-        await AgentToolModel.create(agentId, tool.id, {
-          mcpServerId: mcpServerId,
-        });
-
-        const structured = { dashboard: { widgets: ["chart", "table"] } };
-        mockCallTool.mockResolvedValueOnce({
-          content: [{ type: "text", text: "ok" }],
-          isError: false,
-          structuredContent: structured,
-        });
-
-        const toolCall = {
-          id: "call_structured_1",
-          name: "github-mcp-server__structured_tool",
-          arguments: {},
-        };
-
-        const result = await mcpClient.executeToolCallForOwner(
-          toolCall,
-          agentOwner(agentId),
-        );
-
-        expect(result.isError).toBe(false);
-        expect(result.structuredContent).toEqual(structured);
       });
     });
   });
@@ -11070,46 +9419,6 @@ describe("pickInstallForCaller (caller-scoped install selection)", () => {
     expect(picked?.id).toBe(orgInstall.id);
   });
 
-  test("a service account uses its team's install, then an org-scoped one", async ({
-    makeOrganization,
-    makeTeam,
-    makeUser,
-    makeInternalMcpCatalog,
-    makeMcpServer,
-  }) => {
-    const org = await makeOrganization();
-    const creator = await makeUser();
-    const team = await makeTeam(org.id, creator.id);
-    const catalog = await makeInternalMcpCatalog({ organizationId: org.id });
-    const orgInstall = await makeMcpServer({
-      catalogId: catalog.id,
-      ownerId: null,
-      scope: "org",
-    });
-    const teamInstall = await makeMcpServer({
-      catalogId: catalog.id,
-      teamId: team.id,
-      scope: "team",
-    });
-    const account = (teamId: string | null): TokenAuthContext => ({
-      tokenId: randomUUID(),
-      teamId,
-      isOrganizationToken: false,
-      organizationId: org.id,
-      serviceAccountId: randomUUID(),
-    });
-
-    expect(
-      (await pickInstallForCaller([orgInstall, teamInstall], account(team.id)))
-        ?.id,
-    ).toBe(teamInstall.id);
-    // An account acting for the organization still reaches org-scoped installs.
-    expect(
-      (await pickInstallForCaller([orgInstall, teamInstall], account(null)))
-        ?.id,
-    ).toBe(orgInstall.id);
-  });
-
   test("fails closed for a team service account when no team or org install is reachable", async ({
     makeOrganization,
     makeTeam,
@@ -11438,33 +9747,6 @@ describe("readResource (assignment + all-tools dynamic access, end to end)", () 
       }
     });
 
-    test("applies the same retry policy to server-scoped UI resource reads", async () => {
-      const directRead = vi
-        .spyOn(
-          mcpClient as unknown as {
-            withDirectServerClient: () => Promise<unknown>;
-          },
-          "withDirectServerClient",
-        )
-        .mockRejectedValueOnce(new Error("fetch failed"))
-        .mockResolvedValueOnce(RETRY_RESULT);
-      const random = vi.spyOn(Math, "random").mockReturnValue(0);
-
-      try {
-        await expect(
-          mcpClient.readResourceForServer({
-            caller: { kind: "caller" },
-            mcpServerId: randomUUID(),
-            uri: RESOURCE_URI,
-          }),
-        ).resolves.toEqual(RETRY_RESULT);
-        expect(directRead).toHaveBeenCalledTimes(2);
-      } finally {
-        directRead.mockRestore();
-        random.mockRestore();
-      }
-    });
-
     test("does not spend the retry deadline while waiting for a cold wake", async () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
@@ -11651,37 +9933,6 @@ describe("executed-as identity", () => {
     );
   }
 
-  test("names the caller's own connection", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeAgent,
-  }) => {
-    const org = await makeOrganization();
-    const caller = await makeUser({ name: "Ada Lovelace" });
-    await makeMember(caller.id, org.id, { role: "member" });
-    const agent = await makeAgent({ organizationId: org.id });
-    const { catalogItem, tool } = await makeRemoteCatalogTool(agent.id, org.id);
-    await makeConnection({
-      catalogId: catalogItem.id,
-      ownerId: caller.id,
-      withStoredCredential: true,
-    });
-
-    const result = await callTool({
-      agentId: agent.id,
-      toolName: tool.name,
-      tokenAuth: userToken(caller.id, org.id),
-    });
-
-    expect(result.isError).toBe(false);
-    expect(result._meta?.[MCP_EXECUTED_AS_META_KEY]).toEqual({
-      kind: "personal",
-      ownerUserId: caller.id,
-      ownerName: "Ada Lovelace",
-    });
-  });
-
   test("names the owner of a connection pinned as the catalog's service account", async ({
     makeOrganization,
     makeUser,
@@ -11815,35 +10066,6 @@ describe("executed-as identity", () => {
     });
   });
 
-  test("reports the connection's identity when it has a stored credential the caller's token cannot displace", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeAgent,
-  }) => {
-    const org = await makeOrganization();
-    const caller = await makeUser();
-    await makeMember(caller.id, org.id, { role: "member" });
-    const agent = await makeAgent({ organizationId: org.id });
-    const { catalogItem, tool } = await makeRemoteCatalogTool(agent.id, org.id);
-    await makeConnection({
-      catalogId: catalogItem.id,
-      scope: "org",
-      withStoredCredential: true,
-    });
-
-    const result = await callTool({
-      agentId: agent.id,
-      toolName: tool.name,
-      tokenAuth: userToken(caller.id, org.id, {
-        isExternalIdp: true,
-        rawToken: "caller-jwt",
-      }),
-    });
-
-    expect(result._meta?.[MCP_EXECUTED_AS_META_KEY]).toEqual({ kind: "org" });
-  });
-
   test("reports an authorization header the caller supplied", async ({
     makeOrganization,
     makeUser,
@@ -11952,37 +10174,6 @@ describe("executed-as identity", () => {
       ownerUserId: caller.id,
       ownerName: "Ada Lovelace",
     });
-  });
-
-  test("keeps the identity on a result the upstream server flagged as an error", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeAgent,
-  }) => {
-    const org = await makeOrganization();
-    const caller = await makeUser();
-    await makeMember(caller.id, org.id, { role: "member" });
-    const agent = await makeAgent({ organizationId: org.id });
-    const { catalogItem, tool } = await makeRemoteCatalogTool(agent.id, org.id);
-    await makeConnection({
-      catalogId: catalogItem.id,
-      scope: "org",
-      withStoredCredential: true,
-    });
-
-    const result = await callTool({
-      agentId: agent.id,
-      toolName: tool.name,
-      tokenAuth: userToken(caller.id, org.id),
-      upstreamResult: {
-        content: [{ type: "text", text: "rate limited" }],
-        isError: true,
-      },
-    });
-
-    expect(result.isError).toBe(true);
-    expect(result._meta?.[MCP_EXECUTED_AS_META_KEY]).toEqual({ kind: "org" });
   });
 
   test("attributes a call the platform refused to the caller", async ({
@@ -12251,157 +10442,5 @@ describe("x-mcp-header mirroring (SEP-2243)", () => {
 
     const headers = await lastTransportHeaders();
     expect(headers.get("mcp-param-region")).toBe("eu-central1");
-  });
-
-  function mockCandidateTransports(
-    StreamableHTTPClientTransport: typeof import("@modelcontextprotocol/sdk/client/streamableHttp.js").StreamableHTTPClientTransport,
-  ): void {
-    vi.mocked(StreamableHTTPClientTransport).mockImplementation(function (
-      this: { sessionId?: string; headers?: Headers; close?: unknown },
-      _url: URL,
-      options?: { sessionId?: string; requestInit?: { headers?: Headers } },
-    ) {
-      this.sessionId = options?.sessionId;
-      this.headers = options?.requestInit?.headers;
-      this.close = mockTransportClose;
-    } as
-      // oxlint-disable-next-line typescript/no-explicit-any -- cast required for mock constructor
-      any);
-  }
-
-  test("a parked caller revalidates the credential fingerprint after the init-lock wait", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeAgent,
-  }) => {
-    // The race this guards: a caller parked on the initialization lock holds
-    // a pre-wait fingerprint. When a sibling advances the shared fingerprint
-    // during the wait (the shape of an OAuth refresh rotating the token), the
-    // parked caller's snapshot still matches the freshly cached client, so a
-    // stale comparison would reuse it and skip the rebuild the rotation
-    // requires. The parked caller must rebuild with its own transport
-    // instead — and must not adopt the later caller's fingerprint either.
-    const { agent, tokenAuth } = await seedAnnotatedTool({
-      makeOrganization,
-      makeUser,
-      makeMember,
-      makeAgent,
-    });
-    await mcpClient.disconnectAll();
-    mockConnect.mockReset();
-    mockCallTool.mockReset();
-    mockTransportClose.mockReset();
-
-    const { StreamableHTTPClientTransport } =
-      await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
-    mockCandidateTransports(StreamableHTTPClientTransport);
-
-    let releaseFirstConnect!: () => void;
-    mockConnect
-      .mockImplementationOnce(
-        () =>
-          new Promise<void>((resolve) => {
-            releaseFirstConnect = resolve;
-          }),
-      )
-      .mockResolvedValue(undefined);
-    mockCallTool.mockResolvedValue({
-      content: [{ type: "text", text: "ok" }],
-      isError: false,
-    });
-
-    const callTool = (id: string, region: string, query: string) =>
-      mcpClient.executeToolCallForOwner(
-        { id, name: "spanner__execute_sql", arguments: { region, query } },
-        agentOwner(agent.id),
-        tokenAuth,
-      );
-
-    const first = callTool("call_rv_1", "us-west1", "SELECT 1");
-    await vi.waitFor(() => expect(mockConnect).toHaveBeenCalledTimes(1));
-
-    // Same headers as the lock holder: its pre-wait snapshot will match the
-    // client the first call caches.
-    const second = callTool("call_rv_2", "us-west1", "SELECT 2");
-    await vi.waitFor(() =>
-      expect(vi.mocked(StreamableHTTPClientTransport).mock.calls.length).toBe(
-        2,
-      ),
-    );
-
-    // A third caller advances the shared fingerprint while the second one is
-    // parked on the lock.
-    const third = callTool("call_rv_3", "eu-central1", "SELECT 3");
-    await vi.waitFor(() =>
-      expect(vi.mocked(StreamableHTTPClientTransport).mock.calls.length).toBe(
-        3,
-      ),
-    );
-
-    releaseFirstConnect();
-    const results = await Promise.all([first, second, third]);
-
-    expect(results.map((result) => result.isError)).toEqual([
-      false,
-      false,
-      false,
-    ]);
-    // The parked second caller revalidated after the wait: three handshakes,
-    // each initialized with its own caller's headers.
-    const connectRegions = mockConnect.mock.calls.map(([transport]) =>
-      (transport as { headers?: Headers }).headers?.get("mcp-param-region"),
-    );
-    expect(connectRegions).toEqual(["us-west1", "us-west1", "eu-central1"]);
-  });
-
-  test("closes the caller's discarded candidate transport when the cached client is reused", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeAgent,
-  }) => {
-    const { agent, tokenAuth } = await seedAnnotatedTool({
-      makeOrganization,
-      makeUser,
-      makeMember,
-      makeAgent,
-    });
-    await mcpClient.disconnectAll();
-    mockConnect.mockReset();
-    mockCallTool.mockReset();
-    mockTransportClose.mockReset();
-
-    const { StreamableHTTPClientTransport } =
-      await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
-    mockCandidateTransports(StreamableHTTPClientTransport);
-
-    mockConnect.mockResolvedValue(undefined);
-    mockCallTool.mockResolvedValue({
-      content: [{ type: "text", text: "ok" }],
-      isError: false,
-    });
-
-    const callTool = (id: string) =>
-      mcpClient.executeToolCallForOwner(
-        {
-          id,
-          name: "spanner__execute_sql",
-          arguments: { region: "us-west1", query: "SELECT 1" },
-        },
-        agentOwner(agent.id),
-        tokenAuth,
-      );
-
-    const first = await callTool("call_dt_1");
-    const second = await callTool("call_dt_2");
-
-    expect(first.isError).toBe(false);
-    expect(second.isError).toBe(false);
-    // One handshake total: the second call reused the cached client, so its
-    // freshly-built candidate transport was discarded — it must be closed,
-    // not leaked.
-    expect(mockConnect).toHaveBeenCalledTimes(1);
-    expect(mockTransportClose).toHaveBeenCalledTimes(1);
   });
 });

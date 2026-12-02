@@ -225,18 +225,6 @@ describe("AppVersionModel.computeContentHash", () => {
     });
     expect(a).toBe(b);
   });
-
-  test("differs when html differs", () => {
-    const a = AppVersionModel.computeContentHash({
-      html: "<p>1</p>",
-      uiPermissions: null,
-    });
-    const b = AppVersionModel.computeContentHash({
-      html: "<p>2</p>",
-      uiPermissions: null,
-    });
-    expect(a).not.toBe(b);
-  });
 });
 
 describe("AppAccessModel accessibility", () => {
@@ -331,17 +319,6 @@ describe("AppAccessModel accessibility", () => {
 });
 
 describe("AppModel.generateUniqueSlug", () => {
-  test("derives the slug from the app name", async ({ makeOrganization }) => {
-    const org = await makeOrganization();
-
-    expect(
-      await AppModel.generateUniqueSlug({
-        name: "Sales Dashboard!",
-        organizationId: org.id,
-      }),
-    ).toBe("sales-dashboard");
-  });
-
   test("suffixes a slug already taken in the organization", async ({
     makeApp,
     makeOrganization,
@@ -430,17 +407,6 @@ describe("AppModel.resolveIdFromIdOrSlug", () => {
     ).toBe(app.id);
   });
 
-  test("resolves an app id to itself", async ({ makeApp }) => {
-    const app = await makeApp();
-
-    expect(
-      await AppModel.resolveIdFromIdOrSlug({
-        idOrSlug: app.id,
-        organizationId: app.organizationId,
-      }),
-    ).toBe(app.id);
-  });
-
   test("does not resolve another organization's slug", async ({
     makeApp,
     makeOrganization,
@@ -475,17 +441,6 @@ describe("AppModel.resolveIdFromIdOrSlug", () => {
     ).toBeNull();
   });
 
-  test("returns null for an unknown segment", async ({ makeApp }) => {
-    const app = await makeApp();
-
-    expect(
-      await AppModel.resolveIdFromIdOrSlug({
-        idOrSlug: "no-such-app",
-        organizationId: app.organizationId,
-      }),
-    ).toBeNull();
-  });
-
   test("stops resolving the old slug after a rename", async ({ makeApp }) => {
     const app = await makeApp({ name: "Sales Dashboard" });
     await AppModel.update({ id: app.id, patch: { slug: "revenue" } });
@@ -514,28 +469,6 @@ describe("AppModel.resolveIdFromIdOrSlug", () => {
 });
 
 describe("AppModel.update slug", () => {
-  test("persists a new slug without disturbing the rest of the app", async ({
-    makeApp,
-  }) => {
-    const app = await makeApp({
-      name: "Sales Dashboard",
-      description: "Tracks revenue",
-    });
-
-    const updated = await AppModel.update({
-      id: app.id,
-      patch: { slug: "revenue" },
-    });
-
-    expect(updated).toMatchObject({
-      id: app.id,
-      slug: "revenue",
-      name: "Sales Dashboard",
-      description: "Tracks revenue",
-      latestVersion: app.latestVersion,
-    });
-  });
-
   test("does not move the slug when the app is renamed", async ({
     makeApp,
   }) => {

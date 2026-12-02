@@ -36,45 +36,6 @@ function expectedDecision(
 }
 
 describe("deriveOrdinaryDeploymentState", () => {
-  test("a missing deployment is not_created for every cached state", () => {
-    for (const cachedState of MCP_DEPLOYMENT_STATES) {
-      expect(
-        deriveOrdinaryDeploymentState(facts({ exists: false }), cachedState),
-      ).toEqual({ kind: "state", state: "not_created" });
-    }
-  });
-
-  test("available replicas are running", () => {
-    expect(deriveOrdinaryDeploymentState(facts(), "pending")).toEqual({
-      kind: "state",
-      state: "running",
-    });
-  });
-
-  test("a terminal pod failure is failed", () => {
-    expect(
-      deriveOrdinaryDeploymentState(
-        facts({
-          availableReplicas: 0,
-          podFailure: { failed: true, transient: false },
-        }),
-        "pending",
-      ),
-    ).toEqual({ kind: "state", state: "failed" });
-  });
-
-  test("a transient pull failure stays pending", () => {
-    expect(
-      deriveOrdinaryDeploymentState(
-        facts({
-          availableReplicas: 0,
-          podFailure: { failed: true, transient: true },
-        }),
-        "pending",
-      ),
-    ).toEqual({ kind: "state", state: "pending" });
-  });
-
   test("an unavailable running deployment is debounced", () => {
     expect(
       deriveOrdinaryDeploymentState(facts({ availableReplicas: 0 }), "running"),

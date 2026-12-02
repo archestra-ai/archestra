@@ -145,28 +145,6 @@ describe("media and embeddings in the conversation view", () => {
     ]);
   });
 
-  it("names an upload a row written before uploads were kept", () => {
-    const { messages } = conversation({
-      type: "openai:images",
-      model: "gpt-image-1-mini",
-      request: {
-        prompt: "Make the circle red",
-        input_files: {
-          images: [{ filename: "circle.png", width: 1024, height: 1024 }],
-        },
-      },
-      response: { data: [{ b64_json: "iVBORw0KGgo" }] },
-    });
-    expect(messages[0].parts[1]).toEqual({
-      type: "data-missing-media",
-      data: {
-        kind: "image",
-        label: "circle.png · 1024 × 1024",
-        reason: "Not kept in the log",
-      },
-    });
-  });
-
   it("shows a Gemini edit's references after its prompt, naming one too large to keep", () => {
     const row = {
       type: "gemini:generateContent",

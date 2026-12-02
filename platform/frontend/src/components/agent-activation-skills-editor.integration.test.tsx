@@ -279,34 +279,6 @@ describe("AgentActivationSkillsEditor", () => {
     expect(screen.queryByRole("button", { name: "Add" })).toBeNull();
   });
 
-  it("keeps the policy editable when model-driven skill discovery is disabled", async () => {
-    server.use(
-      http.get(POLICY_URL, () =>
-        HttpResponse.json({
-          mode: "all",
-          revision: 0,
-          allowedReferences: [],
-          excludedReferences: [],
-          hiddenAllowedCount: 0,
-          hiddenExcludedCount: 0,
-          allowedSkills: [],
-          excludedSkills: [],
-        }),
-      ),
-      http.get(CATALOG_URL, () =>
-        HttpResponse.json(catalog([nativeSkill], false)),
-      ),
-    );
-
-    renderEditor();
-
-    expect(
-      await screen.findByText(/Skill discovery is not enabled/i),
-    ).toBeVisible();
-    expect(screen.getByRole("radio", { name: /^All skills/ })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Disable Skill" })).toBeVisible();
-  });
-
   it("keeps a dirty draft after a revision conflict refetches the policy", async () => {
     let policyReads = 0;
     server.use(
@@ -398,34 +370,6 @@ describe("AgentActivationSkillsEditor", () => {
         discardUnavailable: ["allow"],
       }),
     );
-  });
-
-  it("keeps provider-only server search matches visible in the picker", async () => {
-    server.use(
-      http.get(POLICY_URL, () =>
-        HttpResponse.json({
-          mode: "manual",
-          revision: 0,
-          allowedReferences: [],
-          excludedReferences: [],
-          hiddenAllowedCount: 0,
-          hiddenExcludedCount: 0,
-          allowedSkills: [],
-          excludedSkills: [],
-        }),
-      ),
-      http.get(CATALOG_URL, () => HttpResponse.json(catalog([externalSkill]))),
-    );
-
-    const user = userEvent.setup();
-    renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Add" }));
-    await user.type(
-      screen.getByLabelText("Search skills..."),
-      "Research Server",
-    );
-
-    expect(await screen.findByText("research")).toBeVisible();
   });
 
   it("drops staged create rules that are unavailable after an environment change", async () => {

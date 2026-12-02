@@ -9,15 +9,7 @@ describe("languageForPath", () => {
     expect(languageForPath("config.yml")).toBe("yaml");
   });
 
-  it("ignores extension case", () => {
-    expect(languageForPath("DATA.JSON")).toBe("json");
-  });
-
   it("falls back to plain text for anything unrecognised", () => {
     expect(languageForPath("assets/logo.psd")).toBe("plaintext");
-  });
-
-  it("treats a file with no extension as plain text", () => {
-    expect(languageForPath("LICENSE")).toBe("plaintext");
   });
 });

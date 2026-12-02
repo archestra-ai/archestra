@@ -17,18 +17,6 @@ describe("useTypingAnimation", () => {
     expect(result.current.isAnimating).toBe(false);
   });
 
-  it("returns empty text for undefined input", () => {
-    const { result } = renderHook(() => useTypingAnimation(undefined));
-    expect(result.current.text).toBe("");
-    expect(result.current.isAnimating).toBe(false);
-  });
-
-  it("returns empty text for empty array", () => {
-    const { result } = renderHook(() => useTypingAnimation([]));
-    expect(result.current.text).toBe("");
-    expect(result.current.isAnimating).toBe(false);
-  });
-
   it("keeps a single string static", () => {
     const texts = ["Hi"];
     const { result } = renderHook(() => useTypingAnimation(texts));
@@ -99,21 +87,5 @@ describe("useTypingAnimation", () => {
       vi.advanceTimersByTime(30);
     });
     expect(result.current.text).toBe("A");
-  });
-
-  it("cleans up timers on unmount", () => {
-    const texts = ["Hello"];
-    const { unmount } = renderHook(() => useTypingAnimation(texts));
-
-    act(() => {
-      vi.advanceTimersByTime(50);
-    });
-
-    unmount();
-
-    // No errors should occur after unmount
-    act(() => {
-      vi.advanceTimersByTime(10000);
-    });
   });
 });

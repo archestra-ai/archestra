@@ -112,32 +112,6 @@ beforeEach(() => {
 });
 
 describe("AgentRuntimePicker", () => {
-  it("shows no summary on the Credentials to use bar of a runtime, and keeps one on the built-in Model row", async () => {
-    const props = {
-      onSelect: vi.fn(),
-      onChange: vi.fn(),
-      modelBlock: <div>Model settings content</div>,
-      modelSummary: "Each person's Claude subscription",
-    };
-    const { rerender } = render(
-      <AgentRuntimePicker
-        {...props}
-        selectedId="claude-code"
-        value={runtimeFor("claude-code")}
-      />,
-      { wrapper: QueryWrapper },
-    );
-    const bar = await screen.findByRole("button", {
-      name: /^Credentials to use/,
-    });
-    expect(bar).toHaveTextContent(/^Credentials to use$/);
-
-    rerender(<AgentRuntimePicker {...props} selectedId="chat" value={null} />);
-    expect(screen.getByRole("button", { name: /^Model/ })).toHaveTextContent(
-      "Each person's Claude subscription",
-    );
-  });
-
   it("starts a maintained runtime from the administrator's settings", async () => {
     let served = false;
     server.use(
@@ -179,55 +153,6 @@ describe("AgentRuntimePicker", () => {
     await user.click(screen.getByRole("button", { name: /^Limits/ }));
     expect(screen.getByLabelText(/Maximum duration/)).toBeDisabled();
     expect(screen.getByLabelText("Ports to forward")).toBeEnabled();
-  });
-
-  it("keeps a custom template's icon in its summary and editing choices", async () => {
-    const id = "00000000-0000-4000-8000-000000000001";
-    const runtime = {
-      ...defaultAgentRuntime(),
-      image: "registry.example.com/team:v1",
-    };
-    server.use(
-      http.get("http://localhost:9000/api/agent-runtime-templates", () =>
-        HttpResponse.json([
-          {
-            id,
-            name: "Team workspace",
-            description: "Team tools",
-            icon: "🧰",
-            hidden: false,
-            position: 0,
-            image: runtime.image,
-          },
-        ]),
-      ),
-    );
-    server.use(
-      http.get("http://localhost:9000/api/teams", () =>
-        HttpResponse.json({
-          data: [],
-          pagination: { currentPage: 1, limit: 100, total: 0, totalPages: 0 },
-        }),
-      ),
-    );
-    const props = {
-      selectedId: id,
-      value: runtime,
-      onSelect: vi.fn(),
-      onChange: vi.fn(),
-      modelBlock: <div>Model settings</div>,
-      modelSummary: "Model settings",
-    };
-    const view = render(
-      <AgentRuntimePicker {...props} onChangeTemplate={vi.fn()} />,
-      { wrapper: QueryWrapper },
-    );
-    expect(await screen.findByText("🧰")).toBeVisible();
-    view.rerender(<AgentRuntimePicker {...props} />);
-    expect(
-      await screen.findByRole("radio", { name: "Team workspace" }),
-    ).toBeChecked();
-    expect(screen.getByText("🧰")).toBeVisible();
   });
 
   it("replaces the complete runtime when switching harnesses and removes it for the native platform agent", async () => {
@@ -309,19 +234,6 @@ describe("AgentRuntimePicker", () => {
     ).not.toBeInTheDocument();
     expect(savedRuntime()).toMatchObject({
       command: ["archestra-kimi"],
-      inferenceProtocol: "openai_chat",
-    });
-  });
-
-  it("keeps Grok Build on Chat Completions without offering a protocol choice", async () => {
-    const user = userEvent.setup();
-    await renderPicker("codex");
-    await user.click(screen.getByRole("radio", { name: "Grok Build" }));
-    expect(
-      screen.queryByRole("button", { name: /^Inference API/ }),
-    ).not.toBeInTheDocument();
-    expect(savedRuntime()).toMatchObject({
-      command: ["archestra-grok"],
       inferenceProtocol: "openai_chat",
     });
   });

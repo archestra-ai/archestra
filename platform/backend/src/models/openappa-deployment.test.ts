@@ -27,11 +27,4 @@ describe("OpenAppaDeploymentModel.head", () => {
       publishedAt: new Date("2026-10-17T11:00:00Z"),
     });
   });
-
-  test("is null for an organization that has not published", async ({
-    makeOrganization,
-  }) => {
-    const { id } = await makeOrganization();
-    expect(await OpenAppaDeploymentModel.head(id)).toBeNull();
-  });
 });

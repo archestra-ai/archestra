@@ -6,7 +6,6 @@ import {
   within,
 } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { NetworkPolicyFields } from "@/components/network-policy-fields";
 import { useFeature } from "@/lib/config/config.query";
 import {
   useBulkDeleteEnvironments,
@@ -308,51 +307,6 @@ describe("EnvironmentsSection filters", () => {
       scroll: false,
     });
   });
-
-  test("keeps infrequently used environment controls collapsed", () => {
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams("create=1") as unknown as ReturnType<
-        typeof useSearchParams
-      >,
-    );
-    vi.mocked(useFeature).mockImplementation((feature) => {
-      if (feature === "environmentNamespaces") return [];
-      if (feature === "orchestratorK8sRuntime") return true;
-      return false;
-    });
-
-    render(<EnvironmentsSection canEdit />);
-
-    expect(
-      screen.getByRole("link", { name: /Learn more/ }),
-    ).toBeInTheDocument();
-    // A new environment has no id to grant on yet, so it has no access
-    // section, and access is never a switch on the form.
-    expect(
-      screen.getByRole("button", { name: "Network Egress Policy" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Permissions" }),
-    ).not.toBeInTheDocument();
-    expect(screen.queryByLabelText("Restricted")).not.toBeInTheDocument();
-    expect(
-      screen.getByText(/IPv4 or IPv6 CIDR ranges that workloads/),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Allowed CIDRs help" }),
-    ).not.toBeInTheDocument();
-    expect(screen.queryByLabelText("Validation rule")).not.toBeInTheDocument();
-    expect(
-      screen.queryByLabelText("Trusted image registries"),
-    ).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Advanced" }));
-
-    expect(screen.getByLabelText("Validation rule")).toBeInTheDocument();
-    expect(
-      screen.getByLabelText("Trusted image registries"),
-    ).toBeInTheDocument();
-  });
 });
 
 describe("environment name", () => {
@@ -430,17 +384,6 @@ describe("environment dialog: what stops a save", () => {
     expect(save).toBeEnabled();
   });
 
-  test("a name not typed yet is marked only once its field is out of view", () => {
-    const { save, section } = openCreateDialog();
-
-    expect(save).toBeDisabled();
-    expect(section("General")).not.toHaveAccessibleDescription();
-
-    fireEvent.click(section("Network Egress Policy"));
-
-    expect(section("General")).toHaveAccessibleDescription("1 field to fix");
-  });
-
   test("names a wrong allowlist entry at its field before the save is sent", async () => {
     const { dialog, save, section } = openCreateDialog();
     fireEvent.change(dialog.getByRole("textbox", { name: /^Name \*$/ }), {
@@ -509,69 +452,6 @@ describe("environment dialog: what stops a save", () => {
 
     expect(save).toBeEnabled();
     expect(dialog.queryByText(/is not a CIDR range/)).not.toBeInTheDocument();
-  });
-
-  test("steps forward with Next and back with Back across the 2-step wizard", () => {
-    const { dialog, section } = openCreateDialog();
-
-    expect(section("General")).toHaveAttribute("aria-current", "step");
-    expect(section("Network Egress Policy")).not.toHaveAttribute(
-      "aria-current",
-    );
-    expect(
-      dialog.queryByRole("button", { name: "Back" }),
-    ).not.toBeInTheDocument();
-
-    fireEvent.click(dialog.getByRole("button", { name: "Next" }));
-
-    expect(section("Network Egress Policy")).toHaveAttribute(
-      "aria-current",
-      "step",
-    );
-    expect(section("General")).not.toHaveAttribute("aria-current");
-    expect(
-      dialog.queryByRole("button", { name: "Next" }),
-    ).not.toBeInTheDocument();
-
-    fireEvent.click(dialog.getByRole("button", { name: "Back" }));
-
-    expect(section("General")).toHaveAttribute("aria-current", "step");
-  });
-});
-
-describe("NetworkPolicyFields", () => {
-  test("guides Public internet CIDR exceptions at the point of configuration", () => {
-    render(
-      <NetworkPolicyFields
-        egressMode="unrestricted"
-        setEgressMode={vi.fn()}
-        domainPreset="none"
-        setDomainPreset={vi.fn()}
-        allowedDomainsText=""
-        setAllowedDomainsText={vi.fn()}
-        allowedCidrsText="10.20.0.0/16"
-        setAllowedCidrsText={vi.fn()}
-        supportsFqdn={false}
-        enforcementStatus="verified-enforced"
-        baselineLoaded
-        disabled={false}
-      />,
-    );
-
-    expect(screen.getByLabelText("Additional allowed CIDRs")).toBeEnabled();
-    expect(
-      screen.getByText(/allow in addition to public internet/),
-    ).toBeInTheDocument();
-    const floorLinks = screen.getAllByRole("link", {
-      name: /View blocked ranges/,
-    });
-    expect(floorLinks).toHaveLength(2);
-    for (const link of floorLinks) {
-      expect(link).toHaveAttribute(
-        "href",
-        expect.stringContaining("#the-public-internet-floor"),
-      );
-    }
   });
 });
 

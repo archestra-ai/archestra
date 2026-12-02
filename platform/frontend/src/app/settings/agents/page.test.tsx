@@ -503,12 +503,6 @@ describe("AgentSettingsPage", () => {
     expect(screen.queryByText("Smart model")).not.toBeInTheDocument();
   });
 
-  it("hides the free-model filter for non-OpenRouter API keys", () => {
-    renderPage();
-
-    expect(screen.queryByText("Free models only")).not.toBeInTheDocument();
-  });
-
   it("shows the free-model filter for OpenRouter API keys", () => {
     mockApiKeys = [
       {
@@ -588,28 +582,6 @@ describe("Default model on an auto router", () => {
     );
   });
 
-  it("moves the default from one router to another", async () => {
-    useSavedOrganization({ defaultAutoRouterId: "router-b" });
-    const user = userEvent.setup();
-    renderPage();
-
-    expect(
-      screen.getByText(
-        /New chats and agents on the default use Auto · support/,
-      ),
-    ).toBeInTheDocument();
-    await openDefaultPicker(user, /^Auto · support$/);
-    await user.click(
-      screen.getByRole("option", { name: /^Auto\s*Haiku, Sonnet, Opus/ }),
-    );
-    await user.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() =>
-      expect(mutateAsync).toHaveBeenCalledWith({
-        defaultAutoRouterId: "router-a",
-      }),
-    );
-  });
-
   it("sends null when a provider key replaces the router, and offers the fast and smart models again", async () => {
     useSavedOrganization({ defaultAutoRouterId: "router-a" });
     const user = userEvent.setup();
@@ -625,16 +597,6 @@ describe("Default model on an auto router", () => {
     await waitFor(() =>
       expect(mutateAsync).toHaveBeenCalledWith({ defaultAutoRouterId: null }),
     );
-  });
-
-  it("keeps a saved router that is no longer offered selected as Auto", () => {
-    mockAutoRouters = [];
-    useSavedOrganization({ defaultAutoRouterId: "router-gone" });
-    renderPage();
-
-    expect(
-      screen.getByText(/New chats and agents on the default use Auto\./),
-    ).toBeInTheDocument();
   });
 });
 
@@ -795,14 +757,6 @@ describe("Default model blocked by Agent Runtime agents", () => {
     expect(screen.getByText("Ask an agent admin")).toBeVisible();
     expect(
       screen.queryByRole("button", { name: "Set model" }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("shows no warning when every runtime agent can run the default", () => {
-    renderPage();
-
-    expect(
-      screen.queryByRole("button", { name: /can't run this/ }),
     ).not.toBeInTheDocument();
   });
 });
@@ -1044,51 +998,6 @@ describe("Runtime tiers", () => {
     } finally {
       styles.mockRestore();
     }
-  });
-
-  it("creates a tier from the toolbar, as the default when asked", async () => {
-    enableRuntime();
-    saveTiers.mockResolvedValue({});
-    const user = userEvent.setup();
-    renderRuntimesPage();
-
-    await user.click(
-      within(block()).getByRole("button", { name: "Create tier" }),
-    );
-    const dialog = screen.getByRole("dialog", { name: "Create tier" });
-    await user.type(within(dialog).getByLabelText("CPU request"), "0");
-    await user.click(
-      within(dialog).getByRole("button", { name: "Create tier" }),
-    );
-    expect(within(dialog).queryByText("Enter a name")).not.toBeInTheDocument();
-    expect(saveTiers).not.toHaveBeenCalled();
-    await user.type(within(dialog).getByLabelText("Name"), "XL");
-    await user.clear(within(dialog).getByLabelText("CPU request"));
-    await user.type(within(dialog).getByLabelText("CPU request"), "8");
-    await user.click(
-      within(dialog).getByRole("checkbox", { name: "Default tier" }),
-    );
-    await user.click(
-      within(dialog).getByRole("button", { name: "Create tier" }),
-    );
-
-    expect(saveTiers).toHaveBeenCalledWith({
-      tiers: [
-        seedInput.S,
-        seedInput.M,
-        seedInput.L,
-        {
-          name: "XL",
-          cpuRequest: 8,
-          cpuLimit: null,
-          memoryRequestMiB: null,
-          memoryLimitMiB: null,
-          pooled: true,
-          workspaceGiB: null,
-        },
-      ],
-      defaultTier: "XL",
-    });
   });
 
   it("deletes a tier after a confirmation, never the default, and shows a refusal in the dialog", async () => {

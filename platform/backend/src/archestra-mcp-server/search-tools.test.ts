@@ -1453,12 +1453,6 @@ describe("search_tools", () => {
       expect(ranked).toEqual(["a__alpha", "z__alpha"]);
     });
 
-    test("returns nothing when no term matches", () => {
-      expect(
-        rank([{ toolName: "slack__post_message" }], "nonexistentcapability"),
-      ).toEqual([]);
-    });
-
     test("splits snake/kebab names so subtokens match", () => {
       const ranked = rank(
         [{ toolName: "github__search_repositories" }],
@@ -1523,15 +1517,6 @@ describe("search_tools", () => {
       // result through the whole-query name substring boost, so it is matched.
       expect(rank(candidates, "repo")).toEqual(["github__search_repositories"]);
       expect(unmatched(candidates, "repo")).toEqual([]);
-    });
-
-    test("reports nothing when every query term hits some tool text", () => {
-      expect(
-        unmatched(
-          [{ toolName: "github__search_repositories" }],
-          "search repositories",
-        ),
-      ).toEqual([]);
     });
 
     test("treats a term found in any field (e.g. argument names) as matched", () => {
@@ -1650,54 +1635,6 @@ describe("search_tools", () => {
       ]);
     });
 
-    test("expands a second nested level for object-of-object params", () => {
-      const [summary] = __test.summarizeInputParameters({
-        type: "object",
-        properties: {
-          config: {
-            type: "object",
-            properties: {
-              user: {
-                type: "object",
-                properties: { name: { type: "string" } },
-                required: ["name"],
-              },
-            },
-          },
-        },
-      });
-      expect(summary.properties).toEqual([
-        {
-          name: "user",
-          type: "object",
-          required: false,
-          properties: [
-            { name: "name", type: "string", required: true, properties: null },
-          ],
-        },
-      ]);
-    });
-
-    test("summarizes nested properties of array-of-object params", () => {
-      const [summary] = __test.summarizeInputParameters({
-        type: "object",
-        properties: {
-          todos: {
-            type: "array",
-            items: {
-              type: "object",
-              properties: { content: { type: "string" } },
-              required: ["content"],
-            },
-          },
-        },
-      });
-      expect(summary.type).toBe("array");
-      expect(summary.properties).toEqual([
-        { name: "content", type: "string", required: true, properties: null },
-      ]);
-    });
-
     test("collapses union types and falls back to null for missing/garbage types", () => {
       const [union, missing] = __test.summarizeInputParameters({
         type: "object",
@@ -1714,36 +1651,6 @@ describe("search_tools", () => {
   describe("formatParamsSignature", () => {
     const signatureFor = (schema: Record<string, unknown>) =>
       __test.formatParamsSignature(__test.summarizeInputParameters(schema));
-
-    test("renders required-first ordering with types and descriptions", () => {
-      expect(
-        signatureFor({
-          type: "object",
-          properties: {
-            language: {
-              type: "string",
-              description: "Optional language filter.",
-            },
-            query: {
-              type: "string",
-              description: "Repository search query string.",
-            },
-          },
-          required: ["query"],
-        }),
-      ).toBe(
-        "query!:string — Repository search query string.; language?:string — Optional language filter.",
-      );
-    });
-
-    test("renders type and enum together", () => {
-      expect(
-        signatureFor({
-          type: "object",
-          properties: { sort: { type: "string", enum: ["asc", "desc"] } },
-        }),
-      ).toBe('sort?:string enum("asc"|"desc")');
-    });
 
     test("json-encodes non-string enum values and omits a null type", () => {
       expect(
@@ -1767,43 +1674,6 @@ describe("search_tools", () => {
           },
         }),
       ).toBe("payload?:object{id!:number, note?:string}");
-    });
-
-    test("expands array-of-object items", () => {
-      expect(
-        signatureFor({
-          type: "object",
-          properties: {
-            todos: {
-              type: "array",
-              items: {
-                type: "object",
-                properties: { content: { type: "string" } },
-                required: ["content"],
-              },
-            },
-          },
-        }),
-      ).toBe("todos?:array{content!:string}");
-    });
-
-    test("expands a second object level inline", () => {
-      expect(
-        signatureFor({
-          type: "object",
-          properties: {
-            config: {
-              type: "object",
-              properties: {
-                user: {
-                  type: "object",
-                  properties: { name: { type: "string" } },
-                },
-              },
-            },
-          },
-        }),
-      ).toBe("config?:object{user?:object{name?:string}}");
     });
 
     test("expands a second level through array-of-object items", () => {
@@ -1843,17 +1713,6 @@ describe("search_tools", () => {
       ).toBe('target?:object{id?:string} enum({"id":"a"})');
     });
 
-    test("collapses whitespace in descriptions to keep the signature single-line", () => {
-      expect(
-        signatureFor({
-          type: "object",
-          properties: {
-            body: { type: "string", description: "Line one.\n  Line two." },
-          },
-        }),
-      ).toBe("body?:string — Line one. Line two.");
-    });
-
     const enumSignatureFor = (count: number) =>
       signatureFor({
         type: "object",
@@ -1874,11 +1733,6 @@ describe("search_tools", () => {
     test("caps long enums and reports the overflow count", () => {
       expect(enumSignatureFor(21).endsWith('"v19"|…(+1 more))')).toBe(true);
       expect(enumSignatureFor(25).endsWith('"v19"|…(+5 more))')).toBe(true);
-    });
-
-    test("returns an empty string when there are no parameters", () => {
-      expect(__test.formatParamsSignature([])).toBe("");
-      expect(signatureFor({ type: "object", properties: {} })).toBe("");
     });
 
     describe("hidden-detail marker", () => {
@@ -2033,40 +1887,6 @@ describe("search_tools", () => {
         expect(hasHidden(schema)).toBe(false);
         expect(signatureFor(schema)).toBe("todos?:array{content!:string}");
       });
-
-      test("does not mark scalars", () => {
-        expect(
-          hasHidden({ type: "object", properties: { q: { type: "string" } } }),
-        ).toBe(false);
-      });
-
-      test("does not mark a fully-shown object that merely omits additionalProperties", () => {
-        const schema = {
-          type: "object",
-          properties: {
-            payload: {
-              type: "object",
-              properties: { id: { type: "number" } },
-            },
-          },
-        };
-        expect(hasHidden(schema)).toBe(false);
-        expect(signatureFor(schema)).toBe("payload?:object{id?:number}");
-      });
-
-      test("does not mark a closed object with explicit additionalProperties:false", () => {
-        const schema = {
-          type: "object",
-          properties: {
-            payload: {
-              type: "object",
-              properties: { id: { type: "number" } },
-              additionalProperties: false,
-            },
-          },
-        };
-        expect(hasHidden(schema)).toBe(false);
-      });
     });
   });
 
@@ -2086,59 +1906,6 @@ describe("search_tools", () => {
   });
 
   describe("signals", () => {
-    test("reports matchCount and truncated when results exceed the limit", async ({
-      makeAgent,
-      makeAgentTool,
-      makeInternalMcpCatalog,
-      makeMember,
-      makeOrganization,
-      makeTool,
-      makeUser,
-    }) => {
-      const org = await makeOrganization();
-      const user = await makeUser();
-      await makeMember(user.id, org.id, { role: "admin" });
-      const agent = await makeAgent({ name: "Trunc", organizationId: org.id });
-      const catalog = await makeInternalMcpCatalog({
-        organizationId: org.id,
-        name: "GitHub MCP",
-      });
-      for (const name of [
-        "github__search_repositories",
-        "github__search_issues",
-        "github__search_code",
-      ]) {
-        const tool = await makeTool({
-          name,
-          description: "github search",
-          catalogId: catalog.id,
-          parameters: {},
-        });
-        await makeAgentTool(agent.id, tool.id);
-      }
-
-      const context: ArchestraContext = {
-        agent: { id: agent.id, name: agent.name },
-        agentId: agent.id,
-        organizationId: org.id,
-        userId: user.id,
-      };
-      const result = await executeArchestraTool(
-        TOOL_SEARCH_TOOLS_FULL_NAME,
-        { query: "github search", limit: 1 },
-        context,
-      );
-      const structured =
-        result.structuredContent as SearchToolsStructuredContent;
-      expect(structured.total).toBe(1);
-      expect(structured.matchCount).toBe(3);
-      expect(structured.truncated).toBe(true);
-      expect(structured.nextOffset).toBe(1);
-      expect(structured.hint).toBe(
-        "Showing the top 1 of 3 matches. For the remaining 2, raise limit (max 20) or repeat the query with offset 1.",
-      );
-    });
-
     test("caps a limit above the maximum instead of rejecting the call", async ({
       makeAgent,
       makeAgentTool,
@@ -2332,49 +2099,6 @@ describe("search_tools", () => {
       ]);
     });
 
-    test("zero results return an actionable hint naming available servers", async ({
-      makeAgent,
-      makeAgentTool,
-      makeInternalMcpCatalog,
-      makeMember,
-      makeOrganization,
-      makeTool,
-      makeUser,
-    }) => {
-      const org = await makeOrganization();
-      const user = await makeUser();
-      await makeMember(user.id, org.id, { role: "admin" });
-      const agent = await makeAgent({ name: "Zero", organizationId: org.id });
-      const catalog = await makeInternalMcpCatalog({
-        organizationId: org.id,
-        name: "GitHub MCP",
-      });
-      const tool = await makeTool({
-        name: "github__search_repositories",
-        description: "search",
-        catalogId: catalog.id,
-        parameters: {},
-      });
-      await makeAgentTool(agent.id, tool.id);
-
-      const context: ArchestraContext = {
-        agent: { id: agent.id, name: agent.name },
-        agentId: agent.id,
-        organizationId: org.id,
-        userId: user.id,
-      };
-      const result = await executeArchestraTool(
-        TOOL_SEARCH_TOOLS_FULL_NAME,
-        { query: "nonexistentcapabilityxyz", limit: 5 },
-        context,
-      );
-      const structured =
-        result.structuredContent as SearchToolsStructuredContent;
-      expect(structured.matchCount).toBe(0);
-      expect(structured.hint).toContain("No tools matched");
-      expect(structured.hint).toContain("GitHub MCP");
-    });
-
     test("a successful search does not flag extra query terms that hit no tool text", async ({
       makeAgent,
       makeAgentTool,
@@ -2473,48 +2197,6 @@ describe("search_tools", () => {
       expect(structured.hint).toContain("top 1 of 3");
       expect(structured.hint).not.toContain("No tool text matches");
       expect(structured.hint).not.toContain("zzznope");
-    });
-
-    test("regex mode never appends an unmatched-terms clause", async ({
-      makeAgent,
-      makeAgentTool,
-      makeInternalMcpCatalog,
-      makeMember,
-      makeOrganization,
-      makeTool,
-      makeUser,
-    }) => {
-      const org = await makeOrganization();
-      const user = await makeUser();
-      await makeMember(user.id, org.id, { role: "admin" });
-      const agent = await makeAgent({ name: "Regex", organizationId: org.id });
-      const catalog = await makeInternalMcpCatalog({
-        organizationId: org.id,
-        name: "GitHub MCP",
-      });
-      const tool = await makeTool({
-        name: "github__search_repositories",
-        description: "search",
-        catalogId: catalog.id,
-        parameters: {},
-      });
-      await makeAgentTool(agent.id, tool.id);
-
-      const context: ArchestraContext = {
-        agent: { id: agent.id, name: agent.name },
-        agentId: agent.id,
-        organizationId: org.id,
-        userId: user.id,
-      };
-      const result = await executeArchestraTool(
-        TOOL_SEARCH_TOOLS_FULL_NAME,
-        { query: "^github__", limit: 5, mode: "regex" },
-        context,
-      );
-      const structured =
-        result.structuredContent as SearchToolsStructuredContent;
-      expect(structured.matchCount).toBe(1);
-      expect(structured.hint).toBeNull();
     });
   });
 

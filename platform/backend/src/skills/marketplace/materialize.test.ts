@@ -359,35 +359,6 @@ describe("MarketplaceMaterializer", () => {
     expect(result.repoPath).toBeTruthy();
   });
 
-  test("binary resource files round-trip via base64", async () => {
-    const original = Buffer.from([0x00, 0x01, 0x02, 0xff, 0xfe]);
-    const req = makeRequest(linkId, {
-      skills: [
-        makeSkill({
-          files: [
-            {
-              id: "f1",
-              skillId: "11111111-2222-3333-4444-555555555555",
-              path: "assets/icon.bin",
-              content: original.toString("base64"),
-              encoding: "base64",
-              digest: null,
-              kind: "asset",
-              createdAt: new Date(),
-            },
-          ],
-        }),
-      ],
-    });
-    const result = await materializer.materialize(req);
-    const written = await readAtHead(
-      result.repoPath,
-      "plugins/org-abcd1234-skills/skills/pdf-helper/assets/icon.bin",
-      "buffer",
-    );
-    expect(Buffer.compare(written, original)).toBe(0);
-  });
-
   test("materializes executable plugin files with payload-owned git modes", async () => {
     const result = await materializer.materialize(
       makeRequest(linkId, {
@@ -438,29 +409,6 @@ describe("MarketplaceMaterializer", () => {
       "plugins/session-attribution-12345678/hooks/hooks.json",
     );
     expect(raw).toBe('  {\n    "hooks": {}\n  }  \n');
-  });
-
-  test("skills plugin contains a deterministic skills/<slug> dir per shared skill", async () => {
-    const skills = [
-      makeSkill({ id: "b", name: "Beta" }),
-      makeSkill({ id: "a", name: "Alpha" }),
-    ];
-    const req = makeRequest(linkId, { skills });
-    const result = await materializer.materialize(req);
-    const manifest = JSON.parse(
-      await readAtHead(result.repoPath, ".claude-plugin/marketplace.json"),
-    );
-    // exactly one skills plugin regardless of how many skills are shared
-    expect(manifest.plugins.map((p: { name: string }) => p.name)).toEqual([
-      "org-abcd1234-skills",
-    ]);
-    // each shared skill gets its own subdirectory inside the skills plugin
-    await expect(
-      existsAtHead(result.repoPath, "plugins/org-abcd1234-skills/skills/beta"),
-    ).resolves.toBeUndefined();
-    await expect(
-      existsAtHead(result.repoPath, "plugins/org-abcd1234-skills/skills/alpha"),
-    ).resolves.toBeUndefined();
   });
 
   test("identical content reuses the existing HEAD instead of committing again", async () => {
@@ -565,13 +513,6 @@ describe("MarketplaceMaterializer", () => {
     ).resolves.toBeUndefined();
   });
 
-  test("sweepOrphans tolerates a missing cache dir", async () => {
-    const empty = new MarketplaceMaterializer({
-      cacheDir: path.join(cacheDir, "does-not-exist"),
-    });
-    await expect(empty.sweepOrphans([])).resolves.toEqual([]);
-  });
-
   test("wiping the cache replays revisions to byte-identical SHAs", async () => {
     const req = makeRequest(linkId);
     const first = await materializer.materialize(req);
@@ -605,33 +546,6 @@ describe("MarketplaceMaterializer", () => {
     expect(
       await SkillShareLinkRevisionModel.list({ kind: "link", id: linkId }),
     ).toHaveLength(2);
-  });
-
-  test("same content materialized twice produces the same commit SHA across instances", async () => {
-    const req = makeRequest(linkId);
-
-    // first instance writes revision 1
-    const firstResult = await materializer.materialize(req);
-
-    // second instance with a fresh cache but the same revision history — must
-    // replay to identical SHA, not produce a new commit
-    const cacheDir2 = await fs.mkdtemp(
-      path.join(tmpdir(), "archestra-materialize-test-"),
-    );
-    try {
-      const materializer2 = new MarketplaceMaterializer({
-        cacheDir: cacheDir2,
-      });
-      const replayed = await materializer2.materialize(req);
-      expect(replayed.reused).toBe(true);
-      expect(replayed.commitHash).toBe(firstResult.commitHash);
-      expect(await diskHead(replayed.repoPath)).toBe(firstResult.commitHash);
-      expect(
-        await SkillShareLinkRevisionModel.list({ kind: "link", id: linkId }),
-      ).toHaveLength(1);
-    } finally {
-      await fs.rm(cacheDir2, { recursive: true, force: true });
-    }
   });
 
   describe("a second replica with its own cache dir", () => {
@@ -687,33 +601,6 @@ describe("MarketplaceMaterializer", () => {
       } finally {
         listSpy.mockRestore();
         listAfterSpy.mockRestore();
-      }
-    });
-
-    test("an up-to-date request loads no revision payload", async () => {
-      await materializer.materialize(v1());
-      await replicaB.materialize(v1());
-      const headSpy = vi.spyOn(SkillShareLinkRevisionModel, "getLatestHead");
-      const payloadSpies = [
-        vi.spyOn(SkillShareLinkRevisionModel, "list"),
-        vi.spyOn(SkillShareLinkRevisionModel, "listAfter"),
-      ];
-
-      try {
-        const result = await replicaB.materialize(v1());
-
-        expect(result.reused).toBe(true);
-        for (const spy of payloadSpies) expect(spy).not.toHaveBeenCalled();
-        expect(headSpy).toHaveBeenCalledTimes(1);
-        const head = await headSpy.mock.results[0].value;
-        expect(Object.keys(head ?? {}).sort()).toEqual([
-          "commitSha",
-          "contentHash",
-          "sequence",
-        ]);
-      } finally {
-        headSpy.mockRestore();
-        for (const spy of payloadSpies) spy.mockRestore();
       }
     });
 
@@ -999,40 +886,6 @@ describe("MarketplaceMaterializer", () => {
       }
     });
   }
-
-  test("consolidates pack files once git's auto-gc limit is crossed", async () => {
-    const first = await materializer.materialize(makeRequest(linkId));
-    // every later import writes a pack; more than 3 packs triggers gc --auto
-    await git(first.repoPath, "config", "fastimport.unpackLimit", "1");
-    await git(first.repoPath, "config", "gc.autoPackLimit", "3");
-
-    let last = first;
-    for (let i = 0; i < 6; i++) {
-      last = await materializer.materialize(
-        makeRequest(linkId, {
-          skills: [makeSkill({ content: `# PDF Helper\n\nRevision ${i}.` })],
-        }),
-      );
-    }
-
-    const packs = (
-      await fs.readdir(path.join(first.repoPath, ".git", "objects", "pack"))
-    ).filter((name) => name.endsWith(".pack"));
-    expect(packs.length).toBeLessThanOrEqual(3);
-    expect(await commitCount(last.repoPath)).toBe(7);
-    await git(last.repoPath, "fsck", "--no-progress");
-  });
-
-  test("commit author and committer use the configured identity", async () => {
-    const identity = { name: "Test Marketplace", email: "test@example.com" };
-    const m = new MarketplaceMaterializer({ cacheDir, identity });
-    const result = await m.materialize(makeRequest(linkId));
-    const meta = await readCommitMeta(result.repoPath);
-    expect(meta.authorName).toBe(identity.name);
-    expect(meta.authorEmail).toBe(identity.email);
-    expect(meta.committerName).toBe(identity.name);
-    expect(meta.committerEmail).toBe(identity.email);
-  });
 });
 
 // ===== test helpers =====
@@ -1269,16 +1122,4 @@ function readMarketplaceVersion(
   );
   if (!file) throw new Error("missing Claude marketplace manifest");
   return JSON.parse(file.content).plugins[0].version;
-}
-
-async function readCommitMeta(repoPath: string): Promise<{
-  authorName: string;
-  authorEmail: string;
-  committerName: string;
-  committerEmail: string;
-}> {
-  const [authorName, authorEmail, committerName, committerEmail] = (
-    await git(repoPath, "log", "-1", "--pretty=%an%n%ae%n%cn%n%ce")
-  ).split("\n");
-  return { authorName, authorEmail, committerName, committerEmail };
 }

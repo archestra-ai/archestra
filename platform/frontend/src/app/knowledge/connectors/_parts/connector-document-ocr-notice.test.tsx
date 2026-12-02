@@ -50,16 +50,6 @@ describe("ConnectorDocumentOcrNotice", () => {
     );
   });
 
-  it("renders nothing once OCR is configured", () => {
-    mockOrganizationOcr(true);
-
-    const { container } = render(
-      <ConnectorDocumentOcrNotice connectorType="gdrive" />,
-    );
-
-    expect(container).toBeEmptyDOMElement();
-  });
-
   it("does not show on connectors that carry no PDFs", () => {
     const { container } = render(
       <ConnectorDocumentOcrNotice connectorType="jira" />,

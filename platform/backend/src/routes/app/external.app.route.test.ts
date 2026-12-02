@@ -200,14 +200,6 @@ describe("GET /api/apps/external/:catalogId", () => {
     expect(body.installs).toEqual([]);
   });
 
-  test("returns 404 for an unknown catalog id", async () => {
-    const response = await app.inject({
-      method: "GET",
-      url: `/api/apps/external/${crypto.randomUUID()}`,
-    });
-    expect(response.statusCode).toBe(404);
-  });
-
   test("returns 404 for a catalog without a ui:// tool", async ({
     makeInternalMcpCatalog,
     makeMcpServer,

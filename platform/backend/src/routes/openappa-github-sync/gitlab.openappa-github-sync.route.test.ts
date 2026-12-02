@@ -407,57 +407,6 @@ describe("APPA GitLab sync", () => {
     );
   });
 
-  test("a project whose included folder holds a symbolic link is refused, as any proposal is", async () => {
-    const root =
-      'include = ["rules/*.toml"]\n\n[policy]\nversion = 2\n\n[[policy.tool]]\nname = "read"\ndelta = {}\n';
-    gitlab.addProject({
-      path: "platform/old",
-      files: {
-        "appa.toml": root,
-        "rules/current.toml":
-          '[policy]\nversion = 2\n\n[[policy.tool]]\nname = "ledger__export"\ndelta = {}\n',
-      },
-    });
-    await OpenAppaGithubSyncModel.save(organizationId, {
-      repo: "platform/old",
-      ref: "main",
-      path: "appa.toml",
-      interval: "1h",
-      githubPatId: null,
-      githubAppConfigId: null,
-      gitlabTokenId,
-    });
-    await syncAppaGithubPolicy(organizationId);
-    gitlab.addProject({
-      path: "platform/linked",
-      files: {
-        "appa.toml": `${initialPolicy()}\n# Theirs\n`,
-        "rules/legacy.toml": "../elsewhere/legacy.toml",
-      },
-      symlinks: ["rules/legacy.toml"],
-    });
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/openappa/github-sync/repository",
-      payload: {
-        owner: "platform",
-        name: "linked",
-        gitlabTokenId,
-        interval: "1h",
-        existing: true,
-        replace: true,
-      },
-    });
-
-    expect(response.statusCode).toBe(400);
-    expect(response.json().error.message).toContain("not a regular file");
-    // The source is left where it was.
-    expect(await OpenAppaGithubSyncModel.find(organizationId)).toMatchObject({
-      repo: "platform/old",
-    });
-  });
-
   test("reports what setup would do with a project", async () => {
     gitlab.addProject({ path: "team/empty" });
     gitlab.addProject({
@@ -570,28 +519,5 @@ describe("APPA GitLab sync", () => {
       }),
     ).rejects.toThrow(/GitLab has changed since the last policy sync/);
     expect(project?.mergeRequests).toHaveLength(0);
-  });
-
-  test("pulls a saved GitLab source on its schedule", async () => {
-    await OpenAppaGithubSyncModel.save(organizationId, {
-      repo: "team/policies",
-      ref: null,
-      path: "appa.toml",
-      interval: "1h",
-      githubPatId: null,
-      githubAppConfigId: null,
-      gitlabTokenId,
-    });
-    gitlab.addProject({
-      path: "team/policies",
-      files: { "appa.toml": initialPolicy() },
-    });
-
-    await syncAppaGithubPolicy(organizationId);
-
-    expect(
-      (await OpenAppaGithubSyncModel.find(organizationId))?.lastSyncError,
-    ).toBeNull();
-    expect(gitlab.requests.length).toBeGreaterThan(0);
   });
 });

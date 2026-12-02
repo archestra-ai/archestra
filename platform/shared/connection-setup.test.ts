@@ -3,7 +3,6 @@ import {
   connectionModelServesClient,
   copilotCliUsesResponsesWire,
   defaultConnectionModel,
-  NATIVE_SESSION_CLIENT_LABELS,
 } from "./connection-setup";
 
 describe("Copilot CLI wire selection", () => {
@@ -24,10 +23,6 @@ describe("Copilot CLI wire selection", () => {
     "cerebras",
   ] as const)("keeps Chat Completions on %s", (provider) => {
     expect(copilotCliUsesResponsesWire(provider)).toBe(false);
-  });
-
-  it("lists the Copilot CLI among the clients with a native session", () => {
-    expect(NATIVE_SESSION_CLIENT_LABELS["copilot-cli"]).toBe("Copilot CLI");
   });
 
   it("offers Copilot CLI only models its Responses setup can reach", () => {

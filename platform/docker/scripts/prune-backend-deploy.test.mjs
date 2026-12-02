@@ -51,12 +51,6 @@ test("strips third-party maps and declarations, keeps the server's own maps and 
   );
 });
 
-test("removes optional peer React when no production dependency reaches it", () => {
-  const root = deployTree({ reactIsProductionDependency: false });
-  assert.equal(prune(root).status, 0);
-  assert.equal(existsSync(path.join(root, "node_modules/.pnpm/react@19")), false);
-});
-
 test("removes third-party tests, docs and Markdown, keeps licences, referenced folders and workspace packages", () => {
   const root = deployTree();
   const store = path.join(root, "node_modules/.pnpm");

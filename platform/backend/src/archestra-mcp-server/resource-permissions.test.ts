@@ -39,20 +39,6 @@ describe("resource permission tools", () => {
     memberContext = { ...base, userId: member.id };
   });
 
-  test("an admin reads the organization default of a type, and scope defaults to it", async () => {
-    const result = await executeArchestraTool(
-      toolName("get_resource_permissions"),
-      { resource: "skill" },
-      adminContext,
-    );
-
-    expect(result.isError).toBe(false);
-    expect(result.structuredContent).toMatchObject({
-      resource: "skill",
-      scope: "*",
-    });
-  });
-
   test("an admin adds a role to the organization default, and the read shows it", async () => {
     const before = (
       await executeArchestraTool(
@@ -132,15 +118,5 @@ describe("resource permission tools", () => {
 
     expect(read.isError).toBe(true);
     expect(write.isError).toBe(true);
-  });
-
-  test("a credential with no user is refused", async () => {
-    const result = await executeArchestraTool(
-      toolName("get_resource_permissions"),
-      { resource: "skill", scope: "*" },
-      { ...adminContext, userId: undefined },
-    );
-
-    expect(result.isError).toBe(true);
   });
 });

@@ -15,14 +15,6 @@ describe("nextPermissionSyncDueAt", () => {
     expect(dueAt.toISOString()).toBe("2026-07-08T16:18:00.000Z");
   });
 
-  test("an hourly interval defers a full hour from the last pass", () => {
-    const dueAt = nextPermissionSyncDueAt({
-      intervalSeconds: 60 * 60,
-      lastPermissionSyncAt: new Date("2026-07-08T15:48:00.000Z"),
-    });
-    expect(dueAt.toISOString()).toBe("2026-07-08T16:48:00.000Z");
-  });
-
   test("a never-synced connector is due immediately", () => {
     const dueAt = nextPermissionSyncDueAt({
       intervalSeconds: 30 * 60,

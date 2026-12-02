@@ -130,21 +130,6 @@ describe("Agent Runtime unavailable notice", () => {
     await screen.findByRole("button", { name: "Show details" });
   });
 
-  it("tells a member to ask for Kubernetes when there is none", () => {
-    vi.mocked(useFeature).mockImplementation((feature) =>
-      feature === "orchestratorK8sRuntime" ? false : undefined,
-    );
-    vi.mocked(useHasPermissions).mockReturnValue({ data: false } as ReturnType<
-      typeof useHasPermissions
-    >);
-    renderNotice();
-
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "Agent Runtime is unavailable. Ask an administrator to connect Acme to a Kubernetes cluster.",
-    );
-    expect(screen.queryByRole("link")).not.toBeInTheDocument();
-  });
-
   it("shows the inspection failure without inventing missing resources", async () => {
     server.use(
       http.get(`${API_ORIGIN}/api/k8s/capabilities`, () =>

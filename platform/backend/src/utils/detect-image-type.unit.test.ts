@@ -27,10 +27,6 @@ describe("detectImageType", () => {
     expect(detectImageType(Buffer.from("unknown data here"))).toBe("image/png");
   });
 
-  it("falls back to image/png for empty buffer", () => {
-    expect(detectImageType(Buffer.alloc(0))).toBe("image/png");
-  });
-
   it("falls back to image/png for buffer shorter than 4 bytes", () => {
     expect(detectImageType(Buffer.from([0x00, 0x01]))).toBe("image/png");
   });

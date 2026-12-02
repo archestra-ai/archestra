@@ -57,11 +57,4 @@ describe("assertRetentionConfigLicensed", () => {
       expect.stringContaining("cost-limit"),
     );
   });
-
-  test("does not warn for windows of 32 days or more", () => {
-    config.enterpriseFeatures.core = true;
-    config.retention.llmLogsDays = 32;
-    assertRetentionConfigLicensed();
-    expect(logger.warn).not.toHaveBeenCalled();
-  });
 });

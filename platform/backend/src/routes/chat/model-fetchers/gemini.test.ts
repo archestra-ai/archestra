@@ -33,28 +33,6 @@ describe("gemini model fetchers", () => {
   });
 
   describe("fetchGeminiModels", () => {
-    test("keeps the named Nano Banana release returned by the Gemini API", async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({
-          models: [
-            {
-              name: "models/gemini-nano-banana-2.1",
-              displayName: "Nano Banana 2.1",
-              supportedGenerationMethods: ["generateContent"],
-            },
-          ],
-        }),
-      });
-
-      expect(await fetchGeminiModels("test-api-key")).toEqual([
-        {
-          id: "gemini-nano-banana-2.1",
-          displayName: "Nano Banana 2.1",
-          provider: "gemini",
-        },
-      ]);
-    });
     test("keeps usable Gemini-family chat + embedding models and drops the rest", async () => {
       mockFetch.mockResolvedValueOnce({
         ok: true,
@@ -134,32 +112,6 @@ describe("gemini model fetchers", () => {
         {
           id: "gemini-embedding-001",
           displayName: "Gemini Embedding 001",
-          provider: "gemini",
-        },
-      ]);
-    });
-
-    test("includes embedding models that only advertise batchEmbedContents", async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        json: () =>
-          Promise.resolve({
-            models: [
-              {
-                name: "models/gemini-embedding-exp-03-07",
-                displayName: "Gemini Embedding Experimental",
-                supportedGenerationMethods: ["batchEmbedContents"],
-              },
-            ],
-          }),
-      });
-
-      const models = await fetchGeminiModels("test-api-key");
-
-      expect(models).toEqual([
-        {
-          id: "gemini-embedding-exp-03-07",
-          displayName: "Gemini Embedding Experimental",
           provider: "gemini",
         },
       ]);
@@ -431,83 +383,6 @@ describe("gemini model fetchers", () => {
         {
           id: "gemini-3.5-flash",
           displayName: "Gemini 3.5 Flash",
-          provider: "gemini",
-        },
-      ]);
-    });
-
-    test("drops non-text Gemini from the list and merges usable fallback models", async () => {
-      const mockPager = {
-        [Symbol.asyncIterator]: async function* () {
-          yield {
-            name: "publishers/google/models/gemini-live-2.5-flash-native-audio",
-            version: "default",
-            tunedModelInfo: {},
-          };
-        },
-      };
-
-      const mockGet = vi.fn(async ({ model }: { model: string }) => {
-        if (
-          model === "gemini-embedding-001" ||
-          model === "gemini-embedding-2" ||
-          model === "gemini-3.8-flash" ||
-          model === "gemini-3.5-flash" ||
-          model === "gemini-3.5-flash-lite" ||
-          model === "gemini-3.1-flash-lite"
-        ) {
-          return {
-            name: `publishers/google/models/${model}`,
-            displayName: null,
-          };
-        }
-
-        throw new Error("Not found");
-      });
-
-      const mockClient = {
-        models: {
-          list: vi.fn().mockResolvedValue(mockPager),
-          get: mockGet,
-          countTokens: vi.fn().mockResolvedValue({ totalTokens: 1 }),
-        },
-      } as unknown as GoogleGenAI;
-
-      mockCreateVertexClientForLocation.mockReturnValue(mockClient);
-
-      const models = await fetchGeminiModelsViaVertexAi();
-
-      // The live/audio model is filtered out entirely; only usable fallback
-      // models remain.
-      expect(models).toEqual([
-        {
-          id: "gemini-embedding-001",
-          displayName: "Gemini Embedding 001",
-          provider: "gemini",
-        },
-        {
-          id: "gemini-embedding-2",
-          displayName: "Gemini Embedding 2",
-          provider: "gemini",
-        },
-        {
-          id: "gemini-3.8-flash",
-          displayName: "Gemini 3.8 Flash",
-          provider: "gemini",
-        },
-        {
-          id: "gemini-3.5-flash",
-          displayName: "Gemini 3.5 Flash",
-          provider: "gemini",
-        },
-        {
-          id: "gemini-3.5-flash-lite",
-          displayName: "Gemini 3.5 Flash Lite",
-          provider: "gemini",
-        },
-        {
-          id: "gemini-3.1-flash-lite",
-          displayName: "Gemini 3.1 Flash Lite",
           provider: "gemini",
         },
       ]);

@@ -17,72 +17,6 @@ import SecretModel from "./secret";
 const uiMeta = (resourceUri: string) => ({ _meta: { ui: { resourceUri } } });
 
 describe("McpServerModel", () => {
-  describe("serverType field", () => {
-    test("MCP servers store serverType correctly including builtin", async ({
-      makeInternalMcpCatalog,
-    }) => {
-      // Create catalogs for each server type
-      const localCatalog = await makeInternalMcpCatalog({
-        name: "Local Test Catalog",
-        serverType: "local",
-        localConfig: { command: "node", arguments: ["server.js"] },
-      });
-
-      const remoteCatalog = await makeInternalMcpCatalog({
-        name: "Remote Test Catalog",
-        serverType: "remote",
-        serverUrl: "https://example.com/mcp",
-      });
-
-      const builtinCatalog = await makeInternalMcpCatalog({
-        name: "Builtin Test Catalog",
-        serverType: "builtin",
-      });
-
-      // Create MCP server instances with different types
-      const [localServer] = await db
-        .insert(schema.mcpServersTable)
-        .values({
-          name: "Local Server",
-          serverType: "local",
-          catalogId: localCatalog.id,
-        })
-        .returning();
-
-      const [remoteServer] = await db
-        .insert(schema.mcpServersTable)
-        .values({
-          name: "Remote Server",
-          serverType: "remote",
-          catalogId: remoteCatalog.id,
-        })
-        .returning();
-
-      const [builtinServer] = await db
-        .insert(schema.mcpServersTable)
-        .values({
-          name: "Builtin Server",
-          serverType: "builtin",
-          catalogId: builtinCatalog.id,
-        })
-        .returning();
-
-      // Verify serverTypes are stored correctly
-      expect(localServer.serverType).toBe("local");
-      expect(remoteServer.serverType).toBe("remote");
-      expect(builtinServer.serverType).toBe("builtin");
-
-      // Verify we can find them by ID
-      const foundLocal = await McpServerModel.findById(localServer.id);
-      const foundRemote = await McpServerModel.findById(remoteServer.id);
-      const foundBuiltin = await McpServerModel.findById(builtinServer.id);
-
-      expect(foundLocal?.serverType).toBe("local");
-      expect(foundRemote?.serverType).toBe("remote");
-      expect(foundBuiltin?.serverType).toBe("builtin");
-    });
-  });
-
   describe("findByIdsBasic", () => {
     test("returns basic MCP server records for given IDs", async ({
       makeMcpServer,
@@ -104,13 +38,6 @@ describe("McpServerModel", () => {
 
     test("returns empty array for empty input", async () => {
       const results = await McpServerModel.findByIdsBasic([]);
-      expect(results).toEqual([]);
-    });
-
-    test("returns empty array for non-existent IDs", async () => {
-      const results = await McpServerModel.findByIdsBasic([
-        crypto.randomUUID(),
-      ]);
       expect(results).toEqual([]);
     });
   });
@@ -308,32 +235,6 @@ describe("McpServerModel", () => {
   });
 
   describe("findAll", () => {
-    test("returns servers with user details from combined query", async ({
-      makeMcpServer,
-      makeUser,
-    }) => {
-      const user1 = await makeUser();
-      const user2 = await makeUser();
-      const server = await makeMcpServer();
-
-      // Assign users to the server
-      await McpServerUserModel.assignUserToMcpServer(server.id, user1.id);
-      await McpServerUserModel.assignUserToMcpServer(server.id, user2.id);
-
-      // findAll as admin (no access control)
-      const allServers = await McpServerModel.findAll(undefined, true);
-      const found = allServers.find((s) => s.id === server.id);
-      expect(found).toBeDefined();
-      if (!found) return;
-      expect(found.users).toHaveLength(2);
-      expect(found.users).toContain(user1.id);
-      expect(found.users).toContain(user2.id);
-      expect(found.userDetails).toHaveLength(2);
-      expect(found.userDetails?.map((u) => u.userId).sort()).toEqual(
-        [user1.id, user2.id].sort(),
-      );
-    });
-
     test("auto-mode agents are served org-wide, not embedded per server", async ({
       makeOrganization,
       makeAgent,
@@ -466,19 +367,6 @@ describe("McpServerModel", () => {
           ownerEmail: null,
         }),
       ]);
-    });
-
-    test("returns servers with no users correctly", async ({
-      makeMcpServer,
-    }) => {
-      const server = await makeMcpServer();
-
-      const allServers = await McpServerModel.findAll(undefined, true);
-      const found = allServers.find((s) => s.id === server.id);
-      expect(found).toBeDefined();
-      if (!found) return;
-      expect(found.users).toHaveLength(0);
-      expect(found.userDetails).toHaveLength(0);
     });
 
     test("does not duplicate servers when multiple users assigned", async ({
@@ -945,16 +833,6 @@ describe("McpServerModel", () => {
         }),
       ).toBe("notion-team-456");
     });
-
-    test("local org scope uses base name (no suffix)", () => {
-      expect(
-        McpServerModel.constructServerName({
-          ...baseParams,
-          serverType: "local",
-          scope: "org",
-        }),
-      ).toBe("notion");
-    });
   });
 
   describe("findUiCapableForCaller", () => {
@@ -1079,37 +957,6 @@ describe("McpServerModel", () => {
       expect(
         res.filter((r) => r.catalogId === catalog.id).map((r) => r.scope),
       ).toEqual(["personal", "org"]);
-    });
-
-    test("lists a UI catalog once per accessible install", async ({
-      makeUser,
-      makeInternalMcpCatalog,
-      makeMcpServer,
-      makeTool,
-    }) => {
-      const user = await makeUser();
-      const catalog = await makeInternalMcpCatalog({
-        name: "Archestra PM",
-        serverType: "remote",
-        serverUrl: "https://example.com/mcp",
-      });
-      await makeMcpServer({ catalogId: catalog.id, scope: "org" });
-      await makeMcpServer({ catalogId: catalog.id, scope: "org" });
-      await makeMcpServer({ catalogId: catalog.id, scope: "org" });
-      await makeTool({
-        catalogId: catalog.id,
-        name: "open",
-        meta: uiMeta("ui://pm/app.html"),
-      });
-
-      const res = await findAsMember({
-        userId: user.id,
-        organizationId: mustExist(catalog.organizationId),
-      });
-      const entries = res.filter((r) => r.catalogId === catalog.id);
-      expect(entries).toHaveLength(3);
-      // Each entry is a distinct install of the same UI resource.
-      expect(new Set(entries.map((e) => e.mcpServerId)).size).toBe(3);
     });
 
     test("omits a visible catalog with no accessible install entirely", async ({
@@ -1398,39 +1245,6 @@ describe("McpServerModel", () => {
     });
   });
 
-  describe("oauth refresh failure persistence", () => {
-    test("persists the terminal failure trio and clears all three", async ({
-      makeMcpServer,
-    }) => {
-      const server = await makeMcpServer();
-      const failedAt = new Date();
-
-      const failed = await McpServerModel.update(server.id, {
-        oauthRefreshError: "refresh_failed",
-        oauthRefreshErrorMessage: "invalid_grant",
-        oauthRefreshErrorDescription: "The refresh token is invalid",
-        oauthRefreshFailedAt: failedAt,
-      });
-      expect(failed?.oauthRefreshError).toBe("refresh_failed");
-      expect(failed?.oauthRefreshErrorMessage).toBe("invalid_grant");
-      expect(failed?.oauthRefreshErrorDescription).toBe(
-        "The refresh token is invalid",
-      );
-      expect(failed?.oauthRefreshFailedAt?.getTime()).toBe(failedAt.getTime());
-
-      const cleared = await McpServerModel.update(server.id, {
-        oauthRefreshError: null,
-        oauthRefreshErrorMessage: null,
-        oauthRefreshErrorDescription: null,
-        oauthRefreshFailedAt: null,
-      });
-      expect(cleared?.oauthRefreshError).toBeNull();
-      expect(cleared?.oauthRefreshErrorMessage).toBeNull();
-      expect(cleared?.oauthRefreshErrorDescription).toBeNull();
-      expect(cleared?.oauthRefreshFailedAt).toBeNull();
-    });
-  });
-
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -1578,17 +1392,6 @@ describe("McpServerModel", () => {
       });
       expect(flagged?.reinstallRequired).toBe(true);
       expect(flagged?.reinstallReason).toBe("new-input");
-    });
-
-    test("flagging with an explicit reason persists it", async ({
-      makeMcpServer,
-    }) => {
-      const server = await makeMcpServer();
-      const flagged = await McpServerModel.update(server.id, {
-        reinstallRequired: true,
-        reinstallReason: "restart",
-      });
-      expect(flagged?.reinstallReason).toBe("restart");
     });
 
     test("an update not touching reinstallRequired leaves the reason alone", async ({

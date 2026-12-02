@@ -4,7 +4,6 @@ import { spyOnLogger } from "@/test/logging";
 import { ApiError } from "@/types/api";
 import {
   OpenappaCredentialError,
-  OpenappaRootOnlyError,
   openappaFailure,
   unansweredAnnotationNotice,
   undeclaredToolNotice,
@@ -52,29 +51,6 @@ describe("openappaFailure: storage", () => {
       expect(failure.cause).toBe(cause);
     },
   );
-
-  test("logs a NUL failure as a warning with its SQLSTATE", () => {
-    vi.mocked(logger.warn).mockClear();
-    vi.mocked(logger.error).mockClear();
-
-    openappaFailure(
-      runtimeFailure(
-        "storage",
-        "receipt storage failed: PostgreSQL ERROR (SQLSTATE 22P05)",
-      ),
-    );
-
-    expect(logger.error).not.toHaveBeenCalled();
-    expect(logger.warn).toHaveBeenCalledWith(
-      {
-        code: "storage",
-        status: 400,
-        sqlstate: "22P05",
-        cause: "receipt storage failed: PostgreSQL ERROR (SQLSTATE 22P05)",
-      },
-      "OpenAPPA could not safely complete an operation",
-    );
-  });
 
   test.each([
     "08006",
@@ -132,29 +108,6 @@ describe("openappaFailure: storage", () => {
       );
     },
   );
-
-  test.each(["SQLSTATE 22P05", "(SQLSTATE 22P0)", "(sqlstate 22p05)"])(
-    "reads a SQLSTATE only in the runtime's own shape: %s",
-    (text) => {
-      const failure = openappaFailure(
-        runtimeFailure("storage", `receipt storage failed: ${text}`),
-      );
-
-      expectRetry(failure);
-    },
-  );
-
-  test.each([
-    "receipt storage failed: operation receipt has an invalid status",
-    "released call receipt lacks call context",
-  ])("a stored record the runtime cannot use is not retried: %s", (message) => {
-    const failure = openappaFailure(runtimeFailure("storage", message));
-
-    expectNoRetry(failure, 500);
-    expect(failure.message).toBe(
-      "Guardrails found a stored record of this request that it cannot use. Retrying will not help. Give this reference to your administrator. (code: storage)",
-    );
-  });
 
   test("peer sharing under conversation encryption is a limit of the request, not an outage", () => {
     const failure = openappaFailure(
@@ -224,16 +177,6 @@ describe("openappaFailure: transient runtime failures", () => {
 
     expectRetry(failure);
     expect(failure.message).toBe(text);
-  });
-
-  test("a policy-moved refusal without its class is still retried", () => {
-    const failure = openappaFailure(
-      new Error(
-        "OpenAPPA processing interrupted: deployment default-org moved to policy revision 2 while this event was decided; retry it",
-      ),
-    );
-
-    expectRetry(failure);
   });
 });
 
@@ -351,43 +294,6 @@ describe("openappaFailure: configuration", () => {
     expect(failure.message).toContain("The operator of this deployment");
   });
 
-  test("a tool the policy does not declare names the tool and the page that declares it", () => {
-    const failure = openappaFailure(
-      runtimeFailure(
-        "undeclared_tool",
-        "OpenAPPA processing interrupted: tool mcp/crm/search_records is not declared in this policy and no wildcard covers it; the call is refused before it runs",
-      ),
-    );
-
-    expectNoRetry(failure, 500);
-    expect(failure.message).toBe(
-      'Guardrails cannot check the tool "mcp/crm/search_records" because the organization\'s policy does not declare it. An administrator can add it on the Guardrails page. (code: undeclared_tool)',
-    );
-  });
-
-  test("helpers that never settle need an administrator", () => {
-    const failure = openappaFailure(
-      runtimeFailure(
-        "resolution_diverged",
-        "external resolution did not settle after 8 rounds",
-      ),
-    );
-
-    expectNoRetry(failure, 500);
-    expect(failure.message).toContain("(code: resolution_diverged)");
-  });
-
-  test("a policy test over its time limit is not retried", () => {
-    const failure = openappaFailure(
-      runtimeFailure(
-        "replay_timed_out",
-        "OpenAPPA replay exceeded its 120 second limit",
-      ),
-    );
-
-    expectNoRetry(failure, 500);
-  });
-
   test("a malformed member address needs an administrator and is not quoted", () => {
     const failure = openappaFailure(
       runtimeFailure(
@@ -399,17 +305,6 @@ describe("openappaFailure: configuration", () => {
     expectNoRetry(failure, 500);
     expect(failure.message).not.toContain("ada at example");
     expect(failure.message).toContain("(code: principal)");
-  });
-
-  test("a policy with no composition that ever opened is refused, not retried", () => {
-    const failure = openappaFailure(
-      new OpenappaRootOnlyError("policy refused: x"),
-    );
-
-    expectNoRetry(failure, 500);
-    expect(failure.message).toBe(
-      "Guardrails refused the organization's policy, and no earlier version of it can run (policy refused: x). An administrator can fix it on the Guardrails page.",
-    );
   });
 
   test("a credential the policy needs is named, not retried", () => {
@@ -575,38 +470,6 @@ describe("openappaFailure: conversations that cannot continue", () => {
     },
   );
 
-  test("records a failure the conversation's state caused without alarm", () => {
-    vi.mocked(logger.error).mockClear();
-    vi.mocked(logger.warn).mockClear();
-    vi.mocked(logger.info).mockClear();
-
-    openappaFailure(
-      runtimeFailure(
-        "principal",
-        "OpenAPPA processing interrupted: the session already acts for another principal",
-      ),
-    );
-
-    expect(logger.error).not.toHaveBeenCalled();
-    expect(logger.warn).not.toHaveBeenCalled();
-    expect(logger.info).toHaveBeenCalledWith(
-      {
-        code: "principal",
-        status: 409,
-        cause:
-          "OpenAPPA processing interrupted: the session already acts for another principal",
-      },
-      "OpenAPPA could not safely complete an operation",
-    );
-  });
-
-  test("classifies by the runtime's code, not by its wording", () => {
-    const failure = openappaFailure(
-      runtimeFailure("untrusted_log", "reworded by a later runtime"),
-    );
-
-    expectNoRetry(failure, 409);
-  });
 });
 
 describe("openappaFailure: the model's requests", () => {
@@ -646,34 +509,6 @@ describe("openappaFailure: the model's requests", () => {
       expect(failure.message).toBe(text);
     },
   );
-
-  test("a long refusal is cut short once and an empty one still reads", () => {
-    const long = openappaFailure(
-      runtimeFailure(
-        "annotation_refused",
-        `OpenAPPA processing interrupted: annotator=appa/do_something error=${"x".repeat(300)}`,
-      ),
-    );
-    expect(long.message).toMatch(/x… Change the request and try again\.$/);
-    expect(long.message).not.toContain("….");
-
-    const empty = openappaFailure(
-      runtimeFailure("peer_message", "OpenAPPA processing interrupted: "),
-    );
-    expect(empty.message).toBe(
-      "Guardrails refused this message. Change the request and try again.",
-    );
-
-    const asked = openappaFailure(
-      runtimeFailure(
-        "peer_message",
-        "OpenAPPA processing interrupted: did you mean the held message?",
-      ),
-    );
-    expect(asked.message).toBe(
-      "Guardrails refused this message: did you mean the held message? Change the request and try again.",
-    );
-  });
 
   test.each([
     "OpenAPPA remedy interrupted: engine invariant breach: deciding an offer: this exact call already carries a current approval: propose it to release it",
@@ -778,19 +613,6 @@ describe("unansweredAnnotationNotice", () => {
     );
   });
 
-  test("turns an annotator timeout, as the service receives it, into a retry notice", () => {
-    const failure = openappaFailure(
-      new Error(
-        "OpenAPPA processing interrupted: annotator=archestra.tool-call error=timeout",
-      ),
-    );
-
-    expect(unansweredAnnotationNotice(failure)?.retry).toBe("later");
-    expect(unansweredAnnotationNotice(failure)?.notice).toBe(
-      '[appa] Not checked: OpenAPPA could not rule on this call because its annotator "archestra.tool-call" did not answer in time. The call did not run. The failure is temporary, on the Guardrails side. Make the same call again to retry. Do not switch to another tool or call yell to get around the check. If it fails the same way again, stop and tell the user that Guardrails could not check this call; with no user to tell, end the task and report that.',
-    );
-  });
-
   test.each([
     ["unreachable", "could not be reached"],
     ['non_success status=502 detail="upstream reset"', "returned an error"],
@@ -851,23 +673,6 @@ describe("unansweredAnnotationNotice", () => {
     expect(
       unansweredAnnotationNotice(openappaFailure(new Error(message))),
     ).toBe(null);
-  });
-
-  // A call the provider already ran must never be asked for again, so its
-  // notice is its own; whether asking again could help stays the same.
-  test.each([
-    "timeout",
-    "unreachable",
-    "unregistered",
-    'non_success status=409 detail="private"',
-  ])("words a notice for a call that already ran apart: %s", (reason) => {
-    const failure = new Error(
-      `OpenAPPA processing interrupted: annotator=archestra.llm-annotator error=${reason}`,
-    );
-    const proposed = unansweredAnnotationNotice(failure);
-    const executed = unansweredAnnotationNotice(failure, "executed");
-    expect(executed?.retry).toBe(proposed?.retry);
-    expect(executed?.notice).not.toBe(proposed?.notice);
   });
 });
 

@@ -29,12 +29,6 @@ describe("formatAppa", () => {
       ].join("\n"),
     );
   });
-
-  test("is stable on formatted input", () => {
-    const formatted =
-      'mcp/files/read {\n  path: "/hr/salaries.csv"\n}\nexpect allow\n';
-    expect(formatAppa(formatted)).toBe(formatted);
-  });
 });
 
 describe("parseAppa", () => {

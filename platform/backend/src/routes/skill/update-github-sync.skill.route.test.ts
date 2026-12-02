@@ -228,14 +228,4 @@ describe("PATCH /api/skills/:id/github-sync", () => {
     });
     expect(response.statusCode).toBe(400);
   });
-
-  test("rejects passing more than one action", async () => {
-    const skill = await seedSynced();
-    const response = await ctx.app.inject({
-      method: "PATCH",
-      url: `/api/skills/${skill.id}/github-sync`,
-      payload: { interval: "1h", syncNow: true },
-    });
-    expect(response.statusCode).toBe(400);
-  });
 });

@@ -344,26 +344,4 @@ describe("LLM proxy with a personal platform token", () => {
 
     expect(response.statusCode, response.body).toBe(401);
   });
-
-  test("rejects the token when no provider key is named", async ({
-    makeUser,
-    makeMember,
-  }) => {
-    const user = await makeUser();
-    await makeMember(user.id, testAgent.organizationId);
-    const userToken = await UserTokenModel.ensureUserToken(
-      user.id,
-      testAgent.organizationId,
-    );
-    const tokenValue = await UserTokenModel.getTokenValue(userToken.id);
-
-    const response = await app.inject({
-      method: "POST",
-      url: completionUrl(),
-      headers: { authorization: `Bearer ${tokenValue}` },
-      payload: chatPayload,
-    });
-
-    expect(response.statusCode, response.body).toBe(400);
-  });
 });

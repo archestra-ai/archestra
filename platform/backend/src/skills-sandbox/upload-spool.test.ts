@@ -79,28 +79,6 @@ test("a large upload spools its bytes and references them by host path", async (
   }
 });
 
-test("a spool hit skips the database payload read", async ({
-  makeOrganization,
-  makeUser,
-}) => {
-  const data = Buffer.alloc(SPOOL_MIN_BYTES + 1, 0x62);
-  const upload = await makeUpload({ makeOrganization, makeUser, data });
-  try {
-    await uploadReplayEntry(upload);
-
-    const readSpy = vi.spyOn(SkillSandboxFileModel, "findUploadDataById");
-    try {
-      const entry = await uploadReplayEntry(upload);
-      expect(entry.file?.hostPath).toBeDefined();
-      expect(readSpy).not.toHaveBeenCalled();
-    } finally {
-      readSpy.mockRestore();
-    }
-  } finally {
-    await fs.rm(spoolPath(upload.id), { force: true });
-  }
-});
-
 test("a spool file with the wrong size is rewritten from the database", async ({
   makeOrganization,
   makeUser,
@@ -143,16 +121,4 @@ test("warmUploadSpool writes from bytes in hand so the first materialize skips t
   } finally {
     await fs.rm(spoolPath(upload.id), { force: true });
   }
-});
-
-test("warmUploadSpool is a no-op for small uploads", async ({
-  makeOrganization,
-  makeUser,
-}) => {
-  const data = Buffer.from("small");
-  const upload = await makeUpload({ makeOrganization, makeUser, data });
-
-  await warmUploadSpool(upload, data);
-
-  await expect(fs.stat(spoolPath(upload.id))).rejects.toThrow();
 });

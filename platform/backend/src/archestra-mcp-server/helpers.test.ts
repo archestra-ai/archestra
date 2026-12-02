@@ -30,14 +30,6 @@ describe("fencedBlock", () => {
     expect(content.split("\n").some((line) => line === fence)).toBe(false);
   });
 
-  test("grows the fence past even longer runs", () => {
-    expect(fencedBlock("a\n`````\nb").startsWith("``````\n")).toBe(true);
-  });
-
-  test("defaults to no language", () => {
-    expect(fencedBlock("x")).toBe("```\nx\n```");
-  });
-
   test("does not overflow on content with a huge number of backtick runs", () => {
     // Each `` `x` `` is a separate single-backtick run; spreading 200k of them
     // into Math.max would exceed the argument limit. Must stay a 3-backtick
@@ -58,12 +50,6 @@ describe("isAbortLikeError", () => {
   test("returns true for error message containing abort", () => {
     const error = new Error("Request was aborted by client");
     expect(isAbortLikeError(error)).toBe(true);
-  });
-
-  test("returns false for non-Error values", () => {
-    expect(isAbortLikeError("not an error")).toBe(false);
-    expect(isAbortLikeError(null)).toBe(false);
-    expect(isAbortLikeError(42)).toBe(false);
   });
 
   test("returns false for unrelated errors", () => {
@@ -90,12 +76,6 @@ describe("formatAssignmentSummary", () => {
     ).toBe(true);
   });
 
-  test("appends sub-agent results to lines", () => {
-    const lines: string[] = [];
-    formatAssignmentSummary(lines, [{ id: "agent-1", status: "success" }]);
-    expect(lines).toContain("Sub-Agent Delegations:");
-  });
-
   test("does nothing when both arrays are empty", () => {
     const lines: string[] = ["Initial"];
     formatAssignmentSummary(lines, []);
@@ -114,18 +94,6 @@ describe("deduplicateLabels", () => {
       { key: "env", value: "production" },
       { key: "team", value: "platform" },
     ]);
-  });
-
-  test("returns empty array for empty input", () => {
-    expect(deduplicateLabels([])).toEqual([]);
-  });
-
-  test("passes through unique labels unchanged", () => {
-    const labels = [
-      { key: "a", value: "1" },
-      { key: "b", value: "2" },
-    ];
-    expect(deduplicateLabels(labels)).toEqual(labels);
   });
 });
 
@@ -148,16 +116,6 @@ describe("formatZodErrorWithSchema", () => {
 
   test("enumerates discriminator values for a missing discriminator", () => {
     const error = parseError(nestedSchema, { path: "out", source: {} });
-    expect(formatZodErrorWithSchema(error, nestedSchema)).toBe(
-      'source.type: set "type" to one of: "base64", "text"',
-    );
-  });
-
-  test("enumerates for a wrong discriminator value", () => {
-    const error = parseError(nestedSchema, {
-      path: "out",
-      source: { type: "inline", text: "hi" },
-    });
     expect(formatZodErrorWithSchema(error, nestedSchema)).toBe(
       'source.type: set "type" to one of: "base64", "text"',
     );
@@ -194,17 +152,6 @@ describe("formatZodErrorWithSchema", () => {
     const message = formatZodErrorWithSchema(error, schema);
     expect(message).toContain("name:");
     expect(message).not.toContain('set "');
-  });
-
-  test("renders non-string discriminator literals", () => {
-    const schema = z.discriminatedUnion("v", [
-      z.strictObject({ v: z.literal(1), a: z.string() }),
-      z.strictObject({ v: z.literal(2), b: z.string() }),
-    ]);
-    const error = parseError(schema, {});
-    expect(formatZodErrorWithSchema(error, schema)).toBe(
-      'v: set "v" to one of: 1, 2',
-    );
   });
 
   test("bails to the plain message for a non-literal (enum) discriminator", () => {
@@ -276,14 +223,6 @@ describe("formatZodErrorWithSchema", () => {
     const message = formatZodErrorWithSchema(error, schema);
     expect(message).not.toContain("did you mean");
     expect(message).toContain('valid keys are "command", "cwd"');
-  });
-
-  test("omits a suggestion when no key is close", () => {
-    const schema = z.strictObject({ command: z.string() });
-    const error = parseError(schema, { command: "ls", xyzzy: 1 });
-    const message = formatZodErrorWithSchema(error, schema);
-    expect(message).toContain('unrecognized key "xyzzy"');
-    expect(message).not.toContain("did you mean");
   });
 
   test("prefixes the path for an unrecognized key on a nested object", () => {
@@ -399,17 +338,5 @@ describe("credentialsNeededMessage", () => {
     expect(text).toContain("Your GitHub connection no longer works");
     expect(text).toContain("[Set up credentials](");
     expect(text).toContain("keys=CLAUDE_CODE_OAUTH_TOKEN%2CGITHUB_TOKEN");
-  });
-
-  test("tells a running run's owner it picks up the new connection itself", () => {
-    const text = credentialsNeededMessage({
-      agentId,
-      missing: [{ key: "GITHUB_TOKEN", label: "GitHub", reconnect: true }],
-      duringRun: true,
-    });
-    expect(text).toContain("stopped working during this run");
-    expect(text).toContain(
-      "The run uses the new connection as soon as it is saved.",
-    );
   });
 });

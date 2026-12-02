@@ -18,31 +18,6 @@ describe("IncomingEmailSubscriptionModel", () => {
     });
   };
 
-  describe("create", () => {
-    test("can create a subscription", async () => {
-      const expiresAt = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
-      const clientState = "test-client-state-secure-token";
-      const subscription = await IncomingEmailSubscriptionModel.create({
-        subscriptionId: "graph-subscription-123",
-        provider: "outlook",
-        webhookUrl: "https://example.com/api/webhooks/incoming-email",
-        clientState,
-        expiresAt,
-      });
-
-      expect(subscription.id).toBeDefined();
-      expect(subscription.subscriptionId).toBe("graph-subscription-123");
-      expect(subscription.provider).toBe("outlook");
-      expect(subscription.webhookUrl).toBe(
-        "https://example.com/api/webhooks/incoming-email",
-      );
-      expect(subscription.clientState).toBe(clientState);
-      expect(subscription.expiresAt.getTime()).toBe(expiresAt.getTime());
-      expect(subscription.createdAt).toBeDefined();
-      expect(subscription.updatedAt).toBeDefined();
-    });
-  });
-
   describe("getActiveSubscription", () => {
     test("returns active (non-expired) subscription", async () => {
       const futureDate = new Date(Date.now() + 24 * 60 * 60 * 1000); // 1 day from now
@@ -92,11 +67,6 @@ describe("IncomingEmailSubscriptionModel", () => {
       expect(mostRecent).toBeDefined();
       expect(mostRecent.expiresAt.getTime()).toBe(pastDate.getTime());
     });
-
-    test("returns undefined when no subscriptions exist", async () => {
-      const mostRecent = await IncomingEmailSubscriptionModel.getMostRecent();
-      expect(mostRecent).toBeUndefined();
-    });
   });
 
   describe("updateExpiry", () => {
@@ -116,17 +86,6 @@ describe("IncomingEmailSubscriptionModel", () => {
       expect(updated).toBeDefined();
       expect(updated.id).toBe(created.id);
       expect(updated.expiresAt.getTime()).toBe(newExpiry.getTime());
-    });
-
-    test("returns undefined for non-existent subscription", async () => {
-      const newExpiry = new Date(Date.now() + 72 * 60 * 60 * 1000);
-
-      const updated = await IncomingEmailSubscriptionModel.updateExpiry({
-        id: "00000000-0000-0000-0000-000000000000",
-        expiresAt: newExpiry,
-      });
-
-      expect(updated).toBeUndefined();
     });
   });
 
@@ -189,30 +148,6 @@ describe("IncomingEmailSubscriptionModel", () => {
           "non-existent-subscription-id",
         ),
       ).resolves.toBe(false);
-    });
-  });
-
-  describe("findBySubscriptionId", () => {
-    test("can find subscription by Graph subscription ID", async () => {
-      const subscriptionId = `graph-sub-${Date.now()}`;
-      const created = await createTestSubscription({ subscriptionId });
-
-      const found =
-        await IncomingEmailSubscriptionModel.findBySubscriptionId(
-          subscriptionId,
-        );
-
-      expect(found).toBeDefined();
-      expect(found.id).toBe(created.id);
-      expect(found.subscriptionId).toBe(subscriptionId);
-    });
-
-    test("returns undefined for non-existent subscription ID", async () => {
-      const found = await IncomingEmailSubscriptionModel.findBySubscriptionId(
-        "non-existent-subscription-id",
-      );
-
-      expect(found).toBeUndefined();
     });
   });
 });

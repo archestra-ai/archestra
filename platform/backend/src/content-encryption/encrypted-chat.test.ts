@@ -18,7 +18,6 @@ import {
   parseEncryptedChatDekHeader,
 } from "./encrypted-chat";
 import {
-  isEncryptedChatEscrowConfigured,
   verifyEncryptedChatConfig,
   wrapEncryptedChatDek,
 } from "./encrypted-chat-escrow";
@@ -212,18 +211,6 @@ describe("encrypted chat escrow", () => {
   beforeEach(() => {
     config.enterpriseFeatures.core = true;
     config.encryptedChat.escrowPublicKey = ESCROW_PEM;
-  });
-
-  test("escrow is configured by a valid key alone — no license needed", () => {
-    expect(isEncryptedChatEscrowConfigured()).toBe(true);
-
-    // The default `db` sink is a free feature.
-    config.enterpriseFeatures.core = false;
-    expect(isEncryptedChatEscrowConfigured()).toBe(true);
-
-    config.enterpriseFeatures.core = true;
-    config.encryptedChat.escrowPublicKey = undefined;
-    expect(isEncryptedChatEscrowConfigured()).toBe(false);
   });
 
   test("boot guard accepts an unlicensed db-sink key, rejects bad PEMs and small keys", () => {

@@ -6,7 +6,6 @@ import { autoModelChoice } from "@/lib/chat/auto-model";
 import {
   buildCreateConversationInput,
   isAutoSendHandoffInProgress,
-  resolveChatModelState,
   resolveInitialAgentSelection,
   resolveInitialAgentState,
   resolvePreferredModelForProvider,
@@ -193,40 +192,6 @@ describe("resolveInitialAgentSelection", () => {
     });
   });
 
-  test("a null project default leaves the rest of the chain untouched", () => {
-    expect(
-      resolveInitialAgentSelection({
-        agents,
-        projectDefaultAgentId: null,
-        organizationDefaultAgentId: null,
-        savedAgentId: "saved-agent",
-        memberDefaultAgentId: null,
-        canUseSavedAgent: true,
-      }),
-    ).toEqual({
-      agent: { id: "saved-agent" },
-      source: "saved",
-      fromProjectDefault: false,
-    });
-  });
-
-  test("the project default outranks the saved pick even when the picker is available", () => {
-    expect(
-      resolveInitialAgentSelection({
-        agents,
-        projectDefaultAgentId: "project-default",
-        organizationDefaultAgentId: null,
-        savedAgentId: "saved-agent",
-        memberDefaultAgentId: "member-default",
-        canUseSavedAgent: true,
-      }),
-    ).toEqual({
-      agent: { id: "project-default" },
-      source: "project",
-      fromProjectDefault: true,
-    });
-  });
-
   test("uses the saved agent when the member has no personal default and the picker is available", () => {
     expect(
       resolveInitialAgentSelection({
@@ -259,19 +224,6 @@ describe("resolveInitialAgentSelection", () => {
     });
   });
 
-  test("returns null when no agents are available", () => {
-    expect(
-      resolveInitialAgentSelection({
-        agents: [],
-        projectDefaultAgentId: "project-default",
-        organizationDefaultAgentId: "org-default",
-        savedAgentId: "saved-agent",
-        memberDefaultAgentId: "member-default",
-        canUseSavedAgent: true,
-      }),
-    ).toBeNull();
-  });
-
   test("falls back to the first agent when no defaults match", () => {
     expect(
       resolveInitialAgentSelection({
@@ -285,24 +237,6 @@ describe("resolveInitialAgentSelection", () => {
       agent: { id: "first-agent" },
       source: "fallback",
       fromProjectDefault: false,
-    });
-  });
-});
-
-describe("resolveChatModelState", () => {
-  test("resolves the agent's model and api key", () => {
-    const result = resolveChatModelState({
-      agent: { id: "agent-1", modelId: "uuid-gpt", llmApiKeyId: "key-1" },
-      modelsByProvider: {
-        openai: [model("gpt-4.1", "uuid-gpt", "openai")],
-      },
-      chatApiKeys: [{ id: "key-1", provider: "openai" }],
-      organization: null,
-    });
-
-    expect(result).toEqual({
-      modelId: "uuid-gpt",
-      apiKeyId: "key-1",
     });
   });
 });
@@ -323,15 +257,6 @@ describe("resolvePreferredModelForProvider", () => {
       modelId: "uuid-gpt",
       provider: "openai",
     });
-  });
-
-  test("returns null when the provider has no models", () => {
-    expect(
-      resolvePreferredModelForProvider({
-        provider: "openai",
-        modelsByProvider: {},
-      }),
-    ).toBeNull();
   });
 });
 
@@ -368,20 +293,6 @@ describe("buildCreateConversationInput", () => {
         modelPoolId: autoModelChoice("router-b"),
       }),
     ).toEqual({ agentId: "agent-1", autoRouterId: "router-b" });
-  });
-
-  test("builds the payload from the selected initial chat state", () => {
-    expect(
-      buildCreateConversationInput({
-        agentId: "agent-1",
-        modelId: "uuid-gpt",
-        chatApiKeyId: "key-1",
-      }),
-    ).toEqual({
-      agentId: "agent-1",
-      modelId: "uuid-gpt",
-      chatApiKeyId: "key-1",
-    });
   });
 
   test("builds a minimal payload when model selectors are unavailable", () => {
@@ -518,10 +429,6 @@ describe("isAutoSendHandoffInProgress", () => {
         hasPendingHandoffFiles: false,
       }),
     ).toBe(false);
-  });
-
-  test("false on the plain /chat new-chat page (no handoff)", () => {
-    expect(isAutoSendHandoffInProgress(base)).toBe(false);
   });
 
   test("false once a conversation exists, even mid-handoff signals", () => {

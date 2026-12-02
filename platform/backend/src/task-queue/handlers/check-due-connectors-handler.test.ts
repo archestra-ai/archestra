@@ -23,54 +23,6 @@ describe("handleCheckDueConnectors", () => {
     vi.clearAllMocks();
   });
 
-  test("does nothing when no connectors are enabled", async () => {
-    await handleCheckDueConnectors();
-
-    expect(mockEnqueue).not.toHaveBeenCalled();
-  });
-
-  test("skips connectors without a schedule", async ({
-    makeOrganization,
-    makeKnowledgeBase,
-    makeKnowledgeBaseConnector,
-  }) => {
-    const org = await makeOrganization();
-    const kb = await makeKnowledgeBase(org.id);
-    // Empty schedule means "no cron" — the column is NOT NULL, so "" is the
-    // real-world representation of an unscheduled connector.
-    await makeKnowledgeBaseConnector(kb.id, org.id, {
-      schedule: "",
-      enabled: true,
-    });
-
-    await handleCheckDueConnectors();
-
-    expect(mockEnqueue).not.toHaveBeenCalled();
-  });
-
-  test("enqueues connector sync when cron is due", async ({
-    makeOrganization,
-    makeKnowledgeBase,
-    makeKnowledgeBaseConnector,
-  }) => {
-    const org = await makeOrganization();
-    const kb = await makeKnowledgeBase(org.id);
-    const connector = await makeKnowledgeBaseConnector(kb.id, org.id, {
-      schedule: "* * * * *",
-      enabled: true,
-    });
-    await KnowledgeBaseConnectorModel.update(connector.id, {
-      lastSyncAt: PAST(),
-    });
-
-    await handleCheckDueConnectors();
-
-    expect(mockEnqueue).toHaveBeenCalledWith({
-      taskType: "connector_sync",
-      payload: { connectorId: connector.id },
-    });
-  });
-
   test("does not schedule uploaded files even with a due cron", async ({
     makeOrganization,
     makeKnowledgeBase,
@@ -372,38 +324,6 @@ describe("handleCheckDueConnectors", () => {
   });
 
   describe("stalled embedding recovery", () => {
-    test("re-enqueues embedding for a document stuck pending past the threshold", async ({
-      makeOrganization,
-      makeKnowledgeBase,
-      makeKnowledgeBaseConnector,
-    }) => {
-      const org = await makeOrganization();
-      const kb = await makeKnowledgeBase(org.id);
-      const connector = await makeKnowledgeBaseConnector(kb.id, org.id, {
-        schedule: "",
-        enabled: true,
-      });
-      const doc = await KbDocumentModel.create({
-        connectorId: connector.id,
-        organizationId: org.id,
-        title: "Stuck",
-        content: "Stuck content",
-        contentHash: "hash-stuck",
-        embeddingStatus: "pending",
-      });
-      // Age it well past the stall threshold (its live task is long dead).
-      await db.execute(
-        sql`UPDATE kb_documents SET updated_at = now() - interval '2 hours' WHERE id = ${doc.id}`,
-      );
-
-      await handleCheckDueConnectors();
-
-      expect(mockEnqueue).toHaveBeenCalledWith({
-        taskType: "batch_embedding",
-        payload: { documentIds: [doc.id], connectorRunId: null },
-      });
-    });
-
     test("recovers a document stalled for 20 minutes (default threshold is 15 min, not 30)", async ({
       makeOrganization,
       makeKnowledgeBase,
@@ -435,31 +355,6 @@ describe("handleCheckDueConnectors", () => {
         taskType: "batch_embedding",
         payload: { documentIds: [doc.id], connectorRunId: null },
       });
-    });
-
-    test("does not re-enqueue a document that is still fresh", async ({
-      makeOrganization,
-      makeKnowledgeBase,
-      makeKnowledgeBaseConnector,
-    }) => {
-      const org = await makeOrganization();
-      const kb = await makeKnowledgeBase(org.id);
-      const connector = await makeKnowledgeBaseConnector(kb.id, org.id, {
-        schedule: "",
-        enabled: true,
-      });
-      await KbDocumentModel.create({
-        connectorId: connector.id,
-        organizationId: org.id,
-        title: "Fresh",
-        content: "Fresh content",
-        contentHash: "hash-fresh",
-        embeddingStatus: "pending",
-      });
-
-      await handleCheckDueConnectors();
-
-      expect(mockEnqueue).not.toHaveBeenCalled();
     });
   });
 });

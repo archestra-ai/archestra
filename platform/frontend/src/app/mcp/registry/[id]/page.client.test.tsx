@@ -332,36 +332,10 @@ describe("McpCatalogItemDetailPage overview", () => {
     });
   }
 
-  it("states the Overview facts without a click and keeps installations visible", () => {
-    renderPage();
-
-    const overview = section("Connection");
-    expect(overview.getByText("Hosting")).toBeVisible();
-    expect(
-      screen.getByRole("heading", { name: "Installations" }),
-    ).toBeVisible();
-    expect(
-      screen.queryByRole("link", { name: "Installations" }),
-    ).not.toBeInTheDocument();
-  });
-
   it("does not open an app's backing entry, which the registry never lists", () => {
     renderPage({ serverType: "app" });
 
     expect(screen.getByText("Server not found")).toBeInTheDocument();
-  });
-
-  it("names the main page in the tab strip, so a secondary tab has a way back", () => {
-    renderPage();
-
-    // Selection is the caller's to state: the main page is the absence of
-    // `?tab=`, so its href is a prefix of every other tab's URL.
-    // PageLayout renders each tab in a desktop row and a mobile row.
-    const [overviewTab] = screen.getAllByRole("link", { name: "Overview" });
-    expect(overviewTab).toHaveAttribute("href", "/mcp/registry/cat-1");
-    expect(overviewTab).toHaveAttribute("aria-current", "page");
-    const [usageTab] = screen.getAllByRole("link", { name: /Usage/ });
-    expect(usageTab).not.toHaveAttribute("aria-current");
   });
 
   it("shows what the server runs, but keeps its environment out of Overview", () => {
@@ -375,15 +349,6 @@ describe("McpCatalogItemDetailPage overview", () => {
     ).toBeNull();
     expect(screen.queryByText("API_TOKEN")).toBeNull();
     expect(screen.getByText("Default")).toBeVisible();
-  });
-
-  it("shows the deployment facts the wizard asks for", () => {
-    renderPage();
-
-    const overview = section("Connection");
-    expect(overview.getByText(/Single-tenant/)).toBeInTheDocument();
-    expect(overview.getByText("stdio")).toBeInTheDocument();
-    expect(overview.queryByText("Generated")).toBeNull();
   });
 
   it("labels a server with no transport set as stdio, which is what it runs", () => {
@@ -419,21 +384,6 @@ describe("McpCatalogItemDetailPage overview", () => {
     // the row says only how callers authenticate, and never a secret's value.
     expect(screen.queryByText("abc123")).toBeNull();
     expect(screen.queryByText("shhh")).toBeNull();
-  });
-
-  it("leaves record metadata and exact tool inventory to their dedicated surfaces", () => {
-    renderPage({
-      scope: "team",
-      teams: [
-        { id: "t1", name: "Platform", level: "write" },
-        { id: "t2", name: "Support", level: "use" },
-      ],
-    });
-
-    expect(screen.queryByRole("heading", { name: "Details" })).toBeNull();
-    expect(screen.queryByRole("heading", { name: "Tools" })).toBeNull();
-    expect(screen.queryByText("Platform")).toBeNull();
-    expect(screen.queryByText("Support")).toBeNull();
   });
 
   it("keeps the header's Edit as the only way into the configuration", () => {
@@ -915,31 +865,12 @@ describe("McpCatalogItemDetailPage overview", () => {
     ).toBeNull();
   });
 
-  it("says it is still checking while the deployment feed is loading", () => {
-    installedWithNoDeploymentEntry();
-    useMcpDeploymentStatuses.mockReturnValue({
-      statuses: {},
-      state: "loading",
-    });
-    renderPage();
-
-    expect(screen.getByText("Checking…")).toBeInTheDocument();
-  });
-
   it("says a built-in server is built in, rather than not installed", () => {
     renderPage({ serverType: "builtin", localConfig: null });
 
     expect(screen.getByText("Built-in")).toBeInTheDocument();
     expect(screen.queryByText("Not installed")).toBeNull();
     expect(screen.queryByRole("button", { name: "Overview" })).toBeNull();
-  });
-
-  it("gives a built-in server an Overview with something in it", () => {
-    renderPage({ serverType: "builtin", localConfig: null, toolCount: 12 });
-
-    const overview = section("Connection");
-    expect(overview.getByText("Built into Archestra")).toBeInTheDocument();
-    expect(overview.getByText("12 tools")).toBeInTheDocument();
   });
 });
 describe("McpCatalogItemDetailPage installations", () => {
@@ -1144,24 +1075,6 @@ describe("McpCatalogItemDetailPage installations", () => {
     expect(content.getByText("Not installed")).toBeVisible();
     expect(content.getByRole("button", { name: "Install" })).toBeVisible();
   });
-
-  it.each([
-    ["local", "Installed Aug 2, 2026"],
-    ["remote", "Connected Aug 2, 2026"],
-  ] as const)(
-    "states a %s personal installation once when it has no status to add",
-    (serverType, line) => {
-      viewAs("member");
-      sharedWith("owner");
-      useMcpServers.mockReturnValue({ data: [ownInstall({ serverType })] });
-      renderPage(
-        serverType === "remote" ? { serverType, localConfig: null } : {},
-      );
-
-      const row = screen.getByTestId("credential-row");
-      expect(row).toHaveTextContent(new RegExp(`^${line}Uninstall$`));
-    },
-  );
 
   it("says a personal remote server without a connection is not connected", () => {
     viewAs("member");

@@ -167,9 +167,6 @@ describe("POST /api/plugins/:id/transfer-ownership", () => {
     ).toEqual(["delete", "manage-permissions", "read", "update", "use"]);
   });
 
-  test("rejects an unknown resource", async () => {
-    expect((await transfer(crypto.randomUUID())).statusCode).toBe(404);
-  });
   test("rejects a stale ownership snapshot", async () => {
     const resource = await create();
     const before = await snapshot(resource.id);

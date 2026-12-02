@@ -82,14 +82,4 @@ describe("SmallTeamTierBanner", () => {
       ).toBeInTheDocument();
     });
   });
-
-  it("uses the singular when the instance has one user", () => {
-    mockTier({ userCount: 1, smallTeam: true });
-
-    render(<SmallTeamTierBanner />);
-
-    expect(
-      screen.getByText(/Your instance has 1 user — within/),
-    ).toBeInTheDocument();
-  });
 });

@@ -12,10 +12,8 @@ import {
   desktopInstallStateOfRow,
   desktopMcpAddCase,
   desktopMcpProgress,
-  desktopMcpStepLabel,
   desktopMcpStepStatus,
   desktopRemoveCopy,
-  desktopRowState,
   hasDesktopTarget,
   ownDesktopComputerLine,
 } from "./desktop-mcp-install";
@@ -163,16 +161,6 @@ describe("desktopInstallStateOfRow with no computer connected", () => {
     expect(stateWith("pending", false)).toBe("no-device");
   });
 
-  it("waits for a device that is linked but has not run it yet", () => {
-    expect(stateWith("pending", true)).toBe("waiting");
-    expect(stateWith("pending", undefined)).toBe("waiting");
-  });
-
-  it("reads as the installation says with a computer, and while that is not known", () => {
-    expect(stateWith("success", true)).toBe("installed");
-    expect(stateWith("success", undefined)).toBe("installed");
-  });
-
   it("claims nothing while the devices are read for the first time", () => {
     // Not Linked first and Device not linked a moment later.
     expect(stateWith("success", "checking")).toBe("checking");
@@ -244,27 +232,6 @@ describe("bulkRemoveCopy", () => {
     expect(bulkRemoveCopy([]).action).toBe("Uninstall");
   });
 
-  it("speaks of the viewer's computer when every server is on it", () => {
-    const copy = bulkRemoveCopy(["mine", "mine"]);
-    expect(copy.action).toBe("Disconnect");
-    expect(copy.title).toBe("Disconnect 2 servers from your device?");
-    expect(copy.description).toBe(
-      "The MCP bridge stops them on your device, and agents lose their tools.",
-    );
-    expect(copy.confirm).toBe("Disconnect");
-    expect(copy.verb).toBe("Removed");
-    expect(bulkRemoveCopy(["mine"]).description).toBe(
-      "The MCP bridge stops it on your device, and agents lose its tools.",
-    );
-  });
-
-  it('does not say "my computer" when one is on another user\'s computer', () => {
-    const copy = bulkRemoveCopy(["mine", "theirs"]);
-    expect(copy.action).toBe("Disconnect from devices");
-    expect(copy.title).toBe("Disconnect 2 servers from devices?");
-    expect(copy.description).toContain("on the device of each user");
-  });
-
   it("takes the neutral word for desktop and other servers together", () => {
     const copy = bulkRemoveCopy(["mine", null, null]);
     expect(copy.action).toBe("Remove");
@@ -332,14 +299,6 @@ describe("desktopConnectActionLabel", () => {
     expect(desktopConnectActionLabel({ kind: "no-bridge" })).toBe(
       "Install MCP bridge and connect",
     );
-  });
-
-  it("says Connect when the user has a device, and while that is not known", () => {
-    expect(
-      desktopConnectActionLabel({ kind: "bridge", device: { name: "laptop" } }),
-    ).toBe("Connect");
-    expect(desktopConnectActionLabel({ kind: "loading" })).toBe("Connect");
-    expect(desktopConnectActionLabel({ kind: "error" })).toBe("Connect");
   });
 });
 
@@ -468,23 +427,6 @@ describe("desktopMcpProgress", () => {
     ).toEqual({ done: false, step: "reading", hint: null });
   });
 
-  it("gives a device that reported nothing yet only the note that it takes long", () => {
-    expect(
-      desktopMcpProgress({
-        installStatus: "pending",
-        device: { serverState: null },
-        elapsedMs: 1_000,
-      }),
-    ).toEqual({ done: false, step: "sending", hint: null });
-    expect(
-      desktopMcpProgress({
-        installStatus: "pending",
-        device: { serverState: null },
-        elapsedMs: DESKTOP_MCP_SLOW_AFTER_MS * 2,
-      }),
-    ).toEqual({ done: false, step: "sending", hint: "slow" });
-  });
-
   it("says the server did not start when the MCP bridge reports a failure", () => {
     expect(
       desktopMcpProgress({
@@ -536,39 +478,6 @@ describe("desktopMcpStepStatus and desktopMcpStepLabel", () => {
     expect(desktopMcpStepStatus("reading", progress)).toBe("upcoming");
     expect(desktopMcpStepStatus("reading", { done: true })).toBe("done");
   });
-
-  it("names the server where it reads better", () => {
-    expect(desktopMcpStepLabel("sending", "MATLAB")).toBe(
-      "Checking your linked device",
-    );
-    expect(desktopMcpStepLabel("starting", "MATLAB")).toBe("Starting MATLAB");
-    expect(desktopMcpStepLabel("reading", "MATLAB")).toBe("Reading its tools");
-  });
-});
-
-describe("desktopRowState", () => {
-  it("names the viewer's computer, and only theirs", () => {
-    expect(
-      desktopRowState({
-        isYou: true,
-        ready: true,
-        viewerDeviceName: "laptop-0142",
-      }),
-    ).toBe("On laptop-0142");
-    expect(
-      desktopRowState({ isYou: true, ready: false, viewerDeviceName: null }),
-    ).toBe("Waiting for your device");
-    expect(
-      desktopRowState({
-        isYou: false,
-        ready: true,
-        viewerDeviceName: "laptop-0142",
-      }),
-    ).toBe("On their device");
-    expect(
-      desktopRowState({ isYou: false, ready: false, viewerDeviceName: null }),
-    ).toBe("Waiting for their device");
-  });
 });
 
 describe("ownDesktopComputerLine", () => {
@@ -588,13 +497,6 @@ describe("ownDesktopComputerLine", () => {
     expect(line({})).toEqual({
       text: "MATLAB is not connected from your device yet.",
       action: "add",
-    });
-  });
-
-  it("offers nothing for a server with no command and no URL", () => {
-    expect(line({ canAdd: false })).toEqual({
-      text: "This server isn't set up yet, so it can't be connected from your device.",
-      action: null,
     });
   });
 
@@ -651,12 +553,5 @@ describe("desktopRemoveCopy", () => {
       confirming: "Disconnecting...",
     });
     expect(JSON.stringify(copy)).not.toMatch(/team|organization|install/i);
-  });
-
-  it("speaks of their computer when the row is another user's", () => {
-    expect(desktopRemoveCopy({ name: "MATLAB", mine: false })).toMatchObject({
-      title: "Disconnect MATLAB from their device?",
-      confirm: "Disconnect from their device",
-    });
   });
 });

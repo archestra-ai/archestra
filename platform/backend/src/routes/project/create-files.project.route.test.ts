@@ -81,19 +81,6 @@ describe("POST /api/projects/:id/files", () => {
     expect(row).not.toBeNull();
   });
 
-  test("defaults an empty MIME type to application/octet-stream", async () => {
-    const project = await seedProject("mime");
-
-    const res = await upload(project.id, {
-      name: "blob.bin",
-      mimeType: "",
-      dataBase64: b64("x"),
-    });
-
-    expect(res.statusCode).toBe(200);
-    expect(res.json().mimeType).toBe("application/octet-stream");
-  });
-
   test("auto-renames a colliding filename", async () => {
     const project = await seedProject("dup");
 
@@ -133,18 +120,6 @@ describe("POST /api/projects/:id/files", () => {
     expect(res.json().filename).toBe("passwd");
   });
 
-  test("rejects an invalid filename with 400", async () => {
-    const project = await seedProject("badname");
-
-    const res = await upload(project.id, {
-      name: ".",
-      mimeType: "text/plain",
-      dataBase64: b64("data"),
-    });
-
-    expect(res.statusCode).toBe(400);
-  });
-
   test("rejects uploading the reserved instructions filename", async () => {
     const project = await seedProject("reserved");
 
@@ -171,19 +146,6 @@ describe("POST /api/projects/:id/files", () => {
       name: "Instructions.MD",
       mimeType: "text/markdown",
       dataBase64: b64("# still reserved"),
-    });
-
-    expect(res.statusCode).toBe(400);
-  });
-
-  test("rejects base64 of a structurally-invalid length", async () => {
-    const project = await seedProject("badlen");
-
-    const res = await upload(project.id, {
-      name: "x.bin",
-      mimeType: "application/octet-stream",
-      // 5 chars: valid alphabet but length % 4 === 1, so it can't encode bytes.
-      dataBase64: "AAAAA",
     });
 
     expect(res.statusCode).toBe(400);

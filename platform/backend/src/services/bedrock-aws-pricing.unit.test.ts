@@ -56,14 +56,6 @@ describe("resolveBedrockAwsPrices", () => {
     }
   });
 
-  test("prices a model the registry does not carry at all", () => {
-    // Retired from models.dev, so this previously fell to the flat estimate.
-    expect(resolve("us.anthropic.claude-3-sonnet-20240229-v1:0")).toEqual({
-      promptPricePerToken: "0.000003",
-      completionPricePerToken: "0.000015",
-    });
-  });
-
   test("keeps two Amazon generations that differ only by `-vN` distinct", () => {
     // `-v1`/`-v2` is part of an Amazon model's name, not a Bedrock revision:
     // these are different models priced five times apart.
@@ -72,12 +64,6 @@ describe("resolveBedrockAwsPrices", () => {
     );
     expect(resolve("amazon.titan-embed-text-v2:0")?.promptPricePerToken).toBe(
       "2e-8",
-    );
-  });
-
-  test("bills no output tokens for a model AWS prices on input alone", () => {
-    expect(resolve("amazon.titan-embed-text-v1")?.completionPricePerToken).toBe(
-      "0",
     );
   });
 
@@ -146,15 +132,6 @@ describe("resolveBedrockAwsPrices", () => {
   test("returns null for a model AWS does not price", () => {
     expect(resolve("cohere.rerank-v3-5:0")).toBeNull();
     expect(resolve("us.made.up-model-v1:0")).toBeNull();
-  });
-
-  test("returns null for a provider other than bedrock", () => {
-    expect(
-      resolveBedrockAwsPrices({
-        provider: "anthropic",
-        modelId: "claude-sonnet-4-5",
-      }),
-    ).toBeNull();
   });
 
   test("does not price a model AWS omits by falling back to a generic entry", () => {

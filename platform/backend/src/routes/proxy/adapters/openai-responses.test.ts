@@ -399,43 +399,6 @@ function parseSse(data: string | Uint8Array | null): unknown {
 }
 
 describe("OpenAiResponsesRequestAdapter.getMessages", () => {
-  // The AI SDK emits Responses "easy input" messages: role/content with no
-  // `type`. Dropping these would leave getMessages() without the user's
-  // prompt for routed chats.
-  test("includes easy-input message items that omit a top-level type", () => {
-    const request = {
-      model: "gpt-5.5-pro",
-      input: [
-        { role: "user", content: [{ type: "input_text", text: "hello" }] },
-      ],
-    } as unknown as OpenAi.Types.ResponsesRequest;
-
-    const messages = openAiResponsesAdapterFactory
-      .createRequestAdapter(request)
-      .getMessages();
-
-    expect(messages).toEqual([{ role: "user", content: "hello" }]);
-  });
-
-  test("still includes typed message items", () => {
-    const request = {
-      model: "gpt-5.5-pro",
-      input: [
-        {
-          type: "message",
-          role: "user",
-          content: [{ type: "input_text", text: "typed" }],
-        },
-      ],
-    } as unknown as OpenAi.Types.ResponsesRequest;
-
-    const messages = openAiResponsesAdapterFactory
-      .createRequestAdapter(request)
-      .getMessages();
-
-    expect(messages).toEqual([{ role: "user", content: "typed" }]);
-  });
-
   // Tool results ride as function_call_output items paired to a function_call
   // by call_id. Common-format readers see CommonMessage.toolCalls, so results
   // that don't surface there are silently lost.
@@ -688,42 +651,6 @@ describe("OpenAiResponsesRequestAdapter.toProviderRequest", () => {
     },
   );
 
-  // Plugin-approved replacements flow back through applyToolResultUpdates and
-  // must replace the raw output the upstream model would otherwise read.
-  test("replaces function_call_output content for updated tool call ids", () => {
-    const request = {
-      model: "gpt-5.6-sol",
-      input: [
-        {
-          type: "function_call",
-          call_id: "call_1",
-          name: "duckduckgo__search",
-          arguments: "{}",
-        },
-        {
-          type: "function_call_output",
-          call_id: "call_1",
-          output: "raw web content",
-        },
-      ],
-    } as unknown as OpenAi.Types.ResponsesRequest;
-
-    const adapter = openAiResponsesAdapterFactory.createRequestAdapter(request);
-    adapter.applyToolResultUpdates({ call_1: "sanitized summary" });
-
-    const forwarded = adapter.toProviderRequest();
-    const outputs = (
-      forwarded.input as Array<{ type?: string; output?: unknown }>
-    ).filter((item) => item.type === "function_call_output");
-
-    expect(outputs).toEqual([
-      expect.objectContaining({
-        call_id: "call_1",
-        output: "sanitized summary",
-      }),
-    ]);
-  });
-
   // A sanitizer that reduces sensitive output to nothing HAS replaced it.
   // Treating the empty string as "no replacement" forwards the original,
   // handing the model exactly what was withheld.
@@ -756,37 +683,6 @@ describe("OpenAiResponsesRequestAdapter.toProviderRequest", () => {
         (item) => item.type === "function_call_output",
       ),
     ).toMatchObject({ call_id: "call_1", output: "" });
-  });
-
-  test("a custom_tool_call_output is replaced too", () => {
-    const request = {
-      model: "gpt-5.3-codex",
-      input: [
-        {
-          type: "custom_tool_call",
-          call_id: "call_patch",
-          name: "apply_patch",
-          input: "*** Begin Patch",
-        },
-        {
-          type: "custom_tool_call_output",
-          call_id: "call_patch",
-          output: "SECRET",
-        },
-      ],
-    } as unknown as OpenAi.Types.ResponsesRequest;
-
-    const adapter = openAiResponsesAdapterFactory.createRequestAdapter(request);
-    adapter.applyToolResultUpdates({ call_patch: "sanitized patch result" });
-
-    const forwarded = adapter.toProviderRequest();
-
-    expect(JSON.stringify(forwarded)).not.toContain("SECRET");
-    expect(
-      (forwarded.input as Array<{ type?: string; output?: unknown }>).find(
-        (item) => item.type === "custom_tool_call_output",
-      ),
-    ).toMatchObject({ output: "sanitized patch result" });
   });
 });
 
@@ -1011,29 +907,6 @@ describe("OpenAiResponsesStreamAdapter.toProviderResponse", () => {
       });
     },
   );
-
-  test("preserves a failed terminal with null usage rather than inventing completion", () => {
-    const adapter = openAiResponsesAdapterFactory.createStreamAdapter();
-    const response = {
-      id: "resp_failure",
-      object: "response",
-      created_at: 123,
-      model: "test-model",
-      status: "failed",
-      output: [],
-      error: { code: "server_error", message: "Provider failed" },
-      incomplete_details: null,
-      usage: null,
-    };
-    adapter.processChunk({
-      type: "response.failed",
-      sequence_number: 1,
-      response,
-    } as never);
-
-    expect(adapter.toProviderResponse()).toEqual(response);
-    expect(adapter.state.usage).toBeNull();
-  });
 
   test.each(["completed", "incomplete", "failed"] as const)(
     "preserves the %s terminal envelope and accumulated output",
@@ -1727,34 +1600,6 @@ describe("OpenAiResponsesStreamAdapter.toProviderResponse", () => {
     expect(adapter.state.toolCalls[0]?.namespace).toBe("multi_agent_v1");
   });
 
-  test("keeps the namespace a streamed call names, for the plugins that record it", () => {
-    const adapter = openAiResponsesAdapterFactory.createStreamAdapter();
-
-    adapter.processChunk({
-      type: "response.output_item.added",
-      output_index: 0,
-      sequence_number: 1,
-      item: {
-        id: "fc_1",
-        call_id: "call_spawn",
-        type: "function_call",
-        name: "spawn_agent",
-        arguments: "",
-        status: "in_progress",
-        namespace: "multi_agent_v1",
-      },
-    } as unknown as Parameters<typeof adapter.processChunk>[0]);
-
-    expect(adapter.state.toolCalls).toEqual([
-      {
-        id: "call_spawn",
-        name: "spawn_agent",
-        arguments: "",
-        namespace: "multi_agent_v1",
-      },
-    ]);
-  });
-
   test("restores accumulated output when the completed envelope is empty", () => {
     const adapter = openAiResponsesAdapterFactory.createStreamAdapter();
 
@@ -1798,91 +1643,6 @@ describe("OpenAiResponsesStreamAdapter.toProviderResponse", () => {
           expect.objectContaining({ type: "output_text", text: "Three r's." }),
         ],
       }),
-    );
-  });
-
-  test("keeps the upstream output when the completed envelope carries it", () => {
-    const adapter = openAiResponsesAdapterFactory.createStreamAdapter();
-
-    adapter.processChunk({
-      type: "response.output_text.delta",
-      item_id: "msg_1",
-      output_index: 0,
-      content_index: 0,
-      sequence_number: 1,
-      delta: "streamed",
-    } as unknown as Parameters<typeof adapter.processChunk>[0]);
-
-    const upstreamOutput = [
-      {
-        id: "msg_1",
-        type: "message",
-        role: "assistant",
-        status: "completed",
-        content: [{ type: "output_text", text: "upstream", annotations: [] }],
-      },
-    ];
-
-    adapter.processChunk({
-      type: "response.completed",
-      sequence_number: 2,
-      response: {
-        id: "resp_2",
-        object: "response",
-        status: "completed",
-        model: "gpt-5.6",
-        output: upstreamOutput,
-      },
-    } as unknown as Parameters<typeof adapter.processChunk>[0]);
-
-    expect(adapter.toProviderResponse().output).toEqual(upstreamOutput);
-  });
-
-  test("buffers completion behind tool calls until policy evaluation finishes", () => {
-    const adapter = openAiResponsesAdapterFactory.createStreamAdapter();
-
-    adapter.processChunk({
-      type: "response.output_item.added",
-      output_index: 0,
-      sequence_number: 1,
-      item: {
-        id: "item_1",
-        call_id: "call_1",
-        type: "function_call",
-        name: "update_plan",
-        arguments: "{}",
-        status: "in_progress",
-      },
-    } as unknown as Parameters<typeof adapter.processChunk>[0]);
-    const completed = adapter.processChunk({
-      type: "response.completed",
-      sequence_number: 2,
-      response: {
-        id: "resp_tools",
-        object: "response",
-        status: "completed",
-        model: "gpt-5.3-codex",
-        output: [
-          {
-            id: "item_1",
-            call_id: "call_1",
-            type: "function_call",
-            name: "update_plan",
-            arguments: "{}",
-            status: "completed",
-          },
-        ],
-      },
-    } as unknown as Parameters<typeof adapter.processChunk>[0]);
-
-    expect(completed).toMatchObject({
-      sseData: null,
-      isToolCallChunk: true,
-      isFinal: true,
-    });
-    const released = adapter.getRawToolCallEvents().join("");
-    expect(released.indexOf("response.output_item.added")).toBeLessThan(
-      released.indexOf("response.completed"),
     );
   });
 

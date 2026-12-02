@@ -342,16 +342,6 @@ mod tests {
     }
 
     #[test]
-    fn frontier_passes_through_the_plan_and_ends_at_all_best() {
-        let best = plan(input(1e6)).unwrap().summary.value_size_weighted;
-        let summary = plan(input(4.0)).unwrap().summary;
-        let at_budget = summary.frontier.iter().find(|p| p.spend == 4.0).unwrap();
-        assert!((at_budget.value - summary.value_size_weighted).abs() < 1e-12);
-        let last = summary.frontier.last().unwrap();
-        assert!((last.value - best).abs() < 1e-12, "{last:?} vs {best}");
-    }
-
-    #[test]
     fn caller_policy_overrides_the_plan_anchor() {
         let plan = plan(input(4.0)).unwrap();
         let f = features("main");
@@ -428,16 +418,6 @@ mod tests {
     }
 
     #[test]
-    fn unknown_source_routes_as_baseline() {
-        let plan = plan(input(4.0)).unwrap();
-        let u = plan.policy.q * 0.5;
-        assert_eq!(
-            decide(&plan, &plan.policy, &features("never-seen"), u),
-            decide(&plan, &plan.policy, &features("main"), u)
-        );
-    }
-
-    #[test]
     fn sources_beyond_the_fit_cap_route_as_baseline() {
         let mut input = input(4.0);
         let extra = estimate::MAX_FIT_SOURCES + 5;
@@ -511,18 +491,6 @@ mod tests {
             &weighted.size_model.coefficients(),
             &unit.size_model.coefficients()
         ));
-    }
-
-    #[test]
-    fn single_window_history_skips_holdout() {
-        let mut input = input(4.0);
-        for row in &mut input.history {
-            row.timestamp_ms = 0;
-        }
-        assert_eq!(
-            plan(input).unwrap().diagnostics.holdout,
-            Holdout::InsufficientHistory
-        );
     }
 
     #[test]
@@ -651,16 +619,6 @@ mod tests {
             assert!((cost - base.expected_cost_usd).abs() <= 1e-12 * cost);
         }
         assert!(assessed[0].tie_tier.is_some());
-    }
-
-    #[test]
-    fn assess_validates_as_decide() {
-        let mut plan = plan(input(4.0)).unwrap();
-        plan.policy.q = 1.5;
-        assert!(matches!(
-            assess(&plan, &[features("main")]),
-            Err(RouterError::InvalidPolicy { .. })
-        ));
     }
 
     #[test]

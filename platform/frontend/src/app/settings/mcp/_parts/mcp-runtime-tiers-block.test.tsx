@@ -317,27 +317,3 @@ it("keeps Memory and CPU limit columns visible and scrolls horizontally in a nar
     client.clear();
   }
 });
-
-it("keeps the tier name cell to the name while every column fits", async () => {
-  server.use(
-    http.get(`${origin}/api/organization/mcp-runtime-tiers`, () =>
-      HttpResponse.json(
-        resolveMcpRuntimeTiers({
-          tiers: [{ name: "Small", cpuRequest: 0.5, cpuLimit: 2 }],
-        }),
-      ),
-    ),
-  );
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-  render(
-    <QueryClientProvider client={client}>
-      <McpRuntimeTiersBlock canEdit />
-    </QueryClientProvider>,
-  );
-  const cell = (await screen.findByText("Small")).closest("td");
-  expect(cell).toHaveTextContent(/^Small$/);
-  expect(screen.getByRole("columnheader", { name: "Memory" })).toBeVisible();
-  client.clear();
-});

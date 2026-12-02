@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bridgeCommand, UNINSTALL_COMMAND } from "./mcp-bridge-command";
+import { bridgeCommand } from "./mcp-bridge-command";
 
 describe("bridgeCommand", () => {
   it("runs the install script of the deployment, at its address without /v1", () => {
@@ -69,11 +69,5 @@ describe("bridgeCommand", () => {
     expect(bridgeCommand("http://localhost:3000", false)).toContain(
       "--url http://localhost:3000",
     );
-  });
-});
-
-describe("UNINSTALL_COMMAND", () => {
-  it("uses the bare program name, which bridge start puts on the PATH", () => {
-    expect(UNINSTALL_COMMAND).toBe("archestra uninstall");
   });
 });

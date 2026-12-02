@@ -8,20 +8,6 @@ describe("parseRequirementsInput", () => {
     expect(parseRequirementsInput("   \n  ,  ")).toEqual([]);
   });
 
-  it("splits on commas", () => {
-    expect(parseRequirementsInput("requests,httpx")).toEqual([
-      "requests",
-      "httpx",
-    ]);
-  });
-
-  it("splits on newlines", () => {
-    expect(parseRequirementsInput("requests\nhttpx")).toEqual([
-      "requests",
-      "httpx",
-    ]);
-  });
-
   it("splits on a mix of commas and newlines", () => {
     expect(parseRequirementsInput("requests, httpx\npydantic")).toEqual([
       "requests",

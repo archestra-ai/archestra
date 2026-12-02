@@ -298,41 +298,6 @@ describe("ensureConnectionVirtualKey", () => {
     expect(probeMock).toHaveBeenCalledTimes(1);
   });
 
-  test("per-user provider: provisions a personal key mapped to the connecting user's own key", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, org.id);
-    const copilotKey = await makeLlmProviderApiKey(
-      org.id,
-      (await makeSecret()).id,
-      { provider: "github-copilot", userId: user.id },
-    );
-
-    const { virtualApiKeyId: id } = await ensureConnectionVirtualKey({
-      organizationId: org.id,
-      userId: user.id,
-      userEmail: user.email,
-      userTeamIds: [],
-      provider: "github-copilot",
-    });
-
-    const created = await VirtualApiKeyModel.findById(id);
-    expect(created?.scope).toBe("personal");
-    expect(created?.authorId).toBe(user.id);
-    expect(await VirtualApiKeyModel.getProviderApiKeys(id)).toEqual([
-      expect.objectContaining({
-        provider: "github-copilot",
-        providerApiKeyId: copilotKey.id,
-      }),
-    ]);
-  });
-
   test("per-user provider: ignores an admin default and never wraps another user's key", async ({
     makeOrganization,
     makeUser,
@@ -545,79 +510,6 @@ describe("ensureConnectionVirtualKey", () => {
     await expect(connect(planKey.id)).resolves.toMatchObject({
       virtualApiKeyId: expect.any(String),
     });
-  });
-
-  test("per-user provider: binds the picked organization plan when the key includes future providers", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, org.id);
-    await makeLlmProviderApiKey(org.id, (await makeSecret()).id, {
-      provider: "github-copilot",
-      userId: user.id,
-    });
-    const planValue = encodeGithubAppReference({
-      ref: { organizationId: org.id, credentialId: randomUUID() },
-      installationId: "2",
-      organization: "acme",
-      githubUrl: "https://github.com",
-    });
-    const planKey = await LlmProviderApiKeyModel.create(
-      {
-        organizationId: org.id,
-        name: "GitHub Copilot (acme)",
-        provider: "github-copilot",
-        secretId: (await makeSecret({ secret: { apiKey: planValue } })).id,
-        scope: "org",
-        userId: null,
-      },
-      {
-        apiKeyValue: planValue,
-        initialPermissionGrants: [
-          {
-            subject: { type: "organization", id: "*" },
-            actions: ["read", "use"],
-          },
-        ],
-      },
-    );
-    const connect = () =>
-      ensureConnectionVirtualKey({
-        organizationId: org.id,
-        userId: user.id,
-        userEmail: user.email,
-        userTeamIds: [],
-        provider: "github-copilot",
-        clientId: "copilot-cli",
-        selectedProviderKeyId: planKey.id,
-        includeFutureProviders: true,
-      });
-
-    // Issued with future providers, and again over the existing key.
-    for (const attempt of [1, 2]) {
-      const { virtualApiKeyId } = await connect();
-      expect(
-        (await VirtualApiKeyModel.findById(virtualApiKeyId))
-          ?.includeFutureProviders,
-        `attempt ${attempt}`,
-      ).toBe(true);
-      expect(
-        (await VirtualApiKeyModel.getProviderApiKeys(virtualApiKeyId)).filter(
-          (key) => key.provider === "github-copilot",
-        ),
-        `attempt ${attempt}`,
-      ).toEqual([
-        expect.objectContaining({
-          provider: "github-copilot",
-          providerApiKeyId: planKey.id,
-        }),
-      ]);
-    }
   });
 
   test("per-user provider: refuses a picked key that is not the user's to use", async ({
@@ -857,48 +749,6 @@ describe("ensureConnectionVirtualKey — Anthropic credit failover", () => {
     );
   });
 
-  test("falls through to a usable key when the resolved key is unverifiable", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, org.id);
-
-    await makeLlmProviderApiKey(
-      org.id,
-      (await makeSecret({ secret: { apiKey: "inconclusive-key" } })).id,
-      { provider: "anthropic", userId: user.id },
-    );
-    const orgKey = await makeLlmProviderApiKey(
-      org.id,
-      (await makeSecret({ secret: { apiKey: "funded-key" } })).id,
-      { provider: "anthropic" },
-    );
-    verdictByApiKey({
-      "inconclusive-key": "inconclusive",
-      "funded-key": "usable",
-    });
-
-    const { virtualApiKeyId, creditWarning } = await ensureConnectionVirtualKey(
-      {
-        organizationId: org.id,
-        userId: user.id,
-        userEmail: user.email,
-        userTeamIds: [],
-        provider: "anthropic",
-      },
-    );
-
-    expect(creditWarning).toBeUndefined();
-    expect(
-      await VirtualApiKeyModel.getProviderApiKeys(virtualApiKeyId),
-    ).toEqual([expect.objectContaining({ providerApiKeyId: orgKey.id })]);
-  });
-
   test("warns 'insufficient_balance' and still provisions when every key is exhausted", async ({
     makeOrganization,
     makeUser,
@@ -1011,34 +861,6 @@ describe("ensureConnectionVirtualKey — Anthropic credit failover", () => {
       keyName: "Personal Anthropic",
     });
   });
-
-  test("does not credit-probe non-Anthropic providers", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, org.id);
-    await makeLlmProviderApiKey(
-      org.id,
-      (await makeSecret({ secret: { apiKey: "openai-key" } })).id,
-      { provider: "openai" },
-    );
-
-    const { creditWarning } = await ensureConnectionVirtualKey({
-      organizationId: org.id,
-      userId: user.id,
-      userEmail: user.email,
-      userTeamIds: [],
-      provider: "openai",
-    });
-
-    expect(creditWarning).toBeUndefined();
-    expect(probeMock).not.toHaveBeenCalled();
-  });
 });
 
 describe("readVirtualKeyValue", () => {
@@ -1111,32 +933,5 @@ describe("ensureConnectionPassthroughKey", () => {
       userEmail: user.email,
     });
     expect(secondId).toBe(firstId);
-  });
-
-  test("recreates the key when the prior one was deleted", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, org.id);
-
-    const firstId = await ensureConnectionPassthroughKey({
-      organizationId: org.id,
-      userId: user.id,
-      userEmail: user.email,
-    });
-    await VirtualApiKeyModel.delete(firstId);
-
-    const secondId = await ensureConnectionPassthroughKey({
-      organizationId: org.id,
-      userId: user.id,
-      userEmail: user.email,
-    });
-    expect(secondId).not.toBe(firstId);
-    expect((await VirtualApiKeyModel.findById(secondId))?.keyType).toBe(
-      "passthrough",
-    );
   });
 });

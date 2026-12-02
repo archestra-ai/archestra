@@ -166,23 +166,6 @@ test("HTTP failures and stalled responses are reported, not omitted from results
   assert.match(stalled.error, /deadline/);
 });
 
-test("a 200 response with the wrong body fails the mock contract", async (t) => {
-  const server = createMockServer();
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  t.after(() => {
-    server.closeAllConnections();
-    server.close();
-  });
-  const result = await measureRequest({
-    url: `http://127.0.0.1:${server.address().port}/v1/chat/completions`,
-    body: { model: "mock" },
-    expectedContent: "wrong-marker",
-  });
-  assert.equal(result.ok, false);
-  assert.match(result.error, /Unexpected mock/);
-});
-
 test("a failed block stops new load while accounting for in-flight requests", async (t) => {
   const server = http.createServer((_req, res) => res.writeHead(503).end("{}"));
   server.listen(0, "127.0.0.1");

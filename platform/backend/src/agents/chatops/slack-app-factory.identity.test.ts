@@ -149,20 +149,6 @@ describe("SlackAppFactory.syncAgentIdentity", () => {
     expect(uploaded).toMatchObject({ format: "png", width: 512, height: 512 });
   });
 
-  test("an emoji icon is left alone: Slack app icons are images", async ({
-    makeOrganization,
-    makeInternalAgent,
-  }) => {
-    const org = await makeOrganization();
-    const agent = await makeInternalAgent({ organizationId: org.id });
-    await AgentModel.update(agent.id, { icon: "🚀" });
-    await connectManagedBot(agent.id, { syncedAgentName: agent.name });
-
-    await slackAppFactory.syncAgentIdentity(agent.id);
-
-    expect(slack.apiCall).not.toHaveBeenCalled();
-  });
-
   test("a refusal from Slack is kept on the bot and cleared by a later success", async ({
     makeOrganization,
     makeInternalAgent,

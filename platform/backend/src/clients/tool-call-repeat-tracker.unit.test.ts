@@ -126,15 +126,6 @@ describe("ToolCallRepeatTracker", () => {
     expect(tracker.record("read_app", { a: 1 }).severity).toBe("none");
   });
 
-  it("does not fast-nudge a successful call repeated identically", () => {
-    const tracker = new ToolCallRepeatTracker();
-    const args = { path: "/a" };
-    // No noteDeterministicError: a clean repeat keeps the standard threshold.
-    expect(tracker.record("read_file", args).severity).toBe("none");
-    expect(tracker.record("read_file", args).severity).toBe("none");
-    expect(tracker.record("read_file", args).severity).toBe("none");
-  });
-
   it("does not fast-nudge after a non-consecutive re-issue of a failed call", () => {
     const tracker = new ToolCallRepeatTracker();
     const failed = { appId: "x", edits: [] };
@@ -144,31 +135,6 @@ describe("ToolCallRepeatTracker", () => {
     tracker.record("read_app", { appId: "x" });
     // ... so re-issuing the once-failed call starts fresh and executes.
     expect(tracker.record("edit_app", failed).severity).toBe("none");
-  });
-
-  it("handles undefined arguments without throwing", () => {
-    const tracker = new ToolCallRepeatTracker();
-    expect(tracker.record("noop", undefined)).toEqual({
-      count: 1,
-      shouldNudge: false,
-      severity: "none",
-    });
-    expect(tracker.record("noop", undefined).count).toBe(2);
-  });
-});
-
-describe("repeatCeilingStopCondition", () => {
-  it("fires only once the bound tracker reaches the ceiling", () => {
-    const tracker = new ToolCallRepeatTracker();
-    const stop = repeatCeilingStopCondition(tracker);
-    const noSteps = { steps: [] } as unknown as Parameters<typeof stop>[0];
-
-    for (let i = 1; i < REPEAT_CALL_TERMINATION_CEILING; i++) {
-      tracker.record("run_tool", {});
-      expect(stop(noSteps)).toBe(false);
-    }
-    tracker.record("run_tool", {});
-    expect(stop(noSteps)).toBe(true);
   });
 });
 

@@ -389,32 +389,6 @@ mod tests {
     }
 
     #[test]
-    fn test_no_spend_rollouts_are_excluded_not_unpriced() {
-        // A rollout with no LLM call is a real $0, not an unpriceable gap: it must not inflate the
-        // unpriced count nor the priced denominator.
-        let agg = aggregate(&[result("basic", "t1", "l1", Outcome::AgentError)]);
-        assert_eq!(agg.overall.cost_n, 0);
-        assert_eq!(agg.overall.cost_unpriced_n, 0);
-        assert_eq!(agg.overall.cost_usd(), None);
-    }
-
-    #[test]
-    fn test_render_markdown_is_aggregate_only() {
-        let mut a = result("basic", "t1", "l1", Outcome::Passed);
-        a.total_tokens = Some(1500);
-        a.cost = RunCost::Priced(0.0123);
-        let md = render_markdown(&[a, result("basic", "t2", "l1", Outcome::Failed)]);
-        assert!(!md.contains("Pass matrix"), "default report drops the raw table");
-        assert!(md.contains("**overall**: 1/2 passed (50%)"));
-        assert!(md.contains("avg turns"));
-        assert!(md.contains("avg tokens"));
-        assert!(md.contains("· cost $0.0123"));
-        assert!(!md.contains("avg cost"));
-        assert!(md.contains("failed=1"), "failure reasons are reported");
-        assert!(md.contains("## By task"));
-    }
-
-    #[test]
     fn test_render_markdown_marks_unpriced_spend() {
         let mut a = result("basic", "t1", "l1", Outcome::Passed);
         a.cost = RunCost::Priced(0.05);

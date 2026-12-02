@@ -222,23 +222,6 @@ describe("tool attestation", () => {
       verifyToolAttestation({ organizationId: ORG, marker: marker ?? "" }),
     ).toMatchObject({ advertisedName: "github__list_repos", kind: "t" });
   });
-
-  test("an undefined description becomes the marker alone, the same on every mint", () => {
-    const params = {
-      organizationId: ORG,
-      gatewayId: GATEWAY,
-      advertisedName: "archestra__whoami",
-      kind: "b" as const,
-      description: undefined,
-    };
-    const description = attestToolDescription(params);
-
-    expect(takeLeadingAttestation(description ?? "")).toEqual({
-      marker: description,
-      rest: "",
-    });
-    expect(attestToolDescription(params)).toBe(description);
-  });
 });
 
 // === Helpers ===

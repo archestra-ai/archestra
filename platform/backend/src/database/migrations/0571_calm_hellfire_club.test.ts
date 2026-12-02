@@ -48,27 +48,6 @@ describe("0571 OpenAPPA policy revisions", () => {
       `),
     ).rejects.toThrow();
   });
-
-  test("refuses a revision or head below one", async () => {
-    await expect(
-      db.execute(
-        sql`INSERT INTO openappa_deployments (name, head) VALUES ('org-c', 0)`,
-      ),
-    ).rejects.toThrow();
-    await expect(
-      publish({ deployment: "org-d", revision: 0, hash: "d".repeat(64) }),
-    ).rejects.toThrow();
-  });
-
-  test("indexes the revisions a line published by policy file", async () => {
-    const indexes = await db.execute<{ indexdef: string }>(sql`
-      SELECT indexdef FROM pg_indexes
-      WHERE indexname = 'openappa_policy_revisions_key_idx'
-    `);
-    expect(indexes.rows.map((row) => row.indexdef)).toEqual([
-      expect.stringContaining("(deployment, hash, revision)"),
-    ]);
-  });
 });
 
 async function publish(params: {

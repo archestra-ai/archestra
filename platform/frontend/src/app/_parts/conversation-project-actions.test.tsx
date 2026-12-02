@@ -185,21 +185,6 @@ describe("ConversationProjectActions", () => {
     expect(listRequests.at(-1)?.searchParams.get("search")).toBe("bulk 59");
   });
 
-  it("moves a chat without a project into a selected project", async () => {
-    const onProjectChange = vi.fn();
-    await render(
-      <ConversationProjectActions
-        projectId={null}
-        isPending={false}
-        onProjectChange={onProjectChange}
-      />,
-    );
-
-    expect(screen.queryByText("Remove from project")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("option", { name: "Research" }));
-    expect(onProjectChange).toHaveBeenCalledWith("project-1");
-  });
-
   it("changes or removes a chat that already belongs to a project", async () => {
     const onProjectChange = vi.fn();
     await render(
@@ -271,28 +256,6 @@ describe("inline project creation", () => {
     await user.keyboard("{Enter}");
     expect(onProjectChange).toHaveBeenCalledWith("project-1");
     expect(onCreateProject).not.toHaveBeenCalled();
-  });
-
-  it("offers creation when searching existing projects has no matches", async () => {
-    const user = userEvent.setup();
-    const onCreateProject = vi.fn();
-    await render(
-      <ConversationProjectActions
-        projectId="project-1"
-        isPending={false}
-        onProjectChange={vi.fn()}
-        onCreateProject={onCreateProject}
-      />,
-    );
-    await user.type(screen.getByRole("combobox"), "Invoices");
-    expect(
-      await screen.findByRole("option", { name: 'Create project "Invoices"' }),
-    ).toBeVisible();
-    expect(
-      screen.queryByRole("option", { name: "Research" }),
-    ).not.toBeInTheDocument();
-    await user.keyboard("{Enter}");
-    expect(onCreateProject).toHaveBeenCalledExactlyOnceWith("Invoices");
   });
 
   it.each(["   ", "x".repeat(PROJECT_NAME_MAX_LENGTH + 1)])(

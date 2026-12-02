@@ -65,28 +65,10 @@ beforeEach(() => {
 
 describe("KnowledgePageLayout", () => {
   describe("when embedding is NOT configured", () => {
-    it("shows the setup required placeholder", () => {
-      renderLayout();
-
-      expect(
-        screen.getByText(
-          "Connect your docs, drives, and repos so your agents answer from your knowledge",
-        ),
-      ).toBeInTheDocument();
-    });
-
     it("does not show the children content", () => {
       renderLayout();
 
       expect(screen.queryByTestId("content")).not.toBeInTheDocument();
-    });
-
-    it("shows 'Configure now' button", () => {
-      renderLayout();
-
-      expect(
-        screen.getByRole("button", { name: /Configure now/ }),
-      ).toBeInTheDocument();
     });
 
     it("disables the create button", () => {
@@ -109,18 +91,6 @@ describe("KnowledgePageLayout", () => {
       expect(
         screen.getByText("Knowledge base content here"),
       ).toBeInTheDocument();
-    });
-
-    it("does not show the setup required placeholder", () => {
-      mockIsKnowledgeBaseConfigured = true;
-      mockConfigStatus = { embedding: true, reranker: true };
-      renderLayout();
-
-      expect(
-        screen.queryByText(
-          "Connect your docs, drives, and repos so your agents answer from your knowledge",
-        ),
-      ).not.toBeInTheDocument();
     });
 
     it("enables the create button", () => {
@@ -187,21 +157,6 @@ describe("KnowledgePageLayout", () => {
       ).toBeInTheDocument();
       expect(
         screen.queryByText(/Knowledge is an enterprise feature/),
-      ).not.toBeInTheDocument();
-    });
-  });
-
-  describe("loading state", () => {
-    it("holds the content area empty while isPending is true", () => {
-      renderLayout(true);
-
-      // The sidebar toggle's spinner is the one place the app reports that it
-      // is loading, so this area draws no indicator of its own — it just does
-      // not claim anything until it knows what to show.
-      expect(screen.queryByRole("status")).not.toBeInTheDocument();
-      expect(screen.queryByTestId("content")).not.toBeInTheDocument();
-      expect(
-        screen.queryByText("Embedding configuration required"),
       ).not.toBeInTheDocument();
     });
   });

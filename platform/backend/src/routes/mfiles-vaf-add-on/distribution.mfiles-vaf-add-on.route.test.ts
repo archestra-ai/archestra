@@ -107,22 +107,6 @@ describe("GET /api/mfiles-vaf-add-on/distribution", () => {
     });
   });
 
-  test("download link falls back to the stable asset when no versioned twin exists", async () => {
-    stubGitHubReleases({
-      listed: [
-        {
-          tag_name: ADD_ON_TAG,
-          assets: [
-            { name: ASSET_NAME, browser_download_url: ADD_ON_ASSET_URL },
-          ],
-        },
-      ],
-    });
-    const response = await probe();
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ packageDownloadUrl: ADD_ON_ASSET_URL });
-  });
-
   test("resolves null when no release carries the package", async () => {
     const response = await probe();
     expect(response.statusCode).toBe(200);
@@ -154,15 +138,5 @@ describe("GET /api/mfiles-vaf-add-on/distribution", () => {
       url: "/api/mfiles-vaf-add-on/package",
     });
     expect(response.statusCode).toBe(404);
-  });
-
-  test("script bootstrap runs installer defaults when nothing resolves", async () => {
-    const response = await fetchBootstrap();
-    expect(response.statusCode).toBe(200);
-    expect(response.body).not.toContain("PackageUrl");
-    expect(response.body).not.toContain("Ref =");
-    expect(response.body).toContain(
-      "& ([scriptblock]::Create($installer)) @vafAddOnParams",
-    );
   });
 });

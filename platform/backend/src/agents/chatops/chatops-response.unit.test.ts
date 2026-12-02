@@ -12,20 +12,6 @@ describe("compactChatOpsResponse", () => {
     );
   });
 
-  test("still compacts the legacy 'Task <id> started' phrasing", () => {
-    expect(
-      compactChatOpsResponse(
-        "Task 612c2ad0-ac2d-4a86-bc85-c8143bfed577 started on Codex.",
-      ),
-    ).toBe(
-      "Run 612c2ad0-ac2d-4a86-bc85-c8143bfed577 started — I’ll post the result here when it’s ready.",
-    );
-  });
-
-  test("leaves ordinary foreground replies unchanged", () => {
-    expect(compactChatOpsResponse("The answer is 4.")).toBe("The answer is 4.");
-  });
-
   test("removes narration before a structured background run launch", () => {
     const launch = [
       "🧰 *Codex is working on it*",

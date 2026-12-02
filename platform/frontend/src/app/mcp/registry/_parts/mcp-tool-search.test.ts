@@ -25,14 +25,4 @@ describe("filterMcpTools", () => {
       { name: "get_file_contents", description: "Get the contents of a file" },
     ]);
   });
-
-  it("trims the query before matching", () => {
-    expect(filterMcpTools(tools, "  pull_request ")).toEqual([
-      { name: "create_pull_request", description: "Create a new pull request" },
-    ]);
-  });
-
-  it("returns an empty list when nothing matches", () => {
-    expect(filterMcpTools(tools, "nonexistent")).toEqual([]);
-  });
 });

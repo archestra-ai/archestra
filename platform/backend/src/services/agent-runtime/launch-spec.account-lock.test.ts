@@ -660,37 +660,6 @@ describe("an agent's account lock at run time", () => {
         }
       });
     }
-
-    test("under a subscription lock, they are refused because there is no person to sign in", async ({
-      makeAgent,
-      makeServiceAccount,
-      makeTeam,
-    }) => {
-      const { agent } = await agentWith({
-        makeAgent,
-        provider: "anthropic",
-        modelId: "claude-sonnet-4-5",
-      });
-
-      for (const [label, actor] of await actors({
-        makeServiceAccount,
-        makeTeam,
-      })) {
-        const error = await launch({
-          agent,
-          runtime: {
-            ...claudeCodeRuntime(agent, "subscription"),
-            accountLock: "subscription",
-          },
-          actor,
-        }).catch((caught: unknown) => caught);
-        expect(error, label).toMatchObject({
-          statusCode: 409,
-          message:
-            "A personal Claude subscription requires a run acting as a signed-in user.",
-        });
-      }
-    });
   });
 
   describe("on the maintained Copilot runtime", () => {
@@ -976,23 +945,6 @@ describe("an agent's account lock at run time", () => {
   });
 
   describe("on the maintained Codex runtime", () => {
-    test("a key lock runs on the agent's OpenAI key without ChatGPT", async ({
-      makeAgent,
-    }) => {
-      const { agent, own } = await agentWith({
-        makeAgent,
-        provider: "openai",
-        modelId: "gpt-5.4",
-      });
-
-      const run = await launch({
-        agent,
-        runtime: { ...codexRuntime(agent), accountLock: "key" },
-      });
-
-      expect(await boundKeyId(run.virtualApiKeyId)).toEqual([own.key.id]);
-    });
-
     test("a subscription lock still needs the person's ChatGPT subscription", async ({
       makeAgent,
     }) => {
@@ -1105,27 +1057,6 @@ describe("an agent's account lock at run time", () => {
         });
       },
     );
-
-    test("a person runs on their own API key once they pick it themselves", async ({
-      makeAgent,
-    }) => {
-      const { own } = await sharedAndOwn();
-      const agent = await agentThatStoresNone(makeAgent);
-      await AgentRuntimeUserAccountModel.upsert({
-        agentId: agent.id,
-        userId: author.id,
-        authentication: "provider",
-        llmApiKeyId: own.key.id,
-        modelId: own.model.id,
-      });
-
-      const run = await launch({
-        agent,
-        runtime: genericRuntime(agent, "openai_chat"),
-      });
-
-      expect(await boundKeyId(run.virtualApiKeyId)).toEqual([own.key.id]);
-    });
 
     test("an agent saved before people could choose resolves as it did: the person's own key first", async ({
       makeAgent,

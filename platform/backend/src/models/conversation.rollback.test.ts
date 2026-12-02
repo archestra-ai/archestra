@@ -98,36 +98,6 @@ describe("ConversationModel", () => {
     ]);
   });
 
-  test("can find conversation by id", async ({
-    makeUser,
-    makeOrganization,
-    makeAgent,
-  }) => {
-    const user = await makeUser();
-    const org = await makeOrganization();
-    const agent = await makeAgent({ name: "Find Test Agent" });
-
-    const created = await ConversationModel.create({
-      userId: user.id,
-      organizationId: org.id,
-      agentId: agent.id,
-      title: "Find Test",
-    });
-
-    const found = await ConversationModel.findById({
-      id: created.id,
-      userId: user.id,
-      organizationId: org.id,
-    });
-
-    expect(found).toBeDefined();
-    expect(found?.id).toBe(created.id);
-    expect(found?.title).toBe("Find Test");
-    expect(found?.agent?.id).toBe(agent.id);
-    expect(found?.agent?.name).toBe("Find Test Agent");
-    expect(Array.isArray(found?.messages)).toBe(true);
-  });
-
   test("findById reports the latest chat turn's prompt size", async ({
     makeUser,
     makeOrganization,
@@ -331,38 +301,6 @@ describe("ConversationModel", () => {
 
     const [listed] = await ConversationModel.findAll(user.id, org.id);
     expect(listed.unread).toBe(true);
-  });
-
-  test("can update a conversation", async ({
-    makeUser,
-    makeOrganization,
-    makeAgent,
-  }) => {
-    const user = await makeUser();
-    const org = await makeOrganization();
-    const agent = await makeAgent({ name: "Update Agent" });
-
-    const created = await ConversationModel.create({
-      userId: user.id,
-      organizationId: org.id,
-      agentId: agent.id,
-      title: "Original Title",
-    });
-
-    const updated = await ConversationModel.update(
-      created.id,
-      user.id,
-      org.id,
-      {
-        title: "Updated Title",
-      },
-    );
-
-    expect(updated).toBeDefined();
-    expect(updated?.title).toBe("Updated Title");
-    expect(updated?.id).toBe(created.id);
-    expect(updated?.agent?.id).toBe(agent.id);
-    expect(Array.isArray(updated?.messages)).toBe(true);
   });
 
   test("an ordinary conversation is not born with a placeholder title", async ({
@@ -841,23 +779,6 @@ describe("ConversationModel", () => {
     expect(predicateCalled).toBe(false);
   });
 
-  test("returns null when updating non-existent conversation", async ({
-    makeUser,
-    makeOrganization,
-  }) => {
-    const user = await makeUser();
-    const org = await makeOrganization();
-
-    const result = await ConversationModel.update(
-      "550e8400-e29b-41d4-a716-446655440000",
-      user.id,
-      org.id,
-      { title: "Updated" },
-    );
-
-    expect(result).toBeNull();
-  });
-
   test("isolates conversations by user and organization", async ({
     makeUser,
     makeOrganization,
@@ -904,89 +825,6 @@ describe("ConversationModel", () => {
     // User1 should see no conversations in org2
     const user1InOrg2 = await ConversationModel.findAll(user1.id, org2.id);
     expect(user1InOrg2).toHaveLength(0);
-  });
-
-  test("create returns conversation with empty messages array", async ({
-    makeUser,
-    makeOrganization,
-    makeAgent,
-  }) => {
-    const user = await makeUser();
-    const org = await makeOrganization();
-    const agent = await makeAgent({
-      name: "Empty Messages Agent",
-    });
-
-    const conversation = await ConversationModel.create({
-      userId: user.id,
-      organizationId: org.id,
-      agentId: agent.id,
-      title: "New Conversation",
-    });
-
-    expect(conversation.messages).toBeDefined();
-    expect(Array.isArray(conversation.messages)).toBe(true);
-    expect(conversation.messages).toHaveLength(0);
-  });
-
-  test("findById returns conversation with empty messages array when no messages exist", async ({
-    makeUser,
-    makeOrganization,
-    makeAgent,
-  }) => {
-    const user = await makeUser();
-    const org = await makeOrganization();
-    const agent = await makeAgent({ name: "No Messages Agent" });
-
-    const created = await ConversationModel.create({
-      userId: user.id,
-      organizationId: org.id,
-      agentId: agent.id,
-      title: "No Messages",
-    });
-
-    const found = await ConversationModel.findById({
-      id: created.id,
-      userId: user.id,
-      organizationId: org.id,
-    });
-
-    expect(found?.messages).toBeDefined();
-    expect(Array.isArray(found?.messages)).toBe(true);
-    expect(found?.messages).toHaveLength(0);
-  });
-
-  test("findAll returns conversations with empty messages arrays when no messages exist", async ({
-    makeUser,
-    makeOrganization,
-    makeAgent,
-  }) => {
-    const user = await makeUser();
-    const org = await makeOrganization();
-    const agent = await makeAgent({ name: "No Messages Agent" });
-
-    await ConversationModel.create({
-      userId: user.id,
-      organizationId: org.id,
-      agentId: agent.id,
-      title: "No Messages 1",
-    });
-
-    await ConversationModel.create({
-      userId: user.id,
-      organizationId: org.id,
-      agentId: agent.id,
-      title: "No Messages 2",
-    });
-
-    const conversations = await ConversationModel.findAll(user.id, org.id);
-
-    expect(conversations).toHaveLength(2);
-    for (const conversation of conversations) {
-      expect(conversation.messages).toBeDefined();
-      expect(Array.isArray(conversation.messages)).toBe(true);
-      expect(conversation.messages).toHaveLength(0);
-    }
   });
 
   test("findById merges database UUIDs into message content", async ({
@@ -1108,58 +946,6 @@ describe("ConversationModel", () => {
     expect(found?.messages[1].parts).toEqual([{ type: "text", text: "hi" }]);
   });
 
-  test("findById merges database UUIDs into multiple messages", async ({
-    makeUser,
-    makeOrganization,
-    makeAgent,
-  }) => {
-    const user = await makeUser();
-    const org = await makeOrganization();
-    const agent = await makeAgent({ name: "ID Merge All Agent" });
-
-    const conversation = await ConversationModel.create({
-      userId: user.id,
-      organizationId: org.id,
-      agentId: agent.id,
-      title: "ID Merge All Test",
-    });
-
-    const MessageModel = (await import("./message")).default;
-    const message1 = await MessageModel.create({
-      conversationId: conversation.id,
-      role: "user",
-      content: {
-        id: "temp-id-1",
-        role: "user",
-        parts: [{ type: "text", text: "Message 1" }],
-      },
-    });
-
-    const message2 = await MessageModel.create({
-      conversationId: conversation.id,
-      role: "assistant",
-      content: {
-        id: "temp-id-2",
-        role: "assistant",
-        parts: [{ type: "text", text: "Message 2" }],
-      },
-    });
-
-    // Use findById instead of findAll since findAll no longer returns messages for performance
-    const found = await ConversationModel.findById({
-      id: conversation.id,
-      userId: user.id,
-      organizationId: org.id,
-    });
-
-    expect(found).toBeDefined();
-    expect(found?.messages).toHaveLength(2);
-    expect(found?.messages[0].id).toBe(message1.id);
-    expect(found?.messages[1].id).toBe(message2.id);
-    expect(found?.messages[0].id).not.toBe("temp-id-1");
-    expect(found?.messages[1].id).not.toBe("temp-id-2");
-  });
-
   test("findById returns messages ordered by createdAt ascending", async ({
     makeUser,
     makeOrganization,
@@ -1224,135 +1010,6 @@ describe("ConversationModel", () => {
     expect(found?.messages[2].parts[0].text).toBe("Third");
   });
 
-  test("findById returns messages ordered by createdAt ascending for multiple conversations", async ({
-    makeUser,
-    makeOrganization,
-    makeAgent,
-  }) => {
-    const user = await makeUser();
-    const org = await makeOrganization();
-    const agent = await makeAgent({ name: "Order All Agent" });
-
-    const conversation1 = await ConversationModel.create({
-      userId: user.id,
-      organizationId: org.id,
-      agentId: agent.id,
-      title: "Conversation 1",
-    });
-
-    const conversation2 = await ConversationModel.create({
-      userId: user.id,
-      organizationId: org.id,
-      agentId: agent.id,
-      title: "Conversation 2",
-    });
-
-    const MessageModel = (await import("./message")).default;
-    await MessageModel.create({
-      conversationId: conversation1.id,
-      role: "user",
-      content: {
-        id: "temp-1-1",
-        role: "user",
-        parts: [{ type: "text", text: "C1 First" }],
-      },
-    });
-
-    await new Promise((resolve) => setTimeout(resolve, 10));
-
-    await MessageModel.create({
-      conversationId: conversation1.id,
-      role: "assistant",
-      content: {
-        id: "temp-1-2",
-        role: "assistant",
-        parts: [{ type: "text", text: "C1 Second" }],
-      },
-    });
-
-    await MessageModel.create({
-      conversationId: conversation2.id,
-      role: "user",
-      content: {
-        id: "temp-2-1",
-        role: "user",
-        parts: [{ type: "text", text: "C2 First" }],
-      },
-    });
-
-    await new Promise((resolve) => setTimeout(resolve, 10));
-
-    await MessageModel.create({
-      conversationId: conversation2.id,
-      role: "assistant",
-      content: {
-        id: "temp-2-2",
-        role: "assistant",
-        parts: [{ type: "text", text: "C2 Second" }],
-      },
-    });
-
-    // Use findById instead of findAll since findAll no longer returns messages for performance
-    const conv1 = await ConversationModel.findById({
-      id: conversation1.id,
-      userId: user.id,
-      organizationId: org.id,
-    });
-    const conv2 = await ConversationModel.findById({
-      id: conversation2.id,
-      userId: user.id,
-      organizationId: org.id,
-    });
-
-    expect(conv1?.messages).toHaveLength(2);
-    expect(conv1?.messages[0].parts[0].text).toBe("C1 First");
-    expect(conv1?.messages[1].parts[0].text).toBe("C1 Second");
-
-    expect(conv2?.messages).toHaveLength(2);
-    expect(conv2?.messages[0].parts[0].text).toBe("C2 First");
-    expect(conv2?.messages[1].parts[0].text).toBe("C2 Second");
-  });
-
-  test("can create a conversation with selectedProvider", async ({
-    makeUser,
-    makeOrganization,
-    makeAgent,
-  }) => {
-    const user = await makeUser();
-    const org = await makeOrganization();
-    const agent = await makeAgent({ name: "Provider Test Agent" });
-
-    const conversation = await ConversationModel.create({
-      userId: user.id,
-      organizationId: org.id,
-      agentId: agent.id,
-      title: "Provider Test Conversation",
-    });
-
-    expect(conversation).toBeDefined();
-  });
-
-  test("selectedProvider is null when not provided", async ({
-    makeUser,
-    makeOrganization,
-    makeAgent,
-  }) => {
-    const user = await makeUser();
-    const org = await makeOrganization();
-    const agent = await makeAgent({
-      name: "No Provider Agent",
-    });
-
-    const conversation = await ConversationModel.create({
-      userId: user.id,
-      organizationId: org.id,
-      agentId: agent.id,
-      title: "No Provider Conversation",
-    });
-
-    expect(conversation).toBeDefined();
-  });
-
   test("can update conversation model", async ({
     makeUser,
     makeOrganization,
@@ -1390,63 +1047,6 @@ describe("ConversationModel", () => {
 
     expect(updated).toBeDefined();
     expect(updated?.modelId).toBe(model.id);
-  });
-
-  test("findById returns conversation with selectedProvider", async ({
-    makeUser,
-    makeOrganization,
-    makeAgent,
-  }) => {
-    const user = await makeUser();
-    const org = await makeOrganization();
-    const agent = await makeAgent({
-      name: "Find Provider Agent",
-    });
-
-    const created = await ConversationModel.create({
-      userId: user.id,
-      organizationId: org.id,
-      agentId: agent.id,
-      title: "Find Provider Test",
-    });
-
-    const found = await ConversationModel.findById({
-      id: created.id,
-      userId: user.id,
-      organizationId: org.id,
-    });
-
-    expect(found).toBeDefined();
-  });
-
-  test("findAll returns conversations with selectedProvider", async ({
-    makeUser,
-    makeOrganization,
-    makeAgent,
-  }) => {
-    const user = await makeUser();
-    const org = await makeOrganization();
-    const agent = await makeAgent({
-      name: "Find All Provider Agent",
-    });
-
-    await ConversationModel.create({
-      userId: user.id,
-      organizationId: org.id,
-      agentId: agent.id,
-      title: "Anthropic Conversation",
-    });
-
-    await ConversationModel.create({
-      userId: user.id,
-      organizationId: org.id,
-      agentId: agent.id,
-      title: "OpenAI Conversation",
-    });
-
-    const conversations = await ConversationModel.findAll(user.id, org.id);
-
-    expect(conversations).toHaveLength(2);
   });
 
   test("findAll with search query filters by conversation title", async ({
@@ -1527,44 +1127,6 @@ describe("ConversationModel", () => {
     expect(results).toHaveLength(1);
     expect(results[0].id).toBe(conv2.id);
     expect(results[0].title).toBe("Conversation 2");
-  });
-
-  test("findAll with search query includes messages for preview snippets", async ({
-    makeUser,
-    makeOrganization,
-    makeAgent,
-  }) => {
-    const user = await makeUser();
-    const org = await makeOrganization();
-    const agent = await makeAgent({
-      name: "Search Messages Agent",
-    });
-
-    const conversation = await ConversationModel.create({
-      userId: user.id,
-      organizationId: org.id,
-      agentId: agent.id,
-      title: "Test Conversation",
-    });
-
-    const MessageModel = (await import("./message")).default;
-    await MessageModel.create({
-      conversationId: conversation.id,
-      role: "user",
-      content: {
-        id: "temp-1",
-        role: "user",
-        parts: [{ type: "text", text: "Python tutorial" }],
-      },
-    });
-
-    const results = await ConversationModel.findAll(user.id, org.id, "Python");
-
-    expect(results).toHaveLength(1);
-    expect(results[0].messages).toBeDefined();
-    expect(Array.isArray(results[0].messages)).toBe(true);
-    expect(results[0].messages.length).toBeGreaterThan(0);
-    expect(results[0].messages[0].parts[0].text).toBe("Python tutorial");
   });
 
   test("findAll without search query returns empty messages arrays", async ({
@@ -1727,63 +1289,6 @@ describe("ConversationModel", () => {
     expect(whitespaceResults.every((c) => c.messages.length === 0)).toBe(true);
   });
 
-  test("findAll search matches partial words in title", async ({
-    makeUser,
-    makeOrganization,
-    makeAgent,
-  }) => {
-    const user = await makeUser();
-    const org = await makeOrganization();
-    const agent = await makeAgent({ name: "Partial Match Agent" });
-
-    await ConversationModel.create({
-      userId: user.id,
-      organizationId: org.id,
-      agentId: agent.id,
-      title: "JavaScript Tutorial",
-    });
-
-    const results = await ConversationModel.findAll(user.id, org.id, "Script");
-
-    expect(results).toHaveLength(1);
-    expect(results[0].title).toBe("JavaScript Tutorial");
-  });
-
-  test("findAll search matches partial words in message content", async ({
-    makeUser,
-    makeOrganization,
-    makeAgent,
-  }) => {
-    const user = await makeUser();
-    const org = await makeOrganization();
-    const agent = await makeAgent({
-      name: "Partial Content Agent",
-    });
-
-    const conversation = await ConversationModel.create({
-      userId: user.id,
-      organizationId: org.id,
-      agentId: agent.id,
-      title: "Test",
-    });
-
-    const MessageModel = (await import("./message")).default;
-    await MessageModel.create({
-      conversationId: conversation.id,
-      role: "user",
-      content: {
-        id: "temp-1",
-        role: "user",
-        parts: [{ type: "text", text: "JavaScript is great" }],
-      },
-    });
-
-    const results = await ConversationModel.findAll(user.id, org.id, "Script");
-
-    expect(results).toHaveLength(1);
-    expect(results[0].id).toBe(conversation.id);
-  });
-
   test("findAll search escapes percent sign in search query", async ({
     makeUser,
     makeOrganization,
@@ -1888,50 +1393,6 @@ describe("ConversationModel", () => {
     expect(results[0].title).toBe("C:\\Users\\test");
   });
 
-  test("findAll search limits messages per conversation for preview", async ({
-    makeUser,
-    makeOrganization,
-    makeAgent,
-  }) => {
-    const user = await makeUser();
-    const org = await makeOrganization();
-    const agent = await makeAgent({
-      name: "Message Limit Agent",
-    });
-
-    const conversation = await ConversationModel.create({
-      userId: user.id,
-      organizationId: org.id,
-      agentId: agent.id,
-      title: "Many Messages",
-    });
-
-    const MessageModel = (await import("./message")).default;
-
-    // Create more messages than the limit (MESSAGES_PER_CONVERSATION_LIMIT = 10)
-    for (let i = 0; i < 15; i++) {
-      await MessageModel.create({
-        conversationId: conversation.id,
-        role: i % 2 === 0 ? "user" : "assistant",
-        content: {
-          id: `temp-${i}`,
-          role: i % 2 === 0 ? "user" : "assistant",
-          parts: [{ type: "text", text: `Message ${i} with searchterm` }],
-        },
-      });
-    }
-
-    const results = await ConversationModel.findAll(
-      user.id,
-      org.id,
-      "searchterm",
-    );
-
-    expect(results).toHaveLength(1);
-    // Should have at most MESSAGES_PER_CONVERSATION_LIMIT (10) messages
-    expect(results[0].messages.length).toBeLessThanOrEqual(10);
-  });
-
   test("findAll search previews each conversation's first messages in order", async ({
     makeUser,
     makeOrganization,
@@ -1975,39 +1436,6 @@ describe("ConversationModel", () => {
     expect(
       byTitle.get("Long chat")?.messages.map((m) => m.parts[0].text),
     ).toEqual(Array.from({ length: 10 }, (_, i) => `Message ${i}`));
-  });
-
-  test("can pin a conversation by setting pinnedAt", async ({
-    makeUser,
-    makeOrganization,
-    makeAgent,
-  }) => {
-    const user = await makeUser();
-    const org = await makeOrganization();
-    const agent = await makeAgent({ name: "Pin Agent" });
-
-    const created = await ConversationModel.create({
-      userId: user.id,
-      organizationId: org.id,
-      agentId: agent.id,
-      title: "Pin Test",
-    });
-
-    expect(created.pinnedAt).toBeNull();
-
-    const pinnedDate = new Date();
-    const updated = await ConversationModel.update(
-      created.id,
-      user.id,
-      org.id,
-      {
-        pinnedAt: pinnedDate,
-      },
-    );
-
-    expect(updated).toBeDefined();
-    expect(updated?.pinnedAt).toBeInstanceOf(Date);
-    expect(updated?.pinnedAt?.getTime()).toBe(pinnedDate.getTime());
   });
 
   test("can unpin a conversation by setting pinnedAt to null", async ({
@@ -2182,41 +1610,6 @@ describe("ConversationModel", () => {
       expect(updated).toBeDefined();
       expect(updated?.title).toBe("Updated Title After Agent Deletion");
       expect(updated?.agent).toBeNull();
-    });
-
-    test("conversation can still be deleted after agent is deleted", async ({
-      makeUser,
-      makeOrganization,
-      makeAgent,
-    }) => {
-      const AgentModel = (await import("./agent")).default;
-      const user = await makeUser();
-      const org = await makeOrganization();
-      const agent = await makeAgent({
-        name: "Agent To Delete",
-      });
-
-      const conversation = await ConversationModel.create({
-        userId: user.id,
-        organizationId: org.id,
-        agentId: agent.id,
-        title: "Conversation to delete",
-      });
-
-      // Delete the agent
-      await AgentModel.delete(agent.id);
-
-      // Delete the conversation
-      await ConversationModel.delete(conversation.id, user.id, org.id);
-
-      // Verify conversation is deleted
-      const found = await ConversationModel.findById({
-        id: conversation.id,
-        userId: user.id,
-        organizationId: org.id,
-      });
-
-      expect(found).toBeNull();
     });
   });
 

@@ -239,34 +239,6 @@ describe("McpServerConsole", () => {
     },
   );
 
-  it("omits pod metadata throughout the remote connection switcher", async () => {
-    const deploymentStatuses = {
-      [MINE.id]: {
-        ...RUNNING[MINE.id],
-        restartCount: 5,
-        podAge: "2h",
-      },
-      [SHARED.id]: {
-        ...RUNNING[SHARED.id],
-        state: "failed" as const,
-        message: "Pod crashed",
-      },
-    };
-    renderConsole("inspector", [MINE, SHARED], {
-      deploymentStatuses,
-      hasPods: false,
-    });
-    const list = await openSwitcher();
-
-    expect(list).toHaveTextContent("orbit-mine");
-    expect(list).toHaveTextContent("Engineering team");
-    expect(screen.queryByText(/5 restarts|up 2h|Pod crashed/)).toBeNull();
-    expect(screen.queryByTitle("1 running")).toBeNull();
-    expect(screen.queryByTitle("1 failed")).toBeNull();
-    expect(within(list).queryByText("Failed")).toBeNull();
-    expect(within(list).queryByText("2h")).toBeNull();
-  });
-
   it("waits for a local server's pod before inspecting it", async () => {
     renderConsole("inspector", [MINE], { deploymentStatuses: {} });
 

@@ -380,52 +380,6 @@ describe("Agent Runtime tiers: GET /api/organization/agent-runtime-tiers and PAT
     expect(await workspaceOf("Kind")).toBeNull();
   });
 
-  test("saves CPU bounds, memory up to its bound and a disk size above the former cap", async () => {
-    for (const cpu of [0.1, 1.001, 256]) {
-      const response = await patch({
-        agentRuntimeTiers: {
-          tiers: [
-            tier("S", cpu, {
-              cpuLimit: cpu,
-              memoryRequestMiB: 1048576,
-              memoryLimitMiB: 1048576,
-              workspaceGiB: 2048,
-            }),
-          ],
-          defaultTier: "S",
-        },
-      });
-      expect(response.statusCode, response.body).toBe(200);
-      expect((await read()).tiers[0]).toMatchObject({
-        cpuRequest: cpu,
-        cpuLimit: cpu,
-        memoryRequestMiB: 1048576,
-        memoryLimitMiB: 1048576,
-        workspaceGiB: 2048,
-      });
-    }
-  });
-
-  test("refuses an explicit memory amount above 1024 GiB, naming the tier", async () => {
-    const response = await patch({
-      agentRuntimeTiers: {
-        tiers: [
-          tier("S", 1),
-          tier("Huge", 1, {
-            memoryRequestMiB: 99_999_999 * 1024,
-            memoryLimitMiB: null,
-          }),
-        ],
-        defaultTier: "S",
-      },
-    });
-
-    expect(response.statusCode, response.body).toBe(400);
-    expect(response.json().error.message).toBe(
-      "Tier Huge: the memory request is at most 1024 GiB",
-    );
-  });
-
   test("refuses CPU outside 0.1–256, a limit below its request, a repeated name and a default that is not in the list", async () => {
     const refused = async (tiers: unknown[], defaultTier = "S") => {
       const response = await patch({

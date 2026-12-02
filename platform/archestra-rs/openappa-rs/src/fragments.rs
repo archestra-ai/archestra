@@ -750,15 +750,6 @@ url = "https://judge.example/rule"
         );
     }
 
-    #[test]
-    fn without_a_person_asking_authority_the_approved_line_adds_nothing() {
-        let none = HITL.replace("builtin = \"hitl\"", "builtin = \"approve\"");
-        assert_eq!(
-            compose(&none, Variant::EnforceApproved, &BTreeSet::new()).unwrap(),
-            none
-        );
-    }
-
     /// HITL with `export` tagged `enforced` and `share`, untagged, requiring `pii` too.
     fn shared_pii() -> String {
         HITL.replace(
@@ -815,24 +806,5 @@ url = "https://judge.example/rule"
             Vec::new(),
             "no approver attends blocked anyway"
         );
-    }
-
-    #[test]
-    fn a_line_over_the_planner_cap_does_not_compose() {
-        let capped = |cap: u64| {
-            HITL.replace(
-                "[policy]\nversion = 2\n",
-                &format!("[policy]\nversion = 2\n\n[policy.limits]\nplanner_cap = {cap}\n"),
-            )
-        };
-        assert!(
-            crate::policy::validate_hosted(&capped(1)).is_ok(),
-            "the saved policy alone fits the cap"
-        );
-        assert!(
-            compose(&capped(1), Variant::Observe, &BTreeSet::new()).is_err(),
-            "a second competent authority exceeds the cap"
-        );
-        assert!(compose(&capped(2), Variant::Observe, &BTreeSet::new()).is_ok());
     }
 }

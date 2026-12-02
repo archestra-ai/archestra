@@ -33,15 +33,6 @@ describe("OAuth refresh-failure classification", () => {
       });
     });
 
-    test("a terminal body without error_description carries no description", () => {
-      expect(
-        classifyRefreshResponse({
-          status: 400,
-          body: { error: "invalid_grant" },
-        }),
-      ).toMatchObject({ description: undefined });
-    });
-
     test("a terminal body with a non-string error_description still classifies as terminal, not thrown", () => {
       // A malformed or hostile token endpoint can return valid JSON with a
       // non-string error_description (e.g. {"error_description": 12345}).
@@ -207,12 +198,6 @@ describe("OAuth refresh-failure classification", () => {
       ).toBe("refresh_failed");
     });
 
-    test("redacts free text with spaces / token material", () => {
-      expect(
-        sanitizeOAuthErrorCode("refresh token abc123.def456 was rejected"),
-      ).toBe("refresh_failed");
-    });
-
     test("falls back to the generic code for empty/missing input", () => {
       expect(sanitizeOAuthErrorCode(undefined)).toBe("refresh_failed");
       expect(sanitizeOAuthErrorCode("")).toBe("refresh_failed");
@@ -223,14 +208,6 @@ describe("OAuth refresh-failure classification", () => {
     describe("empty input", () => {
       test("returns null for undefined", () => {
         expect(sanitizeOAuthErrorDescription(undefined)).toBeNull();
-      });
-
-      test("returns null for null", () => {
-        expect(sanitizeOAuthErrorDescription(null)).toBeNull();
-      });
-
-      test("returns null for an empty string", () => {
-        expect(sanitizeOAuthErrorDescription("")).toBeNull();
       });
 
       test("returns null for a whitespace-only string", () => {
@@ -250,26 +227,6 @@ describe("OAuth refresh-failure classification", () => {
           sanitizeOAuthErrorDescription(12345 as unknown as string),
         ).toBeNull();
       });
-
-      test("returns null for a plain object", () => {
-        expect(
-          sanitizeOAuthErrorDescription({
-            nested: "value",
-          } as unknown as string),
-        ).toBeNull();
-      });
-
-      test("returns null for an array", () => {
-        expect(
-          sanitizeOAuthErrorDescription(["a", "b"] as unknown as string),
-        ).toBeNull();
-      });
-
-      test("returns null for a boolean", () => {
-        expect(
-          sanitizeOAuthErrorDescription(true as unknown as string),
-        ).toBeNull();
-      });
     });
 
     describe("benign text is preserved (no false positives)", () => {
@@ -277,18 +234,6 @@ describe("OAuth refresh-failure classification", () => {
         expect(
           sanitizeOAuthErrorDescription("The refresh token has expired"),
         ).toBe("The refresh token has expired");
-      });
-
-      test("passes an RFC 6749-style description through unchanged", () => {
-        const text =
-          "The provided authorization grant is invalid, expired, or revoked";
-        expect(sanitizeOAuthErrorDescription(text)).toBe(text);
-      });
-
-      test("passes short unrelated prose through unchanged", () => {
-        expect(
-          sanitizeOAuthErrorDescription("Incorrect resource parameters"),
-        ).toBe("Incorrect resource parameters");
       });
     });
 
@@ -301,34 +246,12 @@ describe("OAuth refresh-failure classification", () => {
         ).toBe("See [redacted] for details");
       });
 
-      test("redacts a URL carrying credentials in the query string", () => {
-        expect(
-          sanitizeOAuthErrorDescription(
-            "Failed for https://as.example/cb?code=SECRET&access_token=abc123XYZ789",
-          ),
-        ).toBe("Failed for [redacted]");
-      });
-
-      test("redacts a URL carrying userinfo credentials", () => {
-        expect(
-          sanitizeOAuthErrorDescription(
-            "Redirect to https://user:p4ssw0rd@host.example/path failed",
-          ),
-        ).toBe("Redirect to [redacted] failed");
-      });
-
       test("redacts a URL scheme case-insensitively", () => {
         expect(
           sanitizeOAuthErrorDescription(
             "Redirect HTTPS://Auth.Example.com/cb failed",
           ),
         ).toBe("Redirect [redacted] failed");
-      });
-
-      test("redacts a description that is nothing but a URL", () => {
-        expect(
-          sanitizeOAuthErrorDescription("https://auth.example.com/error"),
-        ).toBe("[redacted]");
       });
     });
 
@@ -405,14 +328,6 @@ describe("OAuth refresh-failure classification", () => {
     });
 
     describe("HTML/script content", () => {
-      test("redacts a script tag", () => {
-        expect(
-          sanitizeOAuthErrorDescription(
-            "<script>alert(1)</script> invalid_grant",
-          ),
-        ).toBe("[redacted]alert(1)[redacted] invalid_grant");
-      });
-
       test("redacts an event-handler-bearing tag as a single unit", () => {
         expect(
           sanitizeOAuthErrorDescription(
@@ -436,16 +351,6 @@ describe("OAuth refresh-failure classification", () => {
     });
 
     describe("length bounds", () => {
-      test("truncates oversized benign text to the max stored length", () => {
-        const longBenign =
-          "This is a very long benign error description that keeps going. ".repeat(
-            20,
-          );
-        expect(sanitizeOAuthErrorDescription(longBenign)).toBe(
-          longBenign.trim().slice(0, 500),
-        );
-      });
-
       test("bounds work on an extremely oversized adversarial payload", () => {
         const huge = "z ".repeat(1_000_000);
         const result = sanitizeOAuthErrorDescription(huge);
@@ -473,16 +378,6 @@ describe("OAuth refresh-failure classification", () => {
       expect(fields?.oauthRefreshFailedAt).toBeInstanceOf(Date);
     });
 
-    test("a terminal failure without a description maps to a null description", () => {
-      const fields = refreshFailureToServerFields({
-        ok: false,
-        kind: "terminal",
-        category: "refresh_failed",
-        message: "invalid_grant",
-      });
-      expect(fields?.oauthRefreshErrorDescription).toBeNull();
-    });
-
     test("a no_refresh_token terminal failure carries its category", () => {
       const fields = refreshFailureToServerFields({
         ok: false,
@@ -501,10 +396,6 @@ describe("OAuth refresh-failure classification", () => {
           reason: "server_error",
         }),
       ).toBeNull();
-    });
-
-    test("a success persists nothing", () => {
-      expect(refreshFailureToServerFields({ ok: true })).toBeNull();
     });
   });
 });

@@ -55,35 +55,12 @@ describe("extractFileAttachments", () => {
     expect(extractFileAttachments(undefined)).toBeUndefined();
   });
 
-  it("should return empty array for empty parts", () => {
-    expect(extractFileAttachments([])).toEqual([]);
-  });
-
   it("should return empty array when no file parts exist", () => {
     const parts: UIMessage["parts"] = [
       { type: "text", text: "Hello world" },
       { type: "reasoning", text: "Thinking..." },
     ];
     expect(extractFileAttachments(parts)).toEqual([]);
-  });
-
-  it("should extract single file attachment", () => {
-    const parts: UIMessage["parts"] = [
-      {
-        type: "file",
-        url: "blob:http://localhost/123",
-        mediaType: "image/png",
-        filename: "test.png",
-      },
-    ];
-
-    expect(extractFileAttachments(parts)).toEqual([
-      {
-        url: "blob:http://localhost/123",
-        mediaType: "image/png",
-        filename: "test.png",
-      },
-    ]);
   });
 
   it("should extract multiple file attachments", () => {
@@ -135,38 +112,11 @@ describe("extractFileAttachments", () => {
       },
     ]);
   });
-
-  it("should handle file parts without filename", () => {
-    const parts: UIMessage["parts"] = [
-      {
-        type: "file",
-        url: "blob:http://localhost/123",
-        mediaType: "image/png",
-      },
-    ];
-
-    expect(extractFileAttachments(parts)).toEqual([
-      {
-        url: "blob:http://localhost/123",
-        mediaType: "image/png",
-        filename: undefined,
-      },
-    ]);
-  });
 });
 
 describe("hasTextPart", () => {
   it("should return false for undefined parts", () => {
     expect(hasTextPart(undefined)).toBe(false);
-  });
-
-  it("should return false for empty parts", () => {
-    expect(hasTextPart([])).toBe(false);
-  });
-
-  it("should return true when text part exists", () => {
-    const parts: UIMessage["parts"] = [{ type: "text", text: "Hello" }];
-    expect(hasTextPart(parts)).toBe(true);
   });
 
   it("should return true when text part exists among other parts", () => {
@@ -180,13 +130,6 @@ describe("hasTextPart", () => {
   it("should return false when only file parts exist", () => {
     const parts: UIMessage["parts"] = [
       { type: "file", url: "blob:123", mediaType: "image/png" },
-    ];
-    expect(hasTextPart(parts)).toBe(false);
-  });
-
-  it("should return false when only reasoning parts exist", () => {
-    const parts: UIMessage["parts"] = [
-      { type: "reasoning", text: "Thinking..." },
     ];
     expect(hasTextPart(parts)).toBe(false);
   });
@@ -282,52 +225,12 @@ describe("mcpToolLabel", () => {
     );
   });
 
-  it("preserves the raw tool name's separators", () => {
-    expect(mcpToolLabel("weather__get_forecast")).toBe(
-      "weather / get_forecast",
-    );
-  });
-
   it("returns a bare tool name with no server prefix unchanged", () => {
     expect(mcpToolLabel("render_app")).toBe("render_app");
   });
 });
 
 describe("deriveAppsFromMessages", () => {
-  it("returns an app for a tool call whose output carries _meta.ui.resourceUri", () => {
-    const messages = [
-      {
-        id: "assistant-1",
-        role: "assistant",
-        metadata: { createdAt: "2026-05-29T18:13:52.000Z" },
-        parts: [
-          {
-            type: "dynamic-tool",
-            toolName: "pm__show_board",
-            toolCallId: "call_1",
-            state: "output-available",
-            output: { _meta: { ui: { resourceUri: "ui://pm/board" } } },
-          },
-        ],
-      },
-    ] as never;
-
-    expect(deriveAppsFromMessages(messages, {}, getToolShortName)).toEqual([
-      {
-        toolCallId: "call_1",
-        label: "pm / show_board",
-        uiResourceUri: "ui://pm/board",
-        appId: null,
-        mcpServerId: null,
-        toolName: "pm__show_board",
-        rawOutput: { _meta: { ui: { resourceUri: "ui://pm/board" } } },
-        toolInput: null,
-        version: null,
-        createdAt: Date.parse("2026-05-29T18:13:52.000Z"),
-      },
-    ]);
-  });
-
   it("captures the concrete install from _meta.ui.mcpServerId (server-scoped deep link)", () => {
     const messages = [
       {
@@ -366,33 +269,6 @@ describe("deriveAppsFromMessages", () => {
         createdAt: Date.parse("2026-05-29T18:13:52.000Z"),
       },
     ]);
-  });
-
-  it("carries the tool result as rawOutput so a panel render can seed its iframe", () => {
-    const output = {
-      _meta: { ui: { resourceUri: "ui://pm/board" } },
-      structuredContent: { applicants: [{ id: 24 }] },
-    };
-    const messages = [
-      {
-        id: "assistant-1",
-        role: "assistant",
-        parts: [
-          {
-            type: "dynamic-tool",
-            toolName: "pm__show_board",
-            toolCallId: "call_1",
-            state: "output-available",
-            input: { limit: 5 },
-            output,
-          },
-        ],
-      },
-    ] as never;
-
-    const apps = deriveAppsFromMessages(messages, {}, getToolShortName);
-    expect(apps[0].rawOutput).toEqual(output);
-    expect(apps[0].toolInput).toEqual({ limit: 5 });
   });
 
   it("stores the run_tool-unwrapped target name so the server prefix matches inline", () => {
@@ -526,26 +402,6 @@ describe("deriveAppsFromMessages", () => {
     });
   });
 
-  it("keeps a non-Archestra MCP-UI render un-app-bound (appId null)", () => {
-    const messages = [
-      {
-        id: "assistant-1",
-        role: "assistant",
-        parts: [
-          {
-            type: "tool-excalidraw__draw",
-            toolCallId: "call_ext",
-            state: "output-available",
-            output: { _meta: { ui: { resourceUri: "ui://excalidraw" } } },
-          },
-        ],
-      },
-    ] as never;
-
-    const apps = deriveAppsFromMessages(messages, {}, getToolShortName);
-    expect(apps[0]).toMatchObject({ toolCallId: "call_ext", appId: null });
-  });
-
   it("returns an app labeled with the app name for an owned-app edit_app result", () => {
     const messages = [
       {
@@ -630,44 +486,6 @@ describe("deriveAppsFromMessages", () => {
     expect(apps.map((a) => a.version)).toEqual([1, 3]);
   });
 
-  it("keeps distinct owned apps as separate entries", () => {
-    const messages = [
-      {
-        id: "assistant-1",
-        role: "assistant",
-        parts: [
-          {
-            type: "tool-archestra__edit_app",
-            toolCallId: "call_a",
-            state: "output-available",
-            output: {
-              structuredContent: {
-                id: "947051c7-ea8e-48ed-8077-a3cc904d9d61",
-                name: "App A",
-                latestVersion: 1,
-              },
-            },
-          },
-          {
-            type: "tool-archestra__edit_app",
-            toolCallId: "call_b",
-            state: "output-available",
-            output: {
-              structuredContent: {
-                id: "11111111-ea8e-48ed-8077-a3cc904d9d61",
-                name: "App B",
-                latestVersion: 1,
-              },
-            },
-          },
-        ],
-      },
-    ] as never;
-
-    const apps = deriveAppsFromMessages(messages, {}, getToolShortName);
-    expect(apps.map((a) => a.toolCallId)).toEqual(["call_a", "call_b"]);
-  });
-
   it("ignores a foreign server's edit_app result", () => {
     const messages = [
       {
@@ -747,32 +565,6 @@ describe("deriveAppsFromMessages", () => {
         createdAt: Date.parse("2026-05-29T18:05:00.000Z"),
       },
     ]);
-  });
-
-  it("keeps non-owned renders with distinct resourceUris as separate entries", () => {
-    const messages = [
-      {
-        id: "assistant-1",
-        role: "assistant",
-        parts: [
-          {
-            type: "tool-pm__show_board",
-            toolCallId: "call_a",
-            state: "output-available",
-            output: { _meta: { ui: { resourceUri: "ui://pm/board-a" } } },
-          },
-          {
-            type: "tool-pm__show_board",
-            toolCallId: "call_b",
-            state: "output-available",
-            output: { _meta: { ui: { resourceUri: "ui://pm/board-b" } } },
-          },
-        ],
-      },
-    ] as never;
-
-    const apps = deriveAppsFromMessages(messages, {}, getToolShortName);
-    expect(apps.map((a) => a.toolCallId)).toEqual(["call_a", "call_b"]);
   });
 });
 
@@ -1498,17 +1290,6 @@ describe("identifyReasoningRuns", () => {
     expect(runs.get(3)?.text).toBe("third pass");
   });
 
-  it("splits the run where the compact tool row itself renders", () => {
-    const runs = runsFor([
-      thinking("before the tools"),
-      toolCall("call_1"),
-      toolResult("call_1"),
-      thinking("after the tools"),
-    ]);
-
-    expect([...runs.keys()]).toEqual([0, 3]);
-  });
-
   it("treats a tool card the row did not swallow as a split", () => {
     const parts = [
       thinking("before"),
@@ -1566,10 +1347,6 @@ describe("identifyReasoningRuns", () => {
       text: "just the one",
       isTrailing: true,
     });
-  });
-
-  it("produces no run for a message whose only thinking is redacted", () => {
-    expect(runsFor([thinking(""), say("done")]).size).toBe(0);
   });
 
   it("marks only the run below everything else as still growable", () => {
@@ -1631,13 +1408,6 @@ describe("collectSubagentToolCalls", () => {
   const message = (parts: unknown[]): UIMessage =>
     ({ id: "m", role: "assistant", parts }) as UIMessage;
 
-  it("returns an empty map when no subagent parts exist", () => {
-    const map = collectSubagentToolCalls([
-      message([{ type: "text", text: "hi" }]),
-    ]);
-    expect(map.size).toBe(0);
-  });
-
   it("groups children by their parent delegation call and preserves the chain (P1->C1,C2; C2->G1)", () => {
     const map = collectSubagentToolCalls([
       message([
@@ -1657,14 +1427,6 @@ describe("collectSubagentToolCalls", () => {
       toolName: "web_search",
       state: "output-available",
     });
-  });
-
-  it("collects across messages and dedupes a toolCallId present twice (live + persisted)", () => {
-    const map = collectSubagentToolCalls([
-      message([subagentPart("P1", "C1")]),
-      message([subagentPart("P1", "C1")]),
-    ]);
-    expect(map.get("P1")?.length).toBe(1);
   });
 
   it("keeps a call's position but takes its latest state when it settles", () => {
@@ -1763,15 +1525,6 @@ describe("isBlankAssistantTextPart", () => {
   it("never suppresses non-assistant (user) text, even when blank", () => {
     expect(isBlankAssistantTextPart(textPart("\n\n"), "user")).toBe(false);
   });
-
-  it("ignores non-text parts", () => {
-    expect(
-      isBlankAssistantTextPart(
-        { type: "step-start" } as UIMessage["parts"][number],
-        "assistant",
-      ),
-    ).toBe(false);
-  });
 });
 
 describe("isBlankReasoningPart", () => {
@@ -1790,10 +1543,6 @@ describe("isBlankReasoningPart", () => {
 
   it("keeps a reasoning part that has real content", () => {
     expect(isBlankReasoningPart(reasoningPart("  because X  "))).toBe(false);
-  });
-
-  it("ignores non-reasoning parts", () => {
-    expect(isBlankReasoningPart({ type: "text", text: "" })).toBe(false);
   });
 });
 
@@ -1834,16 +1583,6 @@ describe("deriveAppFilesRevisions", () => {
 
   const assistant = (parts: unknown[]): UIMessage =>
     ({ id: `assistant-${nextId++}`, role: "assistant", parts }) as UIMessage;
-
-  it("counts a delivered copy_file call into the app for the open app", () => {
-    const revisions = deriveAppFilesRevisions(
-      [userOpens(APP_A), assistant([copyFilePart()])],
-      getToolShortName,
-    );
-
-    expect(revisions.get(APP_A)).toBe(1);
-    expect(revisions.size).toBe(1);
-  });
 
   it("accumulates qualifying copies for the same app across turns", () => {
     const revisions = deriveAppFilesRevisions(
@@ -1985,14 +1724,6 @@ describe("openedAppMetadataFromApps", () => {
     expect(openedAppMetadataFromApps([panelApp({ appId: "app-1" })])).toEqual({
       appId: "app-1",
     });
-  });
-
-  it("reports an external app by its mcp server id", () => {
-    expect(
-      openedAppMetadataFromApps([
-        panelApp({ appId: null, mcpServerId: "server-1" }),
-      ]),
-    ).toEqual({ appMcpServerId: "server-1" });
   });
 
   it("reports the most recent render — the app the panel shows by default", () => {

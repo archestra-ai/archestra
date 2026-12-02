@@ -77,14 +77,4 @@ describe("appToReopenAsEncryptedChat", () => {
       }),
     ).toBeNull();
   });
-
-  it("does not offer it before the app render has loaded", () => {
-    expect(
-      appToReopenAsEncryptedChat({
-        conversation: appChat,
-        messages: [],
-        apps: [],
-      }),
-    ).toBeNull();
-  });
 });

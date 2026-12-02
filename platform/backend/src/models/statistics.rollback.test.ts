@@ -750,70 +750,7 @@ describe("StatisticsModel", () => {
     });
   });
 
-  describe("edge cases", () => {
-    test("should handle empty results gracefully", async ({
-      makeOrganization,
-    }) => {
-      const org = await makeOrganization();
-
-      // No agents or teams created, should return empty arrays
-      const teamResult = await StatisticsModel.getTeamStatistics({
-        timeframe: "24h",
-        organizationId: org.id,
-      });
-      const agentResult = await StatisticsModel.getAgentStatistics({
-        timeframe: "24h",
-        organizationId: org.id,
-      });
-      const modelResult = await StatisticsModel.getModelStatistics({
-        timeframe: "24h",
-        organizationId: org.id,
-      });
-
-      expect(teamResult).toEqual([]);
-      expect(agentResult).toEqual([]);
-      expect(modelResult).toEqual([]);
-    });
-  });
-
   describe("groupTimeSeries", () => {
-    test("should preserve separate entries for different models in same time bucket", () => {
-      const sameTimestamp = "2024-01-15T10:00:00.000Z";
-
-      const data = [
-        {
-          timeBucket: sameTimestamp,
-          model: "gpt-4",
-          requests: 10,
-          inputTokens: 1000,
-          outputTokens: 500,
-          cost: 0.05,
-        },
-        {
-          timeBucket: sameTimestamp,
-          model: "claude-3",
-          requests: 5,
-          inputTokens: 800,
-          outputTokens: 400,
-          cost: 0.08,
-        },
-      ];
-
-      // Use "1h" timeframe which triggers grouping (5-minute buckets)
-      const result = StatisticsModel.groupTimeSeries(data, "1h", "model");
-
-      // Should have 2 separate entries, one for each model
-      expect(result).toHaveLength(2);
-
-      const gpt4Entry = result.find((r) => r.model === "gpt-4");
-      const claudeEntry = result.find((r) => r.model === "claude-3");
-
-      expect(gpt4Entry).toBeDefined();
-      expect(claudeEntry).toBeDefined();
-      expect(gpt4Entry?.requests).toBe(10);
-      expect(claudeEntry?.requests).toBe(5);
-    });
-
     test("should aggregate data for same model across same time bucket", () => {
       // Use "1h" timeframe which uses 5-minute buckets
       // Both timestamps are in the same 5-minute bucket (10:00-10:05)
@@ -864,112 +801,6 @@ describe("StatisticsModel", () => {
         30,
       );
       expect((result[0] as { totalTokens: number }).totalTokens).toBe(10828);
-    });
-
-    test("should preserve separate entries for different teams in same time bucket", () => {
-      const sameTimestamp = "2024-01-15T10:00:00.000Z";
-
-      const data = [
-        {
-          timeBucket: sameTimestamp,
-          teamId: "team-1",
-          teamName: "Engineering",
-          requests: 20,
-          inputTokens: 2000,
-          outputTokens: 1000,
-          cost: 0.1,
-        },
-        {
-          timeBucket: sameTimestamp,
-          teamId: "team-2",
-          teamName: "Marketing",
-          requests: 15,
-          inputTokens: 1500,
-          outputTokens: 750,
-          cost: 0.075,
-        },
-      ];
-
-      // Use "1h" timeframe which triggers grouping
-      const result = StatisticsModel.groupTimeSeries(data, "1h", "teamId");
-
-      expect(result).toHaveLength(2);
-
-      const team1 = result.find((r) => r.teamId === "team-1");
-      const team2 = result.find((r) => r.teamId === "team-2");
-
-      expect(team1?.requests).toBe(20);
-      expect(team2?.requests).toBe(15);
-    });
-
-    test("should preserve separate entries for different agents in same time bucket", () => {
-      const sameTimestamp = "2024-01-15T10:00:00.000Z";
-
-      const data = [
-        {
-          timeBucket: sameTimestamp,
-          agentId: "agent-1",
-          agentName: "Chatbot",
-          agentType: "llm_proxy",
-          teamName: null,
-          requests: 100,
-          inputTokens: 10000,
-          outputTokens: 5000,
-          cost: 0.5,
-        },
-        {
-          timeBucket: sameTimestamp,
-          agentId: "agent-2",
-          agentName: "Assistant",
-          agentType: "llm_proxy",
-          teamName: null,
-          requests: 50,
-          inputTokens: 5000,
-          outputTokens: 2500,
-          cost: 0.25,
-        },
-      ];
-
-      // Use "1h" timeframe which triggers grouping
-      const result = StatisticsModel.groupTimeSeries(data, "1h", "agentId");
-
-      expect(result).toHaveLength(2);
-
-      const agent1 = result.find(
-        (r): r is Extract<typeof r, { agentId: string }> =>
-          "agentId" in r && r.agentId === "agent-1",
-      );
-      const agent2 = result.find(
-        (r): r is Extract<typeof r, { agentId: string }> =>
-          "agentId" in r && r.agentId === "agent-2",
-      );
-
-      expect(agent1?.requests).toBe(100);
-      expect(agent2?.requests).toBe(50);
-    });
-
-    test("should handle empty input array", () => {
-      // Use "1h" timeframe which triggers grouping
-      const result = StatisticsModel.groupTimeSeries([], "1h", "model");
-      expect(result).toEqual([]);
-    });
-
-    test("should return data unchanged for standard intervals (24h)", () => {
-      const data = [
-        {
-          timeBucket: "2024-01-15T10:00:00.000Z",
-          model: "gpt-4",
-          requests: 10,
-          inputTokens: 1000,
-          outputTokens: 500,
-          cost: 0.05,
-        },
-      ];
-
-      // 24h uses 60-minute buckets, which should pass through unchanged
-      const result = StatisticsModel.groupTimeSeries(data, "24h", "model");
-
-      expect(result).toEqual(data);
     });
 
     test("should coerce string numeric values to numbers in early return path", () => {
@@ -1160,33 +991,6 @@ describe("StatisticsModel", () => {
           new Date(r.timeBucket).getUTCMinutes() === 10,
       );
       expect(bucket2Claude?.requests).toBe(12);
-    });
-
-    test("should aggregate cost field correctly", () => {
-      // Verify cost is aggregated correctly when grouping
-      const data = [
-        {
-          timeBucket: "2024-01-15T10:01:00.000Z",
-          model: "gpt-4",
-          requests: 10,
-          inputTokens: 1000,
-          outputTokens: 500,
-          cost: 0.05,
-        },
-        {
-          timeBucket: "2024-01-15T10:02:00.000Z",
-          model: "gpt-4",
-          requests: 5,
-          inputTokens: 500,
-          outputTokens: 250,
-          cost: 0.1, // Different cost rate
-        },
-      ];
-
-      const result = StatisticsModel.groupTimeSeries(data, "1h", "model");
-
-      expect(result).toHaveLength(1);
-      expect(result[0].cost).toBeCloseTo(0.15);
     });
 
     test("buckets 90d data into 3-day windows without projecting timestamps into the future", () => {

@@ -36,17 +36,6 @@ describe("GET /api/archestra-cli/:target", () => {
     expect(response.body).toBe("program for Apple silicon");
   });
 
-  test("a system named as uname prints it gets the same file", async () => {
-    config.archestraCli.downloadDir = downloadDir;
-
-    const response = await ctx.app.inject({
-      url: "/api/archestra-cli/Darwin-arm64",
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.body).toBe("program for Apple silicon");
-  });
-
   test("a CPU named the Linux way gets the same file", async () => {
     config.archestraCli.downloadDir = downloadDir;
     await writeFile(

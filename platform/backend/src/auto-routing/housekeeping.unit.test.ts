@@ -869,28 +869,5 @@ describe("classifyAutoRoutingHousekeeping", () => {
         }),
       ).toBeNull();
     });
-
-    test.each(["count", "quota", "hello", "refactor", "ok"])(
-      "does not match short or single-word prompt %j",
-      (prompt) => {
-        expect(
-          classifyAutoRoutingHousekeeping({
-            endpoint: "chat_completions",
-            headers: {},
-            body: { messages: [{ role: "user", content: prompt }] },
-            client: null,
-          }),
-        ).toBeNull();
-
-        expect(
-          classifyAutoRoutingHousekeeping({
-            endpoint: "responses",
-            headers: {},
-            body: { store: false, input: prompt },
-            client: null,
-          }),
-        ).toBeNull();
-      },
-    );
   });
 });

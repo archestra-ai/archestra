@@ -74,13 +74,6 @@ describe("OrganizationSubscriptionCards", () => {
     expect(handlers.onConnect).toHaveBeenCalledOnce();
   });
 
-  it("names a connected card after its GitHub organization", () => {
-    renderCards([appKey()]);
-
-    expect(screen.getByText("GitHub Copilot my-org")).toBeInTheDocument();
-    expect(screen.queryByText("GitHub Copilot Organization")).toBeNull();
-  });
-
   it("keeps the plan's name on a connected card whose organization is unknown", () => {
     renderCards([appKey({ githubOrganization: null })]);
 

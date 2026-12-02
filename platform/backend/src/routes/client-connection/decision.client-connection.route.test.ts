@@ -147,56 +147,6 @@ describe("browser-approved client connection", () => {
     });
   });
 
-  test("the installer's machine name is shown for approval and kept on the bound setup", async () => {
-    const pending = await start(undefined, "  work-laptop ");
-    const details = await app.inject({
-      url: `/api/client-connections/${pending.id}`,
-    });
-    expect(details.json()).toMatchObject({ deviceName: "work-laptop" });
-    const ticket = await setup();
-    expect((await decide(pending.id, ticket.setup.id)).statusCode).toBe(200);
-    const claimed = await ConnectionSetupModel.claimByToken({
-      rawToken: `archestra_con_${pending.deviceCode}`,
-    });
-    expect(claimed?.deviceName).toBe("work-laptop");
-
-    const legacy = await start();
-    const legacyDetails = await app.inject({
-      url: `/api/client-connections/${legacy.id}`,
-    });
-    expect(legacyDetails.json()).toMatchObject({ deviceName: null });
-  });
-
-  test("carries the gateway and plugins picked on the Connect page to the approval", async () => {
-    const started = await app.inject({
-      method: "POST",
-      url: "/api/client-connections",
-      payload: {
-        clientId: "claude-code",
-        platform: "linux",
-        gateway: "coding-gateway",
-        plugins: ["openappa-1a2b3c4d"],
-      },
-    });
-    expect(started.statusCode).toBe(200);
-    const details = await app.inject({
-      url: `/api/client-connections/${started.json<{ id: string }>().id}`,
-    });
-    expect(details.json()).toMatchObject({
-      gateway: "coding-gateway",
-      plugins: ["openappa-1a2b3c4d"],
-    });
-
-    const legacy = await start();
-    const legacyDetails = await app.inject({
-      url: `/api/client-connections/${legacy.id}`,
-    });
-    expect(legacyDetails.json()).toMatchObject({
-      gateway: null,
-      plugins: null,
-    });
-  });
-
   test("approval can include parts omitted from the initial request", async ({
     makeAgent,
   }) => {

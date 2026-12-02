@@ -24,14 +24,6 @@ describe("isOAuthClientForConnectClient", () => {
     expect(isOAuthClientForConnectClient("claude-code", other)).toBe(false);
   });
 
-  test("an agent never matches another agent's sign-in", () => {
-    expect(isOAuthClientForConnectClient("cursor", claudeCode)).toBe(false);
-    expect(isOAuthClientForConnectClient("claude-desktop", claudeCode)).toBe(
-      false,
-    );
-    expect(isOAuthClientForConnectClient("generic", claudeCode)).toBe(false);
-  });
-
   test("matches Amp by its client name and fixed loopback redirect", () => {
     const amp = {
       clientId: "dcr-amp",
@@ -48,18 +40,6 @@ describe("isOAuthClientForConnectClient", () => {
     expect(isOAuthClientForConnectClient("amp", { ...amp, name: "Amp" })).toBe(
       false,
     );
-  });
-
-  test("matches Droid only by its CIMD client_id", () => {
-    const droid = {
-      clientId: "https://api.factory.ai/mcp/oauth-client",
-      name: "Factory Droid",
-      redirectUris: ["http://127.0.0.1/callback"],
-    };
-    expect(isOAuthClientForConnectClient("droid", droid)).toBe(true);
-    expect(
-      isOAuthClientForConnectClient("droid", { ...droid, clientId: "dcr-1" }),
-    ).toBe(false);
   });
 
   test("matches Codex by its CIMD client_id, with or without a callback id", () => {

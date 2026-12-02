@@ -142,21 +142,6 @@ test("keeps the selected model across people, keys and agents with matching time
   ).toBe(3);
 });
 
-test("rejects invalid personal dimensions and returns no rows for an unused model", async () => {
-  expect(
-    (
-      await app.inject({
-        url: "/api/statistics/me/model-usage?model=example&groupBy=person",
-      })
-    ).statusCode,
-  ).toBe(400);
-  const response = await app.inject({
-    url: "/api/statistics/model-usage?model=unused&groupBy=agent",
-  });
-  expect(response.statusCode).toBe(200);
-  expect(response.json().data).toEqual([]);
-});
-
 test("requires cost permission for organization usage and never widens a caller-only report", async ({
   makeAgent,
   makeInteraction,

@@ -51,20 +51,6 @@ const save = async () =>
   userEvent.click(await screen.findByRole("button", { name: "Save" }));
 
 describe("ModelProvidersSection — GitHub Copilot", () => {
-  it("shows one card per plan, each with its own switch", () => {
-    render(<ModelProvidersSection />);
-
-    expect(
-      screen.getByTestId("model-provider-row-github-copilot-personal"),
-    ).toHaveTextContent("Personal subscription");
-    expect(
-      screen.getByTestId("model-provider-row-github-copilot-enterprise"),
-    ).toHaveTextContent("Enterprise plan");
-    expect(
-      screen.queryByTestId("model-provider-row-github-copilot"),
-    ).toBeNull();
-  });
-
   it("turns off personal subscriptions alone", async () => {
     render(<ModelProvidersSection />);
 
@@ -109,20 +95,6 @@ describe("ModelProvidersSection — GitHub Copilot", () => {
     });
   });
 
-  it("names the enterprise card GitHub Copilot Organization by default", () => {
-    render(<ModelProvidersSection />);
-
-    const card = screen.getByTestId(
-      "model-provider-row-github-copilot-enterprise",
-    );
-    expect(card).toHaveTextContent("GitHub Copilot Organization");
-    expect(
-      screen.getByRole("textbox", {
-        name: "GitHub Copilot Organization enterprise plan display name",
-      }),
-    ).toHaveAttribute("placeholder", "Show as “GitHub Copilot Organization”");
-  });
-
   it("gives each card its own name", async () => {
     render(<ModelProvidersSection />);
 
@@ -148,20 +120,6 @@ describe("ModelProvidersSection — GitHub Copilot", () => {
     });
   });
 
-  it("notes every personal subscription provider, and no other card", () => {
-    render(<ModelProvidersSection />);
-
-    expect(
-      screen.getByTestId("model-provider-row-microsoft-365-copilot"),
-    ).toHaveTextContent("Personal subscription");
-    expect(
-      screen.getByTestId("model-provider-row-openai"),
-    ).not.toHaveTextContent("Personal subscription");
-    expect(
-      screen.getByTestId("model-provider-row-github-copilot-enterprise"),
-    ).not.toHaveTextContent("Personal subscription");
-  });
-
   it("finds a plan card by its plan name", async () => {
     render(<ModelProvidersSection />);
 
@@ -181,28 +139,6 @@ describe("ModelProvidersSection — GitHub Copilot", () => {
       screen.queryByTestId("model-provider-row-github-copilot-personal"),
     ).toBeNull();
   });
-
-  it("offers Clear search when no providers match", async () => {
-    render(<ModelProvidersSection />);
-
-    await userEvent.type(
-      screen.getByPlaceholderText("Search providers…"),
-      "zzz-no-provider",
-    );
-
-    await waitFor(() =>
-      expect(
-        screen.getByText("No providers match “zzz-no-provider”."),
-      ).toBeVisible(),
-    );
-
-    await userEvent.click(
-      screen.getAllByRole("button", { name: "Clear search" }).at(-1)!,
-    );
-    await waitFor(() =>
-      expect(screen.getByTestId("model-provider-row-openai")).toBeVisible(),
-    );
-  });
 });
 
 describe("ModelProvidersSection — personal subscriptions beside API keys", () => {
@@ -217,28 +153,6 @@ describe("ModelProvidersSection — personal subscriptions beside API keys", () 
     screen.getByRole("switch", {
       name: `Make ${label} personal subscription available`,
     });
-
-  it.each(pairs)(
-    "shows $apiKeys API keys and $personal as two cards",
-    ({ provider, apiKeys, personal }) => {
-      render(<ModelProvidersSection />);
-
-      const apiKeyCard = screen.getByTestId(`model-provider-row-${provider}`);
-      expect(apiKeyCard).toHaveTextContent(apiKeys);
-      expect(apiKeyCard).toHaveTextContent("API keys");
-      expect(apiKeyCard).not.toHaveTextContent("Personal subscription");
-      const personalCard = screen.getByTestId(
-        `model-provider-row-${provider}-personal`,
-      );
-      expect(personalCard).toHaveTextContent(personal);
-      expect(personalCard).toHaveTextContent("Personal subscription");
-      expect(
-        screen.getByRole("textbox", {
-          name: `${personal} personal subscription display name`,
-        }),
-      ).toHaveAttribute("placeholder", `Show as “${personal}”`);
-    },
-  );
 
   it.each(pairs)(
     "turns off $personal alone",

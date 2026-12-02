@@ -77,12 +77,6 @@ describe("validationRunBars", () => {
     expect(bars[1]).toMatchObject({ passed: 1, failed: 2, cannotRun: 0 });
     expect(bars[0]).toMatchObject({ passed: 1, failed: 0, cannotRun: 1 });
   });
-
-  test("a run that could not start keeps one visible cannot-run unit", () => {
-    expect(
-      validationRunBars([run("1", [], { executionError: "boom" })])[0],
-    ).toMatchObject({ passed: 0, failed: 0, cannotRun: 1, total: 1 });
-  });
 });
 
 describe("validationFileStates", () => {

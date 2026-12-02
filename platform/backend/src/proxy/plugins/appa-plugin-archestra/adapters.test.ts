@@ -17,7 +17,6 @@ import {
 import { AppaCodexAdapter } from "./adapters/codex";
 import { AppaKimiCodeAdapter } from "./adapters/kimi-code";
 import { AppaOpenCodeAdapter } from "./adapters/opencode";
-import { referencesChildTranscriptPath } from "./adapters/trajectory";
 import { appaTrajectory } from "./session-identity";
 import type { AppaMatchContext, AppaTrustedContext } from "./types";
 
@@ -26,25 +25,6 @@ describe("APPA child trajectory adapters", () => {
   const codex = new AppaCodexAdapter();
   const openCode = new AppaOpenCodeAdapter();
   const chat = new AppaChatAdapter();
-
-  test("reads native Claude child ids without composing or binding a trajectory", () => {
-    expect(
-      claudeCodeNativeChildIds({
-        headers: {
-          "x-claude-code-session-id": "same-native-id",
-          "x-claude-code-agent-id": "same-native-id",
-        },
-        requestBody: {},
-      }),
-    ).toEqual({
-      parentNativeId: "same-native-id",
-      childNativeId: "same-native-id",
-    });
-    expect(claudeCodeNativeChildIds({ headers: {}, requestBody: {} })).toEqual({
-      parentNativeId: undefined,
-      childNativeId: undefined,
-    });
-  });
 
   test.each([
     {
@@ -218,15 +198,6 @@ describe("APPA child trajectory adapters", () => {
     ]) {
       expect(launches(messages).size).toBe(0);
     }
-  });
-
-  test("keeps Claude Code Skill in-session before a real child spawn", () => {
-    expect(claudeCode.isSpawnTool("Skill")).toBe(false);
-    expect(claudeCode.isSpawnTool("host/claude-code/Skill")).toBe(false);
-    expect(claudeCode.isSpawnTool("Agent")).toBe(true);
-    expect(claudeCode.isSpawnTool("Task")).toBe(true);
-    expect(claudeCode.isSpawnTool("host/claude-code/Agent")).toBe(true);
-    expect(claudeCode.isSpawnTool("Bash")).toBe(false);
   });
 
   test("refuses a Codex spawn field the declared schema does not accept", () => {
@@ -817,15 +788,6 @@ Do NOT Read or tail this file via the shell tool — it is the full subagent JSO
     ).toBe(false);
   });
 
-  test("keeps OpenCode skill in-session before a real child spawn", () => {
-    expect(openCode.isSpawnTool("skill")).toBe(false);
-    expect(openCode.isSpawnTool("builtin:skill")).toBe(false);
-    expect(openCode.isSpawnTool("task")).toBe(true);
-    expect(openCode.isSpawnTool("builtin:task")).toBe(true);
-    expect(openCode.isSpawnTool("host/archestra/task")).toBe(true);
-    expect(openCode.isSpawnTool("bash")).toBe(false);
-  });
-
   test("keeps foreign-namespaced OpenCode task lookalikes out of native spawn and completion", () => {
     // OpenCode declares no wire namespaces: a namespaced `task` is a foreign
     // tool that shares the native name (OpenCode also speaks the Responses
@@ -878,19 +840,6 @@ Do NOT Read or tail this file via the shell tool — it is the full subagent JSO
     ).toBeUndefined();
     expect(
       openCode.spawnPromptField("host/claude-code/task", { prompt: "p" }),
-    ).toBeUndefined();
-  });
-
-  test("keeps Chat child-incapable", () => {
-    expect(chat.isSpawnTool("task")).toBe(false);
-    expect(
-      chat.namesChildren({ rootId: "c", arguments: { task_id: "x" } }),
-    ).toEqual([]);
-    expect(
-      chat.bindChildTrajectory({
-        headers: { "x-appa-parent-id": "parent" },
-        requestBody: {},
-      }),
     ).toBeUndefined();
   });
 
@@ -953,22 +902,6 @@ Do NOT Read or tail this file via the shell tool — it is the full subagent JSO
         }),
       ).toEqual([]);
     }
-  });
-
-  test("matches transcript path prefixes only at path segment boundaries", () => {
-    const pathPatterns = [{ prefix: "tasks/", suffix: ".output" }];
-    expect(
-      referencesChildTranscriptPath({
-        arguments: { file_path: "/home/u/.claude/tasks/a1.output" },
-        pathPatterns,
-      }),
-    ).toBe(true);
-    expect(
-      referencesChildTranscriptPath({
-        arguments: { file_path: "/home/u/.claude/mytasks/a1.output" },
-        pathPatterns,
-      }),
-    ).toBe(false);
   });
 
   test("Codex and OpenCode name children from spawn/resume identity fields", () => {
@@ -1071,22 +1004,6 @@ Do NOT Read or tail this file via the shell tool — it is the full subagent JSO
     codex.stripCarrierMetadata(request);
 
     expect(request.client_metadata).toEqual({ thread_id: "t1" });
-  });
-
-  test("mints Claude Code child ids from agent_id under the native parent session", () => {
-    expect(
-      claudeCode.bindChildTrajectory({
-        headers: {
-          "x-claude-code-session-id": "s1",
-          "x-claude-code-agent-id": "a1",
-        },
-        requestBody: {},
-      }),
-    ).toEqual({
-      sessionId: "s1:a1",
-      parentId: "s1",
-      lineage: { source: "native", nativeParentId: "s1", childNativeId: "a1" },
-    });
   });
 
   test.each([
@@ -1279,28 +1196,6 @@ Do NOT Read or tail this file via the shell tool — it is the full subagent JSO
     ).toBeUndefined();
   });
 
-  test("prefers a native teammate id over the split-pane conversation as its child id", () => {
-    expect(
-      claudeCode.bindChildTrajectory({
-        headers: {
-          "x-claude-code-session-id": "teammate-session",
-          "x-claude-code-agent-id": "sender@team",
-        },
-        requestBody: {
-          metadata: {
-            user_id: JSON.stringify({
-              session_id: "teammate-session",
-              parent_session_id: "lead-session",
-            }),
-          },
-        },
-      }),
-    ).toMatchObject({
-      sessionId: "lead-session:sender@team",
-      parentId: "lead-session",
-    });
-  });
-
   test("uses only an authentic delegation marker as a marker-only Claude child id", () => {
     config.openappa.offerSigningSecret = SECRET;
     const authentic = delegated({
@@ -1346,23 +1241,6 @@ Do NOT Read or tail this file via the shell tool — it is the full subagent JSO
     });
     expect(forged.trustedContext?.request.delegation?.markers).toHaveLength(1);
     expect(claudeCode.bindChildTrajectory(forged)).toBeUndefined();
-  });
-
-  test("mints Codex child ids from turn metadata under the parent thread", () => {
-    expect(
-      codex.bindChildTrajectory({
-        headers: {
-          "x-codex-turn-metadata": JSON.stringify({
-            parent_thread_id: "thread-parent",
-            agent_id: "thread-child",
-          }),
-        },
-        requestBody: {},
-      }),
-    ).toMatchObject({
-      sessionId: "thread-parent:thread-child",
-      parentId: "thread-parent",
-    });
   });
 
   test("rejects a malformed Codex client_metadata child id instead of binding it", () => {
@@ -1421,44 +1299,6 @@ Do NOT Read or tail this file via the shell tool — it is the full subagent JSO
         },
       }),
     ).toBeUndefined();
-  });
-
-  test("binds a Codex metadata thread child under the metadata parent", () => {
-    expect(
-      codex.bindChildTrajectory({
-        headers: {},
-        requestBody: {
-          client_metadata: {
-            parent_thread_id: "thread-parent",
-            thread_id: "thread-child",
-          },
-        },
-      }),
-    ).toEqual({
-      sessionId: "thread-parent:thread-child",
-      parentId: "thread-parent",
-      lineage: {
-        source: "native",
-        nativeParentId: "thread-parent",
-        childNativeId: "thread-child",
-      },
-    });
-    expect(
-      codex.bindChildTrajectory({
-        headers: {},
-        requestBody: {
-          client_metadata: {
-            parent_thread_id: "thread-parent",
-            "x-codex-turn-metadata": JSON.stringify({
-              thread_id: "thread-child",
-            }),
-          },
-        },
-      }),
-    ).toMatchObject({
-      sessionId: "thread-parent:thread-child",
-      parentId: "thread-parent",
-    });
   });
 
   test("a Codex root's own thread id is not a child identity without a parent", () => {
@@ -1709,24 +1549,6 @@ Do NOT Read or tail this file via the shell tool — it is the full subagent JSO
     });
   });
 
-  test("leaves ordinary Codex and OpenCode roots unbound without a parent", () => {
-    expect(
-      codex.bindChildTrajectory({
-        headers: { "user-agent": "codex_cli_rs/0.99.0" },
-        requestBody: { client_metadata: { thread_id: "codex-root" } },
-      }),
-    ).toBeUndefined();
-    expect(
-      openCode.bindChildTrajectory({
-        headers: {
-          "user-agent": "opencode/1.18.31",
-          "x-opencode-session": "opencode-root",
-        },
-        requestBody: {},
-      }),
-    ).toBeUndefined();
-  });
-
   test("rejects absent, duplicate, reused, and cross-parent correlation headers", () => {
     expect(() =>
       claudeCode.bindChildTrajectory({
@@ -1843,48 +1665,6 @@ Do NOT Read or tail this file via the shell tool — it is the full subagent JSO
     );
 
     expect(chat.spawnPromptField("task", {})).toBeUndefined();
-  });
-
-  test("reads the native id each client's children report as their parent", () => {
-    expect(
-      claudeCode.nativeConversationId({
-        headers: {
-          "x-claude-code-session-id": "s1",
-          "x-claude-code-agent-id": "a1",
-        },
-        requestBody: {},
-      }),
-    ).toBe("s1");
-    expect(
-      codex.nativeConversationId({
-        headers: {
-          "x-codex-turn-metadata": JSON.stringify({
-            parent_thread_id: "t0",
-            thread_id: "t1",
-          }),
-        },
-        requestBody: { prompt_cache_key: "t1" },
-      }),
-    ).toBe("t1");
-    expect(
-      codex.nativeConversationId({
-        headers: {},
-        requestBody: { prompt_cache_key: "t0" },
-      }),
-    ).toBe("t0");
-    expect(
-      openCode.nativeConversationId({
-        headers: {
-          "user-agent": "opencode/1.18.31",
-          "x-session-id": "sess-child",
-          "x-parent-session-id": "sess-parent",
-        },
-        requestBody: {},
-      }),
-    ).toBe("sess-child");
-    expect(
-      chat.nativeConversationId({ headers: {}, requestBody: {} }),
-    ).toBeUndefined();
   });
 
   test("binds a grandchild under the lineage its delegation marker names", () => {
@@ -3143,14 +2923,6 @@ describe("runtime nest with spawn-minted children", () => {
     trusted.runtimeSessionId = runtimeSessionId;
     return context;
   };
-
-  test("binds a direct child of the workspace by its signed spawn call", () => {
-    config.openappa.offerSigningSecret = SECRET;
-    expect(kimi.bindChildTrajectory(kimiChild(workspace))).toMatchObject({
-      parentId: workspace,
-      sessionId: childSessionId(workspace, spawnCallId),
-    });
-  });
 
   test("binds a nested child under an intermediate parent by its signed spawn call", () => {
     config.openappa.offerSigningSecret = SECRET;

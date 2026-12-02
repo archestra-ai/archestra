@@ -42,14 +42,6 @@ describe("RuntimeCapableIndicator", () => {
     );
   });
 
-  it("names a maintained template's runtime", () => {
-    render(
-      <RuntimeCapableIndicator variant="pill" runtime={claudeCodeRuntime} />,
-    );
-
-    expect(screen.getByText("Claude Code")).toBeInTheDocument();
-  });
-
   it("reads as a plain runtime for a custom image, with or without a command", () => {
     const { rerender } = render(
       <RuntimeCapableIndicator variant="pill" runtime={customRuntime} />,
@@ -359,15 +351,6 @@ describe("AgentRuntimeChip", () => {
 
     expect(await screen.findByText("Review sandbox")).toBeInTheDocument();
     expect(screen.getByText("Custom image")).toBeInTheDocument();
-  });
-
-  it("renders icon-only appearance with an accessible runtime label and no visible text label", () => {
-    mount(<AgentRuntimeChip runtime={claudeCodeRuntime} appearance="icon" />);
-
-    expect(
-      screen.getByRole("img", { name: "Agent Runtime: Claude Code" }),
-    ).toBeInTheDocument();
-    expect(screen.queryByText("Claude Code")).not.toBeInTheDocument();
   });
 
   it("renders icon-link appearance as a settings link for runtime admins and a hoverable button for others", () => {

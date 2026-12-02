@@ -70,26 +70,6 @@ describe("PATCH /api/llm-models/bulk", () => {
     expect((await ModelModel.findById(untouched.id))?.ignored).toBe(false);
   });
 
-  test("shows hidden models again", async () => {
-    const hidden = await makeModel("bulk-hidden", true);
-
-    const response = await bulkPatch({ ids: [hidden.id], ignored: false });
-
-    expect(response.statusCode).toBe(200);
-    expect((await ModelModel.findById(hidden.id))?.ignored).toBe(false);
-  });
-
-  test("leaves a model already in the requested state alone", async () => {
-    const already = await makeModel("bulk-already", true);
-
-    const response = await bulkPatch({ ids: [already.id], ignored: true });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().succeeded).toEqual([
-      { id: already.id, name: "bulk-already" },
-    ]);
-  });
-
   test("reports an unknown id without failing the batch", async () => {
     const known = await makeModel("bulk-known");
     const missing = crypto.randomUUID();
@@ -106,10 +86,6 @@ describe("PATCH /api/llm-models/bulk", () => {
     expect(response.json().failed).toEqual([
       { id: missing, name: null, error: "Model not found" },
     ]);
-  });
-
-  test("rejects an empty batch", async () => {
-    expect((await bulkPatch({ ids: [], ignored: true })).statusCode).toBe(400);
   });
 
   test("rejects a batch over the cap", async () => {

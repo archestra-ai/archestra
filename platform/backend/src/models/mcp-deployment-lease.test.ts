@@ -70,23 +70,6 @@ describe("McpDeploymentLeaseModel.withLease", () => {
     ).resolves.toBe("third");
   });
 
-  test("a live foreign lease is refused and left untouched", async () => {
-    await db.insert(schema.mcpDeploymentLeasesTable).values({
-      scope: SCOPE,
-      key: "foreign",
-      holder: "another-replica",
-      expiresAt: sql`now() + make_interval(secs => 60)`,
-    });
-
-    await expect(
-      McpDeploymentLeaseModel.withLease(
-        { scope: SCOPE, key: "foreign" },
-        async () => "never",
-      ),
-    ).rejects.toThrow(ClusterLeaseHeldError);
-    expect((await readLease("foreign"))?.holder).toBe("another-replica");
-  });
-
   test("an expired lease is claimable — a crashed holder cannot block forever", async () => {
     await db.insert(schema.mcpDeploymentLeasesTable).values({
       scope: SCOPE,

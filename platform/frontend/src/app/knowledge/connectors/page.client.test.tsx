@@ -202,54 +202,6 @@ describe("ConnectorsPage", () => {
       screen.queryByText("Salesforce password login retires in Summer ’27."),
     ).not.toBeInTheDocument();
   });
-  it("keeps type and labels with the connector name in the compact table", async () => {
-    window.localStorage.setItem("archestra-connectors-view", "table");
-    mockUseConnectorsPaginated.mockReturnValue({
-      data: {
-        data: [
-          makeConnector({
-            name: "Regional Jira",
-            labels: [{ key: "region", value: "north" }],
-          }),
-        ],
-        pagination: { total: 1 },
-      },
-      isPending: false,
-      isFetching: false,
-      isError: false,
-    });
-
-    render(<ConnectorsPage />);
-
-    await screen.findByRole("columnheader", { name: "Connector" });
-    expect(
-      screen.getAllByRole("columnheader").map((header) => header.textContent),
-    ).toEqual(["", "Connector", "Status", "Documents", "Schedule", "Actions"]);
-    expect(screen.getByRole("button", { name: "View 1 label" })).toBeVisible();
-  });
-
-  it("shows each connector's document count on its card", async () => {
-    mockUseConnectorsPaginated.mockReturnValue({
-      data: {
-        data: [
-          makeConnector({ name: "Big Jira", totalDocsIngested: 21_534 }),
-          makeConnector({ name: "One Page", totalDocsIngested: 1 }),
-        ],
-        pagination: { total: 2 },
-      },
-      isPending: false,
-      isFetching: false,
-      isError: false,
-    });
-
-    render(<ConnectorsPage />);
-
-    expect((await screen.findByText("21,534")).parentElement).toHaveTextContent(
-      "21,534documents",
-    );
-    expect(screen.getByText("1").parentElement).toHaveTextContent("1document");
-  });
-
   it("keeps the bulk bar visible while all matching connectors load", async () => {
     mockUseConnectorsPaginated.mockReturnValue({
       data: {

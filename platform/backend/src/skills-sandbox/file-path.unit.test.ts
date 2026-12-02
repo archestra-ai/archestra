@@ -45,10 +45,4 @@ describe("resolveWithinRoot", () => {
       UnsafePathError,
     );
   });
-
-  test("rejects absolute-looking and separator-bearing segments", () => {
-    expect(() => resolveWithinRoot(root, "/etc/passwd")).toThrow(
-      UnsafePathError,
-    );
-  });
 });

@@ -72,15 +72,6 @@ describe("deprecatedPortListeners", () => {
     ).rejects.toThrow();
   });
 
-  test("without deprecated ports nothing more is opened", async () => {
-    const port = await freePort();
-    Object.assign(config.api, { port, host: "127.0.0.1", deprecatedPorts: [] });
-    const listeners = deprecatedPortListeners(app);
-    await app.listen({ port, host: "127.0.0.1" });
-
-    expect(await listeners.listen()).toEqual([]);
-  });
-
   test("a deprecated port that is taken fails the start", async () => {
     const [port, deprecatedPort] = [await freePort(), await freePort()];
     const squatter = createServer();

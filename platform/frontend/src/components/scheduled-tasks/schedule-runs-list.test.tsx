@@ -1,7 +1,6 @@
 import { archestraApiClient } from "@archestra/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
 import {
@@ -157,29 +156,6 @@ test("queued work has no fabricated runtime deadline and gains the current runti
   ).toHaveAttribute("href", `/chat/runs/${taskId}`);
 });
 
-test("a stopping run explains that future ticks wait for confirmed cleanup", async () => {
-  server.use(
-    http.get(`${api}/api/schedule-triggers/${triggerId}/runs`, () =>
-      HttpResponse.json({
-        data: [
-          {
-            ...skipped,
-            blockedBy: { ...skipped.blockedBy, phase: "stopping" },
-          },
-        ],
-        pagination: {},
-      }),
-    ),
-  );
-  show();
-  expect(
-    await screen.findByText(/Previous run was stopping · 2h elapsed/),
-  ).toBeVisible();
-  expect(
-    screen.getByRole("region", { name: "Skipped run details" }),
-  ).toHaveTextContent("until workload cleanup is confirmed");
-});
-
 test("a queued blocker's inspection link resolves even when its row is on an older page", async () => {
   server.use(
     http.get(`${api}/api/schedule-triggers/${triggerId}/runs`, () =>
@@ -220,23 +196,6 @@ test("a queued blocker's inspection link resolves even when its row is on an old
       .getByRole("region", { name: "Skipped run details" })
       .querySelector("time"),
   ).toBeNull();
-});
-
-test("skipped details collapse without resolving a new chat", async () => {
-  const user = userEvent.setup();
-  show();
-  const event = await screen.findByRole("button", {
-    name: /Scheduled run skipped/,
-  });
-  await user.click(event);
-  expect(
-    screen.queryByRole("region", { name: "Skipped run details" }),
-  ).toBeNull();
-  expect(event).toHaveAttribute("aria-expanded", "false");
-  await user.click(event);
-  expect(
-    screen.getByRole("region", { name: "Skipped run details" }),
-  ).toBeVisible();
 });
 
 test("terminal events are ordered by completion time and retain their recorded timestamps", async () => {

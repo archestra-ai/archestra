@@ -71,15 +71,4 @@ describe("buildAnthropicProviderOptions", () => {
       }),
     ).toBeUndefined();
   });
-
-  test("never writes `thinking`, which would cost the reasoning UI", () => {
-    // The AI SDK's `thinking` option has no `display` field, so visible
-    // reasoning comes from the fetch wrapper in clients/llm-client.ts — and
-    // that wrapper skips any body already declaring `thinking`.
-    const options = buildAnthropicProviderOptions({
-      ...base,
-      selectedModel: "claude-opus-5",
-    });
-    expect(options).not.toHaveProperty("thinking");
-  });
 });

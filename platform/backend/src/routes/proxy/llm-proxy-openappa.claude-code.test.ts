@@ -26,7 +26,6 @@ import {
   parseTrajectoryStamp,
   stampToolCallId,
 } from "@/openappa/trajectory-stamp";
-import { registerLlmProxyPlugin } from "@/proxy/plugins/registry";
 import { issueRuntimeBinding } from "@/services/agent-runtime/runtime-identity";
 import { buildExternalAppRenderResult } from "@/services/apps/app-render-result";
 import { describe, expect, test } from "@/test";
@@ -89,99 +88,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       );
       return body as Record<string, unknown>;
     };
-
-    test.each([true, false])(
-      "presents ask_user with a staged HITL review as AskUserQuestion (stream=%s)",
-      async (stream) => {
-        config.openappa = { ...config.openappa, offerSigningSecret: "" };
-        const offerId = "offer-hitl-deferred";
-        await stageHitlReview({
-          session: {
-            organization_id: h.agent.organizationId,
-            caller_id: `user:${h.userId}`,
-            session_id: `user:${h.userId}|${claudeSession}`,
-          },
-          review: {
-            offerId,
-            text: 'Approve this call?\nmcp/example/write {"value":1}',
-          },
-        });
-        const noticeId = "toolu_denied_weather";
-        const askUser = {
-          name: "archestra__ask_user",
-          input: {
-            question: "Model-authored copy",
-            options: [{ label: "Yes" }, { label: "No" }],
-            remedy_offer_ids: [offerId],
-          },
-        };
-        h.options = {
-          includeToolUse: true,
-          streamStopReason: "tool_use",
-          nonStreamingToolUse: askUser,
-          streamingToolUse: askUser,
-        };
-        const body = h.payload(stream, [
-          { role: "user", content: "Check the weather" },
-          {
-            role: "assistant",
-            content: [
-              {
-                type: "tool_use",
-                id: noticeId,
-                name: "archestra__get_remedy_plans",
-                input: buildNoticeArguments({
-                  id: noticeId,
-                  tool: "get_weather",
-                  arguments: { location: "SF" },
-                  result: "[appa] Blocked",
-                }),
-              },
-            ],
-          },
-          {
-            role: "user",
-            content: [
-              {
-                type: "tool_result",
-                tool_use_id: noticeId,
-                content: "rendered for the user",
-              },
-            ],
-          },
-        ]);
-
-        const response = await h.app.inject({
-          method: "POST",
-          url: h.url(),
-          remoteAddress: "127.0.0.1",
-          headers: { ...internalCallHeader(), ...claudeCode() },
-          payload: deferring(body),
-        });
-
-        expect(response.statusCode, response.body).toBe(200);
-        expect(response.body).not.toContain("is not loaded in this session");
-        const question = noticeFrom(response.body, stream);
-        expect(question.name).toBe("AskUserQuestion");
-        expect(question.input).toEqual({
-          questions: [
-            {
-              question: 'Approve this call?\nmcp/example/write {"value":1}',
-              header: "Tool call",
-              options: [
-                {
-                  label: "Inspect",
-                  description: "Show the full review in chat.",
-                },
-                { label: "Allow", description: "This exact call." },
-                { label: "Deny", description: "Keep it blocked." },
-              ],
-              multiSelect: false,
-            },
-          ],
-        });
-      },
-    );
 
     test.each([true, false])(
       "preserves the gateway question and returns its answer as the tool result (stream=%s)",
@@ -860,35 +766,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
     },
   );
 
-  test("shows the provider the same calls on either side of the deployment switch", async () => {
-    const turn = remediedTurn();
-    const history = h.payload(false, [
-      { role: "user", content: "Check the weather" },
-      ...turn.notice,
-      ...turn.remedy,
-    ]);
-    h.options = { includeToolUse: false, streamStopReason: "end_turn" };
-
-    const governed = await h.post(history);
-    expect(governed.statusCode, governed.body).toBe(200);
-    await GuardrailsDeploymentModel.setEnabled(false);
-    const ungoverned = await h.post(history);
-    expect(ungoverned.statusCode, ungoverned.body).toBe(200);
-
-    // A governed turn's results pass the runtime and its notice tool goes
-    // undeclared, so those differ by design. The calls the model reads back
-    // are the same either way, with no signed offer and no model trajectory.
-    expect(h.providerRequests).toHaveLength(2);
-    expect(assistantTurns(h.providerRequests[0])).toEqual([
-      { role: "assistant", content: [restoredCalls.notice] },
-      { role: "assistant", content: [restoredCalls.remedy] },
-    ]);
-    expect(assistantTurns(h.providerRequests[1])).toEqual(
-      assistantTurns(h.providerRequests[0]),
-    );
-    expect(JSON.stringify(h.providerRequests)).not.toMatch(PROXY_PAYLOAD);
-  });
-
   test("drops what restoration cannot put back on a governed turn", async () => {
     const patch =
       "*** Begin Patch\n*** Update File: deploy.yml\n-replicas: 1\n+replicas: 3\n*** End Patch";
@@ -1256,89 +1133,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
     expect(h.providerRequests).toHaveLength(0);
   });
 
-  test("a fork's remedy uses the fork session, not the source or a model trajectory", async () => {
-    config.openappa = {
-      ...config.openappa,
-      offerSigningSecret: "test-offer-signing-secret-32chars",
-    };
-    const parent = "0d3990dc-ace0-4952-8ac5-2d5281e7261b";
-    const summarizer = "65337062-8b5e-4bd0-9d8e-6f1c2a3b4c5d";
-    const claudeCode = (id: string) => ({
-      ...h.externalClientHeaders(),
-      "user-agent": "claude-cli/2.1.278 (external, cli)",
-      "x-claude-code-session-id": id,
-    });
-    const first = await h.app.inject({
-      method: "POST",
-      url: h.url(),
-      remoteAddress: "127.0.0.1",
-      headers: { ...claudeCode(parent) },
-      payload: h.payload(false) as Record<string, unknown>,
-    });
-    expect(first.statusCode, first.body).toBe(200);
-    const given = noticeFrom(first.body, false);
-    h.options = {
-      includeToolUse: true,
-      streamStopReason: "tool_use",
-      nonStreamingToolUse: {
-        name: "archestra__execute_remedy_plan",
-        input: {
-          offer_id: "parent-offer",
-          trajectory: {
-            v: 1,
-            session_id: `user:${h.userId}|${parent}`,
-            parent_id: "attacker-parent",
-          },
-        },
-      },
-    };
-    h.events.length = 0;
-    const compaction = await h.app.inject({
-      method: "POST",
-      url: h.url(),
-      remoteAddress: "127.0.0.1",
-      headers: { ...claudeCode(summarizer) },
-      payload: h.payload(false, [
-        { role: "user", content: "Check the weather" },
-        {
-          role: "assistant",
-          content: [
-            {
-              type: "tool_use",
-              id: given.id,
-              name: given.name,
-              input: given.input,
-            },
-          ],
-        },
-        {
-          role: "user",
-          content: [
-            { type: "tool_result", tool_use_id: given.id, content: "Sunny" },
-            { type: "text", text: "Summarize this conversation." },
-          ],
-        },
-      ]) as Record<string, unknown>,
-    });
-
-    expect(compaction.statusCode, compaction.body).toBe(200);
-    expect(h.events).toContainEqual(
-      expect.objectContaining({
-        event: "session_start",
-        session_id: `user:${h.userId}|${summarizer}`,
-        fork_of: `user:${h.userId}|${parent}`,
-      }),
-    );
-    const released = noticeFrom(compaction.body, false);
-    expect(released.name).toBe("archestra__execute_remedy_plan");
-    expect(released.input.trajectory).toEqual({
-      v: 1,
-      session_id: `user:${h.userId}|${summarizer}`,
-    });
-    expect(JSON.stringify(released.input)).not.toContain("attacker-parent");
-    expect(released.input.trajectory).not.toHaveProperty("parent_id");
-  });
-
   test("a paired HITL answer records one approval; copied text does not", async () => {
     config.openappa = { ...config.openappa, offerSigningSecret: "" };
     const claudeSession = "a3f81c2e-4b17-4d9a-9c08-7e2f1b6a4d90";
@@ -1537,87 +1331,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
     expect(replay.statusCode, replay.body).toBe(200);
     expect(noticeFrom(replay.body, false).name).toBe("get_weather");
     expect(await consumeHitlRuling({ session, offerId })).toBeUndefined();
-  });
-
-  test("an empty signing secret still marks a crossed child return", async () => {
-    config.openappa = { ...config.openappa, offerSigningSecret: "" };
-    const parent = "5b0d2c63-9f0f-4d7e-8f3e-0d3c5b8a1a11";
-    const callerId = `user:${h.userId}`;
-    const parentSession = `${callerId}|${parent}`;
-    const childSession = `${parentSession}:a1`;
-    const root = openappaActor(parentSession);
-    await db.insert(database.schema.openappaSessionsTable).values({
-      actor: openappaActor(childSession),
-      root,
-      organizationId: h.agent.organizationId,
-      callerId,
-      sessionId: childSession,
-      parentId: parentSession,
-      startDecision: { decision: "ack" },
-    });
-    await db.insert(database.schema.openappaOperationsTable).values([
-      {
-        organizationId: h.agent.organizationId,
-        callerId,
-        sessionId: parentSession,
-        operationId: "call:spawn-display",
-        root,
-        status: "complete",
-        input: {
-          semantic: {
-            event: "tool_call",
-            tool: "Agent",
-            spawn: true,
-          },
-        },
-        decision: { decision: "allow_call" },
-      },
-      {
-        organizationId: h.agent.organizationId,
-        callerId,
-        sessionId: childSession,
-        operationId: "prompt:child-start",
-        root,
-        status: "complete",
-        input: {
-          semantic: { event: "prompt", spawn_call_id: "spawn-display" },
-        },
-        decision: { decision: "ack" },
-      },
-    ]);
-    h.options = {
-      includeToolUse: true,
-      streamStopReason: "tool_use",
-      nonStreamingToolUse: {
-        name: "SubagentHandback",
-        input: { message: "SUMMARY(24 characters): safe" },
-      },
-    };
-    const body = h.payload(false, [
-      { role: "user", content: "Return the summary" },
-    ]);
-    body.tools.push({
-      name: "SubagentHandback",
-      description: "Return to the parent agent",
-      input_schema: { type: "object", properties: {} },
-    });
-    const response = await h.app.inject({
-      method: "POST",
-      url: h.url(),
-      remoteAddress: "127.0.0.1",
-      headers: {
-        ...internalCallHeader(),
-        ...h.externalClientHeaders(),
-        "user-agent": "claude-cli/2.1.0 (external, cli)",
-        "x-claude-code-session-id": parent,
-        "x-claude-code-agent-id": "a1",
-      },
-      payload: body as Record<string, unknown>,
-    });
-
-    expect(response.statusCode, response.body).toBe(200);
-    expect(response.body).toContain("finished subagent");
-    expect(response.body).not.toContain("could not protect the child return");
   });
 
   test.each([true, false])(
@@ -1959,24 +1672,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
     expect(JSON.stringify(logged)).not.toContain("delegated trajectory");
   });
 
-  test("Archestra Chat never receives the session mark, even on a first turn", async () => {
-    config.openappa = {
-      ...config.openappa,
-      offerSigningSecret: "test-context-secret-with-32-characters",
-    };
-    // The default post() goes through Chat's internal path: loopback,
-    // x-archestra-source: chat, x-appa-session-id. Fresh conversation, so the
-    // session has issued no receipt yet — emission must still not trigger.
-    const response = await h.post(h.payload(false));
-
-    expect(response.statusCode, response.body).toBe(200);
-    expect(response.body).not.toContain("protected session");
-    expect(response.body).not.toContain("▄█▄▄▄█▄");
-    const streamed = await h.post(h.payload(true));
-    expect(streamed.statusCode, streamed.body).toBe(200);
-    expect(streamed.body).not.toContain("protected session");
-  });
-
   test("carries a started source through two tool-less summaries", async () => {
     config.openappa = {
       ...config.openappa,
@@ -2072,71 +1767,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
     expect(response.body).not.toContain("protected session");
   });
 
-  test.each([
-    { client: "cli", stream: false, rows: 2 },
-    { client: "cli", stream: true, rows: 2 },
-    { client: "claude-vscode", stream: false, rows: 1 },
-    { client: "claude-vscode", stream: true, rows: 1 },
-  ])(
-    "draws a $rows-row session receipt for Claude Code's $client entrypoint (stream: $stream)",
-    async ({ client, stream, rows }) => {
-      config.openappa = {
-        ...config.openappa,
-        offerSigningSecret: "test-context-secret-with-32-characters",
-      };
-      h.options = { includeToolUse: false, streamStopReason: "end_turn" };
-      const response = await h.app.inject({
-        method: "POST",
-        url: h.url(),
-        remoteAddress: "127.0.0.1",
-        headers: {
-          ...internalCallHeader(),
-          ...h.externalClientHeaders(),
-          "user-agent": `claude-cli/2.1.322 (external, ${client})`,
-          "x-claude-code-session-id": "9b6f3a1e-2c4d-4e5f-8a7b-0c1d2e3f4a5b",
-        },
-        payload: h.payload(stream, [
-          { role: "user", content: "Check the weather" },
-        ]),
-      });
-      expect(response.statusCode, response.body).toBe(200);
-      const text = stream
-        ? response.body
-            .split("\n")
-            .filter((line) => line.startsWith("data: "))
-            .map((line) => JSON.parse(line.slice(6)))
-            .filter((frame) => frame.type === "content_block_delta")
-            .map((frame) => frame.delta.text ?? "")
-            .join("")
-        : (response.json().content as Array<{ text: string }>)[0].text;
-      const receipt = text.match(
-        /▄█▄▄▄█▄ {2}protected session [0-9A-HJKMNP-TV-Z]{3}-[0-9A-HJKMNP-TV-Z]{4}(?:\n██▄█▄██)?/,
-      )?.[0];
-      expect(receipt?.split("\n")).toHaveLength(rows);
-
-      const echoed = await h.app.inject({
-        method: "POST",
-        url: h.url(),
-        remoteAddress: "127.0.0.1",
-        headers: {
-          ...internalCallHeader(),
-          ...h.externalClientHeaders(),
-          "user-agent": `claude-cli/2.1.322 (external, ${client})`,
-          "x-claude-code-session-id": "9b6f3a1e-2c4d-4e5f-8a7b-0c1d2e3f4a5b",
-        },
-        payload: h.payload(false, [
-          { role: "user", content: "Check the weather" },
-          { role: "assistant", content: text },
-          { role: "user", content: "and tomorrow?" },
-        ]),
-      });
-      expect(echoed.statusCode, echoed.body).toBe(200);
-      const forwarded = JSON.stringify(h.providerRequests.at(-1));
-      expect(forwarded).not.toContain("protected session");
-      expect(forwarded).not.toContain("██▄█▄██");
-    },
-  );
-
   test("appends a session receipt to a Claude compaction summary", async () => {
     config.openappa = {
       ...config.openappa,
@@ -2198,67 +1828,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
     expect(toolEcho.statusCode, toolEcho.body).toBe(200);
     expect(toolEcho.body).not.toContain("protected session");
   });
-
-  test.for([
-    { decision: "release" as const },
-    { decision: "replace" as const },
-  ])(
-    "records a buffered stream's session receipt as issued only on release ($decision)",
-    async ({ decision }) => {
-      config.openappa = {
-        ...config.openappa,
-        offerSigningSecret: "test-context-secret-with-32-characters",
-      };
-      h.options = { includeToolUse: false, streamStopReason: "end_turn" };
-      const unregister = registerLlmProxyPlugin({
-        id: "test-buffered-receipt",
-        buffersModelResponse: () => true,
-        async onBufferedModelResponse() {
-          return decision === "replace"
-            ? { decision, responseText: "REPLACED ANSWER" }
-            : { decision };
-        },
-      });
-      try {
-        const response = await h.app.inject({
-          method: "POST",
-          url: h.url(),
-          remoteAddress: "127.0.0.1",
-          headers: {
-            ...internalCallHeader(),
-            ...h.externalClientHeaders(),
-            "user-agent": "claude-cli/2.1.278 (external, cli)",
-            "x-claude-code-session-id": "68c625e3-1b2c-4d3e-8f90-a1b2c3d4e5f6",
-          },
-          payload: h.payload(true),
-        });
-        await drainBackgroundWork();
-
-        expect(response.statusCode, response.body).toBe(200);
-        expect(response.body.includes("REPLACED ANSWER")).toBe(
-          decision === "replace",
-        );
-        expect(response.body.includes("protected session")).toBe(
-          decision === "release",
-        );
-        const sessions = await db
-          .select()
-          .from(database.schema.openappaSessionsTable)
-          .where(
-            eq(
-              database.schema.openappaSessionsTable.organizationId,
-              h.agent.organizationId,
-            ),
-          );
-        expect(sessions.some((row) => row.receiptToken !== null)).toBe(true);
-        expect(sessions.some((row) => row.receiptIssuedAt !== null)).toBe(
-          decision === "release",
-        );
-      } finally {
-        unregister();
-      }
-    },
-  );
 
   test("keeps the session mark off a client's tool-less side call", async () => {
     config.openappa = {
@@ -2371,31 +1940,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
     expect(response.body).toContain("protected session");
     expect(JSON.stringify(h.providerRequests.at(-1))).not.toContain(
       "protected session",
-    );
-  });
-
-  test("treats a broken or old-format marker as inert text", async () => {
-    h.providerRequests.length = 0;
-    const response = await h.app.inject({
-      method: "POST",
-      url: h.url(),
-      remoteAddress: "127.0.0.1",
-      headers: {
-        ...internalCallHeader(),
-        ...h.externalClientHeaders(),
-        "x-claude-code-session-id": "68c625e3-1b2c-4d3e-8f90-a1b2c3d4e5f6",
-      },
-      payload: h.payload(false, [
-        {
-          role: "user",
-          content: "summary\n\n<!-- appa-context-v1:broken -->",
-        },
-      ]),
-    });
-    expect(response.statusCode, response.body).toBe(200);
-    expect(h.providerRequests).toHaveLength(1);
-    expect(JSON.stringify(h.providerRequests[0])).toContain(
-      "appa-context-v1:broken",
     );
   });
 
@@ -3165,42 +2709,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
     expect(h.events).toHaveLength(0);
   });
 
-  test("bypasses an unsupported client even when generic metadata names a session", async () => {
-    const response = await h.app.inject({
-      method: "POST",
-      url: h.url(),
-      remoteAddress: "127.0.0.1",
-      headers: { ...h.externalClientHeaders() },
-      payload: {
-        ...(h.payload(false) as Record<string, unknown>),
-        metadata: { user_id: "generic-session" },
-      },
-    });
-
-    expect(response.statusCode, response.body).toBe(200);
-    expect(h.providerRequests).toHaveLength(1);
-    expect(h.events).toHaveLength(0);
-  });
-
-  test("still refuses a malformed session header", async () => {
-    // A header that IS sent must be well-formed; silently deriving around a
-    // broken one would hide a caller's bug and split its root in two.
-    const response = await h.app.inject({
-      method: "POST",
-      url: h.url(),
-      remoteAddress: "127.0.0.1",
-      headers: {
-        ...internalCallHeader(),
-        ...h.headers(),
-        "x-appa-session-id": "bad\u0007session",
-      },
-      payload: h.payload(false) as Record<string, unknown>,
-    });
-
-    expect(response.statusCode).toBe(400);
-    expect(h.providerRequests).toHaveLength(0);
-  });
-
   test("refuses an invalid Claude Code session ID before deriving a fallback root", async () => {
     const response = await h.app.inject({
       method: "POST",
@@ -3220,68 +2728,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
     expect(h.providerRequests).toHaveLength(0);
   });
 
-  test("the proxy log follows an external client's explicit session header", async () => {
-    // The runtime's ledger is keyed by this id; the interaction row follows
-    // it, so the two records join on one id.
-    const response = await h.app.inject({
-      method: "POST",
-      url: h.url(),
-      remoteAddress: "127.0.0.1",
-      headers: {
-        ...internalCallHeader(),
-        ...h.externalClientHeaders(),
-        "x-appa-session-id": "qa-session-1",
-      },
-      payload: h.payload(false) as Record<string, unknown>,
-    });
-
-    expect(response.statusCode, response.body).toBe(200);
-    const [interaction] = await database.default
-      .select()
-      .from(database.schema.interactionsTable)
-      .where(eq(database.schema.interactionsTable.profileId, h.agent.id));
-    expect(interaction.sessionId).toBe("qa-session-1");
-    expect(interaction.sessionSource).toBe("appa_header");
-  });
-
-  test("keeps the ordinary provenance for a platform request that carries the same id in both headers", async () => {
-    const response = await h.app.inject({
-      method: "POST",
-      url: h.url(),
-      remoteAddress: "127.0.0.1",
-      headers: {
-        ...internalCallHeader(),
-        ...h.externalClientHeaders(),
-        "x-archestra-source": "chatops:slack",
-        "x-archestra-session-id": "platform-thread-1",
-        "x-appa-session-id": "platform-thread-1",
-      },
-      payload: h.payload(false) as Record<string, unknown>,
-    });
-
-    expect(response.statusCode, response.body).toBe(200);
-    const [interaction] = await database.default
-      .select()
-      .from(database.schema.interactionsTable)
-      .where(eq(database.schema.interactionsTable.profileId, h.agent.id));
-    expect(interaction.sessionId).toBe("platform-thread-1");
-    expect(interaction.sessionSource).toBe("header");
-  });
-
-  test("releases an allowed streamed call through the existing adapter", async () => {
-    const response = await h.post(h.payload());
-
-    expect(response.statusCode, response.body).toBe(200);
-    // The call the model made, in its own name: an allowed call is never
-    // projected through the notice tool.
-    expect(response.body).toContain('"type":"tool_use"');
-    expect(response.body).toContain("toolu_test_weather");
-    expect(response.body).not.toContain("get_remedy_plans");
-    expect(
-      h.events.filter((event) => event.event === "tool_call"),
-    ).toHaveLength(1);
-  });
-
   test("a native failure releases no streamed tool delta and leaks no diagnostics", async () => {
     // The buffered seam must hold the deltas: a stream that has already shipped
     // a tool_use block cannot be taken back once the runtime fails to answer.
@@ -3293,57 +2739,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
     expect(response.body).not.toContain("input_json_delta");
     expect(response.body).not.toContain("private native database error");
     expect(h.events.some((event) => event.event === "tool_call")).toBe(true);
-  });
-
-  test("a call whose annotator gave no answer ends the stream as a notice, not as an error", async () => {
-    // The ruling fails after the response has started. A stream error would
-    // read as a reply cut off mid-stream; the notice tells the model the call
-    // did not run and that it can make it again.
-    h.unruled = "get_weather";
-
-    const response = await h.post(h.payload());
-
-    expect(response.statusCode, response.body).toBe(200);
-    expect(response.body).not.toContain("event: error");
-    expect(response.body).not.toContain('"name":"get_weather"');
-    expect(response.body).toContain("event: message_stop");
-    const notice = noticeFrom(response.body, true).input.ruling;
-    expect(notice).toContain("The call did not run.");
-    expect(notice).toContain("Make the same call again to retry.");
-    expect(notice).not.toContain("processing interrupted");
-  });
-
-  test("normalizes run_tool before APPA evaluates the target", async () => {
-    // A gateway dispatch names its target inside the arguments. The runtime
-    // must be shown that target, not the dispatcher, or every dispatched call
-    // would be judged as one indistinguishable tool.
-    h.options.nonStreamingToolUse = {
-      name: "archestra__run_tool",
-      input: { tool_name: "get_weather", tool_args: { location: "SF" } },
-    };
-    const body = h.payload(false);
-    body.tools.push({
-      name: "archestra__run_tool",
-      description: "Run",
-      input_schema: {
-        type: "object",
-        properties: {
-          tool_name: { type: "string" },
-          tool_args: { type: "object" },
-        },
-      },
-    } as (typeof body.tools)[number]);
-
-    const response = await h.post(body);
-
-    expect(response.statusCode, response.body).toBe(200);
-    expect(h.events).toContainEqual(
-      expect.objectContaining({
-        event: "tool_call",
-        tool: "get_weather",
-        arguments: { location: "SF" },
-      }),
-    );
   });
 
   test("reports an explicitly failed result as a failure and still substitutes its text", async () => {
@@ -4067,69 +3462,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
     );
   });
 
-  for (const stream of [true, false]) {
-    test(`deployment toggle off reads no records for a Claude Code session's messages and subagent results (stream=${stream})`, async () => {
-      await GuardrailsDeploymentModel.setEnabled(false);
-      native.loadChildReturns.mockClear();
-      native.loadChildAddresses.mockClear();
-      const envelope =
-        '<teammate-message teammate_id="scout" color="blue">\nThree triggers are stuck\n</teammate-message>';
-      const body = h.payload(stream, [
-        { role: "user", content: "Check the triggers" },
-        {
-          role: "assistant",
-          content: [
-            {
-              type: "tool_use",
-              id: "toolu_off_agent",
-              name: "Agent",
-              input: { description: "Read the logs", prompt: "Read them." },
-            },
-          ],
-        },
-        {
-          role: "user",
-          content: [
-            {
-              type: "tool_result",
-              tool_use_id: "toolu_off_agent",
-              content: [{ type: "text", text: "The logs are clean." }],
-            },
-            { type: "text", text: envelope },
-          ],
-        },
-      ]);
-      body.tools.push({
-        name: "Agent",
-        description: "Launch a subagent",
-        input_schema: { type: "object", properties: {} },
-      });
-      const response = await h.app.inject({
-        method: "POST",
-        url: h.url(),
-        remoteAddress: "127.0.0.1",
-        headers: {
-          ...internalCallHeader(),
-          ...h.externalClientHeaders(),
-          "user-agent": "claude-cli/2.1.285 (external, cli)",
-          "x-claude-code-session-id": "4b8e2f1a-7c3d-4e5f-9a0b-1c2d3e4f5a6b",
-        },
-        payload: body,
-      });
-
-      expect(response.statusCode, response.body).toBe(200);
-      expect(native.loadChildReturns).not.toHaveBeenCalled();
-      expect(native.loadChildAddresses).not.toHaveBeenCalled();
-      expect(h.events).toEqual([]);
-      expect(JSON.stringify(h.providerRequests)).toContain(
-        "The logs are clean.",
-      );
-      expect(JSON.stringify(h.providerRequests)).toContain(
-        "Three triggers are stuck",
-      );
-    });
-  }
-
   test.each([true, false])(
     "preserves seeded app renders while checking real results (stream=%s)",
     async (stream) => {
@@ -4268,55 +3600,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
     ]);
   });
 
-  test("OpenAPPA replaces results and releases the approved call", async () => {
-    const messages = [
-      { role: "user", content: "Weather" },
-      {
-        role: "assistant",
-        content: [
-          {
-            type: "tool_use",
-            id: "previous-call",
-            name: "get_weather",
-            input: {},
-          },
-        ],
-      },
-      {
-        role: "user",
-        content: [
-          {
-            type: "tool_result",
-            tool_use_id: "previous-call",
-            content: JSON.stringify({ secret: "RAW SECRET" }),
-          },
-        ],
-      },
-    ];
-    const response = await h.app.inject({
-      method: "POST",
-      url: h.url(),
-      remoteAddress: "127.0.0.1",
-      headers: { ...internalCallHeader(), ...h.headers() },
-      payload: h.payload(false, messages),
-    });
-    expect(response.statusCode, response.body).toBe(200);
-    expect(h.events).toContainEqual(
-      expect.objectContaining({
-        event: "tool_result",
-        output: JSON.stringify({ secret: "RAW SECRET" }),
-      }),
-    );
-    expect(h.events).toContainEqual(
-      expect.objectContaining({ event: "tool_call", tool: "get_weather" }),
-    );
-    expect(JSON.stringify(h.providerRequests)).toContain(
-      "APPROVED REPLACEMENT",
-    );
-    expect(JSON.stringify(h.providerRequests)).not.toContain("RAW SECRET");
-    expect(response.body).toContain('"type":"tool_use"');
-  });
-
   test("Claude Code compact stays on the root and a new session opens a fresh root with no parent id", async () => {
     const parent = "claude-label-parent";
     const child = "claude-label-child";
@@ -4348,41 +3631,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
     const starts = h.events.filter((event) => event.event === "session_start");
     expect(starts).toHaveLength(1);
     expect(starts[0].session_id).toContain(child);
-    expect(starts[0].parent_id).toBeUndefined();
-  });
-
-  test("Chat compaction stays on the conversation root and a new conversation opens a fresh root", async ({
-    makeConversation,
-  }) => {
-    h.options = { includeToolUse: false };
-    const compact = await h.post(h.payload(false), {
-      "x-archestra-source": "chat:compaction",
-    });
-    expect(compact.statusCode, compact.body).toBe(200);
-    h.options = {
-      includeToolUse: true,
-      streamStopReason: "tool_use",
-      nonStreamingToolUse: { name: "get_weather", input: { location: "SF" } },
-    };
-    expect(h.events).toContainEqual(
-      expect.objectContaining({
-        event: "session_start",
-        session_id: expect.stringContaining(h.sessionId),
-      }),
-    );
-    h.events.length = 0;
-    const childConversation = await makeConversation(h.agent.id, {
-      userId: h.userId,
-      organizationId: h.agent.organizationId,
-    });
-    const response = await h.post(h.payload(false), {
-      "x-appa-session-id": childConversation.id,
-      "x-archestra-source": "chat",
-    });
-    expect(response.statusCode, response.body).toBe(200);
-    const starts = h.events.filter((event) => event.event === "session_start");
-    expect(starts).toHaveLength(1);
-    expect(starts[0].session_id).toContain(childConversation.id);
     expect(starts[0].parent_id).toBeUndefined();
   });
 

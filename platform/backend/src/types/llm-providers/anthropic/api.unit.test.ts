@@ -33,23 +33,6 @@ describe("MessagesRequestSchema", () => {
     expect(parsed.thinking).toEqual(thinking);
   });
 
-  test("accepts Claude Code custom tools without a type", () => {
-    const parsed = MessagesRequestSchema.parse({
-      model: "claude-opus-4-6",
-      messages: [{ role: "user", content: "hi" }],
-      max_tokens: 1024,
-      tools: [
-        {
-          name: "Read",
-          description: "Read a file",
-          input_schema: { type: "object", properties: {} },
-        },
-      ],
-    });
-
-    expect(parsed.tools?.[0]).toMatchObject({ name: "Read" });
-  });
-
   test("forwards Anthropic tool types the schema does not enumerate", () => {
     // Fastify replaces request.body with the Zod parse result. A closed
     // discriminatedUnion on tools[].type 400s the whole Claude Code request

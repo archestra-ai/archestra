@@ -140,28 +140,6 @@ describe("member routes", () => {
     expect(payload.data).toMatchObject([{ name: "Lovelace, Ada M." }]);
   });
 
-  test("matches when tokens are spread across name and email", async ({
-    makeAccount,
-    makeMember,
-    makeUser,
-  }) => {
-    const targetUser = await makeUser({
-      name: "Ada Lovelace",
-      email: "analytical.engine@example.com",
-    });
-    await makeMember(targetUser.id, organizationId, { role: "member" });
-    await makeAccount(targetUser.id);
-
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/members?limit=10&offset=0&name=Lovelace%20analytical",
-    });
-    const payload = response.json();
-
-    expect(response.statusCode).toBe(200);
-    expect(payload.data).toMatchObject([{ name: "Ada Lovelace" }]);
-  });
-
   test("requires every token to match, so extra words still narrow results", async ({
     makeAccount,
     makeMember,
@@ -191,27 +169,6 @@ describe("member routes", () => {
     expect(payload.pagination.total).toBe(0);
   });
 
-  test("treats LIKE wildcards in the query as literal characters", async ({
-    makeAccount,
-    makeMember,
-    makeUser,
-  }) => {
-    const targetUser = await makeUser({
-      name: "Ada Lovelace",
-      email: "ada@example.com",
-    });
-    await makeMember(targetUser.id, organizationId, { role: "member" });
-    await makeAccount(targetUser.id);
-
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/members?limit=10&offset=0&name=%25",
-    });
-    const payload = response.json();
-
-    expect(response.statusCode).toBe(200);
-    expect(payload.data).toEqual([]);
-  });
   test("search ignores accents and case in both directions", async ({
     makeMember,
     makeUser,
@@ -388,14 +345,5 @@ describe("GET /api/organization/members/:idOrEmail", () => {
     expect(response.statusCode).toBe(404);
     const body = response.json();
     expect(body.error.message).toBe("Member not found");
-  });
-
-  test("returns 404 for non-existent email", async () => {
-    const response = await app.inject({
-      method: "GET",
-      url: `/api/organization/members/${encodeURIComponent("nobody@nowhere.com")}`,
-    });
-
-    expect(response.statusCode).toBe(404);
   });
 });

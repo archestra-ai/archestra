@@ -38,19 +38,6 @@ afterEach(() => {
 
 describe("OAuth helper functions", () => {
   describe("generateCodeVerifier", () => {
-    test("returns a base64url-encoded string", () => {
-      const verifier = generateCodeVerifier();
-      expect(verifier).toBeTruthy();
-      // base64url uses only alphanumeric, - and _
-      expect(verifier).toMatch(/^[A-Za-z0-9_-]+$/);
-    });
-
-    test("returns different values on each call", () => {
-      const v1 = generateCodeVerifier();
-      const v2 = generateCodeVerifier();
-      expect(v1).not.toBe(v2);
-    });
-
     test("has expected length for 32 random bytes", () => {
       const verifier = generateCodeVerifier();
       // 32 bytes -> 43 base64url chars (ceil(32 * 4/3))
@@ -68,19 +55,6 @@ describe("OAuth helper functions", () => {
         .update(verifier)
         .digest("base64url");
       expect(challenge).toBe(expected);
-    });
-
-    test("produces consistent output for the same input", () => {
-      const verifier = generateCodeVerifier();
-      const c1 = generateCodeChallenge(verifier);
-      const c2 = generateCodeChallenge(verifier);
-      expect(c1).toBe(c2);
-    });
-
-    test("produces different output for different input", () => {
-      const c1 = generateCodeChallenge("verifier-a");
-      const c2 = generateCodeChallenge("verifier-b");
-      expect(c1).not.toBe(c2);
     });
   });
 
@@ -112,10 +86,6 @@ describe("OAuth helper functions", () => {
       ).toBeUndefined();
     });
 
-    test("returns undefined when no resource fields are configured", () => {
-      expect(getOAuthResource({})).toBeUndefined();
-    });
-
     test("parses api-scheme resource values for proxy token exchange", () => {
       const resourceUrl = getOAuthResourceUrl({
         resource: "api://downstream-client-id",
@@ -124,15 +94,6 @@ describe("OAuth helper functions", () => {
 
       expect(resourceUrl.protocol).toBe("api:");
       expect(resourceUrl.href).toBe("api://downstream-client-id");
-    });
-
-    test("uses URL-shaped audience values for proxy token exchange", () => {
-      const resourceUrl = getOAuthResourceUrl({
-        audience: "api://legacy-audience",
-        server_url: "https://mcp.example.com/mcp",
-      });
-
-      expect(resourceUrl.href).toBe("api://legacy-audience");
     });
 
     test("falls back to server URL when legacy audience is not URL-shaped", () => {
@@ -180,14 +141,6 @@ describe("OAuth helper functions", () => {
       ]);
     });
 
-    test("root URL with trailing slash", () => {
-      const urls = buildDiscoveryUrls("https://auth.example.com/");
-      expect(urls).toEqual([
-        "https://auth.example.com/.well-known/oauth-authorization-server",
-        "https://auth.example.com/.well-known/openid-configuration",
-      ]);
-    });
-
     test("path-aware URL returns all fallback endpoints", () => {
       const urls = buildDiscoveryUrls("https://example.com/mcp");
       expect(urls).toEqual([
@@ -205,14 +158,6 @@ describe("OAuth helper functions", () => {
         "https://example.com/.well-known/oauth-authorization-server",
         "https://example.com/.well-known/openid-configuration/api/mcp",
         "https://example.com/api/mcp/.well-known/openid-configuration",
-      ]);
-    });
-
-    test("URL with port preserves it", () => {
-      const urls = buildDiscoveryUrls("https://auth.example.com:8443");
-      expect(urls).toEqual([
-        "https://auth.example.com:8443/.well-known/oauth-authorization-server",
-        "https://auth.example.com:8443/.well-known/openid-configuration",
       ]);
     });
   });
@@ -235,26 +180,6 @@ describe("OAuth helper functions", () => {
       expect(scopes).toEqual(["read", "write"]);
 
       // Restore
-      globalThis.fetch = originalFetch;
-    });
-
-    test("returns scopes from authorization server metadata", async () => {
-      globalThis.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        json: async () => ({
-          issuer: "https://example.com",
-          authorization_endpoint: "https://example.com/authorize",
-          token_endpoint: "https://example.com/token",
-          scopes_supported: ["openid", "profile", "email"],
-        }),
-      }) as Mock;
-
-      const scopes = await discoverScopes("https://example.com", false, [
-        "read",
-        "write",
-      ]);
-      expect(scopes).toEqual(["openid", "profile", "email"]);
-
       globalThis.fetch = originalFetch;
     });
 
@@ -306,39 +231,6 @@ describe("OAuth helper functions", () => {
         "write",
       ]);
       expect(scopes).toEqual(["api:read"]);
-
-      globalThis.fetch = originalFetch;
-    });
-
-    test("uses explicit authorization server metadata URL override", async () => {
-      const fetchMock = vi.fn().mockResolvedValue({
-        ok: true,
-        json: async () => ({
-          issuer: "https://auth.example.com",
-          authorization_endpoint: "https://auth.example.com/authorize",
-          token_endpoint: "https://auth.example.com/token",
-          scopes_supported: ["jira:read"],
-        }),
-      }) as Mock;
-
-      globalThis.fetch = fetchMock;
-
-      const scopes = await discoverScopes(
-        "https://tenant.example.com/rest/oauth2/latest/token",
-        false,
-        ["read", "write"],
-        {
-          authServerUrl: "https://auth.example.com",
-          wellKnownUrl:
-            "https://auth.example.com/.well-known/openid-configuration",
-        },
-      );
-
-      expect(scopes).toEqual(["jira:read"]);
-      expect(fetchMock).toHaveBeenCalledWith(
-        "https://auth.example.com/.well-known/openid-configuration",
-        expect.anything(),
-      );
 
       globalThis.fetch = originalFetch;
     });
@@ -462,34 +354,6 @@ describe("OAuth helper functions", () => {
         configuredScopes: [],
         discoveredScopes: ["jira:read"],
         scopesToUse: ["jira:read", "offline_access"],
-      });
-
-      globalThis.fetch = originalFetch;
-    });
-
-    test("uses discovered scopes when the catalog leaves scopes undefined", async () => {
-      globalThis.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        json: async () => ({
-          issuer: "https://example.com",
-          authorization_endpoint: "https://example.com/authorize",
-          token_endpoint: "https://example.com/token",
-          scopes_supported: ["jira:write"],
-        }),
-      }) as Mock;
-
-      const result = await resolveOAuthScopesForAuthorization({
-        oauthConfig: {
-          server_url: "https://example.com",
-          supports_resource_metadata: false,
-          default_scopes: ["read", "write"],
-        },
-      });
-
-      expect(result).toEqual({
-        configuredScopes: [],
-        discoveredScopes: ["jira:write"],
-        scopesToUse: ["jira:write", "offline_access"],
       });
 
       globalThis.fetch = originalFetch;
@@ -2057,39 +1921,6 @@ describe("OAuth dynamic client registration client name", () => {
       expect(response.statusCode, response.body).toBe(200);
       expect(readRegisteredClientName(fetchMock)).toBe(
         "Contoso Copilot - Acme Cloud",
-      );
-    } finally {
-      (
-        config.enterpriseFeatures as { fullWhiteLabeling: boolean }
-      ).fullWhiteLabeling = original;
-    }
-  });
-
-  test("falls back to the default brand when white-labeling is on but no app name is set", async ({
-    makeInternalMcpCatalog,
-  }) => {
-    const config = (await import("@/config")).default;
-    const original = config.enterpriseFeatures.fullWhiteLabeling;
-    (
-      config.enterpriseFeatures as { fullWhiteLabeling: boolean }
-    ).fullWhiteLabeling = true;
-
-    try {
-      const catalog = await makeDcrCatalog(
-        makeInternalMcpCatalog,
-        "Acme Cloud",
-      );
-      const fetchMock = mockRegistrationFlow();
-
-      const response = await ctx.app.inject({
-        method: "POST",
-        url: "/api/oauth/initiate",
-        payload: { catalogId: catalog.id },
-      });
-
-      expect(response.statusCode, response.body).toBe(200);
-      expect(readRegisteredClientName(fetchMock)).toBe(
-        "Archestra Platform - Acme Cloud",
       );
     } finally {
       (

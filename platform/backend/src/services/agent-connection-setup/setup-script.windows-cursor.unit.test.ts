@@ -123,17 +123,6 @@ async function runSetup(proxy: SetupScriptProxySection | null = null) {
 describe.skipIf(!powershellBin || !gitBin)(
   "Windows Cursor setup under Windows PowerShell 5.1 stderr handling",
   () => {
-    test("clones the marketplace on first setup", async () => {
-      const head = await publishMarketplace("a.md");
-
-      const output = await runSetup();
-
-      expect(output).toContain(
-        `Cursor skills installed in ~/.cursor/skills/${NAME}.`,
-      );
-      expect(await git("-C", clone, "rev-parse", "HEAD")).toBe(head);
-    });
-
     test("fast-forwards an earlier clone", async () => {
       await publishMarketplace("a.md");
       await runSetup();

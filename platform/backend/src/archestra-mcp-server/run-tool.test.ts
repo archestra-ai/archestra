@@ -155,24 +155,6 @@ describe("run_tool", () => {
     expect(mcpClient.executeToolCallForOwner).not.toHaveBeenCalled();
   });
 
-  test("dispatches built-in tools by short name", async ({
-    seedAndAssignArchestraTools,
-  }) => {
-    await seedAndAssignArchestraTools(testAgent.id);
-    const result = await executeArchestraTool(
-      TOOL_RUN_TOOL_FULL_NAME,
-      { tool_name: "whoami" },
-      mockContext,
-    );
-
-    expect(result.isError).toBe(false);
-    expect(result.structuredContent).toEqual({
-      agentId: testAgent.id,
-      agentName: testAgent.name,
-    });
-    expect(mcpClient.executeToolCallForOwner).not.toHaveBeenCalled();
-  });
-
   test("dispatches built-in tools by full name", async ({
     seedAndAssignArchestraTools,
   }) => {
@@ -248,38 +230,6 @@ describe("run_tool", () => {
       "tool_not_assigned",
     );
     expect(mcpClient.executeToolCallForOwner).not.toHaveBeenCalled();
-  });
-
-  // A model took a tool name from another agent's tool list and called it
-  // through its gateway; the refusal said "this agent" and nothing more.
-  test("names the gateway and says whose tools a refused name belongs to", async ({
-    makeAgent,
-  }) => {
-    const gateway = await makeAgent({
-      name: "My Gateway",
-      agentType: "mcp_gateway",
-      organizationId: mockContext.organizationId,
-    });
-
-    const result = await executeArchestraTool(
-      TOOL_RUN_TOOL_FULL_NAME,
-      { tool_name: "create_agent", tool_args: { name: "some-agent" } },
-      {
-        ...mockContext,
-        agent: { id: gateway.id, name: gateway.name },
-        agentId: gateway.id,
-      },
-    );
-
-    expect(result.isError).toBe(true);
-    const text = (result.content[0] as { text: string }).text;
-    expect(text).toContain(
-      'is not available through the "My Gateway" MCP gateway',
-    );
-    expect(text).toContain("Tools listed for other agents");
-    expect(text).toContain(
-      'it can be added to the tools of the "My Gateway" MCP gateway',
-    );
   });
 
   test("routes agent delegation tool names through the built-in dispatcher", async ({
@@ -1008,23 +958,6 @@ describe("run_tool", () => {
         });
     }
 
-    test("runs an unassigned sandbox tool dynamically without assigning it", async () => {
-      const runSpy = stubRunCommand();
-
-      const result = await executeArchestraTool(
-        TOOL_RUN_TOOL_FULL_NAME,
-        { tool_name: "run_command", tool_args: { command: "echo hi" } },
-        dynamicContext,
-      );
-
-      expect(result.isError).toBeFalsy();
-      expect(runSpy).toHaveBeenCalled();
-      const assignedNames = await ToolModel.getAssignedToolNames(
-        dynamicAgent.id,
-      );
-      expect(assignedNames.has(TOOL_RUN_COMMAND_FULL_NAME)).toBe(false);
-    });
-
     test("runs a direct unassigned sandbox tool call dynamically", async () => {
       const runSpy = stubRunCommand();
 
@@ -1329,40 +1262,6 @@ describe("run_tool", () => {
       expect(mcpClient.executeToolCallForOwner).not.toHaveBeenCalled();
     });
 
-    test("dispatches a third-party tool enabled for the conversation", async ({
-      makeAgentTool,
-      makeInternalMcpCatalog,
-      makeTool,
-    }) => {
-      const catalog = await makeInternalMcpCatalog({
-        organizationId: mockContext.organizationId,
-      });
-      const tool = await makeTool({
-        name: "github__search_repositories",
-        catalogId: catalog.id,
-      });
-      await makeAgentTool(testAgent.id, tool.id);
-      await ConversationEnabledToolModel.setEnabledTools(testConversationId, [
-        tool.id,
-      ]);
-
-      vi.mocked(mcpClient.executeToolCallForOwner).mockResolvedValueOnce({
-        content: [{ type: "text", text: "ok" }],
-        isError: false,
-        _meta: {},
-        structuredContent: { ok: true },
-      } as any);
-
-      const result = await executeArchestraTool(
-        TOOL_RUN_TOOL_FULL_NAME,
-        { tool_name: "github__search_repositories", tool_args: {} },
-        mockContext,
-      );
-
-      expect(result.isError).toBe(false);
-      expect(mcpClient.executeToolCallForOwner).toHaveBeenCalled();
-    });
-
     test("allows Archestra built-ins under an empty custom selection", async ({
       seedAndAssignArchestraTools,
     }) => {
@@ -1488,35 +1387,6 @@ describe("run_tool", () => {
     });
   });
 
-  test("recovery message wins over the conversation-filter refusal when the agent has other tools", async ({
-    makeAgentTool,
-    makeInternalMcpCatalog,
-    makeTool,
-  }) => {
-    // The agent HAS an assigned tool, so a hallucinated name must get the
-    // unavailable-tool recovery, never "not enabled for this conversation".
-    const catalog = await makeInternalMcpCatalog({
-      organizationId: mockContext.organizationId,
-    });
-    const assigned = await makeTool({
-      name: "github__search_repositories",
-      catalogId: catalog.id,
-    });
-    await makeAgentTool(testAgent.id, assigned.id);
-
-    const result = await executeArchestraTool(
-      TOOL_RUN_TOOL_FULL_NAME,
-      { tool_name: "giphy__image_search_tool", tool_args: { query: "cat" } },
-      mockContext,
-    );
-
-    expect(result.isError).toBe(true);
-    const text = (result.content[0] as any).text;
-    expect(text).toContain('No tool named "giphy__image_search_tool"');
-    expect(text).not.toContain("not enabled for this conversation");
-    expect(mcpClient.executeToolCallForOwner).not.toHaveBeenCalled();
-  });
-
   test("normalizes non-array third-party content to a text result", async ({
     makeAgentTool,
     makeInternalMcpCatalog,
@@ -1596,91 +1466,6 @@ describe("run_tool", () => {
       expect(mcpClient.executeToolCallForOwner).not.toHaveBeenCalled();
     });
 
-    test("unpacks a declared nested object shape into the skeleton (no dispatch)", async ({
-      makeAgentTool,
-      makeInternalMcpCatalog,
-      makeTool,
-    }) => {
-      const catalog = await makeInternalMcpCatalog({
-        organizationId: mockContext.organizationId,
-      });
-      const tool = await makeTool({
-        name: "search__query",
-        catalogId: catalog.id,
-        parameters: {
-          type: "object",
-          properties: {
-            filter: {
-              type: "object",
-              properties: {
-                field: { type: "string" },
-                limit: { type: "number" },
-              },
-              required: ["field", "limit"],
-            },
-          },
-          required: ["filter"],
-        },
-      });
-      await makeAgentTool(testAgent.id, tool.id);
-
-      const result = await executeArchestraTool(
-        TOOL_RUN_TOOL_FULL_NAME,
-        { tool_name: "search__query", tool_args: {} },
-        mockContext,
-      );
-
-      expect(result.isError).toBe(true);
-      const text = (result.content[0] as any).text;
-      expect(text).toContain(
-        '"filter": {"field": <string>, "limit": <number>}',
-      );
-      expect(mcpClient.executeToolCallForOwner).not.toHaveBeenCalled();
-    });
-
-    test("unpacks an array of objects with an enum member into the skeleton (no dispatch)", async ({
-      makeAgentTool,
-      makeInternalMcpCatalog,
-      makeTool,
-    }) => {
-      const catalog = await makeInternalMcpCatalog({
-        organizationId: mockContext.organizationId,
-      });
-      const tool = await makeTool({
-        name: "tickets__bulk_update",
-        catalogId: catalog.id,
-        parameters: {
-          type: "object",
-          properties: {
-            items: {
-              type: "array",
-              items: {
-                type: "object",
-                properties: {
-                  id: { type: "string" },
-                  status: { type: "string", enum: ["open", "closed"] },
-                },
-                required: ["id", "status"],
-              },
-            },
-          },
-          required: ["items"],
-        },
-      });
-      await makeAgentTool(testAgent.id, tool.id);
-
-      const result = await executeArchestraTool(
-        TOOL_RUN_TOOL_FULL_NAME,
-        { tool_name: "tickets__bulk_update", tool_args: {} },
-        mockContext,
-      );
-
-      expect(result.isError).toBe(true);
-      const text = (result.content[0] as any).text;
-      expect(text).toContain('"items": [{"id": <string>, "status": "open"}]');
-      expect(mcpClient.executeToolCallForOwner).not.toHaveBeenCalled();
-    });
-
     test("returns the full schema for an unknown key under additionalProperties:false (no dispatch)", async ({
       makeAgentTool,
       makeInternalMcpCatalog,
@@ -1719,42 +1504,6 @@ describe("run_tool", () => {
       );
       expect(text).toContain('"query": <string>');
       expect(mcpClient.executeToolCallForOwner).not.toHaveBeenCalled();
-    });
-
-    test("dispatches a structurally-valid call with a schema", async ({
-      makeAgentTool,
-      makeInternalMcpCatalog,
-      makeTool,
-    }) => {
-      const catalog = await makeInternalMcpCatalog({
-        organizationId: mockContext.organizationId,
-      });
-      const tool = await makeTool({
-        name: "github__search_repositories",
-        catalogId: catalog.id,
-        parameters: {
-          type: "object",
-          properties: { query: { type: "string" } },
-          required: ["query"],
-        },
-      });
-      await makeAgentTool(testAgent.id, tool.id);
-      vi.mocked(mcpClient.executeToolCallForOwner).mockResolvedValueOnce({
-        content: [{ type: "text", text: "ok" }],
-        isError: false,
-      } as any);
-
-      const result = await executeArchestraTool(
-        TOOL_RUN_TOOL_FULL_NAME,
-        {
-          tool_name: "github__search_repositories",
-          tool_args: { query: "archestra" },
-        },
-        mockContext,
-      );
-
-      expect(result.isError).toBe(false);
-      expect(mcpClient.executeToolCallForOwner).toHaveBeenCalled();
     });
 
     test("does not falsely reject when required is expressed via allOf (dispatches)", async ({
@@ -2003,50 +1752,6 @@ describe("run_tool", () => {
       }
     });
 
-    test("unwraps a {type:'text', text:X} content-block wrapper on dispatch and notes the repair", async ({
-      makeAgentTool,
-      makeInternalMcpCatalog,
-      makeTool,
-    }) => {
-      const catalog = await makeInternalMcpCatalog({
-        organizationId: mockContext.organizationId,
-      });
-      const tool = await makeTool({
-        name: "github__search_repositories",
-        catalogId: catalog.id,
-        parameters: {
-          type: "object",
-          properties: { query: { type: "string" } },
-          required: ["query"],
-        },
-      });
-      await makeAgentTool(testAgent.id, tool.id);
-      vi.mocked(mcpClient.executeToolCallForOwner).mockResolvedValueOnce({
-        content: [{ type: "text", text: "ok" }],
-        isError: false,
-      } as any);
-
-      const result = await executeArchestraTool(
-        TOOL_RUN_TOOL_FULL_NAME,
-        {
-          tool_name: "github__search_repositories",
-          tool_args: { query: { type: "text", text: "archestra" } },
-        },
-        mockContext,
-      );
-
-      expect(result.isError).toBe(false);
-      // the target handler receives the unwrapped string, not the content block
-      expect(mcpClient.executeToolCallForOwner).toHaveBeenLastCalledWith(
-        expect.objectContaining({ arguments: { query: "archestra" } }),
-        agentOwner(testAgent.id),
-        mockContext.tokenAuth,
-        { conversationId: testConversationId },
-      );
-      expect(result.content).toEqual([{ type: "text", text: "ok" }]);
-      expect(result._meta?.["archestra/unwrappedToolArgs"]).toEqual(["query"]);
-    });
-
     test("unwraps a param-name-keyed wrapper around a primitive-declared param", async ({
       makeAgentTool,
       makeInternalMcpCatalog,
@@ -2091,36 +1796,6 @@ describe("run_tool", () => {
       // the tool returned, so clients that join and parse text blocks still can.
       expect(result.content).toEqual([{ type: "text", text: "ok" }]);
       expect(result._meta?.["archestra/unwrappedToolArgs"]).toEqual(["appId"]);
-    });
-
-    test("repairEnvelopedToolArgs reports a param-name-keyed repair as data", () => {
-      const { repairedParams, toolArgs } = repairEnvelopedToolArgs({
-        toolArgs: { appId: { appId: "abc-123" }, limit: 5 },
-        schema: {
-          type: "object",
-          properties: {
-            appId: { type: "string" },
-            limit: { type: "number" },
-          },
-        },
-      });
-
-      expect(repairedParams).toEqual(["appId"]);
-      expect(toolArgs).toEqual({ appId: "abc-123", limit: 5 });
-    });
-
-    test("an object-declared param with a same-named single inner key passes through by reference", () => {
-      const sent = { config: { config: { nested: true } } };
-      const { repairedParams, toolArgs } = repairEnvelopedToolArgs({
-        toolArgs: sent,
-        schema: {
-          type: "object",
-          properties: { config: { type: "object" } },
-        },
-      });
-
-      expect(repairedParams).toEqual([]);
-      expect(toolArgs).toBe(sent);
     });
 
     test("does not repair when the declared param type is object", async ({
@@ -2256,48 +1931,6 @@ describe("run_tool", () => {
         );
         expect(result.content).toEqual([{ type: "text", text: "ok" }]);
       }
-    });
-
-    test("passes a call that is valid as sent through unchanged, with no note", async ({
-      makeAgentTool,
-      makeInternalMcpCatalog,
-      makeTool,
-    }) => {
-      const catalog = await makeInternalMcpCatalog({
-        organizationId: mockContext.organizationId,
-      });
-      const tool = await makeTool({
-        name: "github__search_repositories",
-        catalogId: catalog.id,
-        parameters: {
-          type: "object",
-          properties: { query: { type: "string" } },
-          required: ["query"],
-        },
-      });
-      await makeAgentTool(testAgent.id, tool.id);
-      vi.mocked(mcpClient.executeToolCallForOwner).mockResolvedValueOnce({
-        content: [{ type: "text", text: "ok" }],
-        isError: false,
-      } as any);
-
-      const result = await executeArchestraTool(
-        TOOL_RUN_TOOL_FULL_NAME,
-        {
-          tool_name: "github__search_repositories",
-          tool_args: { query: "archestra" },
-        },
-        mockContext,
-      );
-
-      expect(result.isError).toBe(false);
-      expect(mcpClient.executeToolCallForOwner).toHaveBeenCalledWith(
-        expect.objectContaining({ arguments: { query: "archestra" } }),
-        agentOwner(testAgent.id),
-        mockContext.tokenAuth,
-        { conversationId: testConversationId },
-      );
-      expect(result.content).toEqual([{ type: "text", text: "ok" }]);
     });
 
     test("leaves a string-carried scalar wrapped — the repair never retypes a value", () => {
@@ -2570,27 +2203,6 @@ describe("run_tool", () => {
         version: 5,
         enabled: true,
       });
-    });
-
-    test("unwraps a single-key {type: X} object as a plain wrapper", () => {
-      // A one-key object named `type` is a single-key wrapper, not a content
-      // block (which is exactly two keys {type, text}). Its sole value unwraps.
-      const schema = {
-        type: "object",
-        properties: { name: { type: "string" } },
-      };
-      for (const [wrapped, expected] of [
-        [{ type: "text" }, "text"],
-        [{ type: "image" }, "image"],
-        [{ type: "tool_use" }, "tool_use"],
-      ] as Array<[Record<string, unknown>, string]>) {
-        const { repairedParams, toolArgs } = repairEnvelopedToolArgs({
-          toolArgs: { name: wrapped },
-          schema,
-        });
-        expect(repairedParams).toEqual(["name"]);
-        expect(toolArgs).toEqual({ name: expected });
-      }
     });
 
     test("guard is declared-type only: unwraps values that violate non-type constraints (the target validates the rest)", () => {

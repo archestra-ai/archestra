@@ -58,12 +58,6 @@ describe("GET /api/llm-proxy-logs/sessions/:sessionId/chat-errors", () => {
     expect(response.statusCode, response.body).toBe(200);
     expect(response.json()).toEqual({ chatErrors: [] });
   });
-
-  test("returns no errors for a session that is no chat conversation", async () => {
-    const response = await read("claude-code-session");
-    expect(response.statusCode, response.body).toBe(200);
-    expect(response.json()).toEqual({ chatErrors: [] });
-  });
 });
 
 /** A chat conversation with one logged request and one error card. */

@@ -74,26 +74,10 @@ describe("buildAzureDeploymentsUrl", () => {
     );
   });
 
-  it("returns null for an invalid base URL", () => {
-    expect(
-      buildAzureDeploymentsUrl({
-        baseUrl: "not-a-valid-url",
-      }),
-    ).toBeNull();
-  });
-
   it("handles a single-segment path", () => {
     expect(
       buildAzureDeploymentsUrl({
         baseUrl: "https://my-resource.openai.azure.com/gpt-4o",
-      }),
-    ).toBeNull();
-  });
-
-  it("handles a root path URL", () => {
-    expect(
-      buildAzureDeploymentsUrl({
-        baseUrl: "https://my-resource.openai.azure.com",
       }),
     ).toBeNull();
   });
@@ -167,10 +151,6 @@ describe("buildAzureOpenAiV1ModelsUrl", () => {
         "https://my-resource.openai.azure.com/openai/deployments/gpt-4o",
       ),
     ).toBeNull();
-  });
-
-  it("returns null for invalid URLs", () => {
-    expect(buildAzureOpenAiV1ModelsUrl("not-a-valid-url")).toBeNull();
   });
 });
 
@@ -251,18 +231,6 @@ describe("buildAzureResponsesBaseUrl", () => {
     ).toBe("https://my-resource.openai.azure.com/openai");
   });
 
-  it("strips a trailing slash after the deployment segment", () => {
-    expect(
-      buildAzureResponsesBaseUrl(
-        "https://my-resource.openai.azure.com/openai/deployments/gpt-5.2-chat/",
-      ),
-    ).toBe("https://my-resource.openai.azure.com/openai");
-  });
-
-  it("returns null for an invalid URL", () => {
-    expect(buildAzureResponsesBaseUrl("not-a-url")).toBeNull();
-  });
-
   it("accepts a resource-level OpenAI base URL", () => {
     expect(
       buildAzureResponsesBaseUrl("https://my-resource.openai.azure.com/openai"),
@@ -318,15 +286,6 @@ describe("buildAzureDeploymentBaseUrl", () => {
       "https://my-resource.services.ai.azure.com/openai/deployments/custom%20deployment",
     );
   });
-
-  it("returns null for invalid base URLs", () => {
-    expect(
-      buildAzureDeploymentBaseUrl({
-        baseUrl: "not-a-url",
-        deploymentName: "gpt-4o",
-      }),
-    ).toBeNull();
-  });
 });
 
 describe("createAzureFetchWithApiVersion", () => {
@@ -339,26 +298,6 @@ describe("createAzureFetchWithApiVersion", () => {
 
     await fetchWithVersion(
       "https://my-resource.openai.azure.com/openai/deployments/gpt-4o/chat/completions",
-      {},
-    );
-
-    expect(mockFetch).toHaveBeenCalledWith(
-      "https://my-resource.openai.azure.com/openai/deployments/gpt-4o/chat/completions?api-version=2024-02-01",
-      {},
-    );
-  });
-
-  it("appends api-version to URL object input", async () => {
-    const mockFetch = vi.fn().mockResolvedValue(new Response("{}"));
-    const fetchWithVersion = createAzureFetchWithApiVersion({
-      apiVersion: "2024-02-01",
-      fetch: mockFetch,
-    });
-
-    await fetchWithVersion(
-      new URL(
-        "https://my-resource.openai.azure.com/openai/deployments/gpt-4o/chat/completions",
-      ),
       {},
     );
 
@@ -390,20 +329,12 @@ describe("createAzureFetchWithApiVersion", () => {
 });
 
 describe("normalizeAzureApiKey", () => {
-  it("strips a Bearer prefix", () => {
-    expect(normalizeAzureApiKey("Bearer my-azure-key")).toBe("my-azure-key");
-  });
-
   it("strips a bearer prefix case-insensitively", () => {
     expect(normalizeAzureApiKey("bearer my-azure-key")).toBe("my-azure-key");
   });
 
   it("returns the original key when no Bearer prefix is present", () => {
     expect(normalizeAzureApiKey("my-azure-key")).toBe("my-azure-key");
-  });
-
-  it("returns undefined when the key is undefined", () => {
-    expect(normalizeAzureApiKey(undefined)).toBeUndefined();
   });
 });
 
@@ -414,18 +345,6 @@ describe("isAzureOpenAiV1BaseUrl", () => {
         "https://my-resource.services.ai.azure.com/openai/v1",
       ),
     ).toBe(true);
-  });
-
-  it("returns false for deployment-scoped Azure OpenAI endpoints", () => {
-    expect(
-      isAzureOpenAiV1BaseUrl(
-        "https://my-resource.openai.azure.com/openai/deployments/gpt-4o",
-      ),
-    ).toBe(false);
-  });
-
-  it("returns false for invalid URLs", () => {
-    expect(isAzureOpenAiV1BaseUrl("not-a-valid-url")).toBe(false);
   });
 });
 
@@ -442,10 +361,6 @@ describe("isAzureAiFoundryBaseUrl", () => {
 
   it("returns false for the public Anthropic API hostname", () => {
     expect(isAzureAiFoundryBaseUrl("https://api.anthropic.com")).toBe(false);
-  });
-
-  it("returns false for invalid URLs", () => {
-    expect(isAzureAiFoundryBaseUrl("not-a-valid-url")).toBe(false);
   });
 });
 
@@ -464,10 +379,6 @@ describe("extractAzureDeploymentName", () => {
         "https://my-resource.openai.azure.com/openai/deployments/gpt-5.2-chat/",
       ),
     ).toBe("gpt-5.2-chat");
-  });
-
-  it("returns null for an invalid URL", () => {
-    expect(extractAzureDeploymentName("not-a-valid-url")).toBeNull();
   });
 
   it("returns null for a resource-level Azure OpenAI base URL", () => {

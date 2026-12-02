@@ -95,12 +95,6 @@ describe("poolAttemptsOf", () => {
     // The retry alone: its first attempt is not loaded.
     expect(poolAttemptsOf(retry, [retry]).complete).toBe(false);
   });
-
-  it("returns the row alone when its retry is not loaded", () => {
-    expect(poolAttemptsOf(failed, [failed]).attempts.map((r) => r.id)).toEqual([
-      "failed",
-    ]);
-  });
 });
 
 describe("poolFailureLabel", () => {

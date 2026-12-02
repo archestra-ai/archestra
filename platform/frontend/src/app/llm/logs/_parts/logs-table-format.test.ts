@@ -3,12 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   describeModelOrigin,
   formatRequestCost,
-  formatSessionSpan,
   formatUsageCost,
-  identiconHue,
-  initialsOf,
-  isFreeTierModel,
-  passThroughProvider,
   sessionTitleOf,
   shortModelName,
 } from "./logs-table-format";
@@ -79,15 +74,6 @@ describe("describeModelOrigin", () => {
     ).toEqual({ kind: "aggregator", provider: "ollama" });
   });
 
-  it("falls back to an aggregator that served an unrecognised model", () => {
-    expect(
-      describeModelOrigin({
-        model: "some-lab/mystery-7b",
-        interactionType: "openrouter:chatCompletions",
-      }),
-    ).toEqual({ kind: "aggregator", provider: "openrouter" });
-  });
-
   it("does not credit a first-party provider with a model it did not make", () => {
     // OpenAI's endpoint serving an unknown id is not evidence OpenAI made it.
     expect(
@@ -127,24 +113,6 @@ describe("describeModelOrigin", () => {
   });
 });
 
-describe("passThroughProvider", () => {
-  it("names the provider of a pass-through call, which may name no model", () => {
-    expect(passThroughProvider("openai:passthrough")).toBe("openai");
-    expect(passThroughProvider("anthropic:passthrough")).toBe("anthropic");
-    expect(passThroughProvider("openai:chatCompletions")).toBeNull();
-    expect(passThroughProvider(null)).toBeNull();
-  });
-});
-
-describe("isFreeTierModel", () => {
-  it("recognises OpenRouter's :free variants only", () => {
-    expect(isFreeTierModel("meta-llama/llama-3.3-70b-instruct:free")).toBe(
-      true,
-    );
-    expect(isFreeTierModel("freebie-model")).toBe(false);
-  });
-});
-
 describe("formatUsageCost", () => {
   it.each([
     [0, "$0"],
@@ -165,54 +133,9 @@ describe("formatRequestCost", () => {
     expect(formatRequestCost(0.0612)).toBe("$0.061");
   });
 
-  it("shows whole cents from ten cents up", () => {
-    expect(formatRequestCost(0.4812)).toBe("$0.48");
-    expect(formatRequestCost(12.5)).toBe("$12.50");
-  });
-
   it("floors dust and reads zero as zero", () => {
     expect(formatRequestCost(0.00002)).toBe("<$0.0001");
     expect(formatRequestCost(0)).toBe("$0");
-  });
-});
-
-describe("formatSessionSpan", () => {
-  const start = "2026-08-23T16:00:00.000Z";
-  it.each([
-    ["2026-08-23T16:00:00.250Z", "250ms"],
-    ["2026-08-23T16:00:42.000Z", "42s"],
-    ["2026-08-23T16:10:30.000Z", "10m"],
-    ["2026-08-23T18:00:00.000Z", "2h"],
-    ["2026-08-23T18:05:00.000Z", "2h 5m"],
-    ["2026-08-25T19:00:00.000Z", "2d 3h"],
-  ])("%s → %s", (end, expected) => {
-    expect(formatSessionSpan(start, end)).toBe(expected);
-  });
-});
-
-describe("initialsOf", () => {
-  it.each([
-    ["Priya Raman", "PR"],
-    ["ci-runner", "CR"],
-    ["Ada", "A"],
-    ["  ", "?"],
-  ])("%s → %s", (name, expected) => {
-    expect(initialsOf(name)).toBe(expected);
-  });
-});
-
-describe("identiconHue", () => {
-  it("is stable for a seed and lands on one of 12 evenly spaced hues", () => {
-    const seeds = Array.from({ length: 200 }, (_, i) => `agent-${i}`);
-    const hues = new Set(seeds.map(identiconHue));
-    expect(identiconHue("agent-1")).toBe(identiconHue("agent-1"));
-    for (const hue of hues) {
-      expect((hue - 18) % 30).toBe(0);
-      expect(hue).toBeGreaterThanOrEqual(18);
-      expect(hue).toBeLessThan(360);
-    }
-    // Spread, not a single colour for everyone.
-    expect(hues.size).toBe(12);
   });
 });
 

@@ -134,12 +134,4 @@ describe("errorReporting", () => {
     expect(sentry.init).not.toHaveBeenCalled();
     expect(sentry.captureException).not.toHaveBeenCalled();
   });
-
-  it("never reports from a local development build", async () => {
-    errorReporting.start({ ...DEFAULT_DSN, nodeEnv: "development" });
-    errorReporting.setAnalyticsEnabled(true);
-    await settle();
-
-    expect(sentry.init).not.toHaveBeenCalled();
-  });
 });

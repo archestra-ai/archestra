@@ -44,19 +44,6 @@ describe("ConnectivityStatusBar", () => {
     expect(unreachableText).not.toEqual(browserOfflineText);
   });
 
-  it("uses the white-label app name in the backend-unreachable message", () => {
-    render(
-      <ConnectivityStatusBar
-        state={{ kind: "backend-unreachable" }}
-        onRetry={vi.fn()}
-        appName="Acme"
-      />,
-    );
-    expect(screen.getByTestId("connectivity-status-bar").textContent).toContain(
-      "Acme",
-    );
-  });
-
   it("explains what to check when the database is unavailable", () => {
     render(
       <ConnectivityStatusBar

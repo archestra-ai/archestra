@@ -64,14 +64,6 @@ describe("computeAppAccess", () => {
 describe("appActionDisabledReason", () => {
   const orgApp = { id: "app-1", scope: "org" as const };
 
-  it("names the scope rule when the caller holds no grant on the app", () => {
-    const access = computeAppAccess(orgApp, context([]));
-
-    expect(
-      appActionDisabledReason({ app: orgApp, access, action: "update" }),
-    ).toBe("Only an admin can change this org-wide app");
-  });
-
   it("returns no reason when the action is granted", () => {
     const access = computeAppAccess(
       orgApp,

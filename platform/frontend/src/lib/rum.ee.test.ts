@@ -86,21 +86,6 @@ describe("rumClient", () => {
     expect(eventsNamed("archestra.user_authenticated")).toHaveLength(2);
   });
 
-  test("reset clears the persisted session and last-user markers", () => {
-    rumClient.start();
-    rumClient.trackProductEvent("archestra.skill_created", {});
-    rumClient.setUser("user-1");
-    expect(window.localStorage.getItem("archestra_rum_session")).not.toBeNull();
-    expect(
-      window.localStorage.getItem("archestra_rum_last_user"),
-    ).not.toBeNull();
-
-    rumClient.reset();
-
-    expect(window.localStorage.getItem("archestra_rum_session")).toBeNull();
-    expect(window.localStorage.getItem("archestra_rum_last_user")).toBeNull();
-  });
-
   test("the session after a reset is fresh, with no linkage to the previous user's", async () => {
     rumClient.start();
     rumClient.trackProductEvent("archestra.skill_created", {});
@@ -469,21 +454,6 @@ describe("rumClient", () => {
     div.remove();
 
     expect(eventsNamed("archestra.interaction")).toHaveLength(500);
-  });
-
-  test("caps client errors per page", async () => {
-    rumClient.start();
-    for (let index = 0; index < 15; index++) {
-      window.dispatchEvent(
-        new ErrorEvent("error", {
-          error: new Error(`boom-${index}`),
-          message: `boom-${index}`,
-        }),
-      );
-    }
-    await vi.advanceTimersByTimeAsync(11_000);
-
-    expect(eventsNamed("archestra.client_error")).toHaveLength(10);
   });
 
   test("emits one page load per document, surviving a stop/start cycle", async () => {

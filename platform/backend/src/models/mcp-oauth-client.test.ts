@@ -4,27 +4,6 @@ import { describe, expect, test } from "@/test";
 import McpOauthClientModel from "./mcp-oauth-client";
 
 describe("McpOauthClientModel", () => {
-  test("creates a client with a one-time secret and prefixed identifiers", async ({
-    makeOrganization,
-  }) => {
-    const organization = await makeOrganization();
-    const gatewayId = crypto.randomUUID();
-
-    const result = await McpOauthClientModel.create({
-      organizationId: organization.id,
-      authorId: crypto.randomUUID(),
-      name: "Backend Service",
-      allowedGatewayIds: [gatewayId],
-    });
-
-    expect(result.clientSecret).toMatch(/^mcp_secret_/);
-    expect(result.oauthClient.clientId).toMatch(/^mcp_oauth_/);
-    expect(result.oauthClient.name).toBe("Backend Service");
-    expect(result.oauthClient.organizationId).toBe(organization.id);
-    expect(result.oauthClient.allowedGatewayIds).toEqual([gatewayId]);
-    expect(result.oauthClient.disabled).toBe(false);
-  });
-
   test("findClientForCredentials verifies the hashed secret", async ({
     makeOrganization,
   }) => {

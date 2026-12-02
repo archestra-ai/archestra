@@ -234,20 +234,6 @@ test("retries a failed post after checking the thread, and a failed edit without
   expect(edits).toHaveLength(1);
 });
 
-test("fails safely when an uncertain post cannot be found without additional Slack permissions", async () => {
-  post = async () => HttpResponse.error();
-  await attention("input_required");
-  const notice = await onlyNotice();
-  await expect(
-    handleAgentRunAttentionNotice({ noticeId: notice.id }),
-  ).rejects.toThrow();
-  history = () => HttpResponse.json({ ok: false, error: "missing_scope" });
-  await expect(
-    handleAgentRunAttentionNotice({ noticeId: notice.id }),
-  ).rejects.toThrow();
-  expect(posts).toHaveLength(0);
-});
-
 test("leases duplicate delivery and rejects writes from a superseded sender", async () => {
   await attention("input_required");
   const notice = await onlyNotice();

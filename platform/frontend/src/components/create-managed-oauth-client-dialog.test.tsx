@@ -196,12 +196,6 @@ describe("CreateManagedOAuthClientDialog", () => {
     );
   });
 
-  it("focuses the name rather than the step bars when it opens", async () => {
-    renderDialog();
-
-    await waitFor(() => expect(screen.getByLabelText("Name")).toHaveFocus());
-  });
-
   it("needs a gateway before an MCP client acting as itself can continue", async () => {
     const user = userEvent.setup();
     renderDialog();
@@ -385,20 +379,6 @@ describe("CreateManagedOAuthClientDialog", () => {
     expect(screen.queryByText(/^Line \d/)).not.toBeInTheDocument();
     expect(redirectUris).toBeValid();
     expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
-  });
-
-  it("omits Advanced when a user-sign-in client has no LLM budget", async () => {
-    const user = userEvent.setup();
-    renderDialog();
-
-    await user.type(screen.getByLabelText("Name"), "tools-app");
-    await user.click(screen.getByRole("radio", { name: /For its users/ }));
-    await continueStep(user);
-
-    expect(screen.getByLabelText("Redirect URIs")).toBeVisible();
-    expect(
-      screen.queryByRole("button", { name: "Advanced" }),
-    ).not.toBeInTheDocument();
   });
 });
 

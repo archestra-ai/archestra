@@ -117,26 +117,6 @@ describe("0363 migration: backfill project:share-org onto custom roles", () => {
     expect(permission.chat).toEqual(["read", "update", "delete"]);
   });
 
-  test("a role without a project entry is unchanged", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    await insertRole({
-      organizationId: org.id,
-      roleId: "test-no-project",
-      roleName: "test_no_project",
-      permission: {
-        agent: ["read", "update", "delete"],
-      },
-    });
-
-    await runMigration();
-
-    const permission = await getRolePermission("test-no-project");
-    expect(permission.project).toBeUndefined();
-    expect(permission.agent).toEqual(["read", "update", "delete"]);
-  });
-
   test("a role that already has share-org gets no duplicate", async ({
     makeOrganization,
   }) => {

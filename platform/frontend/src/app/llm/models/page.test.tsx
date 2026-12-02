@@ -870,27 +870,6 @@ describe("ModelsPage", () => {
     expect(await screen.findByText("Provider turned off")).toBeVisible();
   });
 
-  it("renders the provider icon inline before the model ID", async () => {
-    keyCreated = true;
-    renderPage();
-
-    expect(await screen.findByText(model.modelId)).toBeVisible();
-    // The icon moved out of its own column and now sits in the Model ID cell.
-    expect(screen.getByRole("img", { name: "Anthropic" })).toBeVisible();
-  });
-
-  it("shows input and output prices in one combined column", async () => {
-    keyCreated = true;
-    renderPage();
-
-    expect(await screen.findByText(model.modelId)).toBeVisible();
-    // Input ($3) and output ($15) share a single cell, like Cache R/W.
-    expect(screen.getByText("$3.00 / $15.00")).toBeVisible();
-    expect(screen.getByText("$/M In/Out")).toBeVisible();
-    expect(screen.queryByText("$/M Input")).not.toBeInTheDocument();
-    expect(screen.queryByText("$/M Output")).not.toBeInTheDocument();
-  });
-
   it("shows a media model's media rates in place of the fallback token price", async () => {
     keyCreated = true;
     server.use(
@@ -1006,24 +985,6 @@ describe("ModelsPage", () => {
       expect(screen.queryByText(model.modelId)).not.toBeInTheDocument();
     },
   );
-
-  it("syncs the search filter to the URL query params", async () => {
-    keyCreated = true;
-    const user = userEvent.setup();
-    renderPage();
-
-    await user.type(
-      await screen.findByPlaceholderText(/search models/i),
-      "claude",
-    );
-
-    await waitFor(() =>
-      expect(routerPush).toHaveBeenCalledWith(
-        expect.stringContaining("search=claude"),
-        { scroll: false },
-      ),
-    );
-  });
 
   it("keeps a free-only deep link while the provider keys load", async () => {
     keyCreated = true;

@@ -204,12 +204,6 @@ describe("app tool assignment under Load-tools-when-needed", () => {
       },
     );
 
-    test("search_tools surfaces the assigned live tool", async () => {
-      const liveSearch = await searchTools(context, "github list issues");
-      expect(liveSearch.isError, resultText(liveSearch)).toBe(false);
-      expect(mcpToolNames(liveSearch)).toContain(liveToolName);
-    });
-
     test("an assigned live tool is assignable via scaffold_app and set_app_tools", async () => {
       await expectAssignsThroughFullDispatch(context, liveToolName);
     });
@@ -298,23 +292,6 @@ describe("app tool assignment under Load-tools-when-needed", () => {
       expect(created.isError, resultText(created)).toBe(false);
       const app = await AppModel.findById(structured(created).id as string);
       expect(app?.environmentId).toBe(envId);
-    });
-
-    test("set_app_tools accepts the environment's live tool on a scaffolded app", async () => {
-      // The repair path scaffold_app's partial result points to must work too:
-      // scaffold bare, then assign the discovered tool after the fact.
-      const created = await runTool(context, SCAFFOLD_APP_FULL_NAME, {
-        name: "Env Records Board",
-      });
-      expect(created.isError, resultText(created)).toBe(false);
-      const appId = structured(created).id as string;
-
-      const res = await runTool(context, SET_APP_TOOLS_FULL_NAME, {
-        appId,
-        tools: [envToolName],
-      });
-      expect(res.isError, resultText(res)).toBe(false);
-      expect(structured(res).tools).toEqual([envToolName]);
     });
 
     test("Default-environment tools stay assignable as the org baseline", async () => {

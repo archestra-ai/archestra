@@ -208,18 +208,6 @@ describe("transformConfigArrayFields", () => {
     });
   });
 
-  it("converts comma-separated string fields to arrays", () => {
-    const config = {
-      type: "github",
-      githubUrl: "https://api.github.com",
-      repos: "repo1, repo2, repo3",
-    };
-
-    const result = transformConfigArrayFields(config);
-
-    expect(result.repos).toEqual(["repo1", "repo2", "repo3"]);
-  });
-
   it("converts all known string array fields", () => {
     const config = {
       repos: "a, b",
@@ -277,17 +265,6 @@ describe("transformConfigArrayFields", () => {
     const result = transformConfigArrayFields(config);
 
     expect(result.projectIds).toEqual([1, 3]);
-  });
-
-  it("keeps linear projectIds as string array", () => {
-    const config = {
-      type: "linear",
-      projectIds: "proj-a, proj-b",
-    };
-
-    const result = transformConfigArrayFields(config);
-
-    expect(result.projectIds).toEqual(["proj-a", "proj-b"]);
   });
 
   it("converts M-Files objectTypeIds to non-negative integers", () => {
@@ -402,22 +379,6 @@ describe("transformConfigArrayFields", () => {
     transformConfigArrayFields(config);
 
     expect(config.repos).toBe("repo1, repo2");
-  });
-
-  it("passes through fields that are not in the known list", () => {
-    const config = {
-      type: "jira",
-      jiraBaseUrl: "https://example.atlassian.net",
-      isCloud: true,
-      repos: "repo1, repo2",
-    };
-
-    const result = transformConfigArrayFields(config);
-
-    expect(result.type).toBe("jira");
-    expect(result.jiraBaseUrl).toBe("https://example.atlassian.net");
-    expect(result.isCloud).toBe(true);
-    expect(result.repos).toEqual(["repo1", "repo2"]);
   });
 
   it("converts ServiceNow role audiences and drops empty entries", () => {

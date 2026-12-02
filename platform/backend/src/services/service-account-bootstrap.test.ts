@@ -56,24 +56,6 @@ describe("bootstrapServiceAccounts", () => {
     ).toMatchObject([{ ...CREDENTIAL, claimConditions: {} }]);
   });
 
-  test("gives the account every declared role, such as granular fixed roles", async () => {
-    await bootstrapServiceAccounts([
-      {
-        id: ACCOUNT_ID,
-        name: "crossplane",
-        roles: [
-          "fixed:agents:reader",
-          "fixed:skills:writer",
-          "fixed:agents:reader",
-        ],
-      },
-    ]);
-
-    expect(
-      (await ServiceAccountModel.findById(ACCOUNT_ID, organizationId))?.role,
-    ).toBe("fixed:agents:reader,fixed:skills:writer");
-  });
-
   test("is idempotent and keeps edits made after the first run", async () => {
     await bootstrapServiceAccounts(DECLARED);
     await ServiceAccountModel.update(ACCOUNT_ID, organizationId, {

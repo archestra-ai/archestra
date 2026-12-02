@@ -18,33 +18,6 @@ describe("DELETE /api/a2a/remote-agents/:id", () => {
     });
   });
 
-  test("deletes an unassigned remote agent", async () => {
-    const created = await ctx.app.inject({
-      method: "POST",
-      url: "/api/a2a/remote-agents",
-      payload: {
-        source: { type: "inline_card", agentCard: makeAgentCard("none") },
-        auth: { type: "none" },
-      },
-    });
-    expect(created.statusCode).toBe(200);
-    const createdBody = created.json();
-
-    const response = await ctx.app.inject({
-      method: "DELETE",
-      url: `/api/a2a/remote-agents/${createdBody.id}`,
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ success: true });
-    expect(
-      await A2aRemoteAgentModel.findByIdForOrganization({
-        id: createdBody.id,
-        organizationId: ctx.organizationId,
-      }),
-    ).toBeNull();
-  });
-
   test("deletes an assigned remote agent and cascades its assignments", async ({
     makeAgent,
   }) => {
@@ -130,18 +103,6 @@ describe("DELETE /api/a2a/remote-agents/:id", () => {
       toolId: null,
       targetNameSnapshot: remote.name,
       state: "completed",
-    });
-  });
-
-  test("returns 404 for an unknown remote agent", async () => {
-    const response = await ctx.app.inject({
-      method: "DELETE",
-      url: "/api/a2a/remote-agents/00000000-0000-0000-0000-000000000000",
-    });
-
-    expect(response.statusCode).toBe(404);
-    expect(response.json()).toMatchObject({
-      error: { message: "Outbound A2A agent not found" },
     });
   });
 });

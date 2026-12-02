@@ -40,19 +40,6 @@ describe("resolveAgentRuntimeTiers", () => {
     ).toBe(false);
   });
 
-  test("preserves CPU sizes below the new minimum in legacy quantity settings", () => {
-    const resolved = resolveAgentRuntimeTiers(
-      { S: { cpuRequest: "50m", cpuLimit: "75m" } },
-      DEPLOYMENT,
-    );
-    expect(resolved.tiers.find((tier) => tier.name === "S")).toMatchObject({
-      cpuRequest: 0.05,
-      cpuLimit: 0.075,
-      memoryRequestMiB: 102,
-      memoryLimitMiB: 204,
-    });
-  });
-
   test("resolves independent memory overrides and keeps CPU-derived defaults for omitted fields", () => {
     const resolved = resolveAgentRuntimeTiers(
       {

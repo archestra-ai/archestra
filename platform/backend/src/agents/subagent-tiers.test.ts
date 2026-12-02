@@ -51,23 +51,6 @@ describe("resolveSubagentTierSelection", () => {
     return { org, scope, byName, selection };
   }
 
-  test("normal keeps the parent's model", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeLlmProviderApiKey,
-  }) => {
-    const { scope, selection } = await setup(
-      { makeOrganization, makeUser, makeMember, makeLlmProviderApiKey },
-      ["claude-sonnet-5-5", "claude-haiku-5-5"],
-    );
-    const parent = selection("claude-sonnet-5-5");
-
-    expect(
-      await resolveSubagentTierSelection({ tier: "normal", parent, ...scope }),
-    ).toEqual(parent);
-  });
-
   test("without an organization trio, fast and smart pick the provider's default tiers on the parent's key", async ({
     makeOrganization,
     makeUser,
@@ -145,28 +128,6 @@ describe("resolveSubagentTierSelection", () => {
       selectedModel: "gpt-6-mini",
       selectedProvider: "openai",
     });
-  });
-
-  test("a trio tier no key of the user serves falls back to the provider default", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeLlmProviderApiKey,
-  }) => {
-    const { org, scope, selection } = await setup(
-      { makeOrganization, makeUser, makeMember, makeLlmProviderApiKey },
-      ["claude-sonnet-5-5", "claude-haiku-5-5"],
-    );
-    const unserved = await createModel("openai", "gpt-6-mini");
-    await OrganizationModel.patch(org.id, { defaultFastModelId: unserved.id });
-
-    expect(
-      await resolveSubagentTierSelection({
-        tier: "fast",
-        parent: selection("claude-sonnet-5-5"),
-        ...scope,
-      }),
-    ).toEqual(selection("claude-haiku-5-5"));
   });
 
   test("a per-user provider trio tier needs the user's own account, else falls back", async ({

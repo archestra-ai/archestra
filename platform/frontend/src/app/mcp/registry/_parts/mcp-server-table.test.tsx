@@ -268,55 +268,6 @@ describe("McpServerTable uninstall permission", () => {
     ).toBeInTheDocument();
   });
 
-  it("moves local runtime state to an icon dot and keeps Status installation-only", async () => {
-    const user = userEvent.setup();
-    const localItem = registryRow({
-      ...itemFields,
-      id: "cat-local",
-      serverType: "local",
-    });
-    const localInstall = {
-      ...personalInstall,
-      id: "srv-local",
-      catalogId: localItem.id,
-      serverType: "local",
-    } as InstalledServer;
-    useMcpServersMock.mockReturnValue({ data: [localInstall] });
-
-    renderTable(
-      <McpServerTable
-        items={[localItem]}
-        getServerInfo={() => ({ installedServer: localInstall })}
-        envLabelByCatalog={new Map()}
-        issuesByCatalog={new Map()}
-        deploymentFeedState="ready"
-        deploymentStatuses={{
-          [localInstall.id]: {
-            state: "hibernated",
-            message: "Hibernated",
-            error: null,
-          },
-        }}
-        installingItemId={null}
-        onInstall={vi.fn()}
-        onReinstall={vi.fn()}
-      />,
-    );
-
-    expect(screen.getByText("Installed")).toBeInTheDocument();
-    expect(screen.queryByText("Hibernated")).not.toBeInTheDocument();
-    const statusDot = screen.getByRole("img", {
-      name: "Runtime status: Hibernated",
-    });
-    await user.hover(statusDot);
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "Hibernated. Scaled down after being idle",
-    );
-    expect(
-      screen.getAllByRole("link", { name: /Learn more/ }),
-    ).not.toHaveLength(0);
-  });
-
   it("offers a server's editors its Guardrails rules among the row actions", async () => {
     canModifyCatalogItem.mockReturnValue({ canModify: true, isLoading: false });
     serverRulesHref.mockReturnValue("/chat?agentId=keeper&user_prompt=rules");

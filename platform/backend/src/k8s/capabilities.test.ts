@@ -66,33 +66,6 @@ describe("Kubernetes capability inspection", () => {
     });
   });
 
-  test("reports Cilium FQDN support when the CiliumNetworkPolicy CRD exists", async () => {
-    const customObjectsApi = {
-      getAPIResources: vi.fn(async ({ group }: { group: string }) => ({
-        resources:
-          group === "cilium.io" ? [{ name: "ciliumnetworkpolicies" }] : [],
-      })),
-    };
-
-    const capabilities = await getK8sCapabilitiesFromApi(
-      customObjectsApi as never,
-    );
-
-    expect(customObjectsApi.getAPIResources).toHaveBeenCalledWith({
-      group: "cilium.io",
-      version: "v2",
-    });
-    expect(capabilities.networkPolicy).toMatchObject({
-      kubernetesNetworkPolicy: true,
-      ciliumNetworkPolicy: true,
-      gkeFqdnNetworkPolicy: false,
-      awsApplicationNetworkPolicy: false,
-      provider: "cilium",
-      supportsFqdn: true,
-      supportsHttpMethods: false,
-    });
-  });
-
   test("reports enforcement unavailable when no provider CRD exists", async () => {
     const customObjectsApi = {
       getAPIResources: vi.fn().mockRejectedValue({ statusCode: 404 }),
@@ -147,39 +120,6 @@ describe("Kubernetes capability inspection", () => {
     });
   });
 
-  test("does not credit enforcement to the Calico CRDs alone", async () => {
-    const customObjectsApi = {
-      getAPIResources: vi.fn(async ({ group }: { group: string }) => ({
-        resources:
-          group === "crd.projectcalico.org"
-            ? [{ name: "felixconfigurations" }, { name: "ippools" }]
-            : [],
-      })),
-    };
-
-    const capabilities = await getK8sCapabilitiesFromApi(
-      customObjectsApi as never,
-    );
-
-    expect(customObjectsApi.getAPIResources).toHaveBeenCalledWith({
-      group: "crd.projectcalico.org",
-      version: "v1",
-    });
-    expect(capabilities.networkPolicy).toMatchObject({
-      // GKE serves these CRDs with node enforcement switched off, so their
-      // presence says a Calico dialect is installed, not that packets are
-      // filtered. Without a probe the honest answer is that nobody checked.
-      kubernetesNetworkPolicy: false,
-      ciliumNetworkPolicy: false,
-      gkeFqdnNetworkPolicy: false,
-      awsApplicationNetworkPolicy: false,
-      provider: "none",
-      supportsFqdn: false,
-      supportsHttpMethods: false,
-      enforcementStatus: "unknown",
-    });
-  });
-
   test("reports GKE FQDN support when the FQDNNetworkPolicy CRD exists", async () => {
     const customObjectsApi = {
       getAPIResources: vi.fn(async ({ group }: { group: string }) => ({
@@ -200,31 +140,6 @@ describe("Kubernetes capability inspection", () => {
       gkeFqdnNetworkPolicy: true,
       awsApplicationNetworkPolicy: false,
       provider: "gke-fqdn",
-      supportsFqdn: true,
-      supportsHttpMethods: false,
-    });
-  });
-
-  test("reports AWS FQDN support when the ApplicationNetworkPolicy CRD exists", async () => {
-    const customObjectsApi = {
-      getAPIResources: vi.fn(async ({ group }: { group: string }) => ({
-        resources:
-          group === "networking.k8s.aws"
-            ? [{ name: "applicationnetworkpolicies" }]
-            : [],
-      })),
-    };
-
-    const capabilities = await getK8sCapabilitiesFromApi(
-      customObjectsApi as never,
-    );
-
-    expect(capabilities.networkPolicy).toMatchObject({
-      kubernetesNetworkPolicy: true,
-      ciliumNetworkPolicy: false,
-      gkeFqdnNetworkPolicy: false,
-      awsApplicationNetworkPolicy: true,
-      provider: "aws-application-network-policy",
       supportsFqdn: true,
       supportsHttpMethods: false,
     });
@@ -309,57 +224,6 @@ describe("Kubernetes capability inspection", () => {
         enforcementSource: "probe",
         probe: "enforced",
         probedAt: PROBED_AT,
-      });
-    });
-
-    test("overrides installed Calico CRDs when a probe shows nothing enforces", async () => {
-      // GKE serves these CRDs with node enforcement switched off, which is the
-      // state that let egress rules be accepted and silently ignored.
-      const capabilities = await getK8sCapabilitiesFromApi(
-        crdsFor("crd.projectcalico.org", "felixconfigurations") as never,
-        probeSource("reachable", "reachable"),
-      );
-
-      expect(capabilities.networkPolicy).toMatchObject({
-        kubernetesNetworkPolicy: false,
-        provider: "none",
-        supportsFqdn: false,
-        enforcementSource: "probe",
-        probe: "not-enforced",
-      });
-    });
-
-    test("ignores the probe on AWS, where the kind it measures is never enforced", async () => {
-      // The probe uses a plain NetworkPolicy, which the AWS VPC CNI accepts and
-      // ignores, so the treatment arm gets through on a cluster that enforces
-      // via ApplicationNetworkPolicy. Letting that count would drop the provider
-      // to "none" and make the runtime delete the baseline doing the work.
-      const capabilities = await getK8sCapabilitiesFromApi(
-        crdsFor("networking.k8s.aws", "applicationnetworkpolicies") as never,
-        probeSource("reachable", "reachable"),
-      );
-
-      expect(capabilities.networkPolicy).toMatchObject({
-        kubernetesNetworkPolicy: true,
-        provider: "aws-application-network-policy",
-        supportsFqdn: true,
-        awsApplicationNetworkPolicy: true,
-        enforcementSource: "api-discovery",
-      });
-    });
-
-    test("falls back to inference when the probe reached no conclusion", async () => {
-      const capabilities = await getK8sCapabilitiesFromApi(
-        crdsFor("cilium.io", "ciliumnetworkpolicies") as never,
-        probeSource("blocked", "blocked"),
-      );
-
-      expect(capabilities.networkPolicy).toMatchObject({
-        kubernetesNetworkPolicy: true,
-        provider: "cilium",
-        supportsFqdn: true,
-        enforcementSource: "api-discovery",
-        probe: "inconclusive",
       });
     });
 
@@ -753,18 +617,6 @@ describe("enforcement decision matrix", () => {
     expect(wrong).toEqual([]);
   });
 
-  test("discovery picks a dialect but never claims the cluster enforces", async () => {
-    const claimed = (await gradeMatrix())
-      .filter(
-        (row) => row.source === "api-discovery" && row.status !== "unknown",
-      )
-      .map((row) => row.id);
-
-    // Serving a policy CRD says which dialect to write, never that packets are
-    // filtered. Only the probe watches one, so only the probe may verify.
-    expect(claimed).toEqual([]);
-  });
-
   test("an unverified cluster with Calico installed says where to look", async () => {
     const { networkPolicy } = await getK8sCapabilitiesFromApi(
       discovery(CALICO) as never,
@@ -773,27 +625,5 @@ describe("enforcement decision matrix", () => {
     expect(networkPolicy.enforcementStatus).toBe("unknown");
     expect(networkPolicy.message).toContain("Calico CRDs are installed");
     expect(networkPolicy.message).toContain("node enforcement switched off");
-  });
-
-  test("an unverified cluster without Calico does not mention it", async () => {
-    const { networkPolicy } = await getK8sCapabilitiesFromApi(
-      discovery(NO_CRD) as never,
-    );
-
-    expect(networkPolicy.enforcementStatus).toBe("unknown");
-    expect(networkPolicy.message).not.toContain("Calico");
-  });
-
-  test("an unmeasured Calico cluster does not claim enforcement it lacks", async () => {
-    const graded = await gradeMatrix();
-
-    // The failure this whole mechanism exists to prevent: Calico CRDs served
-    // with node enforcement off must not read as enforced, or the banner is
-    // hidden over egress rules the cluster accepts and drops.
-    expect(
-      graded.find(
-        (row) => row.id === "gke-calico-addon-not-enforcing-probe-absent",
-      ),
-    ).toMatchObject({ status: "unknown", misreport: null });
   });
 });

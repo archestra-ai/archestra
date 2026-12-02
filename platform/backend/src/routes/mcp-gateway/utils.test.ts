@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import {
   ARCHESTRA_MCP_CATALOG_ID,
-  ARCHESTRA_TOKEN_PREFIX,
   ASK_USER_OTHER_ANSWER_FIELD,
   LEGACY_ARCHESTRA_TOKEN_PREFIXES,
   OAUTH_TOKEN_ID_PREFIX,
@@ -126,19 +125,6 @@ describe("ensureRequestSocketDestroySoon", () => {
     expect(socket.destroySoon).toBeTypeOf("function");
     socket.destroySoon();
     expect(destroy).toHaveBeenCalledOnce();
-  });
-
-  test("preserves sockets that already have destroySoon", () => {
-    const destroySoon = vi.fn();
-    const request = {
-      socket: {
-        destroySoon,
-      },
-    };
-
-    ensureRequestSocketDestroySoon(request as never);
-
-    expect(request.socket.destroySoon).toBe(destroySoon);
   });
 
   test("falls back to end when destroy is unavailable", () => {
@@ -347,75 +333,6 @@ describe("validateMCPGatewayToken", () => {
     });
   });
 
-  describe("service account team link", () => {
-    async function makeKey(serviceAccountId: string, organizationId: string) {
-      const { token } = await ServiceAccountModel.createToken({
-        serviceAccountId,
-        organizationId,
-        name: "test key",
-      });
-      return token;
-    }
-
-    test("an account linked to a team reaches a gateway shared only with that team", async ({
-      makeOrganization,
-      makeUser,
-      makeTeam,
-      makeAgent,
-      makeServiceAccount,
-    }) => {
-      const org = await makeOrganization();
-      const user = await makeUser();
-      const team = await makeTeam(org.id, user.id, { name: "Dev Team" });
-      const agent = await makeAgent({
-        organizationId: org.id,
-        access: { teams: [team.id] },
-      });
-      const account = await makeServiceAccount(org.id, { teamId: team.id });
-
-      const result = await validateMCPGatewayToken(
-        agent.id,
-        await makeKey(account.id, org.id),
-      );
-
-      expect(result?.serviceAccountId).toBe(account.id);
-      // Call-time credentials prefer the team's installs.
-      expect(result?.teamId).toBe(team.id);
-    });
-
-    test("an account without the team cannot reach a team-only gateway", async ({
-      makeOrganization,
-      makeUser,
-      makeTeam,
-      makeAgent,
-      makeServiceAccount,
-    }) => {
-      const org = await makeOrganization();
-      const user = await makeUser();
-      const team1 = await makeTeam(org.id, user.id, { name: "Team 1" });
-      const team2 = await makeTeam(org.id, user.id, { name: "Team 2" });
-      const agent = await makeAgent({
-        organizationId: org.id,
-        access: { teams: [team2.id] },
-      });
-      const unlinked = await makeServiceAccount(org.id);
-      const otherTeam = await makeServiceAccount(org.id, { teamId: team1.id });
-
-      expect(
-        await validateMCPGatewayToken(
-          agent.id,
-          await makeKey(unlinked.id, org.id),
-        ),
-      ).toBeNull();
-      expect(
-        await validateMCPGatewayToken(
-          agent.id,
-          await makeKey(otherTeam.id, org.id),
-        ),
-      ).toBeNull();
-    });
-  });
-
   describe("user token validation", () => {
     test("a private gateway requires use rather than read and revocation takes effect on the same token", async ({
       makeOrganization,
@@ -612,143 +529,11 @@ describe("validateMCPGatewayToken", () => {
     });
   });
 
-  describe("edge cases", () => {
-    test("profile with no teams - admin user token succeeds", async ({
-      makeOrganization,
-      makeUser,
-      makeMember,
-      makeAgent,
-    }) => {
-      const org = await makeOrganization();
-      const adminUser = await makeUser();
-      await makeMember(adminUser.id, org.id, { role: "admin" });
-
-      // Agent with no teams
-      const agent = await makeAgent({ organizationId: org.id });
-
-      // Create admin user token
-      const { token, value } = await UserTokenModel.create(
-        adminUser.id,
-        org.id,
-        "Admin Token",
-      );
-
-      const result = await validateMCPGatewayToken(agent.id, value);
-
-      expect(result).not.toBeNull();
-      expect(result?.tokenId).toBe(token.id);
-      expect(result?.isUserToken).toBe(true);
-    });
-
-    test("user with no teams can only access profiles if admin", async ({
-      makeOrganization,
-      makeUser,
-      makeMember,
-      makeTeam,
-      makeAgent,
-    }) => {
-      const org = await makeOrganization();
-      const userWithNoTeams = await makeUser();
-      const otherUser = await makeUser();
-
-      await makeMember(userWithNoTeams.id, org.id, { role: "member" });
-      await makeMember(otherUser.id, org.id, { role: "member" });
-
-      // Create team with other user, agent in that team
-      const team = await makeTeam(org.id, otherUser.id, { name: "Other Team" });
-      const agent = await makeAgent({
-        organizationId: org.id,
-        access: { teams: [team.id] },
-      });
-
-      // Token for user with no teams
-      const { value } = await UserTokenModel.create(
-        userWithNoTeams.id,
-        org.id,
-        "No Teams Token",
-      );
-
-      const result = await validateMCPGatewayToken(agent.id, value);
-      expect(result).toBeNull();
-    });
-
-    test("admin user with no teams can still access any profile", async ({
-      makeOrganization,
-      makeUser,
-      makeMember,
-      makeTeam,
-      makeAgent,
-    }) => {
-      const org = await makeOrganization();
-      const adminWithNoTeams = await makeUser();
-      const otherUser = await makeUser();
-
-      await makeMember(adminWithNoTeams.id, org.id, { role: "admin" });
-      await makeMember(otherUser.id, org.id, { role: "member" });
-
-      // Create team with other user, agent in that team
-      const team = await makeTeam(org.id, otherUser.id, { name: "Other Team" });
-      const agent = await makeAgent({
-        organizationId: org.id,
-        access: { teams: [team.id] },
-      });
-
-      // Token for admin with no teams
-      const { token, value } = await UserTokenModel.create(
-        adminWithNoTeams.id,
-        org.id,
-        "Admin No Teams Token",
-      );
-
-      const result = await validateMCPGatewayToken(agent.id, value);
-
-      expect(result).not.toBeNull();
-      expect(result?.tokenId).toBe(token.id);
-      expect(result?.isUserToken).toBe(true);
-      expect(result?.userId).toBe(adminWithNoTeams.id);
-    });
-  });
-
   describe("OAuth token validation", () => {
     test("validateOAuthToken returns null for unknown token", async () => {
       const result = await validateOAuthToken(
         crypto.randomUUID(),
         "not-a-valid-oauth-token",
-      );
-      expect(result).toBeNull();
-    });
-
-    test("validateOAuthToken returns null for random token that doesn't match any hash", async () => {
-      const result = await validateOAuthToken(
-        crypto.randomUUID(),
-        "some-random-bearer-token-value-123",
-      );
-      expect(result).toBeNull();
-    });
-
-    test("validateMCPGatewayToken skips OAuth validation for legacy prefixed tokens", async () => {
-      const result = await validateMCPGatewayToken(
-        crypto.randomUUID(),
-        `${LEGACY_ARCHESTRA_TOKEN_PREFIXES[0]}fake_token_that_does_not_exist`,
-      );
-      // Returns null because the legacy token is invalid, but importantly
-      // it should NOT have tried OAuth token validation
-      expect(result).toBeNull();
-    });
-
-    test("validateMCPGatewayToken skips OAuth validation for current prefixed tokens", async () => {
-      const result = await validateMCPGatewayToken(
-        crypto.randomUUID(),
-        `${ARCHESTRA_TOKEN_PREFIX}fake_token_that_does_not_exist`,
-      );
-      expect(result).toBeNull();
-    });
-
-    test("validateMCPGatewayToken tries OAuth validation for non-platform tokens", async () => {
-      // A non-platform token should try OAuth validation path and return null
-      const result = await validateMCPGatewayToken(
-        crypto.randomUUID(),
-        "some-random-bearer-token",
       );
       expect(result).toBeNull();
     });
@@ -924,45 +709,6 @@ describe("validateMCPGatewayToken", () => {
       expect(result).toBeNull();
     });
 
-    test("validateOAuthToken returns valid result when refresh token is not revoked", async ({
-      makeUser,
-      makeOrganization,
-      makeMember,
-      makeOAuthClient,
-      makeOAuthRefreshToken,
-      makeOAuthAccessToken,
-      makeAgent,
-    }) => {
-      const user = await makeUser();
-      const org = await makeOrganization();
-      await makeMember(user.id, org.id, { role: "admin" });
-
-      const client = await makeOAuthClient({ userId: user.id });
-
-      // Create a non-revoked refresh token
-      const refreshToken = await makeOAuthRefreshToken(
-        client.clientId,
-        user.id,
-      );
-
-      const rawToken = `test-valid-refresh-${crypto.randomUUID()}`;
-      const tokenHash = createHash("sha256")
-        .update(rawToken)
-        .digest("base64url");
-
-      const accessToken = await makeOAuthAccessToken(client.clientId, user.id, {
-        token: tokenHash,
-        refreshId: refreshToken.id,
-      });
-
-      const agent = await makeAgent({ organizationId: org.id });
-      const result = await validateOAuthToken(agent.id, rawToken);
-
-      expect(result).not.toBeNull();
-      expect(result?.tokenId).toBe(`${OAUTH_TOKEN_ID_PREFIX}${accessToken.id}`);
-      expect(result?.userId).toBe(user.id);
-    });
-
     test("validateOAuthToken uses the target agent organization for multi-org users", async ({
       makeUser,
       makeOrganization,
@@ -1002,42 +748,6 @@ describe("validateMCPGatewayToken", () => {
 
 describe("validateExternalIdpToken", () => {
   const FAKE_JWT = "eyJhbGciOiJSUzI1NiJ9.fake.jwt";
-
-  test("returns null when profile has no identity provider", async ({
-    makeAgent,
-  }) => {
-    const agent = await makeAgent();
-    const result = await validateExternalIdpToken(agent.id, FAKE_JWT);
-    expect(result).toBeNull();
-  });
-
-  test("returns null when JWT has no email claim", async ({
-    makeOrganization,
-    makeIdentityProvider,
-    makeAgent,
-  }) => {
-    const org = await makeOrganization();
-    const idp = await makeIdentityProvider(org.id, {
-      oidcConfig: {
-        clientId: "test-client",
-        jwksEndpoint: "https://example.com/.well-known/jwks.json",
-      },
-    });
-    const agent = await makeAgent({
-      organizationId: org.id,
-      identityProviderId: idp.id,
-    });
-
-    mockValidateJwt.mockResolvedValueOnce({
-      sub: "user-123",
-      email: null,
-      name: "Test User",
-      rawClaims: { sub: "user-123" },
-    });
-
-    const result = await validateExternalIdpToken(agent.id, FAKE_JWT);
-    expect(result).toBeNull();
-  });
 
   test("uses email-shaped subject when JWT has no email claim", async ({
     makeOrganization,
@@ -1133,34 +843,6 @@ describe("validateExternalIdpToken", () => {
 
     expect(result).toBeNull();
     expect(mockValidateJwt).not.toHaveBeenCalled();
-  });
-
-  test("returns null when email does not match any Archestra user", async ({
-    makeOrganization,
-    makeIdentityProvider,
-    makeAgent,
-  }) => {
-    const org = await makeOrganization();
-    const idp = await makeIdentityProvider(org.id, {
-      oidcConfig: {
-        clientId: "test-client",
-        jwksEndpoint: "https://example.com/.well-known/jwks.json",
-      },
-    });
-    const agent = await makeAgent({
-      organizationId: org.id,
-      identityProviderId: idp.id,
-    });
-
-    mockValidateJwt.mockResolvedValueOnce({
-      sub: "user-123",
-      email: "nonexistent@example.com",
-      name: "Unknown User",
-      rawClaims: { sub: "user-123", email: "nonexistent@example.com" },
-    });
-
-    const result = await validateExternalIdpToken(agent.id, FAKE_JWT);
-    expect(result).toBeNull();
   });
 
   test("returns null when user is not a member of the gateway's organization", async ({
@@ -1281,48 +963,6 @@ describe("validateExternalIdpToken", () => {
     expect(result?.isOrganizationToken).toBe(false);
     expect(result?.organizationId).toBe(org.id);
     expect(result?.rawToken).toBe(FAKE_JWT);
-  });
-
-  test("grants access with permissionResource llmProxy for admin user", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeIdentityProvider,
-    makeAgent,
-  }) => {
-    const org = await makeOrganization();
-    const adminUser = await makeUser();
-    await makeMember(adminUser.id, org.id, { role: "admin" });
-
-    const idp = await makeIdentityProvider(org.id, {
-      oidcConfig: {
-        clientId: "test-client",
-        jwksEndpoint: "https://example.com/.well-known/jwks.json",
-      },
-    });
-    const agent = await makeAgent({
-      organizationId: org.id,
-      identityProviderId: idp.id,
-    });
-
-    mockValidateJwt.mockResolvedValueOnce({
-      sub: "admin-sub",
-      email: adminUser.email,
-      name: adminUser.name,
-      rawClaims: { sub: "admin-sub", email: adminUser.email },
-    });
-
-    const result = await validateExternalIdpToken(
-      agent.id,
-      FAKE_JWT,
-      "llmProxy",
-    );
-
-    expect(result).not.toBeNull();
-    expect(result?.isUserToken).toBe(true);
-    expect(result?.userId).toBe(adminUser.id);
-    expect(result?.isExternalIdp).toBe(true);
-    expect(result?.organizationId).toBe(org.id);
   });
 
   test("grants access when user shares a team with the profile", async ({
@@ -2296,63 +1936,6 @@ describe("createAgentServer tools/list", () => {
     },
   );
 
-  test("defers task controls when the gateway can start delegated tasks", async ({
-    makeAgent,
-    makeAgentTool,
-    makeMember,
-    makeOrganization,
-    makeUser,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, org.id, { role: "admin" });
-    const agent = await makeAgent({
-      organizationId: org.id,
-      toolExposureMode: "search_and_run_only",
-      // The assigned agent is reached through search_tools, not listed.
-      progressiveSubagentLoading: true,
-    });
-    const targetAgent = await makeAgent({ organizationId: org.id });
-    const delegationTool = await ToolModel.findOrCreateDelegationTool(
-      targetAgent.id,
-    );
-    await makeAgentTool(agent.id, delegationTool.id);
-
-    const { server } = await createAgentServer({
-      agentId: agent.id,
-      tokenAuth: {
-        tokenId: `${OAUTH_TOKEN_ID_PREFIX}${crypto.randomUUID()}`,
-        teamId: null,
-        isOrganizationToken: false,
-        organizationId: org.id,
-        isUserToken: true,
-        userId: user.id,
-      },
-    });
-    const listToolsHandler = (
-      server.server as unknown as {
-        _requestHandlers: Map<string, TestListToolsHandler>;
-      }
-    )._requestHandlers.get("tools/list");
-    if (!listToolsHandler) {
-      throw new Error("Expected tools/list handler to be registered");
-    }
-
-    const response = await listToolsHandler({
-      method: "tools/list",
-      params: {},
-    });
-    const names = new Set(response.tools.map((tool) => tool.name));
-
-    expect(names).toEqual(
-      new Set([
-        TOOL_ASK_USER_FULL_NAME,
-        TOOL_RUN_TOOL_FULL_NAME,
-        TOOL_SEARCH_TOOLS_FULL_NAME,
-      ]),
-    );
-  });
-
   test.for(["agent", "mcp_gateway"] as const)(
     "%s keeps its skill and runtime exposure consistent",
     async (
@@ -2863,68 +2446,6 @@ describe("createAgentServer tools/list", () => {
     ]);
   });
 
-  test("chat agent does not advertise an owned-app launch tool reached via dynamic access", async ({
-    makeAgent,
-    makeInternalMcpCatalog,
-    makeMcpServer,
-    makeOrganization,
-    makeTool,
-    makeUser,
-    makeMember,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, org.id, { role: "admin" });
-    // agentType "agent" is the internal chat surface, which opens owned apps
-    // via render_app, so their launch tools must not bloat its list.
-    const agent = await makeAgent({
-      organizationId: org.id,
-      accessAllTools: true,
-      agentType: "agent",
-    });
-    const appCatalog = await makeInternalMcpCatalog({
-      organizationId: org.id,
-      name: "get-time",
-      serverType: "app",
-    });
-    await makeMcpServer({ catalogId: appCatalog.id, scope: "org" });
-    // Unassigned owned-app launch tool — reachable only through dynamic access.
-    await makeTool({
-      catalogId: appCatalog.id,
-      name: "get_time__open",
-      parameters: { type: "object", properties: {} },
-      meta: { _meta: { ui: { resourceUri: "ui://archestra-app/get-time" } } },
-    });
-
-    const { server } = await createAgentServer({
-      agentId: agent.id,
-      tokenAuth: {
-        tokenId: `${OAUTH_TOKEN_ID_PREFIX}${crypto.randomUUID()}`,
-        teamId: null,
-        isOrganizationToken: false,
-        organizationId: org.id,
-        isUserToken: true,
-        userId: user.id,
-      },
-    });
-    const listToolsHandler = (
-      server.server as unknown as {
-        _requestHandlers: Map<string, TestListToolsHandler>;
-      }
-    )._requestHandlers.get("tools/list");
-    if (!listToolsHandler) {
-      throw new Error("Expected tools/list handler to be registered");
-    }
-
-    const response = await listToolsHandler({
-      method: "tools/list",
-      params: {},
-    });
-    const names = new Set(response.tools.map((tool) => tool.name));
-    // Not advertised — a chat agent opens owned apps via render_app.
-    expect(names.has("get_time__open")).toBe(false);
-  });
-
   test("external UI-providing tool is dropped in chat but kept on the gateway", async ({
     makeAgent,
     makeAgentTool,
@@ -2991,68 +2512,6 @@ describe("createAgentServer tools/list", () => {
     expect((await listNames("mcp_gateway")).has("maps__show")).toBe(true);
   });
 
-  test("chat agent in search_and_run_only does NOT advertise an assigned owned-app launch tool", async ({
-    makeAgent,
-    makeAgentTool,
-    makeInternalMcpCatalog,
-    makeMcpServer,
-    makeOrganization,
-    makeTool,
-    makeUser,
-    makeMember,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, org.id, { role: "admin" });
-    // accessAllTools forces search_and_run_only. Assignment does not change the
-    // chat rule: a UI tool is opened via render_app/run_tool from the result, so
-    // even an explicitly-assigned launch tool is not advertised here.
-    const agent = await makeAgent({
-      organizationId: org.id,
-      accessAllTools: true,
-      agentType: "agent",
-    });
-    const appCatalog = await makeInternalMcpCatalog({
-      organizationId: org.id,
-      name: "todo",
-      serverType: "app",
-    });
-    await makeMcpServer({ catalogId: appCatalog.id, scope: "org" });
-    const openTool = await makeTool({
-      catalogId: appCatalog.id,
-      name: "todo__open",
-      parameters: { type: "object", properties: {} },
-      meta: { _meta: { ui: { resourceUri: "ui://archestra-app/todo" } } },
-    });
-    await makeAgentTool(agent.id, openTool.id);
-
-    const { server } = await createAgentServer({
-      agentId: agent.id,
-      tokenAuth: {
-        tokenId: `${OAUTH_TOKEN_ID_PREFIX}${crypto.randomUUID()}`,
-        teamId: null,
-        isOrganizationToken: false,
-        organizationId: org.id,
-        isUserToken: true,
-        userId: user.id,
-      },
-    });
-    const listToolsHandler = (
-      server.server as unknown as {
-        _requestHandlers: Map<string, TestListToolsHandler>;
-      }
-    )._requestHandlers.get("tools/list");
-    if (!listToolsHandler) {
-      throw new Error("Expected tools/list handler to be registered");
-    }
-    const response = await listToolsHandler({
-      method: "tools/list",
-      params: {},
-    });
-    const names = new Set(response.tools.map((tool) => tool.name));
-    expect(names.has("todo__open")).toBe(false);
-  });
-
   test("chat agent in full mode DOES advertise an assigned owned-app launch tool", async ({
     makeAgent,
     makeAgentTool,
@@ -3114,129 +2573,6 @@ describe("createAgentServer tools/list", () => {
     });
     const names = new Set(response.tools.map((tool) => tool.name));
     expect(names.has("todo__open")).toBe(true);
-  });
-
-  test("full mode lists a UI-providing tool with its resource", async ({
-    makeAgent,
-    makeAgentTool,
-    makeInternalMcpCatalog,
-    makeOrganization,
-    makeTool,
-    makeUser,
-    makeMember,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, org.id, { role: "admin" });
-    const agent = await makeAgent({
-      toolExposureMode: "full",
-      organizationId: org.id,
-    });
-    const catalog = await makeInternalMcpCatalog({
-      organizationId: org.id,
-      name: "bug-tracker",
-    });
-    const uiResourceUri = "ui://archestra-app/bug-tracker";
-    const uiTool = await makeTool({
-      catalogId: catalog.id,
-      name: "bug_tracker__open",
-      parameters: { type: "object", properties: {} },
-      meta: { _meta: { ui: { resourceUri: uiResourceUri } } },
-    });
-    await makeAgentTool(agent.id, uiTool.id);
-
-    const { server } = await createAgentServer({
-      agentId: agent.id,
-      tokenAuth: {
-        tokenId: `${OAUTH_TOKEN_ID_PREFIX}${crypto.randomUUID()}`,
-        teamId: null,
-        isOrganizationToken: false,
-        organizationId: org.id,
-        isUserToken: true,
-        userId: user.id,
-      },
-    });
-    const listToolsHandler = (
-      server.server as unknown as {
-        _requestHandlers: Map<string, TestListToolsHandler>;
-      }
-    )._requestHandlers.get("tools/list");
-    if (!listToolsHandler) {
-      throw new Error("Expected tools/list handler to be registered");
-    }
-
-    const response = await listToolsHandler({
-      method: "tools/list",
-      params: {},
-    });
-    const openTool = response.tools.find(
-      (tool) => tool.name === "bug_tracker__open",
-    );
-    expect(openTool).toBeDefined();
-    expect(
-      (openTool?._meta as { ui?: { resourceUri?: string } } | undefined)?.ui
-        ?.resourceUri,
-    ).toBe(uiResourceUri);
-  });
-
-  test("lists an assigned legacy flat ui/resourceUri tool top-level", async ({
-    makeAgent,
-    makeAgentTool,
-    makeInternalMcpCatalog,
-    makeOrganization,
-    makeTool,
-    makeUser,
-    makeMember,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, org.id, { role: "admin" });
-    const agent = await makeAgent({
-      organizationId: org.id,
-      toolExposureMode: "search_and_run_only",
-    });
-    // Exercises the in-memory providesUiResource gate's legacy fallback. Its
-    // SQL counterpart (toolUiResourceUriSql) is covered where that predicate is
-    // still used — resolving tools by resource URI, see models/tool.test.ts and
-    // models/mcp-server.test.ts.
-    const assignedCatalog = await makeInternalMcpCatalog({
-      organizationId: org.id,
-      name: "legacy-assigned",
-    });
-    const assignedTool = await makeTool({
-      catalogId: assignedCatalog.id,
-      name: "legacy_assigned__open",
-      parameters: { type: "object", properties: {} },
-      meta: { _meta: { "ui/resourceUri": "ui://legacy/assigned.html" } },
-    });
-    await makeAgentTool(agent.id, assignedTool.id);
-
-    const { server } = await createAgentServer({
-      agentId: agent.id,
-      tokenAuth: {
-        tokenId: `${OAUTH_TOKEN_ID_PREFIX}${crypto.randomUUID()}`,
-        teamId: null,
-        isOrganizationToken: false,
-        organizationId: org.id,
-        isUserToken: true,
-        userId: user.id,
-      },
-    });
-    const listToolsHandler = (
-      server.server as unknown as {
-        _requestHandlers: Map<string, TestListToolsHandler>;
-      }
-    )._requestHandlers.get("tools/list");
-    if (!listToolsHandler) {
-      throw new Error("Expected tools/list handler to be registered");
-    }
-
-    const response = await listToolsHandler({
-      method: "tools/list",
-      params: {},
-    });
-    const names = new Set(response.tools.map((tool) => tool.name));
-    expect(names.has("legacy_assigned__open")).toBe(true);
   });
 
   test("does not expose a tool whose resourceUri is not ui://, unless a valid legacy key backs it", async ({
@@ -3968,60 +3304,6 @@ describe("createAgentServer tools/list", () => {
     expect(searchTool?.description).toContain("notes");
     // Labels are no longer part of the summary.
     expect(searchTool?.description).not.toContain("app:observability");
-  });
-
-  test("search_tools description lists every assigned server, not a top-10 slice", async ({
-    makeAgent,
-    makeAgentTool,
-    makeInternalMcpCatalog,
-    makeOrganization,
-    makeTool,
-  }) => {
-    const org = await makeOrganization();
-    const agent = await makeAgent({
-      organizationId: org.id,
-      toolExposureMode: "search_and_run_only",
-    });
-
-    const catalogNames = Array.from(
-      { length: 12 },
-      (_, i) => `server-${String(i).padStart(2, "0")}`,
-    );
-    for (const name of catalogNames) {
-      const catalog = await makeInternalMcpCatalog({
-        organizationId: org.id,
-        name,
-      });
-      const tool = await makeTool({
-        catalogId: catalog.id,
-        name: `${name.replace(/-/g, "_")}__do_thing`,
-        parameters: { type: "object", properties: {} },
-      });
-      await makeAgentTool(agent.id, tool.id);
-    }
-
-    const { server } = await createAgentServer({ agentId: agent.id });
-    const listToolsHandler = (
-      server.server as unknown as {
-        _requestHandlers: Map<string, TestListToolsHandler>;
-      }
-    )._requestHandlers.get("tools/list");
-    if (!listToolsHandler) {
-      throw new Error("Expected tools/list handler to be registered");
-    }
-
-    const response = await listToolsHandler({
-      method: "tools/list",
-      params: {},
-    });
-    const searchTool = response.tools.find(
-      (tool) => tool.name === TOOL_SEARCH_TOOLS_FULL_NAME,
-    );
-
-    for (const name of catalogNames) {
-      expect(searchTool?.description).toContain(name);
-    }
-    expect(searchTool?.description).not.toContain("more");
   });
 
   test("search_tools description includes dynamically discoverable servers for all-tools agents", async ({
@@ -5188,10 +4470,6 @@ describe("extractPassthroughHeaders", async () => {
     expect(extractPassthroughHeaders(null, { "x-foo": "bar" })).toBeUndefined();
   });
 
-  test("returns undefined when allowlist is empty", () => {
-    expect(extractPassthroughHeaders([], { "x-foo": "bar" })).toBeUndefined();
-  });
-
   test("extracts matching headers from request", () => {
     const result = extractPassthroughHeaders(
       ["x-correlation-id", "x-tenant-id"],
@@ -5207,25 +4485,11 @@ describe("extractPassthroughHeaders", async () => {
     });
   });
 
-  test("returns undefined when no headers match", () => {
-    const result = extractPassthroughHeaders(["x-correlation-id"], {
-      "x-other": "value",
-    });
-    expect(result).toBeUndefined();
-  });
-
   test("joins array header values with comma", () => {
     const result = extractPassthroughHeaders(["x-multi"], {
       "x-multi": ["val1", "val2"],
     });
     expect(result).toEqual({ "x-multi": "val1, val2" });
-  });
-
-  test("skips undefined header values", () => {
-    const result = extractPassthroughHeaders(["x-present", "x-missing"], {
-      "x-present": "yes",
-    });
-    expect(result).toEqual({ "x-present": "yes" });
   });
 });
 

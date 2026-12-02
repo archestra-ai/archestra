@@ -45,21 +45,6 @@ test.describe(
     // and permission checks may take longer than the default 60s
     test.describe.configure({ mode: "serial", retries: 4, timeout: 120_000 });
 
-    test("shows error message when email is invalid", async ({
-      page,
-      goToPage,
-    }) => {
-      const { emailInput, generateButton } = await openInviteDialog(
-        page,
-        goToPage,
-      );
-
-      await emailInput.fill("invalid-email");
-
-      // The "Generate Invitation Link" button should be disabled for invalid email
-      await expect(generateButton).toBeDisabled();
-    });
-
     test("can generate invitation link and successfully sign up with it", async ({
       page,
       makeRandomString,

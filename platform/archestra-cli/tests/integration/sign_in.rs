@@ -299,30 +299,6 @@ async fn a_start_with_no_change_in_archestra_leaves_the_config_file_as_it_is() {
 }
 
 #[tokio::test]
-async fn archestra_that_cannot_be_reached_leaves_the_config_file_as_it_is() {
-    let mock = MockControlPlane::start().await;
-    let dir = TestDir::new();
-    let mut existing = synced_earlier(&mock);
-    // Nothing listens on port 9 of this computer.
-    existing.control_plane.base_url = "http://127.0.0.1:9".to_owned();
-    existing.save(&dir.config_path()).expect("save");
-    let text_before = std::fs::read_to_string(dir.config_path()).expect("read");
-
-    let prepared = archestra_cli::bridge::prepare(&options(&mock, &dir))
-        .await
-        .expect("prepare");
-    assert_eq!(prepared.config, existing);
-    // The sync failed; the time is that of the file.
-    assert!(prepared.sync.failed);
-    assert_eq!(prepared.sync.synced_at, existing.last_sync());
-    assert!(prepared.sync.synced_at.is_some());
-    assert_eq!(
-        std::fs::read_to_string(dir.config_path()).expect("read"),
-        text_before
-    );
-}
-
-#[tokio::test]
 async fn a_failed_sync_at_the_start_leaves_the_config_file_as_it_is() {
     let mock = MockControlPlane::start().await;
     mock.set_catalog_items(json!([{"id": "aa11", "name": "New server", "enabled": true}]));

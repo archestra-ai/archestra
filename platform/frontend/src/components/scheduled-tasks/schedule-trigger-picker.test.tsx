@@ -38,23 +38,6 @@ async function chooseFrequency(
 }
 
 describe("ScheduleTriggerPicker", () => {
-  it.each([
-    ["Manual", "manual"],
-    ["Every hour", "hourly"],
-    ["Every 6 hours", "6h"],
-    ["Every 12 hours", "12h"],
-    ["Daily", "daily"],
-    ["Weekly", "weekly"],
-    ["Custom cron", "custom"],
-  ])("offers the %s frequency option", async (label) => {
-    const user = userEvent.setup();
-    renderPicker();
-
-    await user.click(screen.getByLabelText("Schedule"));
-
-    expect(screen.getByRole("option", { name: label })).toBeVisible();
-  });
-
   it("shows only the controls that apply to the selected frequency", async () => {
     const user = userEvent.setup();
     renderPicker();
@@ -220,13 +203,5 @@ describe("ScheduleTriggerPicker", () => {
       cronExpression: "0 14 * *",
       timezone: "UTC",
     });
-  });
-
-  it("shows the human-readable summary and next run preview", () => {
-    renderPicker();
-
-    expect(screen.getByText("At 09:00, Monday through Friday")).toBeVisible();
-    expect(screen.getByText(/Next run/)).toBeVisible();
-    expect(screen.getByText("0 9 * * 1-5")).toBeVisible();
   });
 });

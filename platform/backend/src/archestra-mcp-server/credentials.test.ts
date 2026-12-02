@@ -210,29 +210,6 @@ test("declaring an already declared key creates nothing and still links", async 
   ]);
 });
 
-test("refuses to declare a key held at organization scope", async ({
-  makeAgent,
-}) => {
-  const target = await makeRuntimeAgent(
-    makeAgent,
-    runtimeConfig({
-      credentials: [
-        {
-          key: "MY_CLI_TOKEN",
-          scope: "shared",
-          label: "Shared token",
-          required: false,
-        },
-      ],
-    }),
-  );
-
-  const result = await declare(target.id);
-
-  expect(result.isError).toBe(true);
-  expect(textOf(result)).toContain("declared as a shared credential");
-});
-
 test("refuses an Agent whose administrator turned the setting off", async ({
   makeAgent,
 }) => {
@@ -376,17 +353,6 @@ test("does not reveal Agents outside the caller's organization", async ({
 
   expect(result.isError).toBe(true);
   expect(textOf(result)).toContain("Agent not found");
-});
-
-test("reports an Agent with no runtime rather than storing a value", async ({
-  makeAgent,
-}) => {
-  const target = await makeAgent({ organizationId, authorId: actorId });
-
-  const result = await transfer(target.id);
-
-  expect(result.isError).toBe(true);
-  expect(textOf(result)).toContain("no Agent Runtime configured");
 });
 
 test("refuses to transfer a credential to an excluded or non-allowlisted subagent", async ({

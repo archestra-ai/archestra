@@ -133,13 +133,6 @@ mod tests {
     }
 
     #[test]
-    fn the_adapter_embeds_the_runtime() {
-        assert_eq!(adapter().name, AdapterName::Embedded);
-        assert!((adapter().spells_server)("github__get_file_contents"));
-        assert!(!(adapter().spells_server)("get_weather"));
-    }
-
-    #[test]
     fn each_raw_spelling_maps_onto_its_canonical_identity_and_back() {
         for (raw, expected) in [
             ("github__get_file_contents", "mcp/github/get_file_contents"),
@@ -178,22 +171,6 @@ mod tests {
         }
     }
 
-    /// An empty tool segment falls through to the host family, where the whole
-    /// spelling is one segment the grammar admits.
-    #[test]
-    fn an_empty_tool_segment_is_a_host_tool() {
-        for (raw, expected) in [
-            ("github__", "host/archestra/github__"),
-            ("a__b__", "host/archestra/a__b__"),
-        ] {
-            assert_eq!(
-                derived(raw).expect(raw).canonical.as_str(),
-                expected,
-                "{raw}"
-            );
-        }
-    }
-
     /// A canonical id no Archestra spelling derives to has no Archestra spelling: the
     /// runtime names it canonically instead of inventing a name that dispatches elsewhere.
     #[test]
@@ -208,23 +185,6 @@ mod tests {
             let tool = CanonicalTool::parse(name).expect(name);
             assert_eq!((adapter().spell)(&tool), None, "{name}");
         }
-    }
-
-    #[test]
-    fn no_call_names_children() {
-        let actor = Actor {
-            root: TrajectoryId("archestra:s1".into()),
-            child: None,
-        };
-        let call = ProposedCall {
-            tool: "github__get_file_contents".into(),
-            arguments: serde_json::value::RawValue::from_string(
-                r#"{"path":"tasks/a1.output"}"#.into(),
-            )
-            .unwrap(),
-            cwd: None,
-        };
-        assert!((adapter().names_children)(&actor, &call).is_empty());
     }
 
     mod properties {

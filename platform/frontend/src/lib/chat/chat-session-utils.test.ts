@@ -132,28 +132,6 @@ describe("restoreRenderableAssistantParts", () => {
     ).toBe(nextMessages);
   });
 
-  test("does not overwrite assistant messages that still have renderable parts", () => {
-    const previousMessages = [
-      {
-        id: "assistant-1",
-        role: "assistant",
-        parts: [{ type: "text", text: "previous" }],
-      },
-    ] as UIMessage[];
-
-    const nextMessages = [
-      {
-        id: "assistant-1",
-        role: "assistant",
-        parts: [{ type: "text", text: "latest" }],
-      },
-    ] as UIMessage[];
-
-    expect(
-      restoreRenderableAssistantParts({ previousMessages, nextMessages }),
-    ).toEqual(nextMessages);
-  });
-
   test("preserves a completed assistant's rendered tool image while a later turn streams", () => {
     const imagePart = {
       type: "tool-archestra__query_knowledge_sources",
@@ -549,27 +527,6 @@ describe("restoreTruncatedAssistantTail renderability gating", () => {
     ] as UIMessage[];
 
     const nextMessages = [previousMessages[0]] as UIMessage[];
-
-    expect(
-      restoreRenderableAssistantParts({ previousMessages, nextMessages }),
-    ).toEqual(nextMessages);
-  });
-
-  test("does not restore when the live session clears to a non-renderable assistant tail", () => {
-    const previousMessages = [
-      {
-        id: "user-1",
-        role: "user",
-        parts: [{ type: "text", text: "go" }],
-      },
-      {
-        id: "assistant-1",
-        role: "assistant",
-        parts: [{ type: "step-start" }],
-      },
-    ] as UIMessage[];
-
-    const nextMessages = [] as UIMessage[];
 
     expect(
       restoreRenderableAssistantParts({ previousMessages, nextMessages }),

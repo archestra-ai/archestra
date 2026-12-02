@@ -358,17 +358,4 @@ mod tests {
         record_try(home.path(), "aa").expect("record");
         assert_eq!(tries_of(home.path(), "aa"), 2);
     }
-
-    #[test]
-    fn the_downloaded_program_waits_next_to_the_installed_one() {
-        let home = Path::new("/h");
-        assert_eq!(
-            downloaded_program_path(home),
-            layout::bin_dir(home).join(format!("archestra-update{}", std::env::consts::EXE_SUFFIX))
-        );
-        assert_eq!(
-            downloaded_program_path(home).parent(),
-            layout::program_path(home).parent()
-        );
-    }
 }

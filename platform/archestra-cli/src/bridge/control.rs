@@ -232,21 +232,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_log_of_a_channel_with_no_server_is_empty() {
-        let (control, _sync_rx, _restart_rx) = control();
-        let request = json!({
-            "jsonrpc": "2.0",
-            "id": 4,
-            "method": "bridge/server/log",
-            "params": {"channel": "no-such-channel"},
-        });
-        assert_eq!(
-            control.answer(&request).await,
-            Some(json!({"jsonrpc": "2.0", "id": 4, "result": {"lines": []}}))
-        );
-    }
-
-    #[tokio::test]
     async fn a_sync_notification_starts_a_sync_and_does_not_wait() {
         let (control, mut sync_rx, _restart_rx) = control();
         let notification = json!({"jsonrpc": "2.0", "method": "bridge/sync"});

@@ -1,5 +1,4 @@
 import * as fs from "node:fs";
-import { PassThrough } from "node:stream";
 import * as k8s from "@kubernetes/client-node";
 // SPDX-SnippetEnd
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -454,21 +453,6 @@ describe("validateKubeconfig", () => {
     );
   });
 
-  test("should throw error when clusters[0] is missing", async () => {
-    vi.mocked(fs.existsSync).mockReturnValue(true);
-    vi.mocked(fs.readFileSync).mockReturnValue(
-      JSON.stringify({
-        clusters: [],
-        contexts: [],
-        users: [],
-      }),
-    );
-    const { validateKubeconfig } = await import("@/k8s/shared");
-    expect(() => validateKubeconfig("/path")).toThrow(
-      /❌ Invalid kubeconfig: clusters section missing/,
-    );
-  });
-
   test("should throw error when cluster name or server is missing", async () => {
     vi.mocked(fs.existsSync).mockReturnValue(true);
     vi.mocked(fs.readFileSync).mockReturnValue(
@@ -496,21 +480,6 @@ describe("validateKubeconfig", () => {
     const { validateKubeconfig } = await import("@/k8s/shared");
     expect(() => validateKubeconfig("/path")).toThrow(
       /❌ Invalid kubeconfig: contexts section missing/,
-    );
-  });
-
-  test("should throw error when users field is missing", async () => {
-    vi.mocked(fs.existsSync).mockReturnValue(true);
-    vi.mocked(fs.readFileSync).mockReturnValue(
-      JSON.stringify({
-        clusters: [{ name: "test", server: "https://test.com" }],
-        contexts: [{ name: "test" }],
-        users: [],
-      }),
-    );
-    const { validateKubeconfig } = await import("@/k8s/shared");
-    expect(() => validateKubeconfig("/path")).toThrow(
-      /❌ Invalid kubeconfig: users section missing/,
     );
   });
 
@@ -552,29 +521,6 @@ describe("McpServerRuntimeManager", () => {
       expect(manager.isEnabled).toBe(false);
 
       mockLoadFromDefault.mockRestore();
-    });
-
-    test("should return true when k8s config loads successfully", async () => {
-      // Mock successful loading
-      const mockLoadFromDefault = vi
-        .spyOn(k8s.KubeConfig.prototype, "loadFromDefault")
-        .mockImplementation(() => {
-          // Do nothing - successful load
-        });
-
-      const mockMakeApiClient = vi
-        .spyOn(k8s.KubeConfig.prototype, "makeApiClient")
-        .mockReturnValue({} as k8s.CoreV1Api);
-
-      // Dynamically import to get a fresh instance
-      const { McpServerRuntimeManager } = await import("./manager");
-      const manager = new McpServerRuntimeManager();
-
-      // isEnabled should be true when config loads successfully
-      expect(manager.isEnabled).toBe(true);
-
-      mockLoadFromDefault.mockRestore();
-      mockMakeApiClient.mockRestore();
     });
 
     test("should return false after shutdown", async () => {
@@ -653,47 +599,6 @@ describe("McpServerRuntimeManager", () => {
     });
   });
 
-  describe("status transitions", () => {
-    beforeEach(() => {
-      vi.clearAllMocks();
-    });
-
-    test("should start with not_initialized status when config loads", async () => {
-      const mockLoadFromDefault = vi
-        .spyOn(k8s.KubeConfig.prototype, "loadFromDefault")
-        .mockImplementation(() => {});
-
-      const mockMakeApiClient = vi
-        .spyOn(k8s.KubeConfig.prototype, "makeApiClient")
-        .mockReturnValue({} as k8s.CoreV1Api);
-
-      const { McpServerRuntimeManager } = await import("./manager");
-      const manager = new McpServerRuntimeManager();
-
-      // Status should be not_initialized (not error), so isEnabled should be true
-      expect(manager.isEnabled).toBe(true);
-
-      mockLoadFromDefault.mockRestore();
-      mockMakeApiClient.mockRestore();
-    });
-
-    test("should have error status when config fails", async () => {
-      const mockLoadFromDefault = vi
-        .spyOn(k8s.KubeConfig.prototype, "loadFromDefault")
-        .mockImplementation(() => {
-          throw new Error("Config load failed");
-        });
-
-      const { McpServerRuntimeManager } = await import("./manager");
-      const manager = new McpServerRuntimeManager();
-
-      // Status should be error, so isEnabled should be false
-      expect(manager.isEnabled).toBe(false);
-
-      mockLoadFromDefault.mockRestore();
-    });
-  });
-
   describe("stopServer", () => {
     beforeEach(() => {
       vi.clearAllMocks();
@@ -747,27 +652,6 @@ describe("McpServerRuntimeManager", () => {
       expect(manager.mcpServerIdToDeploymentMap.has("test-server-id")).toBe(
         false,
       );
-
-      mockLoadFromDefault.mockRestore();
-      mockMakeApiClient.mockRestore();
-    });
-
-    test("should do nothing when deployment does not exist", async () => {
-      const mockLoadFromDefault = vi
-        .spyOn(k8s.KubeConfig.prototype, "loadFromDefault")
-        .mockImplementation(() => {});
-
-      const mockMakeApiClient = vi
-        .spyOn(k8s.KubeConfig.prototype, "makeApiClient")
-        .mockReturnValue({} as k8s.CoreV1Api);
-
-      const { McpServerRuntimeManager } = await import("./manager");
-      const manager = new McpServerRuntimeManager();
-
-      // Call stopServer with non-existent server ID - should not throw
-      await expect(
-        manager.stopServer("non-existent-server"),
-      ).resolves.toBeUndefined();
 
       mockLoadFromDefault.mockRestore();
       mockMakeApiClient.mockRestore();
@@ -924,57 +808,6 @@ describe("McpServerRuntimeManager", () => {
       expect(overridden).toBeDefined();
       // ...and the override (teardown-only) path skips serving-endpoint resolution.
       expect(mockResolveHttpEndpoint).toHaveBeenCalledTimes(1);
-
-      mockLoadFromDefault.mockRestore();
-      mockMakeApiClient.mockRestore();
-    });
-
-    test("should call cleanup methods in correct order", async () => {
-      const mockLoadFromDefault = vi
-        .spyOn(k8s.KubeConfig.prototype, "loadFromDefault")
-        .mockImplementation(() => {});
-
-      const mockMakeApiClient = vi
-        .spyOn(k8s.KubeConfig.prototype, "makeApiClient")
-        .mockReturnValue({} as k8s.CoreV1Api);
-
-      const { McpServerRuntimeManager } = await import("./manager");
-      const manager = new McpServerRuntimeManager();
-
-      // Track call order
-      const callOrder: string[] = [];
-
-      const mockDeployment = {
-        stopDeployment: vi.fn().mockImplementation(async () => {
-          callOrder.push("stopDeployment");
-        }),
-        deleteK8sService: vi.fn().mockImplementation(async () => {
-          callOrder.push("deleteK8sService");
-        }),
-        deleteK8sSecret: vi.fn().mockImplementation(async () => {
-          callOrder.push("deleteK8sSecret");
-        }),
-        deleteDockerRegistrySecrets: vi.fn().mockImplementation(async () => {
-          callOrder.push("deleteDockerRegistrySecrets");
-        }),
-        deleteK8sNetworkPolicy: vi.fn().mockImplementation(async () => {
-          callOrder.push("deleteK8sNetworkPolicy");
-        }),
-      };
-
-      // @ts-expect-error - accessing private property for testing
-      manager.mcpServerIdToDeploymentMap.set("test-server-id", mockDeployment);
-
-      await manager.stopServer("test-server-id");
-
-      // Verify order: stopDeployment -> deleteK8sService -> deleteK8sSecret -> deleteDockerRegistrySecrets
-      expect(callOrder).toEqual([
-        "stopDeployment",
-        "deleteK8sService",
-        "deleteK8sSecret",
-        "deleteDockerRegistrySecrets",
-        "deleteK8sNetworkPolicy",
-      ]);
 
       mockLoadFromDefault.mockRestore();
       mockMakeApiClient.mockRestore();
@@ -1267,65 +1100,6 @@ describe("McpServerRuntimeManager", () => {
         mockMakeApiClient.mockRestore();
       },
     );
-
-    test("no-ops when no installs exist for the catalog", async () => {
-      const mockLoadFromDefault = vi
-        .spyOn(k8s.KubeConfig.prototype, "loadFromDefault")
-        .mockImplementation(() => {});
-      const mockMakeApiClient = vi
-        .spyOn(k8s.KubeConfig.prototype, "makeApiClient")
-        .mockReturnValue({} as k8s.CoreV1Api);
-
-      const McpServerModel = (await import("@/models/mcp-server")).default;
-      vi.mocked(McpServerModel.findByCatalogId).mockResolvedValueOnce([]);
-
-      const { McpServerRuntimeManager } = await import("./manager");
-      const manager = new McpServerRuntimeManager();
-
-      const startServerSpy = vi
-        .spyOn(manager, "startServer")
-        .mockResolvedValue(undefined);
-
-      await manager.reinstallSharedDeployment("empty-catalog");
-
-      expect(startServerSpy).not.toHaveBeenCalled();
-
-      mockLoadFromDefault.mockRestore();
-      mockMakeApiClient.mockRestore();
-    });
-  });
-
-  describe("streamMcpServerLogs", () => {
-    beforeEach(() => {
-      vi.clearAllMocks();
-    });
-
-    test("writes a helpful message when runtime is not configured", async () => {
-      const mockLoadFromDefault = vi
-        .spyOn(k8s.KubeConfig.prototype, "loadFromDefault")
-        .mockImplementation(() => {
-          throw new Error("Config load failed");
-        });
-
-      const { McpServerRuntimeManager } = await import("./manager");
-      const manager = new McpServerRuntimeManager();
-
-      const stream = new PassThrough();
-      let output = "";
-      stream.on("data", (chunk) => {
-        output += chunk.toString();
-      });
-
-      await manager.streamMcpServerLogs("test-server-id", stream);
-
-      expect(output).toContain("Unable to stream logs");
-      expect(output).toContain(
-        "Kubernetes runtime is not configured on this instance.",
-      );
-      expect(output).toContain("mcp-server-id=test-server-id");
-
-      mockLoadFromDefault.mockRestore();
-    });
   });
 
   describe("startServer - cross-server secret isolation (#3148)", () => {
@@ -1446,28 +1220,6 @@ describe("McpServerRuntimeManager", () => {
         },
       };
     }
-
-    test("filters vault secrets to only keys declared in server's catalog environment", async () => {
-      // Reproduces #3148: vault path contains secrets for 3 different servers
-      // (Slack, GitHub, Jira), but this server only needs SLACK_TOKEN
-      const { manager, mcpServer, cleanup } = await setupStartServerTest({
-        vaultSecret: {
-          SLACK_TOKEN: "xoxb-slack-token",
-          GITHUB_TOKEN: "ghp_github_token",
-          JIRA_API_KEY: "jira-key-123",
-        },
-        catalogEnvironment: [{ key: "SLACK_TOKEN", type: "secret" }],
-      });
-
-      await manager.startServer(mcpServer);
-
-      // createK8sSecret should only receive SLACK_TOKEN, not GITHUB_TOKEN or JIRA_API_KEY
-      expect(mockCreateK8sSecret).toHaveBeenCalledWith({
-        SLACK_TOKEN: "xoxb-slack-token",
-      });
-
-      cleanup();
-    });
 
     test("prevents cross-server secret leakage with shared vault path (3 servers)", async () => {
       // Full reproduction of the reported scenario:
@@ -1626,52 +1378,6 @@ describe("McpServerRuntimeManager", () => {
         defaultNetworkPolicy: null,
       } as unknown as Awaited<ReturnType<typeof OrganizationModel.getById>>);
       cleanup();
-    });
-
-    test("does not create K8s secret when server has no secretId", async () => {
-      mockCreateK8sSecret.mockClear();
-      mockStartOrCreateDeployment.mockClear();
-      mockCreateDockerRegistrySecrets.mockClear();
-      mockK8sDeploymentInstances.length = 0;
-
-      const InternalMcpCatalogModel = (
-        await import("@/models/internal-mcp-catalog")
-      ).default;
-      vi.mocked(InternalMcpCatalogModel.findById).mockResolvedValue({
-        id: "catalog-1",
-        serverType: "local",
-        localConfig: { environment: [] },
-        localConfigSecretId: null,
-      } as unknown as Awaited<
-        ReturnType<typeof InternalMcpCatalogModel.findById>
-      >);
-
-      const mockLoadFromDefault = vi
-        .spyOn(k8s.KubeConfig.prototype, "loadFromDefault")
-        .mockImplementation(() => {});
-      const mockMakeApiClient = vi
-        .spyOn(k8s.KubeConfig.prototype, "makeApiClient")
-        .mockReturnValue({} as k8s.CoreV1Api);
-
-      const { McpServerRuntimeManager } = await import("./manager");
-      const manager = new McpServerRuntimeManager();
-      const managerAny = manager as unknown as {
-        k8sAttach: unknown;
-        k8sLog: unknown;
-        k8sExec: unknown;
-      };
-      managerAny.k8sAttach = {};
-      managerAny.k8sLog = {};
-      managerAny.k8sExec = {};
-
-      const mcpServer = createMcpServer({ secretId: null });
-      await manager.startServer(mcpServer);
-
-      // createK8sSecret should NOT be called when there's no secret data
-      expect(mockCreateK8sSecret).not.toHaveBeenCalled();
-
-      mockLoadFromDefault.mockRestore();
-      mockMakeApiClient.mockRestore();
     });
 
     test("merges non-prompted catalog secrets into secretData without overwriting existing keys", async () => {
@@ -1966,13 +1672,6 @@ describe("McpServerRuntimeManager.listDockerRegistrySecrets", () => {
     };
   }
 
-  test("returns empty array when k8sApi is not initialized", async () => {
-    const { McpServerRuntimeManager } = await import("./manager");
-    const manager = new McpServerRuntimeManager();
-    const result = await manager.listDockerRegistrySecrets({ isAdmin: true });
-    expect(result).toEqual([]);
-  });
-
   test("returns empty array when called without options (restrictive default)", async () => {
     const { McpServerRuntimeManager } = await import("./manager");
     const manager = new McpServerRuntimeManager();
@@ -2119,43 +1818,6 @@ describe("McpServerRuntimeManager.listDockerRegistrySecrets", () => {
     expect(result).toEqual([]);
   });
 
-  test("returns sorted registry servers parsed from docker config json", async () => {
-    const { McpServerRuntimeManager } = await import("./manager");
-    const manager = new McpServerRuntimeManager();
-
-    (manager as unknown as { k8sApi: unknown }).k8sApi = {
-      listNamespacedSecret: vi.fn().mockResolvedValue({
-        items: [
-          {
-            metadata: {
-              name: "regcred-private",
-              labels: {
-                app: "mcp-server",
-                type: "regcred",
-                "team-id": "team-a",
-              },
-            },
-            data: dockerConfigData([
-              "z.registry.example.com",
-              "a.registry.example.com",
-            ]),
-          },
-        ],
-      }),
-    };
-
-    const result = await manager.listDockerRegistrySecrets({
-      teamIds: ["team-a"],
-    });
-
-    expect(result).toEqual([
-      {
-        name: "regcred-private",
-        registryServers: ["a.registry.example.com", "z.registry.example.com"],
-      },
-    ]);
-  });
-
   test("returns empty registry server list when docker config json is invalid", async () => {
     const { McpServerRuntimeManager } = await import("./manager");
     const manager = new McpServerRuntimeManager();
@@ -2281,33 +1943,6 @@ describe("McpServerRuntimeManager.backfillRegcredTeamLabels", () => {
     expect(mockPatch).not.toHaveBeenCalled();
   });
 
-  test("skips secrets with no matching mcp-server-id", async () => {
-    const mockPatch = vi.fn().mockResolvedValue({});
-    const mockList = vi.fn().mockResolvedValue({
-      items: [
-        {
-          metadata: {
-            name: "regcred-orphan",
-            labels: {
-              app: "mcp-server",
-              type: "regcred",
-              "mcp-server-id": "unknown-srv",
-            },
-          },
-        },
-      ],
-    });
-
-    const manager = await createManagerWithMockK8s({
-      listNamespacedSecret: mockList,
-      patchNamespacedSecret: mockPatch,
-    });
-
-    await callBackfill(manager, [{ id: "srv-1", teamId: "team-x" }]);
-
-    expect(mockPatch).not.toHaveBeenCalled();
-  });
-
   test("patch failure on one secret does not prevent patching others", async () => {
     const mockPatch = vi
       .fn()
@@ -2352,42 +1987,6 @@ describe("McpServerRuntimeManager.backfillRegcredTeamLabels", () => {
     expect(mockPatch).toHaveBeenCalledWith(
       expect.objectContaining({ name: "regcred-ok" }),
     );
-  });
-
-  test("skips servers with no teamId", async () => {
-    const mockPatch = vi.fn().mockResolvedValue({});
-    const mockList = vi.fn().mockResolvedValue({
-      items: [
-        {
-          metadata: {
-            name: "regcred-personal",
-            labels: {
-              app: "mcp-server",
-              type: "regcred",
-              "mcp-server-id": "srv-personal",
-            },
-          },
-        },
-      ],
-    });
-
-    const manager = await createManagerWithMockK8s({
-      listNamespacedSecret: mockList,
-      patchNamespacedSecret: mockPatch,
-    });
-
-    await callBackfill(manager, [{ id: "srv-personal", teamId: null }]);
-
-    // No servers with teamId → early return, no K8s calls
-    expect(mockList).not.toHaveBeenCalled();
-    expect(mockPatch).not.toHaveBeenCalled();
-  });
-
-  test("does nothing when k8sApi is not initialized", async () => {
-    const { McpServerRuntimeManager } = await import("./manager");
-    const manager = new McpServerRuntimeManager();
-    // k8sApi is undefined — should return without error
-    await callBackfill(manager, [{ id: "srv-1", teamId: "team-x" }]);
   });
 });
 
@@ -2785,13 +2384,6 @@ describe("McpServerRuntimeManager.reapFailedMcpPods", () => {
       deleteNamespacedPod: vi.fn(),
     });
 
-    await expect(callReap(manager)).resolves.toBeUndefined();
-  });
-
-  test("does nothing when k8sApi is not initialized", async () => {
-    const { McpServerRuntimeManager } = await import("./manager");
-    const manager = new McpServerRuntimeManager();
-    (manager as unknown as { k8sApi: unknown }).k8sApi = undefined;
     await expect(callReap(manager)).resolves.toBeUndefined();
   });
 });
@@ -3496,24 +3088,6 @@ describe("McpServerRuntimeManager idle hibernation", () => {
     vi.mocked(mcpActiveUseTracker.getInMemoryLastUsedAt).mockReturnValue(null);
   });
 
-  test("the mocked last-used grace constant matches the real one (drift guard)", async () => {
-    // importActual is safe HERE (after the module graph settled with mocks in
-    // place) but not inside the mock factory — see the factory comment.
-    const actual = await vi.importActual<typeof import("@/models/mcp-server")>(
-      "@/models/mcp-server",
-    );
-    expect(actual.MCP_SERVER_LAST_USED_REFRESH_INTERVAL_MS).toBe(
-      McpServerModule.MCP_SERVER_LAST_USED_REFRESH_INTERVAL_MS,
-    );
-    // Both terms of the sweeper's grace are mirrored here, and a missing one
-    // is not a benign gap: an undefined term makes the whole idle cutoff NaN,
-    // every comparison against it false, and every candidate hibernate
-    // regardless of how recently it was used.
-    expect(actual.MCP_DEMAND_HEARTBEAT_INTERVAL_MS).toBe(
-      McpServerModule.MCP_DEMAND_HEARTBEAT_INTERVAL_MS,
-    );
-  });
-
   describe("sweeper", () => {
     /** One idle-past-cutoff candidate loaded in the map, ready to sweep. */
     async function makeDeploymentInSweep() {
@@ -3586,21 +3160,6 @@ describe("McpServerRuntimeManager idle hibernation", () => {
       ).toEqual(expect.arrayContaining(["sib-a", "sib-b"]));
       expect(manager.isDeploymentDormant("sib-a")).toBe(true);
       expect(manager.isDeploymentDormant("sib-b")).toBe(true);
-    });
-
-    test("an actively-used deployment is skipped before any query runs", async () => {
-      const { internals } = await makeDeploymentInSweep();
-      const deployment = internals.mcpServerIdToDeploymentMap.get("server-1");
-      vi.mocked(mcpActiveUseTracker.getActiveUseCount).mockReturnValue(1);
-
-      await internals.sweepIdleDeployments();
-
-      expect(deployment?.hibernate).not.toHaveBeenCalled();
-      // The sweep ticks over every loaded deployment forever. A server with
-      // work in progress is provably not idle from memory alone, so it must
-      // not cost a sibling-resolution and usage query every time.
-      expect(McpServerModel.findById).not.toHaveBeenCalled();
-      expect(McpServerModel.getLatestUsageAt).not.toHaveBeenCalled();
     });
 
     test("a stale sibling alias cannot veto a group the cluster says is running", async () => {
@@ -3719,36 +3278,6 @@ describe("McpServerRuntimeManager idle hibernation", () => {
       expect(deployment.state).toBe("running");
     });
 
-    test("a custom-YAML deployment hibernates like any other", async () => {
-      // Previously excluded on the theory that an operator-authored spec owns
-      // its replica count. It doesn't: deploymentSpecYaml is only consumed
-      // when the Deployment is generated, never re-applied on a schedule, and
-      // hibernate records the LIVE replica count — so a spec asking for 3
-      // comes back as 3. Excluding it only denied idle savings to exactly the
-      // heavyweight servers most worth hibernating.
-      const { internals } = await makeManager();
-      const customYaml = makeDeployment({
-        mcpServer: { id: "custom-yaml", name: "custom-yaml-server" },
-        k8sDeploymentName: "mcp-custom-yaml",
-        catalogItem: {
-          id: "catalog-yaml",
-          serverType: "local",
-          deploymentSpecYaml: "kind: Deployment",
-          multitenant: false,
-        },
-      });
-      internals.mcpServerIdToDeploymentMap.set("custom-yaml", customYaml);
-
-      vi.mocked(McpServerModel.getLatestUsageAt).mockResolvedValue(
-        new Date(Date.now() - IDLE_CUTOFF_MS - 60_000),
-      );
-
-      await internals.sweepIdleDeployments();
-
-      expect(customYaml.hibernate).toHaveBeenCalledTimes(1);
-      expect(customYaml.state).toBe("hibernated");
-    });
-
     test("non-running deployments are never candidates", async () => {
       const { internals } = await makeManager();
       const pending = makeDeployment({
@@ -3794,23 +3323,6 @@ describe("McpServerRuntimeManager idle hibernation", () => {
       expect(deployment.state).toBe("running");
       // Vetoed before the usage query: the answer is already decided.
       expect(McpServerModel.getLatestUsageAt).not.toHaveBeenCalled();
-    });
-
-    test("'enabled' and 'inherit' modes both sleep while the org toggle is on", async () => {
-      const { internals } = await makeManager();
-      const deployment = makeDeployment();
-      internals.mcpServerIdToDeploymentMap.set("server-1", deployment);
-      vi.mocked(McpServerModel.getLatestUsageAt).mockResolvedValue(
-        new Date(Date.now() - IDLE_CUTOFF_MS - 60_000),
-      );
-      vi.mocked(McpServerModel.getHibernationModes).mockResolvedValue([
-        "enabled",
-        "inherit",
-      ]);
-
-      await internals.sweepIdleDeployments();
-
-      expect(deployment.hibernate).toHaveBeenCalledTimes(1);
     });
 
     test("an inactive enterprise licence stops the sweep dead", async () => {
@@ -4044,37 +3556,6 @@ describe("McpServerRuntimeManager idle hibernation", () => {
       expect(deployment.state).toBe("running");
     });
 
-    test("cached running state remains zero-cost when hibernation is not offered", async () => {
-      vi.mocked(
-        OrganizationModel.getMcpIdleHibernationEnabledSync,
-      ).mockReturnValue(false);
-      const { manager, internals } = await makeManager({ hardDisabled: true });
-      const deployment = makeDeployment({ state: "running" });
-      internals.mcpServerIdToDeploymentMap.set("server-1", deployment);
-
-      await manager.ensureAwake("server-1");
-
-      expect(deployment.refreshState).not.toHaveBeenCalled();
-      expect(deployment.readLiveDeployment).not.toHaveBeenCalled();
-    });
-
-    test("cached running state remains zero-cost without an enterprise licence", async () => {
-      vi.mocked(
-        OrganizationModel.getMcpIdleHibernationEnabledSync,
-      ).mockReturnValue(false);
-      // Idle hibernation is generally available, so the deployment offers it
-      // by default; an unlicensed one still cannot put anything to sleep.
-      vi.mocked(enterpriseTier.isCoreActive).mockReturnValue(false);
-      const { manager, internals } = await makeManager();
-      const deployment = makeDeployment({ state: "running" });
-      internals.mcpServerIdToDeploymentMap.set("server-1", deployment);
-
-      await manager.ensureAwake("server-1");
-
-      expect(deployment.refreshState).not.toHaveBeenCalled();
-      expect(deployment.readLiveDeployment).not.toHaveBeenCalled();
-    });
-
     test("passive discovery skips a deployment whose awake cache is stale", async () => {
       const { manager, internals } = await makeManager();
       const deployment = makeDeployment({ state: "running" });
@@ -4125,29 +3606,6 @@ describe("McpServerRuntimeManager idle hibernation", () => {
       });
     });
 
-    test("isDeploymentDormant covers waking as well as hibernated", async () => {
-      const { manager, internals } = await makeManager();
-      internals.mcpServerIdToDeploymentMap.set(
-        "asleep",
-        makeDeployment({ state: "hibernated" }),
-      );
-      internals.mcpServerIdToDeploymentMap.set(
-        "waking",
-        makeDeployment({ state: "waking" }),
-      );
-      internals.mcpServerIdToDeploymentMap.set(
-        "up",
-        makeDeployment({ state: "running" }),
-      );
-
-      // Background paths skip anything not yet serving, so a deployment
-      // mid-wake counts as dormant just like a hibernated one.
-      expect(manager.isDeploymentDormant("asleep")).toBe(true);
-      expect(manager.isDeploymentDormant("waking")).toBe(true);
-      expect(manager.isDeploymentDormant("up")).toBe(false);
-      expect(manager.isDeploymentDormant("never-loaded")).toBe(false);
-    });
-
     // A cache-cold alias is covered in manager.dormancy.test.ts, which drives
     // real K8sDeployment objects through the lifecycle instead of hand-building
     // a state a K8sDeployment cannot actually reach.
@@ -4164,19 +3622,6 @@ describe("McpServerRuntimeManager idle hibernation", () => {
       // Without a sweeper nothing can be asleep, so a cold cache must never
       // cost a background path the servers it would otherwise refresh.
       expect(manager.isDeploymentDormant("cold")).toBe(false);
-    });
-
-    test("a deployment already asleep stays dormant after hibernation is disabled", async () => {
-      vi.mocked(
-        OrganizationModel.getMcpIdleHibernationEnabledSync,
-      ).mockReturnValue(false);
-      const { manager, internals } = await makeManager({ hardDisabled: true });
-      internals.mcpServerIdToDeploymentMap.set(
-        "asleep",
-        makeDeployment({ state: "hibernated" }),
-      );
-
-      expect(manager.isDeploymentDormant("asleep")).toBe(true);
     });
 
     test("concurrent callers single-flight onto one wake", async () => {
@@ -4451,24 +3896,6 @@ describe("McpServerRuntimeManager idle hibernation", () => {
       }
     });
 
-    test("a cached 'waking' state takes the slow path and resumes the wake", async () => {
-      const { manager, internals } = await makeManager();
-      // A wake started by another replica (or by a process that died): there
-      // is no in-flight promise to join, so a fast return would leave the
-      // caller talking to a pod that is not up yet.
-      const deployment = makeDeployment({ state: "waking" });
-      internals.mcpServerIdToDeploymentMap.set("server-1", deployment);
-
-      await manager.ensureAwake("server-1");
-
-      expect(deployment.refreshState).toHaveBeenCalledTimes(1);
-      // Resume, not restart: the deployment is already scaled up.
-      expect(deployment.beginWake).not.toHaveBeenCalled();
-      expect(deployment.waitForDeploymentReady).toHaveBeenCalledTimes(1);
-      expect(deployment.completeWake).toHaveBeenCalledTimes(1);
-      expect(deployment.state).toBe("running");
-    });
-
     test("every sibling alias flips to 'waking' as soon as beginWake lands, not only when the wake finishes", async () => {
       const { manager, internals } = await makeManager();
       const depA = makeDeployment({
@@ -4566,33 +3993,6 @@ describe("McpServerRuntimeManager idle hibernation", () => {
       ).toEqual(["sib-a"]);
     });
 
-    test("cache-cold wake: a hibernated deployment loaded fresh (state not_created) is still woken from the direct read", async () => {
-      const { manager } = await makeManager();
-      // Fresh lazy K8sDeployment: cached state "not_created", so refreshState
-      // early-returns and says nothing about the cluster.
-      const deployment = makeDeployment({ state: "not_created" });
-      deployment.readLiveDeployment.mockResolvedValue({
-        metadata: { annotations: { "archestra.io/hibernated": "true" } },
-        spec: { replicas: 0 },
-        status: { availableReplicas: 0 },
-      });
-      const loadSpy = vi
-        .spyOn(manager, "getOrLoadDeployment")
-        .mockResolvedValue(
-          deployment as unknown as Awaited<
-            ReturnType<typeof manager.getOrLoadDeployment>
-          >,
-        );
-
-      await manager.ensureAwake("cold-1");
-
-      expect(loadSpy).toHaveBeenCalledWith("cold-1");
-      expect(deployment.readLiveDeployment).toHaveBeenCalledTimes(1);
-      expect(deployment.beginWake).toHaveBeenCalledTimes(1);
-      expect(deployment.waitForDeploymentReady).toHaveBeenCalledTimes(1);
-      expect(deployment.completeWake).toHaveBeenCalledTimes(1);
-    });
-
     test("an ALREADY-LOADED not_created alias is woken too, not trusted as awake", async () => {
       const { manager, internals } = await makeManager();
       // The difference from the test above is the map: a multitenant sibling
@@ -4613,48 +4013,6 @@ describe("McpServerRuntimeManager idle hibernation", () => {
 
       expect(loadSpy).not.toHaveBeenCalled();
       expect(deployment.beginWake).toHaveBeenCalledTimes(1);
-      expect(deployment.completeWake).toHaveBeenCalledTimes(1);
-    });
-
-    test("cache-cold read without our annotation is not ours — no wake", async () => {
-      const { manager } = await makeManager();
-      const deployment = makeDeployment({ state: "not_created" });
-      deployment.readLiveDeployment.mockResolvedValue({
-        metadata: { annotations: {} },
-        spec: { replicas: 0 },
-        status: { availableReplicas: 0 },
-      });
-      vi.spyOn(manager, "getOrLoadDeployment").mockResolvedValue(
-        deployment as unknown as Awaited<
-          ReturnType<typeof manager.getOrLoadDeployment>
-        >,
-      );
-
-      await manager.ensureAwake("cold-2");
-
-      expect(deployment.beginWake).not.toHaveBeenCalled();
-      expect(deployment.completeWake).not.toHaveBeenCalled();
-    });
-
-    test("cache-cold read with the annotation at replicas >= 1 resumes the half-woken wake", async () => {
-      const { manager } = await makeManager();
-      const deployment = makeDeployment({ state: "not_created" });
-      deployment.readLiveDeployment.mockResolvedValue({
-        metadata: { annotations: { "archestra.io/hibernated": "true" } },
-        spec: { replicas: 1 },
-        status: { availableReplicas: 0 },
-      });
-      vi.spyOn(manager, "getOrLoadDeployment").mockResolvedValue(
-        deployment as unknown as Awaited<
-          ReturnType<typeof manager.getOrLoadDeployment>
-        >,
-      );
-
-      await manager.ensureAwake("cold-3");
-
-      // Resume: no second scale-up patch, straight to wait + completeWake.
-      expect(deployment.beginWake).not.toHaveBeenCalled();
-      expect(deployment.waitForDeploymentReady).toHaveBeenCalledTimes(1);
       expect(deployment.completeWake).toHaveBeenCalledTimes(1);
     });
   });

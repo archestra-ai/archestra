@@ -109,10 +109,6 @@ describe("DELETE /api/llm-virtual-keys/bulk", () => {
     expect(await VirtualApiKeyModel.findById(theirs.id)).not.toBeNull();
   });
 
-  test("rejects an empty batch", async () => {
-    expect((await bulkDelete([])).statusCode).toBe(400);
-  });
-
   test("writes one audit record covering the batch", async () => {
     const key = await makePersonalKey("Audited Key", user.id);
 

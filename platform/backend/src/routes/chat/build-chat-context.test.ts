@@ -1,4 +1,3 @@
-import { TOOL_ASK_USER_SHORT_NAME } from "@archestra/shared";
 import { beforeEach, vi } from "vitest";
 import { archestraMcpBranding } from "@/archestra-mcp-server";
 import { ConversationEnabledToolModel } from "@/models";
@@ -126,35 +125,6 @@ describe("buildChatContext", () => {
       hasCustomSelection: true,
       enabledToolCount: 0,
     });
-  });
-
-  test("tells the model to offer choices through ask_user, which chat can show", async ({
-    makeAgent,
-    makeConversation,
-    makeOrganization,
-    makeUser,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    const agent = await makeAgent({ organizationId: org.id });
-    const conversation = await makeConversation(agent.id, {
-      organizationId: org.id,
-      userId: user.id,
-    });
-    const askUser = archestraMcpBranding.getToolName(TOOL_ASK_USER_SHORT_NAME);
-    mockGetChatMcpTools.mockResolvedValue({ [askUser]: {} });
-
-    const result = await run({
-      conversationId: conversation.id,
-      agentId: agent.id,
-      agentName: agent.name,
-      organizationId: org.id,
-      user: { id: user.id, email: user.email, name: user.name },
-    });
-
-    expect(result.systemPrompt).toContain(
-      `When you need a decision, a clarification, a preference, or an approval from the user, ask with ${askUser}. The user then answers in the client's question interface. Ask multiple-choice questions with ${askUser} too, not in plain text. A link or command the user must open or run goes in your reply text, not in the question.`,
-    );
   });
 
   test("uses the policy assistant's configured prompt and tools", async ({

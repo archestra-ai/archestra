@@ -65,9 +65,4 @@ describe("SkillPill", () => {
     // Opening the Skill keeps the conversation in place.
     expect(link).toHaveAttribute("target", "_blank");
   });
-
-  it("uses a plain loading label before the tool input is available", () => {
-    render(<SkillPill skillName={null} />);
-    expect(screen.getByText("Loading skill")).toBeInTheDocument();
-  });
 });

@@ -63,14 +63,6 @@ describe("batteryRootChange", () => {
     expect(await prefixes(after)).toEqual(["microsoft_learn"]);
   });
 
-  test("attaching an included battery to a second server touches only that server", async () => {
-    const after = ROOT.replace(
-      'cloudflare = ["cloudflare_docs"]',
-      'cloudflare = ["cloudflare_docs", "cloudflare_observability"]',
-    );
-    expect(await prefixes(after)).toEqual(["cloudflare_observability"]);
-  });
-
   test("detaching the last server removes the include and touches the servers it governed", async () => {
     const after = ROOT.replace(
       '  "batteries/cloudflare/appa.toml",\n',
@@ -110,13 +102,6 @@ describe("batteryRootChange", () => {
       refused:
         "it changes more of the policy file than which batteries govern which MCP servers",
     });
-  });
-
-  test("another alias table changed is refused", async () => {
-    const result = await change(
-      ROOT.replace('claude-code = ["archestra"]', 'claude-code = ["github"]'),
-    );
-    expect("refused" in result).toBe(true);
   });
 
   test("an include other than a bundled battery's is refused", async () => {

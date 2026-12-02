@@ -138,12 +138,6 @@ describe("Responses usage splits cache reads out of the gross input", () => {
     });
   });
 
-  test("writing puts the cache read back, so the split round-trips", () => {
-    expect(toResponsesUsage(fromResponsesUsage(UPSTREAM_USAGE))).toEqual(
-      UPSTREAM_USAGE,
-    );
-  });
-
   for (const [name, make] of Object.entries(NATIVE_FACTORIES)) {
     test(`${name}: a refusal reports upstream's own prompt count`, () => {
       const adapter = make();

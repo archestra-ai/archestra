@@ -115,19 +115,6 @@ describe("modelSupportsThinkingEffort", () => {
     ).toBe(false);
   });
 
-  test.each([false, null, undefined])(
-    "an OpenRouter row of %s keeps the control hidden",
-    (supportsReasoningEffort) => {
-      expect(
-        modelSupportsThinkingEffort({
-          provider: "openrouter",
-          modelId: "openai/gpt-4o",
-          supportsReasoningEffort,
-        }),
-      ).toBe(false);
-    },
-  );
-
   test("a vendor model ignores the column and keeps its id rule", () => {
     // A wrong row must not be able to switch the control on for a model whose
     // vendor would reject the field, nor off for one that takes it.

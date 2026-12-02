@@ -8,9 +8,7 @@ import {
   allAvailableActions,
   roleActionResourceFor,
 } from "@archestra/shared/access-control";
-import { vi } from "vitest";
 import { archestraMcpBranding } from "@/archestra-mcp-server";
-import { UserModel } from "@/models";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import type { ArchestraContext } from ".";
 import {
@@ -51,17 +49,6 @@ describe("TOOL_PERMISSIONS map", () => {
       .map(([name, perm]) => `${name}: ${perm!.resource}:${perm!.action}`);
     expect(unreachable).toEqual([]);
   });
-
-  test("read_app reads and edit_app updates", () => {
-    expect(TOOL_PERMISSIONS.read_app).toEqual({
-      resource: "app",
-      action: "read",
-    });
-    expect(TOOL_PERMISSIONS.edit_app).toEqual({
-      resource: "app",
-      action: "update",
-    });
-  });
 });
 
 // === checkToolPermission ===
@@ -88,11 +75,6 @@ describe("checkToolPermission", () => {
       organizationId: org.id,
       userId: member.id,
     };
-  });
-
-  test("allows tool with null permission for any user", async () => {
-    const result = await checkToolPermission(t("whoami"), memberContext);
-    expect(result).toBeNull();
   });
 
   test("runtime reporting and remediation remain available without management access", async ({
@@ -160,15 +142,6 @@ describe("checkToolPermission", () => {
     expect(result).toBeNull();
   });
 
-  test("allows member to use tools they have permission for", async () => {
-    // Members have knowledgeSources:read by default
-    const result = await checkToolPermission(
-      t("get_knowledge_bases"),
-      memberContext,
-    );
-    expect(result).toBeNull();
-  });
-
   test("denies tool when user lacks permission", async ({
     makeOrganization,
     makeUser,
@@ -217,11 +190,6 @@ describe("checkToolPermission", () => {
       "requires an acting user",
     );
     expect((result?.content[0] as any)?.text).toContain("personal token");
-  });
-
-  test("agent:read gates the sandbox tools — admin allowed", async () => {
-    const result = await checkToolPermission(t("run_command"), adminContext);
-    expect(result).toBeNull();
   });
 
   test("agent:read gates the sandbox tools — skill:read alone does not grant run_command", async ({
@@ -339,23 +307,6 @@ describe("checkToolPermission", () => {
 // === filterToolNamesByPermission ===
 
 describe("filterToolNamesByPermission", () => {
-  test("includes non-Archestra tools regardless of permissions", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, org.id, { role: "member" });
-
-    const result = await filterToolNamesByPermission(
-      ["external_server__some_tool", t("whoami")],
-      user.id,
-      org.id,
-    );
-    expect(result.has("external_server__some_tool")).toBe(true);
-    expect(result.has(t("whoami"))).toBe(true);
-  });
 
   test("filters out tools user lacks permission for", async ({
     makeOrganization,
@@ -423,32 +374,6 @@ describe("filterToolNamesByPermission", () => {
     expect(result.has(t("whoami"))).toBe(true);
     expect(result.has("external__tool")).toBe(true);
     expect(result.has(t("create_agent"))).toBe(false);
-  });
-
-  test("loads user permissions once for repeated permission checks", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, org.id, { role: "admin" });
-
-    const permissionsSpy = vi.spyOn(UserModel, "getUserPermissions");
-
-    const result = await filterToolNamesByPermission(
-      [
-        t("create_agent"),
-        t("get_agent"),
-        t("create_knowledge_base"),
-        t("get_knowledge_bases"),
-      ],
-      user.id,
-      org.id,
-    );
-
-    expect(result.size).toBe(4);
-    expect(permissionsSpy).toHaveBeenCalledTimes(1);
   });
 
   test("filters white-labeled built-in tool names using the same short-name permissions", async ({

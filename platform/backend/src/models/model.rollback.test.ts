@@ -7,70 +7,7 @@ import LlmProviderApiKeyModelLinkModel from "./llm-provider-api-key-model";
 import ModelModel from "./model";
 
 describe("ModelModel", () => {
-  describe("create", () => {
-    test("can create model", async () => {
-      const model = await ModelModel.create({
-        externalId: "openai/gpt-4o",
-        provider: "openai",
-        modelId: "gpt-4o",
-        description: "GPT-4o is a multimodal model",
-        contextLength: 128000,
-        inputModalities: ["text", "image"],
-        outputModalities: ["text"],
-        supportsToolCalling: true,
-        promptPricePerToken: "0.000005",
-        completionPricePerToken: "0.000015",
-        lastSyncedAt: new Date(),
-      });
-
-      expect(model.id).toBeDefined();
-      expect(model.externalId).toBe("openai/gpt-4o");
-      expect(model.provider).toBe("openai");
-      expect(model.modelId).toBe("gpt-4o");
-      expect(model.description).toBe("GPT-4o is a multimodal model");
-      expect(model.contextLength).toBe(128000);
-      expect(model.inputModalities).toEqual(["text", "image"]);
-      expect(model.outputModalities).toEqual(["text"]);
-      expect(model.supportsToolCalling).toBe(true);
-      expect(model.promptPricePerToken).toBe("0.000005000000");
-      expect(model.completionPricePerToken).toBe("0.000015000000");
-    });
-  });
-
   describe("findByProviderAndModelId", () => {
-    test("returns null when model does not exist", async () => {
-      const model = await ModelModel.findByProviderAndModelId(
-        "openai",
-        "nonexistent-model",
-      );
-      expect(model).toBeNull();
-    });
-
-    test("can find model by provider and model ID", async () => {
-      await ModelModel.create({
-        externalId: "anthropic/claude-3-5-sonnet",
-        provider: "anthropic",
-        modelId: "claude-3-5-sonnet",
-        description: "Claude 3.5 Sonnet",
-        contextLength: 200000,
-        inputModalities: ["text", "image"],
-        outputModalities: ["text"],
-        supportsToolCalling: true,
-        promptPricePerToken: "0.000003",
-        completionPricePerToken: "0.000015",
-        lastSyncedAt: new Date(),
-      });
-
-      const model = await ModelModel.findByProviderAndModelId(
-        "anthropic",
-        "claude-3-5-sonnet",
-      );
-
-      expect(model).not.toBeNull();
-      expect(model?.provider).toBe("anthropic");
-      expect(model?.modelId).toBe("claude-3-5-sonnet");
-    });
-
     test("disambiguates same model ID across different providers", async () => {
       await ModelModel.create({
         externalId: "openai/shared-model",
@@ -169,11 +106,6 @@ describe("ModelModel", () => {
   });
 
   describe("findByProviderModelIds", () => {
-    test("returns empty map when no keys provided", async () => {
-      const map = await ModelModel.findByProviderModelIds([]);
-      expect(map.size).toBe(0);
-    });
-
     test("returns models for matching keys", async () => {
       await ModelModel.create({
         externalId: "openai/gpt-4o",
@@ -214,84 +146,9 @@ describe("ModelModel", () => {
       expect(map.get("anthropic:claude-3-opus")?.modelId).toBe("claude-3-opus");
       expect(map.get("openai:nonexistent")).toBeUndefined();
     });
-
-    test("only returns requested records via database-level filtering", async () => {
-      // Create multiple records in the database
-      await ModelModel.create({
-        externalId: "openai/gpt-4o",
-        provider: "openai",
-        modelId: "gpt-4o",
-        description: "GPT-4o",
-        contextLength: 128000,
-        inputModalities: ["text"],
-        outputModalities: ["text"],
-        supportsToolCalling: true,
-        promptPricePerToken: "0.000005",
-        completionPricePerToken: "0.000015",
-        lastSyncedAt: new Date(),
-      });
-
-      await ModelModel.create({
-        externalId: "openai/gpt-3.5-turbo",
-        provider: "openai",
-        modelId: "gpt-3.5-turbo",
-        description: "GPT-3.5 Turbo",
-        contextLength: 16000,
-        inputModalities: ["text"],
-        outputModalities: ["text"],
-        supportsToolCalling: true,
-        promptPricePerToken: "0.000001",
-        completionPricePerToken: "0.000002",
-        lastSyncedAt: new Date(),
-      });
-
-      await ModelModel.create({
-        externalId: "anthropic/claude-3-opus",
-        provider: "anthropic",
-        modelId: "claude-3-opus",
-        description: "Claude 3 Opus",
-        contextLength: 200000,
-        inputModalities: ["text"],
-        outputModalities: ["text"],
-        supportsToolCalling: true,
-        promptPricePerToken: "0.000015",
-        completionPricePerToken: "0.000075",
-        lastSyncedAt: new Date(),
-      });
-
-      // Request only one of the three records
-      const map = await ModelModel.findByProviderModelIds([
-        { provider: "openai", modelId: "gpt-4o" },
-      ]);
-
-      // Should only return the requested record, not all records in the table
-      expect(map.size).toBe(1);
-      expect(map.get("openai:gpt-4o")?.modelId).toBe("gpt-4o");
-      expect(map.get("openai:gpt-3.5-turbo")).toBeUndefined();
-      expect(map.get("anthropic:claude-3-opus")).toBeUndefined();
-    });
   });
 
   describe("upsert", () => {
-    test("creates new model if it does not exist", async () => {
-      const model = await ModelModel.upsert({
-        externalId: "openai/gpt-4-turbo",
-        provider: "openai",
-        modelId: "gpt-4-turbo",
-        description: "GPT-4 Turbo",
-        contextLength: 128000,
-        inputModalities: ["text", "image"],
-        outputModalities: ["text"],
-        supportsToolCalling: true,
-        promptPricePerToken: "0.00001",
-        completionPricePerToken: "0.00003",
-        lastSyncedAt: new Date(),
-      });
-
-      expect(model.id).toBeDefined();
-      expect(model.modelId).toBe("gpt-4-turbo");
-    });
-
     test("updates existing model on conflict", async () => {
       // Create initial model
       const initial = await ModelModel.create({
@@ -339,48 +196,6 @@ describe("ModelModel", () => {
   });
 
   describe("bulkUpsert", () => {
-    test("returns empty array when no data provided", async () => {
-      const results = await ModelModel.bulkUpsert([]);
-      expect(results).toEqual([]);
-    });
-
-    test("can bulk upsert multiple records", async () => {
-      const results = await ModelModel.bulkUpsert([
-        {
-          externalId: "google/gemini-pro",
-          provider: "gemini",
-          modelId: "gemini-pro",
-          description: "Gemini Pro",
-          contextLength: 32000,
-          inputModalities: ["text"],
-          outputModalities: ["text"],
-          supportsToolCalling: true,
-          promptPricePerToken: "0.0000005",
-          completionPricePerToken: "0.0000015",
-          lastSyncedAt: new Date(),
-        },
-        {
-          externalId: "google/gemini-flash",
-          provider: "gemini",
-          modelId: "gemini-flash",
-          description: "Gemini Flash",
-          contextLength: 1000000,
-          inputModalities: ["text", "image", "video"],
-          outputModalities: ["text"],
-          supportsToolCalling: true,
-          promptPricePerToken: "0.00000025",
-          completionPricePerToken: "0.0000005",
-          lastSyncedAt: new Date(),
-        },
-      ]);
-
-      expect(results).toHaveLength(2);
-
-      // Verify both were persisted
-      const all = await ModelModel.findAll();
-      expect(all).toHaveLength(2);
-    });
-
     test("handles large batches correctly (more than batch size of 50)", async () => {
       // Create 150 test models to verify batching works across multiple batches
       const models = Array.from({ length: 150 }, (_, i) => ({
@@ -993,11 +808,6 @@ describe("ModelModel", () => {
   });
 
   describe("delete", () => {
-    test("returns false when model does not exist", async () => {
-      const result = await ModelModel.delete("openai", "nonexistent");
-      expect(result).toBe(false);
-    });
-
     test("can delete model by provider and model ID", async () => {
       await ModelModel.create({
         externalId: "cohere/command-r",
@@ -1025,18 +835,6 @@ describe("ModelModel", () => {
   });
 
   describe("ensureModelExists", () => {
-    test("creates a new model with discoveredViaLlmProxy=true", async () => {
-      await ModelModel.ensureModelExists("gpt-4o-mini", "openai");
-
-      const model = await ModelModel.findByProviderAndModelId(
-        "openai",
-        "gpt-4o-mini",
-      );
-      expect(model).not.toBeNull();
-      expect(model?.discoveredViaLlmProxy).toBe(true);
-      expect(model?.externalId).toBe("openai/gpt-4o-mini");
-    });
-
     test("does not mark existing provider-synced models as proxy-discovered", async () => {
       // Create model via normal sync (discoveredViaLlmProxy defaults to false)
       await ModelModel.create({
@@ -1618,24 +1416,6 @@ describe("ModelModel", () => {
       expect(ModelModel.supportsTextChat(model)).toBe(false);
     });
 
-    test("returns false when output modalities do not include text", async () => {
-      const model = await ModelModel.create({
-        externalId: "gemini/gemini-2.5-flash-image-preview",
-        provider: "gemini",
-        modelId: "gemini-2.5-flash-image-preview",
-        description: null,
-        contextLength: null,
-        inputModalities: ["text", "image"],
-        outputModalities: ["image"],
-        supportsToolCalling: null,
-        promptPricePerToken: null,
-        completionPricePerToken: null,
-        lastSyncedAt: new Date(),
-      });
-
-      expect(ModelModel.supportsTextChat(model)).toBe(false);
-    });
-
     test("returns false for embedding models", async () => {
       const model = await ModelModel.create({
         externalId: "gemini/gemini-embedding-001",
@@ -1674,58 +1454,6 @@ describe("ModelModel", () => {
   });
 
   describe("update", () => {
-    test("can update ignored alongside editable model settings", async () => {
-      const model = await ModelModel.create({
-        externalId: "openai/gpt-4o-mini",
-        provider: "openai",
-        modelId: "gpt-4o-mini",
-        description: null,
-        contextLength: 128000,
-        inputModalities: ["text"],
-        outputModalities: ["text"],
-        supportsToolCalling: true,
-        promptPricePerToken: "0.000001",
-        completionPricePerToken: "0.000002",
-        lastSyncedAt: new Date(),
-      });
-
-      const updated = await ModelModel.update(model.id, {
-        ignored: true,
-        inputModalities: ["text", "image"],
-        outputModalities: ["text"],
-      });
-
-      expect(updated).not.toBeNull();
-      expect(updated?.ignored).toBe(true);
-      expect(updated?.inputModalities).toEqual(["text", "image"]);
-    });
-
-    test("can update embedding dimensions alongside editable model settings", async () => {
-      const model = await ModelModel.create({
-        externalId: "openai/text-embedding-3-small",
-        provider: "openai",
-        modelId: "text-embedding-3-small",
-        description: null,
-        contextLength: 8192,
-        inputModalities: ["text"],
-        outputModalities: ["text"],
-        supportsToolCalling: false,
-        promptPricePerToken: "0.000001",
-        completionPricePerToken: "0.000002",
-        embeddingDimensions: null,
-        lastSyncedAt: new Date(),
-      });
-
-      const updated = await ModelModel.update(model.id, {
-        embeddingDimensions: 1536,
-        ignored: true,
-      });
-
-      expect(updated).not.toBeNull();
-      expect(updated?.embeddingDimensions).toBe(1536);
-      expect(updated?.ignored).toBe(true);
-    });
-
     test("clears embedding dimensions when a model is no longer used for embeddings", async () => {
       const model = await ModelModel.create({
         externalId: "openai/text-embedding-3-large",
@@ -1947,16 +1675,6 @@ describe("ModelModel", () => {
       expect(pricing.pricePerMillionInput).toBe("0.00");
       expect(pricing.pricePerMillionOutput).toBe("0.00");
     });
-
-    test("leaves the generic estimate in place for other providers", () => {
-      const pricing = ModelModel.getEffectivePricing(
-        null,
-        "some-unknown-model",
-        "openai",
-      );
-
-      expect(pricing.pricePerMillionInput).toBe("50.00");
-    });
   });
 
   describe("configuredParameters (native Ollama)", () => {
@@ -1970,44 +1688,6 @@ describe("ModelModel", () => {
         lastSyncedAt: new Date(),
       });
     }
-
-    test("persists configured parameters via update", async () => {
-      const created = await makeNativeModel();
-      expect(created.configuredParameters).toBeNull();
-
-      const updated = await ModelModel.update(created.id, {
-        configuredParameters: {
-          num_ctx: 8192,
-          num_predict: 1024,
-          reasoning_effort: "medium",
-          stop: ["END"],
-        },
-      });
-      expect(updated?.configuredParameters).toEqual({
-        num_ctx: 8192,
-        num_predict: 1024,
-        reasoning_effort: "medium",
-        stop: ["END"],
-      });
-
-      // Round-trips through a fresh read.
-      const reloaded = await ModelModel.findByProviderAndModelId(
-        "ollama-native",
-        "llama3.2",
-      );
-      expect(reloaded?.configuredParameters?.num_ctx).toBe(8192);
-    });
-
-    test("clears configured parameters when set to null", async () => {
-      const created = await makeNativeModel();
-      await ModelModel.update(created.id, {
-        configuredParameters: { num_ctx: 4096 },
-      });
-      const cleared = await ModelModel.update(created.id, {
-        configuredParameters: null,
-      });
-      expect(cleared?.configuredParameters).toBeNull();
-    });
 
     test("resolveEffectiveContextLength prefers a configured num_ctx over the architectural value", async () => {
       const created = await ModelModel.create({

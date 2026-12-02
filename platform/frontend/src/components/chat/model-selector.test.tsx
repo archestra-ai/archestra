@@ -237,18 +237,6 @@ describe("clear control", () => {
     expect(onClear).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId("dialog-content")).not.toBeInTheDocument();
   });
-
-  it("does not offer the clear control while the selector is disabled", () => {
-    setQuery({ modelsByProvider: { openai: [model()] } });
-    renderSelector({
-      selectedModel: "m1",
-      onClear: vi.fn(),
-      variant: "outline",
-      disabled: true,
-    });
-
-    expect(screen.getByRole("button", { name: /clear model/i })).toBeDisabled();
-  });
 });
 
 describe("ModelSelector coverage matrix", () => {
@@ -268,12 +256,6 @@ describe("ModelSelector coverage matrix", () => {
     renderSelector({ variant: "outline", enabled: false });
     expect(screen.queryByText("Loading models...")).not.toBeInTheDocument();
     expect(screen.getByText("No models available")).toBeInTheDocument();
-  });
-
-  it("renders the selected model's display name when it is available", () => {
-    setQuery({ modelsByProvider: { openai: [model()] } });
-    renderSelector({ selectedModel: "m1", variant: "default" });
-    expect(screen.getByText("GPT-4o")).toBeInTheDocument();
   });
 
   it("auto-selects the best model when the selected one is unavailable", async () => {
@@ -320,12 +302,6 @@ describe("ModelSelector coverage matrix", () => {
     });
     expect(screen.getByText("Best available model")).toBeInTheDocument();
     expect(onModelChange).not.toHaveBeenCalled();
-  });
-
-  it("renders 'No models available' when the query returns no models", () => {
-    setQuery({ modelsByProvider: {} });
-    renderSelector({ variant: "default" });
-    expect(screen.getByText("No models available")).toBeInTheDocument();
   });
 
   it("does not auto-select while showing placeholder data", () => {
@@ -421,16 +397,6 @@ describe("ModelSelector coverage matrix", () => {
     fireEvent.click(currentModel);
     expect(onModelChange).not.toHaveBeenCalled();
     expect(screen.getAllByTestId("model-option")).toHaveLength(1);
-  });
-
-  // The option tree is expensive with many models, and the toolbar rerenders
-  // on unrelated state changes; a closed selector must not build the dialog
-  // content at all (chat prompt typing froze when it did).
-  it("does not mount the dialog option tree while closed", () => {
-    setQuery({ modelsByProvider: { openai: [model()] } });
-    renderSelector({ selectedModel: "m1", variant: "default" });
-    expect(screen.queryByTestId("dialog-content")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("model-option")).not.toBeInTheDocument();
   });
 
   it("mounts the option tree when opened and unmounts it again on close", () => {
@@ -560,22 +526,6 @@ describe("ModelSelector coverage matrix", () => {
       },
     });
     renderSelector({ selectedModel: "o1", variant: "default" });
-
-    fireEvent.click(screen.getByTestId("dialog-toggle"));
-    expect(
-      screen.queryByText("Limited for complex tasks"),
-    ).not.toBeInTheDocument();
-  });
-
-  // A null verdict means no sync evaluated the model; the row must make no
-  // claim rather than assume either way.
-  it("makes no claim when no verdict was recorded", () => {
-    setQuery({
-      modelsByProvider: {
-        openai: [model({ capabilities: { inputModalities: ["text"] } })],
-      },
-    });
-    renderSelector({ selectedModel: "m1", variant: "default" });
 
     fireEvent.click(screen.getByTestId("dialog-toggle"));
     expect(

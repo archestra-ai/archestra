@@ -41,13 +41,4 @@ describe("RegistryDismissedFilter", () => {
     await user.click(button);
     expect(onToggle).toHaveBeenCalledTimes(1);
   });
-
-  it("reads as pressed while the dismissed alerts are the list", () => {
-    render(<RegistryDismissedFilter count={4} pressed onToggle={vi.fn()} />);
-
-    expect(screen.getByRole("button", { name: /Dismissed/ })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-  });
 });

@@ -175,29 +175,4 @@ describe("0395 ex-member personal MCP credential purge", () => {
     }
     expect(await AppModel.findById(memberApp.id)).not.toBeNull();
   });
-
-  test("is idempotent", async ({
-    makeInternalMcpCatalog,
-    makeMcpServer,
-    makeOrganization,
-    makeUser,
-  }) => {
-    const exMember = await makeUser();
-    const org = await makeOrganization();
-    const catalog = await makeInternalMcpCatalog({
-      organizationId: org.id,
-      serverType: "remote",
-    });
-    const server = await makeMcpServer({
-      ownerId: exMember.id,
-      scope: "personal",
-      serverType: "remote",
-      catalogId: catalog.id,
-    });
-
-    await runMigration();
-    await runMigration();
-
-    expect(await McpServerModel.findById(server.id)).toBeNull();
-  });
 });

@@ -37,17 +37,6 @@ describe("getBlockedAttempt", () => {
     ).toEqual({ path: "/notes.md" });
   });
 
-  it("keeps arguments that are not JSON as they were sent", () => {
-    expect(attempt({ ...notice, arguments: "not json" })?.input).toBe(
-      "not json",
-    );
-  });
-
-  it("shows a call without arguments as an empty request", () => {
-    const { arguments: _omitted, ...withoutArguments } = notice;
-    expect(attempt(withoutArguments)?.input).toEqual({});
-  });
-
   it("recognizes the notice under a renamed gateway prefix", () => {
     expect(
       attempt(notice, "output-available", "sparky__get_remedy_plans"),

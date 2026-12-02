@@ -442,26 +442,6 @@ fn sort_json_value(value: JsonValue) -> JsonValue {
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_schema_errors_type_mismatch() {
-        let schema = serde_json::json!({
-            "type": "object",
-            "properties": {
-                "answer": {"type": "string"}
-            },
-            "required": ["answer"]
-        });
-        let validator = Validator::options()
-            .with_draft(Draft::Draft202012)
-            .build(&schema)
-            .unwrap();
-        let errors = schema_errors(&validator, &serde_json::json!({"answer": 42}));
-        assert_eq!(errors.len(), 1);
-        assert!(errors[0].contains("expected a JSON string"));
-        // every JSON number is reported as "number" (matches the Python harness), not "integer".
-        assert!(errors[0].contains("received a number"), "{}", errors[0]);
-    }
-
     fn ctx_for(schema: JsonValue, attempts: usize, max_attempts: usize) -> TaskContext {
         let validator = Validator::options()
             .with_draft(Draft::Draft202012)

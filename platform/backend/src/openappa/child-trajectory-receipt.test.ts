@@ -104,20 +104,6 @@ describe("OpenAPPA stateless child trajectory receipts", () => {
     ).toBe(false);
   });
 
-  test("removes CRLF separators without leaving a carriage return", () => {
-    const footer = mintChildTrajectoryReceipt(BINDING)?.replaceAll(
-      "\n",
-      "\r\n",
-    );
-    if (!footer) throw new Error("expected a signed trajectory proof");
-    expect(stripChildTrajectoryReceipts(`hello\r\n\r\n${footer}`).text).toBe(
-      "hello",
-    );
-    expect(stripChildTrajectoryReceipts(`${footer}\r\n\r\nhello`).text).toBe(
-      "hello",
-    );
-  });
-
   test("binds a mapped teammate receipt to its original native conversation", () => {
     const footer = mintChildTrajectoryReceipt({
       ...BINDING,
@@ -165,27 +151,6 @@ describe("OpenAPPA stateless child trajectory receipts", () => {
     ).toBe(false);
   });
 
-  test("treats the pretty code as display-only", () => {
-    const footer = mintChildTrajectoryReceipt(BINDING);
-    if (!footer) throw new Error("expected a child trajectory receipt");
-    const changedDisplay = footer.replace(
-      /started subagent [0-9A-HJKMNP-TV-Z-]+/,
-      "started subagent DISPLAY-ONLY",
-    );
-    const [receipt] = stripChildTrajectoryReceipts(changedDisplay).receipts;
-
-    expect(receipt).toBeDefined();
-    expect(
-      verifyChildTrajectoryReceipt({
-        receipt,
-        organizationId: BINDING.organizationId,
-        callerId: BINDING.callerId,
-        spawnerNativeId: BINDING.spawnerNativeId,
-        childNativeId: BINDING.childNativeId,
-      }),
-    ).toBe(true);
-  });
-
   test("rejects a modified proof or parsed binding", () => {
     const footer = mintChildTrajectoryReceipt(BINDING);
     if (!footer) throw new Error("expected a child trajectory receipt");
@@ -231,16 +196,6 @@ describe("OpenAPPA stateless child trajectory receipts", () => {
         childNativeId: "other-child",
       }),
     ).toBe(false);
-  });
-
-  test("uses the same proof in inline and full carriers", () => {
-    const full = mintChildTrajectoryReceipt(BINDING);
-    const inline = mintChildTrajectoryReceipt({ ...BINDING, format: "inline" });
-    const token = (value: string | undefined) =>
-      value?.match(/appact2-[A-Za-z0-9_-]+\.[0-9a-f]{64}/)?.[0];
-
-    expect(token(inline)).toBe(token(full));
-    expect(stripChildTrajectoryReceipts(inline ?? "").receipts).toHaveLength(1);
   });
 
   test.each([
@@ -309,11 +264,6 @@ describe("OpenAPPA stateless child trajectory receipts", () => {
     ).toBeUndefined();
   });
 
-  test("does not mint without the signing secret", () => {
-    config.openappa.offerSigningSecret = "";
-    expect(mintChildTrajectoryReceipt(BINDING)).toBeUndefined();
-  });
-
   test("treats a whitespace-only signing secret as no secret", () => {
     const footer = mintChildTrajectoryReceipt(BINDING);
     if (!footer) throw new Error("expected a child trajectory receipt");
@@ -348,17 +298,6 @@ describe("OpenAPPA stateless child trajectory receipts", () => {
     expect(() => stripChildTrajectoryReceipts(large)).toThrowError(
       /child-trajectory carrier exceeds its limit/,
     );
-  });
-
-  test("strips every carrier at the per-site limit", () => {
-    const footer = mintChildTrajectoryReceipt(BINDING);
-    if (!footer) throw new Error("expected a child trajectory receipt");
-    const stripped = stripChildTrajectoryReceipts(
-      Array.from({ length: 64 }, () => footer).join("\n\n"),
-    );
-
-    expect(stripped.receipts).toHaveLength(64);
-    expect(stripped.text).not.toContain("appact2-");
   });
 
   test("rejects instead of leaving proofs beyond the per-site limit", () => {

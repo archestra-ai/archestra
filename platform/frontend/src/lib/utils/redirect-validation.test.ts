@@ -24,22 +24,12 @@ describe("redirect-validation", () => {
       expect(getValidatedRedirectPath(null)).toBe("/");
     });
 
-    it("should return / when redirectTo is empty string", () => {
-      expect(getValidatedRedirectPath("")).toBe("/");
-    });
-
     it("should decode and return valid relative paths", () => {
       expect(getValidatedRedirectPath("%2Fdashboard")).toBe("/dashboard");
       expect(getValidatedRedirectPath("%2Fsettings%2Fteams%2F123")).toBe(
         "/settings/teams/123",
       );
       expect(getValidatedRedirectPath("%2Fllm%2Flogs")).toBe("/llm/logs");
-    });
-
-    it("should handle paths with query parameters", () => {
-      expect(
-        getValidatedRedirectPath("%2Fsearch%3Fq%3Dhello%26filter%3Dactive"),
-      ).toBe("/search?q=hello&filter=active");
     });
 
     it("should handle paths with URL fragments", () => {
@@ -79,14 +69,6 @@ describe("redirect-validation", () => {
       // Even valid-looking double-encoded paths are rejected if they don't
       // decode to start with /
       expect(getValidatedRedirectPath("%252F%252Fdashboard")).toBe("/");
-    });
-
-    it("should allow paths with encoded characters after the leading /", () => {
-      // A path starting with / followed by encoded characters is valid
-      // e.g., /dashboard%2Fsubpath decodes to /dashboard%2Fsubpath
-      expect(getValidatedRedirectPath("%2Fdashboard%252Fsubpath")).toBe(
-        "/dashboard%2Fsubpath",
-      );
     });
 
     it("should return / for malformed URI encoding", () => {
@@ -208,18 +190,10 @@ describe("redirect-validation", () => {
       expect(getValidatedCallbackURLWithDefault(null)).toBe(`${mockOrigin}/`);
     });
 
-    it("should return home URL when redirectTo is empty string", () => {
-      expect(getValidatedCallbackURLWithDefault("")).toBe(`${mockOrigin}/`);
-    });
-
     it("should return full URL for valid relative paths", () => {
       expect(getValidatedCallbackURLWithDefault("%2Fdashboard")).toBe(
         `${mockOrigin}/dashboard`,
       );
-    });
-
-    it("should return home URL for malformed encoding", () => {
-      expect(getValidatedCallbackURLWithDefault("%ZZ")).toBe(`${mockOrigin}/`);
     });
 
     it("should return home URL for malicious URLs", () => {

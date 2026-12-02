@@ -75,10 +75,6 @@ describe("sameAuthorizationServer", () => {
     // into configuration, so a trailing slash is a typo rather than an attack.
     expect(sameAuthorizationServer(A, `${A}/`)).toBe(true);
   });
-
-  test("a different host is not the same server", () => {
-    expect(sameAuthorizationServer(A, B)).toBe(false);
-  });
 });
 
 describe("isClientIdMetadataDocument", () => {

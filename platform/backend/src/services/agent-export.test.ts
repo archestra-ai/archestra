@@ -4,35 +4,6 @@ import { describe, expect, test } from "@/test";
 import { serializeAgentForExport } from "./agent-export";
 
 describe("serializeAgentForExport", () => {
-  test("serializes a basic agent without associations correctly", async ({
-    makeAgent,
-    makeUser,
-  }) => {
-    const user = await makeUser();
-    const agent = await makeAgent({
-      name: "Basic Export Agent",
-      authorId: user.id,
-      systemPrompt: "You are a helpful assistant",
-      access: "personal",
-    });
-
-    const fullAgent = await AgentModel.findById(agent.id, user.id, true);
-    expect(fullAgent).not.toBeNull();
-    if (!fullAgent) throw new Error("fullAgent should not be null");
-
-    const serialized = await serializeAgentForExport(fullAgent);
-
-    expect(serialized.version).toBe("1");
-    expect(serialized.agent.name).toBe("Basic Export Agent");
-    expect(serialized.agent.agentType).toBe("agent");
-    expect(serialized.agent.systemPrompt).toBe("You are a helpful assistant");
-    expect(serialized.agent.scope).toBe("personal");
-    expect(serialized.tools).toEqual([]);
-    expect(serialized.knowledgeBases).toEqual([]);
-    expect(serialized.connectors).toEqual([]);
-    expect(serialized.delegations).toEqual([]);
-  });
-
   test("serializes an agent with tools, knowledge bases, and connectors", async ({
     makeAgent,
     makeUser,

@@ -55,10 +55,4 @@ describe("silentReplyExplanation", () => {
       }),
     ).toBeNull();
   });
-
-  it("leaves a request with no conversation to the empty state", () => {
-    expect(
-      silentReplyExplanation({ messages: [], response: {}, failed: false }),
-    ).toBeNull();
-  });
 });

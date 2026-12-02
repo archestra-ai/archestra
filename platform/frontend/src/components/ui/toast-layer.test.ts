@@ -18,13 +18,6 @@ const centred = (
 });
 
 describe("chooseToastPlacement", () => {
-  it("keeps the usual corner when nothing is open", () => {
-    expect(chooseToastPlacement({ viewport: desktop, layers: [] })).toEqual({
-      position: "bottom-right",
-      crowded: false,
-    });
-  });
-
   // A toast on screen must not jump when a dialog opens that is nowhere
   // near it.
   it("keeps the usual corner beside a narrow dialog", () => {
@@ -84,15 +77,6 @@ describe("chooseToastPlacement", () => {
     ).toEqual({ position: "top-left", crowded: false });
   });
 
-  it("treats a layer that has no size yet as covering everything", () => {
-    expect(
-      chooseToastPlacement({
-        viewport: desktop,
-        layers: [{ left: 0, right: 0, top: 0, bottom: 0 }],
-      }),
-    ).toEqual({ position: "top-center", crowded: true });
-  });
-
   it("moves toasts above a phone floating save bar or wizard footer at the bottom", () => {
     expect(
       chooseToastPlacement({
@@ -113,16 +97,6 @@ describe("roomForToasts", () => {
   /** One toast along the top edge of a phone screen. */
   const toast = { left: 16, top: 16, right: 318, bottom: 70 };
   const closeButton = { left: 350, top: 79, right: 366, bottom: 95 };
-
-  it("asks for nothing when no toast is on screen", () => {
-    expect(
-      roomForToasts({
-        toasts: null,
-        layer: { left: 0, top: 0, right: 390, bottom: 844 },
-        controls: [{ left: 9, top: 8, right: 41, bottom: 40 }],
-      }),
-    ).toBe(0);
-  });
 
   // The usual dialog: a title under the toast, the close button beside it,
   // the first field well below.

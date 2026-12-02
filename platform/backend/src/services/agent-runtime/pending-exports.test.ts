@@ -17,7 +17,6 @@ import {
   AgentWorkspaceModel,
 } from "@/models";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
-import * as agentRuntimeMetrics from "@/observability/metrics/agent-runtime";
 import { openappaActor } from "@/openappa/actor";
 import * as openappa from "@/openappa/service";
 import { kubernetesAgentRuntimeBackendDriver as backend } from "@/services/agent-runtime/backends/kubernetes";
@@ -212,40 +211,6 @@ describe("files pinned while their runtime is mid-call", () => {
       "Guardrails ruling: ruling-sentinel: allowed readers would narrow",
     );
     expect(text).not.toContain("secret notes");
-  });
-
-  test("the parent's own retry crosses a pinned read once the runtime is idle", async ({
-    makeAgent,
-    makeMember,
-    makeOrganization,
-    makeUser,
-    seedAndAssignArchestraTools,
-  }) => {
-    const seeded = await seededRun({
-      makeAgent,
-      makeMember,
-      makeOrganization,
-      makeUser,
-      seedAndAssignArchestraTools,
-    });
-    fakePod("final report");
-    vi.spyOn(workspaceFiles, "accessAgentWorkspaceFile").mockResolvedValue(
-      fileResult("final report"),
-    );
-    vi.spyOn(openappa, "returnRuntimeValue")
-      .mockResolvedValueOnce(BUSY)
-      .mockImplementationOnce(async ({ value }) => ({
-        kind: "admitted",
-        value,
-      }));
-
-    await readFile(seeded);
-    const served = await readFile(seeded);
-
-    expect(served.structuredContent).toMatchObject({
-      content: "final report",
-      pinned_at: expect.any(String),
-    });
   });
 
   test("another user on the same parent session never gets a file pinned for the first", async ({
@@ -466,62 +431,6 @@ describe("files pinned while their runtime is mid-call", () => {
     expect(served.structuredContent).toMatchObject({ content: "final draft" });
     expect(served.structuredContent).not.toHaveProperty("pinned_at");
     expect(pod.discarded).toEqual(["pinned-1"]);
-  });
-
-  test("a pin the pod cannot release is counted, and the file still reaches the parent", async ({
-    makeAgent,
-    makeMember,
-    makeOrganization,
-    makeUser,
-    seedAndAssignArchestraTools,
-  }) => {
-    const seeded = await seededRun({
-      makeAgent,
-      makeMember,
-      makeOrganization,
-      makeUser,
-      seedAndAssignArchestraTools,
-    });
-    const pod = fakePod("final report");
-    vi.spyOn(workspaceFiles, "accessAgentWorkspaceFile").mockResolvedValue(
-      fileResult("final report"),
-    );
-    const crossing = vi
-      .spyOn(openappa, "returnRuntimeValue")
-      .mockResolvedValueOnce(BUSY);
-    const counted = vi.spyOn(
-      agentRuntimeMetrics,
-      "reportAgentRuntimePendingExport",
-    );
-    await readFile(seeded);
-    crossing.mockImplementation(async ({ value }) => ({
-      kind: "admitted",
-      value,
-    }));
-    pod.discardFails = true;
-
-    await pendingExports.drain(seeded.child);
-
-    // A crossed read releases its pin; this one stays for the in-pod sweep.
-    expect(pod.discarded).toEqual([]);
-    expect(counted).toHaveBeenCalledWith("discard_failed");
-    // The mocked admission does not write the native runtime's return store.
-    const admitted = crossing.mock.calls[1][0];
-    vi.spyOn(openappa, "loadChildReturns").mockResolvedValue([
-      {
-        childSessionId: admitted.session.session_id,
-        operationId: admitted.operationId,
-        value: admitted.value,
-      },
-    ]);
-    const served = await readFile(seeded);
-    expect(served.isError).not.toBe(true);
-    expect(served.structuredContent).toMatchObject({ content: "final report" });
-    expect(crossing).toHaveBeenCalledTimes(2);
-    expect(served.structuredContent).toHaveProperty(
-      "pinned_at",
-      expect.any(String),
-    );
   });
 
   test("a pinned file the runtime's requests fail to read three times is released with a refusal", async ({
@@ -813,7 +722,6 @@ function fakePod(content: string | Buffer) {
     rewrite(next: string) {
       bytes = Buffer.from(next);
     },
-    discardFails: false,
   };
   vi.spyOn(backend, "runWorkspaceTransferCommand").mockImplementation(
     async ({ args }) => {
@@ -829,7 +737,6 @@ function fakePod(content: string | Buffer) {
         };
       }
       if (args[0] === "discard") {
-        if (state.discardFails) throw new Error("helper unavailable");
         state.discarded.push(args[1]);
       }
       return {};

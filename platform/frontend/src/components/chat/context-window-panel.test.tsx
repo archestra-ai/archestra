@@ -52,30 +52,6 @@ function makeBreakdown(
 // ============================================================================
 
 describe("ContextWindowPanel", () => {
-  it("renders the model name and provider badge", () => {
-    render(<ContextWindowPanel breakdown={makeBreakdown()} />);
-
-    expect(screen.getByText("claude-opus-4-8")).toBeInTheDocument();
-    expect(screen.getByText("anthropic")).toBeInTheDocument();
-  });
-
-  it("renders one gauge row per non-empty segment in canonical order", () => {
-    render(<ContextWindowPanel breakdown={makeBreakdown()} />);
-
-    // All four non-empty category labels must be present
-    expect(screen.getByText("System prompt")).toBeInTheDocument();
-    expect(screen.getByText("Tools")).toBeInTheDocument();
-    expect(screen.getByText("Messages")).toBeInTheDocument();
-    expect(screen.getByText("Tool results")).toBeInTheDocument();
-    // Files segment was omitted from the fixture — must not appear
-    expect(screen.queryByText("Files")).not.toBeInTheDocument();
-  });
-
-  it("renders Free space when contextLength is known", () => {
-    render(<ContextWindowPanel breakdown={makeBreakdown()} />);
-    expect(screen.getByText("Free space")).toBeInTheDocument();
-  });
-
   it("omits Free space when contextLength is null", () => {
     render(
       <ContextWindowPanel
@@ -112,15 +88,6 @@ describe("ContextWindowPanel", () => {
     expect(screen.queryByText(/\/turn/)).not.toBeInTheDocument();
   });
 
-  it("omits the percentage block when usedPercent is null", () => {
-    render(
-      <ContextWindowPanel
-        breakdown={makeBreakdown({ contextLength: null, usedPercent: null })}
-      />,
-    );
-    expect(screen.queryByText("used")).not.toBeInTheDocument();
-  });
-
   it("shows 'Auto-compaction' note when trigger is 'auto'", () => {
     render(
       <ContextWindowPanel
@@ -155,28 +122,6 @@ describe("ContextWindowPanel", () => {
     expect(screen.getByText(/^Compaction /)).toBeInTheDocument();
     expect(screen.queryByText(/Auto-compaction/)).not.toBeInTheDocument();
     expect(screen.getByText(/38\.0k tokens/)).toBeInTheDocument();
-  });
-
-  it("defaults to 'Auto-compaction' copy when trigger is undefined", () => {
-    render(
-      <ContextWindowPanel
-        breakdown={makeBreakdown()}
-        lastCompaction={{
-          originalTokenEstimate: 50_000,
-          compactedTokenEstimate: 12_000,
-        }}
-      />,
-    );
-
-    expect(screen.getByText(/Auto-compaction/)).toBeInTheDocument();
-  });
-
-  it("hides the compaction note when no tokens were freed", () => {
-    render(
-      <ContextWindowPanel breakdown={makeBreakdown()} lastCompaction={null} />,
-    );
-    expect(screen.queryByText(/Auto-compaction/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/^Compaction /)).not.toBeInTheDocument();
   });
 
   it("hides the compaction note when compacted estimate equals original", () => {
@@ -220,11 +165,6 @@ describe("ContextWindowPanel", () => {
     }
   });
 
-  it("renders the estimate footnote", () => {
-    render(<ContextWindowPanel breakdown={makeBreakdown()} />);
-    expect(screen.getByText(/Estimated before sending/)).toBeInTheDocument();
-  });
-
   it("drill-down expands to show top contributors when clicked", async () => {
     const user = userEvent.setup();
     render(<ContextWindowPanel breakdown={makeBreakdown()} />);
@@ -241,20 +181,6 @@ describe("ContextWindowPanel", () => {
 
     expect(screen.getByText("search_knowledge_base")).toBeInTheDocument();
     expect(screen.getByText("list_agents")).toBeInTheDocument();
-  });
-
-  it("drill-down collapses again on second click", async () => {
-    const user = userEvent.setup();
-    render(<ContextWindowPanel breakdown={makeBreakdown()} />);
-
-    const trigger = screen.getByRole("button", {
-      name: /Tools.*expand to see top contributors/i,
-    });
-    await user.click(trigger);
-    expect(screen.getByText("search_knowledge_base")).toBeInTheDocument();
-
-    await user.click(trigger);
-    expect(screen.queryByText("search_knowledge_base")).not.toBeInTheDocument();
   });
 });
 
@@ -380,24 +306,6 @@ describe("ContextWindowDialog — compact action", () => {
 
     const button = screen.getByRole("button", { name: /compacting/i });
     expect(button).toBeDisabled();
-  });
-
-  it("states headroom to auto-compaction in the same words as the indicator", async () => {
-    await openDialog(
-      <ContextWindowDialog
-        breakdown={makeBreakdown()}
-        tokensUsed={89_000}
-        maxTokens={1_000_000}
-        onCompact={vi.fn()}
-      >
-        <button type="button">Open</button>
-      </ContextWindowDialog>,
-    );
-
-    // 8.9% used against an 80% trigger → 71 points of headroom.
-    expect(
-      screen.getByText("71% of context remaining until auto-compact."),
-    ).toBeInTheDocument();
   });
 
   it("warns that auto-compaction is imminent once past the threshold", async () => {

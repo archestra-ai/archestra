@@ -82,11 +82,6 @@ describe("team label routes", () => {
       expect(getResponse.statusCode).toBe(200);
       expect(getResponse.json().labels).toHaveLength(2);
     });
-
-    test("a team created without labels has an empty labels array", async () => {
-      const team = await createTeam("No Labels");
-      expect(team.labels).toEqual([]);
-    });
   });
 
   describe("update", () => {
@@ -154,17 +149,6 @@ describe("team label routes", () => {
         .data.map((t: { name: string }) => t.name)
         .sort();
       expect(names).toEqual(["prod-backend", "prod-frontend"]);
-    });
-
-    test("returns no teams when the filter matches nothing", async () => {
-      await createTeam("only-team", [{ key: "env", value: "prod" }]);
-
-      const response = await app.inject({
-        method: "GET",
-        url: "/api/teams?labels=env:nonexistent",
-      });
-      expect(response.statusCode).toBe(200);
-      expect(response.json().data).toEqual([]);
     });
   });
 

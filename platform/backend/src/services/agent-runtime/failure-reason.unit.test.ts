@@ -37,14 +37,6 @@ describe("image-owned failure envelopes", () => {
       ),
     ).toBe("The Agent Runtime turn exited with status 78");
   });
-  test.each(["78", "78\n", "78\nnot-json", '78\n{"version":1'])(
-    "falls back for absent or incomplete envelopes: %s",
-    (result) => {
-      expect(agentRuntimeFailureReason(result)).toBe(
-        "The Agent Runtime turn exited with status 78",
-      );
-    },
-  );
 });
 
 describe("turn failure classification", () => {

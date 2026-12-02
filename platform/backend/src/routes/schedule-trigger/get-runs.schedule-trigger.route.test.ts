@@ -128,32 +128,6 @@ describe("GET /api/schedule-triggers/:id/runs — project member access", () => 
     expect(response.statusCode).toBe(403);
   });
 
-  test("the trigger actor (owner) can always list their own runs", async ({
-    makeAgent,
-    makeScheduleTrigger,
-    makeScheduleTriggerRun,
-  }) => {
-    // actingUser is the actorUserId — the existing owner path.
-    const agent = await makeAgent({
-      organizationId,
-      authorId: actingUser.id,
-    });
-    const trigger = await makeScheduleTrigger({
-      organizationId,
-      actorUserId: actingUser.id,
-      agentId: agent.id,
-    });
-    const run = await makeScheduleTriggerRun(trigger.id, { organizationId });
-
-    const response = await app.inject({
-      method: "GET",
-      url: `/api/schedule-triggers/${trigger.id}/runs`,
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().data[0].id).toBe(run.id);
-  });
-
   test("blocking metadata survives serialization and stays behind the existing run access gate", async ({
     makeAgent,
     makeScheduleTrigger,

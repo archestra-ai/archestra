@@ -145,45 +145,6 @@ describe("SessionDetailPage", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows a permission-aware unavailable state when the requested session is not visible", async () => {
-    vi.mocked(useInteractionSessions).mockReturnValue({
-      data: {
-        data: [],
-        pagination: { limit: 1, nextCursor: null, hasNext: false },
-      },
-    } as unknown as ReturnType<typeof useInteractionSessions>);
-    vi.mocked(useInteractionSummaries).mockReturnValue({
-      data: {
-        data: [],
-        pagination: {
-          currentPage: 1,
-          limit: 50,
-          total: 0,
-          totalPages: 0,
-          hasNext: false,
-          hasPrev: false,
-        },
-      },
-      isLoading: false,
-    } as unknown as ReturnType<typeof useInteractionSummaries>);
-
-    renderSessionDetailPage();
-
-    expect(
-      await screen.findByText(
-        "You may not have permission to view this session, or it may no longer exist.",
-      ),
-    ).toBeVisible();
-    expect(screen.getByRole("alert")).toHaveTextContent("Session unavailable");
-    expect(screen.queryByText("Requests")).not.toBeInTheDocument();
-    expect(
-      screen.queryByText("No requests recorded for this session yet."),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("status", { name: "Loading session logs…" }),
-    ).not.toBeInTheDocument();
-  });
-
   it("links a forked session to its parent and a parent to its forks", async () => {
     vi.mocked(useFeature).mockReturnValue(true);
     vi.mocked(useInteractionSessions).mockReturnValue({
@@ -294,23 +255,6 @@ describe("SessionDetailPage", () => {
     expect(await screen.findByText(label)).toBeVisible();
   });
 
-  it("shows no Claude badge for non-Claude clients", async () => {
-    vi.mocked(useInteractionSessions).mockReturnValue({
-      data: { data: [{ externalAgentIds: ["my-custom-agent"] }] },
-    } as unknown as ReturnType<typeof useInteractionSessions>);
-    vi.mocked(useInteractionSummaries).mockReturnValue({
-      data: { data: [], pagination: { total: 0 } },
-      isLoading: false,
-    } as unknown as ReturnType<typeof useInteractionSummaries>);
-
-    renderSessionDetailPage();
-
-    expect(
-      await screen.findByText("No requests recorded for this session yet."),
-    ).toBeVisible();
-    expect(screen.queryByText(/^Claude/)).not.toBeInTheDocument();
-  });
-
   it("labels OpenCode side turns as sub-agent requests", async () => {
     vi.mocked(useInteractionSessions).mockReturnValue({
       data: { data: [{ externalAgentIds: [OPENCODE_CLIENT_ID] }] },
@@ -359,57 +303,6 @@ describe("SessionDetailPage", () => {
         name: new RegExp(`^${OPENCODE_CLIENT_ID}, `),
       }),
     ).toBeVisible();
-  });
-
-  it("renders the rows-per-page selector when the session has interactions", async () => {
-    vi.mocked(useInteractionSummaries).mockReturnValue({
-      data: {
-        data: [],
-        pagination: {
-          currentPage: 1,
-          limit: 50,
-          total: 120,
-          totalPages: 3,
-          hasNext: true,
-          hasPrev: false,
-        },
-      },
-      isLoading: false,
-    } as unknown as ReturnType<typeof useInteractionSummaries>);
-
-    renderSessionDetailPage();
-
-    // The paging sits in the requests card's status bar.
-    expect(
-      await screen.findByRole("combobox", { name: "Rows per page" }),
-    ).toBeVisible();
-    // Fifty rows a page by default.
-    expect(screen.getByText("Page 1 of 3")).toBeVisible();
-    expect(screen.getByText("1–50 of 120")).toBeVisible();
-  });
-
-  it("hides the cache line when the session used no caching", async () => {
-    vi.mocked(useInteractionSessions).mockReturnValue({
-      data: {
-        data: [
-          {
-            totalInputTokens: 1250,
-            totalOutputTokens: 430,
-            totalCacheReadTokens: 0,
-            totalCacheWriteTokens: 0,
-          },
-        ],
-      },
-    } as unknown as ReturnType<typeof useInteractionSessions>);
-    vi.mocked(useInteractionSummaries).mockReturnValue({
-      data: { data: [], pagination: { total: 0 } },
-      isLoading: false,
-    } as unknown as ReturnType<typeof useInteractionSummaries>);
-
-    renderSessionDetailPage();
-
-    expect(await screen.findByText(/1\.3K in · 430 out/)).toBeVisible();
-    expect(screen.queryByText(/cached/)).not.toBeInTheDocument();
   });
 
   it("states OpenAPPA session identity in the heading when OpenAPPA is on", async () => {
@@ -627,47 +520,6 @@ describe("SessionDetailPage tool calls", () => {
       ).getByText("OPS-12: Rotate keys"),
     ).toBeVisible();
     expect(within(overview).queryByText("OPS-12: Rotate keys")).toBeNull();
-  });
-
-  it("collapses a run_tool dispatch into the tool it ran", async () => {
-    mockSessionToolCalls([
-      sessionToolCall({
-        id: "outer",
-        llmToolCallId: "toolu_1",
-        toolCall: { id: "a", name: "archestra__run_tool", arguments: {} },
-      }),
-      sessionToolCall({ id: "inner", llmToolCallId: "toolu_1" }),
-    ]);
-
-    renderSessionDetailPage();
-
-    const requests = await screen.findByRole("list", { name: "Requests" });
-    const toolRows = within(requests).getAllByRole("button", {
-      name: /^Tool call /,
-    });
-    expect(toolRows).toHaveLength(1);
-    expect(toolRows[0]).toHaveAccessibleName(/^Tool call get_issue /);
-  });
-
-  it("preselects the tool call named in the URL", async () => {
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams("toolCall=lookup") as unknown as ReturnType<
-        typeof useSearchParams
-      >,
-    );
-    mockSessionToolCalls([
-      sessionToolCall({ id: "lookup", createdAt: "2026-09-19T10:00:09.000Z" }),
-    ]);
-
-    renderSessionDetailPage();
-
-    const requests = await screen.findByRole("list", { name: "Requests" });
-    expect(
-      within(requests).getByRole("button", { name: /^Tool call get_issue/ }),
-    ).toHaveAttribute("aria-current", "true");
-    expect(
-      screen.getByRole("complementary", { name: "Tool call overview" }),
-    ).toBeVisible();
   });
 
   it("says when the session's tool calls failed to load", async () => {

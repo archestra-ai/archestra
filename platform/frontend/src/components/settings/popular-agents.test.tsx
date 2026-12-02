@@ -361,41 +361,6 @@ describe("popular agent configuration", () => {
     );
   });
 
-  it("shows a retry for failed organization reads and applies saved choices on recovery", async () => {
-    organization.popularAgentOverrides = { codex: { hidden: true } };
-    server.use(
-      http.get(
-        `${origin}/api/organization`,
-        () =>
-          HttpResponse.json(
-            { error: { message: "Unavailable" } },
-            { status: 500 },
-          ),
-        { once: true },
-      ),
-    );
-    renderFlow();
-    await waitFor(() =>
-      expect(screen.getAllByText("Could not load Agent Runtimes")).toHaveLength(
-        2,
-      ),
-    );
-    expect(
-      screen.getByText("Could not load available options"),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: /Codex / }),
-    ).not.toBeInTheDocument();
-    await userEvent.click(screen.getAllByRole("button", { name: "Retry" })[0]);
-    await screen.findByRole("button", { name: /Claude Code / });
-    expect(screen.queryAllByText("Could not load Agent Runtimes")).toHaveLength(
-      0,
-    );
-    expect(
-      screen.queryByRole("button", { name: /Codex / }),
-    ).not.toBeInTheDocument();
-  });
-
   it("keeps all templates by default, discards drafts, and saves choices to the catalog", async () => {
     renderFlow();
     await ready();

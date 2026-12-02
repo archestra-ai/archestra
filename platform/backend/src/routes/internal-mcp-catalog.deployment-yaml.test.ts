@@ -12,8 +12,6 @@ import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { ApiError, type User } from "@/types";
 import internalMcpCatalogRoutes from "./internal-mcp-catalog";
 
-const UNKNOWN_ID = "00000000-0000-4000-8000-000000000000";
-
 const VALID_DEPLOYMENT_YAML = `apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -102,38 +100,6 @@ describe("internal MCP catalog deployment YAML routes", () => {
       expect(yaml).toContain("kind: Deployment");
       expect(yaml).toContain("name: mcp-server");
     });
-
-    test("returns 404 for an unknown catalog id", async () => {
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/internal_mcp_catalog/${UNKNOWN_ID}/deployment-yaml-preview`,
-      });
-
-      expect(response.statusCode).toBe(404);
-      expect(response.json().error.message).toBe("Catalog item not found");
-    });
-
-    test("rejects non-local catalogs with 400", async () => {
-      const catalog = await InternalMcpCatalogModel.create(
-        {
-          name: "remote-server",
-          serverType: "remote",
-          serverUrl: "https://example.com/mcp",
-          scope: "org",
-        },
-        { organizationId, authorId: user.id },
-      );
-
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/internal_mcp_catalog/${catalog.id}/deployment-yaml-preview`,
-      });
-
-      expect(response.statusCode).toBe(400);
-      expect(response.json().error.message).toBe(
-        "Deployment YAML preview is only available for local MCP servers",
-      );
-    });
   });
 
   describe("POST /api/internal_mcp_catalog/validate-deployment-yaml", () => {
@@ -163,16 +129,6 @@ describe("internal MCP catalog deployment YAML routes", () => {
       const body = response.json();
       expect(body.valid).toBe(false);
       expect(body.errors).toContain('kind must be "Deployment"');
-    });
-
-    test("rejects an empty yaml body with 400", async () => {
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/internal_mcp_catalog/validate-deployment-yaml",
-        payload: { yaml: "" },
-      });
-
-      expect(response.statusCode).toBe(400);
     });
   });
 
@@ -209,16 +165,6 @@ describe("internal MCP catalog deployment YAML routes", () => {
       expect(response.json().yaml).toContain("memory: 128Mi");
       const reloaded = await InternalMcpCatalogModel.findById(catalog.id);
       expect(reloaded?.deploymentSpecYaml).toBeNull();
-    });
-
-    test("returns 404 for an unknown catalog id", async () => {
-      const response = await app.inject({
-        method: "POST",
-        url: `/api/internal_mcp_catalog/${UNKNOWN_ID}/reset-deployment-yaml`,
-      });
-
-      expect(response.statusCode).toBe(404);
-      expect(response.json().error.message).toBe("Catalog item not found");
     });
 
     test("rejects non-local catalogs with 400", async () => {

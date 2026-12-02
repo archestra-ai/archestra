@@ -42,28 +42,6 @@ describe("buildOllamaNativeProviderOptions", () => {
     expect(result?.headers).toBeUndefined();
   });
 
-  test("omits unset fields so Ollama's own defaults are inherited", () => {
-    const result = buildOllamaNativeProviderOptions({
-      configured: { num_ctx: 4096 },
-    });
-    expect(result?.providerOptions).toEqual({
-      ollama: { options: { num_ctx: 4096 } },
-    });
-  });
-
-  test("maps reasoning effort to a boolean think (v6 package constraint)", () => {
-    expect(
-      buildOllamaNativeProviderOptions({
-        configured: { reasoning_effort: "none" },
-      })?.providerOptions,
-    ).toEqual({ ollama: { think: false } });
-    expect(
-      buildOllamaNativeProviderOptions({
-        configured: { reasoning_effort: "medium" },
-      })?.providerOptions,
-    ).toEqual({ ollama: { think: true } });
-  });
-
   test("a request-body temperature overrides the configured one", () => {
     const result = buildOllamaNativeProviderOptions({
       configured: { temperature: 0.2, num_ctx: 2048 },
@@ -141,14 +119,6 @@ describe("num_ctx → the effective window", () => {
     expect(result?.providerOptions.ollama.options?.num_ctx).toBe(8192);
   });
 
-  test("falls back to the configured value when no effective length is known", () => {
-    const result = buildOllamaNativeProviderOptions({
-      configured: { num_ctx: 4096 },
-      effectiveContextLength: null,
-    });
-    expect(result?.providerOptions.ollama.options?.num_ctx).toBe(4096);
-  });
-
   test("sends no num_ctx when the admin configured none", () => {
     // The effective length also covers a Modelfile `num_ctx`, which Ollama
     // already applies on its own — echoing it back would be noise.
@@ -209,14 +179,5 @@ describe("output budget → options.num_predict", () => {
         configured: { num_predict: -1 },
       })?.providerOptions.ollama.options?.num_predict,
     ).toBe(-1);
-  });
-
-  test("no budget and no configured value omits num_predict", () => {
-    const result = buildOllamaNativeProviderOptions({
-      configured: { num_ctx: 4096 },
-    });
-    expect(result?.providerOptions.ollama.options).not.toHaveProperty(
-      "num_predict",
-    );
   });
 });

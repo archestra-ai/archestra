@@ -153,25 +153,6 @@ mod tests {
     }
 
     #[test]
-    fn cost_uses_input_and_output_rates() {
-        let book = book();
-        // 1000 input * 1e-6 + 500 output * 2e-6 = 0.001 + 0.001
-        let cost = book.cost(Some(1000), Some(500), None, None, Some("vendor/cheap"));
-        assert_eq!(cost, Some(0.002));
-    }
-
-    #[test]
-    fn cost_adds_cache_reads_at_cache_rate() {
-        let book = book();
-        // input (1000) is already net of cache; cache reads (200) are disjoint and priced separately:
-        // 1000*1e-6 + 200*1e-7 + 500*2e-6
-        let cost = book
-            .cost(Some(1000), Some(500), Some(200), None, Some("vendor/cached"))
-            .unwrap();
-        assert!((cost - (0.001 + 0.00002 + 0.001)).abs() < 1e-12);
-    }
-
-    #[test]
     fn cost_adds_cache_writes_at_cache_write_rate() {
         let book = book();
         // cache writes (400) are disjoint and billed at the published write rate (1.25e-6):

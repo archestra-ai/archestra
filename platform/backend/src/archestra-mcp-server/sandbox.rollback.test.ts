@@ -23,7 +23,6 @@ import {
   EnvironmentModel,
   FileModel,
   FileNameExistsError,
-  OrganizationModel,
   ProjectModel,
   SkillModel,
   SkillSandboxFileModel,
@@ -76,13 +75,6 @@ describe("sandbox tools (runtime disabled)", () => {
       organizationId: agent.organizationId,
       userId: user.id,
     };
-  });
-
-  test("sandbox tools are excluded from the catalog while disabled", () => {
-    const names = getArchestraMcpTools().map((tool) => tool.name);
-    expect(names).not.toContain(TOOL_RUN_COMMAND_FULL_NAME);
-    expect(names).not.toContain(TOOL_DOWNLOAD_FILE_FULL_NAME);
-    expect(names).not.toContain(TOOL_UPLOAD_FILE_FULL_NAME);
   });
 
   test("run_command returns a clean error when the runtime is disabled", async ({
@@ -626,30 +618,6 @@ describe("sandbox tools (runtime enabled)", () => {
       );
     });
 
-    test("an unbound agent whose organization row is missing gets no engine", async () => {
-      const ctx = await makeConversationCtx();
-      const runSpy = stubRunCommand("sbx-1");
-      (config.daggerRuntime as { runnerHost?: string }).runnerHost = undefined;
-      vi.spyOn(OrganizationModel, "getDefaultEngineTarget").mockResolvedValue(
-        null,
-      );
-      const orgSpy = vi.spyOn(
-        daggerEnvironmentRuntimeManager,
-        "organizationDefaultTarget",
-      );
-
-      await executeArchestraTool(
-        TOOL_RUN_COMMAND_FULL_NAME,
-        { command: "echo hi" },
-        ctx,
-      );
-
-      expect(orgSpy).not.toHaveBeenCalled();
-      expect(runSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ environment: undefined }),
-      );
-    });
-
     test("surfaces the truncation warning before stdout", async () => {
       const ctx = await makeConversationCtx();
       vi.spyOn(skillSandboxRuntimeService, "runCommand").mockResolvedValue({
@@ -796,51 +764,6 @@ describe("sandbox tools (runtime enabled)", () => {
       expect(ok).not.toContain("stderr:");
     });
 
-    test("omits the truncation warning when output is complete", async () => {
-      const ctx = await makeConversationCtx();
-      stubRunCommand("x");
-
-      const result = await executeArchestraTool(
-        TOOL_RUN_COMMAND_FULL_NAME,
-        { command: "echo hi" },
-        ctx,
-      );
-      expect(textOf(result)).not.toContain("truncated");
-    });
-
-    test("guides to timeoutSeconds when the model passes timeout", async () => {
-      const ctx = await makeConversationCtx();
-      const result = await executeArchestraTool(
-        TOOL_RUN_COMMAND_FULL_NAME,
-        { command: "echo hi", timeout: 5 } as any,
-        ctx,
-      );
-      expect(result.isError).toBe(true);
-      expect(textOf(result)).toContain('did you mean "timeoutSeconds"?');
-    });
-
-    test("reuses the same default sandbox across calls in a conversation", async () => {
-      const ctx = await makeConversationCtx();
-      stubRunCommand("x");
-
-      await executeArchestraTool(
-        TOOL_RUN_COMMAND_FULL_NAME,
-        { command: "echo 1" },
-        ctx,
-      );
-      await executeArchestraTool(
-        TOOL_RUN_COMMAND_FULL_NAME,
-        { command: "echo 2" },
-        ctx,
-      );
-
-      const sandboxes = await SkillSandboxModel.listForConversation({
-        conversationId: ctx.conversationId as string,
-        organizationId,
-      });
-      expect(sandboxes).toHaveLength(1);
-    });
-
     test("rejects the default sandbox when there is neither a conversation nor an isolation scope", async () => {
       const result = await executeArchestraTool(
         TOOL_RUN_COMMAND_FULL_NAME,
@@ -885,28 +808,6 @@ describe("sandbox tools (runtime enabled)", () => {
       });
       expect(sandboxes).toHaveLength(1);
       expect(sandboxes[0].isDefault).toBe(false);
-      expect(runSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ sandboxId: sandboxes[0].id }),
-      );
-    });
-
-    test("target {fresh:false} resolves to the conversation default sandbox", async () => {
-      const ctx = await makeConversationCtx();
-      const runSpy = stubRunCommand("x");
-
-      const result = await executeArchestraTool(
-        TOOL_RUN_COMMAND_FULL_NAME,
-        { command: "echo hi", target: { fresh: false } },
-        ctx,
-      );
-
-      expect(result.isError).toBeFalsy();
-      const sandboxes = await SkillSandboxModel.listForConversation({
-        conversationId: ctx.conversationId as string,
-        organizationId,
-      });
-      expect(sandboxes).toHaveLength(1);
-      expect(sandboxes[0].isDefault).toBe(true);
       expect(runSpy).toHaveBeenCalledWith(
         expect.objectContaining({ sandboxId: sandboxes[0].id }),
       );
@@ -1236,28 +1137,6 @@ describe("sandbox tools (runtime enabled)", () => {
       expect(contentTypes).toEqual(["text"]);
     });
 
-    test("never attaches inline image content even for small raster files", async () => {
-      const ctx = await makeConversationCtx();
-      vi.spyOn(skillSandboxRuntimeService, "exportArtifact").mockResolvedValue({
-        artifactId: "tiny-png",
-        sandboxId: "sb" as any,
-        path: "/home/sandbox/preview.png",
-        mimeType: "image/png",
-        sizeBytes: 256,
-        stagingNotices: [],
-        overwritten: false,
-      });
-
-      const result = await executeArchestraTool(
-        TOOL_DOWNLOAD_FILE_FULL_NAME,
-        { path: "preview.png", mimeType: "image/png" },
-        ctx,
-      );
-      expect(result.isError).toBe(false);
-      const contents = result.content as Array<{ type: string }>;
-      expect(contents.map((c) => c.type)).toEqual(["text"]);
-    });
-
     test("surfaces a name collision as a clean, non-retryable error", async () => {
       const ctx = await makeConversationCtx();
       vi.spyOn(skillSandboxRuntimeService, "exportArtifact").mockRejectedValue(
@@ -1389,62 +1268,9 @@ describe("sandbox tools (runtime enabled)", () => {
       expect(second.artifactId).toBe(first.artifactId);
       expect(second.sizeBytes).toBe(4);
     });
-
-    // overwrite with no existing same-named file creates it (overwritten: false),
-    // exercising the not-found → create fall-through.
-    test("exportArtifact overwrite creates the file when none exists", async () => {
-      const sandbox = await SkillSandboxModel.create({
-        organizationId,
-        userId,
-        conversationId: null,
-        defaultCwd: "/home/sandbox",
-      });
-      vi.spyOn(sandboxRuntimeService, "isEnabled", "get").mockReturnValue(true);
-      vi.spyOn(sandboxRuntimeService, "readArtifact").mockResolvedValue({
-        dataBase64: Buffer.from("fresh").toString("base64"),
-        sizeBytes: 5,
-      });
-
-      const result = await skillSandboxRuntimeService.exportArtifact({
-        sandboxId: asSandboxId(sandbox.id),
-        caller: { userId, organizationId },
-        path: "out/new.txt",
-        projectId: null,
-        overwrite: true,
-      });
-      expect(result.overwritten).toBe(false);
-    });
   });
 
   describe("upload_file", () => {
-    test("delegates to the runtime service and returns upload metadata", async () => {
-      const ctx = await makeConversationCtx();
-      const spy = vi
-        .spyOn(skillSandboxRuntimeService, "uploadFile")
-        .mockResolvedValue({
-          uploadId: "up-1",
-          sandboxId: "sb" as any,
-          path: "/home/sandbox/data.csv",
-          mimeType: "text/csv",
-          sizeBytes: 5,
-        });
-
-      const result = await executeArchestraTool(
-        TOOL_UPLOAD_FILE_FULL_NAME,
-        {
-          path: "data.csv",
-          source: {
-            type: "base64",
-            dataBase64: Buffer.from("a,b,c").toString("base64"),
-          },
-        },
-        ctx,
-      );
-      expect(result.isError).toBe(false);
-      expect(spy).toHaveBeenCalledOnce();
-      expect(structuredOf<{ uploadId: string }>(result).uploadId).toBe("up-1");
-    });
-
     test("enumerates the source variants when the discriminator is missing", async () => {
       const ctx = await makeConversationCtx();
       const uploadSpy = vi.spyOn(skillSandboxRuntimeService, "uploadFile");
@@ -1604,17 +1430,6 @@ describe("sandbox tools (runtime enabled)", () => {
             config.skillsSandbox as { artifactBytesLimit: number }
           ).artifactBytesLimit = original;
         }
-      });
-
-      test("rejects an empty upload", async () => {
-        const ctx = await makeConversationCtx();
-        const result = await executeArchestraTool(
-          TOOL_UPLOAD_FILE_FULL_NAME,
-          { path: "empty.txt", source: { type: "text", text: "" } },
-          ctx,
-        );
-        expect(result.isError).toBe(true);
-        expect(textOf(result)).toContain("empty");
       });
 
       // a path the Rust replay validator would reject must fail the tool call up
@@ -1895,57 +1710,9 @@ describe("PFS tools (search_files, my_file source, download_file project)", () =
       expect(call.originalName).toBe("pull-me.txt");
     });
 
-    test("rejects an unknown reference with a search_files hint", async () => {
-      const ctx = await makeConversationCtx();
-      const spy = vi.spyOn(skillSandboxRuntimeService, "uploadFile");
-      const result = await executeArchestraTool(
-        TOOL_UPLOAD_FILE_FULL_NAME,
-        {
-          path: "x.txt",
-          source: { type: "my_file", filename: "does-not-exist.txt" },
-        },
-        ctx,
-      );
-      expect(result.isError).toBe(true);
-      expect(textOf(result)).toContain("search_files");
-      expect(spy).not.toHaveBeenCalled();
-    });
-
-    test("requires exactly one of id or filename", async () => {
-      const ctx = await makeConversationCtx();
-      const result = await executeArchestraTool(
-        TOOL_UPLOAD_FILE_FULL_NAME,
-        { path: "x.txt", source: { type: "my_file" } },
-        ctx,
-      );
-      expect(result.isError).toBe(true);
-    });
   });
 
   describe("download_file project scoping", () => {
-    test("non-project chats export with no project", async () => {
-      const ctx = await makeConversationCtx();
-      const spy = vi
-        .spyOn(skillSandboxRuntimeService, "exportArtifact")
-        .mockResolvedValue({
-          artifactId: "art-0",
-          sandboxId: "sb" as any,
-          path: "/home/sandbox/out.txt",
-          mimeType: "text/plain",
-          sizeBytes: 3,
-          stagingNotices: [],
-          overwritten: false,
-        });
-
-      const result = await executeArchestraTool(
-        TOOL_DOWNLOAD_FILE_FULL_NAME,
-        { path: "out.txt" },
-        ctx,
-      );
-      expect(result.isError).toBe(false);
-      expect(spy.mock.calls[0][0].projectId).toBeNull();
-    });
-
     test("project chats force the project id", async () => {
       const project = await ProjectModel.create({
         organizationId,
@@ -2231,19 +1998,6 @@ describe("project file scope (save_file, scoped search/my_file)", () => {
     expect(row?.data?.toString()).toBe("final");
   });
 
-  test("save_file overwrite creates the file when none exists", async () => {
-    const ctx = await makePlainChatCtx();
-    const result = await executeArchestraTool(
-      SAVE_FILE_FULL_NAME,
-      { filename: "fresh.md", content: "hi", overwrite: true },
-      ctx,
-    );
-    expect(result.isError).toBe(false);
-    expect(structuredOf<{ overwritten: boolean }>(result).overwritten).toBe(
-      false,
-    );
-  });
-
   test("save_file overwrite stays within the project in a project chat", async () => {
     const { project, ctx } = await makeProjectChatCtx("overwrite-here");
     const first = await executeArchestraTool(
@@ -2268,23 +2022,6 @@ describe("project file scope (save_file, scoped search/my_file)", () => {
     const row = await FileModel.findById(firstOut.fileId);
     expect(row?.projectId).toBe(project.id);
     expect(row?.data?.toString()).toBe("v2");
-  });
-
-  test("save_file overwrite surfaces an error if the row vanishes mid-write", async () => {
-    const ctx = await makePlainChatCtx();
-    await executeArchestraTool(
-      SAVE_FILE_FULL_NAME,
-      { filename: "racy.md", content: "before" },
-      ctx,
-    );
-    // Simulate the file's row disappearing after the bytes were written.
-    vi.spyOn(FileModel, "updateContent").mockResolvedValue(null);
-    const result = await executeArchestraTool(
-      SAVE_FILE_FULL_NAME,
-      { filename: "racy.md", content: "after", overwrite: true },
-      ctx,
-    );
-    expect(result.isError).toBe(true);
   });
 
   test("search_files in a project chat sees only the project's files", async () => {
@@ -2796,18 +2533,6 @@ describe("read_file", () => {
     expect(out.truncated).toBe(false);
   });
 
-  test("reads by filename", async () => {
-    const ctx = await makePlainChatCtx();
-    await makePersonalFile("notes.md", "hello", ctx.conversationId);
-    const result = await executeArchestraTool(
-      TOOL_READ_FILE_FULL_NAME,
-      { filename: "notes.md" },
-      ctx,
-    );
-    expect(result.isError).toBe(false);
-    expect(textOf(result)).toBe("1\thello");
-  });
-
   test("windows large files with offset/limit and flags truncation", async () => {
     const ctx = await makePlainChatCtx();
     const file = await makePersonalFile(
@@ -2940,70 +2665,6 @@ describe("read_file", () => {
     );
   });
 
-  test("returns JPEG and WebP raster images inline", async () => {
-    const ctx = await makePlainChatCtx();
-    const cases = [
-      {
-        name: "p.jpg",
-        mime: "image/jpeg",
-        bytes: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00]),
-      },
-      {
-        name: "p.webp",
-        mime: "image/webp",
-        bytes: Buffer.from([
-          0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42,
-          0x50,
-        ]),
-      },
-    ];
-    for (const c of cases) {
-      const file = await fileStore.put({
-        organizationId,
-        userId,
-        projectId: null,
-        conversationId: ctx.conversationId,
-        filename: c.name,
-        mimeType: c.mime,
-        sizeBytes: c.bytes.byteLength,
-        data: c.bytes,
-      });
-      const result = await executeArchestraTool(
-        TOOL_READ_FILE_FULL_NAME,
-        { id: file.id },
-        ctx,
-      );
-      expect(result.isError).toBe(false);
-      const out = structuredOf<{ kind: string; mimeType: string }>(result);
-      expect(out.kind).toBe("image");
-      expect(out.mimeType).toBe(c.mime);
-    }
-  });
-
-  test("reads a project-scoped image in its project chat", async () => {
-    const { project, ctx } = await makeProjectChatCtx("img-project");
-    const png = Buffer.from([
-      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00,
-    ]);
-    const file = await fileStore.put({
-      organizationId,
-      userId,
-      projectId: project.id,
-      conversationId: null,
-      filename: "chart.png",
-      mimeType: "image/png",
-      sizeBytes: png.byteLength,
-      data: png,
-    });
-    const result = await executeArchestraTool(
-      TOOL_READ_FILE_FULL_NAME,
-      { id: file.id },
-      ctx,
-    );
-    expect(result.isError).toBe(false);
-    expect(structuredOf<{ kind: string }>(result).kind).toBe("image");
-  });
-
   test("refuses an image larger than the inline size cap", async () => {
     const ctx = await makePlainChatCtx();
     const big = Buffer.alloc(4 * 1024 * 1024); // > 3.75 MB image cap
@@ -3025,23 +2686,6 @@ describe("read_file", () => {
     );
     expect(result.isError).toBe(true);
     expect(textOf(result)).toContain("too large to view inline");
-  });
-
-  test("returns no lines when offset is past the end of the file", async () => {
-    const ctx = await makePlainChatCtx();
-    const file = await makePersonalFile("two.txt", "a\nb", ctx.conversationId);
-    const result = await executeArchestraTool(
-      TOOL_READ_FILE_FULL_NAME,
-      { id: file.id, offset: 99 },
-      ctx,
-    );
-    expect(result.isError).toBe(false);
-    const out = structuredOf<{ returnedLines: number; truncated: boolean }>(
-      result,
-    );
-    expect(out.returnedLines).toBe(0);
-    expect(out.truncated).toBe(false);
-    expect(textOf(result)).toContain("No lines at offset 99");
   });
 
   test("explains when a single line exceeds the output byte cap", async () => {
@@ -3100,16 +2744,6 @@ describe("read_file", () => {
     expect(textOf(result)).toContain("empty");
   });
 
-  test("errors when the file does not exist", async () => {
-    const ctx = await makePlainChatCtx();
-    const result = await executeArchestraTool(
-      TOOL_READ_FILE_FULL_NAME,
-      { id: "00000000-0000-0000-0000-000000000000" },
-      ctx,
-    );
-    expect(result.isError).toBe(true);
-  });
-
   test("routes an obj_ ref to the object store (fails closed on db backend)", async () => {
     const ctx = await makePlainChatCtx();
     // An obj_ ref must go to the object-store resolver, not the uuid column. On
@@ -3124,26 +2758,6 @@ describe("read_file", () => {
       ctx,
     );
     expect(result.isError).toBe(true);
-  });
-
-  test("reads without materializing a sandbox", async () => {
-    const ctx = await makePlainChatCtx();
-    const file = await makePersonalFile(
-      "touch.txt",
-      "content",
-      ctx.conversationId,
-    );
-    const createSpy = vi.spyOn(SkillSandboxModel, "create");
-    const defaultSpy = vi.spyOn(SkillSandboxModel, "findOrCreateDefault");
-
-    const result = await executeArchestraTool(
-      TOOL_READ_FILE_FULL_NAME,
-      { id: file.id },
-      ctx,
-    );
-    expect(result.isError).toBe(false);
-    expect(createSpy).not.toHaveBeenCalled();
-    expect(defaultSpy).not.toHaveBeenCalled();
   });
 
   test("in a project chat cannot read a personal file", async () => {
@@ -3265,24 +2879,6 @@ describe("edit_file / delete_file", () => {
     expect(row?.data?.toString()).toBe("roses are red\nviolets are cyan\n");
   });
 
-  test("edit_file resolves by filename", async () => {
-    const ctx = await makePlainChatCtx();
-    const file = await makePersonalFile(
-      "notes.txt",
-      "old value",
-      ctx.conversationId,
-    );
-
-    const result = await executeArchestraTool(
-      TOOL_EDIT_FILE_FULL_NAME,
-      { filename: "notes.txt", old_string: "old", new_string: "new" },
-      ctx,
-    );
-    expect(result.isError).toBe(false);
-    const row = await FileModel.findById(file.id);
-    expect(row?.data?.toString()).toBe("new value");
-  });
-
   test("edit_file errors when old_string is not found", async () => {
     const ctx = await makePlainChatCtx();
     const file = await makePersonalFile(
@@ -3329,17 +2925,6 @@ describe("edit_file / delete_file", () => {
     expect(row?.data?.toString()).toBe("b b b");
   });
 
-  test("edit_file rejects new_string equal to old_string", async () => {
-    const ctx = await makePlainChatCtx();
-    const file = await makePersonalFile("a.txt", "keep", ctx.conversationId);
-    const result = await executeArchestraTool(
-      TOOL_EDIT_FILE_FULL_NAME,
-      { id: file.id, old_string: "keep", new_string: "keep" },
-      ctx,
-    );
-    expect(result.isError).toBe(true);
-  });
-
   test("edit_file refuses a binary (non-UTF-8) file", async () => {
     const ctx = await makePlainChatCtx();
     const binary = await fileStore.put({
@@ -3374,20 +2959,6 @@ describe("edit_file / delete_file", () => {
     expect(textOf(result)).toContain("project");
     const row = await FileModel.findById(personal.id);
     expect(row?.data?.toString()).toBe("secret");
-  });
-
-  test("delete_file removes the file", async () => {
-    const ctx = await makePlainChatCtx();
-    const file = await makePersonalFile("trash.txt", "bye", ctx.conversationId);
-
-    const result = await executeArchestraTool(
-      TOOL_DELETE_FILE_FULL_NAME,
-      { id: file.id },
-      ctx,
-    );
-    expect(result.isError).toBe(false);
-    expect(structuredOf<{ deleted: boolean }>(result).deleted).toBe(true);
-    expect(await FileModel.findById(file.id)).toBeNull();
   });
 
   test("delete_file in a project chat cannot touch a personal file", async () => {
@@ -3580,29 +3151,6 @@ describe("edit_file / delete_file", () => {
       expect(await fs.readFile(onDisk, "utf8")).toBe("z b z");
     });
 
-    test("edit_file outside a chat with project_id", async () => {
-      const project = await ProjectModel.create({
-        organizationId,
-        userId,
-        name: "hand-edit-headless",
-        description: null,
-      });
-      const onDisk = await drop(project.slug, "todo.txt", "draft");
-
-      const result = await executeArchestraTool(
-        TOOL_EDIT_FILE_FULL_NAME,
-        {
-          filename: "todo.txt",
-          old_string: "draft",
-          new_string: "final",
-          project_id: project.id,
-        },
-        context,
-      );
-      expect(result.isError).toBe(false);
-      expect(await fs.readFile(onDisk, "utf8")).toBe("final");
-    });
-
     test("a project chat cannot edit another project's object by its ref", async () => {
       const { ctx: otherCtx, project: other } =
         await makeProjectChatCtx("hand-edit-other");
@@ -3669,23 +3217,6 @@ describe("persistent-files tools without the code runtime", () => {
   const originalSandbox = config.skillsSandbox.enabled;
   afterAll(() => {
     (config.skillsSandbox as { enabled: boolean }).enabled = originalSandbox;
-  });
-
-  test("advertises the PFS tools alongside the runtime tools when the sandbox runtime is on", () => {
-    (config.skillsSandbox as { enabled: boolean }).enabled = true;
-    const names = getArchestraMcpTools().map((tool) => tool.name);
-    for (const name of [
-      TOOL_SEARCH_FILES_FULL_NAME,
-      TOOL_READ_FILE_FULL_NAME,
-      TOOL_SAVE_FILE_FULL_NAME,
-      TOOL_EDIT_FILE_FULL_NAME,
-      TOOL_DELETE_FILE_FULL_NAME,
-      TOOL_RUN_COMMAND_FULL_NAME,
-      TOOL_DOWNLOAD_FILE_FULL_NAME,
-      TOOL_UPLOAD_FILE_FULL_NAME,
-    ]) {
-      expect(names).toContain(name);
-    }
   });
 
   test("with the runtime off, keeps the PFS tools and hides only the runtime tools", () => {

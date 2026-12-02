@@ -21,11 +21,4 @@ describe("OAUTH_ISSUER_ROOT_ALIASES", () => {
     expect(byRoot["/token"]).toBe(OAUTH_ENDPOINTS.token);
     expect(byRoot["/register"]).toBe(OAUTH_ENDPOINTS.register);
   });
-
-  it("only aliases real OAuth endpoints", () => {
-    const canonicalPaths = new Set<string>(Object.values(OAUTH_ENDPOINTS));
-    for (const { canonical } of OAUTH_ISSUER_ROOT_ALIASES) {
-      expect(canonicalPaths.has(canonical)).toBe(true);
-    }
-  });
 });

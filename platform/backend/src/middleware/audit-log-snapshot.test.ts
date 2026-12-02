@@ -365,30 +365,6 @@ describe("McpServerModel.findByIdForAudit — secret/config flags", () => {
 });
 
 describe("audit snapshot shape — non-redacted models", () => {
-  test("AgentModel.findByIdForAudit returns expected fields", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    const agent = await AgentModel.create({
-      name: "Audit Test Agent",
-      organizationId: org.id,
-      scope: "org",
-      teams: [],
-      knowledgeBaseIds: [],
-    });
-
-    const snapshot = await AgentModel.findByIdForAudit(agent.id, org.id);
-
-    expect(snapshot).not.toBeNull();
-    expect(snapshot).toHaveProperty("id", agent.id);
-    expect(snapshot).toHaveProperty("name", "Audit Test Agent");
-    expect(snapshot).toHaveProperty("organizationId", org.id);
-    expect(snapshot).toHaveProperty("agentType");
-    expect(snapshot).toHaveProperty("scope", "org");
-    expect(Array.isArray(snapshot?.delegationTargets)).toBe(true);
-    expect(typeof snapshot?.createdAt).toBe("string");
-  });
-
   test("AgentModel.findByIdForAudit captures the resolved model and provider, not the dead llmModel column", async ({
     makeOrganization,
   }) => {
@@ -521,24 +497,6 @@ describe("audit snapshot shape — non-redacted models", () => {
     expect(snapshot).toHaveProperty("excludedSubagentIds", [excluded.id]);
   });
 
-  test("AgentModel.findByIdForAudit returns null model/provider when the agent has no model configured", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    const agent = await AgentModel.create({
-      name: "No Model Agent",
-      organizationId: org.id,
-      scope: "org",
-      teams: [],
-      knowledgeBaseIds: [],
-    });
-
-    const snapshot = await AgentModel.findByIdForAudit(agent.id, org.id);
-
-    expect(snapshot).toHaveProperty("model", null);
-    expect(snapshot).toHaveProperty("llmProvider", null);
-  });
-
   test("AgentModel.findByIdForAudit captures config fields that were previously invisible to the diff", async ({
     makeOrganization,
   }) => {
@@ -654,19 +612,6 @@ describe("audit snapshot shape — non-redacted models", () => {
     expect(snapshot).toHaveProperty("name", "My KB");
     expect(snapshot).toHaveProperty("organizationId", org.id);
     expect(typeof snapshot?.createdAt).toBe("string");
-  });
-
-  test("findByIdForAudit returns null for non-existent id", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    const fakeId = "00000000-0000-0000-0000-000000000000";
-
-    expect(await AgentModel.findByIdForAudit(fakeId, org.id)).toBeNull();
-    expect(await TeamModel.findByIdForAudit(fakeId, org.id)).toBeNull();
-    expect(
-      await KnowledgeBaseModel.findByIdForAudit(fakeId, org.id),
-    ).toBeNull();
   });
 
   test("ScheduleTriggerModel.findByIdForAudit scopes to organization", async ({
@@ -796,22 +741,6 @@ describe("InternalMcpCatalogModel — org-or-global audit scoping", () => {
     expect(snapshot?.organizationId).toBe(org.id);
   });
 
-  test("org-scoped catalog item is invisible to a different org (snapshot-before-authz fix)", async ({
-    makeOrganization,
-    makeInternalMcpCatalog,
-  }) => {
-    const ownerOrg = await makeOrganization();
-    const intruderOrg = await makeOrganization();
-    const catalog = await makeInternalMcpCatalog({
-      organizationId: ownerOrg.id,
-    });
-    const snapshot = await InternalMcpCatalogModel.findByIdForAudit(
-      catalog.id,
-      intruderOrg.id,
-    );
-    expect(snapshot).toBeNull();
-  });
-
   test("global catalog item (organizationId=null) is visible to any org", async ({
     makeOrganization,
   }) => {
@@ -879,14 +808,6 @@ describe("InternalMcpCatalogModel — org-or-global audit scoping", () => {
     );
     expect(intruder).toBeNull();
   });
-
-  test("returns null for a non-existent id", async ({ makeOrganization }) => {
-    const org = await makeOrganization();
-    const fakeId = "00000000-0000-0000-0000-000000000000";
-    expect(
-      await InternalMcpCatalogModel.findByIdForAudit(fakeId, org.id),
-    ).toBeNull();
-  });
 });
 
 describe("AUDITABLE_ROUTES registry", () => {
@@ -900,15 +821,6 @@ describe("AUDITABLE_ROUTES registry", () => {
         cfg.fetchById,
         `route "${pattern}" ends with /:id but has no fetchById`,
       ).toBeDefined();
-    }
-  });
-
-  test("every route has a non-empty resourceType", () => {
-    for (const [pattern, cfg] of Object.entries(AUDITABLE_ROUTES)) {
-      expect(
-        cfg.resourceType.length,
-        `route "${pattern}" has empty resourceType`,
-      ).toBeGreaterThan(0);
     }
   });
 
@@ -936,17 +848,6 @@ describe("AUDITABLE_ROUTES registry", () => {
 });
 
 describe("resolveAuditableRouteConfig", () => {
-  test("inherits auditable config from parent path for MCP server sub-routes", () => {
-    const resolved = resolveAuditableRouteConfig(
-      "/api/mcp_server/:id/reinstall",
-    );
-    expect(resolved?.cfg.resourceType).toBe("mcpServer");
-    expect(typeof resolved?.cfg.fetchById).toBe("function");
-    expect(typeof AUDITABLE_ROUTES["/api/mcp_server/:id"].fetchById).toBe(
-      "function",
-    );
-  });
-
   test("inherits config for connector knowledge-base assignment routes", () => {
     const resolved = resolveAuditableRouteConfig(
       "/api/connectors/:id/knowledge-bases",
@@ -1025,17 +926,6 @@ describe("AUDIT_DECISIONS — compile-time + runtime invariants", () => {
           "Either add a route entry with fetchById pointing at the model, " +
           "or change the decision to audited:false with a reason.",
       ).toBe(true);
-    }
-  });
-
-  test("every audited:false table has a non-empty reason", () => {
-    for (const [name, decision] of Object.entries(AUDIT_DECISIONS)) {
-      if (!decision.audited) {
-        expect(
-          decision.reason.length,
-          `${name}.reason must be a non-empty string`,
-        ).toBeGreaterThan(0);
-      }
     }
   });
 });

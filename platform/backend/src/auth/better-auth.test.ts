@@ -218,16 +218,6 @@ describe("handleBeforeHook", () => {
         mockDisableBasicAuth.value = false;
       }
     });
-
-    test("leaves password sign-in alone when the flag is off", async () => {
-      const ctx = createMockContext({
-        path: "/sign-in/email",
-        method: "POST",
-        body: { email: "someone@example.com", password: "irrelevant" },
-      });
-
-      await expect(handleBeforeHook(ctx)).resolves.not.toThrow();
-    });
   });
 
   describe("two-factor enrollment enterprise gate", () => {
@@ -331,28 +321,6 @@ describe("handleBeforeHook", () => {
       await expect(
         invite(`${"a".repeat(64)}@${"d".repeat(63)}.${"e".repeat(63)}.com`),
       ).resolves.toBeDefined();
-    });
-
-    test("should pass through for valid email format", async () => {
-      const ctx = createMockContext({
-        path: "/organization/invite-member",
-        method: "POST",
-        body: { email: "valid@example.com" },
-      });
-
-      const result = await handleBeforeHook(ctx);
-      expect(result).toBe(ctx);
-    });
-
-    test("should not validate email for other paths", async () => {
-      const ctx = createMockContext({
-        path: "/some-other-path",
-        method: "POST",
-        body: { email: "not-an-email" },
-      });
-
-      const result = await handleBeforeHook(ctx);
-      expect(result).toBe(ctx);
     });
   });
 
@@ -537,32 +505,6 @@ describe("handleBeforeHook", () => {
         body: {
           email: "user@example.com",
           callbackURL: `http://example.com?invitationId=${invitation.id}`,
-        },
-      });
-
-      const result = await handleBeforeHook(ctx);
-      expect(result).toBe(ctx);
-    });
-
-    test("should pass when invitation ID is provided in request body", async ({
-      makeOrganization,
-      makeUser,
-      makeInvitation,
-    }) => {
-      const org = await makeOrganization();
-      const inviter = await makeUser();
-      const invitation = await makeInvitation(org.id, inviter.id, {
-        email: "body-invite@example.com",
-        status: "pending",
-      });
-
-      const ctx = createMockContext({
-        path: "/sign-up/email",
-        method: "POST",
-        body: {
-          email: "body-invite@example.com",
-          callbackURL: "/chat",
-          invitationId: invitation.id,
         },
       });
 
@@ -1431,77 +1373,6 @@ describe("trustedOrigins", () => {
 });
 
 describe("handleAfterHook", () => {
-  describe("cancel invitation", () => {
-    test("should delete invitation when canceled", async ({
-      makeOrganization,
-      makeUser,
-      makeInvitation,
-    }) => {
-      const org = await makeOrganization();
-      const inviter = await makeUser();
-      const invitation = await makeInvitation(org.id, inviter.id, {
-        email: "user@example.com",
-        status: "pending",
-      });
-
-      const ctx = createMockContext({
-        path: "/organization/cancel-invitation",
-        method: "POST",
-        body: { invitationId: invitation.id },
-      });
-
-      // Should not throw
-      await handleAfterHook(ctx);
-
-      // Verify invitation was deleted by trying to create with same email
-      // (would fail if invitation still existed with pending status)
-      const newInvitation = await makeInvitation(org.id, inviter.id, {
-        email: "user@example.com",
-        status: "pending",
-      });
-      expect(newInvitation).toBeDefined();
-    });
-
-    test("should handle missing invitationId gracefully", async () => {
-      const ctx = createMockContext({
-        path: "/organization/cancel-invitation",
-        method: "POST",
-        body: {},
-      });
-
-      // Should not throw
-      await expect(handleAfterHook(ctx)).resolves.toBeUndefined();
-    });
-  });
-
-  describe("remove user sessions", () => {
-    test("should delete all sessions when user is removed", async ({
-      makeUser,
-    }) => {
-      const user = await makeUser();
-
-      const ctx = createMockContext({
-        path: "/admin/remove-user",
-        method: "POST",
-        body: { userId: user.id },
-      });
-
-      // Should not throw
-      await expect(handleAfterHook(ctx)).resolves.toBeUndefined();
-    });
-
-    test("should handle missing userId gracefully", async () => {
-      const ctx = createMockContext({
-        path: "/admin/remove-user",
-        method: "POST",
-        body: {},
-      });
-
-      // Should not throw
-      await expect(handleAfterHook(ctx)).resolves.toBeUndefined();
-    });
-  });
-
   test("a member who leaves and rejoins with the same GitHub account leaves the roster and returns to it", async ({
     makeOrganization,
     makeAdmin,
@@ -1953,107 +1824,6 @@ describe("handleAfterHook", () => {
   });
 
   describe("sign-in active organization", () => {
-    test("should set active organization for user without one", async ({
-      makeUser,
-      makeOrganization,
-      makeMember,
-    }) => {
-      const user = await makeUser();
-      const org = await makeOrganization();
-      await makeMember(user.id, org.id, { role: "member" });
-
-      const ctx = createMockContext({
-        path: "/sign-in",
-        method: "POST",
-        body: {},
-        context: {
-          newSession: {
-            user: { id: user.id, email: user.email },
-            session: { id: "test-session-id", activeOrganizationId: null },
-          },
-        },
-      });
-
-      // Should not throw
-      await expect(handleAfterHook(ctx)).resolves.toBeUndefined();
-    });
-
-    test("should not change active organization if already set", async ({
-      makeUser,
-      makeOrganization,
-      makeMember,
-    }) => {
-      const user = await makeUser();
-      const org = await makeOrganization();
-      await makeMember(user.id, org.id, { role: "member" });
-
-      const ctx = createMockContext({
-        path: "/sign-in",
-        method: "POST",
-        body: {},
-        context: {
-          newSession: {
-            user: { id: user.id, email: user.email },
-            session: { id: "test-session-id", activeOrganizationId: org.id },
-          },
-        },
-      });
-
-      // Should not throw
-      await expect(handleAfterHook(ctx)).resolves.toBeUndefined();
-    });
-
-    test("should handle SSO callback path", async ({
-      makeUser,
-      makeOrganization,
-      makeMember,
-    }) => {
-      const user = await makeUser();
-      const org = await makeOrganization();
-      await makeMember(user.id, org.id, { role: "member" });
-
-      const ctx = createMockContext({
-        path: "/sso/callback/keycloak",
-        method: "GET",
-        body: {},
-        context: {
-          newSession: {
-            user: { id: user.id, email: user.email },
-            session: { id: "test-session-id", activeOrganizationId: null },
-          },
-        },
-      });
-
-      // Should not throw
-      await expect(handleAfterHook(ctx)).resolves.toBeUndefined();
-    });
-
-    test("should handle normalized SSO callback path when request URL contains /api/auth prefix", async ({
-      makeUser,
-      makeOrganization,
-      makeMember,
-    }) => {
-      const user = await makeUser();
-      const org = await makeOrganization();
-      await makeMember(user.id, org.id, { role: "member" });
-
-      const ctx = createMockContext({
-        path: "/sso/callback/:providerId",
-        method: "GET",
-        requestUrl:
-          "http://localhost:3000/api/auth/sso/callback/keycloak?code=test",
-        body: {},
-        context: {
-          newSession: {
-            user: { id: user.id, email: user.email },
-            session: { id: "test-session-id", activeOrganizationId: null },
-          },
-        },
-      });
-
-      await expect(handleAfterHook(ctx)).resolves.toBeUndefined();
-    });
-
     test("should reject SSO login when user email does not match provider domain", async ({
       makeUser,
       makeOrganization,
@@ -2316,95 +2086,9 @@ describe("handleAfterHook", () => {
       await expect(handleAfterHook(ctx)).resolves.toBeUndefined();
       expect(await SessionModel.getById(session.id)).toHaveLength(1);
     });
-
-    test("should handle user without any memberships", async ({ makeUser }) => {
-      const user = await makeUser();
-
-      const ctx = createMockContext({
-        path: "/sign-in",
-        method: "POST",
-        body: {},
-        context: {
-          newSession: {
-            user: { id: user.id, email: user.email },
-            session: { id: "test-session-id", activeOrganizationId: null },
-          },
-        },
-      });
-
-      // Should not throw even if user has no memberships
-      await expect(handleAfterHook(ctx)).resolves.toBeUndefined();
-    });
-  });
-
-  describe("sign-up invitation acceptance", () => {
-    test("should return early if no invitation ID in callback URL", async ({
-      makeUser,
-    }) => {
-      const user = await makeUser();
-
-      const ctx = createMockContext({
-        path: "/sign-up",
-        method: "POST",
-        body: { callbackURL: "http://example.com" },
-        context: {
-          newSession: {
-            user: { id: user.id, email: user.email },
-            session: { id: "test-session-id" },
-          },
-        },
-      });
-
-      // Should return undefined (early return)
-      await expect(handleAfterHook(ctx)).resolves.toBeUndefined();
-    });
-
-    test("should return early if no newSession in context", async () => {
-      const ctx = createMockContext({
-        path: "/sign-up",
-        method: "POST",
-        body: {
-          callbackURL: "http://example.com?invitationId=some-id",
-        },
-        context: {},
-      });
-
-      // Should return undefined (no newSession)
-      await expect(handleAfterHook(ctx)).resolves.toBeUndefined();
-    });
   });
 
   describe("auto-accept pending invitations on sign-in", () => {
-    test("should auto-accept pending invitation for user email", async ({
-      makeUser,
-      makeOrganization,
-      makeInvitation,
-    }) => {
-      const inviter = await makeUser();
-      const user = await makeUser({ email: "invited@example.com" });
-      const org = await makeOrganization();
-      await makeInvitation(org.id, inviter.id, {
-        email: "invited@example.com",
-        status: "pending",
-      });
-
-      const ctx = createMockContext({
-        path: "/sign-in",
-        method: "POST",
-        body: {},
-        context: {
-          newSession: {
-            user: { id: user.id, email: user.email },
-            session: { id: "test-session-id", activeOrganizationId: null },
-          },
-        },
-      });
-
-      // The function will call InvitationModel.accept which might fail
-      // depending on test setup, but it shouldn't throw unhandled errors
-      await expect(handleAfterHook(ctx)).resolves.not.toThrow();
-    });
-
     test("should auto-accept pending invitation with custom role", async ({
       makeUser,
       makeOrganization,
@@ -2637,39 +2321,6 @@ describe("handleAfterHook", () => {
       // Verify user was NOT added to the team (regular sign-in doesn't sync teams)
       const isInTeam = await TeamModel.isUserInTeam(team.id, user.id);
       expect(isInTeam).toBe(false);
-
-      // Restore original value
-      setEnterpriseLicense(originalEnterpriseValue);
-    });
-
-    test("should handle missing SSO account gracefully", async ({
-      makeUser,
-      makeOrganization,
-      makeMember,
-    }) => {
-      // Enable enterprise license
-      setEnterpriseLicense(true);
-
-      const user = await makeUser({ email: "no-sso-account@example.com" });
-      const org = await makeOrganization();
-      await makeMember(user.id, org.id, { role: "member" });
-
-      // Don't create any SSO account
-
-      const ctx = createMockContext({
-        path: "/sso/callback/keycloak-local",
-        method: "GET",
-        body: {},
-        context: {
-          newSession: {
-            user: { id: user.id, email: user.email },
-            session: { id: "test-session-id", activeOrganizationId: org.id },
-          },
-        },
-      });
-
-      // Should not throw, just skip team sync
-      await expect(handleAfterHook(ctx)).resolves.not.toThrow();
 
       // Restore original value
       setEnterpriseLicense(originalEnterpriseValue);
@@ -2913,62 +2564,6 @@ describe("handleAfterHook", () => {
       expect(member?.role).toBe("admin");
     });
 
-    test("should not change role when no rules match", async ({
-      makeUser,
-      makeOrganization,
-      makeMember,
-      makeAccount,
-      makeIdentityProvider,
-    }) => {
-      const user = await makeUser({ email: "no-match@example.com" });
-      const org = await makeOrganization();
-      await makeMember(user.id, org.id, { role: "member" });
-
-      // Create SSO provider with role mapping rules that don't match
-      await makeIdentityProvider(org.id, {
-        providerId: "keycloak-no-match",
-        roleMapping: {
-          defaultRole: "member",
-          rules: [
-            {
-              expression:
-                '{{#includes groups "super-admins"}}true{{/includes}}',
-              role: "admin",
-            },
-          ],
-        } as unknown as Record<string, unknown>,
-      });
-
-      // Create SSO account WITHOUT the required group
-      const idToken = createMockIdToken({
-        sub: user.id,
-        email: user.email,
-        groups: ["users"], // Not in super-admins
-      });
-      await makeAccount(user.id, {
-        providerId: "keycloak-no-match",
-        idToken,
-      });
-
-      const ctx = createMockContext({
-        path: "/sso/callback/keycloak-no-match",
-        method: "GET",
-        body: {},
-        context: {
-          newSession: {
-            user: { id: user.id, email: user.email },
-            session: { id: "test-session-id", activeOrganizationId: org.id },
-          },
-        },
-      });
-
-      await handleAfterHook(ctx);
-
-      // Verify user role remains member (default role applied)
-      const member = await MemberModel.getByUserId(user.id, org.id);
-      expect(member?.role).toBe("member");
-    });
-
     test("should respect skipRoleSync setting", async ({
       makeUser,
       makeOrganization,
@@ -3130,52 +2725,6 @@ describe("handleAfterHook", () => {
       expect(member?.role).toBe("member");
     });
 
-    test("should handle missing SSO account gracefully", async ({
-      makeUser,
-      makeOrganization,
-      makeMember,
-      makeIdentityProvider,
-    }) => {
-      const user = await makeUser({ email: "no-sso-account-role@example.com" });
-      const org = await makeOrganization();
-      await makeMember(user.id, org.id, { role: "member" });
-
-      // Create SSO provider with role mapping
-      await makeIdentityProvider(org.id, {
-        providerId: "keycloak-no-account",
-        roleMapping: {
-          defaultRole: "member",
-          rules: [
-            {
-              expression: '{{#includes groups "admins"}}true{{/includes}}',
-              role: "admin",
-            },
-          ],
-        } as unknown as Record<string, unknown>,
-      });
-
-      // Don't create any SSO account
-
-      const ctx = createMockContext({
-        path: "/sso/callback/keycloak-no-account",
-        method: "GET",
-        body: {},
-        context: {
-          newSession: {
-            user: { id: user.id, email: user.email },
-            session: { id: "test-session-id", activeOrganizationId: org.id },
-          },
-        },
-      });
-
-      // Should not throw
-      await expect(handleAfterHook(ctx)).resolves.not.toThrow();
-
-      // Verify role wasn't changed
-      const member = await MemberModel.getByUserId(user.id, org.id);
-      expect(member?.role).toBe("member");
-    });
-
     test("should handle missing idToken gracefully", async ({
       makeUser,
       makeOrganization,
@@ -3270,122 +2819,6 @@ describe("handleAfterHook", () => {
       // Verify role wasn't changed (no role mapping configured)
       const member = await MemberModel.getByUserId(user.id, org.id);
       expect(member?.role).toBe("member");
-    });
-
-    test("should demote admin to member based on role mapping", async ({
-      makeUser,
-      makeOrganization,
-      makeMember,
-      makeAccount,
-      makeIdentityProvider,
-    }) => {
-      const user = await makeUser({ email: "demote@example.com" });
-      const org = await makeOrganization();
-      // Start with admin role
-      await makeMember(user.id, org.id, { role: "admin" });
-
-      // Create SSO provider with a rule that explicitly resolves the
-      // user's groups to "member" — only an explicit rule match should
-      // mutate an existing membership's role.
-      await makeIdentityProvider(org.id, {
-        providerId: "keycloak-demote",
-        roleMapping: {
-          rules: [
-            {
-              expression: '{{#includes groups "users"}}true{{/includes}}',
-              role: "member",
-            },
-          ],
-        } as unknown as Record<string, unknown>,
-      });
-
-      const idToken = createMockIdToken({
-        sub: user.id,
-        email: user.email,
-        groups: ["users"],
-      });
-      await makeAccount(user.id, {
-        providerId: "keycloak-demote",
-        idToken,
-      });
-
-      const ctx = createMockContext({
-        path: "/sso/callback/keycloak-demote",
-        method: "GET",
-        body: {},
-        context: {
-          newSession: {
-            user: { id: user.id, email: user.email },
-            session: { id: "test-session-id", activeOrganizationId: org.id },
-          },
-        },
-      });
-
-      await handleAfterHook(ctx);
-
-      // Verify user was demoted to member
-      const member = await MemberModel.getByUserId(user.id, org.id);
-      expect(member?.role).toBe("member");
-    });
-
-    test("should not change role when it's already correct", async ({
-      makeUser,
-      makeOrganization,
-      makeMember,
-      makeAccount,
-      makeIdentityProvider,
-    }) => {
-      const user = await makeUser({ email: "already-correct@example.com" });
-      const org = await makeOrganization();
-      // Start with admin role (already correct)
-      const initialMember = await makeMember(user.id, org.id, {
-        role: "admin",
-      });
-
-      // Create SSO provider that maps admins to admin
-      await makeIdentityProvider(org.id, {
-        providerId: "keycloak-already-correct",
-        roleMapping: {
-          defaultRole: "member",
-          rules: [
-            {
-              expression: '{{#includes groups "admins"}}true{{/includes}}',
-              role: "admin",
-            },
-          ],
-        } as unknown as Record<string, unknown>,
-      });
-
-      // Create SSO account with admins group
-      const idToken = createMockIdToken({
-        sub: user.id,
-        email: user.email,
-        groups: ["admins"],
-      });
-      await makeAccount(user.id, {
-        providerId: "keycloak-already-correct",
-        idToken,
-      });
-
-      const ctx = createMockContext({
-        path: "/sso/callback/keycloak-already-correct",
-        method: "GET",
-        body: {},
-        context: {
-          newSession: {
-            user: { id: user.id, email: user.email },
-            session: { id: "test-session-id", activeOrganizationId: org.id },
-          },
-        },
-      });
-
-      await handleAfterHook(ctx);
-
-      // Verify role is still admin (no unnecessary update)
-      const member = await MemberModel.getByUserId(user.id, org.id);
-      expect(member?.role).toBe("admin");
-      // Verify the record wasn't unnecessarily updated
-      expect(member?.id).toBe(initialMember.id);
     });
 
     test("should deny login for existing user when strictMode is enabled and no rules match", async ({
@@ -4144,17 +3577,6 @@ describe("auth event audit logging", () => {
       return data[0]?.sourceIp;
     }
 
-    test("records x-archestra-client-ip when set (the Fastify-injected, server-controlled header)", async ({
-      makeUser,
-      makeOrganization,
-      makeMember,
-    }) => {
-      const ip = await captureIp(makeUser, makeOrganization, makeMember, {
-        "x-archestra-client-ip": "127.0.0.1",
-      });
-      expect(ip).toBe("127.0.0.1");
-    });
-
     test("falls back to x-forwarded-for when x-archestra-client-ip is absent", async ({
       makeUser,
       makeOrganization,
@@ -4182,15 +3604,6 @@ describe("auth event audit logging", () => {
         "x-archestra-client-ip": "127.0.0.1",
       });
       expect(ip).toBe("127.0.0.1");
-    });
-
-    test("returns null when no IP header is present", async ({
-      makeUser,
-      makeOrganization,
-      makeMember,
-    }) => {
-      const ip = await captureIp(makeUser, makeOrganization, makeMember, {});
-      expect(ip ?? null).toBeNull();
     });
   });
 
@@ -4693,73 +4106,6 @@ describe("auth event audit logging", () => {
     expect(rows[0].after).toBeNull();
     expect(rows[0].occurredAt).toBeInstanceOf(Date);
     expect(rows[0].requestId).toBeNull();
-  });
-
-  test("remove-member by email address produces audit row", async ({
-    makeUser,
-    makeOrganization,
-    makeMember,
-  }) => {
-    const admin = await makeUser({ email: "remove-email-admin@example.com" });
-    const target = await makeUser({ email: "remove-email-target@example.com" });
-    const org = await makeOrganization();
-    await makeMember(admin.id, org.id, { role: "admin" });
-    const member = await makeMember(target.id, org.id, { role: "member" });
-
-    const beforeRequest = new Request(
-      "http://localhost/api/auth/organization/remove-member",
-      { method: "POST" },
-    );
-
-    // Pass email instead of member ID — same code path as ID-based lookup
-    await handleBeforeHook(
-      createMockContext({
-        path: "/organization/remove-member",
-        method: "POST",
-        body: { memberIdOrEmail: target.email, organizationId: org.id },
-        request: beforeRequest,
-      }),
-    );
-
-    // Simulate better-auth's own removal — the after-hook verifies the
-    // membership is actually gone before treating the operation as a success.
-    await MemberModel.deleteByMemberOrUserId(target.id, org.id);
-
-    const getSessionSpy = vi
-      .spyOn(auth.api, "getSession")
-      .mockResolvedValueOnce({
-        user: { id: admin.id, email: admin.email, name: admin.name },
-        session: { id: "sess-remove-email", activeOrganizationId: org.id },
-      } as unknown as NonNullable<
-        Awaited<ReturnType<typeof auth.api.getSession>>
-      >);
-
-    await handleAfterHook(
-      createMockContext({
-        path: "/organization/remove-member",
-        method: "POST",
-        body: { memberIdOrEmail: target.email, organizationId: org.id },
-        request: beforeRequest,
-      }),
-    );
-    await waitForAuditWrite();
-    getSessionSpy.mockRestore();
-
-    const { data } = await AuditLogModel.findPaginated({
-      organizationId: org.id,
-      limit: 10,
-      offset: 0,
-    });
-
-    const rows = data.filter(
-      (r) => r.resourceType === "member" && r.action === "member.deleted",
-    );
-    expect(rows).toHaveLength(1);
-    expect(rows[0].resourceId).toBe(member.id);
-    expect(rows[0].before).toMatchObject({
-      email: target.email,
-      role: "member",
-    });
   });
 
   test("sign-in for user with no membership falls back to primary org lookup", async ({

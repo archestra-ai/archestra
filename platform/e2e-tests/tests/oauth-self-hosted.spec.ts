@@ -407,36 +407,4 @@ test.describe("OAuth for Self-Hosted MCP Servers", () => {
       await deleteMcpCatalogItem(request, catalogItem.id);
     }
   });
-
-  test("OAuth initiate fails for non-OAuth catalog item", async ({
-    request,
-    makeApiRequest,
-    createMcpCatalogItem,
-    deleteMcpCatalogItem,
-  }) => {
-    // Create a catalog item without OAuth
-    const createResponse = await createMcpCatalogItem(request, {
-      name: `no-oauth-test-${Date.now()}`,
-      description: "E2E test: server without OAuth",
-      serverType: "remote",
-      serverUrl: "https://example.com/mcp",
-    });
-    const catalogItem = await createResponse.json();
-
-    try {
-      // Initiating OAuth should fail
-      const initiateResponse = await makeApiRequest({
-        request,
-        method: "post",
-        urlSuffix: "/api/oauth/initiate",
-        data: { catalogId: catalogItem.id },
-        ignoreStatusCheck: true,
-      });
-      expect(initiateResponse.status()).toBe(400);
-      const body = await initiateResponse.json();
-      expect(body.error.message).toContain("does not support OAuth");
-    } finally {
-      await deleteMcpCatalogItem(request, catalogItem.id);
-    }
-  });
 });

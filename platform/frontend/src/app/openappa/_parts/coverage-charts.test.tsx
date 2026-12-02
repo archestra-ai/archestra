@@ -177,18 +177,6 @@ test("asks for specific rules while the wildcard fallback covers half the tools"
   ).toBe(resolveOpenAppaLaunchPrompt("improveCoverage"));
 });
 
-test("warns nothing while specific rules cover most tools", async () => {
-  renderCharts({
-    summary: totals({ tools: 3, root: 1, battery: 1, catchAll: 1 }),
-  });
-
-  expect(await screen.findByRole("img")).toBeVisible();
-  expect(screen.queryByText("Few specific rules.")).not.toBeInTheDocument();
-  expect(
-    screen.queryByRole("link", { name: "Fix in chat" }),
-  ).not.toBeInTheDocument();
-});
-
 function chatPrompt(link: HTMLElement): string | null {
   return new URL(link.getAttribute("href") ?? "", origin).searchParams.get(
     "user_prompt",

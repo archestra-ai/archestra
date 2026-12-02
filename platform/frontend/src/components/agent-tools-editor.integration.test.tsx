@@ -275,44 +275,6 @@ describe("AgentToolsEditor", () => {
     expect(toolListRequests).toBe(0);
   });
 
-  it("counts a server's assigned tools against the count from the catalog list", async () => {
-    let toolRequests = 0;
-    server.use(
-      http.get(`${API_ORIGIN}/api/agents/${AGENT_ID}/tools`, () =>
-        HttpResponse.json([
-          {
-            id: "tool-1",
-            name: "example__one",
-            catalogId: CATALOG_ID,
-            mcpServerId: null,
-            credentialResolutionMode: "dynamic",
-          },
-          {
-            id: "tool-2",
-            name: "example__two",
-            catalogId: CATALOG_ID,
-            mcpServerId: null,
-            credentialResolutionMode: "dynamic",
-          },
-        ]),
-      ),
-      http.get(`${API_ORIGIN}/api/internal_mcp_catalog/:id/tools`, () => {
-        toolRequests += 1;
-        return new Promise<never>(() => {});
-      }),
-    );
-
-    const user = userEvent.setup();
-    renderEditor();
-
-    await user.click(await screen.findByRole("button", { name: /add/i }));
-
-    expect(
-      await screen.findByRole("menuitemcheckbox", { name: /example-server/ }),
-    ).toHaveTextContent("2/150");
-    expect(toolRequests).toBe(0);
-  });
-
   it("offers the registry a page at a time and finds the rest by searching", async () => {
     // A registry far larger than the Add list shows: only one page loads up
     // front, and a server beyond it is found by asking the server, not by

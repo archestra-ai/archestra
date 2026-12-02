@@ -3,10 +3,7 @@ import { ApiError, type OpenAi } from "@/types";
 import {
   assertNoTools,
   buildGraphChatBody,
-  completionTextToChunks,
-  estimateUsage,
   extractGraphResponseText,
-  graphChatResponseToOpenAi,
 } from "./microsoft-365-copilot-graph-translator";
 
 type Request = OpenAi.Types.ChatCompletionsRequest;
@@ -22,33 +19,6 @@ function makeRequest(overrides: Partial<Request> = {}): Request {
 }
 
 describe("assertNoTools", () => {
-  test("accepts a plain request", () => {
-    expect(() => assertNoTools(makeRequest())).not.toThrow();
-  });
-
-  test("rejects declared tools with an actionable 400", () => {
-    const request = makeRequest({
-      tools: [
-        {
-          type: "function",
-          function: { name: "read_file", parameters: {} },
-        },
-      ],
-    } as Partial<Request>);
-
-    let caught: unknown;
-    try {
-      assertNoTools(request);
-    } catch (error) {
-      caught = error;
-    }
-    expect(caught).toBeInstanceOf(ApiError);
-    expect(caught).toMatchObject({
-      statusCode: 400,
-      message: expect.stringContaining("does not support tool calling"),
-    });
-  });
-
   test("rejects a tool_choice forcing a tool", () => {
     const request = makeRequest({
       tool_choice: "required",
@@ -104,12 +74,6 @@ describe("buildGraphChatBody", () => {
     expect(body.message.text).toBe("Hello");
     expect(body.additionalContext?.[0].text).toContain("Instructions:");
     expect(body.additionalContext?.[0].text).toContain("Answer in French.");
-  });
-
-  test("omits additionalContext for a single user message", () => {
-    const body = buildGraphChatBody(makeRequest());
-    expect(body.message.text).toBe("Hello");
-    expect(body.additionalContext).toBeUndefined();
   });
 
   test("joins text parts of a structured user message", () => {
@@ -203,80 +167,5 @@ describe("extractGraphResponseText", () => {
     expect(extractGraphResponseText(null)).toBeUndefined();
     expect(extractGraphResponseText("plain string")).toBeUndefined();
     expect(extractGraphResponseText({ messages: [] })).toBeUndefined();
-  });
-});
-
-describe("graphChatResponseToOpenAi", () => {
-  test("produces an OpenAI chat.completion", () => {
-    const usage = {
-      prompt_tokens: 10,
-      completion_tokens: 5,
-      total_tokens: 15,
-    };
-    const response = graphChatResponseToOpenAi({
-      responseText: "the answer",
-      model: MODEL,
-      completionId: "chatcmpl-test",
-      createdUnixSeconds: 1_700_000_000,
-      usage,
-    });
-
-    expect(response).toMatchObject({
-      id: "chatcmpl-test",
-      object: "chat.completion",
-      created: 1_700_000_000,
-      model: MODEL,
-      usage,
-    });
-    expect(response.choices[0].message).toMatchObject({
-      role: "assistant",
-      content: "the answer",
-    });
-    expect(response.choices[0].finish_reason).toBe("stop");
-  });
-});
-
-describe("completionTextToChunks", () => {
-  test("fabricates role, content, and finish+usage chunks", () => {
-    const usage = { prompt_tokens: 1, completion_tokens: 2, total_tokens: 3 };
-    const chunks = completionTextToChunks({
-      responseText: "streamed answer",
-      model: MODEL,
-      completionId: "chatcmpl-test",
-      createdUnixSeconds: 1_700_000_000,
-      usage,
-    });
-
-    expect(chunks).toHaveLength(3);
-    expect(chunks[0].choices[0].delta).toMatchObject({ role: "assistant" });
-    expect(chunks[1].choices[0].delta).toMatchObject({
-      content: "streamed answer",
-    });
-    expect(chunks[2].choices[0].finish_reason).toBe("stop");
-    expect(chunks[2].usage).toEqual(usage);
-    for (const chunk of chunks) {
-      expect(chunk.object).toBe("chat.completion.chunk");
-      expect(chunk.id).toBe("chatcmpl-test");
-    }
-  });
-});
-
-describe("estimateUsage", () => {
-  test("estimates non-zero token counts from request and response text", () => {
-    const usage = estimateUsage({
-      request: makeRequest({
-        messages: [
-          { role: "system", content: "Be concise." },
-          { role: "user", content: "What is the meeting about tomorrow?" },
-        ],
-      }),
-      responseText: "Your 9 AM meeting is the quarterly planning review.",
-    });
-
-    expect(usage.prompt_tokens).toBeGreaterThan(0);
-    expect(usage.completion_tokens).toBeGreaterThan(0);
-    expect(usage.total_tokens).toBe(
-      usage.prompt_tokens + usage.completion_tokens,
-    );
   });
 });

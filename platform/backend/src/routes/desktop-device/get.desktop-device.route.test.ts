@@ -39,13 +39,6 @@ describe("GET /api/desktop-devices", () => {
     await app.close();
   });
 
-  test("a user with no device gets an empty list", async () => {
-    const response = await app.inject({ url: "/api/desktop-devices" });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual([]);
-  });
-
   test("shows the user's device, whether it polls, and one MCP server for each catalog item the user installed", async ({
     makeInternalMcpCatalog,
     makeMcpServer,

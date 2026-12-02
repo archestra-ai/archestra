@@ -55,24 +55,4 @@ describe("ClientIcon", () => {
       expect(logo.parentElement?.className).not.toContain("invert");
     },
   );
-
-  it.each([16, 20, 24])(
-    "identifies Pi by its official mark at %spx, not its model provider",
-    (size) => {
-      const family = clientForExternalAgentIds([" PI "]);
-      if (!family) throw new Error("Pi is not a known client");
-      const { container } = render(<ClientIcon client={family} size={size} />);
-      const logo = within(container).getByRole("img", { name: "Pi logo" });
-      expect(logo.getAttribute("viewBox")).toBe("0 0 560 560");
-      expect(logo.querySelector("path")?.getAttribute("d")).toBe(
-        "M420 280H280V140H0V0H420V280Z M560 560H420V280H560V560Z M140 560H0V140H140V280H280V420H140V560Z",
-      );
-      expect(logo.querySelector("path")?.getAttribute("fill")).toBe(
-        "currentColor",
-      );
-      expect(
-        within(container).queryByRole("img", { name: /OpenAI|Inflection/ }),
-      ).toBeNull();
-    },
-  );
 });

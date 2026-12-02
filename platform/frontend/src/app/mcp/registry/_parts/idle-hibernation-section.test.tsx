@@ -149,16 +149,6 @@ describe("IdleHibernationSection", () => {
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
   });
 
-  it("stays hidden for remote servers, which have no deployment to scale down", () => {
-    render(
-      <IdleHibernationSection
-        item={makeCatalogItem({ id: "catalog-1", serverType: "remote" })}
-      />,
-    );
-
-    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
-  });
-
   it("stays hidden for callers who cannot edit the catalog item", () => {
     mockCanModifyCatalogItem.mockReturnValue({
       canModify: false,

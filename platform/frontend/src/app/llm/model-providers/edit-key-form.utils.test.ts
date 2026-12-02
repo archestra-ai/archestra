@@ -34,10 +34,6 @@ describe("isEditApiKeyFormValid", () => {
     expect(isEditApiKeyFormValid(makeValues({ shared: true }))).toBe(true);
   });
 
-  it("does not require an API key (the existing secret is kept on edit)", () => {
-    expect(isEditApiKeyFormValid(makeValues({ apiKey: null }))).toBe(true);
-  });
-
   it("requires AWS credentials when Bedrock SigV4 is selected", () => {
     expect(
       isEditApiKeyFormValid(

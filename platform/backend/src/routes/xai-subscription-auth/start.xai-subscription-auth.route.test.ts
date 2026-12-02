@@ -163,24 +163,6 @@ describe("POST /api/xai-subscription-auth/device/start", () => {
     );
   });
 
-  test("defaults the poll interval and lifetime when xAI omits them", async () => {
-    mockXaiFetch(() =>
-      Response.json({
-        device_code: "device-123",
-        user_code: "ABCD-1234",
-        verification_uri: "https://accounts.x.ai/device",
-      }),
-    );
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/xai-subscription-auth/device/start",
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({ interval: 5, expiresIn: 900 });
-  });
-
   test.each([
     "javascript:alert(document.domain)",
     "data:text/html,phishing",

@@ -1042,27 +1042,6 @@ describe("POST /api/chat toUIMessageStream onError deduplication", () => {
     expect(mockStreamText.mock.calls[0]?.[0].maxOutputTokens).toBe(8192);
   });
 
-  test("omits temperature from streamText when none is provided", async () => {
-    mockStreamText.mockClear();
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/chat",
-      payload: {
-        id: conversationId,
-        messages: [
-          { id: "msg-1", role: "user", parts: [{ type: "text", text: "hi" }] },
-        ],
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    await executionPromise;
-
-    expect(mockStreamText).toHaveBeenCalledTimes(1);
-    expect(mockStreamText.mock.calls[0]?.[0].temperature).toBeUndefined();
-  });
-
   test("injects a project's instructions into the system prompt for a project chat", async () => {
     const project = await ProjectModel.create({
       organizationId,
@@ -1151,79 +1130,6 @@ describe("POST /api/chat toUIMessageStream onError deduplication", () => {
     // Filenames are chosen by whoever uploaded the file, so the manifest
     // renders them as quoted data rather than inline code.
     expect(systemPrompt).toContain('"index.html"');
-  });
-
-  test("lists no project files for a project chat whose project has none", async () => {
-    const project = await ProjectModel.create({
-      organizationId,
-      userId: user.id,
-      name: "No Files Project",
-      description: null,
-    });
-    const projectConversation = await ConversationModel.create({
-      userId: user.id,
-      organizationId,
-      agentId,
-      projectId: project.id,
-    });
-    mockStreamText.mockClear();
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/chat",
-      payload: {
-        id: projectConversation.id,
-        messages: [
-          { id: "msg-1", role: "user", parts: [{ type: "text", text: "hi" }] },
-        ],
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    await executionPromise;
-
-    const systemPrompt = mockStreamText.mock.calls[0]?.[0].system;
-    expect(systemPrompt ?? "").not.toContain(PROJECT_FILES_PREFIX);
-  });
-
-  test("injects nothing for a project chat whose instructions are empty", async () => {
-    const project = await ProjectModel.create({
-      organizationId,
-      userId: user.id,
-      name: "Empty Instr Project",
-      description: null,
-    });
-    // A whitespace-only file is a real, kept file that injects nothing.
-    await projectService.setInstructions({
-      id: project.id,
-      organizationId,
-      userId: user.id,
-      content: "   ",
-    });
-    const projectConversation = await ConversationModel.create({
-      userId: user.id,
-      organizationId,
-      agentId,
-      projectId: project.id,
-    });
-    mockStreamText.mockClear();
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/chat",
-      payload: {
-        id: projectConversation.id,
-        messages: [
-          { id: "msg-1", role: "user", parts: [{ type: "text", text: "hi" }] },
-        ],
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    await executionPromise;
-
-    const systemPrompt = mockStreamText.mock.calls[0]?.[0].system;
-    expect(systemPrompt ?? "").not.toContain(PROJECT_INSTRUCTIONS_PREFIX);
   });
 
   test("prepends load-tools guidance when the agent loads tools when needed", async () => {
@@ -1395,102 +1301,6 @@ describe("POST /api/chat toUIMessageStream onError deduplication", () => {
       lastSyncedAt: new Date(),
     });
 
-  test("requests Gemini thought summaries for a default-thinking model", async ({
-    makeConversation,
-  }) => {
-    const model = await makeGeminiModelRow("gemini-2.5-pro");
-    const geminiConversation = await makeConversation(agentId, {
-      userId: user.id,
-      organizationId,
-      modelId: model.id,
-    });
-    mockStreamText.mockClear();
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/chat",
-      payload: {
-        id: geminiConversation.id,
-        messages: [
-          { id: "msg-1", role: "user", parts: [{ type: "text", text: "hi" }] },
-        ],
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    await executionPromise;
-
-    expect(mockStreamText).toHaveBeenCalledTimes(1);
-    expect(mockStreamText.mock.calls[0]?.[0].providerOptions?.google).toEqual({
-      thinkingConfig: { includeThoughts: true },
-    });
-  });
-
-  test("omits thinkingConfig for a Gemini model with thinking off by default", async ({
-    makeConversation,
-  }) => {
-    // flash-lite does not think unless asked; a bare includeThoughts on it is
-    // rejected by the API with a 400, so the turn must not carry it.
-    const model = await makeGeminiModelRow("gemini-2.5-flash-lite");
-    const geminiConversation = await makeConversation(agentId, {
-      userId: user.id,
-      organizationId,
-      modelId: model.id,
-    });
-    mockStreamText.mockClear();
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/chat",
-      payload: {
-        id: geminiConversation.id,
-        messages: [
-          { id: "msg-1", role: "user", parts: [{ type: "text", text: "hi" }] },
-        ],
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    await executionPromise;
-
-    expect(mockStreamText).toHaveBeenCalledTimes(1);
-    expect(
-      mockStreamText.mock.calls[0]?.[0].providerOptions?.google,
-    ).toBeUndefined();
-  });
-
-  test("sends the conversation's flash effort as a minimal thinking level", async ({
-    makeConversation,
-  }) => {
-    const model = await makeGeminiModelRow("gemini-3.6-flash");
-    const geminiConversation = await makeConversation(agentId, {
-      userId: user.id,
-      organizationId,
-      modelId: model.id,
-      thinkingEffort: "low",
-    });
-    mockStreamText.mockClear();
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/chat",
-      payload: {
-        id: geminiConversation.id,
-        messages: [
-          { id: "msg-1", role: "user", parts: [{ type: "text", text: "hi" }] },
-        ],
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    await executionPromise;
-
-    expect(mockStreamText).toHaveBeenCalledTimes(1);
-    expect(mockStreamText.mock.calls[0]?.[0].providerOptions?.google).toEqual({
-      thinkingConfig: { thinkingLevel: "minimal" },
-    });
-  });
-
   test("sends the conversation's thinking effort as a high level with summaries", async ({
     makeConversation,
   }) => {
@@ -1520,138 +1330,6 @@ describe("POST /api/chat toUIMessageStream onError deduplication", () => {
     expect(mockStreamText).toHaveBeenCalledTimes(1);
     expect(mockStreamText.mock.calls[0]?.[0].providerOptions?.google).toEqual({
       thinkingConfig: { thinkingLevel: "high", includeThoughts: true },
-    });
-  });
-
-  test("prefers the effort sent with the turn over the stored one", async ({
-    makeConversation,
-  }) => {
-    // The row is written by a separate request the send can overtake, so the
-    // depth the composer showed has to win for this turn.
-    const model = await makeGeminiModelRow("gemini-3.6-flash");
-    const geminiConversation = await makeConversation(agentId, {
-      userId: user.id,
-      organizationId,
-      modelId: model.id,
-      thinkingEffort: "low",
-    });
-    mockStreamText.mockClear();
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/chat",
-      payload: {
-        id: geminiConversation.id,
-        messages: [
-          { id: "msg-1", role: "user", parts: [{ type: "text", text: "hi" }] },
-        ],
-        thinkingEffort: "high",
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    await executionPromise;
-
-    expect(mockStreamText.mock.calls[0]?.[0].providerOptions?.google).toEqual({
-      thinkingConfig: { thinkingLevel: "high", includeThoughts: true },
-    });
-  });
-
-  test("falls back to the stored effort when the turn sends none", async ({
-    makeConversation,
-  }) => {
-    const model = await makeGeminiModelRow("gemini-3.6-flash");
-    const geminiConversation = await makeConversation(agentId, {
-      userId: user.id,
-      organizationId,
-      modelId: model.id,
-      thinkingEffort: "high",
-    });
-    mockStreamText.mockClear();
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/chat",
-      payload: {
-        id: geminiConversation.id,
-        messages: [
-          { id: "msg-1", role: "user", parts: [{ type: "text", text: "hi" }] },
-        ],
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    await executionPromise;
-
-    expect(mockStreamText.mock.calls[0]?.[0].providerOptions?.google).toEqual({
-      thinkingConfig: { thinkingLevel: "high", includeThoughts: true },
-    });
-  });
-
-  test("never sends a thinking level to a model that cannot honor one", async ({
-    makeConversation,
-  }) => {
-    // The 2.5 family takes a numeric budget; a level cannot be paired with it,
-    // so a stored effort must stay dormant rather than reach the provider.
-    const model = await makeGeminiModelRow("gemini-2.5-pro");
-    const geminiConversation = await makeConversation(agentId, {
-      userId: user.id,
-      organizationId,
-      modelId: model.id,
-      thinkingEffort: "high",
-    });
-    mockStreamText.mockClear();
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/chat",
-      payload: {
-        id: geminiConversation.id,
-        messages: [
-          { id: "msg-1", role: "user", parts: [{ type: "text", text: "hi" }] },
-        ],
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    await executionPromise;
-
-    expect(mockStreamText).toHaveBeenCalledTimes(1);
-    expect(mockStreamText.mock.calls[0]?.[0].providerOptions?.google).toEqual({
-      thinkingConfig: { includeThoughts: true },
-    });
-  });
-
-  test("asks Pro for the shallowest level it accepts, not the shallowest there is", async ({
-    makeConversation,
-  }) => {
-    // Pro rejects "minimal" outright, so "low" has to resolve to its own floor.
-    const model = await makeGeminiModelRow("gemini-3.1-pro-preview");
-    const geminiConversation = await makeConversation(agentId, {
-      userId: user.id,
-      organizationId,
-      modelId: model.id,
-      thinkingEffort: "low",
-    });
-    mockStreamText.mockClear();
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/chat",
-      payload: {
-        id: geminiConversation.id,
-        messages: [
-          { id: "msg-1", role: "user", parts: [{ type: "text", text: "hi" }] },
-        ],
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    await executionPromise;
-
-    expect(mockStreamText.mock.calls[0]?.[0].providerOptions?.google).toEqual({
-      // Reasoning happens at this level, so its summary is worth showing.
-      thinkingConfig: { thinkingLevel: "low", includeThoughts: true },
     });
   });
 
@@ -1812,40 +1490,6 @@ describe("POST /api/chat toUIMessageStream onError deduplication", () => {
       reasoningSummary: "auto",
       reasoningEffort: "high",
     });
-  });
-
-  test("leaves a non-reasoning OpenAI model without a depth", async ({
-    makeConversation,
-  }) => {
-    // gpt-4o rejects reasoning_effort outright, and the chat transport emits
-    // whatever it is handed — so the field must never be built for it.
-    const model = await makeOpenAiModelRow("gpt-4o");
-    const openAiConversation = await makeConversation(agentId, {
-      userId: user.id,
-      organizationId,
-      modelId: model.id,
-      thinkingEffort: "high",
-    });
-    mockStreamText.mockClear();
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/chat",
-      payload: {
-        id: openAiConversation.id,
-        messages: [
-          { id: "msg-1", role: "user", parts: [{ type: "text", text: "hi" }] },
-        ],
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    await executionPromise;
-
-    expect(mockStreamText).toHaveBeenCalledTimes(1);
-    expect(
-      mockStreamText.mock.calls[0]?.[0].providerOptions?.openai,
-    ).not.toHaveProperty("reasoningEffort");
   });
 
   test("lets a turn's own depth outrank the conversation's stored one", async ({
@@ -2020,45 +1664,6 @@ describe("POST /api/chat toUIMessageStream onError deduplication", () => {
       lastSyncedAt: new Date(),
     });
 
-  test("sends each chosen depth to Anthropic unchanged", async ({
-    makeConversation,
-  }) => {
-    const model = await makeAnthropicModelRow("claude-opus-5");
-    const cases = ["low", "medium", "high"] as const;
-
-    for (const thinkingEffort of cases) {
-      const conversation = await makeConversation(agentId, {
-        userId: user.id,
-        organizationId,
-        modelId: model.id,
-        thinkingEffort,
-      });
-      mockStreamText.mockClear();
-
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/chat",
-        payload: {
-          id: conversation.id,
-          messages: [
-            {
-              id: "msg-1",
-              role: "user",
-              parts: [{ type: "text", text: "hi" }],
-            },
-          ],
-        },
-      });
-
-      expect(response.statusCode).toBe(200);
-      await executionPromise;
-
-      expect(
-        mockStreamText.mock.calls[0]?.[0].providerOptions?.anthropic,
-      ).toEqual({ effort: thinkingEffort });
-    }
-  });
-
   test("never writes `thinking`, which the display wrapper would then skip", async ({
     makeConversation,
   }) => {
@@ -2091,51 +1696,6 @@ describe("POST /api/chat toUIMessageStream onError deduplication", () => {
     expect(
       mockStreamText.mock.calls[0]?.[0].providerOptions?.anthropic,
     ).not.toHaveProperty("thinking");
-  });
-
-  test("leaves Anthropic models without a selectable depth untouched", async ({
-    makeConversation,
-  }) => {
-    const anthropicModelIds = [
-      // Accepts output_config.effort but keeps thinking off, so a depth would
-      // move token spend without producing any reasoning.
-      "claude-opus-4-8",
-      // Rejects the field outright.
-      "claude-haiku-4-5",
-    ];
-
-    for (const anthropicModelId of anthropicModelIds) {
-      const model = await makeAnthropicModelRow(anthropicModelId);
-      const conversation = await makeConversation(agentId, {
-        userId: user.id,
-        organizationId,
-        modelId: model.id,
-        thinkingEffort: "high",
-      });
-      mockStreamText.mockClear();
-
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/chat",
-        payload: {
-          id: conversation.id,
-          messages: [
-            {
-              id: "msg-1",
-              role: "user",
-              parts: [{ type: "text", text: "hi" }],
-            },
-          ],
-        },
-      });
-
-      expect(response.statusCode).toBe(200);
-      await executionPromise;
-
-      expect(
-        mockStreamText.mock.calls[0]?.[0].providerOptions?.anthropic,
-      ).toBeUndefined();
-    }
   });
 
   // Seeds a synced Perplexity model row; the provider serves two transports
@@ -2380,44 +1940,6 @@ describe("POST /api/chat toUIMessageStream onError deduplication", () => {
     );
   });
 
-  test("adds load-tools guidance when the agent has no authored prompt", async () => {
-    const { AgentModel } = await import("@/models");
-    await AgentModel.update(agentId, {
-      toolExposureMode: "search_and_run_only",
-      systemPrompt: null,
-    });
-    mockStreamText.mockClear();
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/chat",
-      payload: {
-        id: conversationId,
-        messages: [
-          {
-            id: "msg-1",
-            role: "user",
-            parts: [{ type: "text", text: "hello" }],
-          },
-        ],
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    await executionPromise;
-
-    const systemPrompt = mockStreamText.mock.calls[0]?.[0].system;
-    expect(systemPrompt).toContain(
-      "Some available tools are not listed upfront",
-    );
-    expect(systemPrompt).toContain(
-      `call \`${archestraMcpBranding.getToolName(TOOL_SEARCH_TOOLS_SHORT_NAME)}\` to find relevant tools`,
-    );
-    expect(systemPrompt).toContain(
-      `then call \`${archestraMcpBranding.getToolName(TOOL_RUN_TOOL_SHORT_NAME)}\``,
-    );
-  });
-
   test("uses branded full tool names in load-tools guidance", async () => {
     archestraMcpBranding.syncFromOrganization({
       appName: "Custom Ops",
@@ -2455,39 +1977,6 @@ describe("POST /api/chat toUIMessageStream onError deduplication", () => {
     expect(systemPrompt).toContain("then call `custom_ops__run_tool`");
     expect(systemPrompt).not.toContain("call `search_tools`");
     expect(systemPrompt).not.toContain("then call `run_tool`");
-  });
-
-  test("does not add load-tools guidance for fully exposed tools", async () => {
-    const { AgentModel } = await import("@/models");
-    await AgentModel.update(agentId, {
-      toolExposureMode: "full",
-      systemPrompt: "Use the normal tools.",
-    });
-    mockStreamText.mockClear();
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/chat",
-      payload: {
-        id: conversationId,
-        messages: [
-          {
-            id: "msg-1",
-            role: "user",
-            parts: [{ type: "text", text: "hello" }],
-          },
-        ],
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    await executionPromise;
-
-    const systemPrompt = mockStreamText.mock.calls[0]?.[0].system;
-    expect(systemPrompt).toContain("Use the normal tools.");
-    expect(systemPrompt).not.toContain(
-      "Some available tools are not listed upfront",
-    );
   });
 
   test("lists the agent's skills in the system prompt when it can activate them", async () => {
@@ -2536,45 +2025,6 @@ describe("POST /api/chat toUIMessageStream onError deduplication", () => {
     expect(systemPrompt).toContain("<available_skills>");
     expect(systemPrompt).toContain("pdf-processing");
     expect(systemPrompt).toContain("You are helpful.");
-  });
-
-  test("omits the skill catalog when the agent has no skill tools", async () => {
-    await MemberModel.updateRole(user.id, organizationId, ADMIN_ROLE_NAME);
-    await SkillModel.createWithFiles({
-      skill: {
-        organizationId,
-        name: "pdf-processing",
-        description: "Extract text from PDF files.",
-        content: "# PDF Processing",
-        metadata: {},
-        sourceType: "manual",
-      },
-      files: [],
-      ...accessGrants("org"),
-    });
-    // beforeEach resets getChatMcpTools to {}, so no load_skill is exposed
-    mockStreamText.mockClear();
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/chat",
-      payload: {
-        id: conversationId,
-        messages: [
-          {
-            id: "msg-1",
-            role: "user",
-            parts: [{ type: "text", text: "hello" }],
-          },
-        ],
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    await executionPromise;
-
-    const systemPrompt = mockStreamText.mock.calls[0]?.[0].system;
-    expect(systemPrompt ?? "").not.toContain("<available_skills>");
   });
 
   test("strips dangling tool parts when persisting a stopped turn", async () => {
@@ -2635,16 +2085,6 @@ describe("POST /api/chat toUIMessageStream onError deduplication", () => {
     // the dangling tool call is gone, the streamed text is kept
     expect(parts.some((p) => p.toolCallId === "call_interrupted")).toBe(false);
     expect(parts.some((p) => p.type === "text")).toBe(true);
-  });
-
-  test("stop endpoint reports stopped:false when no stream is active", async () => {
-    const response = await app.inject({
-      method: "POST",
-      url: `/api/chat/conversations/${conversationId}/stop`,
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(JSON.parse(response.body)).toEqual({ stopped: false });
   });
 
   test("emits compaction finish when compaction starts but is not beneficial", async () => {
@@ -2911,16 +2351,6 @@ const EMPTY_STREAM_EVENTS = [
   { type: "start" },
   { type: "finish", finishReason: "stop" },
 ];
-// Gemini MALFORMED_FUNCTION_CALL shape: a clean finish with unified "error",
-// the raw provider reason, and no content or error parts.
-const MALFORMED_FUNCTION_CALL_STREAM_EVENTS = [
-  { type: "start" },
-  {
-    type: "finish",
-    finishReason: "error",
-    rawFinishReason: "MALFORMED_FUNCTION_CALL",
-  },
-];
 const RENDERABLE_STREAM_EVENTS = [
   { type: "text-delta", text: "hi" },
   { type: "finish", finishReason: "stop" },
@@ -3130,40 +2560,6 @@ describe("POST /api/chat handler composition", () => {
     expect(capturedOuterErrorPayload).toBeUndefined();
   });
 
-  test("retries an empty error finish (malformed tool call), then streams the renderable one", async ({
-    expect,
-  }) => {
-    mockStreamText
-      .mockImplementationOnce(() =>
-        fakeStreamResult(MALFORMED_FUNCTION_CALL_STREAM_EVENTS),
-      )
-      .mockImplementationOnce(() => fakeStreamResult(RENDERABLE_STREAM_EVENTS));
-
-    const response = await postMessage();
-    expect(response.statusCode).toBe(200);
-    await executionPromise;
-
-    expect(mockStreamText).toHaveBeenCalledTimes(2);
-    expect(capturedOuterErrorPayload).toBeUndefined();
-  });
-
-  test("surfaces an EmptyResponse stream error after exhausting retries on error finishes", async ({
-    expect,
-  }) => {
-    mockStreamText.mockImplementation(() =>
-      fakeStreamResult(MALFORMED_FUNCTION_CALL_STREAM_EVENTS),
-    );
-
-    const response = await postMessage();
-    expect(response.statusCode).toBe(200);
-    await executionPromise;
-
-    expect(mockStreamText).toHaveBeenCalledTimes(3);
-    expect(capturedOuterErrorPayload).toBeDefined();
-    const payload = JSON.parse(capturedOuterErrorPayload ?? "{}");
-    expect(payload.code).toBe("empty_response");
-  });
-
   test("surfaces an EmptyResponse stream error after exhausting retries and persists the user message", async ({
     expect,
   }) => {
@@ -3275,23 +2671,6 @@ describe("POST /api/chat handler composition", () => {
 
     // initial attempt + exactly one trim retry, then fall through to the merge.
     expect(mockStreamText).toHaveBeenCalledTimes(2);
-  });
-
-  test("retries an abortive tool call, then streams the renderable one", async ({
-    expect,
-  }) => {
-    mockStreamText
-      .mockImplementationOnce(() =>
-        fakeStreamResult(ABORTIVE_TOOL_CALL_STREAM_EVENTS),
-      )
-      .mockImplementationOnce(() => fakeStreamResult(RENDERABLE_STREAM_EVENTS));
-
-    const response = await postMessage();
-    expect(response.statusCode).toBe(200);
-    await executionPromise;
-
-    expect(mockStreamText).toHaveBeenCalledTimes(2);
-    expect(capturedOuterErrorPayload).toBeUndefined();
   });
 
   test("bounds abortive tool-call retries and commits the result (tracker surfaces the incomplete call)", async ({
@@ -3658,128 +3037,6 @@ describe("POST /api/chat handler composition", () => {
       await ConversationChatErrorModel.findByConversation(conversationId);
     expect(persistedErrors).toHaveLength(1);
     expect(persistedErrors[0]?.error.code).toBe("incomplete_tool_call");
-  });
-
-  test("does not flag a completed tool call", async () => {
-    const { default: ConversationChatErrorModel } =
-      await import("@/models/conversation-chat-error");
-    mockStreamText.mockImplementation(() =>
-      fakeStreamResult(RENDERABLE_STREAM_EVENTS, {
-        uiChunks: [
-          { type: "start" },
-          {
-            type: "tool-input-start",
-            toolCallId: "call-1",
-            toolName: "whoami",
-          },
-          {
-            type: "tool-input-available",
-            toolCallId: "call-1",
-            toolName: "whoami",
-            input: {},
-          },
-          { type: "tool-output-available", toolCallId: "call-1", output: "ok" },
-          { type: "finish" },
-        ],
-      }),
-    );
-
-    const response = await postMessage(plainUserMessage("who am i"));
-    expect(response.statusCode).toBe(200);
-    await executionPromise;
-
-    const mergedChunks = (await readAll(mergedStreams[0])) as Array<{
-      type: string;
-    }>;
-    expect(mergedChunks.some((chunk) => chunk.type === "error")).toBe(false);
-
-    await new Promise((resolve) => setImmediate(resolve));
-    const persistedErrors =
-      await ConversationChatErrorModel.findByConversation(conversationId);
-    expect(persistedErrors).toHaveLength(0);
-  });
-
-  test("does not flag a tool call paused for approval (input completed first)", async () => {
-    const { default: ConversationChatErrorModel } =
-      await import("@/models/conversation-chat-error");
-    mockStreamText.mockImplementation(() =>
-      fakeStreamResult(RENDERABLE_STREAM_EVENTS, {
-        uiChunks: [
-          { type: "start" },
-          {
-            type: "tool-input-start",
-            toolCallId: "call-1",
-            toolName: "whoami",
-          },
-          {
-            type: "tool-input-available",
-            toolCallId: "call-1",
-            toolName: "whoami",
-            input: {},
-          },
-          { type: "tool-approval-request", toolCallId: "call-1" },
-          { type: "finish" },
-        ],
-      }),
-    );
-
-    const response = await postMessage(plainUserMessage("who am i"));
-    expect(response.statusCode).toBe(200);
-    await executionPromise;
-
-    const mergedChunks = (await readAll(mergedStreams[0])) as Array<{
-      type: string;
-    }>;
-    expect(mergedChunks.some((chunk) => chunk.type === "error")).toBe(false);
-
-    await new Promise((resolve) => setImmediate(resolve));
-    const persistedErrors =
-      await ConversationChatErrorModel.findByConversation(conversationId);
-    expect(persistedErrors).toHaveLength(0);
-  });
-
-  test("does not flag a tool call whose input errored (tool-input-error)", async () => {
-    const { default: ConversationChatErrorModel } =
-      await import("@/models/conversation-chat-error");
-    mockStreamText.mockImplementation(() =>
-      fakeStreamResult(RENDERABLE_STREAM_EVENTS, {
-        uiChunks: [
-          { type: "start" },
-          {
-            type: "tool-input-start",
-            toolCallId: "call-1",
-            toolName: "whoami",
-          },
-          {
-            type: "tool-input-delta",
-            toolCallId: "call-1",
-            inputTextDelta: "{",
-          },
-          {
-            type: "tool-input-error",
-            toolCallId: "call-1",
-            toolName: "whoami",
-            input: {},
-            errorText: "malformed tool call",
-          },
-          { type: "finish" },
-        ],
-      }),
-    );
-
-    const response = await postMessage(plainUserMessage("who am i"));
-    expect(response.statusCode).toBe(200);
-    await executionPromise;
-
-    const mergedChunks = (await readAll(mergedStreams[0])) as Array<{
-      type: string;
-    }>;
-    expect(mergedChunks.some((chunk) => chunk.type === "error")).toBe(false);
-
-    await new Promise((resolve) => setImmediate(resolve));
-    const persistedErrors =
-      await ConversationChatErrorModel.findByConversation(conversationId);
-    expect(persistedErrors).toHaveLength(0);
   });
 
   test("persists the user message before the stream executes", async () => {

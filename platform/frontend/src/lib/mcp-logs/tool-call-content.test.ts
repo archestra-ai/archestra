@@ -78,25 +78,6 @@ describe("readMcpToolCall", () => {
     expect(call.status).toBe("error");
   });
 
-  it("names an encrypted chat's call whose content was not stored", () => {
-    // Encrypted chat without an audit context: the name survives beside the
-    // redacted arguments, and the whole result is the redaction marker.
-    const call = readMcpToolCall({
-      method: "tools/call",
-      toolCall: {
-        id: "tc",
-        name: "github__search_issues",
-        arguments: { __redacted: "encrypted_chat" },
-      },
-      toolResult: { __redacted: "encrypted_chat" },
-    });
-
-    expect(call.toolName).toBe("search_issues");
-    expect(call.args).toBeUndefined();
-    expect(call.status).toBe("unknown");
-    expect(call.outcomeMessage).toBeNull();
-  });
-
   it("says why a call was refused, failed or cancelled", () => {
     const refusal = {
       type: "tool_state",

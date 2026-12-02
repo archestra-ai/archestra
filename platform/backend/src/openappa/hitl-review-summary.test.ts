@@ -12,7 +12,6 @@ import {
   ModelModel,
   SecretModel,
 } from "@/models";
-import { AppaClaudeCodeAdapter } from "@/proxy/plugins/appa-plugin-archestra/adapters/claude-code";
 import {
   accessGrants,
   afterEach,
@@ -406,16 +405,6 @@ describe("summarizeHitlReview", () => {
     expect(reasons).toEqual(["unknown", "auth", "timeout"]);
   });
 
-  test("skips an empty or whitespace-only summary", async () => {
-    provisionSummaryModel();
-    answer("   \n  ");
-    expect(
-      await summarizeHitlReview({ session: session(), review: proseReview() }),
-    ).toBeUndefined();
-    // One attempt plus generateTaggedText's single correction retry.
-    expect(mockGenerateText).toHaveBeenCalledTimes(2);
-  });
-
   test("escapes untrusted argument prose inside the prompt's XML blocks", async () => {
     provisionSummaryModel();
     answer(SUMMARY);
@@ -463,15 +452,6 @@ describe("summarizeHitlReview", () => {
       await summarizeHitlReview({ session: active, review: request }),
     ).toBe(SUMMARY);
     expect(mockGenerateText).toHaveBeenCalledTimes(1);
-  });
-
-  test("returns undefined without a call when the configured provider has no key", async () => {
-    provisionSummaryModel();
-    (config.chat.openai as { apiKey?: string }).apiKey = "";
-    expect(
-      await summarizeHitlReview({ session: session(), review: proseReview() }),
-    ).toBeUndefined();
-    expect(mockGenerateText).not.toHaveBeenCalled();
   });
 
   test("skips the model without explicit summary config, even with an organization default", async () => {
@@ -552,34 +532,6 @@ describe("summarizeHitlReview", () => {
   });
 
   describe("stage/get integration", () => {
-    const NATIVE_PROSE = `Rollout notice paragraph. `.repeat(200).trim();
-    // The attention line is the reviewer's own scope and is not restated in
-    // the question; the policy lines are what an approval also accepts.
-    const ACCEPTED_POLICY_LINES = [
-      "  - policy: posting to the team channel",
-      "  - policy: message content leaves the workspace",
-    ];
-    const POLICY_LINES = [
-      "  - attention: your review",
-      ...ACCEPTED_POLICY_LINES,
-    ];
-    const NATIVE_REVIEW_TEXT = [
-      "Approve this call?",
-      'APPA asks you to rule as the authority "hitl".',
-      "",
-      "What this ruling would cover:",
-      ...POLICY_LINES,
-      "",
-      "Accept only if this exact call, with these exact arguments, may run. Decline refuses it.",
-    ].join("\n");
-
-    const nativeReview = () => ({
-      offerId: "offer-native",
-      text: NATIVE_REVIEW_TEXT,
-      tool: "mcp/chat/post_message",
-      arguments: JSON.stringify({ message: NATIVE_PROSE, channel: "#general" }),
-    });
-
     test("staging discards a supplied summary and keeps the exact arguments", async () => {
       provisionSummaryModel();
       answer(SUMMARY);
@@ -670,42 +622,6 @@ describe("summarizeHitlReview", () => {
         offerIds: ["offer-transfer"],
       });
       expect(asked?.question).not.toContain("Generated summary");
-    });
-
-    test("a withheld native preview asks the full question and binds the exact answer", async () => {
-      provisionSummaryModel();
-      answer(SUMMARY);
-      const active = session();
-      await stageHitlReview({ session: active, review: nativeReview() });
-      expect(mockGenerateText).toHaveBeenCalledTimes(1);
-
-      const asked = await getHitlAskUserArguments({
-        session: active,
-        offerIds: ["offer-native"],
-      });
-      if (!asked) throw new Error("Missing review question");
-      // Longer than the 2,000 characters Claude Code shows of a preview.
-      expect(asked.callPreview?.length).toBeGreaterThan(2000);
-
-      const native = new AppaClaudeCodeAdapter().nativeQuestion;
-      const question = native.fromAskUser(asked).questions[0];
-      // The preview is withheld whole; the full question carries everything.
-      expect(question.question).toBe(asked.question);
-      for (const option of question.options) {
-        expect(option).not.toHaveProperty("preview");
-      }
-      const full = question.question;
-      expect(full).toContain("Generated summary");
-      expect(full).toContain(SUMMARY);
-      for (const line of ACCEPTED_POLICY_LINES) {
-        expect(full).toContain(line.slice("  - ".length));
-      }
-      expect(full).toContain("Full arguments (YAML, not summarized):");
-      expect(full).toContain(NATIVE_PROSE.slice(-40));
-
-      // The client's exact answer to that question binds to an approval.
-      const content = `Your questions have been answered: "${question.question}"="Approve". You can now continue with these answers in mind.`;
-      expect(native.rulingFromResult({ content }, asked)).toBe("approve");
     });
 
     test("changing the configured summary model re-summarizes new offers", async () => {

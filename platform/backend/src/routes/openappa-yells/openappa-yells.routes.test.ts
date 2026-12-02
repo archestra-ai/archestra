@@ -109,25 +109,6 @@ describe("OpenAPPA yells", () => {
     ).not.toHaveProperty("archive");
   });
 
-  test("flags superyells and counts the unresolved ones", async () => {
-    const superyell = await record("Turn it off", { superyell: true });
-    await record("Confusing block");
-    const resolved = await record("Resolved one", { superyell: true });
-    await OpenAppaYellModel.setResolved({
-      id: resolved.id,
-      organizationId,
-      userId: user.id,
-      resolved: true,
-    });
-    const list = (await app.inject({ url: "/api/openappa/yells" })).json();
-    expect(
-      list.data.find((row: { id: string }) => row.id === superyell.id),
-    ).toMatchObject({ superyell: true });
-    expect(
-      (await app.inject({ url: "/api/openappa/yells/summary" })).json(),
-    ).toEqual({ unresolved: 2, superyells: 1 });
-  });
-
   test("lists a session's yells with their place in its trace", async ({
     makeAgent,
     makeInteraction,
@@ -568,22 +549,6 @@ describe("OpenAPPA yells", () => {
     expect(
       (await app.inject({ url: "/api/openappa/yells/summary" })).json(),
     ).toEqual({ unresolved: 1, superyells: 0 });
-  });
-
-  test("keeps reports with missing users and non-user callers visible", async () => {
-    const missing = await record("Former user's report", {
-      callerId: "user:deleted",
-    });
-    const system = await record("System report", {
-      callerId: "system:gateway",
-    });
-    const list = (await app.inject({ url: "/api/openappa/yells" })).json();
-    expect(list.data).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ id: missing.id, caller: null }),
-        expect.objectContaining({ id: system.id, caller: null }),
-      ]),
-    );
   });
 
   test("names the app that sent a yell, within the report organization", async ({

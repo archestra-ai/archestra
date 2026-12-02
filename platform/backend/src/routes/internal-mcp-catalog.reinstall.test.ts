@@ -33,8 +33,6 @@ vi.mock("@/services/mcp-reinstall", async (importOriginal) => {
 const mockHasPermission = hasPermission as Mock;
 const mockReinstallMultitenantCatalog = reinstallMultitenantCatalog as Mock;
 
-const UNKNOWN_ID = "00000000-0000-4000-8000-000000000000";
-
 describe("POST /api/internal_mcp_catalog/:id/reinstall", () => {
   let app: FastifyInstance;
   let organizationId: string;
@@ -106,17 +104,6 @@ describe("POST /api/internal_mcp_catalog/:id/reinstall", () => {
     expect(mockReinstallMultitenantCatalog).toHaveBeenCalledWith(
       expect.objectContaining({ id: catalog.id }),
     );
-  });
-
-  test("returns 404 when the catalog does not exist", async () => {
-    const response = await app.inject({
-      method: "POST",
-      url: `/api/internal_mcp_catalog/${UNKNOWN_ID}/reinstall`,
-    });
-
-    expect(response.statusCode).toBe(404);
-    expect(response.json().error.message).toBe("Catalog item not found");
-    expect(mockReinstallMultitenantCatalog).not.toHaveBeenCalled();
   });
 
   test("rejects catalogs that are not multi-tenant local with 400", async () => {

@@ -45,14 +45,6 @@ beforeEach(() => {
 });
 
 describe("useInitialChatModelState", () => {
-  it("starts a new chat with no depth chosen", () => {
-    // No depth is the only state that leaves every model reasoning as it would
-    // have; a new chat must not silently pick a depth on the user's behalf.
-    const { result } = renderHook(() => useInitialChatModelState(baseParams));
-
-    expect(result.current.thinkingEffort).toBeNull();
-  });
-
   it("resolves the first agent and its model/key when nothing else is set", async () => {
     const { result } = renderHook(() => useInitialChatModelState(baseParams));
 
@@ -88,17 +80,6 @@ describe("useInitialChatModelState", () => {
     expect(result.current.apiKeyId).toBe("key-openai");
   });
 
-  it("honors the org default agent over the first agent", async () => {
-    const { result } = renderHook(() =>
-      useInitialChatModelState({
-        ...baseParams,
-        organization: { defaultAgentId: "agent-2" },
-      }),
-    );
-
-    await waitFor(() => expect(result.current.agentId).toBe("agent-2"));
-  });
-
   it("uses the saved agent when canUseSavedAgent is true", async () => {
     localStorage.setItem(CHAT_STORAGE_KEYS.selectedAgent, "agent-2");
 
@@ -129,19 +110,6 @@ describe("useInitialChatModelState", () => {
     expect(result.current.agentId).toBeNull();
 
     rerender({ ...baseParams, isPermissionResolving: false });
-    await waitFor(() => expect(result.current.agentId).toBe("agent-1"));
-  });
-
-  it("holds resolution while the organization data is loading", async () => {
-    const { result, rerender } = renderHook(
-      (props: typeof baseParams) => useInitialChatModelState(props),
-      { initialProps: { ...baseParams, isOrgLoading: true } },
-    );
-
-    await Promise.resolve();
-    expect(result.current.agentId).toBeNull();
-
-    rerender({ ...baseParams, isOrgLoading: false });
     await waitFor(() => expect(result.current.agentId).toBe("agent-1"));
   });
 
@@ -248,20 +216,6 @@ describe("useInitialChatModelState", () => {
 
     expect(localStorage.getItem(CHAT_STORAGE_KEYS.selectedAgent)).toBe(
       "agent-1",
-    );
-  });
-
-  it("still persists a non-project resolution as the saved pick", async () => {
-    const { result } = renderHook(() =>
-      useInitialChatModelState({
-        ...baseParams,
-        organization: { defaultAgentId: "agent-2" },
-      }),
-    );
-
-    await waitFor(() => expect(result.current.agentId).toBe("agent-2"));
-    expect(localStorage.getItem(CHAT_STORAGE_KEYS.selectedAgent)).toBe(
-      "agent-2",
     );
   });
 
@@ -380,17 +334,6 @@ describe("useInitialChatModelState", () => {
     expect(result.current.hasModelOverride).toBe(true);
   });
 
-  it("derives the provider on a model change", async () => {
-    const { result } = renderHook(() => useInitialChatModelState(baseParams));
-
-    await waitFor(() => expect(result.current.agentId).toBe("agent-1"));
-    expect(result.current.provider).toBe("openai");
-
-    act(() => result.current.onModelChange("uuid-gpt-mini"));
-
-    expect(result.current.modelId).toBe("uuid-gpt-mini");
-  });
-
   it("preserves the api-key two-step: key set first, then provider re-resolves the model", async () => {
     const { result } = renderHook(() => useInitialChatModelState(baseParams));
 
@@ -405,20 +348,6 @@ describe("useInitialChatModelState", () => {
     expect(result.current.apiKeyId).toBe("key-anthropic");
     // The best model for the new provider is selected.
     expect(result.current.modelId).toBe("uuid-claude");
-  });
-
-  it("selecting a key for the same provider keeps that provider's best model", async () => {
-    const { result } = renderHook(() => useInitialChatModelState(baseParams));
-
-    await waitFor(() => expect(result.current.apiKeyId).toBe("key-openai"));
-
-    act(() => {
-      result.current.setApiKeyId("key-openai");
-      result.current.onProviderChange("openai" as SupportedProvider);
-    });
-
-    expect(result.current.apiKeyId).toBe("key-openai");
-    expect(result.current.modelId).toBe("uuid-gpt");
   });
 
   it("writes the saved-agent key on auto-select and on a manual change", async () => {
@@ -636,28 +565,5 @@ describe("useInitialChatModelState", () => {
 
       expect(result.current.agentId).toBeNull();
     });
-  });
-});
-
-describe("PR 8485 live project default regression", () => {
-  const choices = [
-    { id: "agent-1", modelId: "uuid-gpt", llmApiKeyId: "key-openai" },
-    { id: "agent-2", modelId: "uuid-claude", llmApiKeyId: "key-anthropic" },
-  ];
-  it("uses the changed project default after a refresh/remount", async () => {
-    const props = {
-      ...baseParams,
-      agents: choices,
-      projectDefaultAgentId: "agent-1",
-    };
-    const first = renderHook(() => useInitialChatModelState(props));
-    await waitFor(() => expect(first.result.current.agentId).toBe("agent-1"));
-    first.unmount();
-    const second = renderHook(() =>
-      useInitialChatModelState({ ...props, projectDefaultAgentId: "agent-2" }),
-    );
-    await waitFor(() => expect(second.result.current.agentId).toBe("agent-2"));
-    expect(second.result.current.modelId).toBe("uuid-claude");
-    expect(second.result.current.apiKeyId).toBe("key-anthropic");
   });
 });

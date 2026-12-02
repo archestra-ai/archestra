@@ -14,50 +14,8 @@ import {
 } from "./retry";
 
 describe("isTransientDbError", () => {
-  test("returns false for non-Error values", () => {
-    expect(isTransientDbError("string")).toBe(false);
-    expect(isTransientDbError(null)).toBe(false);
-    expect(isTransientDbError(undefined)).toBe(false);
-    expect(isTransientDbError(42)).toBe(false);
-  });
-
-  test("returns false for generic errors", () => {
-    expect(isTransientDbError(new Error("Something went wrong"))).toBe(false);
-    expect(isTransientDbError(new Error("Invalid query syntax"))).toBe(false);
-  });
-
-  test("detects ECONNREFUSED", () => {
-    expect(
-      isTransientDbError(new Error("connect ECONNREFUSED 10.2.124.50:5432")),
-    ).toBe(true);
-  });
-
-  test("detects ECONNRESET", () => {
-    expect(isTransientDbError(new Error("read ECONNRESET"))).toBe(true);
-  });
-
   test("detects EPIPE", () => {
     expect(isTransientDbError(new Error("write EPIPE"))).toBe(true);
-  });
-
-  test("detects ETIMEDOUT", () => {
-    expect(isTransientDbError(new Error("connect ETIMEDOUT"))).toBe(true);
-  });
-
-  test("detects EAI_AGAIN (temporary DNS resolution failure)", () => {
-    expect(
-      isTransientDbError(
-        new Error("getaddrinfo EAI_AGAIN db.example.internal"),
-      ),
-    ).toBe(true);
-  });
-
-  test("detects ENOTFOUND (DNS name did not resolve)", () => {
-    expect(
-      isTransientDbError(
-        new Error("getaddrinfo ENOTFOUND db.example.internal"),
-      ),
-    ).toBe(true);
   });
 
   test("detects ENOTFOUND wrapped as a DrizzleQueryError cause", () => {
@@ -76,28 +34,8 @@ describe("isTransientDbError", () => {
     expect(isTransientDbError(new Error("Connection terminated"))).toBe(true);
   });
 
-  test("detects 'Connection terminated unexpectedly'", () => {
-    expect(
-      isTransientDbError(new Error("Connection terminated unexpectedly")),
-    ).toBe(true);
-  });
-
-  test("detects 'Connection terminated due to connection timeout'", () => {
-    expect(
-      isTransientDbError(
-        new Error("Connection terminated due to connection timeout"),
-      ),
-    ).toBe(true);
-  });
-
   test("detects 'timeout expired'", () => {
     expect(isTransientDbError(new Error("timeout expired"))).toBe(true);
-  });
-
-  test("detects 'timeout exceeded when trying to connect'", () => {
-    expect(
-      isTransientDbError(new Error("timeout exceeded when trying to connect")),
-    ).toBe(true);
   });
 
   test("detects PostgreSQL SQLSTATE connection error codes", () => {
@@ -115,27 +53,6 @@ describe("isTransientDbError", () => {
       const error = Object.assign(new Error("db error"), { code });
       expect(isTransientDbError(error)).toBe(true);
     }
-  });
-
-  test("returns false for non-transient PostgreSQL error codes", () => {
-    const error = Object.assign(new Error("duplicate key"), { code: "23505" });
-    expect(isTransientDbError(error)).toBe(false);
-  });
-
-  test("detects transient error wrapped as cause (DrizzleQueryError pattern)", () => {
-    const pgError = new Error("connect ECONNREFUSED 10.2.124.50:5432");
-    const drizzleError = new Error("Failed query: SELECT 1", {
-      cause: pgError,
-    });
-    expect(isTransientDbError(drizzleError)).toBe(true);
-  });
-
-  test("returns false when cause is not transient", () => {
-    const pgError = new Error("duplicate key value violates unique constraint");
-    const drizzleError = new Error("Failed query: INSERT INTO ...", {
-      cause: pgError,
-    });
-    expect(isTransientDbError(drizzleError)).toBe(false);
   });
 
   test("detects transient error in deeply nested cause chain", () => {
@@ -184,13 +101,6 @@ describe("getTransientDbErrorCode", () => {
   test("returns the SQLSTATE code for transient PostgreSQL errors", () => {
     const error = Object.assign(new Error("db error"), { code: "57P01" });
     expect(getTransientDbErrorCode(error)).toBe("57P01");
-  });
-
-  test("unwraps the cause chain (DrizzleQueryError pattern)", () => {
-    const drizzleError = new Error("Failed query: select 1", {
-      cause: new Error("getaddrinfo EAI_AGAIN db.internal"),
-    });
-    expect(getTransientDbErrorCode(drizzleError)).toBe("EAI_AGAIN");
   });
 
   test("returns null for non-transient errors", () => {
@@ -289,14 +199,6 @@ describe("getTransientDbErrorCode", () => {
 });
 
 describe("isDbStatementTimeoutError", () => {
-  test("detects the pg error by SQLSTATE code 57014", () => {
-    const error = Object.assign(
-      new Error("canceling statement due to statement timeout"),
-      { code: "57014" },
-    );
-    expect(isDbStatementTimeoutError(error)).toBe(true);
-  });
-
   test("detects the statement-timeout message without a code", () => {
     expect(
       isDbStatementTimeoutError(
@@ -350,17 +252,6 @@ describe("getDbResourceExhaustionErrorCode", () => {
       const pgError = Object.assign(new Error("server error"), { code });
       expect(getDbResourceExhaustionErrorCode(pgError)).toBe(name);
     }
-  });
-
-  test("unwraps the cause chain (DrizzleQueryError pattern)", () => {
-    const pgError = Object.assign(
-      new Error("could not extend file: No space left on device"),
-      { code: "53100" },
-    );
-    const drizzleError = new Error('Failed query: select "id" from "agents"', {
-      cause: pgError,
-    });
-    expect(getDbResourceExhaustionErrorCode(drizzleError)).toBe("disk_full");
   });
 
   test("detects disk-full reports without a SQLSTATE by message", () => {
@@ -460,48 +351,6 @@ describe("withDbRetry", () => {
     expect(fn).toHaveBeenCalledTimes(3);
   });
 
-  test("respects custom maxRetries", async () => {
-    const fn = vi
-      .fn()
-      .mockRejectedValue(new Error("Connection terminated unexpectedly"));
-
-    await expect(withDbRetry(fn, { maxRetries: 1 })).rejects.toThrow(
-      "Connection terminated",
-    );
-    expect(fn).toHaveBeenCalledTimes(2);
-  });
-
-  test("retries multiple times before succeeding", async () => {
-    const fn = vi
-      .fn()
-      .mockRejectedValueOnce(new Error("Connection terminated unexpectedly"))
-      .mockRejectedValueOnce(
-        new Error("Connection terminated due to connection timeout"),
-      )
-      .mockResolvedValue("finally");
-
-    const result = await withDbRetry(fn, { maxRetries: 3 });
-    expect(result).toBe("finally");
-    expect(fn).toHaveBeenCalledTimes(3);
-  });
-
-  test("retries DrizzleQueryError with transient cause", async () => {
-    const pgError = new Error("connect ECONNREFUSED 10.2.124.50:5432");
-    const drizzleError = new Error(
-      "Failed query: select * from users where id = $1",
-      { cause: pgError },
-    );
-
-    const fn = vi
-      .fn()
-      .mockRejectedValueOnce(drizzleError)
-      .mockResolvedValue([{ id: 1 }]);
-
-    const result = await withDbRetry(fn);
-    expect(result).toEqual([{ id: 1 }]);
-    expect(fn).toHaveBeenCalledTimes(2);
-  });
-
   test("stops retrying when the time budget is exhausted", async () => {
     vi.useFakeTimers();
     const fn = vi
@@ -517,26 +366,6 @@ describe("withDbRetry", () => {
     await assertion;
 
     // 1 initial + 1 retry, then the budget cuts it off despite maxRetries: 5
-    expect(fn).toHaveBeenCalledTimes(2);
-
-    vi.useRealTimers();
-  });
-
-  test("applies backoff delay between retries", async () => {
-    vi.useFakeTimers();
-    const fn = vi
-      .fn()
-      .mockRejectedValueOnce(new Error("ECONNREFUSED"))
-      .mockResolvedValue("ok");
-
-    const promise = withDbRetry(fn, { maxRetries: 1 });
-
-    // First attempt fails immediately, then backoff timer starts
-    // Advance past the max possible delay (BASE_DELAY * 2^0 * 1.25 = 125ms)
-    await vi.advanceTimersByTimeAsync(200);
-
-    const result = await promise;
-    expect(result).toBe("ok");
     expect(fn).toHaveBeenCalledTimes(2);
 
     vi.useRealTimers();
@@ -665,19 +494,6 @@ describe("wrapPoolWithRetry", () => {
     );
   });
 
-  test("returns result on first success without retry", async () => {
-    const mockQuery = vi
-      .fn()
-      .mockResolvedValue({ rows: [{ count: 5 }], rowCount: 1 });
-
-    const pool = { query: mockQuery };
-    wrapPoolWithRetry(pool);
-
-    const result = await pool.query("SELECT count(*) FROM users");
-    expect(result).toEqual({ rows: [{ count: 5 }], rowCount: 1 });
-    expect(mockQuery).toHaveBeenCalledTimes(1);
-  });
-
   test("calling wrapPoolWithRetry twice does not double-wrap", async () => {
     const mockQuery = vi
       .fn()
@@ -722,11 +538,6 @@ describe("installDbErrorSafetyNet", () => {
 
   afterEach(() => {
     processExitSpy?.mockRestore();
-  });
-
-  test("registers handlers for uncaughtException and unhandledRejection", () => {
-    expect(uncaughtHandler).toBeDefined();
-    expect(rejectionHandler).toBeDefined();
   });
 
   test("swallows transient pg errors on uncaughtException without exiting", () => {

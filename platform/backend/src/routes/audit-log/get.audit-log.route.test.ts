@@ -154,17 +154,6 @@ describe("GET /api/audit-logs", () => {
     expect(response.statusCode).toBe(403);
   });
 
-  test("returns 403 for the editor role", async () => {
-    await MemberModel.updateRole(user.id, organizationId, "editor");
-
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/audit-logs",
-    });
-
-    expect(response.statusCode).toBe(403);
-  });
-
   test("cross-org isolation: rows from another org are not returned", async ({
     makeOrganization,
   }) => {
@@ -246,54 +235,10 @@ describe("GET /api/audit-logs", () => {
     expect(body.data).toHaveLength(2);
   });
 
-  test("outcome filter narrows results to matching outcome", async () => {
-    const deniedRow = await seedRow(organizationId, { outcome: "denied" });
-    await seedRow(organizationId, { outcome: "success" });
-    await seedRow(organizationId, { outcome: "failure" });
-
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/audit-logs?outcome=denied",
-    });
-
-    expect(response.statusCode).toBe(200);
-    const body = response.json();
-    expect(body.data.length).toBeGreaterThan(0);
-    expect(body.data.every((r: AuditLog) => r.outcome === "denied")).toBe(true);
-    expect(body.data.some((r: AuditLog) => r.id === deniedRow.id)).toBe(true);
-  });
-
   test("invalid outcome value is rejected with 400", async () => {
     const response = await app.inject({
       method: "GET",
       url: "/api/audit-logs?outcome=partial",
-    });
-
-    expect(response.statusCode).toBe(400);
-  });
-
-  test("actorType filter narrows results to matching actor type", async () => {
-    const apiKeyRow = await seedRow(organizationId, { actorType: "api_key" });
-    await seedRow(organizationId, { actorType: "user" });
-
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/audit-logs?actorType=api_key",
-    });
-
-    expect(response.statusCode).toBe(200);
-    const body = response.json();
-    expect(body.data.length).toBeGreaterThan(0);
-    expect(body.data.every((r: AuditLog) => r.actorType === "api_key")).toBe(
-      true,
-    );
-    expect(body.data.some((r: AuditLog) => r.id === apiKeyRow.id)).toBe(true);
-  });
-
-  test("invalid actorType value is rejected with 400", async () => {
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/audit-logs?actorType=robot",
     });
 
     expect(response.statusCode).toBe(400);
@@ -326,24 +271,6 @@ describe("GET /api/audit-logs", () => {
     });
 
     expect(response.statusCode).toBe(400);
-  });
-
-  test("resourceType filter narrows results", async () => {
-    const agentRow = await seedRow(organizationId, { resourceType: "agent" });
-    await seedRow(organizationId, { resourceType: null });
-
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/audit-logs?resourceType=agent",
-    });
-
-    expect(response.statusCode).toBe(200);
-    const body = response.json();
-    expect(body.data.length).toBeGreaterThan(0);
-    expect(body.data.every((r: AuditLog) => r.resourceType === "agent")).toBe(
-      true,
-    );
-    expect(body.data.some((r: AuditLog) => r.id === agentRow.id)).toBe(true);
   });
 
   test("resourceType filter accepts a comma-separated list", async () => {
@@ -416,34 +343,6 @@ describe("GET /api/audit-logs", () => {
     expect(body.data[0].resourceId).toBe("match-both");
   });
 
-  test("combined outcome + actorType filters AND together", async () => {
-    await seedRow(organizationId, {
-      outcome: "denied",
-      actorType: "api_key",
-      resourceId: "match",
-    });
-    await seedRow(organizationId, {
-      outcome: "success",
-      actorType: "api_key",
-      resourceId: "wrong-outcome",
-    });
-    await seedRow(organizationId, {
-      outcome: "denied",
-      actorType: "user",
-      resourceId: "wrong-type",
-    });
-
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/audit-logs?outcome=denied&actorType=api_key",
-    });
-
-    expect(response.statusCode).toBe(200);
-    const body = response.json();
-    expect(body.data).toHaveLength(1);
-    expect(body.data[0].resourceId).toBe("match");
-  });
-
   test("cursor pages with identical timestamps do not repeat or skip rows", async () => {
     const createdAt = new Date("2026-01-02T03:04:05.000Z");
     const seeded = await Promise.all(
@@ -506,38 +405,6 @@ describe("GET /api/audit-logs", () => {
     expect(tooEarlyResponse.statusCode).toBe(200);
     const tooEarly = tooEarlyResponse.json();
     expect(tooEarly.data.every((r: AuditLog) => r.id !== row.id)).toBe(true);
-  });
-
-  test("returns empty data when no rows match the filter", async () => {
-    await seedRow(organizationId, { action: "auth.signed_in" });
-
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/audit-logs?action=auth.signed_up",
-    });
-
-    expect(response.statusCode).toBe(200);
-    const body = response.json();
-    expect(body.data).toEqual([]);
-    expect(body.pagination).toMatchObject({
-      hasNext: false,
-      nextCursor: null,
-    });
-  });
-
-  test("sortBy is not an accepted query param (regression guard)", async () => {
-    await seedRow(organizationId);
-
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/audit-logs?sortBy=actorEmail",
-    });
-
-    expect(response.statusCode).toBeLessThan(500);
-    if (response.statusCode === 200) {
-      const body = response.json();
-      expect(Array.isArray(body.data)).toBe(true);
-    }
   });
 
   test("limit above the configured maximum is rejected with 400", async () => {

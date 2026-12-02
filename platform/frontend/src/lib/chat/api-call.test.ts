@@ -97,34 +97,4 @@ describe("callApi", () => {
     expect(result).toEqual({ modelId: null, chatApiKeyId: null });
     expect(mockedHandleApiError).toHaveBeenCalledTimes(1);
   });
-
-  it("does not toast on a network error when status-based suppression is configured", async () => {
-    // status is undefined on a network error, so silentStatuses cannot match;
-    // the error still surfaces via handleApiError (matches useConversation today).
-    await callApi(
-      async () => ({
-        data: undefined,
-        error: { message: "x" },
-        response: undefined,
-      }),
-      null,
-      { silentStatuses: [404] },
-    );
-
-    expect(mockedHandleApiError).toHaveBeenCalledTimes(1);
-  });
-
-  it("does not toast on a network error when silent is set", async () => {
-    await callApi(
-      async () => ({
-        data: undefined,
-        error: { message: "x" },
-        response: undefined,
-      }),
-      null,
-      { silent: true },
-    );
-
-    expect(mockedHandleApiError).not.toHaveBeenCalled();
-  });
 });

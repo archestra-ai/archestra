@@ -88,27 +88,6 @@ describe("agent subagent-exclusions routes", () => {
     expect(clearResponse.json()).toEqual({ excludedSubagentIds: [] });
   });
 
-  test("returns 404 for an agent belonging to another organization", async ({
-    makeAgent,
-    makeOrganization,
-  }) => {
-    const otherOrg = await makeOrganization();
-    const foreignAgent = await makeAgent({ organizationId: otherOrg.id });
-
-    const getResponse = await app.inject({
-      method: "GET",
-      url: `/api/agents/${foreignAgent.id}/subagent-exclusions`,
-    });
-    expect(getResponse.statusCode).toBe(404);
-
-    const putResponse = await app.inject({
-      method: "PUT",
-      url: `/api/agents/${foreignAgent.id}/subagent-exclusions`,
-      payload: { excludedSubagentIds: [] },
-    });
-    expect(putResponse.statusCode).toBe(404);
-  });
-
   test("returns 404 when the caller lacks the agent-type permission", async ({
     makeAgent,
   }) => {

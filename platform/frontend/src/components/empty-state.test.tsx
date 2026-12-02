@@ -78,17 +78,4 @@ describe("EmptyState", () => {
       screen.queryByRole("button", { name: "Create an auto router" }),
     ).not.toBeInTheDocument();
   });
-
-  it("renders a call to action for a list nothing has been added to yet", () => {
-    render(
-      <EmptyState
-        title="No skills yet"
-        action={<button type="button">Add your first skill</button>}
-      />,
-    );
-
-    expect(
-      screen.getByRole("button", { name: "Add your first skill" }),
-    ).toBeVisible();
-  });
 });

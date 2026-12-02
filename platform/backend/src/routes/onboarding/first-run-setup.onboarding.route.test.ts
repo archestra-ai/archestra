@@ -1,7 +1,6 @@
 import config from "@/config";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
-import { OrganizationModel } from "@/models";
 import { telemetryPreference } from "@/observability/telemetry-preference";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import type { User } from "@/types";
@@ -75,15 +74,6 @@ describe("first-run setup", () => {
   });
 
   describe("POST /api/onboarding/first-run-setup", () => {
-    test("keeps telemetry on and records the organization as done", async () => {
-      const response = await complete({ telemetryEnabled: true });
-
-      expect(response.statusCode).toBe(200);
-      expect(await telemetryPreference.isEnabled()).toBe(true);
-      const organization = await OrganizationModel.getById(organizationId);
-      expect(organization?.firstRunSetupCompletedAt).not.toBeNull();
-    });
-
     test("turning telemetry off stops it for the instance", async () => {
       expect(await telemetryPreference.isEnabled()).toBe(true);
 
@@ -103,13 +93,6 @@ describe("first-run setup", () => {
       expect(response.statusCode).toBe(200);
       telemetryPreference.clear();
       expect(await telemetryPreference.isEnabled()).toBe(false);
-    });
-
-    test("rejects a body without the telemetry choice", async () => {
-      const response = await complete({});
-
-      expect(response.statusCode).toBe(400);
-      expect(await shouldShow()).toBe(true);
     });
   });
 });

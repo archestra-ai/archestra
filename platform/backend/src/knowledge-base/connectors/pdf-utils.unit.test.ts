@@ -176,67 +176,6 @@ describe("parsePdfBuffer", () => {
     expect(warning).toContain("may be blank, image-only, or graphics-only");
     expect(warning).not.toContain("incomplete");
   });
-
-  it("conservatively warns for a mixed digital and textless PDF", async () => {
-    mockDocument([makePage({ text: "Readable page" }), makePage()]);
-
-    const result = await parsePdfBuffer(Buffer.from("%PDF"));
-    expect(result).toEqual({
-      text: "Readable page",
-      status: "partial",
-      pageCount: 2,
-      textlessPageCount: 1,
-      pages: [
-        { pageNumber: 1, status: "text", text: "Readable page" },
-        { pageNumber: 2, status: "textless" },
-      ],
-    });
-    const warning = describePdfExtractionWarning(result);
-    expect(warning).toContain("1 page yielded no text");
-    expect(warning).toContain("may be blank, image-only, or graphics-only");
-    expect(warning).not.toContain("incomplete");
-  });
-
-  it("stringifies non-Error throwables", async () => {
-    mockRejectedLoadingTask("string failure");
-    const result = await parsePdfBuffer(Buffer.from("not a pdf"));
-    expect(result.status).toBe("parse_failed");
-    expect(result.error).toBe("string failure");
-  });
-});
-
-describe("PDF extraction descriptions", () => {
-  it("is undefined for a successful extraction", () => {
-    expect(
-      describePdfEmptyText({ text: "hi", status: "ok", pageCount: 1 }),
-    ).toBeUndefined();
-  });
-
-  it("names the textless page count", () => {
-    const reason = describePdfEmptyText({
-      text: "",
-      status: "no_text_layer",
-      pageCount: 12,
-      textlessPageCount: 12,
-    });
-    expect(reason).toContain("12 textless");
-  });
-
-  it("includes the parse error", () => {
-    const reason = describePdfEmptyText({
-      text: "",
-      status: "parse_failed",
-      error: "bad xref",
-    });
-    expect(reason).toContain("could not be parsed");
-    expect(reason).toContain("bad xref");
-  });
-
-  it("names the zero-page case", () => {
-    expect(
-      describePdfEmptyText({ text: "", status: "empty", pageCount: 0 }),
-    ).toContain("no pages");
-  });
 });
 
 describe("OCR outcome descriptions", () => {

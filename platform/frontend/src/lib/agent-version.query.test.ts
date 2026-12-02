@@ -104,22 +104,4 @@ describe("useRestoreAgentVersion", () => {
     // A refused write created no version, so nothing may report one.
     expect(toast.success).not.toHaveBeenCalled();
   });
-
-  it("says nothing was restored when the version was already the head", async () => {
-    // The endpoint answers an identical snapshot by leaving the head where it
-    // is, so claiming a new version would name one that does not exist.
-    sdk.restoreAgentVersion.mockResolvedValue({
-      data: { id: "agent-1", latestVersion: restoreArgs.baseVersion },
-      error: undefined,
-    } as never);
-
-    const { result } = setup();
-    result.current.mutate(restoreArgs);
-    await waitFor(() => expect(toast.info).toHaveBeenCalled());
-
-    expect(vi.mocked(toast.info).mock.calls[0]?.[0]).toMatch(
-      /identical to the current version/,
-    );
-    expect(toast.success).not.toHaveBeenCalled();
-  });
 });

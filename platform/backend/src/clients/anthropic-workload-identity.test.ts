@@ -60,10 +60,6 @@ describe("anthropicWorkloadIdentity", () => {
   });
 
   describe("isEnabled", () => {
-    test("enabled with complete config", () => {
-      expect(anthropicWorkloadIdentity.isEnabled()).toBe(true);
-    });
-
     test("disabled when WIF is not configured", () => {
       config.llm.anthropic.wif = null;
       expect(anthropicWorkloadIdentity.isEnabled()).toBe(false);

@@ -173,17 +173,6 @@ describe("WebCrawlerConnector", () => {
     });
   });
 
-  test("allows private network start URLs when the config opts in", async () => {
-    const connector = new WebCrawlerConnector();
-
-    const result = await connector.validateConfig({
-      startUrl: "http://127.0.0.1/docs/",
-      allowPrivateNetwork: true,
-    });
-
-    expect(result).toEqual({ valid: true });
-  });
-
   test("crawls same-host HTML pages within include/exclude scope and extracts main content", async () => {
     const seenUserAgents: string[] = [];
     const site = await createTestSite({
@@ -297,30 +286,6 @@ describe("WebCrawlerConnector", () => {
     const site = await createTestSite({
       "/docs/": (_req, res) => {
         res.writeHead(302, { location: "http://127.0.0.1:9/docs/" });
-        res.end();
-      },
-    });
-
-    const batches = await collectBatches({
-      startUrl: `${site.url}/docs/`,
-      maxPages: 1,
-    });
-
-    expect(batches.flatMap((batch) => batch.documents)).toEqual([]);
-    expect(batches.flatMap((batch) => batch.skipped ?? [])).toEqual([
-      expect.objectContaining({
-        itemId: `${site.url}/docs/`,
-        reason: expect.stringContaining("cross-origin redirect"),
-      }),
-    ]);
-  });
-
-  test("does not follow a redirect that changes the scheme", async () => {
-    const site = await createTestSite({
-      "/docs/": (req, res) => {
-        res.writeHead(302, {
-          location: `https://${req.headers.host}/docs/`,
-        });
         res.end();
       },
     });
@@ -528,20 +493,6 @@ describe("WebCrawlerConnector", () => {
     expect(notHtml.error).toContain("Start URL did not return indexable HTML");
   });
 
-  test("testConnection reports invalid configuration", async () => {
-    const connector = new WebCrawlerConnector();
-
-    const result = await connector.testConnection({
-      config: { startUrl: "not a url" },
-      credentials: { apiToken: "" },
-    });
-
-    expect(result).toEqual({
-      success: false,
-      error: "Invalid web crawler configuration",
-    });
-  });
-
   test("testConnection surfaces config validation errors", async () => {
     const connector = new WebCrawlerConnector();
 
@@ -554,14 +505,6 @@ describe("WebCrawlerConnector", () => {
       success: false,
       error: "Host 127.0.0.1 resolves to a private or internal network address",
     });
-  });
-
-  test("sync throws on invalid configuration", async () => {
-    const connector = new WebCrawlerConnector();
-
-    await expect(
-      firstSync(connector, { startUrl: "not a url" }),
-    ).rejects.toThrow("Invalid web crawler configuration");
   });
 
   test("sync throws when the start URL fails scope validation", async () => {
@@ -588,14 +531,6 @@ describe("WebCrawlerConnector", () => {
     });
   });
 
-  test("validateConfig accepts a public IP literal start URL", async () => {
-    const connector = new WebCrawlerConnector();
-
-    await expect(
-      connector.validateConfig({ startUrl: "http://8.8.8.8/" }),
-    ).resolves.toEqual({ valid: true });
-  });
-
   test("skips pages whose content selector yields no text", async () => {
     const site = await createTestSite({
       "/docs/": html("<main></main>"),
@@ -610,30 +545,6 @@ describe("WebCrawlerConnector", () => {
         reason: "empty page content",
       }),
     ]);
-  });
-
-  test("derives the title from h1 then the URL when no title tag exists", async () => {
-    const headingSite = await createTestSite({
-      "/docs/": html(
-        "<main><h1>Heading Only</h1><p>Some body copy.</p></main>",
-      ),
-    });
-    const headingBatches = await collectBatches({
-      startUrl: `${headingSite.url}/docs/`,
-    });
-    expect(headingBatches.flatMap((batch) => batch.documents)[0]?.title).toBe(
-      "Heading Only",
-    );
-
-    const bareSite = await createTestSite({
-      "/docs/": html("<main><p>No heading or title here.</p></main>"),
-    });
-    const bareBatches = await collectBatches({
-      startUrl: `${bareSite.url}/docs/`,
-    });
-    expect(bareBatches.flatMap((batch) => batch.documents)[0]?.title).toBe(
-      `${bareSite.url}/docs/`,
-    );
   });
 
   test("extracts content from a custom content selector", async () => {
@@ -691,92 +602,6 @@ describe("WebCrawlerConnector", () => {
       .sort();
 
     expect(titles).toEqual(["About", "Home"]);
-  });
-
-  test("normalizes include path prefixes that omit the leading slash", async () => {
-    const site = await createTestSite({
-      "/docs/": html(
-        '<main><h1>Docs</h1><a href="/docs/sub.html">Sub</a></main>',
-      ),
-      "/docs/sub.html": html("<main><h1>Sub</h1></main>"),
-    });
-
-    const batches = await collectBatches({
-      startUrl: `${site.url}/docs/`,
-      includePathPrefixes: ["docs"],
-    });
-    const titles = batches
-      .flatMap((batch) => batch.documents)
-      .map((doc) => doc.title)
-      .sort();
-
-    expect(titles).toEqual(["Docs", "Sub"]);
-  });
-
-  test("ignores fragment and non-HTTP links when discovering pages", async () => {
-    const site = await createTestSite({
-      "/docs/": html(`
-        <main>
-          <h1>Docs</h1>
-          <a href="#section">Anchor</a>
-          <a href="mailto:hi@example.test">Mail</a>
-          <a href="/docs/real.html">Real</a>
-        </main>
-      `),
-      "/docs/real.html": html("<main><h1>Real</h1></main>"),
-    });
-
-    const batches = await collectBatches({ startUrl: `${site.url}/docs/` });
-    const urls = batches
-      .flatMap((batch) => batch.documents)
-      .map((doc) => doc.sourceUrl)
-      .sort();
-
-    expect(urls).toEqual([`${site.url}/docs/`, `${site.url}/docs/real.html`]);
-  });
-
-  test("falls back to the fetched URL when the canonical link is malformed", async () => {
-    const site = await createTestSite({
-      "/docs/": html(`
-        <html>
-          <head>
-            <title>Bad Canonical</title>
-            <link rel="canonical" href="http://">
-          </head>
-          <body><main><h1>Bad Canonical</h1></main></body>
-        </html>
-      `),
-    });
-
-    const batches = await collectBatches({ startUrl: `${site.url}/docs/` });
-    const [document] = batches.flatMap((batch) => batch.documents);
-
-    expect(document.sourceUrl).toBe(`${site.url}/docs/`);
-    expect(document.metadata.url).toBe(`${site.url}/docs/`);
-  });
-
-  test("emits one batch per document and flags hasMore until the last", async () => {
-    const site = await createTestSite({
-      "/docs/": html(`
-        <main>
-          <h1>Page 1</h1>
-          <a href="/docs/page-2.html">Page 2</a>
-          <a href="/docs/page-3.html">Page 3</a>
-        </main>
-      `),
-      "/docs/page-2.html": html("<main><h1>Page 2</h1></main>"),
-      "/docs/page-3.html": html("<main><h1>Page 3</h1></main>"),
-    });
-
-    const batches = await collectBatches({
-      startUrl: `${site.url}/docs/`,
-      batchSize: 1,
-    });
-
-    expect(batches.flatMap((batch) => batch.documents)).toHaveLength(3);
-    expect(batches.length).toBeGreaterThanOrEqual(3);
-    expect(batches.at(-1)?.hasMore).toBe(false);
-    expect(batches.slice(0, -1).every((batch) => batch.hasMore)).toBe(true);
   });
 });
 

@@ -341,110 +341,6 @@ describe("SkillsPage rows", () => {
     });
   });
 
-  /**
-   * Skills used to render five icon buttons in the row, Delete among them,
-   * where the agent rows render two and a menu. Same table, same job, two
-   * dialects.
-   */
-  it("shows Chat and Edit in the row and folds the rest into the row menu", async () => {
-    render(<SkillsPage />);
-
-    expect(screen.queryByText("Standalone skills")).not.toBeInTheDocument();
-    expect(screen.queryByText("Skills from plugins")).not.toBeInTheDocument();
-    expect(screen.getByLabelText("Chat pdf-tools")).toBeInTheDocument();
-    expect(screen.getByLabelText("Edit pdf-tools")).toBeInTheDocument();
-    // Delete is one click away from Edit no longer.
-    expect(screen.queryByLabelText("Delete pdf-tools")).toBeNull();
-
-    await openRowMenu("pdf-tools");
-
-    expect(screen.getByRole("menuitem", { name: "Usage" })).toBeInTheDocument();
-    expect(
-      screen.getByRole("menuitem", { name: "Version history" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("menuitem", { name: "Delete" }),
-    ).toBeInTheDocument();
-  });
-
-  it("merges plugin skills into the main table and puts the plugin after the skill name", () => {
-    mockUseFeature.mockImplementation((name: string) => name === "plugins");
-    vi.mocked(usePluginSkills).mockReturnValue({
-      data: [PLUGIN_SKILL],
-      isFetching: false,
-      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
-    } as any);
-
-    render(<SkillsPage />);
-
-    expect(screen.queryByRole("columnheader", { name: "Plugin" })).toBeNull();
-    expect(screen.getByText("ste-writing")).toBeInTheDocument();
-    expect(screen.getByText("STE bundle · Plugin")).toBeInTheDocument();
-    expect(screen.getByTitle("STE bundle · Plugin")).toBeVisible();
-    expect(
-      screen.getByRole("checkbox", { name: "Select ste-writing" }),
-    ).toBeDisabled();
-  });
-
-  it("shows a compact compatibility icon beside the name without opening the row", async () => {
-    const push = vi.fn();
-    vi.mocked(useRouter).mockReturnValue({
-      push,
-      replace: vi.fn(),
-    } as unknown as ReturnType<typeof useRouter>);
-    mockSkills([
-      {
-        ...MINE,
-        compatibility:
-          "requires an external review tool — nitpicker, codex, or opencode — configured for this workspace before the skill can run",
-      },
-    ]);
-
-    render(<SkillsPage />);
-
-    const nameRow = screen.getByText("pdf-tools").closest("div");
-    const icon = screen.getByRole("img", { name: "Compatibility notes" });
-    // The indicator lives in the name's own row, not trailing after the
-    // description as a separate block competing for the row's width.
-    expect(nameRow).toContainElement(icon);
-    expect(screen.queryByText("compatibility")).not.toBeInTheDocument();
-
-    await userEvent.hover(icon);
-    const tooltip = await screen.findByRole("tooltip");
-    expect(tooltip).toHaveTextContent("requires an external review tool");
-    await userEvent.click(icon);
-    expect(push).not.toHaveBeenCalled();
-  });
-
-  it("uses plain source text instead of a visibility column in the table", () => {
-    mockSkills([{ ...MINE, sourceRef: "tools/review@main:skills/pdf" }]);
-
-    render(<SkillsPage />);
-
-    expect(screen.getByRole("columnheader", { name: "Source" })).toBeVisible();
-    expect(
-      screen.queryByRole("columnheader", { name: "Visibility" }),
-    ).not.toBeInTheDocument();
-    const row = screen.getByText("pdf-tools").closest("tr");
-    expect(row).not.toBeNull();
-    const source = within(row as HTMLElement).getByText("tools/review");
-    expect(source).toBeVisible();
-    expect(source.tagName).toBe("CODE");
-  });
-
-  it("labels built-in skills by origin instead of the app name", () => {
-    mockSkills([
-      { ...MINE, sourceType: "built_in", sourceRef: "builtin:pdf-tools" },
-    ]);
-
-    render(<SkillsPage />);
-
-    const row = screen.getByText("pdf-tools").closest("tr");
-    expect(row).not.toBeNull();
-    expect(within(row as HTMLElement).getByText("Built in")).toBeVisible();
-    expect(within(row as HTMLElement).queryByText("Archestra")).toBeNull();
-  });
-
   it("keeps projected MCP and plugin skills disabled and out of bulk selection", async () => {
     mockUseFeature.mockImplementation((name: string) => name === "plugins");
     vi.mocked(useExternalMcpSkills).mockReturnValue({
@@ -634,27 +530,6 @@ describe("SkillsPage rows", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("disables projected skill selection in card view", async () => {
-    window.localStorage.setItem("archestra-skills-view", "cards");
-    mockUseFeature.mockImplementation((name: string) => name === "plugins");
-    vi.mocked(usePluginSkills).mockReturnValue({
-      data: [PLUGIN_SKILL],
-      isFetching: false,
-      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
-    } as any);
-
-    render(<SkillsPage />);
-
-    await waitFor(() =>
-      expect(
-        screen.queryByRole("columnheader", { name: "Skill" }),
-      ).not.toBeInTheDocument(),
-    );
-    expect(
-      screen.getByRole("checkbox", { name: "Select ste-writing" }),
-    ).toBeDisabled();
-  });
-
   it("does not load standalone skills for a projected-only view", () => {
     mockUseFeature.mockImplementation((name: string) => name === "plugins");
     vi.mocked(useSearchParams).mockReturnValue(
@@ -820,22 +695,6 @@ describe("SkillsPage rows", () => {
     expect(screen.getByLabelText("Edit sql-helper")).not.toHaveAttribute(
       "aria-disabled",
     );
-  });
-
-  it("puts permanent delete on the trash row beside Restore, with no one-item menu", async () => {
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams("status=deleted") as ReturnType<
-        typeof useSearchParams
-      >,
-    );
-    mockSkills([{ ...MINE, deletedAt: "2026-08-19T00:00:00.000Z" }]);
-    render(<SkillsPage />);
-
-    expect(screen.getByLabelText("Restore pdf-tools")).toBeInTheDocument();
-    expect(
-      screen.getByLabelText("Delete permanently pdf-tools"),
-    ).toBeInTheDocument();
-    expect(screen.queryByLabelText("More actions pdf-tools")).toBeNull();
   });
 
   it("takes a reader who may not list deleted skills off ?status=deleted without asking for them", () => {

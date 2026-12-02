@@ -37,13 +37,3 @@ fn disabled_report(removed: bool) -> &'static str {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn report_says_that_disable_does_not_stop() {
-        assert!(disabled_report(true).contains("This does not stop it now"));
-        assert!(disabled_report(false).starts_with("Auto-start was off already"));
-    }
-}

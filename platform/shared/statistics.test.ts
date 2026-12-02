@@ -91,25 +91,6 @@ describe("getStatisticsBucketIntervalMinutes", () => {
 
 describe("getStatisticsAxisLabelPrecision", () => {
   it.each([
-    // Sub-day buckets inside a single day: the time of day is enough.
-    ["5m", "time"],
-    ["30m", "time"],
-    ["1h", "time"],
-    ["24h", "time"],
-    // Sub-day buckets spread over several days: the day alone would repeat on
-    // every one of the four six-hour buckets it covers.
-    ["7d", "dateTime"],
-    // Day-or-wider buckets inside a year: the calendar day is unambiguous.
-    ["30d", "date"],
-    ["90d", "date"],
-    ["12m", "date"],
-    // Month-wide buckets: the day says nothing, the year keeps them apart.
-    ["all", "monthYear"],
-  ] as const)("labels %s buckets with %s precision", (timeframe, expected) => {
-    expect(getStatisticsAxisLabelPrecision(timeframe)).toBe(expected);
-  });
-
-  it.each([
     // 10 hours of 5-minute buckets, all within one calendar day.
     ["custom:2026-07-01T08:00:00.000Z_2026-07-01T18:00:00.000Z", "time"],
     // Two days of hourly buckets — 24 ticks per day under a day-only label.

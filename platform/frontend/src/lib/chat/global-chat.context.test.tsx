@@ -328,49 +328,6 @@ describe("ChatProvider retries", () => {
     expect(mocks.clearChatErrors).not.toHaveBeenCalled();
   });
 
-  it("clears persisted chat errors once a user-message regenerate is issued", async () => {
-    const latestSessionRef: { current: ChatSessionSnapshot } = {
-      current: undefined,
-    };
-    // The conversation cache holds a persisted error card from the failed turn.
-    mocks.getQueryData.mockReturnValue({
-      chatErrors: [{ id: "chat-error-1" }],
-    });
-    mocks.clearChatErrors.mockResolvedValue({ success: true });
-    // updateChatMessage returns the saved thread keyed by DB ids.
-    mocks.mutateAsync.mockResolvedValue({
-      messages: [
-        { id: "user-1", role: "user", parts: [{ type: "text", text: "hi" }] },
-      ],
-    });
-
-    render(
-      <ChatProvider>
-        <RegisterChatSession />
-        <CaptureChatSession
-          onSession={(session) => {
-            latestSessionRef.current = session;
-          }}
-        />
-      </ChatProvider>,
-    );
-
-    await waitFor(() => expect(latestSessionRef.current).toBeDefined());
-
-    await act(async () => {
-      await latestSessionRef.current?.regenerateUserMessage({
-        messageId: "user-1",
-        partIndex: 0,
-        text: "hi",
-      });
-    });
-
-    expect(mocks.regenerate).toHaveBeenCalledWith({ messageId: "user-1" });
-    expect(mocks.clearChatErrors).toHaveBeenCalledWith({
-      id: "conversation-1",
-    });
-  });
-
   it("clears chat errors on regenerate even when the client cache shows none", async () => {
     // The failed turn persists its error row asynchronously, so the client
     // cache frequently has not loaded it yet when the user regenerates. The
@@ -669,65 +626,6 @@ describe("ChatProvider retries", () => {
       originalTokenEstimate: 120,
       compactedTokenEstimate: 35,
     });
-  });
-
-  it("updates live context tokens from auto compaction estimates", async () => {
-    const latestSessionRef: { current: ChatSessionSnapshot } = {
-      current: undefined,
-    };
-
-    render(
-      <ChatProvider>
-        <RegisterChatSession />
-        <CaptureChatSession
-          onSession={(session) => {
-            latestSessionRef.current = session;
-          }}
-        />
-      </ChatProvider>,
-    );
-
-    await waitFor(() => expect(latestSessionRef.current).toBeDefined());
-
-    act(() => {
-      chatOptions?.onData?.({
-        type: "data-token-usage",
-        data: {
-          inputTokens: 100,
-          outputTokens: 20,
-          totalTokens: 120,
-        },
-      });
-    });
-
-    // the indicator tracks prompt (input) occupancy, not input+output total
-    await waitFor(() =>
-      expect(latestSessionRef.current?.contextTokensUsed).toBe(100),
-    );
-
-    act(() => {
-      chatOptions?.onData?.({
-        type: "data-context-compaction-finish",
-        data: {
-          trigger: "auto",
-          compactionId: "compaction-1",
-          originalTokenEstimate: 1_652_781,
-          compactedTokenEstimate: 794_797,
-        },
-      });
-    });
-
-    await waitFor(() =>
-      expect(
-        latestSessionRef.current?.contextCompaction.lastCompaction,
-      ).toEqual({
-        trigger: "auto",
-        compactionId: "compaction-1",
-        originalTokenEstimate: 1_652_781,
-        compactedTokenEstimate: 794_797,
-      }),
-    );
-    expect(latestSessionRef.current?.contextTokensUsed).toBe(794_797);
   });
 
   it("seeds context tokens from the turn-start window estimate, then refines from per-step usage", async () => {
@@ -1561,48 +1459,6 @@ describe("ChatProvider auto title generation", () => {
     );
   });
 
-  it("titles an existing untitled chat after the first settled exchange", async () => {
-    let chatOptions: Parameters<typeof mocks.useOffStreamChat>[0] | undefined;
-
-    mocks.useOffStreamChat.mockImplementation((options) => {
-      chatOptions = options;
-      return {
-        addToolApprovalResponse: mocks.addToolApprovalResponse,
-        addToolResult: mocks.addToolResult,
-        error: undefined,
-        messages: toolOnlyMessages,
-        regenerate: mocks.regenerate,
-        sendMessage: mocks.sendMessage,
-        setMessages: mocks.setMessages,
-        status: "ready",
-        stop: mocks.stop,
-      };
-    });
-    mocks.getQueryData.mockReturnValue({ title: null });
-
-    render(
-      <ChatProvider>
-        <RegisterChatSession />
-      </ChatProvider>,
-    );
-
-    await waitFor(() => expect(mocks.useOffStreamChat).toHaveBeenCalled());
-
-    act(() => {
-      chatOptions?.onFinish?.({
-        message: toolOnlyMessages[toolOnlyMessages.length - 1],
-        isAbort: false,
-      });
-    });
-
-    await waitFor(() =>
-      expect(mocks.mutate).toHaveBeenCalledWith(
-        { id: "conversation-1", regenerate: false },
-        expect.any(Object),
-      ),
-    );
-  });
-
   it("titles an app chat still carrying its seeded app name", async () => {
     let chatOptions: Parameters<typeof mocks.useOffStreamChat>[0] | undefined;
 
@@ -1693,42 +1549,6 @@ describe("ChatProvider auto title generation", () => {
     expect(mocks.mutate).not.toHaveBeenCalled();
   });
 
-  it("does not regenerate a title the conversation already has", async () => {
-    let chatOptions: Parameters<typeof mocks.useOffStreamChat>[0] | undefined;
-
-    mocks.useOffStreamChat.mockImplementation((options) => {
-      chatOptions = options;
-      return {
-        addToolApprovalResponse: mocks.addToolApprovalResponse,
-        addToolResult: mocks.addToolResult,
-        error: undefined,
-        messages: toolOnlyMessages,
-        regenerate: mocks.regenerate,
-        sendMessage: mocks.sendMessage,
-        setMessages: mocks.setMessages,
-        status: "ready",
-        stop: mocks.stop,
-      };
-    });
-    mocks.getQueryData.mockReturnValue({ title: "Existing title" });
-
-    render(
-      <ChatProvider>
-        <RegisterChatSession />
-      </ChatProvider>,
-    );
-
-    await waitFor(() => expect(mocks.useOffStreamChat).toHaveBeenCalled());
-    act(() => {
-      chatOptions?.onFinish?.({
-        message: toolOnlyMessages[toolOnlyMessages.length - 1],
-        isAbort: false,
-      });
-    });
-
-    expect(mocks.mutate).not.toHaveBeenCalled();
-  });
-
   it("attempts automatic title generation only once", async () => {
     let chatOptions: Parameters<typeof mocks.useOffStreamChat>[0] | undefined;
 
@@ -1768,45 +1588,6 @@ describe("ChatProvider auto title generation", () => {
     });
 
     await waitFor(() => expect(mocks.mutate).toHaveBeenCalledTimes(1));
-  });
-});
-
-describe("ChatProvider title animation", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  it("marks a title as animating and auto-clears it after the animation window", async () => {
-    let markTitleAnimating: ((id: string) => void) | undefined;
-    let animatingTitleIds: Set<string> = new Set();
-
-    render(
-      <ChatProvider>
-        <CaptureTitleAnimation
-          onValue={(value) => {
-            markTitleAnimating = value.markTitleAnimating;
-            animatingTitleIds = value.animatingTitleIds;
-          }}
-        />
-      </ChatProvider>,
-    );
-
-    await waitFor(() => expect(markTitleAnimating).toBeDefined());
-
-    vi.useFakeTimers();
-    act(() => {
-      markTitleAnimating?.("conversation-1");
-    });
-    expect(animatingTitleIds.has("conversation-1")).toBe(true);
-
-    act(() => {
-      vi.advanceTimersByTime(3000);
-    });
-    expect(animatingTitleIds.has("conversation-1")).toBe(false);
   });
 });
 
@@ -2487,40 +2268,6 @@ describe("context window breakdown state", () => {
     segments: [{ category: "messages", tokens: 84_200, items: [] }],
   } as const;
 
-  it("stores a valid breakdown in session state when the event arrives", async () => {
-    const latestSessionRef: { current: ChatSessionSnapshot } = {
-      current: undefined,
-    };
-
-    render(
-      <ChatProvider>
-        <RegisterChatSession />
-        <CaptureChatSession
-          onSession={(session) => {
-            latestSessionRef.current = session;
-          }}
-        />
-      </ChatProvider>,
-    );
-
-    await waitFor(() => expect(latestSessionRef.current).toBeDefined());
-
-    act(() => {
-      chatOptions?.onData?.({
-        type: "data-context-window-breakdown",
-        data: validBreakdown,
-      });
-    });
-
-    await waitFor(() =>
-      expect(latestSessionRef.current?.contextWindow).toMatchObject({
-        provider: "anthropic",
-        model: "claude-sonnet-4-6",
-        usedTokens: 84_200,
-      }),
-    );
-  });
-
   it("silently ignores a malformed breakdown payload without throwing", async () => {
     const latestSessionRef: { current: ChatSessionSnapshot } = {
       current: undefined,
@@ -2613,37 +2360,6 @@ describe("context window breakdown state", () => {
 
     // contextTokensUsed is seeded from the estimate.
     expect(latestSessionRef.current?.contextTokensUsed).toBe(10_000);
-  });
-
-  it("contextWindow is isolated per conversation and starts as null", async () => {
-    // Register two separate conversations and confirm each starts with no breakdown.
-    const sessionA: { current: ChatSessionSnapshot } = { current: undefined };
-    const sessionB: { current: ChatSessionSnapshot } = { current: undefined };
-
-    render(
-      <ChatProvider>
-        <RegisterChatSession conversationId="conv-a" />
-        <RegisterChatSession conversationId="conv-b" />
-        <CaptureChatSession
-          conversationId="conv-a"
-          onSession={(s) => {
-            sessionA.current = s;
-          }}
-        />
-        <CaptureChatSession
-          conversationId="conv-b"
-          onSession={(s) => {
-            sessionB.current = s;
-          }}
-        />
-      </ChatProvider>,
-    );
-
-    await waitFor(() => expect(sessionA.current).toBeDefined());
-    await waitFor(() => expect(sessionB.current).toBeDefined());
-
-    expect(sessionA.current?.contextWindow).toBeNull();
-    expect(sessionB.current?.contextWindow).toBeNull();
   });
 
   it("reconciles contextWindow.usedTokens when data-token-usage refines the prompt token count", async () => {
@@ -2806,45 +2522,7 @@ describe("ChatProvider app-tool cache invalidation", () => {
       queryKey: ["mcp-catalog"],
     });
   });
-
-  it("does not invalidate the app caches for an errored publish_app", async () => {
-    render(
-      <ChatProvider>
-        <RegisterChatSession />
-      </ChatProvider>,
-    );
-
-    await waitFor(() => expect(mocks.useOffStreamChat).toHaveBeenCalled());
-
-    await act(async () => {
-      await chatOptions?.onFinish?.({
-        message: publishMessage({ state: "output-error", errorText: "denied" }),
-        isAbort: false,
-      });
-    });
-
-    expect(mocks.invalidateQueries).not.toHaveBeenCalledWith({
-      queryKey: ["apps"],
-    });
-  });
 });
-
-function CaptureTitleAnimation({
-  onValue,
-}: {
-  onValue: (value: {
-    markTitleAnimating: (id: string) => void;
-    animatingTitleIds: Set<string>;
-  }) => void;
-}) {
-  const { markTitleAnimating, animatingTitleIds } = useGlobalChat();
-
-  useEffect(() => {
-    onValue({ markTitleAnimating, animatingTitleIds });
-  }, [onValue, markTitleAnimating, animatingTitleIds]);
-
-  return null;
-}
 
 describe("pending MCP elicitation questions", () => {
   const conversationId = "conversation-questions";

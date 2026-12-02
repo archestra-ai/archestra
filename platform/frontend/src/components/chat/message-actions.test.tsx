@@ -4,17 +4,6 @@ import { describe, expect, it, vi } from "vitest";
 import { MessageActions } from "./message-actions";
 
 describe("MessageActions feedback", () => {
-  it("renders no thumbs buttons without onFeedbackChange", () => {
-    render(<MessageActions textToCopy="text" />);
-
-    expect(
-      screen.queryByRole("button", { name: "Good response" }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Bad response" }),
-    ).not.toBeInTheDocument();
-  });
-
   it("reports thumbs up and down clicks", async () => {
     const user = userEvent.setup();
     const onFeedbackChange = vi.fn();

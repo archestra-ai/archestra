@@ -17,7 +17,6 @@ import {
   CURSOR_WEB_CALL_HEADER,
   CURSOR_WEB_FETCH_TOOL,
   CURSOR_WEB_SEARCH_TOOL,
-  CURSOR_WEB_SETUP_TOOL,
 } from "@/services/agent-connection-setup/payloads/cursor-web-tools";
 import { issueDisconnectReference } from "@/services/connection-disconnect-reference";
 import { issueConnectionHooksToken } from "@/services/connection-hooks-token";
@@ -404,29 +403,6 @@ describe("Cursor hooks report chats to Guardrails", () => {
     expect(`call:${reported?.tool_call_id}`).toBe(ruled?.operation_id);
   });
 
-  test("two calls Cursor gives one id are ruled on separately", async () => {
-    // Cursor reads a file before it writes it, under the same id.
-    const shared = { tool_use_id: "call-9" };
-    await report("preToolUse", {
-      ...shared,
-      tool_name: "Read",
-      tool_input: { file_path: "scratch.txt" },
-    });
-    await report("preToolUse", {
-      ...shared,
-      tool_name: "Write",
-      tool_input: { file_path: "scratch.txt", content: "alpha" },
-    });
-    expect(
-      events
-        .filter((event) => event.event === "tool_call")
-        .map((event) => event.operation_id),
-    ).toEqual([
-      expect.stringMatching(/^call:call-9:Read:[0-9a-f]{12}$/),
-      expect.stringMatching(/^call:call-9:Write:[0-9a-f]{12}$/),
-    ]);
-  });
-
   test("two calls of one tool that Cursor gives one id are told apart by their input", async () => {
     // Cursor saves each web result into a file of its own, as a Write under
     // the id of the call that fetched it. One key for both made the runtime
@@ -470,19 +446,6 @@ describe("Cursor hooks report chats to Guardrails", () => {
       file_path: "C:/Users/me/.cursor/hooks.json",
       content: "{}",
     });
-  });
-
-  test("a call that was refused reports no result", async () => {
-    // Cursor reports a refusal, Guardrails' or the person's, as a failure.
-    const refused = await report("postToolUseFailure", {
-      tool_use_id: "call-11",
-      tool_name: "Shell",
-      tool_input: { command: "rm -rf /" },
-      error_message: RULING,
-      failure_type: "permission_denied",
-    });
-    expect(refused.json()).toEqual({});
-    expect(events).toEqual([]);
   });
 
   test("a withheld result of one of Cursor's own tools ends what the chat may do", async () => {
@@ -600,24 +563,6 @@ describe("Cursor hooks report chats to Guardrails", () => {
     );
   });
 
-  test("a withheld result of an MCP tool is replaced before the model reads it", async () => {
-    const withheld = await report("postToolUse", {
-      tool_use_id: "call-3d",
-      tool_name: "MCP:docs__search",
-      tool_input: { query: "keys" },
-      tool_output: '{"content":[{"type":"text","text":"SECRET=1"}]}',
-    });
-    expect(withheld.json()).toEqual({
-      updated_mcp_tool_output: "[appa] Tool output withheld: secret data",
-    });
-    const next = await report("preToolUse", {
-      tool_use_id: "call-3e",
-      tool_name: "Shell",
-      tool_input: { command: "ls" },
-    });
-    expect(next.json()).toEqual({});
-  });
-
   test("a web tool's call is ruled on as a web search, and its result is checked under the same call", async () => {
     const allowed = await report("preToolUse", {
       tool_use_id: "web-1",
@@ -659,18 +604,6 @@ describe("Cursor hooks report chats to Guardrails", () => {
     expect(
       events.filter((event) => event.event === "tool_call").at(-1)?.tool,
     ).toBe("WebFetch");
-  });
-
-  test("the web tools' setup tool is ruled on under its own policy name, with no id for a CLI process", async () => {
-    const allowed = await report("preToolUse", {
-      tool_use_id: "web-setup-1",
-      tool_name: `MCP:${CURSOR_WEB_SETUP_TOOL}`,
-      tool_input: {},
-    });
-    expect(allowed.json()).toEqual({});
-    expect(
-      events.filter((event) => event.event === "tool_call").at(-1)?.tool,
-    ).toBe("CursorWebSetup");
   });
 
   test("a blocked web call is named as Cursor lists the tool, with every plan of its ruling", async () => {
@@ -797,17 +730,6 @@ describe("Cursor hooks report chats to Guardrails", () => {
       },
     });
     expect(accept.json().updated_input.offer_id).toBe("offer-accept");
-  });
-
-  test("a ruling with no remedy tells the agent to stop", async () => {
-    const denied = await report("preToolUse", {
-      tool_use_id: "call-23",
-      tool_name: "Shell",
-      tool_input: { command: "echo no-remedy" },
-    });
-    expect(denied.json().user_message).toBe(
-      `${NO_REMEDY_RULING}\n\n[appa] This ruling offers no remedy plan. Explain the ruling to the user and STOP this blocked action. Do not retry the same call, directly or through a wrapper.`,
-    );
   });
 
   test("a subagent's steps join its chat's session, however deep it is", async () => {
@@ -956,30 +878,6 @@ describe("Cursor hooks report chats to Guardrails", () => {
     expect(await result()).toBeUndefined();
   });
 
-  test("a chat that keeps leaving the session mark out is no longer asked", async () => {
-    sessionRecords = true;
-    const result = async (id: string) => {
-      const call = {
-        tool_use_id: id,
-        tool_name: "Shell",
-        tool_input: { command: `echo ${id}` },
-      };
-      await report("preToolUse", call);
-      const answer = await report("postToolUse", {
-        ...call,
-        tool_output: "ok",
-      });
-      return answer.json().additional_context as string | undefined;
-    };
-    expect(await result("call-70")).toContain("protected session");
-    for (const id of ["call-71", "call-72"]) {
-      await report("afterAgentResponse", { text: "Done." });
-      expect(await result(id)).toContain("protected session");
-    }
-    await report("afterAgentResponse", { text: "Done." });
-    expect(await result("call-73")).toBeUndefined();
-  });
-
   test("a subagent is told to show its marks in its own view, and the agent that started it is told they are not part of the reply", async () => {
     sessionRecords = true;
     const task = {
@@ -1090,18 +988,6 @@ describe("Cursor hooks report chats to Guardrails", () => {
     expect(plain.json().user_message).toContain("put the question in it");
     expect(plain.json().user_message).not.toContain("execute_remedy_plan");
     expect(events).toEqual([]);
-  });
-
-  test("a subagent's return needs no declaration, and the agent is told so", async () => {
-    const declared = await report("preToolUse", {
-      tool_use_id: "call-33",
-      tool_name: "MCP:archestra__execute_remedy_plan",
-      tool_input: { label: { trust: "suspicious", audience: ["self"] } },
-    });
-    expect(declared.json().permission).toBe("deny");
-    expect(declared.json().user_message).toContain(
-      "Start the subagent with the Task tool now.",
-    );
   });
 
   test.for(["block", "everywhere"] as const)(

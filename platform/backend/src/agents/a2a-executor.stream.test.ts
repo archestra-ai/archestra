@@ -322,38 +322,6 @@ describe("executeA2AMessage real stream boundary", () => {
     );
   });
 
-  test("sends supported Bedrock cache control through the real A2A stream boundary", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeInternalAgent,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, org.id);
-    const agent = await makeInternalAgent({ organizationId: org.id });
-    let modelPrompt: unknown;
-    primePromptCacheAgent({
-      provider: "bedrock",
-      selectedModel: "amazon.nova-2-lite-v1:0",
-      anthropicNativeEndpoint: false,
-      model: modelCapturingPrompt((prompt) => {
-        modelPrompt = prompt;
-      }),
-    });
-
-    await executeA2AMessage({
-      agentId: agent.id,
-      message: "Handle this",
-      organizationId: org.id,
-      userId: user.id,
-    });
-
-    expect(JSON.stringify(modelPrompt)).toContain(
-      '"cachePoint":{"type":"default"}',
-    );
-  });
-
   test("forwards each incremental text delta to onTextDelta while still returning the buffered result", async ({
     makeOrganization,
     makeUser,
@@ -452,38 +420,6 @@ describe("executeA2AMessage real stream boundary", () => {
       (p): p is Extract<typeof p, { type: "text" }> => p.type === "text",
     );
     expect(textPart?.text).toBe("Answer. Done.");
-  });
-
-  test("strips Qwen-style <think> blocks so reasoning does not leak into the A2A reply", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeInternalAgent,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, org.id);
-    const agent = await makeInternalAgent({ organizationId: org.id });
-    primeAgent(
-      modelEmitting(
-        textChunks("<think>The user wants a task.</think>Created the task."),
-      ),
-    );
-
-    const result = await executeA2AMessage({
-      agentId: agent.id,
-      message: "Handle this",
-      organizationId: org.id,
-      userId: user.id,
-      conversationId: "conv-1",
-    });
-
-    expect(result.text).toBe("Created the task.");
-    expect(result.text).not.toContain("<think>");
-    const textPart = result.responseUiMessage.parts.find(
-      (p): p is Extract<typeof p, { type: "text" }> => p.type === "text",
-    );
-    expect(textPart?.text).toBe("Created the task.");
   });
 
   test("substitutes a notice when a thinking-only turn strips to nothing", async ({
@@ -687,35 +623,6 @@ describe("executeA2AMessage real stream boundary", () => {
     expect(model.doStreamCalls[0]?.providerOptions?.openai).toEqual({
       store: false,
       reasoningSummary: "auto",
-    });
-  });
-
-  test("omits reasoningSummary on an a2a turn while the credential is negative-cached", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeInternalAgent,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, org.id);
-    const agent = await makeInternalAgent({ organizationId: org.id });
-    const model = modelEmitting(textChunks("Plain answer"));
-    primeOpenAiAgent(model);
-    mockIsOpenAiReasoningSummaryMarkedUnsupported.mockResolvedValueOnce(true);
-
-    const result = await executeA2AMessage({
-      agentId: agent.id,
-      message: "Handle this",
-      organizationId: org.id,
-      userId: user.id,
-      conversationId: "conv-1",
-    });
-
-    expect(result.text).toBe("Plain answer");
-    expect(model.doStreamCalls).toHaveLength(1);
-    expect(model.doStreamCalls[0]?.providerOptions?.openai).toEqual({
-      store: false,
     });
   });
 

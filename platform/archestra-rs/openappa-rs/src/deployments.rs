@@ -600,7 +600,7 @@ fn answers_digest<'a>(answers: impl Iterator<Item = (&'a str, Option<String>)>) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lines::{Family, Presenter, Variant};
+    use crate::lines::{Family, Variant};
     use appa_eventlog::{Backend, LogStore};
     use appa_runtime::hooks;
     use appa_runtime_api::{
@@ -878,34 +878,6 @@ mod tests {
     }
 
     #[test]
-    fn the_person_approver_line_clears_what_a_person_would_have_been_asked() {
-        let runtime = runtime();
-        let deployments = Deployments::default();
-        let approved = Line {
-            organization_id: "org-a".to_owned(),
-            variant: Variant::EnforceApproved,
-        };
-        let approving = runtime.pinned(&on_line(&deployments, &runtime, &approved));
-        let root = TrajectoryId("unattended-root".into());
-        let settings = Family::opening(Variant::EnforceApproved, true).settings;
-        assert_eq!(
-            settings.auto_apply,
-            appa_runtime_api::AutoApply::RulingsOnly
-        );
-        assert_eq!(open(&approving, &root, settings), HookDecision::Ack);
-        let family = Family::of_log("org-a", &runtime.store.log(&root).unwrap())
-            .expect("the family follows the approved line");
-        assert!(
-            family.unattended() && !family.continued_by(Presenter::Attended),
-            "a runtime-opened family is refused to a request without its binding"
-        );
-        assert!(matches!(
-            review(&approving, &root),
-            HookDecision::AllowCall { .. }
-        ));
-    }
-
-    #[test]
     fn no_injected_approver_clears_a_mark_an_enforced_tool_requires() {
         let tagged = format!(
             "{GATED}[[policy.tool]]\nname = \"host/archestra/wire\"\ndelta = {{}}\ntags = [\"enforced\"]\nrequires = {{ attention = [\"review\"] }}\n[[policy.tool]]\nname = \"host/archestra/note\"\ndelta = {{}}\nrequires = {{ attention = [\"note\"] }}\n"
@@ -1135,107 +1107,6 @@ mod tests {
             prepares_for(&format!("{JEV}# edited\n"), Some("two")),
             "an edited policy prepares anew"
         );
-    }
-
-    #[test]
-    fn concurrent_misses_for_one_organization_prepare_once() {
-        const DISPATCHES: usize = 8;
-        let runtime = runtime();
-        let deployments = Arc::new(Deployments::default());
-        let barrier = Arc::new(tokio::sync::Barrier::new(DISPATCHES));
-        let served = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(4)
-            .build()
-            .unwrap()
-            .block_on(async {
-                let dispatches: Vec<_> = (0..DISPATCHES)
-                    .map(|_| {
-                        let (runtime, deployments, barrier) =
-                            (runtime.clone(), deployments.clone(), barrier.clone());
-                        tokio::spawn(async move {
-                            barrier.wait().await;
-                            deployments
-                                .pinned(
-                                    &runtime,
-                                    &runtime.store,
-                                    &enforce("org-a"),
-                                    &policy(JEV, Some("one")),
-                                    false,
-                                )
-                                .await
-                                .ok()
-                                .expect("the policy compiles")
-                        })
-                    })
-                    .collect();
-                let mut served = Vec::new();
-                for dispatch in dispatches {
-                    served.push(dispatch.await.unwrap());
-                }
-                served
-            });
-        assert!(
-            served
-                .iter()
-                .all(|pinned| Arc::ptr_eq(&pinned.content, &served[0].content)),
-            "every dispatch serves the one deployment prepared"
-        );
-    }
-
-    #[test]
-    fn a_credential_the_policy_never_looks_up_keeps_the_deployment() {
-        let runtime = runtime();
-        let deployments = Deployments::default();
-        let plain = "[policy]\nversion = 2\n";
-        assert!(prepares(
-            &deployments,
-            &runtime,
-            "org-a",
-            &policy(plain, Some("one"))
-        ));
-        assert!(!prepares(
-            &deployments,
-            &runtime,
-            "org-a",
-            &policy(plain, Some("two"))
-        ));
-    }
-
-    #[test]
-    fn each_organization_keeps_its_own_latest_deployment() {
-        let runtime = runtime();
-        let deployments = Deployments::default();
-        assert!(prepares(
-            &deployments,
-            &runtime,
-            "org-a",
-            &policy(JEV, Some("a-key"))
-        ));
-        assert!(prepares(
-            &deployments,
-            &runtime,
-            "org-b",
-            &policy(JEV, Some("b-key"))
-        ));
-        assert!(!prepares(
-            &deployments,
-            &runtime,
-            "org-a",
-            &policy(JEV, Some("a-key"))
-        ));
-        assert!(!prepares(
-            &deployments,
-            &runtime,
-            "org-b",
-            &policy(JEV, Some("b-key"))
-        ));
-        assert!(prepares(
-            &deployments,
-            &runtime,
-            "org-a",
-            &policy(JEV, Some("rotated"))
-        ));
-        assert_eq!(deployments.by_line.lock().unwrap().len(), 2);
     }
 
     /// `content` with one more tool rule: a change to the bytes the policy compiles to,

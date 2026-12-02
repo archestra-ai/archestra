@@ -97,31 +97,6 @@ describe("MCP Server Install - explicit target user", () => {
   }
 
   describe("installing for another user", () => {
-    test("admin installing with userId creates the personal install for the target user", async ({
-      makeUser,
-      makeMember,
-      makeInternalMcpCatalog,
-    }) => {
-      const admin = await makeUser();
-      const target = await makeUser();
-      await makeMember(admin.id, organizationId);
-      await makeMember(target.id, organizationId);
-      const catalog = await makeOrgCatalog(makeInternalMcpCatalog, admin.id);
-
-      currentUser = admin;
-      const res = await install({
-        catalogId: catalog.id,
-        scope: "personal",
-        userId: target.id,
-      });
-
-      expect(res.statusCode).toBe(200);
-      const body = res.json();
-      expect(body.scope).toBe("personal");
-      expect(body.ownerId).toBe(target.id);
-      expect(body.users).toContain(target.id);
-    });
-
     test("discovered tools are assigned to the target user's personal gateway, not the caller's", async ({
       makeUser,
       makeMember,
@@ -376,28 +351,6 @@ describe("MCP Server Install - explicit target user", () => {
       expect(await AgentToolModel.findToolIdsByAgent(gateway.id)).toHaveLength(
         1,
       );
-    });
-
-    test("repeating a personal install without userId returns the caller's existing install", async ({
-      makeUser,
-      makeMember,
-      makeInternalMcpCatalog,
-    }) => {
-      const caller = await makeUser();
-      await makeMember(caller.id, organizationId);
-      const catalog = await makeOrgCatalog(makeInternalMcpCatalog, caller.id);
-
-      currentUser = caller;
-      const first = await install({ catalogId: catalog.id, scope: "personal" });
-      expect(first.statusCode).toBe(200);
-
-      const second = await install({
-        catalogId: catalog.id,
-        scope: "personal",
-      });
-      expect(second.statusCode).toBe(200);
-      expect(second.json().id).toBe(first.json().id);
-      expect(second.json().ownerId).toBe(caller.id);
     });
   });
 

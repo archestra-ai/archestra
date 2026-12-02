@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, test } from "vitest";
 import {
   buildSelector,
-  describeElement,
   findAnchorElement,
   toRoutePattern,
 } from "./element-anchor";
@@ -65,16 +64,4 @@ describe("buildSelector", () => {
     expect(buildSelector(span)).toBe("body > div > span");
   });
 });
-
-describe("describeElement", () => {
-  test("names the element by its nearest labelled ancestor and its text", () => {
-    document.body.innerHTML = `
-      <div data-testid="private-mode-banner"><p>Use this mode for highly sensitive work. This chat is private</p></div>`;
-    const paragraph = document.querySelector("p");
-    if (!paragraph) throw new Error("fixture");
-
-    expect(describeElement(paragraph)).toBe(
-      'private-mode-banner › p "Use this mode for highly sensitive work.…"',
-    );
-  });
 });

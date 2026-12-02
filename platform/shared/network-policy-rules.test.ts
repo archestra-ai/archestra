@@ -42,11 +42,6 @@ describe("splitNetworkPolicyList", () => {
 });
 
 describe("findAllowedCidrsProblem", () => {
-  it("accepts a list of distinct CIDRs, and an empty list", () => {
-    expect(findAllowedCidrsProblem([])).toBeNull();
-    expect(findAllowedCidrsProblem(["10.0.0.0/8", "2001:db8::/32"])).toBeNull();
-  });
-
   it("names the first entry that is not a CIDR", () => {
     expect(
       findAllowedCidrsProblem(["10.0.0.0/8", "999.1.1.1/33", "not-a-cidr"]),

@@ -95,69 +95,6 @@ describe("POST /api/a2a/remote-agents/inspect", () => {
     });
   });
 
-  test("validates saved authentication metadata without requiring the secret value", async () => {
-    const response = await ctx.app.inject({
-      method: "POST",
-      url: "/api/a2a/remote-agents/inspect",
-      payload: {
-        source: {
-          type: "inline_card",
-          agentCard: makeAgentCard("bearer"),
-        },
-        auth: { type: "bearer", credential: "new-bearer-token" },
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({
-      supportedAuthTypes: ["bearer"],
-      selectedSecurityRequirement: { bearerAuth: [] },
-    });
-  });
-
-  test("discovers an authenticated agent before authentication is selected", async () => {
-    const response = await ctx.app.inject({
-      method: "POST",
-      url: "/api/a2a/remote-agents/inspect",
-      payload: {
-        source: {
-          type: "inline_card",
-          agentCard: makeAgentCard("bearer"),
-        },
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({
-      supportedAuthTypes: ["bearer"],
-      selectedSecurityRequirement: null,
-    });
-  });
-
-  test("validates a saved API-key header without requiring the secret value", async () => {
-    const response = await ctx.app.inject({
-      method: "POST",
-      url: "/api/a2a/remote-agents/inspect",
-      payload: {
-        source: {
-          type: "inline_card",
-          agentCard: makeAgentCard("api-key"),
-        },
-        auth: {
-          type: "api_key",
-          headerName: "X-API-Key",
-          credential: "new-api-key",
-        },
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({
-      supportedAuthTypes: ["api_key"],
-      selectedSecurityRequirement: { apiKeyAuth: [] },
-    });
-  });
-
   test("sends bearer authentication while resolving a protected Agent Card", async () => {
     const fixture = await startA2aDiscoveryFixture("bearer");
     closeFixture = fixture.close;

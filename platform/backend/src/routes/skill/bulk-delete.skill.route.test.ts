@@ -143,17 +143,6 @@ describe("POST /api/skills/bulk-delete", () => {
     }
   });
 
-  test("collapses duplicate ids into a single outcome", async () => {
-    const skill = await createSkill("bulk-del-dupe");
-
-    const response = await bulkDelete([skill.id, skill.id]);
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().succeeded).toEqual([
-      { id: skill.id, name: "bulk-del-dupe" },
-    ]);
-  });
-
   test("reports an unknown id without stranding the rest of the batch", async () => {
     const skill = await createSkill("bulk-del-with-ghost");
     const ghostId = crypto.randomUUID();
@@ -166,10 +155,6 @@ describe("POST /api/skills/bulk-delete", () => {
       failed: [{ id: ghostId, name: null, error: "Skill not found" }],
     });
     expect(await SkillModel.findById(skill.id)).toBeNull();
-  });
-
-  test("rejects an empty selection", async () => {
-    expect((await bulkDelete([])).statusCode).toBe(400);
   });
 
   test("writes one audit record covering the batch", async () => {

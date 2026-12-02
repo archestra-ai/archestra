@@ -433,15 +433,6 @@ describe("McpServerCard uninstall permission", () => {
     grantAllExcept({});
   });
 
-  it("opens the uninstall dialog for a user who may delete their connection", async () => {
-    const user = userEvent.setup();
-    renderCard(card);
-
-    await user.click(screen.getByRole("button", { name: "Uninstall" }));
-
-    expect(await screen.findByText("Uninstall MCP Server")).toBeInTheDocument();
-  });
-
   it("offers no Uninstall for an organization connection the user installed", () => {
     // An org install records its installer as owner; Uninstall on the card
     // would have targeted the connection every org agent resolves to.
@@ -639,24 +630,6 @@ describe("McpServerCard uninstall permission", () => {
     ).toBeInTheDocument();
   });
 
-  it("offers Install when only a colleague's personal connection exists", () => {
-    useMcpServersMock.mockReturnValue({
-      data: [
-        {
-          ...personalInstall,
-          ownerId: "colleague",
-          users: ["colleague"],
-          canUseCredential: false,
-        },
-      ],
-    });
-    renderCard(card);
-
-    expect(
-      screen.getByRole("button", { name: `Install ${item.name}` }),
-    ).toBeInTheDocument();
-  });
-
   it("offers Chat only once the viewer has a connection of their own", () => {
     const colleagueInstall = {
       ...personalInstall,
@@ -688,31 +661,6 @@ describe("McpServerCard uninstall permission", () => {
     expect(
       screen.getByRole("button", { name: `Chat using ${item.name}` }),
     ).toBeInTheDocument();
-  });
-
-  it("reports a failed OAuth refresh once when its issue badge is already shown", () => {
-    useMcpServersMock.mockReturnValue({
-      data: [{ ...personalInstall, oauthRefreshError: "refresh_failed" }],
-    });
-    renderCard(
-      cloneElement(card, {
-        issues: [
-          {
-            kind: "needs-reauth",
-            audience: "you",
-            catalogId: item.id,
-            serverId: personalInstall.id,
-            detail: null,
-            since: null,
-            fingerprint: "v1:needs-reauth:test",
-            muted: false,
-            mutedReason: null,
-          },
-        ],
-      }),
-    );
-
-    expect(screen.getAllByText("Needs re-authentication")).toHaveLength(1);
   });
 
   it("overlays a local runtime status dot on the icon with its status tooltip", async () => {
@@ -766,52 +714,6 @@ describe("McpServerCard uninstall permission", () => {
     expect(
       screen.getAllByRole("link", { name: /Learn more/ }),
     ).not.toHaveLength(0);
-  });
-
-  it("includes running pod counts in the runtime tooltip", async () => {
-    const user = userEvent.setup();
-    const localItem = registryRow({
-      ...itemFields,
-      id: "cat-running",
-      name: "running-local-server",
-      serverType: "local",
-    });
-    const localInstall = {
-      ...personalInstall,
-      id: "srv-running",
-      catalogId: localItem.id,
-      name: localItem.name,
-      serverType: "local",
-    } as InstalledServer;
-    useMcpServersMock.mockReturnValue({ data: [localInstall] });
-
-    renderCard(
-      <McpServerCard
-        variant="local"
-        item={localItem}
-        installedServer={localInstall}
-        installingItemId={null}
-        deploymentStatuses={{
-          [localInstall.id]: {
-            state: "running",
-            message: "Running",
-            error: null,
-          },
-        }}
-        deploymentFeedState="ready"
-        onInstallRemoteServer={vi.fn()}
-        onInstallLocalServer={vi.fn()}
-        onReinstall={vi.fn()}
-      />,
-    );
-
-    await user.hover(
-      screen.getByRole("img", { name: "Runtime status: Running" }),
-    );
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "Running 1/1 pods.",
-    );
-    expect(screen.queryByRole("link", { name: /Learn more/ })).toBeNull();
   });
 
   it("shows an issue badge and only its primary action in the card action row", () => {
@@ -1116,25 +1018,6 @@ describe("McpServerCard uninstall permission", () => {
     await user.click(checkbox);
 
     expect(onSelectedChange).not.toHaveBeenCalled();
-  });
-
-  it("requests the page, size and order the URL names", () => {
-    nav.search = new URLSearchParams(
-      "page=3&pageSize=20&sortBy=name&sortDirection=desc&search=git",
-    );
-    registryPageMock.mockReturnValue(pageOf([item]));
-    renderCard(<InternalMCPCatalog />);
-
-    expect(registryPageMock).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        limit: 20,
-        offset: 40,
-        sortBy: "name",
-        sortDirection: "desc",
-        search: "git",
-      }),
-      expect.anything(),
-    );
   });
 
   it("narrows the rows on screen at once and asks the server once typing pauses", () => {

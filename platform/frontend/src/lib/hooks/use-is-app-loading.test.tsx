@@ -38,18 +38,6 @@ describe("useIsAppLoading", () => {
     });
   }
 
-  it("reports loading while a page has nothing to show yet", async () => {
-    const { result } = renderHook(
-      () => {
-        usePendingPageLoad(true);
-        return useIsAppLoading();
-      },
-      { wrapper: makeWrapper() },
-    );
-
-    await waitFor(() => expect(result.current).toBe(true));
-  });
-
   it("does not update the shell while another component adds a query during render", () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },

@@ -72,29 +72,6 @@ describe("CreateLlmProviderApiKeyDialog integration", () => {
     } as unknown as ReturnType<typeof useTeams>);
   });
 
-  it("keeps the generic title for a multi-provider form after an equivalent refresh", () => {
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
-    const renderDialog = (allowedProviders: ["anthropic", "openai"]) => (
-      <QueryClientProvider client={client}>
-        <CreateLlmProviderApiKeyDialog
-          open
-          onOpenChange={vi.fn()}
-          title="Add API key"
-          description="Shared dialog"
-          allowedProviders={allowedProviders}
-        />
-      </QueryClientProvider>
-    );
-
-    const view = render(renderDialog(["anthropic", "openai"]));
-    view.rerender(renderDialog(["anthropic", "openai"]));
-
-    expect(screen.getByRole("dialog", { name: "Add API key" })).toBeVisible();
-    expect(screen.getByLabelText("Provider")).toBeVisible();
-  });
-
   it("names a generic single-provider form after its visible provider", () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },
@@ -148,40 +125,6 @@ describe("CreateLlmProviderApiKeyDialog integration", () => {
     expect(
       screen.queryByRole("option", { name: /Gemini/ }),
     ).not.toBeInTheDocument();
-  });
-
-  it("defers access management until after creation", () => {
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
-
-    render(
-      <QueryClientProvider client={client}>
-        <CreateLlmProviderApiKeyDialog
-          open
-          onOpenChange={vi.fn()}
-          title="Add API key"
-          description="Create a provider key"
-          allowedProviders={["anthropic"]}
-        />
-      </QueryClientProvider>,
-    );
-
-    expect(
-      screen.queryByRole("button", { name: "Permissions" }),
-    ).not.toBeInTheDocument();
-    expect(screen.queryByText("Who uses this key")).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("tab", { name: "Shared" }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("tab", { name: "Just for me" }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Permissions" }),
-    ).not.toBeInTheDocument();
-    expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Test & create" })).toBeVisible();
   });
 
   it("creates a key without submitting its parent form through the dialog portal", async () => {

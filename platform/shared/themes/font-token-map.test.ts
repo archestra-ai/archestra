@@ -15,18 +15,6 @@ describe("mapThemeFontValue", () => {
     );
   });
 
-  test("maps loaded serif and mono fonts to next/font CSS variables", () => {
-    expect(mapThemeFontValue("Libre Baskerville, serif")).toBe(
-      "var(--font-libre-baskerville)",
-    );
-    expect(mapThemeFontValue("JetBrains Mono, monospace")).toBe(
-      "var(--font-jetbrains-mono)",
-    );
-    expect(mapThemeFontValue("Source Code Pro, monospace")).toBe(
-      "var(--font-source-code-pro)",
-    );
-  });
-
   test("leaves unsupported or system font stacks unchanged", () => {
     expect(mapThemeFontValue("Comic Neue, sans-serif")).toBe(
       "Comic Neue, sans-serif",

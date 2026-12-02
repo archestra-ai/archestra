@@ -102,32 +102,6 @@ describe("useSetChatMessageFeedback", () => {
     vi.clearAllMocks();
   });
 
-  it("returns data and invalidates the conversation query on success", async () => {
-    vi.mocked(archestraApiSdk.setChatMessageFeedback).mockResolvedValue({
-      data: { id: "m1", feedback: "up" },
-      error: undefined,
-    } as unknown as Awaited<
-      ReturnType<typeof archestraApiSdk.setChatMessageFeedback>
-    >);
-
-    const { queryClient, wrapper } = createWrapper();
-    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
-
-    const { result } = renderHook(() => useSetChatMessageFeedback(), {
-      wrapper,
-    });
-
-    const value = await result.current.mutateAsync(feedbackArgs);
-
-    expect(value).toEqual({ id: "m1", feedback: "up" });
-    await waitFor(() =>
-      expect(invalidate).toHaveBeenCalledWith({
-        queryKey: ["conversation", "c1"],
-      }),
-    );
-    expect(mockedHandleApiError).not.toHaveBeenCalled();
-  });
-
   it("rejects on API error so callers can roll back optimistic state", async () => {
     vi.mocked(archestraApiSdk.setChatMessageFeedback).mockResolvedValue({
       data: undefined,

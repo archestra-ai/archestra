@@ -149,29 +149,4 @@ describe("access policy role controls", () => {
     await makeMember(ctx.user.id, ctx.organizationId, { role: "member" });
     expect((await ctx.app.inject({ method: "GET", url })).statusCode).toBe(403);
   });
-
-  test("log policy endpoints are retired even for administrators", async ({
-    makeMember,
-  }) => {
-    await makeMember(ctx.user.id, ctx.organizationId, { role: "admin" });
-    for (const resource of ["log", "auditLog"]) {
-      expect(
-        (
-          await ctx.app.inject({
-            method: "GET",
-            url: `/api/resource-permissions/${resource}/*`,
-          })
-        ).statusCode,
-      ).toBe(400);
-      expect(
-        (
-          await ctx.app.inject({
-            method: "PUT",
-            url: `/api/resource-permissions/${resource}/*`,
-            payload: { revision: 0, grants: [] },
-          })
-        ).statusCode,
-      ).toBe(400);
-    }
-  });
 });

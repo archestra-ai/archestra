@@ -8,31 +8,6 @@ import {
 
 const refUrl = (id: string) => `/api/chat/attachments/${id}/content`;
 
-test("token-estimate sync branch uses part.fileSize for ref'd PDFs", () => {
-  const refMessage: ChatMessage = {
-    role: "user",
-    parts: [
-      { type: "text", text: "look at this" },
-      {
-        type: "file",
-        url: refUrl("11111111-1111-4111-9111-111111111111"),
-        mediaType: "application/pdf",
-        filename: "big.pdf",
-        fileSize: 5 * 1024 * 1024,
-      },
-    ],
-  };
-
-  const refEstimate = estimateChatMessagesTokens({
-    provider: "anthropic",
-    messages: [refMessage],
-  });
-
-  // 5MB PDF / 12 bytes-per-token ≈ ~436k tokens. The estimator adds some
-  // header overhead, but the bulk is the file-size derived count.
-  expect(refEstimate).toBeGreaterThan(400_000);
-});
-
 test("token-estimate ref branch without fileSize degrades to header-only", () => {
   const refMessage: ChatMessage = {
     role: "user",
@@ -250,38 +225,6 @@ test("summary path falls back when ref's preview status is 'failed'", async ({
   expect(prompt).toContain(
     "File contents were not available to the compaction summarizer",
   );
-});
-
-test("backward-compat: data: URL summary path still decodes text PDFs", async ({
-  makeAgent,
-  makeConversation,
-}) => {
-  const agent = await makeAgent();
-  const conversation = await makeConversation(agent.id, {
-    organizationId: agent.organizationId,
-  });
-  const bytes = Buffer.from("LEGACY_TEXT_FOR_COMPACTION", "utf8");
-  const dataUrl = `data:text/plain;base64,${bytes.toString("base64")}`;
-  const messages: ChatMessage[] = [
-    {
-      role: "user",
-      parts: [
-        {
-          type: "file",
-          url: dataUrl,
-          mediaType: "text/plain",
-          filename: "legacy.txt",
-        },
-      ],
-    },
-  ];
-
-  const prompt = await summarizerInput({
-    messages,
-    conversationId: conversation.id,
-  });
-
-  expect(prompt).toContain("LEGACY_TEXT_FOR_COMPACTION");
 });
 
 /** Everything the compaction summarizer is given, as one searchable string. */

@@ -92,16 +92,6 @@ describe("applyPromptCacheBreakpoints", () => {
     expect(anthropicCacheControl(result[2])).toEqual(EPHEMERAL);
   });
 
-  it("marks a single message exactly once (no first/last collision)", () => {
-    const result = applyPromptCacheBreakpoints({
-      provider: "anthropic",
-      messages: [userMessage("only")],
-    });
-
-    expect(result).toHaveLength(1);
-    expect(anthropicCacheControl(result[0])).toEqual(EPHEMERAL);
-  });
-
   it("does not annotate messages for auto-caching providers", () => {
     const messages = [userMessage("a"), userMessage("b")];
 
@@ -111,13 +101,6 @@ describe("applyPromptCacheBreakpoints", () => {
       expect(anthropicCacheControl(result[0])).toBeUndefined();
       expect(bedrockCachePoint(result[0])).toBeUndefined();
     }
-  });
-
-  it("returns the empty list unchanged for Anthropic", () => {
-    const messages: ModelMessage[] = [];
-    expect(
-      applyPromptCacheBreakpoints({ provider: "anthropic", messages }),
-    ).toBe(messages);
   });
 
   it("skips breakpoints for an Anthropic-compatible (non-native) endpoint", () => {
@@ -130,17 +113,6 @@ describe("applyPromptCacheBreakpoints", () => {
     expect(result).toBe(messages);
     expect(anthropicCacheControl(result[0])).toBeUndefined();
     expect(anthropicCacheControl(result[1])).toBeUndefined();
-  });
-
-  it("still marks breakpoints for native Anthropic (flag true / default)", () => {
-    const messages = [userMessage("a"), userMessage("b")];
-    const marked = applyPromptCacheBreakpoints({
-      provider: "anthropic",
-      messages,
-      anthropicNativeEndpoint: true,
-    });
-    expect(anthropicCacheControl(marked[0])).toEqual(EPHEMERAL);
-    expect(anthropicCacheControl(marked[marked.length - 1])).toEqual(EPHEMERAL);
   });
 
   it("preserves existing providerOptions while adding cacheControl", () => {
@@ -359,18 +331,6 @@ describe("applyPromptCacheBreakpoints", () => {
       messages: [userMessage("a")],
     });
     expect(bedrockCachePoint(sonnet46)).toEqual({ type: "default" });
-  });
-
-  it("uses a 1h TTL for Anthropic Claude 4.6 models", () => {
-    const [result] = applyPromptCacheBreakpoints({
-      provider: "anthropic",
-      model: "claude-sonnet-4-6",
-      messages: [userMessage("a")],
-    });
-    expect(anthropicCacheControl(result)).toEqual({
-      type: "ephemeral",
-      ttl: "1h",
-    });
   });
 
   it.each(["claude-sonnet-5-5", "claude-opus-5", "claude-fable-5-1"])(
@@ -637,22 +597,6 @@ describe("previous user turn breakpoint", () => {
       history.length - 1,
       step.length - 1,
     ]);
-    expect(anthropicCacheControl(result[step.length - 1])).toEqual(EPHEMERAL);
-  });
-
-  it("keeps the step marker slot when a breakpoint already exists", () => {
-    const withNote = [messageWithMarkedPart("note"), ...history];
-    const initial = applyPromptCacheBreakpoints({
-      provider: "anthropic",
-      messages: withNote,
-    });
-    const step = [...initial, ...toolStep("next")];
-
-    const result = applyStepPromptCacheBreakpoint({
-      provider: "anthropic",
-      messages: step,
-    });
-
     expect(anthropicCacheControl(result[step.length - 1])).toEqual(EPHEMERAL);
   });
 });

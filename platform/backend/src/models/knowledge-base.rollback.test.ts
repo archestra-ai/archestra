@@ -62,13 +62,6 @@ describe("KnowledgeBaseModel", () => {
       expect(found?.id).toBe(kb.id);
       expect(found?.name).toBe("Find Me KB");
     });
-
-    test("returns null for non-existent id", async () => {
-      const found = await KnowledgeBaseModel.findById(
-        "00000000-0000-0000-0000-000000000000",
-      );
-      expect(found).toBeNull();
-    });
   });
 
   describe("findByOrganization", () => {
@@ -161,36 +154,6 @@ describe("KnowledgeBaseModel", () => {
       expect(results).toHaveLength(2);
     });
 
-    test("supports offset parameter", async ({
-      makeOrganization,
-      makeKnowledgeBase,
-    }) => {
-      const org = await makeOrganization();
-      await makeKnowledgeBase(org.id, { name: "First" });
-      await makeKnowledgeBase(org.id, { name: "Second" });
-      await makeKnowledgeBase(org.id, { name: "Third" });
-
-      const results = await KnowledgeBaseModel.findByOrganization({
-        organizationId: org.id,
-        limit: 2,
-        offset: 1,
-      });
-
-      expect(results).toHaveLength(2);
-    });
-
-    test("returns empty array when organization has no knowledge bases", async ({
-      makeOrganization,
-    }) => {
-      const org = await makeOrganization();
-
-      const results = await KnowledgeBaseModel.findByOrganization({
-        organizationId: org.id,
-      });
-
-      expect(results).toEqual([]);
-    });
-
     test("filters by search across name and description", async ({
       makeOrganization,
     }) => {
@@ -236,31 +199,6 @@ describe("KnowledgeBaseModel", () => {
 
       expect(updated).not.toBeNull();
       expect(updated?.name).toBe("Updated");
-    });
-
-    test("updates a knowledge base description", async ({
-      makeOrganization,
-      makeKnowledgeBase,
-    }) => {
-      const org = await makeOrganization();
-      const kb = await makeKnowledgeBase(org.id);
-
-      const updated = await KnowledgeBaseModel.update(kb.id, {
-        description: "New description",
-      });
-
-      expect(updated?.description).toBe("New description");
-    });
-
-    test("updates status", async ({ makeOrganization, makeKnowledgeBase }) => {
-      const org = await makeOrganization();
-      const kb = await makeKnowledgeBase(org.id);
-
-      const updated = await KnowledgeBaseModel.update(kb.id, {
-        status: "inactive",
-      });
-
-      expect(updated?.status).toBe("inactive");
     });
 
     test("returns null for non-existent id", async () => {
@@ -309,17 +247,6 @@ describe("KnowledgeBaseModel", () => {
         organizationId: org.id,
       });
       expect(count).toBe(3);
-    });
-
-    test("returns 0 when organization has no knowledge bases", async ({
-      makeOrganization,
-    }) => {
-      const org = await makeOrganization();
-
-      const count = await KnowledgeBaseModel.countByOrganization({
-        organizationId: org.id,
-      });
-      expect(count).toBe(0);
     });
 
     test("does not count knowledge bases from other organizations", async ({

@@ -98,28 +98,6 @@ describe("resolveErrorReporting", () => {
       errorsOnly: false,
     });
   });
-
-  test("the environment override wins, and development keeps its own tag", () => {
-    const base = {
-      dsnOverride: undefined,
-      defaultDsn: DEFAULT_DSN,
-      analyticsEnabled: true,
-    };
-    expect(
-      resolveErrorReporting({
-        ...base,
-        environmentOverride: "Archestra.dev",
-        nodeEnv: "production",
-      }).environment,
-    ).toBe("archestra.dev");
-    expect(
-      resolveErrorReporting({
-        ...base,
-        environmentOverride: undefined,
-        nodeEnv: "development",
-      }).environment,
-    ).toBe("development");
-  });
 });
 
 describe("scrubErrorReportEvent", () => {

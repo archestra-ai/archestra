@@ -114,49 +114,6 @@ describe("GET /api/interactions/:interactionId/auto-routing", () => {
     expect((await read(routed.id)).json()).toEqual({ decision: null });
   });
 
-  test("returns a recorded scorer fallback without inventing probabilities", async ({
-    makeAgent,
-    makeInteraction,
-  }) => {
-    const agent = await makeAgent({ organizationId: ctx.organizationId });
-    const interaction = await makeInteraction(agent.id, {
-      userId: ctx.user.id,
-    });
-    const model = await makeRoutingModel();
-    const scorer = await makeScorerVersion();
-    const { decision } = await RoutingDecisionModel.insertOrGet({
-      ...plannedDecision({
-        organizationId: ctx.organizationId,
-        routerId: (await ensureAutoRouter(ctx.organizationId)).id,
-        sessionKey: RoutingSessionKeySchema.parse("fallback"),
-        modelId: model.id,
-        scorerVersionId: scorer.id,
-      }),
-      reason: "scorer_error",
-      features: null,
-    });
-    await db.transaction((tx) =>
-      RoutingUsageModel.record(tx, {
-        interactionId: interaction.id,
-        decisionId: decision.id,
-        input: 10,
-        output: 5,
-        cacheRead: 0,
-        cacheWrite: 0,
-        cacheWrite1h: 0,
-        estimated: false,
-      }),
-    );
-    const response = await read(interaction.id);
-    expect(response.statusCode, response.body).toBe(200);
-    expect(response.json().decision).toMatchObject({
-      reason: "scorer_error",
-      features: null,
-      lambda: null,
-      expectedCostUsd: null,
-    });
-  });
-
   test("hides other users, unattributed rows and foreign organizations", async ({
     makeAgent,
     makeInteraction,

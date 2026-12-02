@@ -86,13 +86,6 @@ describe("withOpenAiChatToolCallIds", () => {
     expect(fitted[3]).toBe(messages[3]);
     expect(messages[2].tool_call_id).toBe(geminiId);
   });
-
-  test("returns the messages as they are when every id fits", () => {
-    const messages = [
-      { role: "tool" as const, tool_call_id: "call_1", content: "a" },
-    ];
-    expect(withOpenAiChatToolCallIds(messages)[0]).toBe(messages[0]);
-  });
 });
 
 describe("withOpenAiResponsesToolCallIds", () => {

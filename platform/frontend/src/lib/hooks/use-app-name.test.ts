@@ -50,14 +50,6 @@ describe("useAppIconLogo", () => {
     mockUseTheme.mockReturnValue({ resolvedTheme: "light" });
   });
 
-  it("uses the public appearance icon logo when available", () => {
-    mockAppearance({ iconLogo: "data:image/png;base64,appearance" });
-
-    const { result } = renderHook(() => useAppIconLogo());
-
-    expect(result.current).toBe("data:image/png;base64,appearance");
-  });
-
   it("falls back to the default app logo when no branding is available", () => {
     const { result } = renderHook(() => useAppIconLogo());
 

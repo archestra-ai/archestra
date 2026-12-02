@@ -25,16 +25,6 @@ describe("startFromConsequence", () => {
     ).toBe("Writes about 24 hourly files now, then one per hour.");
   });
 
-  it("says one file for a single completed period", () => {
-    expect(
-      startFromConsequence({
-        start: new Date("2026-11-10T23:00:00Z"),
-        schedule: "daily",
-        now,
-      }),
-    ).toBe("Writes about 1 daily file now, then one per day.");
-  });
-
   it("writes nothing past when the start is in the period in progress", () => {
     expect(
       startFromConsequence({

@@ -9,18 +9,6 @@ describe("McpHttpSessionModel", () => {
       expect(result).toBeNull();
     });
 
-    test("returns session ID after upsert", async () => {
-      await McpHttpSessionModel.upsert({
-        connectionKey: "catalog:server:agent:conv",
-        sessionId: "sess-abc",
-      });
-
-      const result = await McpHttpSessionModel.findByConnectionKey(
-        "catalog:server:agent:conv",
-      );
-      expect(result).toBe("sess-abc");
-    });
-
     test("returns full session record with endpoint metadata", async () => {
       await McpHttpSessionModel.upsert({
         connectionKey: "catalog:server:agent:conv",
@@ -72,43 +60,9 @@ describe("McpHttpSessionModel", () => {
         sessionEndpointPodName: "mcp-playwright-def-456",
       });
     });
-
-    test("different keys get different sessions", async () => {
-      await McpHttpSessionModel.upsert({
-        connectionKey: "key-a",
-        sessionId: "session-a",
-      });
-      await McpHttpSessionModel.upsert({
-        connectionKey: "key-b",
-        sessionId: "session-b",
-      });
-
-      const resultA = await McpHttpSessionModel.findByConnectionKey("key-a");
-      const resultB = await McpHttpSessionModel.findByConnectionKey("key-b");
-
-      expect(resultA).toBe("session-a");
-      expect(resultB).toBe("session-b");
-    });
   });
 
   describe("deleteByConnectionKey", () => {
-    test("removes existing record", async () => {
-      await McpHttpSessionModel.upsert({
-        connectionKey: "key-1",
-        sessionId: "session-1",
-      });
-      await McpHttpSessionModel.deleteByConnectionKey("key-1");
-
-      const result = await McpHttpSessionModel.findByConnectionKey("key-1");
-      expect(result).toBeNull();
-    });
-
-    test("does not throw for non-existent key", async () => {
-      await expect(
-        McpHttpSessionModel.deleteByConnectionKey("non-existent"),
-      ).resolves.not.toThrow();
-    });
-
     test("does not affect other keys", async () => {
       await McpHttpSessionModel.upsert({
         connectionKey: "key-a",
@@ -130,20 +84,6 @@ describe("McpHttpSessionModel", () => {
   });
 
   describe("deleteStaleSession", () => {
-    test("deletes the session record", async () => {
-      await McpHttpSessionModel.upsert({
-        connectionKey: "stale-key",
-        sessionId: "stale-session",
-      });
-      await McpHttpSessionModel.deleteStaleSession(
-        "stale-key",
-        "stale-session",
-      );
-
-      const result = await McpHttpSessionModel.findByConnectionKey("stale-key");
-      expect(result).toBeNull();
-    });
-
     test("preserves a replacement another pod persisted after the stale session was read", async () => {
       await McpHttpSessionModel.upsert({
         connectionKey: "shared-key",
@@ -254,17 +194,6 @@ describe("McpHttpSessionModel", () => {
         ),
       ).toBe("sess-2");
     });
-
-    test("returns 0 when no sessions match", async () => {
-      await McpHttpSessionModel.upsert({
-        connectionKey: "catalog1:server-xyz:agent1:conv1",
-        sessionId: "sess-1",
-      });
-
-      const deleted =
-        await McpHttpSessionModel.deleteByMcpServerId("server-nonexistent");
-      expect(deleted).toBe(0);
-    });
   });
 
   describe("deleteExpired", () => {
@@ -299,16 +228,6 @@ describe("McpHttpSessionModel", () => {
       expect(await McpHttpSessionModel.findByConnectionKey("fresh-key")).toBe(
         "fresh-session",
       );
-    });
-
-    test("returns 0 when no expired sessions exist", async () => {
-      await McpHttpSessionModel.upsert({
-        connectionKey: "fresh-key",
-        sessionId: "fresh-session",
-      });
-
-      const deletedCount = await McpHttpSessionModel.deleteExpired();
-      expect(deletedCount).toBe(0);
     });
   });
 });

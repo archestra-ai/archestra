@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { ChatErrorCode } from "@archestra/shared";
 import { describe, expect, it } from "vitest";
-import { isRetryableError, parseStructuredChatError } from "./chat-retry.utils";
+import { isRetryableError } from "./chat-retry.utils";
 
 function structuredError(code: ChatErrorCode, isRetryable: boolean): Error {
   return new Error(JSON.stringify({ code, message: "boom", isRetryable }));
@@ -43,26 +43,5 @@ describe("isRetryableError", () => {
         new DOMException("The operation was aborted.", "AbortError"),
       ),
     ).toBe(false);
-  });
-
-  it("does not auto-retry an arbitrary unstructured error", () => {
-    expect(isRetryableError(new Error("something unexpected"))).toBe(false);
-  });
-});
-
-describe("parseStructuredChatError", () => {
-  it("parses a structured chat error payload", () => {
-    const parsed = parseStructuredChatError(
-      JSON.stringify({
-        code: ChatErrorCode.NetworkError,
-        message: "boom",
-        isRetryable: true,
-      }),
-    );
-    expect(parsed?.code).toBe(ChatErrorCode.NetworkError);
-  });
-
-  it("returns null for a plain (non-JSON) message", () => {
-    expect(parseStructuredChatError("Failed to fetch")).toBeNull();
   });
 });

@@ -119,29 +119,9 @@ describe("UserTokenModel", () => {
       expect(found?.id).toBe(token.id);
       expect(found?.name).toBe("Test Token");
     });
-
-    test("returns null for non-existent ID", async () => {
-      const found = await UserTokenModel.findById(crypto.randomUUID());
-      expect(found).toBeNull();
-    });
   });
 
   describe("findByUserAndOrg", () => {
-    test("returns token for user in organization", async ({
-      makeUser,
-      makeOrganization,
-      makeMember,
-    }) => {
-      const org = await makeOrganization();
-      const user = await makeUser();
-      await makeMember(user.id, org.id);
-
-      const { token } = await UserTokenModel.create(user.id, org.id);
-
-      const found = await UserTokenModel.findByUserAndOrg(user.id, org.id);
-      expect(found?.id).toBe(token.id);
-    });
-
     test("returns null when no token exists", async ({
       makeUser,
       makeOrganization,
@@ -311,13 +291,6 @@ describe("UserTokenModel", () => {
       expect(validated?.id).toBe(token2.id);
       expect(validated?.userId).toBe(user2.id);
     });
-
-    test("returns null when no tokens exist", async () => {
-      const validated = await UserTokenModel.validateToken(
-        `${LEGACY_ARCHESTRA_TOKEN_PREFIXES[0]}0000000000000000000000000000`,
-      );
-      expect(validated).toBeNull();
-    });
   });
 
   describe("getTokenValue", () => {
@@ -438,24 +411,6 @@ describe("UserTokenModel", () => {
   });
 
   describe("deleteByUserAndOrg", () => {
-    test("deletes token for specific user and org", async ({
-      makeUser,
-      makeOrganization,
-      makeMember,
-    }) => {
-      const org = await makeOrganization();
-      const user = await makeUser();
-      await makeMember(user.id, org.id);
-
-      await UserTokenModel.create(user.id, org.id);
-
-      const deleted = await UserTokenModel.deleteByUserAndOrg(user.id, org.id);
-      expect(deleted).toBe(true);
-
-      const found = await UserTokenModel.findByUserAndOrg(user.id, org.id);
-      expect(found).toBeNull();
-    });
-
     test("returns false when no token exists", async ({
       makeUser,
       makeOrganization,

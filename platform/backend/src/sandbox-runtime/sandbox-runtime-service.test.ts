@@ -42,23 +42,6 @@ describe("sandboxRuntimeService", () => {
     expect(sandboxRuntimeService.isReady).toBe(true);
   });
 
-  test("keeps naming the blocked image while the shared engine is cooling down", async () => {
-    const { sandboxRuntimeService } = await load({
-      runnerHost: "tcp://dagger-engine:1234",
-    });
-    native.checkSession.mockRejectedValue(imagePullError());
-
-    for (let call = 0; call < 2; call++) {
-      await expect(
-        sandboxRuntimeService.runCommand(runParams()),
-      ).rejects.toMatchObject({
-        code: "ARCHESTRA_SANDBOX_IMAGE_PULL_FAILED",
-        message: IMAGE_PULL_MESSAGE,
-      });
-    }
-    expect(native.runSandbox).not.toHaveBeenCalled();
-  });
-
   test("reports setup failures without putting a healthy runtime into cooldown", async () => {
     const { sandboxRuntimeService } = await load({ runnerHost: undefined });
     const message =

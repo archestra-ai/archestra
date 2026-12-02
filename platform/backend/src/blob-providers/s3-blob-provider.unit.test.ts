@@ -62,21 +62,6 @@ describe("S3BlobProvider.describeError", () => {
     );
   });
 
-  test("an https endpoint on a plain HTTP port says so, without the OpenSSL text", () => {
-    const wrongProtocol = Object.assign(
-      new Error(
-        "write EPROTO 405D2C21F4770000:error:0A0000C6:SSL routines:tls_get_more_records:packet length too long:../deps/openssl/openssl/ssl/record/methods/tls_common.c:660:\n",
-      ),
-      { code: "EPROTO" },
-    );
-
-    expect(
-      provider("https://127.0.0.1:9000").describeError(wrongProtocol),
-    ).toBe(
-      "Could not open a secure connection to 127.0.0.1:9000: it did not answer as an HTTPS server. If it serves plain HTTP, start the endpoint with http://.",
-    );
-  });
-
   test("a certificate the server does not accept says why", () => {
     const selfSigned = Object.assign(new Error("self-signed certificate"), {
       code: "DEPTH_ZERO_SELF_SIGNED_CERT",

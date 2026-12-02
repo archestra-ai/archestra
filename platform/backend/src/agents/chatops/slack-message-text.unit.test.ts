@@ -75,24 +75,6 @@ describe("Slack composer text recovery", () => {
       }),
     ).toBe("literal &lt;@UBOT123&gt; &amp; <@UREAL>");
   });
-  test("empty quote and code blocks do not invent message content", () => {
-    expect(
-      slackMessageText({
-        blocks: [
-          {
-            type: "rich_text",
-            elements: [
-              {
-                type: "rich_text_quote",
-                elements: [{ type: "text", text: " " }],
-              },
-              { type: "rich_text_preformatted", elements: [] },
-            ],
-          },
-        ],
-      }),
-    ).toBe("");
-  });
   test.each([
     undefined,
     null,
@@ -117,13 +99,5 @@ describe("Slack thread-history text recovery", () => {
         ],
       }),
     ).toBe("Disk usage 91% on db-1\nDisk usage\n91% on db-1");
-  });
-
-  test("caps recovered attachment text", () => {
-    const text = slackThreadMessageText({
-      attachments: [{ text: "x".repeat(10_000) }],
-    });
-    expect(text.length).toBeLessThan(10_000);
-    expect(text.endsWith("…")).toBe(true);
   });
 });

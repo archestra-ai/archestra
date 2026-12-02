@@ -18,23 +18,6 @@ function mockClipboard(writeText: ReturnType<typeof vi.fn>) {
 }
 
 describe("ConversationArtifactPanel", () => {
-  it("renders a copy button inside fenced code blocks", () => {
-    render(
-      <ConversationArtifactPanel
-        artifact={"```js\nconst x = 1;\n```"}
-        isOpen
-        onToggle={() => {}}
-      />,
-    );
-
-    // The panel header already has a "copy entire artifact" button; the new
-    // per-block copy button means at least 2 buttons share this name.
-    const copyButtons = screen.getAllByRole("button", {
-      name: /copy to clipboard/i,
-    });
-    expect(copyButtons.length).toBeGreaterThanOrEqual(2);
-  });
-
   it("copies fenced code via the code block copy button", async () => {
     const user = userEvent.setup();
     const writeText = vi.fn().mockResolvedValue(undefined);

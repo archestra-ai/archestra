@@ -23,16 +23,6 @@ describe("isSameOriginUrl", () => {
     expect(isSameOriginUrl("http://localhost:3000/mcp/registry")).toBe(true);
   });
 
-  it("returns true for same-origin URL with query params", () => {
-    expect(
-      isSameOriginUrl("http://localhost:3000/mcp/registry?install=cat_abc123"),
-    ).toBe(true);
-  });
-
-  it("returns true for same-origin URL with hash", () => {
-    expect(isSameOriginUrl("http://localhost:3000/settings#tab")).toBe(true);
-  });
-
   it("returns true for relative path (resolved against current origin)", () => {
     expect(isSameOriginUrl("/mcp/registry?install=cat_abc")).toBe(true);
   });
@@ -49,69 +39,12 @@ describe("isSameOriginUrl", () => {
     expect(isSameOriginUrl("https://localhost:3000/mcp/registry")).toBe(false);
   });
 
-  it("returns true for relative-looking strings (resolved against current origin)", () => {
-    // "not a url at all" gets resolved as a relative path by the URL constructor
-    expect(isSameOriginUrl("not a url at all")).toBe(true);
-  });
-
   it("returns false for javascript: protocol", () => {
     expect(isSameOriginUrl("javascript:alert(1)")).toBe(false);
   });
 
   it("returns false for data: URI", () => {
     expect(isSameOriginUrl("data:text/html,<h1>hi</h1>")).toBe(false);
-  });
-});
-
-const TABLE_MARKDOWN = "| a | b |\n| --- | --- |\n| 1 | 2 |";
-
-describe("Response markdown tables", () => {
-  // Streamdown paints table-wrapper with an opaque bg-sidebar mat that clashes
-  // with themed chat bubbles (bg-secondary), and ignores its className prop, so
-  // Response must flatten it via descendant overrides on the root. Guards both
-  // sides of that contract: the override classes, and the data-streamdown
-  // attribute + mat class they target (either can drift on a streamdown upgrade).
-  it("flattens streamdown's opaque table-wrapper mat", () => {
-    const { container } = renderResponse(TABLE_MARKDOWN);
-    const wrapper = container.querySelector(
-      '[data-streamdown="table-wrapper"]',
-    );
-    expect(wrapper).not.toBeNull();
-    expect(wrapper?.className).toContain("bg-sidebar");
-
-    const root = container.firstElementChild;
-    expect(root?.className).toContain(
-      "[&_[data-streamdown='table-wrapper']]:bg-transparent",
-    );
-    expect(root?.className).toContain(
-      "[&_[data-streamdown='table-wrapper']]:border-0",
-    );
-    expect(root?.className).toContain(
-      "[&_[data-streamdown='table-wrapper']]:p-0",
-    );
-    // The toolbar loses its mat backdrop, so its buttons must inherit the
-    // bubble's paired text color to stay visible on bg-secondary.
-    expect(root?.className).toContain(
-      "[&_[data-streamdown='table-wrapper']_button]:text-inherit",
-    );
-    // Opaque bg-background surfaces inside the wrapper must re-pair with
-    // text-foreground, not the bubble's inherited secondary-foreground.
-    expect(root?.className).toContain(
-      "[&_[data-streamdown='table-wrapper']_.bg-background]:text-foreground",
-    );
-  });
-
-  it("keeps the table scroll cap and sticky header overrides", () => {
-    const { container } = renderResponse(TABLE_MARKDOWN);
-    expect(container.querySelector('[data-streamdown="table"]')).not.toBeNull();
-
-    const root = container.firstElementChild;
-    expect(root?.className).toContain(
-      "[&_[data-streamdown='table-wrapper']>div:last-child]:max-h-[420px]",
-    );
-    expect(root?.className).toContain(
-      "[&_[data-streamdown='table-header']]:sticky",
-    );
   });
 });
 

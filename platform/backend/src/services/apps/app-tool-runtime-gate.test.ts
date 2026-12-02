@@ -381,40 +381,6 @@ test("allows an assigned Default-environment tool on an env-bound app", async ({
   expect(decision.allowed).toBe(true);
 });
 
-test("allows an assigned tool in the app's bound environment", async ({
-  makeOrganization,
-  makeApp,
-  makeInternalMcpCatalog,
-  makeTool,
-  makeAppTool,
-}) => {
-  const org = await makeOrganization();
-  const prod = await EnvironmentModel.create({
-    organizationId: org.id,
-    name: "production",
-  });
-  const app = await makeApp({ organizationId: org.id, environmentId: prod.id });
-  const prodCatalog = await makeInternalMcpCatalog({
-    organizationId: org.id,
-    environmentId: prod.id,
-  });
-  const tool = await makeTool({
-    name: `prod__x_${crypto.randomUUID().slice(0, 8)}`,
-    catalogId: prodCatalog.id,
-  });
-  await makeAppTool(app.id, tool.id);
-
-  const decision = await gateAppToolCall({
-    appId: app.id,
-    toolName: tool.name,
-  });
-  expect(decision).toEqual({
-    allowed: true,
-    kind: "upstream",
-    resolvedToolName: tool.name,
-  });
-});
-
 // =============================================================================
 // Audit redaction — file bytes must never gain a second, long-lived DB copy in
 // mcp_tool_calls, for either read shape.

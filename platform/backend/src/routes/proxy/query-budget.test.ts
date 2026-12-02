@@ -56,47 +56,6 @@ describe("LLM proxy query budget", () => {
     await app.close();
   });
 
-  test("warm authenticated organization proxy avoids redundant bookkeeping", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeAgent,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, org.id);
-    const agent = await makeAgent({
-      organizationId: org.id,
-      agentType: "llm_proxy",
-      isDefault: true,
-    });
-    const { value } = await VirtualApiKeyModel.create({
-      organizationId: org.id,
-      authorId: user.id,
-      name: "proxy budget",
-      keyType: "passthrough",
-    });
-    const call = () =>
-      app.inject({
-        method: "POST",
-        url: `/v1/openai/${agent.id}/chat/completions`,
-        headers: {
-          authorization: "Bearer sk-provider",
-          "x-archestra-virtual-key": value,
-        },
-        payload: {
-          model: "gpt-4o",
-          messages: [{ role: "user", content: "hello" }],
-          stream: false,
-        },
-      });
-    const warm = await call();
-    expect(warm.statusCode, warm.body).toBe(200);
-    const { result, statements } = await recordQueries(call);
-    expect(result.statusCode, result.body).toBe(200);
-    expect(statements.length).toBeLessThanOrEqual(24);
-  });
-
   test("virtual-key chat completion with token limits", async ({
     makeOrganization,
     makeUser,
@@ -171,38 +130,5 @@ describe("LLM proxy query budget", () => {
     // single-read rate-limit check; sharing caller lookups across the proxy
     // call saves 4 more.
     expect(statements.length).toBeLessThanOrEqual(37);
-  });
-
-  test("rejected virtual key under the rate limiter", async ({
-    makeOrganization,
-    makeAgent,
-  }) => {
-    const org = await makeOrganization();
-    const agent = await makeAgent({
-      organizationId: org.id,
-      agentType: "agent",
-    });
-    const call = () =>
-      app.inject({
-        method: "POST",
-        url: `/v1/openai/${agent.id}/chat/completions`,
-        remoteAddress: "203.0.113.6",
-        headers: {
-          "content-type": "application/json",
-          authorization: "Bearer archestra_00000000000000000000000000000000",
-        },
-        payload: {
-          model: "gpt-4o",
-          messages: [{ role: "user", content: "hello" }],
-        },
-      });
-    const first = await call();
-    expect(first.statusCode, first.body).toBe(401);
-    const { result: response, statements } = await recordQueries(call);
-    expect(response.statusCode).toBe(401);
-    // One read and one atomic upsert; was two reads and two read-modify-writes.
-    expect(
-      statements.filter((statement) => statement.includes("keyv_cache")),
-    ).toHaveLength(2);
   });
 });

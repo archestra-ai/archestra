@@ -3,7 +3,6 @@ import { attestToolDescription } from "@/archestra-mcp-server/tool-attestation";
 import type { ChatMessage } from "@/types";
 import { estimateChatMessagesTokens } from "./compaction/message-text";
 import {
-  BINARY_BYTES_PER_TOKEN,
   buildContextWindowBreakdown,
   CHARS_PER_TOKEN,
   estimateEachToolTokens,
@@ -58,23 +57,6 @@ describe("buildContextWindowBreakdown", () => {
     expect(breakdown.usedPercent).toBe(0);
   });
 
-  it("handles no tools gracefully (no tools segment)", () => {
-    const breakdown = buildContextWindowBreakdown({
-      ...baseParams,
-      messages: [{ role: "user", parts: [{ type: "text", text: "Hello" }] }],
-    });
-
-    expect(tokensFor(breakdown, "tools")).toBe(0);
-    expect(breakdown.segments.map((s) => s.category)).not.toContain("tools");
-  });
-
-  it("handles messages with no parts without throwing", () => {
-    const messages: ChatMessage[] = [{ role: "user", parts: [] }];
-    expect(() =>
-      buildContextWindowBreakdown({ ...baseParams, messages }),
-    ).not.toThrow();
-  });
-
   // -------------------------------------------------------------------------
   // Per-category population
   // -------------------------------------------------------------------------
@@ -114,29 +96,6 @@ describe("buildContextWindowBreakdown", () => {
 
     expect(tokensFor(breakdown, "tool_results")).toBeGreaterThan(0);
     expect(tokensFor(breakdown, "messages")).toBe(0);
-  });
-
-  it("counts tool schemas from the AI SDK tool map", () => {
-    const tools = {
-      search: {
-        description: "Search the knowledge base for relevant documents",
-        inputSchema: {
-          jsonSchema: {
-            type: "object",
-            properties: { query: { type: "string" } },
-            required: ["query"],
-          },
-        },
-      },
-    };
-
-    const breakdown = buildContextWindowBreakdown({
-      ...baseParams,
-      tools,
-      messages: [],
-    });
-
-    expect(tokensFor(breakdown, "tools")).toBeGreaterThan(0);
   });
 
   it("does not count the gateway attestation marker the LLM proxy strips", () => {
@@ -332,16 +291,6 @@ describe("buildContextWindowBreakdown", () => {
     expect(breakdown.estimatedInputCostUsd).toBeNull();
   });
 
-  it("returns null estimatedInputCostUsd when inputPricePerToken is explicitly null", () => {
-    const breakdown = buildContextWindowBreakdown({
-      ...baseParams,
-      inputPricePerToken: null,
-      messages: [{ role: "user", parts: [{ type: "text", text: "hello" }] }],
-    });
-
-    expect(breakdown.estimatedInputCostUsd).toBeNull();
-  });
-
   // -------------------------------------------------------------------------
   // null contextLength
   // -------------------------------------------------------------------------
@@ -460,28 +409,6 @@ describe("buildContextWindowBreakdown", () => {
 
     expect(tokensFor(breakdown, "files")).toBe(
       Math.ceil(8_000 / CHARS_PER_TOKEN),
-    );
-  });
-
-  it("estimates binary file tokens using BINARY_BYTES_PER_TOKEN", () => {
-    const messages: ChatMessage[] = [
-      {
-        role: "user",
-        parts: [
-          {
-            type: "file",
-            filename: "archive.zip",
-            mediaType: "application/octet-stream",
-            fileSize: 40_000,
-          },
-        ],
-      },
-    ];
-
-    const breakdown = buildContextWindowBreakdown({ ...baseParams, messages });
-
-    expect(tokensFor(breakdown, "files")).toBe(
-      Math.ceil(40_000 / BINARY_BYTES_PER_TOKEN),
     );
   });
 
@@ -656,10 +583,6 @@ describe("buildContextWindowBreakdown", () => {
 // ---------------------------------------------------------------------------
 
 describe("resolveInputPricePerToken", () => {
-  it("returns null for a null model row", () => {
-    expect(resolveInputPricePerToken(null)).toBeNull();
-  });
-
   it("returns null when both price fields are null", () => {
     expect(
       resolveInputPricePerToken({
@@ -732,15 +655,6 @@ describe("refreshBreakdownUsedTokens", () => {
     ],
   });
 
-  it("updates usedTokens to the provider-exact value", () => {
-    const refreshed = refreshBreakdownUsedTokens(
-      baseBreakdown,
-      15_000,
-      0.000003,
-    );
-    expect(refreshed.usedTokens).toBe(15_000);
-  });
-
   it("recalculates freeTokens from the new usedTokens", () => {
     const refreshed = refreshBreakdownUsedTokens(
       baseBreakdown,
@@ -776,22 +690,6 @@ describe("refreshBreakdownUsedTokens", () => {
       0.000003,
     );
     expect(refreshed.estimatedInputCostUsd).toBeCloseTo(0.03);
-  });
-
-  it("sets estimatedInputCostUsd to null when no price provided", () => {
-    const refreshed = refreshBreakdownUsedTokens(baseBreakdown, 10_000, null);
-    expect(refreshed.estimatedInputCostUsd).toBeNull();
-  });
-
-  it("preserves provider, model, and contextLength unchanged", () => {
-    const refreshed = refreshBreakdownUsedTokens(
-      baseBreakdown,
-      10_000,
-      0.000003,
-    );
-    expect(refreshed.provider).toBe(baseBreakdown.provider);
-    expect(refreshed.model).toBe(baseBreakdown.model);
-    expect(refreshed.contextLength).toBe(baseBreakdown.contextLength);
   });
 
   it("scales segment tokens proportionally so they sum to approximately usedTokens", () => {

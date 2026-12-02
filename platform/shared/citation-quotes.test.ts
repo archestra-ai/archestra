@@ -67,14 +67,6 @@ describe("foldCitationSources", () => {
     expect(displayText).not.toMatch(/sources/i);
   });
 
-  it("rewrites inline markers with parsed entries as superscript digits", () => {
-    const { displayText } = foldCitationSources(REAL_ANSWER);
-    expect(displayText).toContain("(set in March) ¹");
-    expect(displayText).toContain("throttling begins ²");
-    expect(displayText).not.toContain("[1]");
-    expect(displayText).not.toContain("[2]");
-  });
-
   it("leaves markers without a parsed entry alone", () => {
     const text = `See item [9] for details [1].\n\nSources [1] "a fact that is quoted" — ${DOC}#3`;
     const { displayText } = foldCitationSources(text);

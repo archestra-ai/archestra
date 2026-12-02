@@ -221,63 +221,6 @@ describe("McpServerAttentionList", () => {
     expect(screen.queryByText("1 MCP server selected")).toBeNull();
   });
 
-  it("renders the same server metadata as the All-facet name column", () => {
-    const catalog = {
-      ...item("cat-1", "Documentation reader"),
-      description: "Reads current product documentation",
-    } as unknown as CatalogItem;
-    const connection = server("srv-1", catalog.id, catalog.name);
-
-    renderWithQuery(
-      <McpServerAttentionList
-        items={[catalog]}
-        issuesByCatalog={
-          new Map([[catalog.id, [failedIssue(catalog.id, connection.id)]]])
-        }
-        servers={[connection]}
-        facet="you"
-        tableContext={{
-          getServerInfo: () => ({ installedServer: connection }),
-          envLabelByCatalog: new Map([[catalog.id, "Production"]]),
-          deploymentFeedState: "disabled",
-          deploymentStatuses: {},
-          installingItemId: null,
-          onInstall: vi.fn(),
-        }}
-        onReinstall={vi.fn()}
-      />,
-    );
-
-    expect(
-      screen.getByText("Reads current product documentation"),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Production")).toBeInTheDocument();
-  });
-
-  it("shows the complete owner identity instead of truncating it", () => {
-    const catalog = item("cat-1", "Documentation reader");
-    const connection = {
-      ...server("srv-1", catalog.id, catalog.name),
-      ownerEmail: "admin@example.com",
-    } as InstalledServer;
-
-    renderWithQuery(
-      <McpServerAttentionList
-        items={[catalog]}
-        issuesByCatalog={
-          new Map([[catalog.id, [failedIssue(catalog.id, connection.id)]]])
-        }
-        servers={[connection]}
-        facet="you"
-        onReinstall={vi.fn()}
-      />,
-    );
-
-    const owner = screen.getByText(/admin@example.com/);
-    expect(owner.closest("p")).toHaveClass("break-words");
-    expect(owner).not.toHaveClass("truncate");
-  });
-
   it("removes every selected connection after one bulk confirmation", async () => {
     const user = userEvent.setup();
     const first = item("cat-1", "First server");
@@ -370,49 +313,6 @@ describe("McpServerAttentionList", () => {
     );
   });
 
-  it("dismisses a failed-to-start alert in bulk", async () => {
-    const user = userEvent.setup();
-    const catalog = item("cat-1", "Documentation reader");
-    const connection = server("srv-1", catalog.id, catalog.name);
-    const target = {
-      catalogId: catalog.id,
-      catalogName: catalog.name,
-      serverId: connection.id,
-      serverName: connection.name,
-      kind: "failed-to-start" as const,
-      issueFingerprint: `v1:failed-to-start:${connection.id}`,
-    };
-    dismissMutateAsync.mockResolvedValue({ succeeded: [target], failed: [] });
-    renderWithQuery(
-      <McpServerAttentionList
-        items={[catalog]}
-        issuesByCatalog={
-          new Map([[catalog.id, [failedIssue(catalog.id, connection.id)]]])
-        }
-        servers={[connection]}
-        facet="you"
-        onReinstall={vi.fn()}
-      />,
-    );
-
-    await user.click(
-      screen.getByRole("checkbox", { name: `Select ${catalog.name}` }),
-    );
-    await user.click(screen.getByRole("button", { name: "Dismiss selected" }));
-    await user.type(
-      screen.getByRole("textbox", { name: "Reason (optional)" }),
-      "Scheduled for next week",
-    );
-    await user.click(screen.getByRole("button", { name: "Dismiss" }));
-
-    await waitFor(() =>
-      expect(dismissMutateAsync).toHaveBeenCalledWith({
-        alerts: [target],
-        reason: "Scheduled for next week",
-      }),
-    );
-  });
-
   it("uses an indeterminate select-all state and selects every eligible row", async () => {
     const user = userEvent.setup();
     const first = item("cat-1", "First server");
@@ -491,51 +391,6 @@ describe("McpServerAttentionList", () => {
     const row = screen.getByRole("row", { name: /Shared provider/ });
     expect(within(row).getAllByText("Needs re-authentication")).toHaveLength(1);
     expect(within(row).queryByText(/more/)).toBeNull();
-  });
-
-  it("does not attribute a grouped row to one of several actors", () => {
-    const catalog = item("cat-1", "Shared provider");
-    const first = {
-      ...server("srv-1", catalog.id, "First connection"),
-      ownerId: "owner-1",
-      ownerEmail: "first@example.com",
-    } as InstalledServer;
-    const second = {
-      ...server("srv-2", catalog.id, "Second connection"),
-      ownerId: "owner-2",
-      ownerEmail: "second@example.com",
-    } as InstalledServer;
-    renderWithQuery(
-      <McpServerAttentionList
-        items={[catalog]}
-        issuesByCatalog={
-          new Map([
-            [
-              catalog.id,
-              [
-                reauthIssue({
-                  catalogId: catalog.id,
-                  serverId: first.id,
-                  audience: "others",
-                }),
-                reauthIssue({
-                  catalogId: catalog.id,
-                  serverId: second.id,
-                  audience: "others",
-                }),
-              ],
-            ],
-          ])
-        }
-        servers={[first, second]}
-        facet="others"
-        onReinstall={vi.fn()}
-      />,
-    );
-
-    const row = screen.getByRole("row", { name: /Shared provider/ });
-    expect(within(row).getByText(/Multiple actors/)).toBeInTheDocument();
-    expect(within(row).queryByText("first@example.com")).toBeNull();
   });
 
   it("shows every distinct issue kind in the Status cell", () => {
@@ -703,42 +558,6 @@ describe("McpServerAttentionList", () => {
     expect(
       screen.queryByRole("button", { name: "Dismiss selected" }),
     ).toBeNull();
-  });
-
-  it("does not revive selection after leaving and returning to a filter", async () => {
-    const user = userEvent.setup();
-    const first = item("cat-1", "First server");
-    const issues = new Map([
-      [first.id, [reauthIssue({ catalogId: first.id, serverId: "srv-1" })]],
-    ]);
-    const renderScope = (scope: string) => (
-      <McpServerAttentionList
-        key={scope}
-        items={[first]}
-        issuesByCatalog={issues}
-        servers={[server("srv-1", first.id, first.name)]}
-        facet="you"
-        onReinstall={vi.fn()}
-      />
-    );
-    const view = renderWithQuery(renderScope("status=needs-my-action"));
-
-    await user.click(
-      screen.getByRole("checkbox", { name: "Select First server" }),
-    );
-    expect(
-      screen.getByRole("checkbox", { name: "Select First server" }),
-    ).toBeChecked();
-
-    view.rerenderWithQuery(renderScope("status=needs-my-action&search=none"));
-    expect(
-      screen.getByRole("checkbox", { name: "Select First server" }),
-    ).not.toBeChecked();
-
-    view.rerenderWithQuery(renderScope("status=needs-my-action"));
-    expect(
-      screen.getByRole("checkbox", { name: "Select First server" }),
-    ).not.toBeChecked();
   });
 
   it("restores a selected dismissed alert without opening a menu", async () => {

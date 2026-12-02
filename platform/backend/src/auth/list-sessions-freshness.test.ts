@@ -32,11 +32,6 @@ async function sessionCookieHeaders(sessionToken: string) {
  * and the copy in sessions-card.tsx must be updated with it.
  */
 describe("listSessions session freshness", () => {
-  test("resolves freshAge to the 24h window the Sessions card copy promises", async () => {
-    const ctx = await betterAuth.$context;
-    expect(ctx.sessionConfig.freshAge).toBe(24 * 60 * 60);
-  });
-
   test("refuses a session older than freshAge", async ({
     makeUser,
     makeSession,

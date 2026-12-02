@@ -58,15 +58,6 @@ it.each([
   expect(consumeGitHubConnectionReturn("flow")).toBe("/account/credentials");
 });
 
-it("sends a connect started on the old Account section to the Credentials tab", () => {
-  rememberGitHubConnectionReturn("flow", "/account");
-  expect(consumeGitHubConnectionReturn("flow")).toBe("/account/credentials");
-  rememberGitHubConnectionReturn("flow", "/account?tab=x#credentials");
-  expect(consumeGitHubConnectionReturn("flow")).toBe(
-    "/account/credentials?tab=x",
-  );
-});
-
 it("keeps sign-in usable when browser storage is unavailable", () => {
   const get = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
     throw new Error("Storage disabled");

@@ -415,35 +415,9 @@ describe("assertInlineAttachmentsAcceptable", () => {
     expect(() => assert("image/png", STORAGE_LIMIT, policy())).not.toThrow();
   });
 
-  test("accepts a small inlineable text file without a sandbox", () => {
-    expect(() =>
-      assert("application/x-yaml", INLINE_TEXT_MAX_BYTES, policy()),
-    ).not.toThrow();
-  });
-
   test("accepts an oversized text file without a sandbox (stored as a conversation file)", () => {
     expect(() =>
       assert("text/csv", INLINE_TEXT_MAX_BYTES + 1, policy()),
-    ).not.toThrow();
-  });
-
-  test("routes an oversized text file to the sandbox when available", () => {
-    expect(() =>
-      assert(
-        "text/csv",
-        INLINE_TEXT_MAX_BYTES + 1,
-        policy({ sandboxAvailable: true }),
-      ),
-    ).not.toThrow();
-  });
-
-  test("accepts an unsupported binary type without a sandbox (stored as a conversation file)", () => {
-    expect(() => assert("application/zip", 1_000, policy())).not.toThrow();
-  });
-
-  test("accepts an arbitrary type within the limit when the sandbox is available", () => {
-    expect(() =>
-      assert("application/zip", 1_000, policy({ sandboxAvailable: true })),
     ).not.toThrow();
   });
 

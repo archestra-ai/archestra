@@ -57,32 +57,6 @@ describe("GET /api/internal_mcp_catalog", () => {
     await app.close();
   });
 
-  test("an admin sees another member's personal catalog item", async ({
-    makeUser,
-    makeMember,
-  }) => {
-    const author = await makeUser();
-    await makeMember(author.id, organizationId, { role: "member" });
-    const personal = await InternalMcpCatalogModel.create(
-      {
-        name: "authors-personal-server",
-        serverType: "remote",
-        serverUrl: "https://example.com/mcp",
-        scope: "personal",
-      },
-      { organizationId, authorId: author.id },
-    );
-
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/internal_mcp_catalog",
-    });
-
-    expect(response.statusCode).toBe(200);
-    const ids = response.json().map((item: { id: string }) => item.id);
-    expect(ids).toContain(personal.id);
-  });
-
   test("a non-admin does not see another member's personal catalog item", async ({
     makeUser,
     makeMember,

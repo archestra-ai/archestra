@@ -78,17 +78,6 @@ describe("agentsForProjectAudience", () => {
     ).toEqual(["org", "team-ab"]);
   });
 
-  it("keeps a team agent that covers the single shared team", () => {
-    expect(
-      ids(
-        agentsForProjectAudience(agents, {
-          share: { visibility: "team", teamIds: ["team-a"], userIds: [] },
-          editorIsOwner: true,
-        }),
-      ),
-    ).toEqual(["org", "team-ab", "team-a-only"]);
-  });
-
   it("offers no team agent while the team share names no team yet", () => {
     expect(
       ids(

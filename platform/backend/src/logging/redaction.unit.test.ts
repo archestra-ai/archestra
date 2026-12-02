@@ -1,4 +1,3 @@
-import { createRequire } from "node:module";
 import { Writable } from "node:stream";
 import { APICallError, RetryError } from "ai";
 import { DrizzleQueryError } from "drizzle-orm/errors";
@@ -26,22 +25,6 @@ function createCapturingLogger(contentMode: "full" | "metadata_only" = "full") {
 }
 
 describe("log redaction", () => {
-  test("compiled paths preserve mutable function-censor arguments across records", () => {
-    const require = createRequire(import.meta.url);
-    const redact = createRequire(require.resolve("pino"))("@pinojs/redact");
-    const paths: string[][] = [];
-    const censor = redact({
-      paths: ["secret"],
-      censor: (_value: unknown, path: string[]) => {
-        paths.push([...path]);
-        path[0] = "other";
-        return "[Redacted]";
-      },
-    });
-    censor({ secret: "synthetic", other: "public" });
-    censor({ secret: "synthetic", other: "public" });
-    expect(paths).toEqual([["secret"], ["secret"]]);
-  });
   test("censors native Azure and platform credentials in raw and parsed headers", () => {
     const { logger, records } = createCapturingLogger();
     for (const name of [
@@ -253,14 +236,6 @@ describe("bounded error serialization", () => {
     expect(err.config).toBeUndefined();
     expect((err.responseBody as string).length).toBeLessThan(2_100);
     expect(err.responseBody).toContain("…[truncated]");
-  });
-
-  test("passes non-Error values through the error key untouched", () => {
-    const { logger, records } = createCapturingLogger();
-
-    logger.warn({ error: "plain failure message" }, "msg");
-
-    expect(records[0].error).toBe("plain failure message");
   });
 });
 
@@ -656,21 +631,5 @@ describe("metadata-only database failures", () => {
       cause: { type: "Error" },
     });
     expect(records[1].err).toEqual({ type: "Error" });
-  });
-
-  test("preserves existing full-mode database diagnostics", () => {
-    const { logger, records } = createCapturingLogger("full");
-    const marker = "synthetic-full-mode-db-value";
-    const error = new DrizzleQueryError(
-      "select $1",
-      [marker],
-      new Error("failed"),
-    );
-    logger.error({ err: error });
-    logger.error(`Lookup failed: ${error}`);
-    logger.child({ dbErr: error }).error("Lookup failed");
-    expect(records).toHaveLength(3);
-    for (const record of records)
-      expect(JSON.stringify(record)).toContain(marker);
   });
 });

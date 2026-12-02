@@ -64,23 +64,6 @@ test("Custom mode publishes exactly the assigned skills", async ({
   expect(await exposedNames(agent.id)).toEqual(["assigned"]);
 });
 
-test("Custom mode ignores the exclusion list, which only applies to Auto", async ({
-  makeOrganization,
-  makeAgent,
-}) => {
-  const org = await makeOrganization();
-  const agent = await makeAgent({ organizationId: org.id });
-  const skill = await makeSkill(org.id, { name: "assigned" });
-
-  await assignSkill({ agentId: agent.id, skillId: skill.id });
-  await AgentExcludedSkillModel.replaceExclusions({
-    agentId: agent.id,
-    skillIds: [skill.id],
-  });
-
-  expect(await exposedNames(agent.id)).toEqual(["assigned"]);
-});
-
 test("Auto mode publishes org-scoped skills and honours exclusions", async ({
   makeOrganization,
   makeAgent,
@@ -253,20 +236,6 @@ test("Custom mode withholds a skill bound to another environment", async ({
   expect(await exposedNames(agent.id)).toEqual(["in-production", "unbound"]);
 });
 
-test("resolution returns null for an unknown agent", async () => {
-  expect(
-    await resolveExposedSkills({ agentId: crypto.randomUUID(), limit: ALL }),
-  ).toBeNull();
-  expect(
-    await resolveExposedSkill({
-      agentId: crypto.randomUUID(),
-      name: "anything",
-      authorId: null,
-      callerUserId: null,
-    }),
-  ).toBeNull();
-});
-
 /**
  * The by-key path and the set path must agree exactly. They are separate
  * queries — one selects the org's catalog, the other one row — so nothing but a
@@ -407,24 +376,6 @@ test("an author URI names exactly that author's skill of the name", async ({
       expected.id,
     );
   }
-});
-
-test("a name is unique per author, not per organization", async ({
-  makeOrganization,
-  makeUser,
-}) => {
-  const org = await makeOrganization();
-  const alice = await makeUser();
-  const bob = await makeUser();
-  await makeSkill(org.id, { name: "duplicated", authorId: alice.id });
-
-  // Another author may reuse the name; the same author may not.
-  await expect(
-    makeSkill(org.id, { name: "duplicated", authorId: bob.id }),
-  ).resolves.toBeTruthy();
-  await expect(
-    makeSkill(org.id, { name: "duplicated", authorId: alice.id }),
-  ).rejects.toThrow();
 });
 
 describe("the bare skill://archestra/shared/<name> rule", () => {

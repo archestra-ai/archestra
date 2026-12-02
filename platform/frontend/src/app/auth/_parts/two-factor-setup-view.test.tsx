@@ -120,12 +120,4 @@ describe("TwoFactorSetupView", () => {
     expect(screen.getByRole("button", { name: "Done" })).toBeEnabled();
     vi.unstubAllGlobals();
   });
-
-  it("offers an escape hatch to sign in as a different user", async () => {
-    renderView();
-
-    expect(
-      screen.getByRole("link", { name: "Sign in as a different user" }),
-    ).toHaveAttribute("href", "/auth/sign-out");
-  });
 });

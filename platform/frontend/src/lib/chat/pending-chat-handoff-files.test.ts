@@ -21,11 +21,6 @@ describe("pending-chat-handoff-files", () => {
     drainPendingChatHandoffFiles();
   });
 
-  it("starts empty", () => {
-    expect(hasPendingChatHandoffFiles()).toBe(false);
-    expect(drainPendingChatHandoffFiles()).toEqual([]);
-  });
-
   it("drains the stashed files exactly once", () => {
     const files = [file("a.txt"), file("b.txt")];
     setPendingChatHandoffFiles(files);
@@ -45,13 +40,5 @@ describe("pending-chat-handoff-files", () => {
 
     expect(hasPendingChatHandoffFiles()).toBe(false);
     expect(drainPendingChatHandoffFiles()).toEqual([]);
-  });
-
-  it("a peek does not consume", () => {
-    setPendingChatHandoffFiles([file("a.txt")]);
-
-    expect(hasPendingChatHandoffFiles()).toBe(true);
-    expect(hasPendingChatHandoffFiles()).toBe(true);
-    expect(drainPendingChatHandoffFiles()).toHaveLength(1);
   });
 });

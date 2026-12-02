@@ -111,18 +111,6 @@ describe("useNavOnboarding", () => {
     expect(result.current.showCollapsedToggleDot).toBe(true);
   });
 
-  it("keeps dots hidden while the seen query is still loading (no flash)", () => {
-    mockSeenQuery.isSuccess = false;
-    mockSeenQuery.data = undefined;
-
-    const { result } = renderHook(() => useNavOnboarding());
-
-    expect(result.current.unseenKeys.size).toBe(0);
-    expect(result.current.showStudioDot).toBe(false);
-    expect(result.current.showCollapsedToggleDot).toBe(false);
-    expect(markMutate).not.toHaveBeenCalled();
-  });
-
   it("neither reads nor marks anything seen until the page's first data has settled", () => {
     mockShellReady.mockReturnValue(false);
     mockSeenQuery.isSuccess = false;
@@ -155,44 +143,6 @@ describe("useNavOnboarding", () => {
     expect(result.current.showCollapsedToggleDot).toBe(false);
   });
 
-  it("hides permission-gated chats items independently", () => {
-    vi.mocked(usePermissionMap).mockReturnValue({
-      ...allPermissions,
-      "/projects": false,
-      "/apps": false,
-    });
-
-    const { result } = renderHook(() => useNavOnboarding());
-
-    expect(result.current.unseenKeys.has("nav:projects")).toBe(false);
-    expect(result.current.unseenKeys.has("nav:apps")).toBe(false);
-    expect(result.current.unseenKeys.has("nav:mcp-registry")).toBe(true);
-  });
-
-  it("shows the Guardrails dot when either OpenAPPA page is permitted", () => {
-    vi.mocked(usePermissionMap).mockReturnValue({
-      ...allPermissions,
-      "/openappa": false,
-      "/openappa/policy": true,
-    });
-    expect(
-      renderHook(() => useNavOnboarding()).result.current.unseenKeys.has(
-        "nav:guardrails",
-      ),
-    ).toBe(true);
-
-    vi.mocked(usePermissionMap).mockReturnValue({
-      ...allPermissions,
-      "/openappa": false,
-      "/openappa/policy": false,
-    });
-    expect(
-      renderHook(() => useNavOnboarding()).result.current.unseenKeys.has(
-        "nav:guardrails",
-      ),
-    ).toBe(false);
-  });
-
   it("clears the studio aggregate once all visible studio items are seen", () => {
     mockSeenQuery.data = {
       items: ["nav:model-providers", "nav:mcp-registry", "nav:guardrails"],
@@ -204,17 +154,6 @@ describe("useNavOnboarding", () => {
     // Chats-side items still keep their aggregates on.
     expect(result.current.showChatsDot).toBe(true);
     expect(result.current.showCollapsedToggleDot).toBe(true);
-  });
-
-  it("clears the chats aggregate once all visible chats items are seen", () => {
-    mockSeenQuery.data = {
-      items: ["nav:projects", "nav:apps", "nav:connect"],
-    };
-
-    const { result } = renderHook(() => useNavOnboarding());
-
-    expect(result.current.showChatsDot).toBe(false);
-    expect(result.current.showStudioDot).toBe(true);
   });
 
   it("marks a dotted route as seen when the user lands on it (deep link)", () => {

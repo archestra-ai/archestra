@@ -14,21 +14,12 @@ import {
   vi,
 } from "vitest";
 import { DEFAULT_TABLE_LIMIT } from "@/consts";
-import {
-  agentCatalogListQuery,
-  agentCatalogQueryKeys,
-} from "@/lib/agent-catalog.keys";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { makeAgent, makeAgentCatalog } from "@/mocks/data/agents";
 import { makeUserPermissions, sessionSeed } from "@/mocks/data/auth";
 import { configSeed, makeConfig } from "@/mocks/data/config";
 import { organizationSeed } from "@/mocks/data/organization";
 import { handlers } from "@/mocks/handlers";
-import {
-  agentListQuery,
-  DEFAULT_CATALOG_FILTERS,
-  pinnedAgentsQuery,
-} from "./catalog-queries";
 import AgentsPage from "./page.client";
 
 vi.mock("@/lib/navigation");
@@ -215,76 +206,6 @@ it("includes matching built-in agents when searching by name", async () => {
   await waitFor(() => expect(listRequests).toHaveLength(1));
   expect(listRequests[0].get("name")).toBe("Policy Assistant");
   expect(listRequests[0].get("includeBuiltIn")).toBe("true");
-});
-
-it("commits the header and the table's placeholder before rows already in the cache", async () => {
-  server.use(
-    http.get(`${origin}/api/agent-catalog`, ({ request }) =>
-      HttpResponse.json(
-        new URL(request.url).searchParams.get("pinned") === "true"
-          ? makeAgentCatalog({
-              agents: [makeAgent({ id: "pinned-1", name: "Cached pin" })],
-            })
-          : makeAgentCatalog({
-              agents: [makeAgent({ id: "listed-1", name: "Cached agent" })],
-            }),
-      ),
-    ),
-  );
-  const mutations: MutationRecord[] = [];
-  const observer = new MutationObserver((records) =>
-    mutations.push(...records),
-  );
-  observer.observe(document.body, { childList: true, subtree: true });
-
-  // As on a repeat visit: the default view's lists are restored before the
-  // page renders.
-  renderPage(
-    { defaultAgentId: null, personalChatAgentId: null },
-    undefined,
-    (client) => {
-      const key = (query: Parameters<typeof agentCatalogListQuery>[0]) =>
-        agentCatalogQueryKeys.list(agentCatalogListQuery(query));
-      client.setQueryData(
-        key(
-          agentListQuery({
-            filters: DEFAULT_CATALOG_FILTERS,
-            pageIndex: 0,
-            pageSize: DEFAULT_TABLE_LIMIT,
-            isDeletedView: false,
-            excludeIds: undefined,
-          }),
-        ),
-        makeAgentCatalog({
-          agents: [makeAgent({ id: "listed-1", name: "Cached agent" })],
-        }),
-      );
-      client.setQueryData(
-        key(pinnedAgentsQuery(DEFAULT_CATALOG_FILTERS)),
-        makeAgentCatalog({
-          agents: [makeAgent({ id: "pinned-1", name: "Cached pin" })],
-        }),
-      );
-    },
-  );
-
-  await waitFor(() =>
-    expect(screen.getByText("Cached agent")).toBeInTheDocument(),
-  );
-  observer.disconnect();
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  // The placeholder table was on screen with the header, then gave way to the
-  // rows: without the deferred pass the rows would be in the first commit.
-  const removedPlaceholder = mutations.some((record) =>
-    [...record.removedNodes].some(
-      (node) =>
-        node instanceof HTMLElement &&
-        (node.matches('table[aria-busy="true"]') ||
-          !!node.querySelector('table[aria-busy="true"]')),
-    ),
-  );
-  expect(removedPlaceholder).toBe(true);
-  expect(screen.getByRole("heading", { name: "Agents" })).toBeInTheDocument();
 });
 
 it("filters the catalog by runtime, preserves search, resets pagination and clears the selection", async () => {

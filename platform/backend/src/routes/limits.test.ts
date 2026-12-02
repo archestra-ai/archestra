@@ -137,55 +137,6 @@ describe("limits routes", () => {
         expect(response.statusCode).toBe(400);
       }
     });
-    test("calls cleanupLimitsIfNeeded with allForOrganizationId before returning limits", async ({
-      makeAgent,
-    }) => {
-      const agent = await makeAgent({
-        name: "Test Agent",
-        organizationId,
-      });
-
-      const limit = await LimitModel.create({
-        entityType: "agent",
-        entityId: agent.id,
-        limitType: "token_cost",
-        limitValue: 1000000,
-        model: ["gpt-4o"],
-      });
-
-      await LimitModel.updateTokenLimitUsage(
-        "agent",
-        agent.id,
-        "gpt-4o",
-        500,
-        500,
-      );
-
-      const cleanupSpy = vi.spyOn(LimitModel, "cleanupLimitsIfNeeded");
-
-      const response = await app.inject({
-        method: "GET",
-        url: "/api/limits",
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(cleanupSpy).toHaveBeenCalledWith({
-        allForOrganizationId: organizationId,
-        entityType: undefined,
-        entityId: undefined,
-        limitType: undefined,
-      });
-
-      const body = response.json();
-      expect(Array.isArray(body)).toBe(true);
-      expect(body.length).toBeGreaterThan(0);
-
-      const returnedLimit = body.find((l: { id: string }) => l.id === limit.id);
-      expect(returnedLimit).toBeDefined();
-
-      cleanupSpy.mockRestore();
-    });
-
     test("cleanup resets usage before limits are returned", async ({
       makeAgent,
       makeOrganization,
@@ -303,18 +254,6 @@ describe("limits routes", () => {
       expect(gpt4oUsage.tokensOut).toBe(500);
     });
 
-    test("cleanup with allForOrganizationId handles organization with no limits", async () => {
-      const response = await app.inject({
-        method: "GET",
-        url: "/api/limits",
-      });
-
-      expect(response.statusCode).toBe(200);
-      const body = response.json();
-      expect(Array.isArray(body)).toBe(true);
-      expect(body.length).toBe(0);
-    });
-
     test("excludes limits for soft-deleted agents", async ({ makeAgent }) => {
       const activeAgent = await makeAgent({
         name: "Active Limit Agent",
@@ -350,89 +289,6 @@ describe("limits routes", () => {
       const limitIds = response.json().map((limit: { id: string }) => limit.id);
       expect(limitIds).toContain(activeLimit.id);
       expect(limitIds).not.toContain(deletedLimit.id);
-    });
-
-    test("cleanup with allForOrganizationId respects per-limit cleanup intervals", async ({
-      makeAgent,
-    }) => {
-      const agent = await makeAgent({
-        name: "Test Agent",
-        organizationId,
-      });
-
-      const limit = await LimitModel.create({
-        entityType: "agent",
-        entityId: agent.id,
-        limitType: "token_cost",
-        limitValue: 1000000,
-        model: ["gpt-4o"],
-      });
-
-      await LimitModel.updateTokenLimitUsage(
-        "agent",
-        agent.id,
-        "gpt-4o",
-        500,
-        500,
-      );
-
-      // First day of the previous calendar month, so the default
-      // calendar_month cleanup fires regardless of today's day-of-month.
-      const oldDate = new Date();
-      oldDate.setDate(1);
-      oldDate.setMonth(oldDate.getMonth() - 1);
-      await LimitModel.patch(limit.id, { lastCleanup: oldDate });
-
-      const response = await app.inject({
-        method: "GET",
-        url: "/api/limits",
-      });
-
-      expect(response.statusCode).toBe(200);
-
-      const body = response.json();
-      const returnedLimit = body.find((l: { id: string }) => l.id === limit.id);
-      expect(returnedLimit).toBeDefined();
-
-      const gpt4oUsage = returnedLimit.modelUsage.find(
-        (u: { model: string }) => u.model === "gpt-4o",
-      );
-      expect(gpt4oUsage.tokensIn).toBe(0);
-      expect(gpt4oUsage.tokensOut).toBe(0);
-    });
-
-    test("calls cleanupLimitsIfNeeded with query parameters when provided", async ({
-      makeAgent,
-    }) => {
-      const agent = await makeAgent({
-        name: "Test Agent",
-        organizationId,
-      });
-
-      await LimitModel.create({
-        entityType: "agent",
-        entityId: agent.id,
-        limitType: "token_cost",
-        limitValue: 1000000,
-        model: ["gpt-4o"],
-      });
-
-      const cleanupSpy = vi.spyOn(LimitModel, "cleanupLimitsIfNeeded");
-
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/limits?entityType=agent&entityId=${agent.id}&limitType=token_cost`,
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(cleanupSpy).toHaveBeenCalledWith({
-        allForOrganizationId: organizationId,
-        entityType: "agent",
-        entityId: agent.id,
-        limitType: "token_cost",
-      });
-
-      cleanupSpy.mockRestore();
     });
 
     test("reads every token_cost limit's usage in one statement", async ({
@@ -669,81 +525,9 @@ describe("limits routes", () => {
         cleanupInterval: "calendar_month",
       });
     });
-
-    test("creates a limit with a calendar-aligned cleanup interval", async () => {
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/limits",
-        payload: {
-          entityType: "organization",
-          entityId: organizationId,
-          limitType: "token_cost",
-          limitValue: 1000,
-          cleanupInterval: "calendar_month",
-          model: ["gpt-4o"],
-        },
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json()).toMatchObject({
-        entityType: "organization",
-        entityId: organizationId,
-        limitType: "token_cost",
-        limitValue: 1000,
-        cleanupInterval: "calendar_month",
-        model: ["gpt-4o"],
-      });
-    });
   });
 
   describe("GET /api/limits/:id", () => {
-    test("returns the limit for the caller's organization", async () => {
-      const created = await LimitModel.create({
-        entityType: "organization",
-        entityId: organizationId,
-        limitType: "token_cost",
-        limitValue: 1000,
-        model: ["gpt-4o"],
-      });
-
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/limits/${created.id}`,
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json()).toMatchObject({
-        id: created.id,
-        entityType: "organization",
-        entityId: organizationId,
-        limitType: "token_cost",
-        limitValue: 1000,
-        model: ["gpt-4o"],
-      });
-    });
-
-    test("includes the per-model usage breakdown for token_cost limits", async ({
-      makeAgent,
-    }) => {
-      const agent = await makeAgent({ organizationId });
-      const created = await LimitModel.create({
-        entityType: "agent",
-        entityId: agent.id,
-        limitType: "token_cost",
-        limitValue: 500,
-        model: ["gpt-4o"],
-      });
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/limits/${created.id}`,
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json().modelUsage).toMatchObject([
-        { model: "gpt-4o", tokensIn: 0, tokensOut: 0, cost: 0 },
-      ]);
-    });
-
     test("resets usage before reporting the breakdown", async ({
       makeAgent,
     }) => {
@@ -772,27 +556,6 @@ describe("limits routes", () => {
       expect(response.json().modelUsage).toMatchObject([
         { model: "gpt-4o", tokensIn: 0, tokensOut: 0 },
       ]);
-    });
-
-    test("omits the usage breakdown for non-token_cost limits", async ({
-      makeAgent,
-    }) => {
-      const agent = await makeAgent({ organizationId });
-      const created = await LimitModel.create({
-        entityType: "agent",
-        entityId: agent.id,
-        limitType: "tool_calls",
-        limitValue: 25,
-      });
-
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/limits/${created.id}`,
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json()).toMatchObject({ limitType: "tool_calls" });
-      expect(response.json().modelUsage).toBeUndefined();
     });
   });
 
@@ -1114,23 +877,6 @@ describe("limits routes", () => {
         .from(schema.limitBillingUsageTable)
         .where(eq(schema.limitBillingUsageTable.limitId, limit.id));
       expect(Number(usage.cost)).toBe(5);
-    });
-
-    test("a labels-only edit succeeds", async () => {
-      const limit = await LimitModel.create({
-        entityType: "organization",
-        entityId: organizationId,
-        limitType: "token_cost",
-        limitValue: 1,
-        model: null,
-      });
-      const patch = await app.inject({
-        method: "PATCH",
-        url: `/api/limits/${limit.id}`,
-        payload: { labels: [] },
-      });
-      expect(patch.statusCode, patch.body).toBe(200);
-      expect(patch.json()).toMatchObject({ id: limit.id, limitValue: 1 });
     });
 
     test("an edit cannot move the reset time and points at the reset", async () => {

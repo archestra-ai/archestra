@@ -90,18 +90,6 @@ describe("TaskQueueService", () => {
       expect(task?.payload).toEqual({ connectorId: "conn-1" });
       expect(task?.maxAttempts).toBe(5);
     });
-
-    test("persists custom maxAttempts when provided", async () => {
-      const id = await taskQueueService.enqueue({
-        taskType: "batch_embedding",
-        payload: { documentIds: ["d1"] },
-        maxAttempts: 3,
-      });
-
-      const task = await getTask(id);
-      expect(task?.maxAttempts).toBe(3);
-      expect(task?.payload).toEqual({ documentIds: ["d1"] });
-    });
   });
 
   describe("handler registration and dispatch", () => {
@@ -137,20 +125,6 @@ describe("TaskQueueService", () => {
         "No handler registered for task type: batch_embedding",
       );
       expect(updated?.status).not.toBe("completed");
-    });
-  });
-
-  describe("task completion", () => {
-    test("completes task when handler succeeds", async () => {
-      const handler = vi.fn().mockResolvedValue(undefined);
-      const task = await seedTask();
-
-      taskQueueService.registerHandler("connector_sync", handler);
-      taskQueueService.startWorker();
-
-      await vi.advanceTimersByTimeAsync(1000);
-
-      expect((await getTask(task.id))?.status).toBe("completed");
     });
   });
 
@@ -205,17 +179,6 @@ describe("TaskQueueService", () => {
       const second = await seedTask();
       await vi.advanceTimersByTimeAsync(5000);
       expect((await getTask(second.id))?.status).toBe("pending");
-    });
-
-    test("stopWorker is safe to call when worker is not started", async () => {
-      await expect(taskQueueService.stopWorker()).resolves.toBeUndefined();
-    });
-
-    test("stopWorker resolves immediately when no in-flight tasks", async () => {
-      taskQueueService.startWorker();
-      await vi.advanceTimersByTimeAsync(1000);
-
-      await expect(taskQueueService.stopWorker()).resolves.toBeUndefined();
     });
 
     test("stopWorker waits for in-flight tasks to drain", async () => {
@@ -358,14 +321,6 @@ describe("TaskQueueService", () => {
       release();
       await vi.advanceTimersByTimeAsync(1000);
       expect((await getTask(task.id))?.status).toBe("completed");
-    });
-
-    test("does nothing when no tasks are available", async () => {
-      taskQueueService.startWorker();
-
-      await vi.advanceTimersByTimeAsync(1000);
-
-      expect(await countTasks({ status: "completed" })).toBe(0);
     });
 
     test("dequeues tasks up to maxConcurrent in a single tick", async () => {

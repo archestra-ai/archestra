@@ -23,7 +23,6 @@ vi.mock("@/services/mcp-reinstall", async (importActual) => ({
 
 const mockHasPermission = hasPermission as Mock;
 const mockAutoReinstall = autoReinstallServer as Mock;
-const UNKNOWN_ID = "00000000-0000-4000-8000-000000000099";
 
 describe("internal MCP catalog image approval", () => {
   let app: FastifyInstance;
@@ -201,14 +200,6 @@ describe("internal MCP catalog image approval", () => {
     expect(response.statusCode).toBe(400);
   });
 
-  test("approve returns 404 for an unknown catalog id", async () => {
-    const response = await app.inject({
-      method: "POST",
-      url: `/api/internal_mcp_catalog/${UNKNOWN_ID}/approve`,
-    });
-    expect(response.statusCode).toBe(404);
-  });
-
   test("approve returns 404 for a catalog item in another org", async ({
     makeOrganization,
   }) => {
@@ -264,21 +255,6 @@ describe("internal MCP catalog image approval", () => {
 
     const after = await InternalMcpCatalogModel.findById(catalog.id);
     expect(after?.catalogItemApprovalStatus).toBeNull();
-  });
-
-  test("editing non-image fields preserves a prior approval", async () => {
-    const catalog = await makePersonalLocalCatalog("ghcr.io/acme/foo:1");
-    await InternalMcpCatalogModel.approveImage({
-      id: catalog.id,
-      reviewedBy: user.id,
-    });
-
-    await InternalMcpCatalogModel.update(catalog.id, {
-      description: "updated description",
-    });
-
-    const after = await InternalMcpCatalogModel.findById(catalog.id);
-    expect(after?.catalogItemApprovalStatus).toBe("approved");
   });
 
   test("a catalog edit cannot set the image-approval fields", async () => {

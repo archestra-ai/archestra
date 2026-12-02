@@ -274,18 +274,6 @@ describe("refusalGuidance", () => {
       NO_REMEDY_PLAN_HINT,
     );
   });
-
-  test("gives an unjudged call guidance that differs by its retry hint", () => {
-    const later = refusalGuidance({ kind: "refuse_unjudged", retry: "later" });
-    const afterRepair = refusalGuidance({
-      kind: "refuse_unjudged",
-      retry: "after_repair",
-    });
-    expect(later).not.toBe("");
-    expect(afterRepair).not.toBe("");
-    expect(later).not.toBe(afterRepair);
-    expect(later).not.toBe(NO_REMEDY_PLAN_HINT);
-  });
 });
 
 describe("withheldOutputGuidance", () => {

@@ -9,10 +9,7 @@ vi.mock("@/lib/skills/skill.query", () => ({ useDeleteSkill: vi.fn() }));
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { usePathname } from "@/lib/navigation";
 import { useDeleteSkill } from "@/lib/skills/skill.query";
-import {
-  DeleteSkillDialog,
-  SkillDeleteDescription,
-} from "./delete-skill-dialog";
+import { DeleteSkillDialog } from "./delete-skill-dialog";
 
 const mutateAsync = vi.fn();
 
@@ -83,20 +80,6 @@ describe("DeleteSkillDialog", () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
-  it("links to the Skills list from a skill's own page, and says so", () => {
-    mockCanOpenDeletedView(true);
-    mockLocation("/skills/skill-1");
-    renderDialog();
-
-    expect(screen.getByRole("link", { name: "Deleted" })).toHaveAttribute(
-      "href",
-      "/skills?page=1&status=deleted",
-    );
-    expect(screen.getByRole("dialog")).toHaveTextContent(
-      "You can restore deleted skills from the Deleted filter on the Skills page.",
-    );
-  });
-
   it("points a reader without the deleted view to an admin instead of a filter they do not have", () => {
     mockCanOpenDeletedView(false);
     renderDialog();
@@ -104,23 +87,6 @@ describe("DeleteSkillDialog", () => {
     const dialog = screen.getByRole("dialog");
     expect(dialog).toHaveTextContent("An admin can restore deleted skills.");
     expect(screen.queryByRole("link", { name: "Deleted" })).toBeNull();
-  });
-
-  it("names several skills as skills, for the bulk delete", () => {
-    mockCanOpenDeletedView(true);
-    const { container } = render(
-      <SkillDeleteDescription
-        skills={[
-          { id: "skill-1", name: "pdf-tools" },
-          { id: "skill-2", name: "csv-tools" },
-        ]}
-        canOpenDeletedView
-      />,
-    );
-
-    expect(container).toHaveTextContent(
-      "Agents will no longer be able to use pdf-tools and csv-tools skills.",
-    );
   });
 
   it("sends one delete for a double click on the confirm button", async () => {

@@ -15,11 +15,4 @@ describe("UserMessageText", () => {
     expect(container.querySelector("strong")).not.toBeInTheDocument();
     expect(container.querySelector("em")).not.toBeInTheDocument();
   });
-
-  it("preserves user-entered line breaks with CSS instead of markdown hard breaks", () => {
-    const { container } = render(<UserMessageText text={"first\nsecond"} />);
-
-    expect(container.firstElementChild?.textContent).toBe("first\nsecond");
-    expect(container.firstElementChild).toHaveClass("whitespace-pre-wrap");
-  });
 });

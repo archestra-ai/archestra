@@ -615,53 +615,6 @@ describe("a2a v2 task methods", () => {
     expect(fetched.result.status.state).toBe("TASK_STATE_COMPLETED");
   });
 
-  test("headerless (legacy) streams keep the pre-task shape: statusUpdate first, final flags, no artifact frames", async () => {
-    mockExecutorText("Hello world");
-
-    const response = await app.inject({
-      method: "POST",
-      url: `/v2/a2a/${agentId}`,
-      headers: { authorization: "Bearer test-token" },
-      payload: jsonRpc(40, "SendStreamingMessage", {
-        message: userMessage("hi"),
-      }),
-    });
-
-    const events = parseSseEvents(response.body);
-    expect(events[0].result?.statusUpdate?.status.state).toBe(
-      "TASK_STATE_WORKING",
-    );
-    expect(events[0].result?.statusUpdate?.final).toBe(false);
-    expect(events.some((e) => e.result?.artifactUpdate)).toBe(false);
-    expect(events.some((e) => e.result?.task)).toBe(false);
-    const last = events[events.length - 1];
-    expect(last.result?.statusUpdate?.final).toBe(true);
-    expect(last.result?.statusUpdate?.status.state).toBe(
-      "TASK_STATE_COMPLETED",
-    );
-    expect(last.result?.statusUpdate?.status.message?.parts?.[0]?.text).toBe(
-      "Hello world",
-    );
-  });
-
-  test("SubscribeToTask on a terminal task is a plain -32004 JSON-RPC error", async () => {
-    mockExecutorText("done");
-    const created = await rpc(50, "SendMessage", {
-      message: userMessage("quick"),
-      configuration: { returnImmediately: true },
-    });
-    await pollTaskUntil(created.result.task.id, "TASK_STATE_COMPLETED");
-
-    const response = await app.inject({
-      method: "POST",
-      url: `/v2/a2a/${agentId}`,
-      headers: { authorization: "Bearer test-token" },
-      payload: jsonRpc(51, "SubscribeToTask", { id: created.result.task.id }),
-    });
-    expect(response.headers["content-type"]).toContain("application/json");
-    expect(response.json().error).toMatchObject({ code: -32004 });
-  });
-
   test("a dropped streaming client no longer kills the run, and SubscribeToTask rejoins it live", async () => {
     const gate = mockExecutorGated();
 

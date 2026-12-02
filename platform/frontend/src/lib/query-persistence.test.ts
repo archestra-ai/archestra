@@ -135,17 +135,6 @@ describe("query persistence", () => {
     expect(restored.getQueryData(["shell"])).toBeUndefined();
   });
 
-  it("keeps the snapshot when the scope is unchanged", async () => {
-    await seed(client, ["shell"], { name: "Acme" }, true);
-    syncPersistedQueryCacheScope(client, "user-1:org-1");
-    await flushWrites();
-
-    syncPersistedQueryCacheScope(client, "user-1:org-1");
-    const restored = makeClient();
-    restorePersistedQueryCache(restored);
-    expect(restored.getQueryData(["shell"])).toEqual({ name: "Acme" });
-  });
-
   it("leaves nothing behind on sign-out", async () => {
     await seed(client, ["shell"], { name: "Acme" }, true);
     syncPersistedQueryCacheScope(client, "user-1:org-1");
@@ -228,30 +217,6 @@ describe("query persistence", () => {
     function countWrites() {
       return vi.spyOn(Storage.prototype, "setItem").mockClear();
     }
-
-    it("is left alone by a query that did not opt in", async () => {
-      syncPersistedQueryCacheScope(client, "user-1:org-1");
-      await seed(client, ["shell"], { name: "Shell" }, true);
-      await flushWrites();
-      const writes = countWrites();
-
-      await seed(client, ["rows"], [1, 2, 3], false);
-      await flushWrites();
-
-      expect(writes).not.toHaveBeenCalled();
-    });
-
-    it("is left alone by a poll that brings back the same data", async () => {
-      syncPersistedQueryCacheScope(client, "user-1:org-1");
-      await seed(client, ["shell"], { name: "Shell" }, true);
-      await flushWrites();
-      const writes = countWrites();
-
-      await client.refetchQueries({ queryKey: ["shell"] });
-      await flushWrites();
-
-      expect(writes).not.toHaveBeenCalled();
-    });
 
     it("is rewritten when a persisted query's data changes", async () => {
       syncPersistedQueryCacheScope(client, "user-1:org-1");

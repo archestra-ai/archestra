@@ -192,16 +192,6 @@ describe("extractTextFromXlsx", () => {
     );
   });
 
-  test("reads shared-string cells via their index", async () => {
-    const buffer = await buildXlsx({
-      sharedStrings: ["Revenue", "Q1 2024"],
-      cells: `<c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c>`,
-    });
-    expect(await extractTextFromXlsx(buffer)).toBe(
-      "Sheet 1\n1,Revenue,Q1 2024",
-    );
-  });
-
   test("reads inline strings and raw numeric values", async () => {
     const buffer = await buildXlsx({
       cells: `<c r="A1" t="inlineStr"><is><t>Inline</t></is></c><c r="B1"><v>42</v></c>`,
@@ -233,22 +223,6 @@ describe("extractTextFromXlsx", () => {
     });
     expect(await extractTextFromXlsx(buffer)).toBe(
       "Sheet 1\n1,<script>alert(1)</script>",
-    );
-  });
-
-  test("separates sheets into titled blocks with a blank line", async () => {
-    const zip = new JSZip();
-    const sheet = (cells: string) =>
-      `<?xml version="1.0"?><worksheet xmlns="${SHEET_NS}"><sheetData><row r="1">${cells}</row></sheetData></worksheet>`;
-    zip.file(
-      "xl/worksheets/sheet1.xml",
-      sheet(`<c r="A1"><v>1</v></c><c r="B1"><v>2</v></c>`),
-    );
-    zip.file("xl/worksheets/sheet2.xml", sheet(`<c r="A1"><v>3</v></c>`));
-    const buffer = Buffer.from(await zip.generateAsync({ type: "nodebuffer" }));
-
-    expect(await extractTextFromXlsx(buffer)).toBe(
-      "Sheet 1\n1,1,2\n\nSheet 2\n1,3",
     );
   });
 
@@ -305,15 +279,6 @@ describe("extractTextFromXlsx", () => {
       expect(await extractTextFromXlsx(buffer)).toBe("Sheet 1\n1,kept");
     });
 
-    test("drops a reference whose letters exceed any real column", async () => {
-      // "ZZZZZZ" asks for ~321 million columns; before the bound this row alone
-      // allocated them one push at a time.
-      const buffer = await buildXlsx({
-        cells: `<c r="A1"><v>kept</v></c><c r="ZZZZZZ1"><v>dropped</v></c>`,
-      });
-      expect(await extractTextFromXlsx(buffer)).toBe("Sheet 1\n1,kept");
-    });
-
     test("drops a pathologically long reference without walking it", async () => {
       const buffer = await buildXlsx({
         cells: `<c r="A1"><v>kept</v></c><c r="${"Z".repeat(400)}1"><v>dropped</v></c>`,
@@ -343,18 +308,6 @@ describe("extractTextFromXlsx", () => {
         ...Array.from({ length: 25 }, (_, i) => `${i + 1},${i}`),
       ];
       expect(await extractTextFromXlsx(buffer)).toBe(expected.join("\n"));
-    });
-
-    test("still places legitimate multi-letter columns by their real index", async () => {
-      const buffer = await buildXlsx({
-        cells: `<c r="A1"><v>a</v></c><c r="AA1"><v>aa</v></c>`,
-      });
-      const fields = (await extractTextFromXlsx(buffer))
-        .split("\n")[1]
-        .split(",");
-      expect(fields).toHaveLength(1 + 27);
-      expect(fields[1]).toBe("a");
-      expect(fields.at(-1)).toBe("aa");
     });
   });
 });

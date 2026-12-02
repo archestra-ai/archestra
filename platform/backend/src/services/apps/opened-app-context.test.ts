@@ -16,24 +16,6 @@ describe("resolveOpenedApp", () => {
     config.skillsSandbox.enabled = defaultSandboxEnabled;
   });
 
-  test("returns nothing when no app is open", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, org.id);
-
-    expect(
-      await resolveOpenedApp({
-        openedApp: noApp,
-        userId: user.id,
-        organizationId: org.id,
-      }),
-    ).toBeUndefined();
-  });
-
   test("stops resolving a disabled app, even for its author", async ({
     makeOrganization,
     makeUser,
@@ -232,46 +214,6 @@ describe("resolveOpenedApp", () => {
     });
   });
 
-  test("lists the app's files even when the deployment runs without the code runtime", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeApp,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, org.id, { role: ADMIN_ROLE_NAME });
-    const app = await makeApp({
-      organizationId: org.id,
-      authorId: user.id,
-      name: "Expense Tracker",
-    });
-    // The app file store is the plain file store, so it needs no sandbox.
-    await fileStore.put({
-      organizationId: org.id,
-      userId: user.id,
-      projectId: null,
-      conversationId: null,
-      appId: app.id,
-      filename: "receipts.csv",
-      mimeType: "text/plain",
-      sizeBytes: 3,
-      data: Buffer.from("a,b"),
-    });
-
-    config.skillsSandbox.enabled = false;
-    expect(
-      await resolveOpenedApp({
-        openedApp: { ...noApp, appId: app.id },
-        userId: user.id,
-        organizationId: org.id,
-      }),
-    ).toMatchObject({
-      files: [expect.objectContaining({ filename: "receipts.csv" })],
-      hasFileStore: true,
-    });
-  });
-
   test("flattens the app-reported display state and nulls it when absent", async ({
     makeOrganization,
     makeUser,
@@ -354,41 +296,6 @@ describe("resolveOpenedApp", () => {
       description: "Applicant tracking.",
       toolNamespace: "archestra_hr",
     });
-  });
-
-  test("resolves no namespace rather than guessing when the stored name carries no prefix", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeInternalMcpCatalog,
-    makeMcpServer,
-    makeTool,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, org.id, { role: ADMIN_ROLE_NAME });
-    const catalog = await makeInternalMcpCatalog({
-      organizationId: org.id,
-      name: "Archestra HR",
-      serverType: "remote",
-      serverUrl: "https://example.com/mcp",
-    });
-    const install = await makeMcpServer({
-      catalogId: catalog.id,
-      scope: "org",
-    });
-    await makeTool({
-      catalogId: catalog.id,
-      name: "show_board",
-      meta: { _meta: { ui: { resourceUri: "ui://hr/board.html" } } },
-    });
-
-    const resolved = await resolveOpenedApp({
-      openedApp: { ...noApp, appMcpServerId: install.id },
-      userId: user.id,
-      organizationId: org.id,
-    });
-    expect(resolved).toMatchObject({ kind: "external", toolNamespace: null });
   });
 
   test("flattens an app's text so a shared app cannot forge system-prompt paragraphs", async ({

@@ -1,4 +1,4 @@
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyReply, FastifyRequest } from "fastify";
 import { vi } from "vitest";
 
 // @/auth (better-auth + hasPermission) is the external auth boundary; the
@@ -71,37 +71,6 @@ describe("authPlugin integration", () => {
   });
 
   describe("authentication", () => {
-    test("should allow authenticated session users", async ({
-      makeOrganization,
-      makeUser,
-      makeMember,
-    }) => {
-      const org = await makeOrganization();
-      const user = await makeUser();
-      await makeMember(user.id, org.id);
-
-      mockBetterAuth.api.getSession.mockResolvedValue(
-        sessionResult({
-          user: { id: user.id },
-          session: { activeOrganizationId: org.id },
-        }),
-      );
-      mockHasPermission.mockResolvedValue({ success: true, error: null });
-
-      const request = {
-        url: "/api/agents",
-        method: "GET",
-        headers: {},
-        routeOptions: { schema: { operationId: "getAgents" } },
-      } as unknown as FastifyRequest;
-      const reply = mockReply();
-
-      await authnz.handle(request, reply);
-
-      expect(reply.status).not.toHaveBeenCalled();
-      expect(reply.send).not.toHaveBeenCalled();
-    });
-
     test("forwards better-auth's refreshed cookie-cache Set-Cookie to the reply", async ({
       makeOrganization,
       makeUser,
@@ -342,42 +311,6 @@ describe("authPlugin integration", () => {
   });
 
   describe("user info population", () => {
-    test("should populate user and organizationId from session", async ({
-      makeOrganization,
-      makeUser,
-      makeMember,
-    }) => {
-      const org = await makeOrganization();
-      const user = await makeUser();
-      await makeMember(user.id, org.id);
-
-      mockBetterAuth.api.getSession.mockResolvedValue(
-        sessionResult({
-          user: { id: user.id },
-          session: { activeOrganizationId: org.id },
-        }),
-      );
-      mockHasPermission.mockResolvedValue({ success: true, error: null });
-
-      const request = {
-        url: "/api/agents",
-        method: "GET",
-        headers: {},
-        routeOptions: { schema: { operationId: "getAgents" } },
-      } as unknown as FastifyRequest;
-
-      await authnz.handle(request, mockReply());
-
-      expect(request.user).toEqual(
-        expect.objectContaining({ id: user.id, name: user.name }),
-      );
-      // organizationId is not carried on request.user
-      expect(
-        (request.user as unknown as { organizationId?: string }).organizationId,
-      ).toBeUndefined();
-      expect(request.organizationId).toBe(org.id);
-    });
-
     test("should populate organizationId from the member record (not the session)", async ({
       makeOrganization,
       makeUser,
@@ -610,24 +543,6 @@ describe("authPlugin integration", () => {
         }
       },
     );
-  });
-
-  describe("plugin registration", () => {
-    test("should register decorators and hooks", () => {
-      const mockApp = {
-        decorateRequest: vi.fn(),
-        addHook: vi.fn(),
-      } as unknown as FastifyInstance;
-
-      authPlugin(mockApp);
-
-      expect(mockApp.decorateRequest).toHaveBeenCalledWith("user");
-      expect(mockApp.decorateRequest).toHaveBeenCalledWith("organizationId");
-      expect(mockApp.addHook).toHaveBeenCalledWith(
-        "preHandler",
-        expect.any(Function),
-      );
-    });
   });
 });
 

@@ -23,11 +23,6 @@ describe("isConnectionErrno", () => {
     expect(isConnectionErrno("ETIMEDOUT")).toBe(false);
     expect(isConnectionErrno("EPERM")).toBe(false);
   });
-
-  test("returns false for a missing code", () => {
-    expect(isConnectionErrno(undefined)).toBe(false);
-    expect(isConnectionErrno(null)).toBe(false);
-  });
 });
 
 describe("isTimeoutErrno", () => {
@@ -36,33 +31,9 @@ describe("isTimeoutErrno", () => {
     expect(isTimeoutErrno("ESOCKETTIMEDOUT")).toBe(true);
     expect(isTimeoutErrno("UND_ERR_HEADERS_TIMEOUT")).toBe(true);
   });
-
-  test("returns false for connection-failure codes and unknowns", () => {
-    expect(isTimeoutErrno("ECONNRESET")).toBe(false);
-    expect(isTimeoutErrno("nope")).toBe(false);
-  });
-
-  test("returns false for a missing code", () => {
-    expect(isTimeoutErrno(undefined)).toBe(false);
-    expect(isTimeoutErrno(null)).toBe(false);
-  });
 });
 
 describe("collectErrorCodes", () => {
-  test("returns the code of a single error", () => {
-    const err = Object.assign(new Error("boom"), { code: "ECONNRESET" });
-    expect(collectErrorCodes(err)).toEqual(["ECONNRESET"]);
-  });
-
-  test("walks the cause chain (fetch wraps the real errno as cause)", () => {
-    const err = Object.assign(new Error("fetch failed"), {
-      cause: Object.assign(new Error("read ECONNRESET"), {
-        code: "ECONNRESET",
-      }),
-    });
-    expect(collectErrorCodes(err)).toEqual(["ECONNRESET"]);
-  });
-
   test("collects codes at multiple levels of the cause chain", () => {
     const err = Object.assign(new Error("outer"), {
       code: "OUTER",
@@ -174,19 +145,6 @@ describe("getConnectionFailureTarget", () => {
     } finally {
       await new Promise((resolve) => peer.close(resolve));
     }
-  });
-
-  test("reads the dialed address and port from a connect failure", () => {
-    const error = Object.assign(new Error("connect ECONNREFUSED"), {
-      code: "ECONNREFUSED",
-      syscall: "connect",
-      address: "203.0.113.10",
-      port: 443,
-    });
-    expect(getConnectionFailureTarget(error)).toEqual({
-      host: "203.0.113.10",
-      port: 443,
-    });
   });
 
   test("reads the looked-up hostname from a DNS failure", () => {

@@ -691,23 +691,6 @@ assert agent["StandardErrorPath"] == sys.argv[4], agent
     }
 
     #[test]
-    fn stop_and_remove_with_nothing_running_is_not_an_error() {
-        let home = tempfile::tempdir().expect("temp home");
-        let mut launchctl = Recorder::answering(&[false]);
-        let removal = stop_and_remove(&mut launchctl, home.path()).expect("remove");
-
-        assert_eq!(
-            removal,
-            Removal {
-                stopped: false,
-                autostart_removed: false
-            }
-        );
-        // Not loaded: no bootout.
-        assert_eq!(launchctl.calls, ["print gui/501/ai.archestra.mcp-bridge"]);
-    }
-
-    #[test]
     fn stop_and_remove_fails_when_the_job_stays() {
         let home = tempfile::tempdir().expect("temp home");
         let (login_agent, session_agent, _) = write_files(home.path());

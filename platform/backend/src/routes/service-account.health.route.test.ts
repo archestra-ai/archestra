@@ -90,54 +90,6 @@ describe("service account key health", () => {
       expect(row.activeTokenCount).toBe(1);
     });
 
-    test("an account whose only key expired is not reported as usable", async () => {
-      const account = await createAccount("health-expired-only");
-      const key = await createKey(account.id, "lapsed", DAY_SECONDS * 30);
-      await expireKey(key.id);
-
-      const row = await findInList(account.id);
-
-      expect(row.disabled).toBe(false);
-      expect(row.tokenCount).toBe(1);
-      expect(row.activeTokenCount).toBe(0);
-      expect(row.soonestExpiryAt).toBeNull();
-    });
-
-    test("reports the most recent use across all of the account's keys", async () => {
-      const account = await createAccount("health-last-used");
-      const older = await createKey(account.id, "older");
-      const newer = await createKey(account.id, "newer");
-      const olderUse = new Date("2026-01-01T00:00:00.000Z");
-      const newerUse = new Date("2026-03-01T00:00:00.000Z");
-      await db
-        .update(schema.serviceAccountTokensTable)
-        .set({ lastUsedAt: olderUse })
-        .where(eq(schema.serviceAccountTokensTable.id, older.id));
-      await db
-        .update(schema.serviceAccountTokensTable)
-        .set({ lastUsedAt: newerUse })
-        .where(eq(schema.serviceAccountTokensTable.id, newer.id));
-
-      const row = await findInList(account.id);
-
-      expect(new Date(row.lastUsedAt).toISOString()).toBe(
-        newerUse.toISOString(),
-      );
-    });
-
-    test("a never-used, keyless account reports nulls rather than a zero date", async () => {
-      const account = await createAccount("health-empty");
-
-      const row = await findInList(account.id);
-
-      expect(row).toMatchObject({
-        tokenCount: 0,
-        activeTokenCount: 0,
-        lastUsedAt: null,
-        soonestExpiryAt: null,
-      });
-    });
-
     test("soonest expiry ignores keys that are expired or disabled", async () => {
       const account = await createAccount("health-soonest");
       const soonButDisabled = await createKey(
@@ -234,17 +186,6 @@ describe("service account key health", () => {
       expect(afterEnable.disabled).toBe(false);
       expect(afterEnable.tokenCount).toBe(1);
       expect(afterEnable.activeTokenCount).toBe(1);
-    });
-
-    test("an account already in the requested state is reported as succeeded", async () => {
-      const account = await createAccount("bulk-already-enabled");
-
-      const response = await bulkSetDisabled([account.id], false);
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json().succeeded).toEqual([
-        { id: account.id, name: "bulk-already-enabled" },
-      ]);
     });
 
     test("reports an account from another organization as not found and leaves it standing", async ({

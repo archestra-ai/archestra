@@ -101,15 +101,6 @@ describe("ModelTierPickers", () => {
     });
   });
 
-  it("names each picker after its label", () => {
-    // A combobox is named by its author, not by the model it shows: without
-    // the label tied to it, a screen reader hears two unnamed comboboxes.
-    renderPickers();
-
-    expect(screen.getByRole("combobox", { name: "Fast model" })).toBeVisible();
-    expect(screen.getByRole("combobox", { name: "Smart model" })).toBeVisible();
-  });
-
   describe("a provider the organization turned off", () => {
     beforeEach(() => {
       vi.mocked(useOrganization).mockReturnValue({

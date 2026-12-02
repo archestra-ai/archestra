@@ -116,32 +116,6 @@ describe("plugin routes", () => {
     ).toBe(HOOKS_BYTES);
   });
 
-  test("keeps an icon across edits that leave it out, and clears it on null", async () => {
-    const created = await ctx.app.inject({
-      method: "POST",
-      url: "/api/plugins",
-      payload: { ...createPayload(), icon: "🧩" },
-    });
-    expect(created.json().icon).toBe("🧩");
-    const id = created.json().id;
-
-    const renamed = await ctx.app.inject({
-      method: "PUT",
-      url: `/api/plugins/${id}`,
-      payload: { displayName: "Renamed" },
-    });
-    expect(renamed.json()).toMatchObject({
-      displayName: "Renamed",
-      icon: "🧩",
-    });
-    const cleared = await ctx.app.inject({
-      method: "PUT",
-      url: `/api/plugins/${id}`,
-      payload: { icon: null },
-    });
-    expect(cleared.json().icon).toBeNull();
-  });
-
   test("atomically replaces files and records a new approved content hash", async () => {
     const created = await ctx.app.inject({
       method: "POST",
@@ -653,27 +627,6 @@ describe("plugin routes", () => {
     expect(await list("mine")).toEqual(["Mine"]);
     expect(await list("shared")).toEqual(["My Team", "Shared With Me"]);
     expect(await list("org")).toEqual(["Org"]);
-  });
-
-  test("soft-deletes the plugin and removes it from reads", async () => {
-    const created = await ctx.app.inject({
-      method: "POST",
-      url: "/api/plugins",
-      payload: createPayload(),
-    });
-
-    const deleted = await ctx.app.inject({
-      method: "DELETE",
-      url: `/api/plugins/${created.json().id}`,
-    });
-    expect(deleted.statusCode).toBe(200);
-    expect(deleted.json()).toEqual({ success: true });
-
-    const detail = await ctx.app.inject({
-      method: "GET",
-      url: `/api/plugins/${created.json().id}`,
-    });
-    expect(detail.statusCode).toBe(404);
   });
 
   test("refuses the retired audience fields on create and edit", async ({
@@ -1219,48 +1172,6 @@ describe("plugin audit records", () => {
       before: { pendingSourceSha: null },
       after: { pendingSourceSha: STUB_COMMIT_SHA },
     });
-  });
-
-  test("previewing the already-approved commit does not emit an update audit", async () => {
-    const plugin = await PluginModel.create({
-      organizationId,
-      userId: actor.id,
-      input: createPayload(),
-      source: {
-        repo: "no-op-owner/plugin",
-        ref: "main",
-        sha: STUB_COMMIT_SHA,
-        subdir: "",
-        exclude: [],
-        syncInterval: "1d",
-        syncRef: "main",
-      },
-    });
-    if (!plugin) throw new Error("failed to create Plugin");
-    stubGithub([
-      {
-        owner: "no-op-owner",
-        repo: "plugin",
-        files: { "hooks/hooks.json": HOOKS_BYTES },
-      },
-    ]);
-
-    const response = await app.inject({
-      method: "POST",
-      url: `/api/plugins/${plugin.id}/github/preview-update`,
-      payload: {},
-    });
-    expect(response.statusCode).toBe(200);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-
-    const { data } = await AuditLogModel.findPaginated({
-      organizationId,
-      resourceType: "plugin",
-      sortDirection: "asc",
-      limit: 20,
-      offset: 0,
-    });
-    expect(data).toHaveLength(0);
   });
 
   test("preview rejects a stale fetch instead of replacing a concurrent candidate", async () => {

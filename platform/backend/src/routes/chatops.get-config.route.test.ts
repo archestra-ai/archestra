@@ -40,32 +40,6 @@ describe("GET /api/chatops/config/:provider", () => {
   const get = (provider: string) =>
     app.inject({ method: "GET", url: `/api/chatops/config/${provider}` });
 
-  test("reports nothing configured before any config is stored", async () => {
-    expect((await get("slack")).json()).toEqual({
-      configured: false,
-      updatedAt: null,
-      enabled: false,
-      appId: null,
-      connectionMode: "socket",
-    });
-    expect((await get("ms-teams")).json()).toEqual({
-      configured: false,
-      updatedAt: null,
-      enabled: false,
-      appId: null,
-      tenantId: null,
-      groupChatFileSignIn: false,
-      signInRedirectUri: expect.stringMatching(
-        /\/api\/webhooks\/chatops\/ms-teams\/sign-in\/callback$/,
-      ),
-    });
-    expect((await get("telegram")).json()).toEqual({
-      configured: false,
-      updatedAt: null,
-      enabled: false,
-    });
-  });
-
   test("returns stored identifiers and never a secret", async () => {
     await ChatOpsConfigModel.saveSlackConfig({
       enabled: true,

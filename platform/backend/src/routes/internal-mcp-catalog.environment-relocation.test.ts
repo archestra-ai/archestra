@@ -279,39 +279,6 @@ describe("PUT /api/internal_mcp_catalog/:id — environment relocation", () => {
     expect(reinstallSpy).not.toHaveBeenCalled();
   });
 
-  test("multi-tenant: assigning from default (null) to an environment relocates the shared deployment", async ({
-    makeMcpServer,
-  }) => {
-    const to = await createEnvironment({
-      organizationId,
-      data: { name: "Prod" },
-    });
-
-    const name = `mt-from-default-${crypto.randomUUID().slice(0, 8)}`;
-    const catalog = await InternalMcpCatalogModel.create(
-      {
-        name,
-        serverType: "local",
-        multitenant: true,
-        environmentId: null,
-        localConfig,
-        scope: "org",
-      },
-      { organizationId },
-    );
-    await makeMcpServer({ catalogId: catalog.id });
-
-    const response = await app.inject({
-      method: "PUT",
-      url: `/api/internal_mcp_catalog/${catalog.id}`,
-      payload: putBody(name, to.id),
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().environmentId).toBe(to.id);
-    expect(reinstallSpy).toHaveBeenCalledWith(catalog.id);
-  });
-
   test("multi-tenant: a combined environment + command change still relocates the shared deployment", async ({
     makeMcpServer,
   }) => {

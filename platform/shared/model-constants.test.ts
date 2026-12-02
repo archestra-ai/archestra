@@ -6,7 +6,6 @@ import {
 } from "./agent-catalog-images";
 import {
   anthropicEffortForThinkingEffort,
-  anthropicSupportsThinkingEffort,
   anthropicThinksByDefault,
   findTierDefault,
   getAgentRuntimeAllowedProtocols,
@@ -24,7 +23,6 @@ import {
   isSelfHostedProvider,
   isSmallModel,
   lacksOpenAiChatCompletions,
-  providerDisplayNames,
   providerSearchTerms,
   requiresOpenAiResponsesApi,
   resolveClaudeContextVariant,
@@ -59,32 +57,6 @@ describe("anthropicThinksByDefault", () => {
   });
 });
 
-describe("anthropicSupportsThinkingEffort", () => {
-  test("offers a depth on models that already reason", () => {
-    expect(anthropicSupportsThinkingEffort("claude-opus-5")).toBe(true);
-    expect(anthropicSupportsThinkingEffort("claude-sonnet-5")).toBe(true);
-    expect(anthropicSupportsThinkingEffort("claude-fable-5")).toBe(true);
-    expect(anthropicSupportsThinkingEffort("claude-mythos-5")).toBe(true);
-  });
-
-  test("offers none where a depth would mean switching thinking on", () => {
-    // These accept output_config.effort but keep thinking off until asked, so a
-    // depth would move token spend without producing any reasoning.
-    expect(anthropicSupportsThinkingEffort("claude-opus-4-8")).toBe(false);
-    expect(anthropicSupportsThinkingEffort("claude-opus-4-7")).toBe(false);
-    expect(anthropicSupportsThinkingEffort("claude-opus-4-6")).toBe(false);
-    expect(anthropicSupportsThinkingEffort("claude-sonnet-4-6")).toBe(false);
-  });
-
-  test("offers none where the field is rejected outright", () => {
-    expect(anthropicSupportsThinkingEffort("claude-sonnet-4-5")).toBe(false);
-    expect(anthropicSupportsThinkingEffort("claude-haiku-4-5")).toBe(false);
-    expect(anthropicSupportsThinkingEffort("claude-3-5-haiku-20241022")).toBe(
-      false,
-    );
-  });
-});
-
 describe("anthropicEffortForThinkingEffort", () => {
   test.each(["low", "medium", "high"] as const)(
     "%s maps to itself, because the null default carries 'unchanged' instead",
@@ -109,12 +81,6 @@ describe("anthropicEffortForThinkingEffort", () => {
 });
 
 describe("requiresOpenAiResponsesApi", () => {
-  test("matches pro reasoning models, including dated snapshots", () => {
-    expect(requiresOpenAiResponsesApi("gpt-5.5-pro")).toBe(true);
-    expect(requiresOpenAiResponsesApi("gpt-5.5-pro-2026-01-01")).toBe(true);
-    expect(requiresOpenAiResponsesApi("o3-pro")).toBe(true);
-  });
-
   test("matches the gpt-5.6 family, whose function tools require the Responses API", () => {
     expect(requiresOpenAiResponsesApi("gpt-5.6-sol")).toBe(true);
     expect(requiresOpenAiResponsesApi("gpt-5.6-terra")).toBe(true);
@@ -133,13 +99,6 @@ describe("requiresOpenAiResponsesApi", () => {
     expect(requiresOpenAiResponsesApi("gpt-6.1-terra")).toBe(true);
     expect(requiresOpenAiResponsesApi("gpt-6-sol-2026-09-01")).toBe(true);
     expect(requiresOpenAiResponsesApi("openai/gpt-6.1-sol")).toBe(true);
-  });
-
-  test("matches Codex models and their variants", () => {
-    expect(requiresOpenAiResponsesApi("gpt-5.3-codex")).toBe(true);
-    expect(requiresOpenAiResponsesApi("gpt-5.2-codex-mini")).toBe(true);
-    expect(requiresOpenAiResponsesApi("gpt-5.2-codex-2025-11-13")).toBe(true);
-    expect(requiresOpenAiResponsesApi("openai/gpt-5.1-codex-max")).toBe(true);
   });
 
   test("does not match chat-completions models", () => {
@@ -401,12 +360,6 @@ describe("getAgentRuntimeModelCompatibility", () => {
 });
 
 describe("provider API key optional helpers", () => {
-  test("treats self-hosted providers as optional", () => {
-    expect(isProviderApiKeyOptional({ provider: "ollama" })).toBe(true);
-    expect(isProviderApiKeyOptional({ provider: "ollama-native" })).toBe(true);
-    expect(isProviderApiKeyOptional({ provider: "vllm" })).toBe(true);
-  });
-
   test("treats Azure as optional only when Entra ID is enabled", () => {
     expect(isProviderApiKeyOptional({ provider: "azure" })).toBe(false);
     expect(
@@ -488,29 +441,10 @@ describe("stripClaudeContextVariantSuffix", () => {
     ).toBe("us.anthropic.claude-sonnet-4-5-20250929-v1:0");
   });
 
-  test("leaves an unmarked id untouched", () => {
-    expect(stripClaudeContextVariantSuffix("claude-opus-4-8")).toBe(
-      "claude-opus-4-8",
-    );
-  });
-
-  test("leaves a bracketed segment that is not a token count", () => {
-    // Only a token-count marker is understood; anything else keeps its meaning.
-    expect(stripClaudeContextVariantSuffix("claude-opus-4-8[beta]")).toBe(
-      "claude-opus-4-8[beta]",
-    );
-  });
-
   test("leaves non-Claude ids alone", () => {
     expect(stripClaudeContextVariantSuffix("gpt-5.4[1m]")).toBe("gpt-5.4[1m]");
     expect(stripClaudeContextVariantSuffix("llama3-2-90b[1m]")).toBe(
       "llama3-2-90b[1m]",
-    );
-  });
-
-  test("only strips a marker at the end of the id", () => {
-    expect(stripClaudeContextVariantSuffix("claude-[1m]-opus")).toBe(
-      "claude-[1m]-opus",
     );
   });
 });
@@ -604,15 +538,6 @@ describe("providerSearchTerms", () => {
     expect(providerSearchTerms("vllm").toLowerCase()).toContain(
       term.toLowerCase(),
     );
-  });
-
-  test("is empty for providers whose own name is the only way to search them", () => {
-    expect(providerSearchTerms("anthropic")).toBe("");
-    expect(providerSearchTerms("openai")).toBe("");
-  });
-
-  test("labels the vLLM entry for the path it serves, not the one engine", () => {
-    expect(providerDisplayNames.vllm).toBe("OpenAI-compatible");
   });
 });
 

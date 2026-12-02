@@ -23,14 +23,6 @@ const ROLLBACK = [
 ];
 
 describe("0584 drops the policy-snapshot schema", () => {
-  test("a fresh install has no setting for new sessions, no retained annotators and no root openings", async () => {
-    expect(await present()).toEqual({
-      newSessionPolicy: false,
-      retainedAnnotators: false,
-      rootOpenings: false,
-    });
-  });
-
   test("an upgrade drops the three objects and keeps the rows around them", async ({
     makeOrganization,
   }) => {

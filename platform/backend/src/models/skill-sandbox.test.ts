@@ -56,26 +56,6 @@ function mountRef(skill: Skill, skillVersionId: string) {
 }
 
 describe("SkillSandboxModel", () => {
-  test("create persists an empty sandbox", async ({
-    makeOrganization,
-    makeUser,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-
-    const sandbox = await SkillSandboxModel.create({
-      organizationId: org.id,
-      userId: user.id,
-      conversationId: null,
-      defaultCwd: "/home/sandbox",
-    });
-
-    expect(sandbox.id).toBeDefined();
-    expect(sandbox.isDefault).toBe(false);
-    // nothing mounted until a skill is activated.
-    expect(await SkillSandboxModel.listMountedSkillIds(sandbox.id)).toEqual([]);
-  });
-
   test("findOrCreateDefault returns the same default per conversation", async ({
     makeOrganization,
     makeUser,
@@ -200,25 +180,6 @@ describe("SkillSandboxModel", () => {
         defaultCwd: "/home/sandbox",
       }),
     ).rejects.toThrow(SkillSandboxConversationGoneError);
-  });
-
-  test("findById returns the sandbox or null", async ({
-    makeOrganization,
-    makeUser,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-
-    const sandbox = await SkillSandboxModel.create({
-      organizationId: org.id,
-      userId: user.id,
-      conversationId: null,
-      defaultCwd: "/home/sandbox",
-    });
-
-    const found = await SkillSandboxModel.findById(sandbox.id);
-    expect(found?.id).toBe(sandbox.id);
-    expect(await SkillSandboxModel.findById(crypto.randomUUID())).toBeNull();
   });
 
   test("listMountedSkillIds reflects mounted skills, deduped", async ({

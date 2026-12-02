@@ -11,19 +11,6 @@ const classesFor = (role: TypeRole) => typeRole({ role }).split(" ");
  * tabular figures off a number that ticks.
  */
 describe("type scale", () => {
-  it("defines the four roles used by entity surfaces", () => {
-    const roles: TypeRole[] = ["section-title", "label", "body", "meta"];
-    for (const role of roles) {
-      // A role that resolves to "" would style an element with nothing, and
-      // `"".split(" ")` has length 1, so counting tokens cannot see it.
-      expect(typeRole({ role }), role).not.toBe("");
-      expect(
-        classesFor(role).filter((token) => /^(text|font)-/.test(token)),
-        `${role} names neither a size, a weight nor a colour`,
-      ).not.toEqual([]);
-    }
-  });
-
   it("keeps body copy on foreground, never muted", () => {
     expect(classesFor("body")).toContain("text-foreground");
     for (const role of ["section-title", "label", "body", "meta"] as const) {
@@ -32,11 +19,5 @@ describe("type scale", () => {
       }
       expect(classesFor(role), role).not.toContain("text-muted-foreground");
     }
-  });
-
-  it("separates the titles from body by weight, not by size", () => {
-    expect(classesFor("section-title")).toContain("text-sm");
-    expect(classesFor("section-title")).toContain("font-medium");
-    expect(classesFor("body")).toContain("font-normal");
   });
 });

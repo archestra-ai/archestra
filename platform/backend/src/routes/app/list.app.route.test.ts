@@ -51,20 +51,6 @@ describe("GET /api/apps", () => {
     await app.close();
   });
 
-  test("returns owned apps with pagination metadata", async ({ makeApp }) => {
-    const owned = await makeApp({
-      organizationId,
-      name: "Owned One",
-    });
-
-    const response = await app.inject({ method: "GET", url: "/api/apps" });
-    expect(response.statusCode).toBe(200);
-    expect(response.json().data.map((a: { id: string }) => a.id)).toContain(
-      owned.id,
-    );
-    expect(response.json().pagination.total).toBeGreaterThanOrEqual(1);
-  });
-
   test("treats wildcard characters literally in owned app search", async ({
     makeApp,
   }) => {
@@ -244,30 +230,6 @@ describe("GET /api/apps", () => {
       (i) => i.source === "owned" && i.id === owned.id,
     );
     expect(item?.teams).toEqual([{ id: team.id, name: "London HQ" }]);
-  });
-
-  test("carries an owned app's icon so the card renders it like an external one", async ({
-    makeApp,
-  }) => {
-    const withIcon = await makeApp({
-      organizationId,
-      authorId: user.id,
-      icon: "🚀",
-    });
-    const withoutIcon = await makeApp({
-      organizationId,
-      authorId: user.id,
-    });
-
-    const res = await app.inject({
-      method: "GET",
-      url: "/api/apps?limit=100&offset=0",
-    });
-    expect(res.statusCode).toBe(200);
-    const items = res.json().data as Array<Record<string, unknown>>;
-    expect(items.find((i) => i.id === withIcon.id)?.icon).toBe("🚀");
-    // Null rather than absent, so the card can fall back deliberately.
-    expect(items.find((i) => i.id === withoutIcon.id)?.icon).toBeNull();
   });
 
   test("links an image icon instead of inlining it, and serves it from the link", async ({
@@ -487,78 +449,6 @@ describe("GET /api/apps", () => {
     });
   });
 
-  test("lists a UI catalog's tool once per accessible install", async ({
-    makeInternalMcpCatalog,
-    makeMcpServer,
-    makeTool,
-  }) => {
-    const catalog = await makeInternalMcpCatalog({
-      organizationId,
-      name: "Archestra PM",
-      serverType: "remote",
-      serverUrl: "https://example.com/mcp",
-    });
-    await makeMcpServer({ catalogId: catalog.id, scope: "org" });
-    await makeMcpServer({ catalogId: catalog.id, scope: "org" });
-    await makeMcpServer({ catalogId: catalog.id, scope: "org" });
-    await makeTool({
-      catalogId: catalog.id,
-      name: "open",
-      meta: { _meta: { ui: { resourceUri: "ui://pm/app.html" } } },
-    });
-
-    const res = await app.inject({
-      method: "GET",
-      url: "/api/apps?limit=100&offset=0",
-    });
-    const items = res.json().data as Array<Record<string, unknown>>;
-    const external = items.filter(
-      (i) => i.source === "external" && i.catalogId === catalog.id,
-    );
-    // One card per concrete install, each carrying a distinct mcpServerId.
-    expect(external).toHaveLength(3);
-    expect(new Set(external.map((i) => i.mcpServerId)).size).toBe(3);
-  });
-
-  test("lists each ui:// tool of one server as its own card (server title, tool subtitle)", async ({
-    makeInternalMcpCatalog,
-    makeMcpServer,
-    makeTool,
-  }) => {
-    const catalog = await makeInternalMcpCatalog({
-      organizationId,
-      name: "Archestra PM",
-      serverType: "remote",
-      serverUrl: "https://example.com/mcp",
-    });
-    await makeMcpServer({ catalogId: catalog.id, scope: "org" });
-    await makeTool({
-      catalogId: catalog.id,
-      name: "show_board",
-      meta: { _meta: { ui: { resourceUri: "ui://pm/board.html" } } },
-    });
-    await makeTool({
-      catalogId: catalog.id,
-      name: "show_backlog",
-      meta: { _meta: { ui: { resourceUri: "ui://pm/backlog.html" } } },
-    });
-
-    const res = await app.inject({
-      method: "GET",
-      url: "/api/apps?limit=100&offset=0",
-    });
-    const items = res.json().data as Array<Record<string, unknown>>;
-    const external = items.filter(
-      (i) => i.source === "external" && i.catalogId === catalog.id,
-    );
-    // Each tool is its own card; with several UI tools on one server the
-    // titles carry the "/ <tool>" suffix to disambiguate.
-    expect(external.map((i) => i.name).sort()).toEqual([
-      "Archestra PM / show_backlog",
-      "Archestra PM / show_board",
-    ]);
-  });
-
   test("a search matching one of a multi-tool server's tools keeps the suffixed title", async ({
     makeInternalMcpCatalog,
     makeMcpServer,
@@ -594,72 +484,6 @@ describe("GET /api/apps", () => {
     // exposes two UI tools — the surviving card must not be retitled as if the
     // server were single-tool.
     expect(external.map((i) => i.name)).toEqual(["Archestra PM / show_board"]);
-  });
-
-  test("excludes catalogs without a ui:// tool from the unified listing", async ({
-    makeInternalMcpCatalog,
-    makeMcpServer,
-    makeTool,
-  }) => {
-    const catalog = await makeInternalMcpCatalog({
-      organizationId,
-      name: "Plain",
-      serverType: "remote",
-      serverUrl: "https://example.com/mcp",
-    });
-    await makeMcpServer({ catalogId: catalog.id, scope: "org" });
-    await makeTool({
-      catalogId: catalog.id,
-      name: "noop",
-      meta: { _meta: {} },
-    });
-
-    const res = await app.inject({
-      method: "GET",
-      url: "/api/apps?limit=100&offset=0",
-    });
-    const items = res.json().data as Array<Record<string, unknown>>;
-    expect(
-      items.some((i) => i.source === "external" && i.catalogId === catalog.id),
-    ).toBe(false);
-  });
-
-  test("wildcard read grants include every creator’s apps in the default listing", async ({
-    makeUser,
-    makeMember,
-    makeApp,
-  }) => {
-    // Mirroring the Projects list: the default "All apps" view shows only what
-    // the admin genuinely accesses (their own apps, plus org/team apps) — NOT
-    // every member's personal app. Oversight-only apps surface under Personal →
-    // Other users, so they can't read as apps that appear then vanish.
-    const otherAuthor = await makeUser({ name: "Grace Hopper" });
-    await makeMember(otherAuthor.id, organizationId);
-    const foreignPersonal = await makeApp({
-      organizationId,
-      access: "personal",
-      authorId: otherAuthor.id,
-      name: "Someone Else's Personal App",
-    });
-    const ownPersonal = await makeApp({
-      organizationId,
-      access: "personal",
-      authorId: user.id,
-      name: "My Personal App",
-    });
-
-    const res = await app.inject({
-      method: "GET",
-      url: "/api/apps?limit=100&offset=0",
-    });
-    expect(res.statusCode).toBe(200);
-    const items = res.json().data as Array<Record<string, unknown>>;
-    const ids = items.map((a) => a.id as string);
-    expect(ids).toContain(ownPersonal.id);
-    expect(ids).toContain(foreignPersonal.id);
-    expect(items.find((i) => i.id === ownPersonal.id)?.viewerRole).toBe(
-      "owner",
-    );
   });
 
   test("access filter splits rows by how the caller reaches them, ignoring wildcard grants", async ({

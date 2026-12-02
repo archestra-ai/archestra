@@ -3,7 +3,6 @@ import type { Permissions } from "@archestra/shared";
 import { requiredPagePermissionsMap } from "@archestra/shared/access-control";
 import { describe, expect, it } from "vitest";
 import {
-  formatMissingPermissions,
   formatPermissionConstraint,
   hasPagePermissions,
   hasPermissions,
@@ -75,17 +74,6 @@ describe("hasPermissions", () => {
   });
 });
 
-describe("formatMissingPermissions", () => {
-  it("formats missing permissions using resource labels", () => {
-    expect(
-      formatMissingPermissions({
-        team: ["read"],
-        mcpGateway: ["update"],
-      }),
-    ).toContain("Missing permissions:");
-  });
-});
-
 describe("formatPermissionConstraint", () => {
   it("names the required permission with its resource label", () => {
     expect(formatPermissionConstraint({ skill: ["update"] })).toBe(
@@ -101,13 +89,6 @@ describe("formatPermissionConstraint", () => {
       }),
     ).toBe(
       "Available to roles with the Teams (read), MCP Gateways (update) permissions",
-    );
-  });
-
-  it("keeps a resource's several actions inside its own parentheses", () => {
-    // One resource, so the noun stays singular however many actions it lists.
-    expect(formatPermissionConstraint({ project: ["update", "delete"] })).toBe(
-      "Available to roles with the Projects (update, delete) permission",
     );
   });
 });

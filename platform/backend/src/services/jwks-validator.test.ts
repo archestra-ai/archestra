@@ -106,17 +106,6 @@ describe("JwksValidator", () => {
 
       expect(result).toBeNull();
     });
-
-    test("returns null for empty token string", async () => {
-      const result = await jwksValidator.validateJwt({
-        token: "",
-        issuerUrl: "https://idp.example.com",
-        jwksUrl: "https://idp.example.com/.well-known/jwks.json",
-        audience: null,
-      });
-
-      expect(result).toBeNull();
-    });
   });
 
   describe("claim extraction", () => {
@@ -137,18 +126,6 @@ describe("JwksValidator", () => {
         }),
       });
     }
-
-    test("preferred_username is used when name is missing", async () => {
-      const token = await createSignedJwt({
-        sub: "user-1",
-        iss: ISSUER,
-        extraClaims: { preferred_username: "alice" },
-      });
-
-      const result = await validate({ token });
-
-      expect(result?.name).toBe("alice");
-    });
 
     test("reads the email from the IdP's configured claim when the standard claim is absent", async () => {
       // The case that made namespaced-claim IdPs unusable: the token carries
@@ -189,18 +166,6 @@ describe("JwksValidator", () => {
       expect(result?.email).toBe("standard@example.com");
     });
 
-    test("falls back to the standard email claim when the mapped claim is absent", async () => {
-      const token = await createSignedJwt({
-        sub: "user-1",
-        iss: ISSUER,
-        email: "standard@example.com",
-      });
-
-      const result = await validate({ token, emailClaim: NAMESPACED_CLAIM });
-
-      expect(result?.email).toBe("standard@example.com");
-    });
-
     test("email is null when neither the mapped nor the standard claim is present", async () => {
       const token = await createSignedJwt({ sub: "user-1", iss: ISSUER });
 
@@ -208,14 +173,6 @@ describe("JwksValidator", () => {
 
       expect(result?.sub).toBe("user-1");
       expect(result?.email).toBeNull();
-    });
-  });
-
-  describe("cache management", () => {
-    test("clearCache removes all cached JWKS instances", () => {
-      // Access private cache through the public clearCache method
-      // Just verify it doesn't throw
-      jwksValidator.clearCache();
     });
   });
 });

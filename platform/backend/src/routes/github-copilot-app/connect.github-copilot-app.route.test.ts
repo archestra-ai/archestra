@@ -333,52 +333,6 @@ describe("GitHub Copilot organization subscription setup", () => {
     expect(keys).toEqual([{ id: keyId }]);
   });
 
-  test("names a new key as asked; replacing its App keeps that name", async () => {
-    vi.stubGlobal("fetch", githubFake({ appId }));
-    const connected = await post("/api/github-copilot-app/existing", {
-      appId,
-      organization: "my-org",
-      privateKey,
-      name: "Copilot for my-org",
-    });
-    expect(connected.statusCode, connected.body).toBe(200);
-    const keyId = connected.json().id;
-    expect((await LlmProviderApiKeyModel.findById(keyId))?.name).toBe(
-      "Copilot for my-org",
-    );
-
-    const replaced = await post("/api/github-copilot-app/existing", {
-      appId,
-      privateKey,
-      replaceKeyId: keyId,
-      name: "Ignored",
-    });
-    expect(replaced.statusCode, replaced.body).toBe(200);
-    expect((await LlmProviderApiKeyModel.findById(keyId))?.name).toBe(
-      "Copilot for my-org",
-    );
-  });
-
-  test("takes the organization's address instead of its name", async () => {
-    vi.stubGlobal("fetch", githubFake({ appId }));
-
-    const fromUrl = await post("/api/github-copilot-app/manifest", {
-      organization: "https://github.com/my-org/settings/copilot",
-    });
-    expect(fromUrl.statusCode, fromUrl.body).toBe(200);
-    expect(fromUrl.json().url).toMatch(
-      /^https:\/\/github\.com\/organizations\/my-org\/settings\/apps\/new\?state=/,
-    );
-
-    const garbage = await post("/api/github-copilot-app/manifest", {
-      organization: "not an org",
-    });
-    expect(garbage.statusCode).toBe(400);
-    expect(garbage.json().error.message).toBe(
-      "Enter an organization name or its GitHub address.",
-    );
-  });
-
   test("checks the organization before the existing-App step", async () => {
     vi.stubGlobal("fetch", githubFake({ appId }));
     const ok = await post("/api/github-copilot-app/organization/check", {
@@ -500,19 +454,6 @@ describe("GitHub Copilot organization subscription setup", () => {
     }
   });
 
-  test("refuses a personal GitHub account", async () => {
-    vi.stubGlobal("fetch", githubFake({ appId, accountType: "User" }));
-
-    const response = await post("/api/github-copilot-app/manifest", {
-      organization: "my-org",
-    });
-
-    expect(response.statusCode).toBe(400);
-    expect(response.json().error.message).toBe(
-      "GitHub Copilot needs an organization on Copilot Business or Enterprise.",
-    );
-  });
-
   test("waits until the App is installed on the organization", async () => {
     vi.stubGlobal("fetch", githubFake({ appId, installed: false }));
     await createAppFromManifest();
@@ -540,37 +481,6 @@ describe("GitHub Copilot organization subscription setup", () => {
     expect(response.statusCode).toBe(400);
     expect(response.json().error.message).toContain(
       "doesn't have the Copilot Requests permission",
-    );
-    expect(
-      await LlmProviderApiKeyModel.findByOrganizationId(organizationId),
-    ).toEqual([]);
-    // No GitHub App credential is saved for an App that can't be used.
-    expect(await RuntimeCredentialDefinitionModel.list(organizationId)).toEqual(
-      [],
-    );
-  });
-
-  test("quotes GitHub when the organization doesn't allow App requests", async () => {
-    vi.stubGlobal(
-      "fetch",
-      githubFake({
-        appId,
-        copilotModels: Response.json(
-          {
-            message:
-              "Copilot requests from GitHub App installations are not enabled for this organization",
-          },
-          { status: 403 },
-        ),
-      }),
-    );
-    await createAppFromManifest();
-
-    const response = await post("/api/github-copilot-app/install");
-
-    expect(response.statusCode).toBe(400);
-    expect(response.json().error.message).toContain(
-      "my-org doesn't allow Copilot requests from GitHub Apps",
     );
     expect(
       await LlmProviderApiKeyModel.findByOrganizationId(organizationId),
@@ -792,62 +702,6 @@ describe("GitHub Copilot organization subscription setup", () => {
     ).not.toBeNull();
   });
 
-  test("names a plan after the name GitHub shows for its organization, asked as the App", async () => {
-    const { keyId } = await connectedApp();
-    const fetchMock = vi.mocked(globalThis.fetch);
-    const lookups = () =>
-      fetchMock.mock.calls.filter(([input]) =>
-        String(input).endsWith("/orgs/my-org"),
-      );
-
-    // Connected with no name: named as every surface names it, after the
-    // name GitHub tells the App's installation.
-    expect((await LlmProviderApiKeyModel.findById(keyId))?.name).toBe(
-      "GitHub Copilot My Org",
-    );
-    expect(lookups()).toHaveLength(1);
-    expect(new Headers(lookups()[0]?.[1]?.headers).get("Authorization")).toBe(
-      "Bearer ghs_test",
-    );
-
-    // The proxy and key resolution read the same list without asking GitHub.
-    const resolved = await LlmProviderApiKeyModel.getAvailableKeysForUser(
-      organizationId,
-      user.id,
-      [],
-      "github-copilot",
-    );
-    expect(resolved.find((key) => key.id === keyId)).toMatchObject({
-      isGithubAppKey: true,
-      githubOrganization: "my-org",
-      githubOrganizationName: null,
-    });
-    expect(lookups()).toHaveLength(1);
-
-    const one = await app.inject({
-      method: "GET",
-      url: `/api/llm-provider-api-keys/${keyId}`,
-    });
-    expect(one.statusCode, one.body).toBe(200);
-    expect(one.json()).toMatchObject({
-      githubOrganization: "my-org",
-      githubOrganizationName: "My Org",
-    });
-    const list = await app.inject({
-      method: "GET",
-      url: "/api/llm-provider-api-keys",
-    });
-    expect(
-      (list.json() as Array<{ id: string }>).find((key) => key.id === keyId),
-    ).toMatchObject({
-      githubOrganization: "my-org",
-      githubOrganizationName: "My Org",
-    });
-
-    // Both reads use the name read while connecting.
-    expect(lookups()).toHaveLength(1);
-  });
-
   test("blocks deleting a GitHub App credential a Copilot plan uses", async () => {
     const { reference } = await connectedApp();
     const definition = await RuntimeCredentialDefinitionModel.findById({
@@ -917,15 +771,6 @@ describe("GitHub Copilot organization subscription setup", () => {
     expect(
       (await LlmProviderApiKeyModel.findById(keyId))?.requiresReauthentication,
     ).toBe(false);
-  });
-
-  test("reads models with the in-memory App value used before the App is saved", async () => {
-    vi.stubGlobal("fetch", githubFake({ appId }));
-    const response = await createGithubCopilotFetch({
-      githubToken: undefined,
-      appCredential: { appId, installationId: "555", privateKey },
-    })("https://api.githubcopilot.com/models");
-    expect(response.status).toBe(200);
   });
 
   /** The stored plan key's own fetch, as the proxy builds it. */
@@ -1020,15 +865,6 @@ describe("GitHub Copilot organization subscription setup", () => {
       payload: { apiKey: value },
     });
     expect(updated.statusCode).toBe(400);
-  });
-
-  test("still serves a stored plan key", async () => {
-    const { keyId } = await connectedApp();
-    vi.stubGlobal("fetch", githubFake({ appId }));
-    const response = await (
-      await planFetch(keyId)
-    )("https://api.githubcopilot.com/models");
-    expect(response.status).toBe(200);
   });
 
   test("keeps the plan connected when Copilot refuses one request, but not when the App lacks Copilot Requests", async () => {

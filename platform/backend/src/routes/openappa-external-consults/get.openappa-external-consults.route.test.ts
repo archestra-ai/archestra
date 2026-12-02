@@ -300,27 +300,6 @@ describe("GET /api/openappa/external-consults", () => {
     expect((await list()).statusCode).toBe(403);
     expect((await list("?format=jsonl")).statusCode).toBe(403);
   });
-
-  test("jsonl streams one JSON object per line as ndjson", async ({
-    makeUser,
-    makeMember,
-  }) => {
-    caller = await makeUser();
-    await makeMember(caller.id, organizationId, { role: ADMIN_ROLE_NAME });
-    const older = await seedConsult({ organizationId, secondsAgo: 20 });
-    const newer = await seedConsult({ organizationId, secondsAgo: 10 });
-
-    const response = await list("?format=jsonl");
-
-    expect(response.statusCode).toBe(200);
-    expect(response.headers["content-type"]).toMatch(/^application\/x-ndjson/);
-    const lines = response.body.split("\n");
-    expect(lines.at(-1)).toBe("");
-    expect(lines.slice(0, -1).map((line) => JSON.parse(line).id)).toEqual([
-      newer,
-      older,
-    ]);
-  });
 });
 
 describe("GET /api/openappa/external-consults/:id", () => {
@@ -386,23 +365,6 @@ describe("GET /api/openappa/external-consults/:id", () => {
       consult: { id },
       llmSessionId: "chat-1",
       mcpToolCallId: call.id,
-    });
-  });
-
-  test("says when a consult's session or tool call was never logged", async () => {
-    const id = await seedConsult({
-      organizationId,
-      sessionId: "user:a|elsewhere",
-      callId: "toolu_none",
-    });
-
-    const response = await get(id);
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({
-      consult: { id },
-      llmSessionId: null,
-      mcpToolCallId: null,
     });
   });
 

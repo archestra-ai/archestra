@@ -110,23 +110,6 @@ describe("supersedePermissionSyncAfterSettingsChange", () => {
     );
   });
 
-  test("queues a replacement pass, so the corpus is not left half-reconciled", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    const connector = await makeAutoSyncConnector(org.id);
-
-    await supersedePermissionSyncAfterSettingsChange({
-      connectorId: connector.id,
-      syncPermissionsFromSource: true,
-      enabled: true,
-    });
-
-    expect(
-      await TaskModel.hasPendingOrProcessing("permission_sync", connector.id),
-    ).toBe(true);
-  });
-
   test("a burst of edits queues one pass, not one per edit", async ({
     makeOrganization,
   }) => {

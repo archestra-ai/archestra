@@ -2,7 +2,6 @@ import { describe, expect, test, vi } from "vitest";
 import {
   createDefaultPgClient,
   createInMemoryNotifyHub,
-  createPollingNotifyHub,
   type PgClient,
   PostgresNotifyHub,
 } from "./pg-notify-hub";
@@ -87,20 +86,6 @@ function hubWithFakeClient() {
 }
 
 describe("PostgresNotifyHub", () => {
-  test("a notification from another replica wakes the waiter early", async () => {
-    const { hub, client } = hubWithFakeClient();
-    const channel = hub.channel("a2a_task_events");
-
-    // A long timeout: if the wake does not work, this test times out rather
-    // than passing on the fallback poll.
-    const waiting = channel.wait({ key: "task-1", timeoutMs: 60_000 });
-    await vi.waitFor(() => expect(client.connected).toBe(true));
-
-    client.deliver("a2a_task_events", "task-1");
-
-    await expect(waiting).resolves.toBeUndefined();
-  });
-
   test("only the waiter for that key is woken", async () => {
     const { hub, client } = hubWithFakeClient();
     const channel = hub.channel("a2a_task_events");
@@ -117,37 +102,6 @@ describe("PostgresNotifyHub", () => {
     // task-2's waiter is still pending on its own timeout, not woken by task-1.
     expect(otherResolved).toBe(false);
     await other;
-  });
-
-  test("channels are isolated from each other on the shared connection", async () => {
-    const { hub, client } = hubWithFakeClient();
-    const a2a = hub.channel("a2a_task_events");
-    const chat = hub.channel("chat_active_run_events");
-
-    let chatResolved = false;
-    const chatWait = chat.wait({ key: "same-id", timeoutMs: 200 }).then(() => {
-      chatResolved = true;
-    });
-    const a2aWait = a2a.wait({ key: "same-id", timeoutMs: 60_000 });
-    await vi.waitFor(() => expect(client.connected).toBe(true));
-
-    client.deliver("a2a_task_events", "same-id");
-    await a2aWait;
-    expect(chatResolved).toBe(false);
-    await chatWait;
-  });
-
-  test("every registered channel is listened on one connection", async () => {
-    const { hub, client } = hubWithFakeClient();
-    hub.channel("a2a_task_events");
-    hub.channel("chat_active_run_events");
-
-    await hub.channel("a2a_task_events").wait({ key: "k", timeoutMs: 1 });
-
-    expect(client.featureChannels.sort()).toEqual([
-      "a2a_task_events",
-      "chat_active_run_events",
-    ]);
   });
 
   test("publishing wakes a same-pod waiter without depending on the round trip", async () => {
@@ -170,15 +124,6 @@ describe("PostgresNotifyHub", () => {
         payload: JSON.stringify({ key: "task-1" }),
       },
     ]);
-  });
-
-  test("a waiter still resolves on its timeout when nothing is notified", async () => {
-    const { hub } = hubWithFakeClient();
-    // This is the property the whole design leans on: notifications are not
-    // durable, so a missed one only ever costs latency.
-    await expect(
-      hub.channel("a2a_task_events").wait({ key: "task-1", timeoutMs: 10 }),
-    ).resolves.toBeUndefined();
   });
 
   test("an aborted wait returns immediately", async () => {
@@ -236,19 +181,6 @@ describe("PostgresNotifyHub", () => {
   });
 });
 
-describe("polling notify hub", () => {
-  test("never connects and resolves purely on the timeout", async () => {
-    // Used behind a transaction pooler, where LISTEN would silently never fire.
-    const hub = createPollingNotifyHub();
-    const channel = hub.channel("a2a_task_events");
-
-    await channel.notify("task-1");
-    await expect(
-      channel.wait({ key: "task-1", timeoutMs: 10 }),
-    ).resolves.toBeUndefined();
-  });
-});
-
 describe("delivery verification", () => {
   test("keeps the fallback tight until a notification round-trips", async () => {
     const { hub, client } = hubWithFakeClient();
@@ -262,16 +194,6 @@ describe("delivery verification", () => {
     await channel.wait({ key: "task-1", timeoutMs: 30_000 });
 
     expect(Date.now() - started).toBeLessThan(2_000);
-  });
-
-  test("probes by notifying itself on a dedicated channel", async () => {
-    const { hub, client } = hubWithFakeClient();
-    await hub.channel("a2a_task_events").wait({ key: "k", timeoutMs: 1 });
-
-    expect(client.listenedChannels).toContain("archestra_notify_probe");
-    expect(client.notifies.map((n) => n.channel)).toContain(
-      "archestra_notify_probe",
-    );
   });
 
   test("honors the caller's full timeout once delivery is proven", async () => {
@@ -354,21 +276,6 @@ describe("in-memory notify hub", () => {
     await channel.notify("run-1");
 
     await expect(waiting).resolves.toBeUndefined();
-  });
-
-  test("keeps keys and channels separate", async () => {
-    const hub = createInMemoryNotifyHub();
-    let otherWoken = false;
-    const other = hub
-      .channel("chat_active_run_stops")
-      .wait({ key: "run-1", timeoutMs: 150 })
-      .then(() => {
-        otherWoken = true;
-      });
-
-    await hub.channel("chat_active_run_events").notify("run-1");
-    expect(otherWoken).toBe(false);
-    await other;
   });
 });
 

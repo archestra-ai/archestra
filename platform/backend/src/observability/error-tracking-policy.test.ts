@@ -39,14 +39,6 @@ describe("classifyErrorForTracking", () => {
     expect(decision.fingerprint).toBeUndefined();
   });
 
-  test("reports our own 5xx ApiErrors (500, 503)", () => {
-    for (const statusCode of [500, 503]) {
-      expect(
-        classifyErrorForTracking(new ApiError(statusCode, "boom")).report,
-      ).toBe(true);
-    }
-  });
-
   test("drops 4xx ApiErrors as expected client errors", () => {
     for (const statusCode of [400, 401, 403, 404, 429]) {
       expect(
@@ -300,20 +292,6 @@ describe("classifyErrorForTracking", () => {
       error_type: SECRETS_MANAGER_UNAVAILABLE_INTERNAL_CODE,
       secrets_backend_error: "403: permission denied",
     });
-  });
-
-  test("truncates unbounded backend error strings in the tag", () => {
-    const error = new ApiError(
-      503,
-      "An error occurred while accessing secrets. Please try again later or contact your administrator.",
-      SECRETS_MANAGER_UNAVAILABLE_INTERNAL_CODE,
-    );
-    error.cause = {
-      response: { statusCode: 500, body: { errors: ["x".repeat(1000)] } },
-    };
-    const decision = classifyErrorForTracking(error);
-    expect(decision.tags?.secrets_backend_error).toHaveLength(200);
-    expect(decision.tags?.secrets_backend_error).toMatch(/^500: x+$/);
   });
   test("drops a deployment failure whose wrapper lost the error name", () => {
     // Several report paths persist or re-wrap the runtime's

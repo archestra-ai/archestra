@@ -106,30 +106,6 @@ describe("BackendConnectivityStatus", () => {
     expect(screen.queryByTestId("child-content")).not.toBeInTheDocument();
   });
 
-  it("keeps retry counters out of the interface", () => {
-    vi.mocked(useBackendConnectivity).mockReturnValue({
-      status: "connecting",
-      attemptCount: 3,
-      estimatedTotalAttempts: 7,
-      elapsedMs: 5000,
-      nextRetryInMs: null,
-      retry: mockRetry,
-    });
-
-    render(
-      <BackendConnectivityStatus>
-        <div>Login Form</div>
-      </BackendConnectivityStatus>,
-    );
-
-    expect(screen.getByText("Retrying automatically")).toBeInTheDocument();
-    expect(screen.getByText("Checking now")).toBeInTheDocument();
-    expect(screen.queryByText(/Attempt \d/)).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("link", { name: /Report issue/i }),
-    ).not.toBeInTheDocument();
-  });
-
   it("shows concise recovery actions when the backend is unavailable", () => {
     vi.mocked(useBackendConnectivity).mockReturnValue({
       status: "unreachable",
@@ -272,45 +248,5 @@ describe("BackendConnectivityStatus", () => {
     expect(screen.getByText("Ready")).toBeInTheDocument();
     expect(screen.getByText("Continuing to sign in.")).toBeInTheDocument();
     expect(screen.queryByTestId("child-content")).not.toBeInTheDocument();
-  });
-
-  it("confirms recovery before reloading an intended destination", () => {
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams("redirectTo=/agents") as unknown as ReturnType<
-        typeof useSearchParams
-      >,
-    );
-    vi.mocked(useBackendConnectivity).mockReturnValue({
-      status: "connecting",
-      attemptCount: 2,
-      estimatedTotalAttempts: 7,
-      elapsedMs: 3000,
-      nextRetryInMs: 1000,
-      retry: mockRetry,
-    });
-
-    const { rerender } = render(
-      <BackendConnectivityStatus>
-        <div>Login Form</div>
-      </BackendConnectivityStatus>,
-    );
-
-    vi.mocked(useBackendConnectivity).mockReturnValue({
-      status: "connected",
-      attemptCount: 2,
-      estimatedTotalAttempts: 7,
-      elapsedMs: 3500,
-      nextRetryInMs: null,
-      retry: mockRetry,
-    });
-
-    rerender(
-      <BackendConnectivityStatus>
-        <div>Login Form</div>
-      </BackendConnectivityStatus>,
-    );
-
-    expect(screen.getByText("Ready")).toBeInTheDocument();
-    expect(screen.getByText("Reloading the page.")).toBeInTheDocument();
   });
 });

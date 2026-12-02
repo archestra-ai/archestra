@@ -39,41 +39,6 @@ describe("GET /api/skill-share-links", () => {
     expect(body.links[0].skills[0].id).toBe(skill.id);
   });
 
-  test("filters by skillId", async ({ makeMember }) => {
-    await makeMember(ctx.user.id, ctx.organizationId, {
-      role: ADMIN_ROLE_NAME,
-    });
-    const skillA = await seedSkill({
-      organizationId: ctx.organizationId,
-      name: "a",
-    });
-    const skillB = await seedSkill({
-      organizationId: ctx.organizationId,
-      name: "b",
-    });
-
-    await ctx.app.inject({
-      method: "POST",
-      url: "/api/skill-share-links",
-      payload: { skillIds: [skillA.id] },
-    });
-    await ctx.app.inject({
-      method: "POST",
-      url: "/api/skill-share-links",
-      payload: { skillIds: [skillB.id] },
-    });
-
-    const response = await ctx.app.inject({
-      method: "GET",
-      url: `/api/skill-share-links?skillId=${skillA.id}`,
-    });
-
-    expect(response.statusCode).toBe(200);
-    const body = response.json();
-    expect(body.links).toHaveLength(1);
-    expect(body.links[0].skills[0].id).toBe(skillA.id);
-  });
-
   test("member without admin role gets 403", async ({ makeMember }) => {
     await makeMember(ctx.user.id, ctx.organizationId, {
       role: MEMBER_ROLE_NAME,

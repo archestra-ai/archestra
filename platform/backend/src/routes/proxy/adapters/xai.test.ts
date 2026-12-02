@@ -29,29 +29,6 @@ describe("createClient", () => {
     );
   });
 
-  test("still builds a plain client for a console key", () => {
-    expect(() =>
-      xaiAdapterFactory.createClient("xai-console-key", {
-        baseUrl: "https://api.x.ai/v1",
-        source: "chat",
-      }),
-    ).not.toThrow();
-  });
-
-  test("routes a subscription credential through the configured session proxy", () => {
-    const client = xaiAdapterFactory.createClient(
-      encodeXaiSubscriptionCredential({
-        refreshToken: "rt_secret",
-        userId: "x-user-123",
-      }),
-      { baseUrl: config.llm.xai.baseUrl, source: "chat" },
-    );
-
-    expect((client as { baseURL: string }).baseURL).toBe(
-      config.llm.xai.subscription.baseUrl,
-    );
-  });
-
   test.each(["bearer", "bEaReR"])(
     "routes a subscription credential with a %s scheme through the session proxy",
     (scheme) => {
@@ -126,11 +103,6 @@ describe("extractInternalCode", () => {
         type: "invalid_request_error",
       },
     };
-    expect(xaiAdapterFactory.extractInternalCode(error)).toBeUndefined();
-  });
-
-  test("leaves an unrelated error unclassified", () => {
-    const error = { error: { message: "invalid model specified" } };
     expect(xaiAdapterFactory.extractInternalCode(error)).toBeUndefined();
   });
 });

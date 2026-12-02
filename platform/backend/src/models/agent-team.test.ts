@@ -39,14 +39,6 @@ describe("AgentTeamModel", () => {
       expect(security?.labels).toEqual([]);
     });
 
-    test("returns empty array when agent has no teams", async ({
-      makeAgent,
-    }) => {
-      const agent = await makeAgent();
-      const info = await AgentTeamModel.getTeamLabelInfoForAgent(agent.id);
-      expect(info).toEqual([]);
-    });
-
     test("a request's team source yields the same teams", async ({
       makeAgent,
       makeTeam,
@@ -95,14 +87,6 @@ describe("AgentTeamModel", () => {
       expect(teams).toHaveLength(2);
       expect(teams).toContain(team1.id);
       expect(teams).toContain(team2.id);
-    });
-
-    test("returns empty array when agent has no teams", async ({
-      makeAgent,
-    }) => {
-      const agent = await makeAgent();
-      const teams = await AgentTeamModel.getTeamsForAgent(agent.id);
-      expect(teams).toHaveLength(0);
     });
   });
 

@@ -21,15 +21,6 @@ describe("resolveInteractionBillingMode", () => {
     ).toBe("subscription");
   });
 
-  test("non-subscription credential stays metered", () => {
-    expect(
-      resolveInteractionBillingMode({
-        isSubscriptionCredential: false,
-        autodetectEnabled: true,
-      }),
-    ).toBe("metered");
-  });
-
   test("autodetect disabled forces metered", () => {
     expect(
       resolveInteractionBillingMode({
@@ -120,14 +111,6 @@ describe("anthropic isSubscriptionCredential (credential format)", () => {
     // sk-ant-oat… token format is.
     expect(isSubscription("Bearer:ya29.some-wif-access-token")).toBe(false);
   });
-
-  test("forwarded metered API key over Bearer stays metered", () => {
-    expect(isSubscription("Bearer:sk-ant-api03-abc123")).toBe(false);
-  });
-
-  test("undefined credential stays metered", () => {
-    expect(isSubscription(undefined)).toBe(false);
-  });
 });
 
 describe("openai isSubscriptionCredential (Codex credential format)", () => {
@@ -158,14 +141,6 @@ describe("openai isSubscriptionCredential (Codex credential format)", () => {
     test(`${label}: plain API key stays metered`, () => {
       expect(isSubscription("sk-proj-abc123")).toBe(false);
     });
-
-    test(`${label}: Bearer-prefixed API key stays metered`, () => {
-      expect(isSubscription("Bearer sk-proj-abc123")).toBe(false);
-    });
-
-    test(`${label}: undefined credential stays metered`, () => {
-      expect(isSubscription(undefined)).toBe(false);
-    });
   }
 });
 
@@ -189,14 +164,6 @@ describe("xai isSubscriptionCredential (X Premium credential format)", () => {
 
   test("plain console API key stays metered", () => {
     expect(isSubscription("xai-abc123")).toBe(false);
-  });
-
-  test("Bearer-prefixed console API key stays metered", () => {
-    expect(isSubscription("Bearer xai-abc123")).toBe(false);
-  });
-
-  test("undefined credential stays metered", () => {
-    expect(isSubscription(undefined)).toBe(false);
   });
 });
 

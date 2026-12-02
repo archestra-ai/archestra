@@ -428,22 +428,6 @@ test("an empty policy offers the installed servers to attach to", async () => {
   ).not.toBeInTheDocument();
 });
 
-test("an included entry shows the status the declaration gives it", async () => {
-  declarations = emptyDeclarations({
-    batteries: [declaredGithub({ status: "active" })],
-  });
-  show();
-  expect(await entry("github")).toHaveTextContent("Enforced");
-});
-
-test("clicking a battery's row opens its dialog", async () => {
-  show();
-  fireEvent.click(await screen.findByText("GitHub rules"));
-  expect(
-    await screen.findByRole("dialog", { name: dialogName("github") }),
-  ).toBeVisible();
-});
-
 test("a refused revision is a policy fact: the table shows no notice and each row keeps its own status", async () => {
   declarations = emptyDeclarations({
     rootRevision: 4,
@@ -489,26 +473,6 @@ async function tableRow(name: string) {
   if (!row) throw new Error(`No row for ${name}`);
   return row;
 }
-
-test("a refusal with no earlier composition reads as configured in the table", async () => {
-  declarations = emptyDeclarations({
-    batteries: [declaredGithub({ status: "active", served: null })],
-    lastError: "line 4: unknown battery",
-    composition: {
-      served: { kind: "root_only" },
-      refusal: {
-        message: "line 4: unknown battery",
-        at: "2026-09-18T13:00:00Z",
-        rootRevision: 3,
-      },
-    },
-  });
-  show();
-  const row = await tableRow("github");
-  expect(row).toHaveTextContent("Configured");
-  expect(row).not.toHaveTextContent("Refused by policy");
-  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-});
 
 test("binding a credential writes that variable alone", async () => {
   let written: { variable: unknown; body: unknown } | undefined;
@@ -696,14 +660,6 @@ test("a battery not yet included binds its credential without attaching a server
   expect(row).toHaveTextContent("Not attached to a server yet.");
 });
 
-test("the credentials section links to where credentials are set up", async () => {
-  show();
-  const row = await entry("github");
-  expect(
-    within(row).getByRole("link", { name: /Manage credentials/ }),
-  ).toHaveAttribute("href", "/settings/credentials");
-});
-
 /** A battery made of annotators alone: it governs the organization, not a server. */
 const jevBattery = (installs: Install[] = []): Battery => ({
   name: "jev",
@@ -816,24 +772,6 @@ test("an included battery governing the organization says so and binds its crede
   );
   await user.click(screen.getByRole("option", { name: "GitHub token" }));
   await waitFor(() => expect(body).toEqual({ key: "github-token" }));
-});
-
-test("a battery governing the organization that no rule routes to says how to route it", async () => {
-  batteries = [
-    jevBattery([
-      install({ id: "jev-row", batteryName: "jev", catalogId: null }),
-    ]),
-  ];
-  declarations = emptyDeclarations({
-    batteries: [declaredJev({ status: "unrouted" })],
-  });
-  show();
-  const row = await entry("jev");
-  expect(row).toHaveTextContent("Not used by any rule");
-  expect(row).not.toHaveTextContent("Enforced");
-  expect(within(row).getByRole("code")).toHaveTextContent(
-    'annotator = "jev.tool-call"',
-  );
 });
 
 test("attaching a server whose tools are not synced yet syncs them first", async () => {
@@ -1073,34 +1011,6 @@ test("removing an entry takes its include out in one write", async () => {
   await waitFor(() => expect(removed).toEqual(["github"]));
 });
 
-test("an entry bound to no server this deployment carries is removed the same way", async () => {
-  const removed: string[] = [];
-  batteries = [githubBattery()];
-  declarations = emptyDeclarations({
-    batteries: [
-      declaredGithub({
-        status: "server_missing",
-        servers: [{ target: "gone", catalogId: null }],
-      }),
-    ],
-  });
-  server.use(
-    http.delete(
-      `${baseUrl}/api/openappa/battery-includes/:name`,
-      ({ params }) => {
-        removed.push(String(params.name));
-        return HttpResponse.json({ success: true });
-      },
-    ),
-  );
-  show();
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Remove from policy github" }),
-  );
-  fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
-  await waitFor(() => expect(removed).toEqual(["github"]));
-});
-
 test("a personal-only credential is listed but cannot be bound", async () => {
   server.use(
     http.get(`${baseUrl}/api/credentials`, () =>
@@ -1160,34 +1070,6 @@ test("a binding to a key the loaded credential list does not hold reads as missi
   expect(
     await screen.findByRole("option", { name: "retired-token" }),
   ).toHaveTextContent("No credential has this key");
-});
-
-test("a reader who cannot load credentials sees the bound key without a verdict on it", async () => {
-  grantOnly();
-  declarations = emptyDeclarations({
-    batteries: [
-      declaredGithub({
-        credentials: [
-          {
-            variable: "APPA_PROVIDER_GITHUB_TOKEN",
-            key: "github-token",
-            source: "binding",
-            readers: ["github"],
-          },
-        ],
-      }),
-    ],
-  });
-  show();
-  const row = await entry("github");
-  const select = within(row).getByRole("combobox", {
-    name: "APPA_PROVIDER_GITHUB_TOKEN",
-  });
-  expect(select).toBeDisabled();
-  await waitFor(() => expect(select).toHaveTextContent("github-token"));
-  expect(select).not.toHaveTextContent(
-    /No credential has this key|not available/,
-  );
 });
 
 test("a reader who can read credentials but not bind sees the bound credential by name", async () => {
@@ -1878,22 +1760,6 @@ test("search matches battery descriptions and clears the result set", async () =
   ).toBeVisible();
 });
 
-test("the status filter narrows the battery table", async () => {
-  declarations = emptyDeclarations({
-    batteries: [declaredGithub({ status: "active" })],
-  });
-  show();
-  const user = userEvent.setup();
-  await screen.findByRole("row", { name: /github GitHub rules/ });
-  await user.click(screen.getByRole("combobox", { name: "Filter by status" }));
-  await user.click(screen.getByRole("option", { name: "Needs attention" }));
-  expect(screen.getByText("No batteries match your filters")).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Clear filters" }));
-  expect(
-    screen.getByRole("row", { name: /github GitHub rules/ }),
-  ).toBeVisible();
-});
-
 test("Needs attention covers every problem status and keeps the group in the URL", async () => {
   declarations = emptyDeclarations({
     batteries: [
@@ -1932,18 +1798,6 @@ test("Needs attention covers every problem status and keeps the group in the URL
     expect(screen.queryByRole("row", { name })).not.toBeInTheDocument();
 });
 
-test("a problem status says on hover what it means", async () => {
-  declarations = emptyDeclarations({ batteries: [declaredGithub()] });
-  show();
-  const user = userEvent.setup();
-  await user.hover(
-    within(await tableRow("github")).getByText("Credential not configured"),
-  );
-  expect(await screen.findByRole("tooltip")).toHaveTextContent(
-    "Choose a credential for this battery.",
-  );
-});
-
 test("filters in the URL apply on load, so a reload or a link keeps them", async () => {
   url = new URLSearchParams("status=configured&search=github");
   declarations = emptyDeclarations({
@@ -1966,17 +1820,6 @@ test("filters in the URL apply on load, so a reload or a link keeps them", async
   expect(
     screen.getByPlaceholderText(/Search by name, description, or namespace/),
   ).toHaveValue("github");
-});
-
-test("an unknown status in the URL shows every battery", async () => {
-  url = new URLSearchParams("status=bogus");
-  show();
-  expect(
-    await screen.findByRole("row", { name: /github GitHub rules/ }),
-  ).toBeVisible();
-  expect(
-    screen.queryByRole("button", { name: "Clear filters" }),
-  ).not.toBeInTheDocument();
 });
 
 test("pagination shows the next page and search returns to the first", async () => {

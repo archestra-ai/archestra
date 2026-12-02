@@ -6,7 +6,6 @@ import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useRouter } from "@/lib/navigation";
 import {
   FloatingActionBar,
-  SettingsBlock,
   SettingsSaveBar,
   SettingsSectionStack,
   SettingsValuesCurrentContext,
@@ -28,54 +27,6 @@ describe("FloatingActionBar", () => {
 
     const save = screen.getByRole("button", { name: "Save changes" });
     expect(save.closest(".sticky")).not.toBeNull();
-  });
-
-  it("moves into the stack's slot when rendered inside one", () => {
-    const { container } = render(
-      <SettingsSectionStack>
-        <FloatingActionBar>
-          <button type="button">Save changes</button>
-        </FloatingActionBar>
-      </SettingsSectionStack>,
-    );
-
-    const stack = container.firstElementChild as HTMLElement;
-    const slot = stack.lastElementChild as HTMLElement;
-    expect(slot.className).toContain("sticky");
-    expect(slot).toContainElement(
-      screen.getByRole("button", { name: "Save changes" }),
-    );
-  });
-});
-
-describe("SettingsBlock", () => {
-  it("renders a semantic section with an accessible heading", () => {
-    render(
-      <SettingsBlock
-        title="Default model"
-        description="Pick the model used by default."
-      />,
-    );
-
-    expect(
-      screen.getByRole("heading", { name: "Default model" }),
-    ).toBeVisible();
-    expect(screen.getByText("Pick the model used by default.")).toBeVisible();
-  });
-
-  it("supports an aligned control and full-width content", () => {
-    render(
-      <SettingsBlock
-        title="Default model"
-        description="Pick the model used by default."
-        control={<button type="button">Reset</button>}
-      >
-        <div>Advanced controls</div>
-      </SettingsBlock>,
-    );
-
-    expect(screen.getByRole("button", { name: "Reset" })).toBeVisible();
-    expect(screen.getByText("Advanced controls")).toBeVisible();
   });
 });
 

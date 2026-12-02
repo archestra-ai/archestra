@@ -81,7 +81,6 @@ fn pct(num: usize, den: usize) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
 
     fn meta(json: &str) -> RunMeta {
         serde_json::from_str(json).unwrap()
@@ -113,19 +112,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let err = load_run_meta(dir.path()).unwrap_err();
         assert!(err.to_string().contains("run.json"));
-    }
-
-    #[test]
-    fn load_run_meta_reads_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut f = std::fs::File::create(dir.path().join("run.json")).unwrap();
-        write!(
-            f,
-            r#"{{"env_id":"e","task_id":"t","lane":"l","provider":"p","model":"m","outcome":"passed"}}"#
-        )
-        .unwrap();
-        let m = load_run_meta(dir.path()).unwrap();
-        assert_eq!(m.task_id, "t");
     }
 
     #[test]

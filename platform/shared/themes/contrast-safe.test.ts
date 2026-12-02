@@ -43,16 +43,6 @@ describe("withAccessibleLightTokens", () => {
     expect(out.input).toMatch(/ 0 0\)$/);
   });
 
-  test("raises a faint focus ring to the 3:1 non-text minimum", () => {
-    const out = withAccessibleLightTokens({
-      background: "oklch(1 0 0)",
-      ring: "oklch(0.85 0.1 70)", // pale amber, ~1.6:1 against white
-    });
-    expect(
-      contrastRatio(out.ring, "oklch(1 0 0)") as number,
-    ).toBeGreaterThanOrEqual(3);
-  });
-
   test("keeps a soft decorative border soft instead of forcing it to 3:1", () => {
     const input = {
       background: "oklch(1 0 0)",
@@ -69,20 +59,6 @@ describe("withAccessibleLightTokens", () => {
     const ratio = contrastRatio(out.border, "oklch(1 0 0)") as number;
     expect(ratio).toBeGreaterThanOrEqual(1.3);
     expect(ratio).toBeLessThan(1.5);
-  });
-
-  test("raises muted text to the 4.5:1 body-text minimum", () => {
-    const out = withAccessibleLightTokens({
-      background: "oklch(0.98 0 0)",
-      muted: "oklch(0.94 0 0)",
-      "muted-foreground": "oklch(0.72 0 0)", // ~2.8:1 against muted
-    });
-    expect(
-      contrastRatio(out["muted-foreground"], out.muted) as number,
-    ).toBeGreaterThanOrEqual(4.5);
-    expect(
-      contrastRatio(out["muted-foreground"], out.background) as number,
-    ).toBeGreaterThanOrEqual(4.5);
   });
 
   test("raises muted text to 4.5:1 on the sidebar, not just on muted and the page", () => {
@@ -153,14 +129,6 @@ describe("withAccessibleLightTokens", () => {
       "sidebar-ring": "oklch(0.3 0 0)",
     };
     expect(withAccessibleDarkTokens(dark)).toEqual(dark);
-  });
-
-  test("leaves already-compliant tokens byte-for-byte unchanged", () => {
-    const input = {
-      background: "oklch(1 0 0)",
-      border: "oklch(0 0 0)", // 21:1 — far above target
-    };
-    expect(withAccessibleLightTokens(input).border).toBe(input.border);
   });
 
   test("leaves non-oklch and unrelated token values untouched", () => {

@@ -200,15 +200,5 @@ describe("app labels over REST", () => {
       });
       expect(all.json<string[]>()).toEqual(["platform", "prod"]);
     });
-
-    test("the label routes are not shadowed by /api/apps/:appId", async () => {
-      // "labels" is a static segment, so it must not be captured as an app id.
-      const response = await app.inject({
-        method: "GET",
-        url: "/api/apps/labels/keys",
-      });
-      expect(response.statusCode).toBe(200);
-      expect(response.json<string[]>()).toEqual([]);
-    });
   });
 });

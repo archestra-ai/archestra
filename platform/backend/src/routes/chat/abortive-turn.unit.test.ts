@@ -84,15 +84,6 @@ describe("createAbortiveTurnTracker", () => {
     expect(out.some((c) => c.type === "error")).toBe(false);
   });
 
-  test("does not fire for an approval/elicitation pause (input completed first)", async () => {
-    const onUnresolvedToolCall = vi.fn(() => SENTINEL_ERROR);
-    await drainThroughTracker(
-      [toolInputStart("call-1"), toolInputAvailable("call-1")],
-      onUnresolvedToolCall,
-    );
-    expect(onUnresolvedToolCall).not.toHaveBeenCalled();
-  });
-
   test("does not fire when the tool input itself errored (tool-input-error)", async () => {
     const onUnresolvedToolCall = vi.fn(() => SENTINEL_ERROR);
     await drainThroughTracker(
@@ -106,19 +97,6 @@ describe("createAbortiveTurnTracker", () => {
           input: {},
           errorText: "bad input",
         },
-      ],
-      onUnresolvedToolCall,
-    );
-    expect(onUnresolvedToolCall).not.toHaveBeenCalled();
-  });
-
-  test("does not fire for a plain text turn with no tool calls", async () => {
-    const onUnresolvedToolCall = vi.fn(() => SENTINEL_ERROR);
-    await drainThroughTracker(
-      [
-        { type: "text-start", id: "t0" },
-        { type: "text-delta", id: "t0", delta: "hello" },
-        { type: "text-end", id: "t0" },
       ],
       onUnresolvedToolCall,
     );

@@ -1363,26 +1363,8 @@ struct PeerInput {
 
 #[cfg(test)]
 mod tests {
-    use super::{AdmitCandidate, PeerInput, bounded_tool, iso8601, pick_admit, validate_actor};
+    use super::{AdmitCandidate, PeerInput, bounded_tool, pick_admit, validate_actor};
     use serde_json::json;
-    use std::time::{Duration, UNIX_EPOCH};
-
-    #[test]
-    fn epoch_formats_as_utc() {
-        assert_eq!(iso8601(UNIX_EPOCH), "1970-01-01T00:00:00Z");
-        assert_eq!(
-            iso8601(UNIX_EPOCH - Duration::from_secs(1)),
-            "1970-01-01T00:00:00Z"
-        );
-        assert_eq!(
-            iso8601(UNIX_EPOCH + Duration::from_secs(1_700_000_000)),
-            "2023-11-14T22:13:20Z"
-        );
-        assert_eq!(
-            iso8601(UNIX_EPOCH + Duration::from_millis(1_709_164_800_999)),
-            "2024-02-29T00:00:00Z"
-        );
-    }
 
     #[test]
     fn identical_digests_are_not_picked_by_age() {

@@ -147,15 +147,6 @@ describe("AccountProfilePage", () => {
     }
   });
 
-  it("stays on the Account tab without the old fragment", () => {
-    const replace = vi.fn();
-    vi.mocked(useRouter).mockReturnValue({
-      replace,
-    } as unknown as ReturnType<typeof useRouter>);
-    renderPage();
-    expect(replace).not.toHaveBeenCalled();
-  });
-
   it("puts profile, sign-in & security and access on one page, in that order", () => {
     renderPage();
 

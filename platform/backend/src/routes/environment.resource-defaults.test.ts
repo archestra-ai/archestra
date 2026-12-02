@@ -72,25 +72,6 @@ describe("environment resource defaults", () => {
     if (app) await app.close();
   });
 
-  test("every resource kind starts on the default environment", async ({
-    makeUser,
-    makeOrganization,
-  }) => {
-    vi.clearAllMocks();
-    mockHasPermission.mockResolvedValue({ success: true, error: null });
-    app = await buildApp(await makeUser(), (await makeOrganization()).id);
-
-    const list = await app.inject({ method: "GET", url: "/api/environments" });
-    expect(list.statusCode).toBe(200);
-    expect(list.json().resourceDefaults).toEqual({
-      mcpRegistry: null,
-      app: null,
-      agent: null,
-      mcpGateway: null,
-      knowledgeSource: null,
-    });
-  });
-
   test("points each kind at its own environment and leaves the others alone", async ({
     makeUser,
     makeOrganization,

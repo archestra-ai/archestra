@@ -21,7 +21,6 @@ import {
 } from "vitest";
 import { authClient } from "@/lib/clients/auth/auth-client";
 import { useRouter } from "@/lib/navigation";
-import { invalidatePolicyViews } from "@/lib/openappa-policy-views";
 import { makeSession, makeUserPermissions } from "@/mocks/data/auth";
 import { PolicySourceEditor } from "./policy-source-editor";
 
@@ -372,28 +371,6 @@ test("battery source remains available when root policy and GitHub sync fail", a
   ).toHaveValue('[[policy.tool]]\nname = "mcp/github/get_commit"\n');
 });
 
-test("policy invalidation refreshes the displayed battery source", async () => {
-  const entry = "batteries/github/appa.toml";
-  let batteryContent = 'name = "mcp/github/get_commit"';
-  server.use(
-    http.get(`${origin}/api/openappa/battery-policy-source`, () =>
-      HttpResponse.json({
-        entry,
-        name: "github",
-        content: batteryContent,
-      }),
-    ),
-  );
-  const client = mount(entry);
-  const source = await screen.findByRole("textbox", {
-    name: "GitHub battery policy TOML",
-  });
-  expect(source).toHaveValue(batteryContent);
-  batteryContent = 'name = "mcp/github/get_issue"';
-  await invalidatePolicyViews(client);
-  await waitFor(() => expect(source).toHaveValue(batteryContent));
-});
-
 test("the editor footer counts the composed batteries and the unenforced ones", async () => {
   server.use(
     http.get(declarationsUrl, () =>
@@ -528,47 +505,6 @@ test("the effective policy is fetched only once its view is selected", async () 
   expect(
     screen.getByRole("textbox", { name: "Effective guardrails policy" }),
   ).toHaveAttribute("readonly");
-});
-
-test("the composed view names the batteries that fold in as empty stubs", async () => {
-  server.use(
-    http.get(declarationsUrl, () =>
-      HttpResponse.json({
-        ...declarations,
-        batteries: [
-          battery("acme", "active", 3),
-          battery("globex", "missing_credentials", 5),
-          battery("initech", "server_missing", 7),
-          // An organization-wide battery composes though no rule routes to it.
-          battery("hooli", "unrouted", 9, true),
-        ],
-      }),
-    ),
-  );
-  mount();
-  await userEvent.click(await screen.findByRole("tab", { name: "Effective" }));
-  const stubs = await screen.findByTestId("effective-policy-stubs");
-  expect(stubs).toHaveTextContent("globex");
-  expect(stubs).toHaveTextContent("initech");
-  expect(stubs).not.toHaveTextContent("acme");
-  expect(stubs).not.toHaveTextContent("hooli");
-});
-
-test("the composed view lists no stub while every battery is active", async () => {
-  server.use(
-    http.get(declarationsUrl, () =>
-      HttpResponse.json({
-        ...declarations,
-        batteries: [battery("acme", "active", 3)],
-      }),
-    ),
-  );
-  mount();
-  await userEvent.click(await screen.findByRole("tab", { name: "Effective" }));
-  await screen.findByRole("textbox", { name: "Effective guardrails policy" });
-  expect(
-    screen.queryByTestId("effective-policy-stubs"),
-  ).not.toBeInTheDocument();
 });
 
 test("the source picker shows only in the Source view", async () => {

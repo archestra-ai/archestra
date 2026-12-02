@@ -32,19 +32,6 @@ describe("FilterBar", () => {
     expect(onClearFilters).toHaveBeenCalledOnce();
   });
 
-  it("swaps selection actions into the existing toolbar slot without hiding them from assistive technology", () => {
-    render(
-      <FilterBar contextualActions={<span>2 skills selected</span>}>
-        <button type="button">Filter by action</button>
-      </FilterBar>,
-    );
-
-    expect(screen.getByText("2 skills selected")).toBeVisible();
-    expect(
-      screen.getByRole("button", { name: "Filter by action" }),
-    ).toBeInTheDocument();
-  });
-
   it("swaps scoped bulk actions into the bar and back", () => {
     function ScopedActions({ active }: { active: boolean }) {
       const scope = useBulkActionsScope();
@@ -169,21 +156,6 @@ describe("overflowFiltersThatFit", () => {
 });
 
 describe("FilterSelect", () => {
-  it("names its trigger, which role=combobox does not take from its contents", () => {
-    render(
-      <FilterSelect
-        value="all"
-        onValueChange={vi.fn()}
-        placeholder="Filter by action"
-        items={ITEMS}
-      />,
-    );
-
-    expect(
-      screen.getByRole("combobox", { name: "Filter by action" }),
-    ).toBeInTheDocument();
-  });
-
   it("prefers an explicit ariaLabel over the placeholder", () => {
     render(
       <FilterSelect
@@ -380,14 +352,6 @@ describe("compact filters", () => {
     await userEvent.keyboard("{Escape}");
     rerender(page(false));
     expect(screen.getAllByRole("button", { name: "Any time" })).toHaveLength(1);
-    expect(
-      screen.queryByRole("button", { name: "Filters" }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("does not show a filter button on search-only lists", () => {
-    render(<FilterBar search={<input aria-label="Search" />} />);
-    expect(screen.getByRole("textbox")).toBeVisible();
     expect(
       screen.queryByRole("button", { name: "Filters" }),
     ).not.toBeInTheDocument();

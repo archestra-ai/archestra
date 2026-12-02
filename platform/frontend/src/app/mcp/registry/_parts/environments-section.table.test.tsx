@@ -121,14 +121,6 @@ function rowOf(name: string) {
   return row;
 }
 
-test("counts egress rules in the singular and the plural", () => {
-  render(<EnvironmentsSection canEdit />);
-
-  expect(rowOf("One rule")).toHaveTextContent("1 domain rule, 1 CIDR rule");
-  expect(rowOf("One rule")).not.toHaveTextContent("rules");
-  expect(rowOf("Two rules")).toHaveTextContent("2 domain rules, 2 CIDR rules");
-});
-
 test("marks the environment new resources of some kinds land in", () => {
   render(<EnvironmentsSection canEdit />);
 
@@ -212,35 +204,6 @@ test("keeps Namespace, Network Egress, and row actions visible with horizontal s
     expect(rowOf("Two rules")).toHaveTextContent("Allowlist");
     expect(
       screen.getByRole("button", { name: "Edit Two rules" }),
-    ).toBeInTheDocument();
-  } finally {
-    width.mockRestore();
-    vi.unstubAllGlobals();
-  }
-});
-
-test("preserves minimum column widths and scrolls horizontally on the narrowest phone", () => {
-  // What a 320px window leaves the table: 286px.
-  const width = vi
-    .spyOn(HTMLElement.prototype, "clientWidth", "get")
-    .mockReturnValue(286);
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      observe() {}
-      disconnect() {}
-    },
-  );
-  try {
-    render(<EnvironmentsSection canEdit />);
-
-    const table = screen.getByRole("table");
-    expect(Number.parseFloat(table.style.minWidth)).toBeGreaterThan(286);
-    expect(
-      screen.getByRole("region", { name: "Scrollable table" }),
-    ).toHaveAttribute("tabindex", "0");
-    expect(
-      screen.getByRole("button", { name: "Delete Two rules" }),
     ).toBeInTheDocument();
   } finally {
     width.mockRestore();

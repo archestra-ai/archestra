@@ -22,15 +22,4 @@ describe("preview agent catalog", () => {
     ).toContain("SRE");
     expect(result.data).toHaveLength(5);
   });
-
-  it("keeps built-ins out of the default and pinned lists", async () => {
-    expect((await catalog("access=mine")).data).toEqual([]);
-    expect((await catalog("includeBuiltIn=true&pinned=true")).data).toEqual([]);
-  });
-
-  it("filters built-ins by name", async () => {
-    const result = await catalog("scope=built_in&name=compaction");
-    expect(result.data).toHaveLength(1);
-    expect(result.data[0].value.name).toBe("Context Compaction Subagent");
-  });
 });

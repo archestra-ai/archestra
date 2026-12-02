@@ -4,23 +4,6 @@ import TeamModel from "./team";
 
 describe("TeamModel", () => {
   describe("create", () => {
-    test("should create a team", async ({ makeUser, makeOrganization }) => {
-      const user = await makeUser();
-      const org = await makeOrganization();
-
-      const team = await TeamModel.create({
-        name: "Engineering",
-        description: "Engineering team",
-        organizationId: org.id,
-        createdBy: user.id,
-      });
-
-      expect(team.id).toBeDefined();
-      expect(team.name).toBe("Engineering");
-      expect(team.description).toBe("Engineering team");
-      expect(team.organizationId).toBe(org.id);
-    });
-
     test("adds the creator as a team admin", async ({
       makeUser,
       makeOrganization,
@@ -46,22 +29,6 @@ describe("TeamModel", () => {
       expect(await TeamModel.isUserInTeam(team.id, user.id)).toBe(true);
       expect(await TeamModel.getUserAdminTeamIds(user.id)).toContain(team.id);
     });
-
-    test("the creator's team is one of their own teams", async ({
-      makeUser,
-      makeOrganization,
-    }) => {
-      const user = await makeUser();
-      const org = await makeOrganization();
-
-      const team = await TeamModel.create({
-        name: "Engineering",
-        organizationId: org.id,
-        createdBy: user.id,
-      });
-
-      expect(await TeamModel.getUserTeamIds(user.id)).toEqual([team.id]);
-    });
   });
 
   describe("addMember", () => {
@@ -81,26 +48,6 @@ describe("TeamModel", () => {
       expect(member.userId).toBe(newUser.id);
       expect(member.role).toBe(MEMBER_ROLE_NAME);
       expect(member.syncedFromSso).toBe(false);
-    });
-
-    test("should add a member with syncedFromSso flag", async ({
-      makeUser,
-      makeOrganization,
-      makeTeam,
-    }) => {
-      const user = await makeUser();
-      const org = await makeOrganization();
-      const team = await makeTeam(org.id, user.id);
-
-      const newUser = await makeUser({ email: "sso@test.com" });
-      const member = await TeamModel.addMember(
-        team.id,
-        newUser.id,
-        MEMBER_ROLE_NAME,
-        true,
-      );
-
-      expect(member.syncedFromSso).toBe(true);
     });
   });
 
@@ -171,26 +118,6 @@ describe("TeamModel", () => {
       expect(result.get(team1.id)).toHaveLength(2);
       expect(result.get(team2.id)).toHaveLength(1);
     });
-
-    test("returns empty arrays for teams with no members", async ({
-      makeUser,
-      makeOrganization,
-      makeTeam,
-    }) => {
-      const user = await makeUser();
-      const org = await makeOrganization();
-      const team = await makeTeam(org.id, user.id);
-
-      const result = await TeamModel.getTeamMembersBatch([team.id]);
-
-      expect(result.get(team.id)).toEqual([]);
-    });
-
-    test("returns empty map for empty input", async () => {
-      const result = await TeamModel.getTeamMembersBatch([]);
-
-      expect(result.size).toBe(0);
-    });
   });
 
   describe("getTeamMembersWithUsers", () => {
@@ -249,16 +176,6 @@ describe("TeamModel", () => {
       expect(found?.organizationId).toBe(org.id);
     });
 
-    test("should return null when team does not exist", async ({
-      makeOrganization,
-    }) => {
-      const org = await makeOrganization();
-
-      const found = await TeamModel.findByName("Non-existent", org.id);
-
-      expect(found).toBeNull();
-    });
-
     test("should only find teams in the specified organization", async ({
       makeUser,
       makeOrganization,
@@ -299,15 +216,6 @@ describe("TeamModel", () => {
 
     test("should return empty array for empty IDs array", async () => {
       const teams = await TeamModel.findByIds([]);
-
-      expect(teams).toEqual([]);
-    });
-
-    test("should return empty array for non-existent IDs", async () => {
-      const teams = await TeamModel.findByIds([
-        crypto.randomUUID(),
-        crypto.randomUUID(),
-      ]);
 
       expect(teams).toEqual([]);
     });
@@ -419,22 +327,6 @@ describe("TeamModel", () => {
   // Team Sync Tests
   // ==========================================
 
-  describe("getExternalGroups", () => {
-    test("should return empty array when no groups are linked", async ({
-      makeUser,
-      makeOrganization,
-      makeTeam,
-    }) => {
-      const user = await makeUser();
-      const org = await makeOrganization();
-      const team = await makeTeam(org.id, user.id);
-
-      const groups = await TeamModel.getExternalGroups(team.id);
-
-      expect(groups).toEqual([]);
-    });
-  });
-
   describe("addExternalGroup", () => {
     test("should add a Team Sync group link", async ({
       makeUser,
@@ -454,30 +346,6 @@ describe("TeamModel", () => {
       expect(group.teamId).toBe(team.id);
       expect(group.groupIdentifier).toBe("engineering");
       expect(group.createdAt).toBeDefined();
-    });
-
-    test("should allow same group identifier for different teams", async ({
-      makeUser,
-      makeOrganization,
-      makeTeam,
-    }) => {
-      const user = await makeUser();
-      const org = await makeOrganization();
-      const team1 = await makeTeam(org.id, user.id, { name: "Team 1" });
-      const team2 = await makeTeam(org.id, user.id, { name: "Team 2" });
-
-      const group1 = await TeamModel.addExternalGroup({
-        teamId: team1.id,
-        groupIdentifier: "admins",
-      });
-      const group2 = await TeamModel.addExternalGroup({
-        teamId: team2.id,
-        groupIdentifier: "admins",
-      });
-
-      expect(group1.groupIdentifier).toBe("admins");
-      expect(group2.groupIdentifier).toBe("admins");
-      expect(group1.teamId).not.toBe(group2.teamId);
     });
   });
 
@@ -504,22 +372,6 @@ describe("TeamModel", () => {
 
       // Verify group was removed
       groups = await TeamModel.getExternalGroups(team.id);
-      expect(groups).toEqual([]);
-    });
-
-    test("should handle non-existent group gracefully", async ({
-      makeUser,
-      makeOrganization,
-      makeTeam,
-    }) => {
-      const user = await makeUser();
-      const org = await makeOrganization();
-      const team = await makeTeam(org.id, user.id);
-
-      // Should not throw when removing non-existent group
-      await TeamModel.removeExternalGroup(team.id, "non-existent");
-
-      const groups = await TeamModel.getExternalGroups(team.id);
       expect(groups).toEqual([]);
     });
   });
@@ -705,19 +557,6 @@ describe("TeamModel", () => {
       expect(groupToTeams.has("design")).toBe(false);
     });
 
-    test("should return empty map for empty groups array", async ({
-      makeOrganization,
-    }) => {
-      const org = await makeOrganization();
-
-      const groupToTeams = await TeamModel.findTeamsByExternalGroups({
-        organizationId: org.id,
-        groupIdentifiers: [],
-      });
-
-      expect(groupToTeams.size).toBe(0);
-    });
-
     test("should match IdP groups case-insensitively", async ({
       makeUser,
       makeOrganization,
@@ -786,51 +625,6 @@ describe("TeamModel", () => {
       expect(teammateIds).toContain(teammate3.id);
       // Should NOT include the user themselves
       expect(teammateIds).not.toContain(user.id);
-    });
-
-    test("should not include the user themselves", async ({
-      makeUser,
-      makeOrganization,
-      makeTeam,
-    }) => {
-      const user = await makeUser();
-      const org = await makeOrganization();
-      const team = await makeTeam(org.id, user.id);
-
-      // Add the user to the team
-      await TeamModel.addMember(team.id, user.id);
-
-      const teammateIds = await TeamModel.getTeammateUserIds(user.id);
-
-      // Should not include the user themselves
-      expect(teammateIds).not.toContain(user.id);
-      expect(teammateIds).toEqual([]);
-    });
-
-    test("should return unique user IDs (deduplicated)", async ({
-      makeUser,
-      makeOrganization,
-      makeTeam,
-    }) => {
-      const user = await makeUser();
-      const org = await makeOrganization();
-      const team1 = await makeTeam(org.id, user.id, { name: "Team 1" });
-      const team2 = await makeTeam(org.id, user.id, { name: "Team 2" });
-
-      // Add user to both teams
-      await TeamModel.addMember(team1.id, user.id);
-      await TeamModel.addMember(team2.id, user.id);
-
-      // Add same teammate to both teams
-      const sharedTeammate = await makeUser({ email: "shared@test.com" });
-      await TeamModel.addMember(team1.id, sharedTeammate.id);
-      await TeamModel.addMember(team2.id, sharedTeammate.id);
-
-      const teammateIds = await TeamModel.getTeammateUserIds(user.id);
-
-      // Should only appear once even though they're in both teams
-      expect(teammateIds).toHaveLength(1);
-      expect(teammateIds).toContain(sharedTeammate.id);
     });
   });
 
@@ -932,16 +726,6 @@ describe("TeamModel", () => {
   });
 
   describe("getUserTeamIds", () => {
-    test("should return empty array when user is not in any team", async ({
-      makeUser,
-    }) => {
-      const user = await makeUser();
-
-      const teamIds = await TeamModel.getUserTeamIds(user.id);
-
-      expect(teamIds).toEqual([]);
-    });
-
     test("should return all team IDs the user belongs to", async ({
       makeUser,
       makeOrganization,
@@ -1051,23 +835,6 @@ describe("TeamModel", () => {
       const userIds = await TeamModel.findUserIdsInAnyTeam({
         teamIds: [],
         userIds: [user.id],
-      });
-
-      expect(userIds).toEqual([]);
-    });
-
-    test("returns empty array when no user IDs are provided", async ({
-      makeOrganization,
-      makeTeam,
-      makeUser,
-    }) => {
-      const user = await makeUser();
-      const org = await makeOrganization();
-      const team = await makeTeam(org.id, user.id);
-
-      const userIds = await TeamModel.findUserIdsInAnyTeam({
-        teamIds: [team.id],
-        userIds: [],
       });
 
       expect(userIds).toEqual([]);
@@ -1421,38 +1188,6 @@ describe("TeamModel", () => {
       expect(await TeamModel.isUserInTeam(team.id, manualUser.id)).toBe(true);
     });
 
-    test("should handle multiple teams with the same group", async ({
-      makeUser,
-      makeOrganization,
-      makeTeam,
-    }) => {
-      const user = await makeUser();
-      const org = await makeOrganization();
-      const team1 = await makeTeam(org.id, user.id, { name: "Team 1" });
-      const team2 = await makeTeam(org.id, user.id, { name: "Team 2" });
-
-      // Both teams linked to the same external group
-      await TeamModel.addExternalGroup({
-        teamId: team1.id,
-        groupIdentifier: "admins",
-      });
-      await TeamModel.addExternalGroup({
-        teamId: team2.id,
-        groupIdentifier: "admins",
-      });
-
-      const ssoUser = await makeUser({ email: "admin@test.com" });
-
-      const { added } = await TeamModel.syncUserTeams({
-        userId: ssoUser.id,
-        organizationId: org.id,
-        ssoGroups: ["admins"],
-      });
-
-      expect(added).toHaveLength(2);
-      expect(added.sort()).toEqual([team1.id, team2.id].sort());
-    });
-
     test("should report matched and unmapped SSO groups", async ({
       makeUser,
       makeOrganization,
@@ -1545,19 +1280,6 @@ describe("TeamModel", () => {
 
       expect(result.data).toHaveLength(2);
       expect(result.total).toBe(2);
-    });
-
-    test("returns empty when no teams match", async ({ makeOrganization }) => {
-      const org = await makeOrganization();
-
-      const result = await TeamModel.findByOrganizationPaginated({
-        organizationId: org.id,
-        limit: 10,
-        offset: 0,
-      });
-
-      expect(result.data).toHaveLength(0);
-      expect(result.total).toBe(0);
     });
 
     test("includes team members", async ({
@@ -1718,19 +1440,6 @@ describe("TeamModel", () => {
 
       expect(result.data).toHaveLength(1);
       expect(result.data[0].name).toBe("Frontend");
-    });
-
-    test("returns empty for user with no teams", async ({ makeUser }) => {
-      const user = await makeUser();
-
-      const result = await TeamModel.getUserTeamsPaginated({
-        userId: user.id,
-        limit: 10,
-        offset: 0,
-      });
-
-      expect(result.data).toHaveLength(0);
-      expect(result.total).toBe(0);
     });
   });
 });

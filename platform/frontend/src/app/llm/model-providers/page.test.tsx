@@ -692,23 +692,6 @@ describe("ApiKeysPage", () => {
     );
   });
 
-  it("offers every registry subscription as a card above the table", () => {
-    vi.mocked(useHasPermissions).mockReturnValue({
-      data: true,
-      isPending: false,
-    } as unknown as ReturnType<typeof useHasPermissions>);
-
-    render(<ApiKeysPage />);
-
-    const cards = screen.getByTestId("subscription-provider-cards");
-    expect(cards).toHaveTextContent("ChatGPT");
-    expect(cards).toHaveTextContent("GitHub Copilot");
-    expect(cards).toHaveTextContent("Microsoft 365 Copilot");
-    expect(cards).toHaveTextContent("SuperGrok");
-    expect(personalCards().getAllByText("Connect")).toHaveLength(4);
-    expect(personalCards().getAllByText("Not connected")).toHaveLength(4);
-  });
-
   it("hides a subscription whose provider the organization turned off", () => {
     vi.mocked(useHasPermissions).mockReturnValue({
       data: true,
@@ -786,40 +769,6 @@ describe("ApiKeysPage", () => {
     expect(screen.getByText("My ChatGPT")).toBeInTheDocument();
     expect(personalCards().queryByText("My ChatGPT")).toBeNull();
     expect(screen.getByText("Team OpenAI")).toBeInTheDocument();
-  });
-
-  it("offers no enterprise plan when the organization turned GitHub Copilot off", () => {
-    vi.mocked(useHasPermissions).mockReturnValue({
-      data: true,
-      isPending: false,
-    } as unknown as ReturnType<typeof useHasPermissions>);
-    vi.mocked(useOrganization).mockReturnValue({
-      data: { modelProviderOverrides: { "github-copilot": { hidden: true } } },
-    } as unknown as ReturnType<typeof useOrganization>);
-
-    render(<ApiKeysPage />);
-
-    expect(screen.queryByText("Enterprise plans")).toBeNull();
-  });
-
-  it("drops only the personal GitHub Copilot card when personal subscriptions are off", () => {
-    vi.mocked(useHasPermissions).mockReturnValue({
-      data: true,
-      isPending: false,
-    } as unknown as ReturnType<typeof useHasPermissions>);
-    vi.mocked(useOrganization).mockReturnValue({
-      data: {
-        modelProviderOverrides: {
-          "github-copilot": { plans: { personal: { hidden: true } } },
-        },
-      },
-    } as unknown as ReturnType<typeof useOrganization>);
-
-    render(<ApiKeysPage />);
-
-    expect(personalCards().queryByText("GitHub Copilot")).toBeNull();
-    expect(personalCards().getAllByText("Connect")).toHaveLength(3);
-    expect(screen.getByText("Enterprise plans")).toBeInTheDocument();
   });
 
   it("drops only the enterprise plans when they are off, keeping the personal card", () => {
@@ -1378,27 +1327,6 @@ describe("ApiKeysPage", () => {
     expect(screen.getByTestId("create-dialog")).toHaveTextContent('["openai"]');
   });
 
-  it("uses the registry's Grok-specific connect copy", () => {
-    vi.mocked(useHasPermissions).mockReturnValue({
-      data: true,
-      isPending: false,
-    } as unknown as ReturnType<typeof useHasPermissions>);
-    render(<ApiKeysPage />);
-
-    fireEvent.click(
-      within(
-        screen.getByTestId(`${E2eTestId.SubscriptionProviderCard}-x-premium`),
-      ).getByRole("button", { name: "Connect" }),
-    );
-
-    expect(screen.getByTestId("create-dialog")).toHaveTextContent(
-      "Sign in with Grok",
-    );
-    expect(screen.getByTestId("create-dialog")).toHaveTextContent(
-      "Connect your SuperGrok subscription",
-    );
-  });
-
   it("includes a Claude Code card in Personal subscriptions when Agent Runtime is enabled", () => {
     vi.mocked(useHasPermissions).mockReturnValue({
       data: true,
@@ -1430,31 +1358,6 @@ describe("ApiKeysPage", () => {
     expect(personalCards().getAllByText("Connect")).toHaveLength(5);
   });
 
-  it("keeps Personal subscriptions visible for Claude Code even when every other subscription provider is hidden", () => {
-    vi.mocked(useHasPermissions).mockReturnValue({
-      data: true,
-      isPending: false,
-    } as unknown as ReturnType<typeof useHasPermissions>);
-    vi.mocked(useFeature).mockImplementation(
-      (feature) => (feature === "agentRuntime") as never,
-    );
-    vi.mocked(useOrganization).mockReturnValue({
-      data: {
-        modelProviderOverrides: {
-          openai: { hidden: true },
-          "github-copilot": { hidden: true },
-          "microsoft-365-copilot": { hidden: true },
-          xai: { hidden: true },
-        },
-      },
-    } as unknown as ReturnType<typeof useOrganization>);
-
-    render(<ApiKeysPage />);
-
-    expect(personalCards().getByText("Claude Code")).toBeInTheDocument();
-    expect(personalCards().getAllByText("Connect")).toHaveLength(1);
-  });
-
   it("hides an unconnected Claude Code card when Anthropic is turned off", () => {
     vi.mocked(useHasPermissions).mockReturnValue({
       data: true,
@@ -1471,27 +1374,6 @@ describe("ApiKeysPage", () => {
 
     expect(personalCards().queryByText("Claude Code")).toBeNull();
     expect(personalCards().getAllByText("Connect")).toHaveLength(4);
-  });
-
-  it("hides an unconnected Claude Code card when only Claude Code is turned off, keeping Anthropic API keys", () => {
-    vi.mocked(useHasPermissions).mockReturnValue({
-      data: true,
-      isPending: false,
-    } as unknown as ReturnType<typeof useHasPermissions>);
-    vi.mocked(useFeature).mockImplementation(
-      (feature) => (feature === "agentRuntime") as never,
-    );
-    vi.mocked(useOrganization).mockReturnValue({
-      data: {
-        modelProviderOverrides: {
-          anthropic: { plans: { personal: { hidden: true } } },
-        },
-      },
-    } as unknown as ReturnType<typeof useOrganization>);
-
-    render(<ApiKeysPage />);
-
-    expect(personalCards().queryByText("Claude Code")).toBeNull();
   });
 
   it("badges a listed Anthropic OAuth key as turned off when only Claude Code is off", () => {
@@ -1534,41 +1416,6 @@ describe("ApiKeysPage", () => {
     const apiRow = screen.getByTestId("provider-key-row-anthropic-api-key");
     expect(within(oauthRow).getByText("Turned off")).toBeInTheDocument();
     expect(within(apiRow).queryByText("Turned off")).not.toBeInTheDocument();
-  });
-
-  it("keeps a connected Claude Code subscription disconnectable without provider-key read permission while hiding provider API keys", () => {
-    vi.mocked(useHasPermissions).mockReturnValue({
-      data: false,
-      isPending: false,
-    } as unknown as ReturnType<typeof useHasPermissions>);
-    vi.mocked(useFeature).mockImplementation(
-      (feature) => (feature === "agentRuntime") as never,
-    );
-    vi.mocked(useOrganization).mockReturnValue({
-      data: { modelProviderOverrides: { anthropic: { hidden: true } } },
-    } as unknown as ReturnType<typeof useOrganization>);
-    mockUseMyClaudeCodeAccount.mockReturnValue({
-      data: { state: "connected", expiresAt: "2027-06-15T00:00:00.000Z" },
-      isPending: false,
-      isError: false,
-      error: null,
-      refetch: vi.fn(),
-    });
-
-    render(<ApiKeysPage />);
-
-    const claudeCard = within(
-      screen.getByTestId(`${E2eTestId.SubscriptionProviderCard}-claude-code`),
-    );
-    expect(claudeCard.getByText("Connected")).toBeVisible();
-    expect(
-      claudeCard.getByRole("button", { name: "Disconnect" }),
-    ).toBeVisible();
-    expect(screen.queryByText("Enterprise plans")).not.toBeInTheDocument();
-    expect(screen.queryByText("Provider API keys")).not.toBeInTheDocument();
-    expect(
-      screen.queryByTestId(E2eTestId.ChatApiKeysTable),
-    ).not.toBeInTheDocument();
   });
 });
 

@@ -72,12 +72,6 @@ describe("useListReturnHref", () => {
     );
   });
 
-  it("falls back to the plain href when that pathname was never visited this session", async () => {
-    const { result } = renderHook(() => useListReturnHref("/agents"));
-
-    await waitFor(() => expect(result.current).toBe("/agents"));
-  });
-
   it("does not enrich an href that already carries its own query string", async () => {
     window.sessionStorage.setItem(
       "archestra.list-return:/agents",

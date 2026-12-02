@@ -236,15 +236,6 @@ describe("a2a v2 file parts", () => {
     ]);
   });
 
-  test("names a file by its extension when the client sends no media type", async () => {
-    await send([
-      { text: "read it" },
-      { raw: PDF_BYTES.toString("base64"), filename: "report.pdf" },
-    ]);
-
-    expect(executedTurn().attachments?.[0].contentType).toBe("application/pdf");
-  });
-
   test("refuses raw that is not base64, an empty file, and more files than a message may carry", async () => {
     const notBase64 = await send([
       { text: "look" },

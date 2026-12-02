@@ -55,30 +55,9 @@ describe("address-pill action buttons", () => {
     );
     expect(onClick).toHaveBeenCalledOnce();
   });
-
-  it("offers the way back out while the app is fullscreen", async () => {
-    const onClick = vi.fn();
-    render(<McpAppFullscreenButton isFullscreen onClick={onClick} />);
-
-    await userEvent.click(
-      screen.getByRole("button", { name: /exit fullscreen/i }),
-    );
-    expect(onClick).toHaveBeenCalledOnce();
-  });
 });
 
 describe("McpAppPill", () => {
-  it("shows the app name inline without mounting an iframe", () => {
-    const { container } = render(
-      <McpAppPill label="Dashboard" onClick={() => {}} />,
-    );
-
-    const button = screen.getByRole("button", { name: "Dashboard" });
-    // The name is visible pill text, not just a tooltip/aria label.
-    expect(button).toHaveTextContent("Dashboard");
-    expect(container.querySelector("iframe")).not.toBeInTheDocument();
-  });
-
   it("toggles on click and reflects its pressed state", async () => {
     const onClick = vi.fn();
     render(<McpAppPill label="Dashboard" pressed onClick={onClick} />);

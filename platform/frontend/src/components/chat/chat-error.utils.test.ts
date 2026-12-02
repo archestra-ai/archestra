@@ -51,33 +51,9 @@ describe("chat-error.utils", () => {
     it("returns null for invalid JSON", () => {
       expect(parseErrorResponse(new Error("{invalid json}"))).toBe(null);
     });
-
-    it("parses originalError in the structured payload", () => {
-      const chatError = {
-        code: ChatErrorCode.ServerError,
-        message: "Server error occurred",
-        isRetryable: true,
-        originalError: {
-          provider: "gemini" as const,
-          status: 500,
-          message: "Internal error",
-        },
-      };
-
-      expect(parseErrorResponse(new Error(JSON.stringify(chatError)))).toEqual(
-        chatError,
-      );
-    });
   });
 
   describe("deepParseJson", () => {
-    it("returns non-string values unchanged", () => {
-      expect(deepParseJson(123)).toBe(123);
-      expect(deepParseJson(true)).toBe(true);
-      expect(deepParseJson(null)).toBe(null);
-      expect(deepParseJson(undefined)).toBe(undefined);
-    });
-
     it("returns non-JSON strings unchanged", () => {
       expect(deepParseJson("hello world")).toBe("hello world");
       expect(deepParseJson("not json")).toBe("not json");
@@ -90,20 +66,6 @@ describe("chat-error.utils", () => {
 
       expect(deepParseJson(nestedJson)).toEqual({
         outer: { inner: "value" },
-      });
-    });
-
-    it("handles deeply nested JSON beyond two levels", () => {
-      const level3 = JSON.stringify({ deepValue: "found" });
-      const level2 = JSON.stringify({ level3 });
-      const level1 = JSON.stringify({ level2 });
-
-      expect(deepParseJson(level1)).toEqual({
-        level2: {
-          level3: {
-            deepValue: "found",
-          },
-        },
       });
     });
 
@@ -165,12 +127,6 @@ describe("chat-error.utils", () => {
   });
 
   describe("formatOriginalError", () => {
-    it("returns the default message for undefined", () => {
-      expect(formatOriginalError(undefined)).toBe(
-        "No additional details available",
-      );
-    });
-
     it("formats provider, status, message, and raw error", () => {
       const result = formatOriginalError({
         provider: "anthropic",

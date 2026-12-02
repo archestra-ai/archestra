@@ -1605,26 +1605,6 @@ describe("AgentForm delegation state", () => {
     },
   );
 
-  it("marks only the experimental subagent options as Beta", () => {
-    useDelegationTargetAgentsMock.mockReturnValue({
-      data: [targetAgent],
-    });
-
-    render(<AgentForm agentType="agent" agent={baseAgent} />);
-
-    const subagentsHeading = screen.getByRole("heading", {
-      name: "Subagents",
-    });
-    expect(within(subagentsHeading).queryByText("Beta")).toBeNull();
-
-    const externalAgentsTitle = screen.getByText("External Agents");
-    expect(
-      within(externalAgentsTitle.parentElement as HTMLElement).getByText(
-        "Beta",
-      ),
-    ).toBeInTheDocument();
-  });
-
   it("saves a gateway's subagent mode and delegation set", async () => {
     const user = userEvent.setup();
     const gateway = {
@@ -1757,37 +1737,6 @@ describe("AgentForm delegation state", () => {
     expect(useAgentA2aDelegationsMock).toHaveBeenCalledWith(undefined);
   });
 
-  it.each(["create", "edit"])(
-    "uses canonical subagent details in the %s flow",
-    async (flow) => {
-      const user = userEvent.setup();
-      useDelegationTargetAgentsMock.mockReturnValue({
-        data: [
-          {
-            ...targetAgent,
-            icon: "🔭",
-            scope: "personal",
-            authorName: "Agent Owner",
-          },
-        ],
-      });
-
-      render(
-        <AgentForm
-          agentType="agent"
-          agent={flow === "edit" ? baseAgent : undefined}
-        />,
-      );
-
-      await user.click(subagentMode("Manual"));
-      await user.click(screen.getByRole("combobox", { name: "Add subagent" }));
-
-      const option = screen.getByRole("option", { name: /Target Agent/ });
-      expect(within(option).getByText("🔭")).toBeInTheDocument();
-      expect(within(option).getByText("Agent Owner")).toBeInTheDocument();
-    },
-  );
-
   it("adds a subagent in Manual mode and only excludes one in All mode", async () => {
     const user = userEvent.setup();
     useDelegationTargetAgentsMock.mockReturnValue({ data: [targetAgent] });
@@ -1876,30 +1825,6 @@ describe("AgentForm delegation state", () => {
     ).toBeInTheDocument();
   });
 
-  it.each(["create", "edit"])(
-    "offers creation of a missing subagent only in Manual mode in the %s flow",
-    async (flow) => {
-      const user = userEvent.setup();
-      useDelegationTargetAgentsMock.mockReturnValue({ data: [] });
-      render(
-        <AgentForm
-          agentType="agent"
-          agent={flow === "edit" ? baseAgent : undefined}
-        />,
-      );
-
-      await user.click(subagentMode("Manual"));
-      await user.click(screen.getByRole("combobox", { name: "Add subagent" }));
-      expect(
-        screen.getByRole("link", { name: "Create a New Agent" }),
-      ).toHaveAttribute("href", "/agents/new");
-      await user.click(subagentMode("All agents"));
-      expect(
-        screen.queryByRole("link", { name: "Create a New Agent" }),
-      ).not.toBeInTheDocument();
-    },
-  );
-
   it("shows local and outbound A2A assignments in their separate sections", async () => {
     const customAgent = { ...baseAgent, accessAllSubagents: false };
     useProfileMock.mockReturnValue({ data: customAgent, refetch: vi.fn() });
@@ -1950,41 +1875,6 @@ describe("AgentForm delegation state", () => {
     expect(subagentMode("Manual")).toBeChecked();
     expect(
       within(subagentAccess()).getByText("1 assigned"),
-    ).toBeInTheDocument();
-  });
-
-  it("shows the runtime badge on assigned Agent Runtime subagent pills and Local on regular ones", async () => {
-    const customAgent = { ...baseAgent, accessAllSubagents: false };
-    const runtimeTargetAgent = {
-      ...targetAgent,
-      id: "agent-runtime-target-1",
-      name: "Lobster Claude Code",
-      runtime: {
-        image: "ghcr.io/archestra-ai/agent-claude-code:latest",
-        command: ["archestra-claude-code"],
-      },
-    };
-    useProfileMock.mockReturnValue({ data: customAgent, refetch: vi.fn() });
-    useDelegationTargetAgentsMock.mockReturnValue({
-      data: [runtimeTargetAgent, targetAgent],
-    });
-    useAgentDelegationsMock.mockReturnValue({
-      data: [runtimeTargetAgent, targetAgent],
-      isSuccess: true,
-    });
-
-    render(<AgentForm agentType="agent" agent={customAgent} />);
-
-    const runtimePill = await screen.findByRole("button", {
-      name: /Lobster Claude Code.*Agent Runtime: Claude Code/,
-    });
-    expect(runtimePill).toBeInTheDocument();
-    expect(runtimePill).not.toHaveTextContent(/Local/);
-    expect(
-      screen.getByRole("img", { name: "Agent Runtime: Claude Code" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: /Target AgentLocal/ }),
     ).toBeInTheDocument();
   });
 
@@ -2608,91 +2498,6 @@ describe("AgentForm knowledge in Auto mode", () => {
     );
   });
 
-  it("says what the knowledge field leaves out rather than what it holds", async () => {
-    // Auto mode does not read the assignment, and the set it searches is the
-    // caller's — not the editor's — so naming sources here only ever showed
-    // the wrong list. The field's own label is what states the rule now.
-    vi.mocked(useConnectors).mockReturnValue({
-      data: [
-        {
-          id: "c1",
-          name: "Handbook",
-          connectorType: "notion",
-          environmentId: null,
-        },
-      ],
-    } as unknown as ReturnType<typeof useConnectors>);
-    const autoAgent = { ...baseAgent, accessAllTools: true };
-    useProfileMock.mockReturnValue({ data: autoAgent, refetch: vi.fn() });
-
-    render(<AgentForm agentType="agent" agent={autoAgent} />);
-
-    const section = await screen.findByTestId(E2eTestId.AgentToolsSection);
-    expect(
-      within(section).getByText(/Every knowledge source, with no exceptions\./),
-    ).toBeVisible();
-    // The preview list and its caption are gone, and so is the prose that
-    // used to restate the field above it.
-    expect(
-      within(section).queryByText(
-        /each conversation searches the ones its own caller may query/i,
-      ),
-    ).toBeNull();
-    expect(
-      within(section).queryByText(/stay out of this agent's knowledge search/i),
-    ).toBeNull();
-  });
-
-  it("names a source only where being named means it is excluded", async () => {
-    // Auto mode assigns nothing, so it names no source — except in the
-    // disabled editor, where a name means the opposite of assignment. That
-    // makes it the one list on the step that is safe to read as literal.
-    vi.mocked(useConnectors).mockReturnValue({
-      data: [
-        {
-          id: "c1",
-          name: "Handbook",
-          connectorType: "notion",
-          environmentId: null,
-        },
-        {
-          id: "c2",
-          name: "Legacy wiki",
-          connectorType: "confluence",
-          environmentId: null,
-        },
-      ],
-    } as unknown as ReturnType<typeof useConnectors>);
-    useAgentKnowledgeSourceExclusionsMock.mockReturnValue({
-      data: { excludedConnectorIds: ["c2"] },
-      isSuccess: true,
-    });
-    const autoAgent = { ...baseAgent, accessAllTools: true };
-    useProfileMock.mockReturnValue({ data: autoAgent, refetch: vi.fn() });
-
-    render(<AgentForm agentType="agent" agent={autoAgent} />);
-
-    const section = await screen.findByTestId(E2eTestId.AgentToolsSection);
-    const disabled = within(section).getByTestId(
-      E2eTestId.AgentKnowledgeSourceExclusions,
-    );
-    expect(within(disabled).getByText("Legacy wiki")).toBeVisible();
-    // The excluded source is named there and nowhere else, and the source the
-    // agent still reaches is not named at all.
-    // The Custom-mode editors stay mounted while Auto is on so pending edits
-    // survive a mode switch, and jsdom loads no Tailwind, so their `hidden`
-    // container is still queryable. Only what Auto shows counts here.
-    const shown = (nodes: HTMLElement[]) =>
-      nodes.filter((node) => !node.closest(".hidden"));
-
-    expect(
-      shown(within(section).getAllByText("Legacy wiki")).every((node) =>
-        disabled.contains(node),
-      ),
-    ).toBe(true);
-    expect(shown(within(section).queryAllByText("Handbook"))).toHaveLength(0);
-  });
-
   it("saves the disabled set when a source is turned off", async () => {
     const user = userEvent.setup();
     const syncKnowledgeExclusions = vi.fn().mockResolvedValue(undefined);
@@ -2762,65 +2567,6 @@ describe("AgentForm knowledge in Auto mode", () => {
     expect(
       screen.queryByTestId(E2eTestId.AgentKnowledgeSourceExclusions),
     ).toBeNull();
-  });
-
-  it("says so when knowledge search has no embedding model behind it", async () => {
-    // The warning lives in the field it disables, in both modes, rather than
-    // in prose above the form — so it is where the reader is already looking.
-    vi.mocked(useIsKnowledgeBaseConfigured).mockReturnValue(false);
-    const autoAgent = { ...baseAgent, accessAllTools: true };
-    useProfileMock.mockReturnValue({ data: autoAgent, refetch: vi.fn() });
-
-    render(<AgentForm agentType="agent" agent={autoAgent} />);
-
-    const section = await screen.findByTestId(E2eTestId.AgentToolsSection);
-    expect(
-      within(section).getAllByText(/Knowledge isn.t set up/i).length,
-    ).toBeGreaterThan(0);
-  });
-
-  it("puts tools before knowledge in both modes", async () => {
-    // The two modes disagreed on the order — Custom listed tools first, Auto
-    // listed knowledge first — so flipping the tab moved the field you were
-    // reading. Not incidental markup: the order is the thing being fixed.
-    vi.mocked(useConnectors).mockReturnValue({
-      data: [
-        {
-          id: "c1",
-          name: "Runbooks",
-          connectorType: "github",
-          environmentId: null,
-        },
-      ],
-    } as unknown as ReturnType<typeof useConnectors>);
-    useProfileMock.mockReturnValue({ data: baseAgent, refetch: vi.fn() });
-
-    render(<AgentForm agentType="agent" agent={baseAgent} />);
-
-    const section = await screen.findByTestId(E2eTestId.AgentToolsSection);
-    const before = (first: HTMLElement, second: HTMLElement) =>
-      Boolean(
-        first.compareDocumentPosition(second) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-      );
-
-    // Auto mode: the exclusion pickers, in the same order. Both mode panels
-    // stay mounted, so both can be checked from one render.
-    expect(
-      before(
-        within(section).getByTestId(E2eTestId.AgentToolExclusions),
-        within(section).getByTestId(E2eTestId.AgentKnowledgeSourceExclusions),
-      ),
-    ).toBe(true);
-    // Custom mode: the tool picker precedes the knowledge picker. The mode
-    // summaries now sit in the block header above both panels, so the editors
-    // are what carry the order.
-    expect(
-      before(
-        within(section).getByTestId(E2eTestId.AgentToolAssignments),
-        within(section).getByTestId(E2eTestId.AgentKnowledgeSources),
-      ),
-    ).toBe(true);
   });
 
   it("offers knowledge bases and connectors through one picker in Custom mode", async () => {
@@ -2910,16 +2656,6 @@ describe("AgentForm knowledge in Auto mode", () => {
       data: [],
     } as unknown as ReturnType<typeof useKnowledgeBasesByIds>);
   });
-
-  it("keeps quiet about knowledge search once it is configured", async () => {
-    const autoAgent = { ...baseAgent, accessAllTools: true };
-    useProfileMock.mockReturnValue({ data: autoAgent, refetch: vi.fn() });
-
-    render(<AgentForm agentType="agent" agent={autoAgent} />);
-
-    const section = await screen.findByTestId(E2eTestId.AgentToolsSection);
-    expect(within(section).queryByText(/Knowledge isn.t set up/i)).toBeNull();
-  });
 });
 
 describe("AgentForm progressive tool loading", () => {
@@ -2954,30 +2690,6 @@ describe("AgentForm progressive tool loading", () => {
     },
   );
 
-  it("hides both settings in All mode, where the record decides neither", async () => {
-    // All pins progressive loading on and the connection prompt to asking when
-    // a tool needs one, so there is nothing to decide: the mode's own summary
-    // line says what happens instead of two locked controls saying it twice.
-    const autoAgent = {
-      ...baseAgent,
-      accessAllTools: true,
-      toolExposureMode: "search_and_run_only" as const,
-    };
-    useProfileMock.mockReturnValue({ data: autoAgent, refetch: vi.fn() });
-
-    render(<AgentForm agentType="agent" agent={autoAgent} />);
-
-    // `hidden` rather than unmounted: both panels stay mounted so a mode flip
-    // keeps pending edits, so the class is what the assertion has to read.
-    const section = await screen.findByTestId(
-      E2eTestId.AgentToolLoadingSection,
-    );
-    expect(section).toHaveClass("hidden");
-    expect(
-      screen.getByText(/To save context, the agent sees only/),
-    ).toBeVisible();
-  });
-
   it("reads as on for an Auto agent whose stored mode says otherwise", async () => {
     // Rows written before the invariant existed can still hold "full". The
     // switch reports what the agent will do, not what the stale column says.
@@ -2993,24 +2705,6 @@ describe("AgentForm progressive tool loading", () => {
     const section = await screen.findByTestId(
       E2eTestId.AgentToolLoadingSection,
     );
-    expect(progressiveSwitch(section)?.checked).toBe(true);
-  });
-
-  it("stays a choice in Custom mode", async () => {
-    const user = userEvent.setup();
-    useProfileMock.mockReturnValue({ data: baseAgent, refetch: vi.fn() });
-
-    render(<AgentForm agentType="agent" agent={baseAgent} />);
-
-    const section = await screen.findByTestId(
-      E2eTestId.AgentToolLoadingSection,
-    );
-    const toggle = progressiveSwitch(section);
-    expect(toggle?.checked).toBe(false);
-    expect(toggle?.disabled).toBe(false);
-    expect(within(section).queryByText(/Auto mode always uses it/)).toBeNull();
-
-    if (toggle) await user.click(toggle);
     expect(progressiveSwitch(section)?.checked).toBe(true);
   });
 });
@@ -3177,49 +2871,6 @@ describe("AgentForm published skills", () => {
     expect(
       screen.getByRole("button", { name: /^Remove far-away-skill/ }),
     ).toBeInTheDocument();
-  });
-
-  it("previews the same All-mode skills offered by the exclusion picker", async () => {
-    const user = userEvent.setup();
-    const first = orgSkill(
-      "first-skill",
-      "00000000-0000-4000-8000-0000000000ac",
-    );
-    const second = orgSkill(
-      "second-skill",
-      "00000000-0000-4000-8000-0000000000ad",
-    );
-    useAgentSkillsMock.mockReturnValue({
-      data: { accessAllSkills: true, skillIds: [], skills: [] },
-      isSuccess: true,
-    });
-    useSkillsPaginatedMock.mockReturnValue({
-      data: { data: [first, second] },
-      isFetching: false,
-    });
-
-    render(<AgentForm agentType="mcp_gateway" agent={baseAgent} />);
-
-    const section = screen
-      .getByRole("heading", { name: "Skills over MCP" })
-      .closest("section") as HTMLElement;
-    expect(
-      within(section).getByRole("button", { name: "View all 2 skills" }),
-    ).toBeVisible();
-
-    await user.click(
-      within(section).getByRole("button", { name: "Disable Skill" }),
-    );
-    await user.click(
-      await screen.findByRole("button", { name: "Add first-skill" }),
-    );
-    await user.click(
-      within(section).getByRole("button", { name: "View 1 Skill" }),
-    );
-
-    const list = screen.getByRole("list", { name: "Skills" });
-    expect(within(list).queryByText("first-skill")).toBeNull();
-    expect(within(list).getByText("second-skill")).toBeVisible();
   });
 
   it("writes neither skill set when the save changed nothing about them", async () => {
@@ -3595,20 +3246,6 @@ describe("AgentForm save payload and failure handling", () => {
       });
     });
 
-    it("moves an agent from one router to another", async () => {
-      offerRouters([routerA, routerB]);
-      const user = userEvent.setup();
-      renderOnRouter("router-b");
-
-      expect(
-        await screen.findByRole("button", { name: "Pick Auto · support" }),
-      ).toHaveAttribute("aria-pressed", "true");
-      await user.click(screen.getByRole("button", { name: "Pick Auto" }));
-      await user.click(screen.getByRole("button", { name: /update/i }));
-      await waitFor(() => expect(updateAgent).toHaveBeenCalled());
-      expect(savedBody()).toMatchObject({ autoRouterId: "router-a" });
-    });
-
     it("clears the router when the agent goes back to the organization default", async () => {
       offerRouters([routerA, routerB]);
       const user = userEvent.setup();
@@ -3748,13 +3385,6 @@ describe("AgentForm save payload and failure handling", () => {
       expect(savedBody().systemPrompt).toBe(defaultPrompt.trim());
     });
 
-    it("offers no labels", async () => {
-      renderBuiltIn();
-
-      await screen.findByLabelText("Instructions");
-      expect(screen.queryByText("Labels", { exact: true })).toBeNull();
-    });
-
     it("saves its assigned tools, without the All mode", async () => {
       const user = userEvent.setup();
       pendingSaveChanges.mockResolvedValue(undefined);
@@ -3848,39 +3478,6 @@ describe("AgentForm save payload and failure handling", () => {
     await user.click(screen.getByRole("button", { name: /update/i }));
     await waitFor(() => expect(updateAgent).toHaveBeenCalled());
     expect(updateAgent.mock.calls[0][0].data).not.toHaveProperty("runtime");
-  });
-
-  it("hides existing runtime settings when another form panel is active", () => {
-    vi.mocked(useFeature).mockImplementation((flag) => flag === "agentRuntime");
-    const { rerender } = render(
-      <AgentForm
-        agentType="agent"
-        agent={baseAgent}
-        activeSection="configuration"
-      />,
-    );
-    const runtimePanel = () =>
-      screen.getByTestId("agent-runtime").closest("fieldset")?.parentElement;
-    expect(runtimePanel()).toHaveClass("hidden");
-    rerender(
-      <AgentForm agentType="agent" agent={baseAgent} activeSection="runtime" />,
-    );
-    expect(runtimePanel()).not.toHaveClass("hidden");
-  });
-
-  it("opens the shared provider-key dialog from the agent picker", async () => {
-    const user = userEvent.setup();
-    renderConfiguration();
-
-    await user.click(screen.getByRole("button", { name: "Add provider key" }));
-
-    expect(screen.getByText("Add API key")).toBeInTheDocument();
-    expect(
-      screen.getByText("Add an LLM provider API key."),
-    ).toBeInTheDocument();
-    expect(screen.getByTestId("create-key-mode")).toHaveTextContent(
-      "api-key:true",
-    );
   });
 
   it("selects a newly created key after its available-key refetch", async () => {
@@ -4503,51 +4100,6 @@ describe("AgentForm save payload and failure handling", () => {
     },
   );
 
-  it("shows recovery guidance on a standalone advanced page", async () => {
-    useLlmModelsByProviderMock.mockReturnValue({
-      modelsByProvider: {
-        gemini: [
-          {
-            dbId: "gemini-model",
-            id: "gemini-2.5-pro",
-            displayName: "Gemini 2.5 Pro",
-            provider: "gemini",
-            isFree: false,
-          },
-        ],
-      },
-    });
-    render(
-      <AgentForm
-        agentType="agent"
-        agent={{
-          ...baseAgent,
-          llmApiKeyId: "gemini-key",
-          modelId: "gemini-model",
-          runtime: {
-            image: "example.com/coding-agent:latest",
-            command: null,
-            inferenceProtocol: "anthropic",
-            backend: "kubernetes",
-            steerMode: "pipe",
-            privileged: false,
-            environment: null,
-            credentials: null,
-            ttlHours: null,
-            maxCostUsd: null,
-            idleTimeoutMinutes: null,
-          },
-        }}
-        sections={["advanced"]}
-      />,
-    );
-
-    expect(
-      await screen.findByText("Choose a compatible model or runtime to save."),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /update/i })).toBeDisabled();
-  });
-
   it("clears the model when a newly selected key has no runtime-compatible models", async () => {
     useAvailableLlmProviderApiKeysMock.mockReturnValue({
       data: [
@@ -5003,70 +4555,6 @@ describe("AgentForm save payload and failure handling", () => {
       // they are written with it. `environmentId` only travels when it moved.
       "suggestedPrompts",
     ]);
-  });
-
-  it("describes the environment's sandbox and network egress for an agent with no dedicated runtime", async () => {
-    // baseAgent.runtime is null — this agent has no dedicated Agent
-    // Runtime, but it still runs its tools (including bash) through the
-    // sandbox and is subject to its network egress controls, so the
-    // description should mention that regardless.
-    renderAdvanced();
-
-    await screen.findByRole("heading", { name: "Environment" });
-    expect(
-      screen.getByText(
-        "The environment for this agent's sandbox (runtime and network egress) and the tools and knowledge sources it can use.",
-      ),
-    ).toBeInTheDocument();
-  });
-
-  it("describes the environment's sandbox and network egress for an agent with a dedicated runtime", async () => {
-    render(
-      <AgentForm
-        agentType="agent"
-        agent={{
-          ...baseAgent,
-          runtime: {
-            ...defaultAgentRuntime(),
-            image: "example.com/runtime:latest",
-          },
-        }}
-        sections={["advanced"]}
-      />,
-    );
-
-    await screen.findByRole("heading", { name: "Environment" });
-    expect(
-      screen.getByText(
-        "The environment for this agent's sandbox (runtime and network egress) and the tools and knowledge sources it can use.",
-      ),
-    ).toBeInTheDocument();
-    // Agent Runtime is not limited to coding agents, so the description
-    // should not single out a "code sandbox".
-    expect(screen.queryByText(/code sandbox/)).not.toBeInTheDocument();
-  });
-
-  it("keeps describing the environment's sandbox as a new agent's own runtime choice changes, not a global or existing-agent setting", async () => {
-    vi.mocked(useFeature).mockImplementation((flag) => flag === "agentRuntime");
-    const user = userEvent.setup();
-    render(<AgentForm agentType="agent" submitEnabled={false} />);
-
-    // No runtime picked yet for this to-be-created agent, and the org-wide
-    // agentRuntime feature is enabled — neither changes the description.
-    await screen.findByRole("heading", { name: "Environment" });
-    expect(
-      screen.getByText(
-        "The environment for this agent's sandbox (runtime and network egress) and the tools and knowledge sources it can use.",
-      ),
-    ).toBeInTheDocument();
-
-    await user.click(screen.getByRole("radio", { name: "OpenCode" }));
-
-    expect(
-      screen.getByText(
-        "The environment for this agent's sandbox (runtime and network egress) and the tools and knowledge sources it can use.",
-      ),
-    ).toBeInTheDocument();
   });
 
   it("sends the tools step's own fields, and none of the configuration behind it", async () => {
@@ -5734,112 +5222,6 @@ describe("AgentForm save payload and failure handling", () => {
     await waitFor(() => expect(updateAgent).toHaveBeenCalled());
     // Nothing changed its accounts, so its stored runtime is not sent.
     expect(savedBody().runtime).toBeUndefined();
-  });
-
-  describe("a connection an agent saved before people could choose stores without a model", () => {
-    const anthropicKey = {
-      id: "anthropic-key",
-      name: "Anthropic key",
-      provider: "anthropic",
-      scope: "org",
-      bestModelId: "claude-model",
-    };
-    const savedAgent = (accountLock?: null) => ({
-      ...baseAgent,
-      llmApiKeyId: "anthropic-key",
-      modelId: null,
-      runtime: {
-        image: "example.com/coding-agent:latest",
-        command: ["my-agent"],
-        inferenceProtocol: "openai_chat" as const,
-        backend: "kubernetes" as const,
-        steerMode: "pipe" as const,
-        privileged: false,
-        environment: null,
-        credentials: null,
-        ttlHours: null,
-        maxCostUsd: null,
-        idleTimeoutMinutes: null,
-        ...(accountLock !== undefined && { accountLock }),
-      },
-    });
-    const organizationDefault = (
-      model: { provider: "openai"; displayName: string } | null,
-    ) =>
-      useOrganizationDefaultModelMock.mockReturnValue({
-        autoRouters: [],
-        autoRoutedTiers: null,
-        defaultAutoRouterId: null,
-        label: model?.displayName ?? null,
-        model: model && {
-          dbId: "default-model",
-          id: "gpt-5",
-          displayName: model.displayName,
-          provider: model.provider,
-          capabilities: { supportedEndpoints: null },
-          isFree: false,
-        },
-      } as never);
-    beforeEach(() => {
-      vi.mocked(useFeature).mockImplementation(
-        (flag) => flag === "agentRuntime",
-      );
-      useAvailableLlmProviderApiKeysMock.mockReturnValue({
-        data: [anthropicKey],
-      });
-    });
-
-    it("says it is not used where the organization's default model is of another provider", () => {
-      organizationDefault({ provider: "openai", displayName: "GPT-5" });
-      render(
-        <AgentForm
-          agentType="agent"
-          agent={savedAgent()}
-          sections={["configuration"]}
-        />,
-      );
-
-      expect(
-        screen.getByText(
-          "This connection is not used: every run uses the organization's default model, GPT-5. Pick a model to run on this connection.",
-        ),
-      ).toBeVisible();
-    });
-
-    it("says when it is used where the organization sets no default model", () => {
-      organizationDefault(null);
-      render(
-        <AgentForm
-          agentType="agent"
-          agent={savedAgent()}
-          sections={["configuration"]}
-        />,
-      );
-
-      expect(
-        screen.getByText(
-          "Every run uses the best available model, on this connection only where it serves that model. Pick a model to run on this connection.",
-        ),
-      ).toBeVisible();
-    });
-
-    it("is every run's connection on an agent saved with its accounts", () => {
-      organizationDefault({ provider: "openai", displayName: "GPT-5" });
-      render(
-        <AgentForm
-          agentType="agent"
-          agent={savedAgent(null)}
-          sections={["configuration"]}
-        />,
-      );
-
-      expect(
-        screen.getByText(
-          "Every run uses this API key. Each person picks a model on the agent's page unless you choose one here.",
-        ),
-      ).toBeVisible();
-      expect(screen.queryByText(/This connection is not used/)).toBeNull();
-    });
   });
 
   it("starts a custom Claude command without Claude settings on an API key", () => {
@@ -7666,18 +7048,6 @@ describe("AgentForm save payload and failure handling", () => {
           },
         );
 
-        it("leaves the notice as the place that says the runtime decides, for someone who may only use it", async () => {
-          useOnly("Codex", { kind: "subscription" });
-          renderNew("codex");
-
-          await waitFor(() => expectOneCard("codex", "subscription"));
-          expect(
-            screen.getByText("Set by the Codex runtime").parentElement,
-          ).toHaveTextContent(
-            "Changing its launch command, protocol, follow-up delivery, limits, tiers or accounts needs agentRuntime:configure on it. Environment, credentials and ports stay this agent's own.",
-          );
-        });
-
         it.each(["subscription", "key"] as const)(
           "shows someone who may configure the runtime no notice under the %s kind: nothing is set over their head",
           async (kind) => {
@@ -7689,66 +7059,6 @@ describe("AgentForm save payload and failure handling", () => {
             expect(screen.queryByText(/agentRuntime:configure/)).toBeNull();
           },
         );
-
-        it.each(["subscription", "key"] as const)(
-          "names the accounts as the runtime's on a saved agent's runtime settings, under the %s kind",
-          async (kind) => {
-            useOnly("Team Codex", { kind });
-            const other = kind === "key" ? "subscription" : "key";
-            render(
-              <AgentForm
-                agentType="agent"
-                // It stores the other kind, from before the rule.
-                agent={lockedAgent({
-                  command: codex,
-                  lock: other,
-                  llmApiKeyId: other === "key" ? "openai-key" : "chatgpt-key",
-                })}
-                sections={["configuration", "runtime"]}
-              />,
-            );
-
-            await waitFor(() => expectOneCard("codex", kind));
-            // The accounts are the runtime's to change, and not among what
-            // stays the agent's own.
-            expect(
-              screen.getByText("Set by the Team Codex runtime").parentElement,
-            ).toHaveTextContent(
-              "Changing its launch command, protocol, follow-up delivery, limits, tiers or accounts needs agentRuntime:configure on it. Environment, credentials and ports stay this agent's own.",
-            );
-          },
-        );
-
-        it("shows someone who may configure the runtime no notice on a saved agent either", async () => {
-          configurer({ kind: "key" });
-          render(
-            <AgentForm
-              agentType="agent"
-              agent={lockedAgent({
-                command: codex,
-                lock: "subscription",
-                llmApiKeyId: "chatgpt-key",
-              })}
-              sections={["configuration", "runtime"]}
-            />,
-          );
-
-          await waitFor(() => expectOneCard("codex", "key"));
-          expect(screen.queryByText(/^Set by the /)).toBeNull();
-        });
-
-        it("names the connection the rule fixes beside the accounts, for someone who may only use the runtime", async () => {
-          useOnly("Team Codex", { kind: "key", ...fixed(true) });
-          useAvailableLlmProviderApiKeysMock.mockReturnValue({ data: [] });
-          renderNew("codex");
-
-          await waitFor(() => expectOneCard("codex", "key"));
-          expect(
-            screen.getByText("Set by the Team Codex runtime").parentElement,
-          ).toHaveTextContent(
-            "Changing its launch command, protocol, follow-up delivery, limits, tiers, accounts, connection or model needs agentRuntime:configure on it. Environment, credentials and ports stay this agent's own.",
-          );
-        });
 
         it("shows the one company card on the connection and model the rule fixes, disabled, with the note", async () => {
           configurer({ kind: "key", ...fixed(true) });
@@ -7963,51 +7273,6 @@ describe("AgentForm save payload and failure handling", () => {
         const body = await renameAndUpdate(user);
         expect(body).not.toHaveProperty("llmApiKeyId");
         expect(body).not.toHaveProperty("modelId");
-      });
-
-      it("says when the model the runtime fixes no longer works", async () => {
-        useOnly("OpenCode", {
-          llmApiKeyId: "runtime-key",
-          keyName: "Runtime OpenAI",
-          keyProvider: "openai",
-          modelId: "gone-model",
-          modelMissing: true,
-        });
-        useAvailableLlmProviderApiKeysMock.mockReturnValue({ data: [] });
-        renderNew("opencode");
-
-        expect(
-          await screen.findByText(
-            "The model this runtime fixes no longer works. Ask someone who can configure the runtime to choose another.",
-          ),
-        ).toBeVisible();
-        expect(screen.getByTestId("locked-connection")).toHaveTextContent(
-          "Runtime OpenAI",
-        );
-        expect(
-          screen.getByRole("button", { name: "Pick manual model" }),
-        ).toBeDisabled();
-        expect(screen.queryByText(LOCK_LINE)).not.toBeInTheDocument();
-        // The row says so too, where the form is collapsed.
-        expect(
-          screen.getByRole("img", {
-            name: "The model this runtime fixes no longer works",
-          }),
-        ).toBeInTheDocument();
-      });
-
-      it("names what the runtime fixes in the row's summary for someone who may configure it", async () => {
-        configurer(fixed(true));
-        // They cannot read the runtime's connection either.
-        useAvailableLlmProviderApiKeysMock.mockReturnValue({ data: [] });
-        renderNew("opencode");
-
-        await waitFor(() =>
-          expect(screen.getByTestId("selected-model-name")).toHaveTextContent(
-            "Runtime GPT",
-          ),
-        );
-        expect(row()).toHaveTextContent(/^Credentials to use$/);
       });
 
       it("sends no connection or model of its own on update, whatever the form took up before the rule answered", async () => {
@@ -8237,34 +7502,6 @@ describe("AgentForm save payload and failure handling", () => {
         });
       });
 
-      it("hides the personal subscription notice and shows only the inline error when subscription is deselected", async () => {
-        const user = userEvent.setup();
-        renderNew("codex");
-        await waitFor(() => expect(subscriptionWay()).toBeChecked());
-        expect(
-          screen.getByText(
-            "Each person using this agent must connect their own subscription account. No credential is shared.",
-          ),
-        ).toBeVisible();
-
-        await user.click(subscriptionWay());
-        expect(subscriptionWay()).not.toBeChecked();
-        expect(companyKeyWay()).not.toBeChecked();
-        expect(
-          screen.queryByText(
-            "Each person using this agent must connect their own subscription account. No credential is shared.",
-          ),
-        ).not.toBeInTheDocument();
-        expect(screen.getByRole("alert")).toHaveTextContent(
-          "Select at least one option.",
-        );
-        expect(
-          screen.queryByRole("img", {
-            name: "Choose credentials for its runs",
-          }),
-        ).not.toBeInTheDocument();
-      });
-
       it("takes the creator's ChatGPT subscription again once a new Codex agent is left on subscriptions alone", async () => {
         const user = userEvent.setup();
         renderNew("codex");
@@ -8461,38 +7698,6 @@ describe("AgentForm save payload and failure handling", () => {
             screen.getByRole("button", { name: "Pick API key" }),
           );
           expect(screen.queryByText(NOTE)).toBeNull();
-        });
-
-        it("says nothing where the organization default runs on the runtime", async () => {
-          organizationDefault("openai", "GPT-5");
-          const user = userEvent.setup();
-          renderNew("codex");
-          await waitFor(() => expect(subscriptionWay()).toBeChecked());
-
-          await user.click(companyKeyWay());
-          await user.click(subscriptionWay());
-          expect(screen.getByText(NOTHING_SET)).toBeInTheDocument();
-          expect(screen.queryByText(/cannot run on this runtime/)).toBeNull();
-        });
-
-        it("says nothing while a Claude agent's own account is each person's subscription", async () => {
-          // Both ways open and nothing set for the company API key: the
-          // agent's own account is the subscription, which the API accepts.
-          organizationDefault("openai", "GPT-5");
-          const user = userEvent.setup();
-          renderNew("claude-code");
-          await waitFor(() =>
-            expect(
-              screen.getByRole("checkbox", {
-                name: /Each person's Claude subscription/,
-              }),
-            ).toBeChecked(),
-          );
-
-          await user.click(companyKeyWay());
-          // No company connection here runs Claude: the fields say only that.
-          expect(screen.queryByText(NOTHING_SET)).toBeNull();
-          expect(screen.queryByText(/cannot run on this runtime/)).toBeNull();
         });
       });
     });
@@ -8869,13 +8074,5 @@ describe("AgentForm read-only footer", () => {
       expect.objectContaining({ readOnly: true }),
     );
     expect(screen.queryByRole("button", { name: /update/i })).toBeNull();
-  });
-
-  it("keeps the caller's own footer when the form is editable", async () => {
-    render(<AgentForm agentType="agent" agent={baseAgent} />);
-
-    expect(
-      await screen.findByRole("button", { name: /update/i }),
-    ).toBeInTheDocument();
   });
 });

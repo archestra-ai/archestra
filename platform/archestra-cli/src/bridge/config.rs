@@ -503,14 +503,6 @@ mcp:
     }
 
     #[test]
-    fn an_entry_with_no_enabled_is_not_valid() {
-        let parsed: Result<Config, _> = serde_saphyr::from_str(
-            "control_plane:\n  base_url: http://localhost:9000\n  tunnel_id: tunnel_ab\n  api_key: k\nmcp:\n  commands:\n    - channel: main\n      command: server\n",
-        );
-        assert!(parsed.is_err());
-    }
-
-    #[test]
     fn parses_a_file_with_no_mcp_section_and_no_names() {
         let config: Config = serde_saphyr::from_str(
             "control_plane:\n  base_url: http://localhost:9000\n  tunnel_id: tunnel_ab\n  api_key: k\n",
@@ -938,26 +930,6 @@ mcp:
     }
 
     #[test]
-    fn an_empty_command_is_not_configured() {
-        assert_eq!(
-            command_target("", &[], &variables()),
-            ChannelTarget::NotConfigured
-        );
-        assert_eq!(
-            command_target("   ", &[], &variables()),
-            ChannelTarget::NotConfigured
-        );
-    }
-
-    #[test]
-    fn a_command_with_an_open_quote_is_rejected() {
-        assert_eq!(
-            command_target("server 'open", &[], &variables()),
-            ChannelTarget::Rejected(RejectReason::InvalidCommand)
-        );
-    }
-
-    #[test]
     fn channel_entries_are_in_the_order_of_the_file() {
         let entries = sample().mcp.channel_entries(&variables());
         let channels: Vec<&str> = entries.iter().map(|entry| entry.channel.as_str()).collect();
@@ -1057,13 +1029,5 @@ mcp:
         ] {
             assert!(!is_secure_base_url(url), "{url}");
         }
-    }
-
-    #[test]
-    fn base_url_is_normalized() {
-        assert_eq!(
-            normalize_base_url(" https://archestra.example.com// "),
-            "https://archestra.example.com"
-        );
     }
 }

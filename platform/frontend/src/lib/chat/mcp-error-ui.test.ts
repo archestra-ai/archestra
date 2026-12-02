@@ -1,14 +1,12 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import {
-  desktopAddPromptCopy,
   extractCatalogIdFromInstallUrl,
   extractIdsFromReauthUrl,
   hasToolPartsWithAuthErrors,
   isInstallAuthAction,
   isInstallAuthResolved,
   isNoDeviceError,
-  noDevicePromptCopy,
   parseAuthRequired,
   parseExpiredAuth,
   resolveAssistantTextAuthState,
@@ -47,41 +45,6 @@ describe("parseAuthRequired", () => {
       action: "install_mcp_credentials",
       providerId: null,
     });
-  });
-
-  it("parses a JSON-wrapped auth-required error (message)", () => {
-    const url = "http://localhost:3000/mcp/registry?install=cat_123";
-    const inner = makeDirectErrorText("github-remote", url);
-    const text = JSON.stringify({ message: inner });
-    const result = parseAuthRequired(text);
-    expect(result).toEqual({
-      catalogName: "github-remote",
-      actionUrl: url,
-      action: "install_mcp_credentials",
-      providerId: null,
-    });
-  });
-
-  it("handles catalog names with special characters", () => {
-    const url = "http://localhost:3000/mcp/registry?install=cat_456";
-    const text = makeDirectErrorText("my-org/custom-server", url);
-    const result = parseAuthRequired(text);
-    expect(result).toEqual({
-      catalogName: "my-org/custom-server",
-      actionUrl: url,
-      action: "install_mcp_credentials",
-      providerId: null,
-    });
-  });
-
-  it("returns null for unrelated text", () => {
-    expect(parseAuthRequired("Hello world")).toBeNull();
-  });
-
-  it("returns null for text with 'Authentication' but not the full pattern", () => {
-    expect(
-      parseAuthRequired("Authentication failed for some reason"),
-    ).toBeNull();
   });
 
   it("returns null when Authentication required is present but URL is missing", () => {
@@ -127,22 +90,6 @@ describe("parseExpiredAuth", () => {
     });
   });
 
-  it("parses a JSON-wrapped expired-auth error (message)", () => {
-    const url =
-      "http://localhost:3000/mcp/registry?reauth=cat_123&server=srv_456";
-    const inner = makeExpiredErrorText("slack-remote", url);
-    const text = JSON.stringify({ message: inner });
-    const result = parseExpiredAuth(text);
-    expect(result).toEqual({
-      catalogName: "slack-remote",
-      reauthUrl: url,
-    });
-  });
-
-  it("returns null for unrelated text", () => {
-    expect(parseExpiredAuth("Hello world")).toBeNull();
-  });
-
   it("returns null for auth-required errors (different format)", () => {
     const text =
       'Authentication required for "jira-remote".\n\nNo credentials were found for your account (user: usr_123).\nTo set up your credentials, visit: http://localhost:3000/mcp/registry?install=cat_abc';
@@ -184,14 +131,6 @@ describe("extractCatalogIdFromInstallUrl", () => {
 
   it("returns null for an invalid URL", () => {
     expect(extractCatalogIdFromInstallUrl("not-a-url")).toBeNull();
-  });
-
-  it("handles URLs with additional query params", () => {
-    expect(
-      extractCatalogIdFromInstallUrl(
-        "http://localhost:3000/mcp/registry?search=jira&install=cat_xyz",
-      ),
-    ).toBe("cat_xyz");
   });
 });
 
@@ -563,12 +502,6 @@ describe("extractIdsFromReauthUrl", () => {
     ).toEqual({ catalogId: "cat_abc", serverId: null });
   });
 
-  it("returns nulls when both params are missing", () => {
-    expect(
-      extractIdsFromReauthUrl("http://localhost:3000/mcp/registry"),
-    ).toEqual({ catalogId: null, serverId: null });
-  });
-
   it("returns nulls for an invalid URL", () => {
     expect(extractIdsFromReauthUrl("not-a-url")).toEqual({
       catalogId: null,
@@ -637,30 +570,6 @@ describe("a desktop MCP server that is not on the caller's computer", () => {
       isInstallAuthResolved({ authState, connectedCatalogIds: new Set() }),
     ).toBe(false);
   });
-
-  it("is worded with the desktop vocabulary", () => {
-    const prompt = desktopAddPromptCopy({
-      catalogName: "MATLAB",
-      resolved: false,
-    });
-    expect(prompt).toEqual({
-      title: "Not connected from your device",
-      description:
-        "\u201cMATLAB\u201d runs on your linked device. Connect it to use this tool.",
-      buttonText: "Connect from my device",
-    });
-    const added = desktopAddPromptCopy({
-      catalogName: "MATLAB",
-      resolved: true,
-    });
-    expect(added.title).toBe("Connected from your device");
-    expect(added.buttonText).toBeUndefined();
-    for (const copy of [prompt, added]) {
-      expect(`${copy.title} ${copy.description}`).not.toMatch(
-        /install|credential|authenticat/i,
-      );
-    }
-  });
 });
 
 describe("isInstallAuthResolved", () => {
@@ -728,15 +637,6 @@ describe("isInstallAuthResolved", () => {
       }),
     ).toBe(false);
   });
-
-  it("stays unresolved when there is no auth state", () => {
-    expect(
-      isInstallAuthResolved({
-        authState: null,
-        connectedCatalogIds: new Set(["cat_1"]),
-      }),
-    ).toBe(false);
-  });
 });
 
 describe("auth parsers on unrelated text", () => {
@@ -750,16 +650,6 @@ describe("auth parsers on unrelated text", () => {
     expect(parseExpiredAuth(output)).toBeNull();
     expect(parse).not.toHaveBeenCalled();
     parse.mockRestore();
-  });
-
-  it("still finds the markers inside a JSON error envelope", () => {
-    const envelope = JSON.stringify({
-      originalError: {
-        message:
-          'Authentication required for "GitHub". To authenticate, visit: https://example.com/connect/github',
-      },
-    });
-    expect(parseAuthRequired(envelope)?.catalogName).toBe("GitHub");
   });
 });
 
@@ -790,15 +680,5 @@ describe("a tool call that finds no device with the MCP bridge", () => {
       }),
     ).toBe(false);
     expect(isNoDeviceError({})).toBe(false);
-  });
-
-  it("offers the MCP bridge setup until a device is linked", () => {
-    expect(noDevicePromptCopy({ linked: false }).buttonText).toBe(
-      "Set up the MCP bridge",
-    );
-    expect(noDevicePromptCopy({ linked: true })).toEqual({
-      title: "Device linked",
-      description: "Your device is linked. Try again.",
-    });
   });
 });

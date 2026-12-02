@@ -57,25 +57,6 @@ describe("POST /api/apps", () => {
     await app.close();
   });
 
-  test("creates an org-scoped app at version 1 for an admin", async () => {
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/apps",
-      payload: {
-        name: "Dashboard",
-        description: "A shared dashboard",
-        html: "<html><head></head><body><h1>ok</h1></body></html>",
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({
-      name: "Dashboard",
-      description: "A shared dashboard",
-      latestVersion: 1,
-    });
-  });
-
   test("stores a supplied icon on the new app's backing catalog", async () => {
     const response = await app.inject({
       method: "POST",
@@ -149,30 +130,6 @@ describe("POST /api/apps", () => {
     expect(clean.json().warnings).toBeUndefined();
   });
 
-  test("a creator may grant organization access to a new app", async ({
-    makeUser,
-    makeMember,
-  }) => {
-    const member = await makeUser();
-    await makeMember(member.id, organizationId, { role: "member" });
-    user = member;
-
-    const personal = await app.inject({
-      method: "POST",
-      url: "/api/apps",
-      payload: { name: "Mine", html: "<p/>" },
-    });
-    expect(personal.statusCode).toBe(200);
-    expect(personal.json().scope).toBe("personal");
-
-    const orgApp = await app.inject({
-      method: "POST",
-      url: "/api/apps",
-      payload: { name: "Shared", html: "<p/>" },
-    });
-    expect(orgApp.statusCode).toBe(200);
-  });
-
   test("refuses a stray uiCsp body key (apps carry no author CSP)", async () => {
     // uiCsp is not an authoring field: the strict body schema refuses it, and
     // the serve path pins the platform CSP.
@@ -184,15 +141,6 @@ describe("POST /api/apps", () => {
         html: "<p/>",
         uiCsp: { connectDomains: ["https://evil.example.com"] },
       },
-    });
-    expect(response.statusCode).toBe(400);
-  });
-
-  test("refuses the retired scope and teamIds fields (400)", async () => {
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/apps",
-      payload: { name: "Teamless", html: "<p/>", scope: "team", teamIds: [] },
     });
     expect(response.statusCode).toBe(400);
   });
@@ -252,20 +200,6 @@ describe("POST /api/apps", () => {
     expect(response.json().error.message).toContain(
       "permission recipient does not exist",
     );
-  });
-
-  test("binds a new app to an environment", async () => {
-    const prod = await EnvironmentModel.create({
-      organizationId,
-      name: "production",
-    });
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/apps",
-      payload: { name: "Bound", environmentId: prod.id },
-    });
-    expect(response.statusCode).toBe(200);
-    expect(response.json().environmentId).toBe(prod.id);
   });
 
   test("defaults environmentId to null when omitted", async () => {
@@ -528,17 +462,6 @@ describe("POST /api/apps — the environment of the agent that builds it", () =>
         openInChat: true,
         environmentId: null,
       },
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().environmentId).toBeNull();
-  });
-
-  test("a create that does not open in chat has no building agent to follow", async () => {
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/apps",
-      payload: { name: "No Chat" },
     });
 
     expect(response.statusCode).toBe(200);

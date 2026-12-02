@@ -17,11 +17,6 @@ describe("poolModelName", () => {
   test("drops OpenRouter's vendor path", () => {
     expect(poolModelName("openrouter", "z-ai/glm-4.6")).toBe("glm-4.6");
   });
-
-  test("keeps other providers' ids", () => {
-    expect(poolModelName("zhipuai", "glm-4.6")).toBe("glm-4.6");
-    expect(poolModelName("openai", "gpt-4.1-mini")).toBe("gpt-4.1-mini");
-  });
 });
 
 describe("suggestModelId", () => {

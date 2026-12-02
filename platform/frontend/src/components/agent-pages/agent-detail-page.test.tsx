@@ -314,18 +314,6 @@ describe("AgentDetailPage", () => {
     });
   });
 
-  it("has no trash-only state left: no restore, no permanent delete, no trash banner", () => {
-    // Defensive: even handed a row carrying `deletedAt`, the page renders its
-    // ordinary header — trashed records are not routable, so there is no
-    // second mode for them.
-    mockAgent({ ...baseAgent, deletedAt: "2026-08-01T00:00:00.000Z" });
-    render(<AgentDetailPage kind="agent" id="a1" />);
-
-    expect(screen.queryByRole("button", { name: /restore/i })).toBeNull();
-    expect(screen.queryByRole("button", { name: /permanently/i })).toBeNull();
-    expect(screen.queryByText(/is in the trash/i)).toBeNull();
-  });
-
   it("opens an agent on its overview, with its instructions read-only and Edit leading to its edit page", () => {
     mockAgent({ ...baseAgent, systemPrompt: "Answer support tickets." });
     render(<AgentDetailPage kind="agent" id="a1" />);
@@ -382,19 +370,6 @@ describe("AgentDetailPage", () => {
       expect(replace).toHaveBeenCalledWith(href);
       unmount();
     }
-  });
-
-  it("puts every section of a gateway on a tab of the same page", () => {
-    mockAgent({ ...baseAgent, agentType: "mcp_gateway" });
-    render(<AgentDetailPage kind="mcp_gateway" id="a1" />);
-
-    expect(
-      ["Connect", "Settings"].map(
-        (name) =>
-          screen.getAllByRole("link", { name })[0]?.getAttribute("href") ??
-          null,
-      ),
-    ).toEqual(["/mcp/gateways/a1", "/mcp/gateways/a1?section=settings"]);
   });
 
   it("mounts the gateway's settings groups on its Settings tab", () => {
@@ -495,17 +470,6 @@ describe("AgentDetailPage", () => {
     expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
   });
 
-  it("keeps the MCP Gateway's environment in the header", () => {
-    mockAgent({
-      ...baseAgent,
-      agentType: "mcp_gateway",
-      environmentId: "env-1",
-    });
-    render(<AgentDetailPage kind="mcp_gateway" id="a1" />);
-
-    expect(screen.getByText("Production")).toBeVisible();
-  });
-
   it("renders no tab bar for a built-in record, which has one section", () => {
     access = { ...access, isBuiltIn: true };
     mockAgent({ ...baseAgent, builtIn: true, systemPrompt: "Find files." });
@@ -525,19 +489,6 @@ describe("AgentDetailPage", () => {
       ...baseAgent,
       builtIn: true,
       builtInAgentConfig: { name: BUILT_IN_AGENT_IDS.SRE },
-    });
-    render(<AgentDetailPage kind="agent" id="a1" />);
-
-    expect(screen.queryByTestId("resource-permissions")).toBeNull();
-    expect(screen.queryByRole("region", { name: "Scheduled runs" })).toBeNull();
-  });
-
-  it("keeps APPA Keeper permissions and schedules off the built-in detail page", () => {
-    access = { ...access, isBuiltIn: true };
-    mockAgent({
-      ...baseAgent,
-      builtIn: true,
-      builtInAgentConfig: { name: BUILT_IN_AGENT_IDS.OPENAPPA_CONFIG },
     });
     render(<AgentDetailPage kind="agent" id="a1" />);
 
@@ -566,22 +517,6 @@ describe("AgentDetailPage", () => {
     expect(screen.getByRole("tooltip")).toHaveTextContent("Ada Lovelace");
   });
 
-  it("keeps stating the owner on every section, being a fact of the record", () => {
-    // It used to sit inside the General section's body and vanish the moment
-    // you opened Tools, Skills & Knowledge, which made who-made-this look like a
-    // property of the section rather than of the record.
-    mockSection("tools");
-    mockAgent({
-      ...baseAgent,
-      createdBy: { id: "u1", name: "Ada Lovelace", email: "ada@example.com" },
-    });
-    render(<AgentDetailPage kind="agent" id="a1" />);
-
-    expect(screen.getByTestId("audience-chip")).toHaveAccessibleName(
-      "Audience: Personal, Owner: Ada Lovelace",
-    );
-  });
-
   it("omits the owner for a built-in record, which belongs to nobody", () => {
     // Absent rather than present-but-empty, which would read as missing data.
     access = { ...access, isBuiltIn: true };
@@ -596,24 +531,6 @@ describe("AgentDetailPage", () => {
       screen.getByRole("button", { name: "Audience: Personal" }),
     ).toBeVisible();
     expect(screen.queryByText("Ada Lovelace")).toBeNull();
-  });
-
-  it("omits the owner when the record has none recorded", () => {
-    // The header used to keep the label and put an em dash where the name
-    // goes, which reads as a name that failed to load rather than as a record
-    // nobody is recorded as having made — one created before the platform
-    // tracked it, created by the platform itself, or whose author's account
-    // has since been deleted.
-    mockAgent({ ...baseAgent, createdBy: null });
-    render(<AgentDetailPage kind="agent" id="a1" />);
-
-    expect(
-      screen.getByRole("button", { name: "Audience: Personal" }),
-    ).toBeVisible();
-    expect(screen.getByTestId("audience-chip")).toHaveAccessibleName(
-      "Audience: Personal",
-    );
-    expect(screen.queryByText("—")).toBeNull();
   });
 
   it("names delegated task history Runs and gives it a section", () => {

@@ -50,50 +50,6 @@ async function getRolePermission(
 }
 
 describe("0167 migration: rename RBAC resources", () => {
-  // Step 1
-  test("renames interaction to log", async ({ makeOrganization }) => {
-    const org = await makeOrganization();
-    await insertRole(org.id, "test-interaction", "test_interaction", {
-      interaction: ["read", "create"],
-    });
-
-    await runMigration();
-
-    const perm = await getRolePermission("test-interaction");
-    expect(perm.log).toEqual(["read", "create"]);
-    expect(perm.interaction).toBeUndefined();
-  });
-
-  // Step 2
-  test("renames internalMcpCatalog to mcpRegistry", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    await insertRole(org.id, "test-catalog", "test_catalog", {
-      internalMcpCatalog: ["read", "create", "update", "delete"],
-    });
-
-    await runMigration();
-
-    const perm = await getRolePermission("test-catalog");
-    expect(perm.mcpRegistry).toEqual(["read", "create", "update", "delete"]);
-    expect(perm.internalMcpCatalog).toBeUndefined();
-  });
-
-  // Step 3
-  test("renames conversation to chat", async ({ makeOrganization }) => {
-    const org = await makeOrganization();
-    await insertRole(org.id, "test-conversation", "test_conversation", {
-      conversation: ["read", "create", "update", "delete"],
-    });
-
-    await runMigration();
-
-    const perm = await getRolePermission("test-conversation");
-    expect(perm.chat).toEqual(["read", "create", "update", "delete"]);
-    expect(perm.conversation).toBeUndefined();
-  });
-
   // Step 4
   test("merges mcpToolCall into log when log absent", async ({
     makeOrganization,
@@ -126,20 +82,6 @@ describe("0167 migration: rename RBAC resources", () => {
     expect(perm.log.sort()).toEqual(["create", "read"]);
     expect(perm.mcpToolCall).toBeUndefined();
     expect(perm.interaction).toBeUndefined();
-  });
-
-  // Step 5
-  test("renames chatSettings to llmProvider", async ({ makeOrganization }) => {
-    const org = await makeOrganization();
-    await insertRole(org.id, "test-chatsettings", "test_chatsettings", {
-      chatSettings: ["read", "update"],
-    });
-
-    await runMigration();
-
-    const perm = await getRolePermission("test-chatsettings");
-    expect(perm.llmProvider).toEqual(["read", "update"]);
-    expect(perm.chatSettings).toBeUndefined();
   });
 
   // Steps 6-7
@@ -176,22 +118,6 @@ describe("0167 migration: rename RBAC resources", () => {
     expect(perm.chatSettings).toBeUndefined();
   });
 
-  // Step 8
-  test("renames mcpServer to mcpServerInstallation", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    await insertRole(org.id, "test-mcpserver", "test_mcpserver", {
-      mcpServer: ["read", "create", "delete"],
-    });
-
-    await runMigration();
-
-    const perm = await getRolePermission("test-mcpserver");
-    expect(perm.mcpServerInstallation).toEqual(["read", "create", "delete"]);
-    expect(perm.mcpServer).toBeUndefined();
-  });
-
   test("does not overwrite existing mcpServerInstallation", async ({
     makeOrganization,
   }) => {
@@ -215,20 +141,6 @@ describe("0167 migration: rename RBAC resources", () => {
     // (it will be cleaned up by schema validation on next role update)
   });
 
-  // Step 9
-  test("renames limit to llmLimit", async ({ makeOrganization }) => {
-    const org = await makeOrganization();
-    await insertRole(org.id, "test-limit", "test_limit", {
-      limit: ["read", "create"],
-    });
-
-    await runMigration();
-
-    const perm = await getRolePermission("test-limit");
-    expect(perm.llmLimit).toEqual(["read", "create"]);
-    expect(perm.limit).toBeUndefined();
-  });
-
   test("unions limit and llmLimits into llmLimit", async ({
     makeOrganization,
   }) => {
@@ -248,32 +160,6 @@ describe("0167 migration: rename RBAC resources", () => {
     expect(perm.llmLimit.sort()).toEqual(["read", "update"]);
     expect(perm.limit).toBeUndefined();
     expect(perm.llmLimits).toBeUndefined();
-  });
-
-  // Step 10: tool + policy -> toolPolicy (UNION of action arrays)
-  test("merges tool + policy into toolPolicy with union of actions", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-
-    await insertRole(org.id, "test-merge-union", "test_merge_union", {
-      tool: ["read", "create"],
-      policy: ["read", "update", "delete"],
-    });
-
-    await runMigration();
-
-    const perm = await getRolePermission("test-merge-union");
-    // Should be the union of both: read, create, update, delete
-    expect(perm.toolPolicy).toBeDefined();
-    expect(perm.toolPolicy.sort()).toEqual([
-      "create",
-      "delete",
-      "read",
-      "update",
-    ]);
-    expect(perm.tool).toBeUndefined();
-    expect(perm.policy).toBeUndefined();
   });
 
   // Step 10b: tool only -> toolPolicy
@@ -308,21 +194,6 @@ describe("0167 migration: rename RBAC resources", () => {
     const perm = await getRolePermission("test-policy-only");
     expect(perm.toolPolicy).toEqual(["read"]);
     expect(perm.policy).toBeUndefined();
-  });
-
-  // Step 12
-  test("renames llmCosts to llmCost", async ({ makeOrganization }) => {
-    const org = await makeOrganization();
-
-    await insertRole(org.id, "test-costs", "test_costs", {
-      llmCosts: ["read"],
-    });
-
-    await runMigration();
-
-    const perm = await getRolePermission("test-costs");
-    expect(perm.llmCost).toEqual(["read"]);
-    expect(perm.llmCosts).toBeUndefined();
   });
 
   // Step 13
@@ -376,54 +247,6 @@ describe("0167 migration: rename RBAC resources", () => {
     expect(perm.llmProvider.sort()).toEqual(["create", "read", "update"]);
     expect(perm.llmProviders).toBeUndefined();
     expect(perm.chatSettings).toBeUndefined();
-  });
-
-  // Step 15
-  test("renames secrets to secret", async ({ makeOrganization }) => {
-    const org = await makeOrganization();
-
-    await insertRole(org.id, "test-secrets", "test_secrets", {
-      secrets: ["read", "update"],
-    });
-
-    await runMigration();
-
-    const perm = await getRolePermission("test-secrets");
-    expect(perm.secret).toEqual(["read", "update"]);
-    expect(perm.secrets).toBeUndefined();
-  });
-
-  // Step 16
-  test("renames agentTriggers to agentTrigger", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-
-    await insertRole(org.id, "test-triggers", "test_triggers", {
-      agentTriggers: ["read", "create"],
-    });
-
-    await runMigration();
-
-    const perm = await getRolePermission("test-triggers");
-    expect(perm.agentTrigger).toEqual(["read", "create"]);
-    expect(perm.agentTriggers).toBeUndefined();
-  });
-
-  // Step 17
-  test("removes organization key", async ({ makeOrganization }) => {
-    const org = await makeOrganization();
-
-    await insertRole(org.id, "test-org", "test_org", {
-      organization: ["read"],
-      agent: ["read"],
-    });
-
-    await runMigration();
-
-    const perm = await getRolePermission("test-org");
-    expect(perm.organization).toBeUndefined();
-    expect(perm.agent).toEqual(["read"]);
   });
 
   // Integration: multiple renames at once

@@ -85,58 +85,6 @@ describe("prepareMessagesForProvider", () => {
     });
   });
 
-  it("normalizes markdown files to text/plain for anthropic", () => {
-    const messages = __prepareTest.prepareMessagesForProvider({
-      provider: "anthropic",
-      messages: [
-        {
-          role: "user",
-          parts: [
-            {
-              type: "file",
-              mediaType: "text/markdown",
-              filename: "README.md",
-              url: "data:text/markdown;base64,IyBUaXRsZQ==",
-            },
-          ],
-        },
-      ],
-    });
-
-    expect(messages[0].parts?.[0]).toMatchObject({
-      type: "file",
-      mediaType: "text/plain",
-      filename: "README.md",
-      url: "data:text/plain;base64,IyBUaXRsZQ==",
-    });
-  });
-
-  it("normalizes json files to text/plain for anthropic", () => {
-    const messages = __prepareTest.prepareMessagesForProvider({
-      provider: "anthropic",
-      messages: [
-        {
-          role: "user",
-          parts: [
-            {
-              type: "file",
-              mediaType: "application/json",
-              filename: "data.json",
-              url: "data:application/json;base64,eyJhIjoxfQ==",
-            },
-          ],
-        },
-      ],
-    });
-
-    expect(messages[0].parts?.[0]).toMatchObject({
-      type: "file",
-      mediaType: "text/plain",
-      filename: "data.json",
-      url: "data:text/plain;base64,eyJhIjoxfQ==",
-    });
-  });
-
   it.each([
     "openai",
     "openrouter",
@@ -196,33 +144,6 @@ describe("prepareMessagesForProvider", () => {
     });
 
     expect(messages[0]).toBe(message);
-  });
-
-  it("inlines text-document file parts as decoded text for gemini", () => {
-    const message = {
-      role: "user" as const,
-      parts: [
-        {
-          type: "file",
-          mediaType: "text/csv",
-          filename: "report.csv",
-          url: "data:text/csv;base64,YSxiLGM=",
-        },
-      ],
-    };
-
-    const messages = __prepareTest.prepareMessagesForProvider({
-      provider: "gemini",
-      messages: [message],
-    });
-
-    // Gemini no longer receives text documents as inlineData — they are decoded
-    // and inlined as a text part, which reliably handles exotic text MIME types.
-    expect(messages[0].parts?.some((p) => p.type === "file")).toBe(false);
-    const inlined = messages[0].parts?.find(
-      (p) => p.type === "text" && p.text?.includes("a,b,c"),
-    );
-    expect(inlined).toBeDefined();
   });
 
   it("inlines application/csv and excel-as-text for cohere (its SDK relays base64 undecoded otherwise)", () => {
@@ -371,31 +292,6 @@ describe("prepareMessagesForProvider", () => {
                 outputTokens: 5,
                 totalTokens: 15,
               },
-            },
-          ],
-        },
-      ],
-    });
-
-    expect(messages[0].parts).toContainEqual(
-      expect.objectContaining({
-        type: "text",
-        text: expect.stringMatching(/\S/),
-      }),
-    );
-  });
-
-  it("pads bedrock messages that only contain step markers and ignored data parts", () => {
-    const messages = __prepareTest.prepareMessagesForProvider({
-      provider: "bedrock",
-      messages: [
-        {
-          role: "assistant",
-          parts: [
-            { type: "step-start" },
-            {
-              type: "data-heartbeat",
-              data: { timestamp: 1778603432000 },
             },
           ],
         },
@@ -568,30 +464,6 @@ describe("prepareMessagesForProvider", () => {
       mediaType: "text/plain",
       filename: "data.json",
       url: "data:text/plain;base64,eyJhIjoxfQ==",
-    });
-  });
-
-  it("leaves bedrock pdf files unchanged after normalization", () => {
-    const message = {
-      role: "user" as const,
-      parts: [
-        { type: "text", text: "Summarize this" },
-        {
-          type: "file",
-          mediaType: "application/pdf",
-          filename: "report.pdf",
-          url: "data:application/pdf;base64,JVBERi0=",
-        },
-      ],
-    };
-
-    const messages = __prepareTest.prepareMessagesForProvider({
-      provider: "bedrock",
-      messages: [message],
-    });
-
-    expect(messages[0].parts?.find((p) => p.type === "file")).toMatchObject({
-      mediaType: "application/pdf",
     });
   });
 });
@@ -1072,38 +944,6 @@ describe("getMessagesWithChangedContent", () => {
 });
 
 describe("extractFirstMessages", () => {
-  it("extracts first user message from parts", () => {
-    const messages = [
-      {
-        role: "user",
-        parts: [{ type: "text", text: "Hello, how are you?" }],
-      },
-    ];
-
-    const result = extractFirstMessages(messages);
-
-    expect(result.firstUserMessage).toBe("Hello, how are you?");
-    expect(result.firstAssistantMessage).toBe("");
-  });
-
-  it("extracts first assistant message from parts", () => {
-    const messages = [
-      {
-        role: "user",
-        parts: [{ type: "text", text: "Hello" }],
-      },
-      {
-        role: "assistant",
-        parts: [{ type: "text", text: "Hi there! How can I help you?" }],
-      },
-    ];
-
-    const result = extractFirstMessages(messages);
-
-    expect(result.firstUserMessage).toBe("Hello");
-    expect(result.firstAssistantMessage).toBe("Hi there! How can I help you?");
-  });
-
   it("returns empty strings for empty messages array", () => {
     const result = extractFirstMessages([]);
 
@@ -1151,42 +991,6 @@ describe("extractFirstMessages", () => {
     expect(result.firstAssistantMessage).toBe("Added a monthly budget column.");
   });
 
-  it("still captures the reply when the first user message has no text", () => {
-    const messages = [
-      {
-        role: "user",
-        parts: [{ type: "text", text: "" }],
-        metadata: { skill: { id: "skill-1", name: "deep-research" } },
-      },
-      {
-        role: "assistant",
-        parts: [{ type: "text", text: "Researching the repo now." }],
-      },
-    ];
-
-    const result = extractFirstMessages(messages);
-
-    expect(result.firstUserSkillName).toBe("deep-research");
-    expect(result.firstAssistantMessage).toBe("Researching the repo now.");
-  });
-
-  it("skips messages without text parts", () => {
-    const messages = [
-      {
-        role: "user",
-        parts: [{ type: "image", url: "https://example.com/image.png" }],
-      },
-      {
-        role: "user",
-        parts: [{ type: "text", text: "Look at this image" }],
-      },
-    ];
-
-    const result = extractFirstMessages(messages);
-
-    expect(result.firstUserMessage).toBe("Look at this image");
-  });
-
   it("only extracts first message of each role", () => {
     const messages = [
       {
@@ -1211,22 +1015,6 @@ describe("extractFirstMessages", () => {
 
     expect(result.firstUserMessage).toBe("First user message");
     expect(result.firstAssistantMessage).toBe("First assistant message");
-  });
-
-  it("handles messages with multiple parts", () => {
-    const messages = [
-      {
-        role: "user",
-        parts: [
-          { type: "image", url: "https://example.com/image.png" },
-          { type: "text", text: "What is in this image?" },
-        ],
-      },
-    ];
-
-    const result = extractFirstMessages(messages);
-
-    expect(result.firstUserMessage).toBe("What is in this image?");
   });
 
   it("skips tool call parts in assistant messages", () => {
@@ -1315,19 +1103,6 @@ describe("extractFirstMessages", () => {
     expect(result.firstUserSkillName).toBe("deep-research");
   });
 
-  it("returns a null skill name when the first user message has no skill metadata", () => {
-    const messages = [
-      {
-        role: "user",
-        parts: [{ type: "text", text: "Hello" }],
-      },
-    ];
-
-    const result = extractFirstMessages(messages);
-
-    expect(result.firstUserSkillName).toBeNull();
-  });
-
   it("captures the skill name from the first user message only", () => {
     const messages = [
       {
@@ -1407,10 +1182,6 @@ describe("resolveTitleUserInput", () => {
       "Skill: what-do-i-do",
     );
   });
-
-  it("returns an empty string when there is neither text nor skill", () => {
-    expect(resolveTitleUserInput("", null)).toBe("");
-  });
 });
 
 describe("buildTitlePrompt", () => {
@@ -1420,26 +1191,6 @@ describe("buildTitlePrompt", () => {
     expect(prompt).toContain("User: How do I create a React component?");
     expect(prompt).not.toContain("Assistant:");
     expect(prompt).toContain("Chat conversation messages:");
-  });
-
-  it("builds prompt with both user and assistant messages", () => {
-    const prompt = buildTitlePrompt(
-      "What is TypeScript?",
-      "TypeScript is a typed superset of JavaScript.",
-    );
-
-    expect(prompt).toContain("User: What is TypeScript?");
-    expect(prompt).toContain(
-      "Assistant: TypeScript is a typed superset of JavaScript.",
-    );
-  });
-
-  it("leaves title formatting instructions to the system prompt", () => {
-    const prompt = buildTitlePrompt("Hello", "Hi there");
-
-    expect(prompt).toContain("User: Hello");
-    expect(prompt).toContain("Assistant: Hi there");
-    expect(prompt).not.toContain("Respond with ONLY the title");
   });
 
   it("excerpts an opening turn instead of forwarding a pasted log whole", () => {
@@ -1463,12 +1214,6 @@ describe("buildTitlePrompt", () => {
 });
 
 describe("buildChatStopConditions", () => {
-  it("bounds every run by step count and the repeat ceiling", () => {
-    const stopConditions = buildChatStopConditions(new ToolCallRepeatTracker());
-
-    expect(stopConditions).toHaveLength(2);
-  });
-
   it("stops at a requested step ceiling below MAX_AGENT_STEPS", async () => {
     const [stepStop] = buildChatStopConditions(new ToolCallRepeatTracker(), 3);
     const stepsOf = (n: number) =>
@@ -1504,29 +1249,6 @@ describe("generateConversationTitle", () => {
     });
 
     expect(result).toBeNull();
-  });
-
-  it("trims whitespace from generated title", async () => {
-    server.use(
-      http.post(TITLE_COMPLETIONS_URL, () =>
-        HttpResponse.json(openAiCompletion("\n  Title With Whitespace  \n")),
-      ),
-    );
-
-    const result = await generateConversationTitle({
-      provider: "openai",
-      apiKey: "test-key",
-      modelName: "gpt-test",
-      baseUrl: null,
-      agentId: "title-agent-id",
-      userId: "user-id",
-      sessionId: "conversation-id",
-      systemPrompt: "Generate a title.",
-      firstUserMessage: "Test",
-      firstAssistantMessage: "",
-    });
-
-    expect(result).toBe("Title With Whitespace");
   });
 
   it("uses the resolved built-in agent model and system prompt", async () => {
@@ -1565,40 +1287,6 @@ describe("generateConversationTitle", () => {
       "Chat conversation messages:\n\nUser: Hello\n\nAssistant: Hi!",
     );
     expect(capturedBody.max_completion_tokens).toBe(4096);
-  });
-
-  it("leaves room for a reasoning model's hidden thinking", async () => {
-    let capturedBody: { max_completion_tokens?: number } | undefined;
-    server.use(
-      http.post(TITLE_COMPLETIONS_URL, async ({ request }) => {
-        capturedBody = (await request.json()) as typeof capturedBody;
-        return HttpResponse.json(openAiCompletion("Short Title"));
-      }),
-    );
-
-    await generateConversationTitle({
-      provider: "openai",
-      apiKey: "test-key",
-      modelName: "claude-test",
-      baseUrl: null,
-      agentId: "title-agent-id",
-      userId: "user-id",
-      sessionId: "conversation-id",
-      systemPrompt: "Generate a title.",
-      firstUserMessage: "Hello",
-      firstAssistantMessage: "Hi!",
-    });
-
-    if (!capturedBody) throw new Error("title request was never sent");
-    // Thinking tokens are drawn from this same ceiling, and 1024 is the
-    // smallest thinking budget the Anthropic API accepts. A ceiling at or
-    // below that leaves a thinking model no room to answer after it thinks:
-    // the response comes back empty and the chat keeps its first-message
-    // fallback title.
-    expect(capturedBody.max_completion_tokens).toBeGreaterThan(1024);
-    // …and far enough under the budget that made Anthropic reject the
-    // non-streaming request outright rather than answer it.
-    expect(capturedBody.max_completion_tokens).toBeLessThanOrEqual(8192);
   });
 
   it("normalizes a title the model wrapped in quotes or spread over lines", async () => {

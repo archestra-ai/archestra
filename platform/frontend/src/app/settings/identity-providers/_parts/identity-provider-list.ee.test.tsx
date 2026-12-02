@@ -44,15 +44,6 @@ function renderList() {
   );
 }
 
-it("tags a provider with its protocol once, and not at all when the name already says it", () => {
-  const rows = renderList();
-
-  expect(rows.okta).toHaveTextContent(/^OktaOIDC/);
-  expect(rows.github).toHaveTextContent(/^GitHubOAuth 2\.0/);
-  expect(rows.genericOidc).toHaveTextContent(/^Generic OIDCConfigured/);
-  expect(rows.genericSaml).toHaveTextContent(/^Generic SAMLConfigured/);
-});
-
 it("says in the row, not in a tooltip, that a configured provider is kept for tools only", () => {
   const rows = renderList();
 

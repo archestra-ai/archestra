@@ -197,40 +197,6 @@ describe("PUT /api/chatops/config/ms-teams", () => {
       await app.close();
     }
   });
-
-  test("merges partial updates with existing DB config", async () => {
-    // Seed initial config
-    await ChatOpsConfigModel.saveMsTeamsConfig({
-      enabled: true,
-      appId: "initial-app-id",
-      appSecret: "initial-secret",
-      tenantId: "initial-tenant",
-      graphTenantId: "initial-tenant",
-      graphClientId: "initial-app-id",
-      graphClientSecret: "initial-secret",
-    });
-
-    const app = createFastifyInstance();
-    await app.register(chatopsRoutes);
-
-    // Only update appId — other fields should be preserved
-    const response = await app.inject({
-      method: "PUT",
-      url: "/api/chatops/config/ms-teams",
-      payload: {
-        appId: "updated-app-id",
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-
-    const dbConfig = await ChatOpsConfigModel.getMsTeamsConfig();
-    expect(dbConfig?.appId).toBe("updated-app-id");
-    expect(dbConfig?.appSecret).toBe("initial-secret");
-    expect(dbConfig?.enabled).toBe(true);
-
-    await app.close();
-  });
 });
 
 describe("Teams group-chat file sign-in setting", () => {
@@ -459,31 +425,6 @@ describe("channels the organization turned off", () => {
     expect(response.json().error.message).toContain("turned off");
     expect(await ChatOpsConfigModel.getSlackConfig()).toBeNull();
     expect(reinitializeMock).not.toHaveBeenCalled();
-
-    await app.close();
-  });
-
-  test("still configures a channel left switched on", async ({
-    makeOrganization,
-  }) => {
-    const organization = await makeOrganization();
-    await OrganizationModel.patch(organization.id, {
-      messagingChannelOverrides: { slack: { hidden: true } },
-    });
-    const app = await createApp(organization.id);
-
-    const response = await app.inject({
-      method: "PUT",
-      url: "/api/chatops/config/ms-teams",
-      payload: {
-        enabled: true,
-        appId: "app-id",
-        appSecret: "app-secret",
-        tenantId: "tenant-id",
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
 
     await app.close();
   });

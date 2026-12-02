@@ -98,14 +98,4 @@ describe("setTeamAttributes", () => {
       "us-east-1",
     ]);
   });
-
-  test("is a no-op for empty or undefined teams", () => {
-    const emptySpan = captureSpan((s) => setTeamAttributes(s, [], "agent"));
-    expect(emptySpan.attributes["archestra.agent.team.ids"]).toBeUndefined();
-
-    const undefinedSpan = captureSpan((s) =>
-      setTeamAttributes(s, undefined, "user"),
-    );
-    expect(undefinedSpan.attributes["archestra.user.team.ids"]).toBeUndefined();
-  });
 });

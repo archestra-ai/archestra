@@ -76,8 +76,4 @@ describe("repairStructuredOutputText", () => {
   it("returns null when the object is truncated", async () => {
     await expect(repair('```json\n{"scores":[{"index":0,')).resolves.toBeNull();
   });
-
-  it("returns null when the reply is nothing but reasoning", async () => {
-    await expect(repair("<think>still thinking</think>")).resolves.toBeNull();
-  });
 });

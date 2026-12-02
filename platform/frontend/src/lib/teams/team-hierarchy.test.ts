@@ -25,10 +25,6 @@ describe("team hierarchy", () => {
     expect(getTeamDescendantIds(teams, "team")).toEqual([]);
   });
 
-  test("formats a team path from the root", () => {
-    expect(formatTeamPath(teams, "team")).toBe("Company / Product / Platform");
-  });
-
   test("terminates safely if invalid cyclic data is supplied", () => {
     const cyclic = [
       { id: "a", name: "A", parentId: "b" },

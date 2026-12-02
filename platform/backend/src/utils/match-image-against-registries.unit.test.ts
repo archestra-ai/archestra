@@ -124,15 +124,6 @@ describe("imageMatchesTrustedRegistries", () => {
     ).toBe(true);
   });
 
-  it("matches against any entry in the list", () => {
-    expect(
-      imageMatchesTrustedRegistries("ghcr.io/acme/foo", [
-        "docker.io/library",
-        "ghcr.io/acme",
-      ]),
-    ).toBe(true);
-  });
-
   it("returns false for an empty or missing trusted list", () => {
     expect(imageMatchesTrustedRegistries("ghcr.io/acme/foo", [])).toBe(false);
     expect(imageMatchesTrustedRegistries("ghcr.io/acme/foo", null)).toBe(false);

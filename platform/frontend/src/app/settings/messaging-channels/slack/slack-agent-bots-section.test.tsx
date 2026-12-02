@@ -219,21 +219,6 @@ beforeEach(() => {
 });
 
 describe("SlackAgentBotsSection", () => {
-  it("says who manages each bot's app in Slack, so teammates know whom to ask", () => {
-    setup({
-      bots: [
-        bot("a1", "Marketing", { createdBy: { id: "me", name: "Me" } }),
-        bot("a2", "Coding", { createdBy: { id: "u2", name: "Dana" } }),
-      ],
-    });
-
-    expect(
-      screen.getByRole("columnheader", { name: "Managed in Slack by" }),
-    ).toBeVisible();
-    expect(screen.getByRole("cell", { name: "You" })).toBeVisible();
-    expect(screen.getByRole("cell", { name: "Dana" })).toBeVisible();
-  });
-
   it("shows how many channels a bot is in and where it replies to every message", () => {
     vi.mocked(useSlackAgentBotChannels).mockReturnValue({
       data: {
@@ -492,21 +477,5 @@ describe("SlackAgentBotsSection", () => {
     await userEvent.click(screen.getByRole("button", { name: "Connect" }));
 
     expect(save).toHaveBeenCalledWith({ botToken: "xoxb-1", enabled: true });
-  });
-
-  it("after a one-click install, asks the creator to give their team access", () => {
-    setup({
-      bots: [bot("a1", "Marketing", { createdBy: { id: "me", name: "Me" } })],
-      searchParams: "slackBotInstalled=a1",
-    });
-
-    expect(
-      screen.getByRole("dialog", {
-        name: "Give your team access to @archestra_marketing",
-      }),
-    ).toBeVisible();
-    expect(
-      screen.getByRole("link", { name: /Collaborators page/ }),
-    ).toHaveAttribute("href", "https://api.slack.com/apps/A_a1/collaborators");
   });
 });

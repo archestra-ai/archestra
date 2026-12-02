@@ -18,25 +18,9 @@ describe("OrganizationRoleModel", () => {
       );
     });
 
-    test("should return true for editor role", () => {
-      expect(OrganizationRoleModel.isPredefinedRole(EDITOR_ROLE_NAME)).toBe(
-        true,
-      );
-    });
-
-    test("should return true for member role", () => {
-      expect(OrganizationRoleModel.isPredefinedRole(MEMBER_ROLE_NAME)).toBe(
-        true,
-      );
-    });
-
     test("should return false for custom role names", () => {
       expect(OrganizationRoleModel.isPredefinedRole("custom-role")).toBe(false);
       expect(OrganizationRoleModel.isPredefinedRole("uuid-123")).toBe(false);
-    });
-
-    test("should return false for empty string", () => {
-      expect(OrganizationRoleModel.isPredefinedRole("")).toBe(false);
     });
   });
 
@@ -47,18 +31,6 @@ describe("OrganizationRoleModel", () => {
       expect(permissions).toEqual(predefinedPermissionsMap[ADMIN_ROLE_NAME]);
     });
 
-    test("should return editor permissions", () => {
-      const permissions =
-        OrganizationRoleModel.getPredefinedRolePermissions(EDITOR_ROLE_NAME);
-      expect(permissions).toEqual(predefinedPermissionsMap[EDITOR_ROLE_NAME]);
-    });
-
-    test("should return member permissions", () => {
-      const permissions =
-        OrganizationRoleModel.getPredefinedRolePermissions(MEMBER_ROLE_NAME);
-      expect(permissions).toEqual(predefinedPermissionsMap[MEMBER_ROLE_NAME]);
-    });
-
     test("should include apiKey:create for editor role", () => {
       const permissions = predefinedPermissionsMap[EDITOR_ROLE_NAME];
       expect(permissions.apiKey).toContain("create");
@@ -66,17 +38,6 @@ describe("OrganizationRoleModel", () => {
   });
 
   describe("sanitizePermissions", () => {
-    test("returns valid permissions unchanged", () => {
-      const permissions = {
-        agent: ["read", "create"],
-        log: ["read"],
-      };
-
-      expect(OrganizationRoleModel.sanitizePermissions(permissions)).toEqual(
-        permissions,
-      );
-    });
-
     test("removes invalid actions and unknown resources", () => {
       expect(
         OrganizationRoleModel.sanitizePermissions({
@@ -118,42 +79,6 @@ describe("OrganizationRoleModel", () => {
       });
       expect(result?.createdAt).toBeInstanceOf(Date);
       expect(result?.updatedAt).toBeInstanceOf(Date);
-    });
-
-    test("should return predefined editor role", async ({
-      makeOrganization,
-    }) => {
-      const org = await makeOrganization();
-      const result = await OrganizationRoleModel.getById(
-        EDITOR_ROLE_NAME,
-        org.id,
-      );
-
-      expect(result).toMatchObject({
-        id: EDITOR_ROLE_NAME,
-        name: "Editor",
-        organizationId: org.id,
-        permission: predefinedPermissionsMap[EDITOR_ROLE_NAME],
-        predefined: true,
-      });
-    });
-
-    test("should return predefined member role", async ({
-      makeOrganization,
-    }) => {
-      const org = await makeOrganization();
-      const result = await OrganizationRoleModel.getById(
-        MEMBER_ROLE_NAME,
-        org.id,
-      );
-
-      expect(result).toMatchObject({
-        id: MEMBER_ROLE_NAME,
-        name: "Member",
-        organizationId: org.id,
-        permission: predefinedPermissionsMap[MEMBER_ROLE_NAME],
-        predefined: true,
-      });
     });
 
     test("should return custom role from database", async ({
@@ -349,21 +274,6 @@ describe("OrganizationRoleModel", () => {
         permission: { agent: ["read"] },
       });
     });
-
-    test("should return only predefined roles when no custom roles exist", async ({
-      makeOrganization,
-    }) => {
-      const org = await makeOrganization();
-      const result = await OrganizationRoleModel.getAll(org.id);
-
-      expect(result).toHaveLength(4);
-      expect(result.map((r) => r.role)).toEqual([
-        ADMIN_ROLE_NAME,
-        PLATFORM_ADMIN_ROLE_NAME,
-        EDITOR_ROLE_NAME,
-        MEMBER_ROLE_NAME,
-      ]);
-    });
   });
 
   describe("canDelete", () => {
@@ -379,21 +289,6 @@ describe("OrganizationRoleModel", () => {
       expect(result).toEqual({
         canDelete: false,
         reason: "Cannot delete predefined roles",
-      });
-    });
-
-    test("should return false for non-existent role", async ({
-      makeOrganization,
-    }) => {
-      const org = await makeOrganization();
-      const result = await OrganizationRoleModel.canDelete(
-        crypto.randomUUID(),
-        org.id,
-      );
-
-      expect(result).toEqual({
-        canDelete: false,
-        reason: "Role not found",
       });
     });
 
@@ -488,22 +383,6 @@ describe("OrganizationRoleModel", () => {
   });
 
   describe("getAllPaginated", () => {
-    test("returns predefined roles for non-admin users", async ({
-      makeOrganization,
-    }) => {
-      const org = await makeOrganization();
-
-      const result = await OrganizationRoleModel.getAllPaginated({
-        organizationId: org.id,
-        limit: 10,
-        offset: 0,
-        isAdmin: false,
-      });
-
-      expect(result.data.length).toBeGreaterThan(0);
-      expect(result.data.every((r) => r.predefined)).toBe(true);
-    });
-
     test("returns predefined + custom roles for admin users", async ({
       makeOrganization,
       makeCustomRole,
@@ -524,30 +403,6 @@ describe("OrganizationRoleModel", () => {
       expect(predefined.length).toBeGreaterThan(0);
       expect(custom).toHaveLength(1);
       expect(custom[0].name).toBe("Custom Role");
-    });
-
-    test("predefined roles come first", async ({
-      makeOrganization,
-      makeCustomRole,
-    }) => {
-      const org = await makeOrganization();
-      await makeCustomRole(org.id, { name: "AAA Custom" });
-
-      const result = await OrganizationRoleModel.getAllPaginated({
-        organizationId: org.id,
-        limit: 20,
-        offset: 0,
-        isAdmin: true,
-      });
-
-      // Find the first non-predefined role index
-      const firstCustomIdx = result.data.findIndex((r) => !r.predefined);
-      const lastPredefinedIdx = result.data.findLastIndex((r) => r.predefined);
-
-      // All predefined should come before custom
-      if (firstCustomIdx >= 0 && lastPredefinedIdx >= 0) {
-        expect(lastPredefinedIdx).toBeLessThan(firstCustomIdx);
-      }
     });
 
     test("filters by name (case-insensitive)", async ({

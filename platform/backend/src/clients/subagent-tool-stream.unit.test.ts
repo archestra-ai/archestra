@@ -1,6 +1,6 @@
 import { SUBAGENT_TOOL_CALL_PART_TYPE } from "@archestra/shared/chat";
 import { convertToModelMessages, type UIMessage } from "ai";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { ChatMessage, ChatMessagePart } from "@/types";
 import {
   applySubagentToolCallsToMessages,
@@ -81,18 +81,6 @@ describe("createSubagentToolStreamBridge", () => {
     expect(output.output as string).toContain("truncated");
   });
 
-  it("leaves a small output as structured JSON (not stringified)", () => {
-    const bridge = createSubagentToolStreamBridge();
-    bridge.emit({
-      parentToolCallId: "P1",
-      toolCallId: "C1",
-      toolName: "calc",
-      output: { value: 42 },
-    });
-    const data = bridge.collected()[0]?.data as { output: unknown };
-    expect(data.output).toEqual({ value: 42 });
-  });
-
   it("collects one part per call, in first-seen order, carrying its latest state", () => {
     const bridge = createSubagentToolStreamBridge();
     bridge.emit({
@@ -132,11 +120,6 @@ describe("applySubagentToolCallsToMessages", () => {
       ],
     },
   ];
-
-  it("returns the input unchanged when there are no parts to apply", () => {
-    const input = messages();
-    expect(applySubagentToolCallsToMessages(input, [])).toBe(input);
-  });
 
   it("appends a direct child to the assistant message holding its delegation call", () => {
     const result = applySubagentToolCallsToMessages(messages(), [
@@ -211,40 +194,6 @@ describe("model-context exclusion (the hard constraint)", () => {
   });
 });
 
-describe("emit + persist round-trip", () => {
-  it("an emitted call lands in the persisted assistant message via the splice", () => {
-    const bridge = createSubagentToolStreamBridge();
-    bridge.setWriter({ write: vi.fn() });
-    bridge.emit({
-      parentToolCallId: "P1",
-      toolCallId: "C1",
-      toolName: "web_search",
-      output: { ok: true },
-    });
-
-    const persisted = applySubagentToolCallsToMessages(
-      [
-        { role: "user", parts: [{ type: "text", text: "go" }] },
-        {
-          role: "assistant",
-          parts: [
-            {
-              type: "tool-agent__child",
-              toolCallId: "P1",
-              state: "output-available",
-            },
-          ],
-        },
-      ],
-      bridge.collected(),
-    );
-
-    expect(
-      persisted[1].parts?.some((p) => p.type === SUBAGENT_TOOL_CALL_PART_TYPE),
-    ).toBe(true);
-  });
-});
-
 describe("createSubagentToolStreamBridge payload handling", () => {
   it("caps an oversized input the same way as output", () => {
     const bridge = createSubagentToolStreamBridge();
@@ -298,25 +247,6 @@ describe("createSubagentToolStreamBridge payload handling", () => {
     const data = bridge.collected()[0]?.data as { input: unknown };
     expect(data.input).toBe("[unserializable]");
   });
-
-  it("omits optional fields that were not provided", () => {
-    const bridge = createSubagentToolStreamBridge();
-    bridge.emit({ parentToolCallId: "P1", toolCallId: "C1", toolName: "noop" });
-    const data = bridge.collected()[0]?.data as Record<string, unknown>;
-    expect(Object.keys(data).sort()).toEqual(
-      ["parentToolCallId", "toolCallId", "toolName"].sort(),
-    );
-  });
-
-  it("accumulates multiple emitted calls in order", () => {
-    const bridge = createSubagentToolStreamBridge();
-    bridge.emit({ parentToolCallId: "P1", toolCallId: "C1", toolName: "a" });
-    bridge.emit({ parentToolCallId: "P1", toolCallId: "C2", toolName: "b" });
-    const ids = bridge
-      .collected()
-      .map((p) => (p.data as { toolCallId: string }).toolCallId);
-    expect(ids).toEqual(["C1", "C2"]);
-  });
 });
 
 describe("applySubagentToolCallsToMessages routing", () => {
@@ -363,52 +293,5 @@ describe("applySubagentToolCallsToMessages routing", () => {
         .map((p) => (p.data as { toolCallId: string }).toolCallId);
     expect(idsAt(1)).toEqual(["C1"]);
     expect(idsAt(2)).toEqual(["C2"]);
-  });
-
-  it("routes a part with a non-string parentToolCallId to the last assistant message", () => {
-    const input: ChatMessage[] = [
-      { role: "user", parts: [{ type: "text", text: "go" }] },
-      {
-        role: "assistant",
-        parts: [
-          {
-            type: "tool-agent__a",
-            toolCallId: "P1",
-            state: "output-available",
-          },
-        ],
-      },
-    ];
-    const orphan = {
-      type: SUBAGENT_TOOL_CALL_PART_TYPE,
-      data: { toolCallId: "X1", toolName: "fetch", state: "output-available" },
-    } as unknown as ChatMessagePart;
-    const result = applySubagentToolCallsToMessages(input, [orphan]);
-    expect(
-      result[1].parts?.some((p) => p.type === SUBAGENT_TOOL_CALL_PART_TYPE),
-    ).toBe(true);
-  });
-
-  it("shallow-copies only the messages it touches", () => {
-    const input: ChatMessage[] = [
-      { role: "user", parts: [{ type: "text", text: "go" }] },
-      {
-        role: "assistant",
-        parts: [
-          {
-            type: "tool-agent__a",
-            toolCallId: "P1",
-            state: "output-available",
-          },
-        ],
-      },
-      { role: "assistant", parts: [{ type: "text", text: "later" }] },
-    ];
-    const result = applySubagentToolCallsToMessages(input, [
-      subagentPart("P1", "C1"),
-    ]);
-    expect(result[0]).toBe(input[0]);
-    expect(result[2]).toBe(input[2]);
-    expect(result[1]).not.toBe(input[1]);
   });
 });

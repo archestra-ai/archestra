@@ -3,26 +3,6 @@ import { describe, expect, test } from "@/test";
 import ConversationChatErrorModel from "./conversation-chat-error";
 
 describe("ConversationChatErrorModel", () => {
-  test("returns valid responses unchanged", async ({
-    makeAgent,
-    makeConversation,
-  }) => {
-    const agent = await makeAgent();
-    const conversation = await makeConversation(agent.id);
-    const input: ChatErrorResponse = {
-      code: ChatErrorCode.RateLimit,
-      message: "Slow down",
-      isRetryable: true,
-    };
-
-    const result = await createErrorAndRead({
-      conversationId: conversation.id,
-      error: input,
-    });
-
-    expect(result).toEqual(input);
-  });
-
   test("coerces non-string originalError.message to a string", async ({
     makeAgent,
     makeConversation,

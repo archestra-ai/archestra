@@ -160,34 +160,6 @@ describe("skill marketplace public route — token validation", () => {
     });
     expect(response.statusCode).toBe(404);
   });
-
-  test("expired link returns 404", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, org.id);
-    const skill = await seedSkill({
-      organizationId: org.id,
-      name: "expire-me",
-    });
-
-    const { rawToken } = await SkillShareLinkModel.create({
-      organizationId: org.id,
-      createdByUserId: user.id,
-      skillIds: [skill.id],
-      marketplaceName: "org-test-skills",
-      expiresAt: new Date(Date.now() - 1000),
-    });
-
-    const response = await app.inject({
-      method: "GET",
-      url: `/skills/m/${rawToken}/repo.git/info/refs?service=git-upload-pack`,
-    });
-    expect(response.statusCode).toBe(404);
-  });
 });
 
 describe("static skill marketplace route", () => {

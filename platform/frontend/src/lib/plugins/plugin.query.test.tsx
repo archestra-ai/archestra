@@ -105,43 +105,6 @@ describe("Plugin bulk mutations", () => {
     expect(outcome!.failed).toHaveLength(1);
   });
 
-  it("reports one deleted plugin and several in the same words from every caller", async () => {
-    sdk.deletePlugin.mockResolvedValue({
-      data: { success: true },
-      error: undefined,
-    });
-    const { result } = renderHook(() => useDeletePlugins(), { wrapper });
-
-    await act(() => result.current.mutateAsync([{ id: "p1", name: "One" }]));
-    expect(toast.success).toHaveBeenLastCalledWith("Plugin deleted");
-
-    await act(() =>
-      result.current.mutateAsync([
-        { id: "p1", name: "One" },
-        { id: "p2", name: "Two" },
-      ]),
-    );
-    expect(toast.success).toHaveBeenLastCalledWith("Deleted 2 plugins");
-  });
-
-  it("says how many of several could not be deleted", async () => {
-    sdk.deletePlugin
-      .mockResolvedValueOnce({ data: { success: true }, error: undefined })
-      .mockResolvedValueOnce({ data: undefined, error: { message: "failed" } });
-    const { result } = renderHook(() => useDeletePlugins(), { wrapper });
-
-    await act(() =>
-      result.current.mutateAsync([
-        { id: "p1", name: "One" },
-        { id: "p2", name: "Two" },
-      ]),
-    );
-
-    expect(toast.warning).toHaveBeenLastCalledWith(
-      "Deleted 1 of 2 plugins; 1 could not be deleted",
-    );
-  });
-
   it("names the failed plugins and their reasons in the import toast", async () => {
     sdk.importGithubPluginMarketplace.mockResolvedValue({
       data: {

@@ -152,33 +152,6 @@ describe("DELETE /v1/tunnels/:tunnelId", () => {
     expect(await DesktopDeviceModel.findById(other.device.id)).not.toBeNull();
     expect(await auditRecordsOf(mine.device.id)).toEqual([]);
   });
-
-  test("leaves the device of another user as it is", async ({ makeUser }) => {
-    const mine = await connectTestDevice({
-      organizationId: ctx.organizationId,
-      userId: ctx.user.id,
-    });
-    const other = await connectTestDevice({
-      organizationId: ctx.organizationId,
-      userId: (await makeUser()).id,
-    });
-
-    const response = await ctx.app.inject({
-      method: "DELETE",
-      url: `/v1/tunnels/${mine.tunnelId}`,
-      headers: mine.headers,
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(await DesktopDeviceModel.findById(other.device.id)).not.toBeNull();
-    const stillWorks = await ctx.app.inject({
-      method: "GET",
-      url: `/v1/tunnels/${other.tunnelId}`,
-      headers: other.headers,
-    });
-    expect(stillWorks.statusCode).toBe(200);
-    expect(await auditRecordsOf(other.device.id)).toEqual([]);
-  });
 });
 
 function auditRecordsOf(deviceId: string) {

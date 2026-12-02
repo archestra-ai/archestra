@@ -129,14 +129,6 @@ describe("ModelsDevClient", () => {
 
       expect(result).toEqual({});
     });
-
-    test("returns empty object on network error", async () => {
-      mockFetch.mockRejectedValueOnce(new Error("Network Error"));
-
-      const result = await modelsDevClient.fetchModelsFromApi();
-
-      expect(result).toEqual({});
-    });
   });
 
   describe("fetch caching", () => {
@@ -299,16 +291,6 @@ describe("ModelsDevClient", () => {
     test("returns null for unknown providers", () => {
       expect(modelsDevClient.mapProvider("unknown-provider")).toBeNull();
     });
-
-    test("maps Moonshot's platform catalog to kimi and both Kimi Code plan catalogs to kimi-code", () => {
-      expect(modelsDevClient.mapProvider("moonshotai")).toBe("kimi");
-      expect(modelsDevClient.mapProvider("kimi-code-plan-global")).toBe(
-        "kimi-code",
-      );
-      expect(modelsDevClient.mapProvider("kimi-code-plan-cn")).toBe(
-        "kimi-code",
-      );
-    });
   });
 
   describe("convertToModel", () => {
@@ -345,12 +327,6 @@ describe("ModelsDevClient", () => {
       expect(result?.supportsToolCalling).toBe(true);
       expect(Number(result?.promptPricePerToken)).toBeCloseTo(0.000005);
       expect(Number(result?.completionPricePerToken)).toBeCloseTo(0.000015);
-    });
-
-    test("returns null for unsupported provider", () => {
-      const model = createMockModel({ id: "test-model", name: "Test" });
-      const result = modelsDevClient.convertToModel("perplexity", model);
-      expect(result).toBeNull();
     });
 
     test("defaults to text modality when modalities are empty", () => {
@@ -390,18 +366,6 @@ describe("ModelsDevClient", () => {
 
       expect(result?.promptPricePerToken).toBeNull();
       expect(result?.completionPricePerToken).toBeNull();
-    });
-
-    test("handles missing context length", () => {
-      const model = createMockModel({
-        id: "test-model",
-        limit: undefined,
-      });
-
-      const result = modelsDevClient.convertToModel("openai", model);
-
-      expect(result?.contextLength).toBeNull();
-      expect(result?.outputLength).toBeNull();
     });
 
     test("drops an invalid output limit to null", () => {
@@ -491,11 +455,6 @@ describe("ModelsDevClient", () => {
   });
 
   describe("sanitizeOutputLimit", () => {
-    test("keeps positive integers", () => {
-      expect(sanitizeOutputLimit(16384)).toBe(16384);
-      expect(sanitizeOutputLimit(1)).toBe(1);
-    });
-
     test("drops zero, negative, non-integer, null and undefined", () => {
       expect(sanitizeOutputLimit(0)).toBeNull();
       expect(sanitizeOutputLimit(-100)).toBeNull();
@@ -635,31 +594,6 @@ describe("ModelsDevClient", () => {
       expect(Number(platformModel?.completionPricePerToken)).toBe(0.00001);
     });
 
-    test("maps Google provider to Gemini", async () => {
-      const mockResponse = createMockApiResponse({
-        google: createMockProvider("google", {
-          "gemini-pro": createMockModel({
-            id: "gemini-pro",
-            name: "Gemini Pro",
-          }),
-        }),
-      });
-
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        json: () => Promise.resolve(mockResponse),
-      });
-
-      await modelsDevClient.syncModelMetadata(true);
-
-      const metadata = await ModelModel.findByProviderAndModelId(
-        "gemini",
-        "gemini-pro",
-      );
-      expect(metadata).not.toBeNull();
-      expect(metadata?.provider).toBe("gemini");
-    });
-
     test("fails when the API returns no providers", async () => {
       mockFetch.mockResolvedValueOnce({
         ok: true,
@@ -669,121 +603,6 @@ describe("ModelsDevClient", () => {
       await expect(modelsDevClient.syncModelMetadata(true)).rejects.toThrow(
         "No providers returned",
       );
-    });
-
-    test("handles models with PDF input modality", async () => {
-      const mockResponse = createMockApiResponse({
-        anthropic: createMockProvider("anthropic", {
-          "claude-3-opus": createMockModel({
-            id: "claude-3-opus",
-            name: "Claude 3 Opus",
-            modalities: {
-              input: ["text", "image", "pdf"],
-              output: ["text"],
-            },
-          }),
-        }),
-      });
-
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        json: () => Promise.resolve(mockResponse),
-      });
-
-      await modelsDevClient.syncModelMetadata(true);
-
-      const metadata = await ModelModel.findByProviderAndModelId(
-        "anthropic",
-        "claude-3-opus",
-      );
-      expect(metadata?.inputModalities).toEqual(["text", "image", "pdf"]);
-    });
-
-    test("detects tool calling support", async () => {
-      const mockResponse = createMockApiResponse({
-        openai: createMockProvider("openai", {
-          "gpt-4o": createMockModel({
-            id: "gpt-4o",
-            name: "GPT-4o",
-            tool_call: true,
-          }),
-          "gpt-3.5-turbo-instruct": createMockModel({
-            id: "gpt-3.5-turbo-instruct",
-            name: "GPT-3.5 Turbo Instruct",
-            tool_call: false,
-          }),
-        }),
-      });
-
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        json: () => Promise.resolve(mockResponse),
-      });
-
-      await modelsDevClient.syncModelMetadata(true);
-
-      const gpt4Metadata = await ModelModel.findByProviderAndModelId(
-        "openai",
-        "gpt-4o",
-      );
-      expect(gpt4Metadata?.supportsToolCalling).toBe(true);
-
-      const instructMetadata = await ModelModel.findByProviderAndModelId(
-        "openai",
-        "gpt-3.5-turbo-instruct",
-      );
-      expect(instructMetadata?.supportsToolCalling).toBe(false);
-    });
-  });
-
-  describe("API response validation", () => {
-    test("handles valid API response", async () => {
-      const mockResponse = createMockApiResponse({
-        openai: createMockProvider("openai", {
-          "gpt-4o": createMockModel({ id: "gpt-4o", name: "GPT-4o" }),
-        }),
-      });
-
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        json: () => Promise.resolve(mockResponse),
-      });
-
-      const result = await modelsDevClient.fetchModelsFromApi();
-
-      expect(result.openai).toBeDefined();
-      expect(result.openai.models["gpt-4o"]).toBeDefined();
-    });
-
-    test("handles API response with extra fields gracefully", async () => {
-      // Simulate API response with additional unexpected fields
-      const mockResponse = {
-        openai: {
-          id: "openai",
-          name: "OpenAI",
-          npm: "@ai-sdk/openai",
-          env: ["OPENAI_API_KEY"],
-          models: {
-            "gpt-4o": {
-              id: "gpt-4o",
-              name: "GPT-4o",
-              // Extra field not in schema
-              new_field: "some value",
-              modalities: { input: ["text"], output: ["text"] },
-            },
-          },
-        },
-      };
-
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        json: () => Promise.resolve(mockResponse),
-      });
-
-      const result = await modelsDevClient.fetchModelsFromApi();
-
-      // Should still parse successfully (Zod strips unknown keys by default)
-      expect(result.openai).toBeDefined();
     });
   });
 

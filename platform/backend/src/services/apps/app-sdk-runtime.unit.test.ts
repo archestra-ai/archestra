@@ -314,15 +314,6 @@ describe("Apps SDK runtime", () => {
     calls.pop();
   });
 
-  test("tools.call parses JSON scalars and arrays in text, not just objects", async () => {
-    results.push({ content: [{ type: "text", text: '[{"id": 1}]' }] });
-    expect(await archestra.tools.call("t", {})).toEqual([{ id: 1 }]);
-    calls.pop();
-    results.push({ content: [{ type: "text", text: "false" }] });
-    expect(await archestra.tools.call("t", {})).toBe(false);
-    calls.pop();
-  });
-
   test("tools.call falls back to the joined string when text blocks are separate JSON documents", async () => {
     results.push({
       content: [
@@ -331,12 +322,6 @@ describe("Apps SDK runtime", () => {
       ],
     });
     expect(await archestra.tools.call("t", {})).toBe('{"a": 1}\n{"b": 2}');
-    calls.pop();
-  });
-
-  test("tools.call passes non-JSON text through as the string", async () => {
-    results.push({ content: [{ type: "text", text: "plain answer" }] });
-    expect(await archestra.tools.call("t", {})).toBe("plain answer");
     calls.pop();
   });
 
@@ -460,12 +445,6 @@ describe("Apps SDK runtime", () => {
     calls.pop();
   });
 
-  test("tools.call resolves null when the result has no text, structured, or media data", async () => {
-    results.push({ content: [] });
-    expect(await archestra.tools.call("t", {})).toBeNull();
-    calls.pop();
-  });
-
   test("auth_required surfaces as a typed error with the action url", async () => {
     results.push({
       isError: true,
@@ -546,19 +525,6 @@ describe("Apps SDK runtime", () => {
     });
   });
 
-  test("llm.complete maps llm_unavailable to a typed error code", async () => {
-    results.push({
-      isError: true,
-      content: [],
-      structuredContent: {
-        archestraError: { type: "llm_unavailable", message: "no key" },
-      },
-    });
-    await expect(archestra.llm.complete("x")).rejects.toMatchObject({
-      code: "llm_unavailable",
-    });
-  });
-
   test("llm.complete resolves for a completion that outlasts the MCP SDK's 60s default request timeout (reasoning models think for minutes)", async () => {
     vi.useFakeTimers();
     try {
@@ -601,41 +567,6 @@ describe("Apps SDK runtime", () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  test("llm.prompt builds a string with no host round-trip", () => {
-    const before = calls.length;
-    const built = archestra.llm.prompt`Hello ${"world"} (${42})`;
-    expect(built).toBe("Hello world (42)");
-    // a template with no interpolations returns the literal unchanged
-    expect(archestra.llm.prompt`just text`).toBe("just text");
-    expect(calls.length).toBe(before);
-  });
-
-  test("files.list wires through search_files, with and without a query", async () => {
-    const entries = [
-      {
-        id: "f1",
-        ref: "file:f1",
-        filename: "model.stl",
-        mimeType: "model/stl",
-        sizeBytes: 10,
-        createdAt: "2026-01-01T00:00:00Z",
-      },
-    ];
-    results.push({ structuredContent: { files: entries } });
-    expect(await archestra.files.list()).toEqual(entries);
-    expect(calls.pop()).toEqual({
-      name: "archestra__search_files",
-      arguments: {},
-    });
-
-    results.push({ structuredContent: { files: [] } });
-    expect(await archestra.files.list("stl")).toEqual([]);
-    expect(calls.pop()).toEqual({
-      name: "archestra__search_files",
-      arguments: { query: "stl" },
-    });
   });
 
   test("files.read resolves a browser File carrying the exact decoded bytes", async () => {

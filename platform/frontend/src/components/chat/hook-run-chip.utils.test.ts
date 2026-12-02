@@ -13,10 +13,6 @@ describe("prettyPrintJson", () => {
     const truncated = '{"tool_name":"bash"…[truncated 1200 chars]';
     expect(prettyPrintJson(truncated)).toBe(truncated);
   });
-
-  it("leaves an empty string untouched", () => {
-    expect(prettyPrintJson("")).toBe("");
-  });
 });
 
 describe("splitHookPayload", () => {

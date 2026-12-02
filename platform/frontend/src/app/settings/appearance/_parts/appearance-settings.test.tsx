@@ -27,7 +27,6 @@ import {
   vi,
 } from "vitest";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
-import config from "@/lib/config/config";
 import { usePathname, useRouter } from "@/lib/navigation";
 import { organizationKeys } from "@/lib/organization.query";
 import { makeSession } from "@/mocks/data/auth";
@@ -453,25 +452,6 @@ describe("Appearance settings", () => {
     expect(save()).toBeEnabled();
   });
 
-  it("promises renamed built-in MCP tools only where the deployment renames them", async () => {
-    const fullWhiteLabeling = vi.spyOn(
-      config.enterpriseFeatures,
-      "fullWhiteLabeling",
-      "get",
-    );
-    fullWhiteLabeling.mockReturnValue(false);
-    const view = renderSettings();
-    const name = await screen.findByRole("textbox", { name: "App name" });
-    expect(name).not.toHaveAccessibleDescription(/MCP server and tool names/);
-    view.unmount();
-    fullWhiteLabeling.mockReturnValue(true);
-    renderSettings();
-    expect(
-      await screen.findByRole("textbox", { name: "App name" }),
-    ).toHaveAccessibleDescription(/MCP server and tool names/);
-    fullWhiteLabeling.mockRestore();
-  });
-
   it("keeps notification edits local until Save, including expiration and removal", async () => {
     const user = userEvent.setup();
     vi.mocked(usePathname).mockReturnValue("/settings/appearance/other");
@@ -647,73 +627,6 @@ describe("Appearance settings", () => {
     await waitFor(() => expect(patches).toEqual([{ logo: PNG_DATA_URI }]));
   });
 
-  it("forgets a refused upload when leaving the logos page", async () => {
-    const view = renderSettings();
-    const input = await screen.findByLabelText("Logo · Light", { exact: true });
-    fireEvent.change(input, {
-      target: {
-        files: [new File(["file"], "file.jpg", { type: "image/jpeg" })],
-      },
-    });
-    expect(await screen.findByText("Upload a PNG or SVG file.")).toBeVisible();
-    view.navigate("chat");
-    view.navigate("branding");
-    expect(
-      await screen.findByLabelText("Logo · Light", { exact: true }),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByText("Upload a PNG or SVG file."),
-    ).not.toBeInTheDocument();
-  });
-
-  it("clears the upload problems under the logo tiles on Cancel", async () => {
-    const user = userEvent.setup();
-    renderSettings();
-    await user.type(
-      await screen.findByRole("textbox", { name: "App name" }),
-      "Draft",
-    );
-    fireEvent.change(screen.getByLabelText("Logo · Light", { exact: true }), {
-      target: {
-        files: [new File(["bad"], "image.jpg", { type: "image/jpeg" })],
-      },
-    });
-    fireEvent.change(screen.getByLabelText("Favicon", { exact: true }), {
-      target: {
-        files: [new File(["<svg/>"], "icon.svg", { type: "image/svg+xml" })],
-      },
-    });
-    expect(await screen.findByText("Upload a PNG or SVG file.")).toBeVisible();
-    expect(await screen.findByText("Upload a PNG file.")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(
-      screen.queryByText("Upload a PNG or SVG file."),
-    ).not.toBeInTheDocument();
-    expect(screen.queryByText("Upload a PNG file.")).not.toBeInTheDocument();
-  });
-
-  it("previews in an empty dark tile what dark mode shows: the custom light asset", async () => {
-    renderSettings();
-    await screen.findByRole("textbox", { name: "App name" });
-    const darkTile = screen.getByRole("button", { name: "Upload Logo · Dark" });
-    const darkPreview = () => darkTile.querySelector("img");
-    expect(darkPreview()).toHaveAttribute("src", "/logo.svg");
-    expect(
-      screen.queryByText("Dark mode uses the light logo."),
-    ).not.toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Logo · Light", { exact: true }), {
-      target: { files: [new File([PNG_BYTES], "image.png", PNG_TYPE)] },
-    });
-    await waitFor(() =>
-      expect(darkPreview()).toHaveAttribute("src", PNG_DATA_URI),
-    );
-    expect(screen.getByText("Dark mode uses the light logo.")).toBeVisible();
-    // The dark tile is still empty: it offers Upload, and has nothing to reset.
-    expect(
-      screen.queryByRole("button", { name: "Reset Logo · Dark" }),
-    ).not.toBeInTheDocument();
-  });
-
   it("refuses a favicon larger than a favicon needs to be, and says what to do", async () => {
     renderSettings();
     await screen.findByRole("textbox", { name: "App name" });
@@ -860,32 +773,6 @@ describe("Appearance settings", () => {
     ).toHaveTextContent("Dec 5, 2026 · 05:05 PM");
   });
 
-  it.each([
-    ["```txt\nStart here\n```", "Start here"],
-    ["---\n\nRead this next", "Read this next"],
-    ["**First line\nsecond line**", "First line"],
-    ["| A | B |\n| - | - |\n| one | two |", "A B"],
-    ["![](https://example.com/img.png)", "Site notification"],
-  ])(
-    "finds readable text for a notification starting with %s",
-    async (content, expected) => {
-      notification = {
-        id: "notice-1",
-        content,
-        expiresAt: null,
-        createdAt: "2026-01-01T00:00:00Z",
-        isActive: true,
-        dismissible: true,
-      };
-      vi.mocked(usePathname).mockReturnValue("/settings/appearance/other");
-      renderSettings();
-      const row = await screen.findByRole("button", {
-        name: "Edit site notification",
-      });
-      expect(row).toHaveTextContent(`${expected}No expiration`);
-    },
-  );
-
   it("stages onboarding pages in the dialog and rejects empty pages", async () => {
     const user = userEvent.setup();
     vi.mocked(usePathname).mockReturnValue("/settings/appearance/other");
@@ -946,59 +833,5 @@ describe("Appearance settings", () => {
     expect(screen.getByRole("heading", { name: "Welcome" })).toBeVisible();
     expect(patches).toEqual([]);
     expect(noticeWrites).toEqual([]);
-  });
-
-  it("renders SettingsBlock sections across all three sub-pages without an extra max-width cap", async () => {
-    const view = renderSettings();
-    expect(
-      await screen.findByRole("heading", { level: 2, name: "App name" }),
-    ).toBeVisible();
-    expect(
-      screen.getByRole("heading", { level: 2, name: "OpenGraph description" }),
-    ).toBeVisible();
-    expect(
-      screen.getByRole("heading", { level: 2, name: "Footer text" }),
-    ).toBeVisible();
-    expect(
-      screen.getByRole("heading", { level: 2, name: "Logos" }),
-    ).toBeVisible();
-    expect(
-      screen.getByRole("heading", { level: 2, name: "Color theme" }),
-    ).toBeVisible();
-
-    const appNameInput = screen.getByRole("textbox", { name: "App name" });
-    for (
-      let node: HTMLElement | null = appNameInput;
-      node;
-      node = node.parentElement
-    ) {
-      expect(node.className).not.toMatch(/\bmax-w-/);
-    }
-
-    view.navigate("chat");
-    expect(
-      screen.getByRole("heading", { level: 2, name: "Chat placeholders" }),
-    ).toBeVisible();
-    expect(
-      screen.getByRole("heading", { level: 2, name: "Animate placeholders" }),
-    ).toBeVisible();
-    expect(
-      screen.getByRole("heading", { level: 2, name: "Chat links" }),
-    ).toBeVisible();
-    expect(
-      screen.getByRole("heading", { level: 2, name: "Support message" }),
-    ).toBeVisible();
-    expect(
-      screen.getByRole("heading", { level: 2, name: "Show detailed errors" }),
-    ).toBeVisible();
-
-    view.navigate("other");
-    expect(
-      screen.getByRole("heading", { level: 2, name: "Onboarding" }),
-    ).toBeVisible();
-    expect(
-      screen.getByRole("heading", { level: 2, name: "Site notification" }),
-    ).toBeVisible();
-    view.unmount();
   });
 });

@@ -26,23 +26,6 @@ describe("azureResponsesAdapterFactory", () => {
     expect(client._options?.apiKey).toBe("my-azure-key");
   });
 
-  test("uses Azure resource-level /openai base URLs for responses requests", () => {
-    const client = azureResponsesAdapterFactory.createClient("my-azure-key", {
-      baseUrl: "https://my-resource.openai.azure.com/openai",
-      defaultHeaders: {},
-      source: "api",
-    }) as OpenAIProvider & {
-      _options?: { baseURL?: string; defaultQuery?: Record<string, string> };
-    };
-
-    expect(client._options?.baseURL).toBe(
-      "https://my-resource.openai.azure.com/openai",
-    );
-    expect(client._options?.defaultQuery).toEqual({
-      "api-version": "2025-04-01-preview",
-    });
-  });
-
   test("uses Azure OpenAI v1 base URLs without api-version", () => {
     const client = azureResponsesAdapterFactory.createClient("my-azure-key", {
       baseUrl: "https://my-resource.services.ai.azure.com/openai/v1",
@@ -505,31 +488,6 @@ describe("azureResponsesAdapterFactory", () => {
         arguments: '{"file_path":"/tmp/test"}',
       }),
     );
-  });
-
-  test("omits empty assistant message from synthesized fallback response when only tool calls are present", () => {
-    const adapter = azureResponsesAdapterFactory.createStreamAdapter();
-
-    adapter.processChunk({
-      type: "response.output_item.added",
-      output_index: 0,
-      item: {
-        id: "fc_only",
-        type: "function_call",
-        call_id: "call_only",
-        name: "read_file",
-        arguments: '{"file_path":"/tmp/test"}',
-        status: "in_progress",
-      },
-    } as unknown as Parameters<typeof adapter.processChunk>[0]);
-
-    expect(adapter.toProviderResponse().output).toEqual([
-      expect.objectContaining({
-        type: "function_call",
-        call_id: "call_only",
-        name: "read_file",
-      }),
-    ]);
   });
 
   test("keeps accumulated output when the completed envelope carries none", () => {

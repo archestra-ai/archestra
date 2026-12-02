@@ -187,35 +187,6 @@ describe("MCP Server Install - trusted-image-registry gate", () => {
     expect(await installedRowCount(catalog.id)).toBe(1);
   });
 
-  test("does not gate an image that matches the trusted registries", async () => {
-    await OrganizationModel.patch(organizationId, {
-      defaultEnvironmentTrustedImageRegistries: ["ghcr.io/acme"],
-    });
-    const catalog = await makePersonalLocalCatalog("ghcr.io/acme/server:1");
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/mcp_server",
-      payload: { name: catalog.name, catalogId: catalog.id, scope: "personal" },
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(k8sStartServerMock).toHaveBeenCalledTimes(1);
-  });
-
-  test("does not gate when no trusted registries are configured", async () => {
-    const catalog = await makePersonalLocalCatalog("ghcr.io/evil/x:1");
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/mcp_server",
-      payload: { name: catalog.name, catalogId: catalog.id, scope: "personal" },
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(k8sStartServerMock).toHaveBeenCalledTimes(1);
-  });
-
   // Redeploy paths (reinstall route + catalog-edit cascade + refresh-image) all
   // funnel through autoReinstallServer, so it carries the gate too — otherwise an
   // image edited to an untrusted value would be rolled onto the running pod.

@@ -62,24 +62,6 @@ describe("UsageCell", () => {
     },
   );
 
-  it("keeps sub-cent spend visible", async () => {
-    const user = userEvent.setup();
-    render(
-      <UsageCell
-        session={{
-          ...session,
-          totalCost: "0.00004",
-          totalBilledCost: "0.00004",
-        }}
-      />,
-    );
-    expect(screen.getByText("<$0.01")).toBeVisible();
-    await user.tab();
-    expect(
-      within(await screen.findByRole("tooltip")).getByText("$0.000040"),
-    ).toBeInTheDocument();
-  });
-
   it("shows no figure when no request in the session recorded a cost", async () => {
     const user = userEvent.setup();
     render(

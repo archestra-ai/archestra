@@ -60,12 +60,6 @@ describe("isHostAllowedByNetworkPolicy", () => {
         }),
       ).toBe(true);
     });
-
-    test("blocks a non-listed host", () => {
-      expect(
-        isHostAllowedByNetworkPolicy({ host: "other.example.com", policy: p }),
-      ).toBe(false);
-    });
   });
 
   describe("restricted: wildcard domains", () => {

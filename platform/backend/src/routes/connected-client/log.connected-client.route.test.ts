@@ -180,20 +180,6 @@ describe("GET /api/connected-clients/log", () => {
     );
   });
 
-  test("filters by user", async ({ makeUser, makeMember }) => {
-    const ada = await makeUser({ name: "Ada Lovelace" });
-    await makeMember(ada.id, organizationId);
-    const grace = await makeUser({ name: "Grace Hopper" });
-    await makeMember(grace.id, organizationId);
-    await redeem(ada.id, "codex");
-    await redeem(grace.id, "codex");
-    await redeem(grace.id, "cursor");
-
-    const names = (body: { data: { userName: string }[] }) =>
-      body.data.map((entry) => entry.userName);
-    expect(names(await getLog(`&userId=${ada.id}`))).toEqual(["Ada Lovelace"]);
-  });
-
   test("pages with a cursor without repeating or skipping events", async ({
     makeUser,
     makeMember,

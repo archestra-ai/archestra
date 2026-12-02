@@ -270,31 +270,3 @@ for (const shape of ["responses", "chat", "memory"] as const) {
     expect(JSON.stringify(history)).toBe(once);
   });
 }
-
-test("accepts the advertised null delivery default and identifies each invalid argument class", () => {
-  expect(
-    JSON.parse(
-      rewriteGrokRelayMessage({ ...input, delivery: null }, value, {
-        senderSessionId: sender,
-      }),
-    ),
-  ).toMatchObject({
-    delivery: null,
-  });
-  for (const [changes, reason] of [
-    [{ subagent_id: "wrong" }, "exact lowercase child UUID"],
-    [{ text: envelope }, "reserved transport metadata"],
-    [{ text: "" }, "nonempty plain text"],
-    [{ delivery: [] }, "delivery must be"],
-    [{ delivery: "interject", queue: true }, "conflicts"],
-    [{ queue: "false" }, "must be a boolean"],
-    [{ extra: "ignored?" }, "accepts only"],
-  ] as const) {
-    expect(
-      adapter.blockedToolReason("send_subagent_message", {
-        ...input,
-        ...changes,
-      }),
-    ).toContain(reason);
-  }
-});

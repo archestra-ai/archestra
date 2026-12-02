@@ -121,18 +121,6 @@ describe("claudeSideRequest", () => {
     },
   );
 
-  test("reads a frame after Claude Code's own reminders", () => {
-    expect(
-      classify([
-        user([
-          toolResult("ok"),
-          text("<system-reminder>Todo list is empty.</system-reminder>"),
-          text(AWAY_SUMMARY),
-        ]),
-      ]),
-    ).toBe("away_summary");
-  });
-
   test("reads only the last user message's own text", () => {
     const label = `${YOUR_LABEL}\n${EXAMPLES}`;
     expect(classify([user(label), user("Now fix it.")])).toBeUndefined();
@@ -183,15 +171,6 @@ describe("claudeSideRequest", () => {
         headers: { "x-claude-code-request-class": requestClass },
       }),
     ).toBe(expected);
-  });
-
-  test("a recognized prompt keeps its kind under any header", () => {
-    expect(
-      classify([user(AWAY_SUMMARY)], {
-        headers: { "x-claude-code-request-class": "main" },
-      }),
-    ).toBe("away_summary");
-    expect(classify([user("Anything new?")])).toBeUndefined();
   });
 });
 

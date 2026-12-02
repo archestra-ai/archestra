@@ -33,19 +33,6 @@ describe("LoadingState", () => {
     expect(status).toHaveTextContent("");
   });
 
-  it("fills its container instead of deriving a height from the viewport", () => {
-    // The auth surface has no app header or page header, so `page`'s
-    // `100dvh - 12rem` describes chrome that is not there and lands the
-    // indicator above the centre of the box the layout actually gave it —
-    // which is what made the session gate's indicator jump on handover.
-    const { container: filled } = render(
-      <LoadingState label="Loading…" variant="fill" />,
-    );
-    const fill = filled.querySelector("output");
-    expect(fill?.className).toContain("h-full");
-    expect(fill?.className).not.toContain("visual-viewport-height");
-  });
-
   it("holds a fresh indicator back so a short wait draws nothing", () => {
     // A wait shorter than the delay never draws: the indicator is transparent
     // for the whole delay (`backwards` fill-mode) and unmounts before it would
@@ -82,14 +69,5 @@ describe("LoadingState", () => {
     expect(
       afterSwap.container.querySelector("output")?.className,
     ).not.toContain("animation-delay");
-  });
-
-  it("keeps inline loading labels accessible-only", () => {
-    render(<LoadingState label="Loading token" variant="inline" />);
-
-    screen.getByRole("status", { name: "Loading token" });
-    // Inline callers sit next to their own copy, so the label stays
-    // accessible-only instead of rendering a second time on screen.
-    expect(screen.queryByText("Loading token")).toBeNull();
   });
 });

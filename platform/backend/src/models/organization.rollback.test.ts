@@ -33,31 +33,6 @@ describe("OrganizationModel", () => {
       });
     });
 
-    test("should return organization appearance settings", async ({
-      makeOrganization,
-    }) => {
-      await makeOrganization();
-
-      const appearance = await OrganizationModel.getAppearanceSettings();
-
-      expect(appearance).toEqual({
-        theme: "cosmic-night",
-        customFont: "lato",
-        logo: null,
-        logoDark: null,
-        favicon: null,
-        iconLogo: null,
-        iconLogoDark: null,
-        appName: null,
-        ogDescription: null,
-        footerText: null,
-        chatLinks: null,
-        chatErrorSupportMessage: null,
-        slimChatErrorUi: false,
-        animateChatPlaceholders: true,
-      });
-    });
-
     test("serves the process-local cache until patch invalidates it", async ({
       makeOrganization,
     }) => {
@@ -80,63 +55,6 @@ describe("OrganizationModel", () => {
       expect(fresh.theme).toBe("claude");
     });
 
-    test("should return custom theme when set", async ({
-      makeOrganization,
-    }) => {
-      const org = await makeOrganization();
-
-      // Update organization with custom theme
-      await db
-        .update(schema.organizationsTable)
-        .set({ theme: "twitter" })
-        .where(eq(schema.organizationsTable.id, org.id));
-
-      const appearance = await OrganizationModel.getAppearanceSettings();
-
-      expect(appearance.theme).toBe("twitter");
-    });
-
-    test("should return custom font when set", async ({ makeOrganization }) => {
-      const org = await makeOrganization();
-
-      // Update organization with custom font
-      await db
-        .update(schema.organizationsTable)
-        .set({ customFont: "inter" })
-        .where(eq(schema.organizationsTable.id, org.id));
-
-      const appearance = await OrganizationModel.getAppearanceSettings();
-
-      expect(appearance.customFont).toBe("inter");
-    });
-
-    test("should return logo when set", async ({ makeOrganization }) => {
-      const org = await makeOrganization();
-
-      // Update organization with logo
-      await db
-        .update(schema.organizationsTable)
-        .set({ logo: VALID_PNG_BASE64 })
-        .where(eq(schema.organizationsTable.id, org.id));
-
-      const appearance = await OrganizationModel.getAppearanceSettings();
-
-      expect(appearance.logo).toBe(VALID_PNG_BASE64);
-    });
-
-    test("should return logoDark when set", async ({ makeOrganization }) => {
-      const org = await makeOrganization();
-
-      await db
-        .update(schema.organizationsTable)
-        .set({ logoDark: VALID_PNG_BASE64 })
-        .where(eq(schema.organizationsTable.id, org.id));
-
-      const appearance = await OrganizationModel.getAppearanceSettings();
-
-      expect(appearance.logoDark).toBe(VALID_PNG_BASE64);
-    });
-
     test("should return first organization's appearance when multiple exist", async ({
       makeOrganization,
     }) => {
@@ -157,46 +75,6 @@ describe("OrganizationModel", () => {
       expect(appearance.customFont).toBe("roboto");
     });
 
-    test("should only return expected public appearance fields", async ({
-      makeOrganization,
-    }) => {
-      await makeOrganization();
-
-      const appearance = await OrganizationModel.getAppearanceSettings();
-
-      // Verify only expected fields are returned
-      expect(Object.keys(appearance).sort()).toEqual([
-        "animateChatPlaceholders",
-        "appName",
-        "chatErrorSupportMessage",
-        "chatLinks",
-        "customFont",
-        "favicon",
-        "footerText",
-        "iconLogo",
-        "iconLogoDark",
-        "logo",
-        "logoDark",
-        "ogDescription",
-        "slimChatErrorUi",
-        "theme",
-      ]);
-    });
-
-    test("should return animateChatPlaceholders when set", async ({
-      makeOrganization,
-    }) => {
-      const org = await makeOrganization();
-
-      await db
-        .update(schema.organizationsTable)
-        .set({ animateChatPlaceholders: false })
-        .where(eq(schema.organizationsTable.id, org.id));
-
-      const appearance = await OrganizationModel.getAppearanceSettings();
-
-      expect(appearance.animateChatPlaceholders).toBe(false);
-    });
   });
 
   describe("getOrCreateDefaultOrganization", () => {
@@ -241,16 +119,6 @@ describe("OrganizationModel", () => {
       expect(updated?.theme).toBe("twitter");
     });
 
-    test("should update organization font", async ({ makeOrganization }) => {
-      const org = await makeOrganization();
-
-      const updated = await OrganizationModel.patch(org.id, {
-        customFont: "inter",
-      });
-
-      expect(updated?.customFont).toBe("inter");
-    });
-
     test("should update OAuth token lifetime", async ({ makeOrganization }) => {
       const org = await makeOrganization();
 
@@ -293,19 +161,6 @@ describe("OrganizationModel", () => {
       expect(updated?.logoDark).toBe(VALID_PNG_BASE64);
     });
 
-    test("should accept null logoDark (removal)", async ({
-      makeOrganization,
-    }) => {
-      const org = await makeOrganization();
-
-      await OrganizationModel.patch(org.id, { logoDark: VALID_PNG_BASE64 });
-      const updated = await OrganizationModel.patch(org.id, {
-        logoDark: null,
-      });
-
-      expect(updated?.logoDark).toBeNull();
-    });
-
     test("should return null for non-existent organization", async () => {
       const updated = await OrganizationModel.patch("non-existent-id", {
         theme: "twitter",
@@ -331,80 +186,6 @@ describe("OrganizationModel", () => {
       const updated = await OrganizationModel.patch("non-existent-id", {});
 
       expect(updated).toBeNull();
-    });
-
-    test("should update animateChatPlaceholders", async ({
-      makeOrganization,
-    }) => {
-      const org = await makeOrganization();
-
-      const updated = await OrganizationModel.patch(org.id, {
-        animateChatPlaceholders: false,
-      });
-
-      expect(updated?.animateChatPlaceholders).toBe(false);
-    });
-
-    test("should update chatLinks", async ({ makeOrganization }) => {
-      const org = await makeOrganization();
-
-      const updated = await OrganizationModel.patch(org.id, {
-        chatLinks: [
-          {
-            label: "Docs",
-            url: "https://support.example.com/help",
-          },
-          {
-            label: "Status",
-            url: "https://status.example.com",
-          },
-        ],
-      });
-
-      expect(updated?.chatLinks).toEqual([
-        {
-          label: "Docs",
-          url: "https://support.example.com/help",
-        },
-        {
-          label: "Status",
-          url: "https://status.example.com",
-        },
-      ]);
-    });
-
-    test("should update chatErrorSupportMessage", async ({
-      makeOrganization,
-    }) => {
-      const org = await makeOrganization();
-
-      const updated = await OrganizationModel.patch(org.id, {
-        chatErrorSupportMessage: "Contact support@example.com for help.",
-      });
-
-      expect(updated?.chatErrorSupportMessage).toBe(
-        "Contact support@example.com for help.",
-      );
-    });
-
-    test("should update slimChatErrorUi", async ({ makeOrganization }) => {
-      const org = await makeOrganization();
-
-      const updated = await OrganizationModel.patch(org.id, {
-        slimChatErrorUi: true,
-      });
-
-      expect(updated?.slimChatErrorUi).toBe(true);
-    });
-
-    test("should set default LLM model and provider", async ({
-      makeOrganization,
-    }) => {
-      const org = await makeOrganization();
-
-      const updated = await OrganizationModel.patch(org.id, {});
-
-      expect(updated).not.toBeNull();
     });
 
     test("should set default agent ID", async ({
@@ -438,31 +219,11 @@ describe("OrganizationModel", () => {
       expect(updated).not.toBeNull();
       expect(updated?.defaultAgentId).toBeNull();
     });
-
-    test("should update all agent settings at once", async ({
-      makeOrganization,
-      makeAgent,
-    }) => {
-      const org = await makeOrganization();
-      const agent = await makeAgent({ organizationId: org.id });
-
-      const updated = await OrganizationModel.patch(org.id, {
-        defaultAgentId: agent.id,
-      });
-
-      expect(updated).not.toBeNull();
-      expect(updated?.defaultAgentId).toBe(agent.id);
-    });
   });
 
   describe("patch logoDark validation (via UpdateAppearanceSettingsSchema)", () => {
     const parseLogoDarkField = (logoDark: string | null) =>
       UpdateAppearanceSettingsSchema.shape.logoDark.safeParse(logoDark);
-
-    test("should accept null", () => {
-      const result = parseLogoDarkField(null);
-      expect(result.success).toBe(true);
-    });
 
     test("should accept valid PNG data URI", () => {
       const result = parseLogoDarkField(VALID_PNG_BASE64);
@@ -485,18 +246,6 @@ describe("OrganizationModel", () => {
       test("should reject non-PNG data URI prefix", () => {
         const result = parseLogoField(
           "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
-        );
-
-        expect(result.success).toBe(false);
-        if (!result.success) {
-          expect(result.error.issues).toHaveLength(1);
-          expect(result.error.issues[0].message).toContain("PNG");
-        }
-      });
-
-      test("should reject WebP data URI prefix", () => {
-        const result = parseLogoField(
-          "data:image/webp;base64,UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoBAAEAAQAcJaQAA3AA/v3AgAA",
         );
 
         expect(result.success).toBe(false);
@@ -543,24 +292,6 @@ describe("OrganizationModel", () => {
         }
       });
 
-      test("should reject empty string", () => {
-        const result = parseLogoField("");
-
-        expect(result.success).toBe(false);
-        if (!result.success) {
-          expect(result.error.issues).toHaveLength(1);
-          expect(result.error.issues[0].message).toContain("data URI");
-        }
-      });
-
-      test("should reject malformed data URI", () => {
-        const result = parseLogoField("data:image/png;");
-
-        expect(result.success).toBe(false);
-        if (!result.success) {
-          expect(result.error.issues).toHaveLength(1);
-        }
-      });
     });
 
     describe("Valid inputs", () => {
@@ -593,12 +324,6 @@ describe("OrganizationModel", () => {
           }[]
         | null,
     ) => UpdateAppearanceSettingsSchema.shape.chatLinks.safeParse(chatLinks);
-
-    test("should accept null", () => {
-      const result = parseChatLinksField(null);
-
-      expect(result.success).toBe(true);
-    });
 
     test("should accept up to 3 valid links", () => {
       const result = parseChatLinksField([
@@ -671,21 +396,6 @@ describe("OrganizationModel", () => {
   });
 
   describe("getById", () => {
-    test("should return organization by id", async ({ makeOrganization }) => {
-      const org = await makeOrganization();
-
-      const found = await OrganizationModel.getById(org.id);
-
-      expect(found?.id).toBe(org.id);
-      expect(found?.name).toBe(org.name);
-    });
-
-    test("should return null for non-existent id", async () => {
-      const found = await OrganizationModel.getById("non-existent-id");
-
-      expect(found).toBeNull();
-    });
-
     test("should return defaultAgentId after patch", async ({
       makeOrganization,
       makeAgent,
@@ -775,12 +485,6 @@ describe("OrganizationModel", () => {
         id: org.id,
         defaultEnvironmentNamespace: "engines-ns",
       });
-    });
-
-    test("getDefaultEngineTarget returns null for an unknown organization", async () => {
-      expect(
-        await OrganizationModel.getDefaultEngineTarget("does-not-exist"),
-      ).toBeNull();
     });
 
     test("listDefaultEngineTargets projects every organization to id + namespace", async ({

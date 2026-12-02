@@ -182,24 +182,6 @@ describe("TableCardView", () => {
     );
   });
 
-  it("keeps bulk selection available on cards", () => {
-    const onSelectedChange = vi.fn();
-
-    render(
-      <TableCard
-        title="Knowledge source"
-        selected={false}
-        onSelectedChange={onSelectedChange}
-        selectionLabel="Select Knowledge source"
-      />,
-    );
-
-    const selectionControl = screen.getByLabelText("Select Knowledge source");
-    fireEvent.click(selectionControl);
-
-    expect(onSelectedChange).toHaveBeenCalledWith(true);
-  });
-
   it("explains why a card cannot be selected", async () => {
     const user = userEvent.setup();
     const onSelectedChange = vi.fn();

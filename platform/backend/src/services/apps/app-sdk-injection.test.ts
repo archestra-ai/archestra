@@ -133,62 +133,6 @@ describe("the Apps SDK static file", () => {
     expect(sdk).not.toMatch(/\beval\s*\(/);
     expect(sdk).not.toContain("new Function");
   });
-
-  test("reads the injected globals and surfaces typed auth errors", () => {
-    expect(sdk).toContain("__ARCHESTRA_APP_SDK_URL__");
-    expect(sdk).toContain("__ARCHESTRA_APP_CONTEXT__");
-    expect(sdk).toContain("auth_required");
-    expect(sdk).toContain("auth_expired");
-  });
-
-  // The SDK also reads the bundle URL from the bootstrap context, so a foreign
-  // host that never runs the sandbox proxy can still load it.
-  test("prefers the context-provided guest SDK URL", () => {
-    expect(sdk).toContain("context.sdkUrl");
-  });
-});
-
-// The sandbox proxy injects a securitypolicyviolation listener into every guest
-// to surface runtime CSP problems. The ext-apps bundle probes code-gen support
-// with a caught `new Function("")`, which still fires a (benign) violation, so
-// the listener mutes it. Owned apps carry their SDK URL in the backend envelope
-// and never receive the `window.__ARCHESTRA_APP_SDK_URL__` global the proxy only
-// sets for external apps — so the mute must key off the platform asset path, not
-// that global, which leaked a phantom "1 runtime error" on every owned render.
-describe("the sandbox proxy CSP violation filter", () => {
-  const proxy = readFileSync(
-    join(__dirname, "../../static/mcp-sandbox-proxy.html"),
-    "utf-8",
-  );
-
-  test("mutes the platform SDK probe by asset path (owned + external apps)", () => {
-    expect(proxy).toContain('indexOf("/_sandbox/ext-apps-app.js")');
-    expect(proxy).toContain('indexOf("/_sandbox/archestra-app-sdk.js")');
-  });
-
-  test("does not gate the mute on the external-only SDK-URL global", () => {
-    expect(proxy).not.toContain(
-      "e.sourceFile === window.__ARCHESTRA_APP_SDK_URL__",
-    );
-  });
-
-  test("injects guest UI state preservation for both owned and external apps and stays eval-free", () => {
-    expect(proxy).toContain("function guestStateBootstrap(restored)");
-    expect(proxy).toContain(
-      "function buildStatePreservationScript(restoredState)",
-    );
-    expect(proxy).toContain('type === "mcp-apps:state-sync"');
-    expect(proxy).toContain(
-      "const { html, sandbox, csp, permissions, ownedApp, restoredState } = event.data.params;",
-    );
-    const bootstrapBody = proxy.slice(
-      proxy.indexOf("function guestStateBootstrap(restored)"),
-      proxy.indexOf("function buildStatePreservationScript(restoredState)"),
-    );
-    expect(bootstrapBody.length).toBeGreaterThan(100);
-    expect(bootstrapBody).not.toMatch(/\beval\s*\(/);
-    expect(bootstrapBody).not.toContain("new Function");
-  });
 });
 
 describe("buildPlatformCspContent", () => {

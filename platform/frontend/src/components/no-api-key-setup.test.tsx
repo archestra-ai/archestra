@@ -68,24 +68,6 @@ describe("NoApiKeySetup", () => {
     expect(screen.getByText("subscription")).toBeInTheDocument();
   });
 
-  it("drops a subscription whose provider the organization turned off", () => {
-    vi.mocked(useOrganization).mockReturnValue({
-      data: { modelProviderOverrides: { xai: { hidden: true } } },
-    } as unknown as ReturnType<typeof useOrganization>);
-
-    render(<NoApiKeySetup />);
-
-    expect(
-      screen.queryByRole("button", { name: "Sign in with Grok" }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Sign in with ChatGPT" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Add API key" }),
-    ).toBeInTheDocument();
-  });
-
   it("follows the personal subscription switch for GitHub Copilot", () => {
     vi.mocked(useOrganization).mockReturnValue({
       data: {

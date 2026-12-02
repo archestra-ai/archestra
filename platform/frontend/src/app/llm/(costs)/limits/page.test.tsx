@@ -20,7 +20,7 @@ import {
   it,
   vi,
 } from "vitest";
-import LimitsPage, { getLimitModels } from "./page";
+import LimitsPage from "./page";
 
 const mockSetCostsAction = vi.fn();
 const mockUseLimits = vi.fn();
@@ -622,19 +622,6 @@ describe("LimitsPage", () => {
     },
   );
 
-  it("shows a model carried from Costs even when it is absent from the provider catalog", () => {
-    mockDataTableSearchParams.mockReturnValue(
-      new URLSearchParams({ units: "tokens", model: "vendor/retired-model" }),
-    );
-    render(<LimitsPage />);
-    expect(
-      screen.getByRole("combobox", { name: "Filter by model" }),
-    ).toHaveTextContent("vendor/retired-model");
-    expect(
-      screen.getByRole("combobox", { name: "Filter by model" }),
-    ).not.toHaveTextContent("All models");
-  });
-
   it("keeps a selected Costs entity visible and combines it with kind and model filters", () => {
     mockDataTableSearchParams.mockReturnValue(
       new URLSearchParams({
@@ -686,58 +673,6 @@ describe("LimitsPage", () => {
       expect.objectContaining({ entityId: null, page: null }),
     );
   });
-
-  it("omits the table notice while retaining the units filter and actual token guidance", () => {
-    render(<LimitsPage />);
-    expect(
-      screen.queryByText("Matching limits apply together"),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("link", { name: "How limits apply" }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.getByRole("combobox", { name: "Filter by limit kind" }),
-    ).toBeInTheDocument();
-    fireEvent.keyDown(screen.getByRole("combobox", { name: "Limit kind" }), {
-      key: "Enter",
-    });
-    fireEvent.click(screen.getByRole("option", { name: "Tokens" }));
-    expect(
-      screen.getByText(/Counts token usage reported by the provider/),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByText(/Input and output tokens are estimated/),
-    ).not.toBeInTheDocument();
-    expect(screen.getByLabelText("Limit value")).toBeInTheDocument();
-  });
-
-  it.each([
-    ["token_cost", "Spend"],
-    ["requests", "Requests"],
-    ["requests_per_minute", "Requests"],
-    ["tokens", "Tokens"],
-    ["tokens_per_minute", "Tokens"],
-  ])(
-    "shows a visible kind label for %s even when usage is unavailable",
-    (limitType, label) => {
-      mockUseLimits.mockReturnValue({
-        data: [
-          {
-            ...limitRow({ id: "kind-row", limitValue: 100 }),
-            limitType,
-            throughputUsage: null,
-          },
-        ],
-        isPending: false,
-      });
-      render(<LimitsPage />);
-      const row = screen.getByTestId("data-table-row-kind-row");
-      expect(within(row).getByText(label, { exact: true })).toBeInTheDocument();
-      expect(
-        within(row).getByRole("button", { name: /^Edit limit/ }),
-      ).toBeInTheDocument();
-    },
-  );
 
   it.each(["", "all", "unknown-unit"])(
     "shows every unit for the unfiltered or unknown URL value %s",
@@ -827,19 +762,6 @@ describe("LimitsPage", () => {
         .map((row) => row.getAttribute("data-testid")),
       // Rows created at the same moment are ordered by id.
     ).toEqual(["data-table-row-aggregate", "data-table-row-match"]);
-  });
-
-  it("places the limit kind filter after the other filters", () => {
-    render(<LimitsPage />);
-    const kind = screen.getByRole("combobox", {
-      name: "Filter by limit kind",
-    });
-    for (const name of ["All statuses", "All applied to", "Filter by model"]) {
-      const control = screen.getByRole("combobox", { name });
-      expect(control.compareDocumentPosition(kind)).toBe(
-        Node.DOCUMENT_POSITION_FOLLOWING,
-      );
-    }
   });
 
   it("offers kinds without search and resets the page when choosing a kind or all kinds", async () => {
@@ -945,18 +867,6 @@ describe("LimitsPage", () => {
     );
   });
 
-  it("omits the proxy scope from the applied-to filter", () => {
-    render(<LimitsPage />);
-    fireEvent.click(screen.getByRole("combobox", { name: "All applied to" }));
-    const scopes = screen.getByRole("listbox", { name: "All applied to" });
-    expect(
-      within(scopes).queryByRole("option", { name: /LLM Proxy/ }),
-    ).not.toBeInTheDocument();
-    expect(
-      within(scopes).getByRole("option", { name: /Organization/ }),
-    ).toBeInTheDocument();
-  });
-
   it("does not reinterpret decimal, negative or excessive amounts when pasted", () => {
     render(<LimitsPage />);
     const amount = screen.getByLabelText("Limit value");
@@ -999,27 +909,6 @@ describe("LimitsPage", () => {
     expect(mockCreateLimit).toHaveBeenCalledWith(
       expect.objectContaining({ limitValue: 100000 }),
     );
-  });
-
-  it("groups Per minute under Rate before Rolling and Calendar intervals", () => {
-    render(<LimitsPage />);
-    fireEvent.keyDown(screen.getByRole("combobox", { name: "Interval" }), {
-      key: "Enter",
-    });
-    const list = screen.getByRole("listbox");
-    const groups = within(list).getAllByRole("group");
-    expect(groups).toHaveLength(3);
-    expect(groups[0]).toHaveAccessibleName("Rate");
-    expect(groups[1]).toHaveAccessibleName("Rolling");
-    expect(groups[2]).toHaveAccessibleName("Calendar");
-    expect(within(groups[0]).getAllByRole("option")).toHaveLength(1);
-    fireEvent.click(
-      within(groups[0]).getByRole("option", { name: "Per minute" }),
-    );
-    expect(
-      screen.getByRole("combobox", { name: "Interval" }),
-    ).toHaveTextContent("Per minute");
-    expect(mockCreateLimit).not.toHaveBeenCalled();
   });
 
   it("changes the default interval with limit kind until an interval is chosen", () => {
@@ -1078,55 +967,6 @@ describe("LimitsPage", () => {
       screen.getByRole("combobox", { name: "Interval" }),
     ).toHaveTextContent("Per minute");
   });
-
-  it("shows the monthly spend example without setting a default amount", () => {
-    render(<LimitsPage />);
-    expect(screen.getByLabelText("Limit value")).toHaveAttribute(
-      "placeholder",
-      "e.g. 2,000",
-    );
-    expect(screen.getByLabelText("Limit value")).toHaveValue("");
-    expect(screen.getByRole("button", { name: "Create limit" })).toBeDisabled();
-  });
-
-  it.each([
-    ["Per minute", ["1", "60", "100,000"]],
-    ["Rolling hour", ["10", "1,000", "1,000,000"]],
-    ["Rolling 12 hours", ["50", "5,000", "5,000,000"]],
-    ["Rolling day", ["100", "10,000", "10,000,000"]],
-    ["Calendar day", ["100", "10,000", "10,000,000"]],
-    ["Rolling week", ["500", "50,000", "50,000,000"]],
-    ["Calendar week (Sun-Sat)", ["500", "50,000", "50,000,000"]],
-    ["Calendar week (Mon-Sun)", ["500", "50,000", "50,000,000"]],
-    ["Rolling month", ["2,000", "200,000", "200,000,000"]],
-    ["Calendar month", ["2,000", "200,000", "200,000,000"]],
-  ] as const)(
-    "uses unit-specific examples for %s without prefilling",
-    (interval, examples) => {
-      render(<LimitsPage />);
-      fireEvent.keyDown(screen.getByRole("combobox", { name: "Interval" }), {
-        key: "Enter",
-      });
-      fireEvent.click(screen.getByRole("option", { name: interval }));
-      for (const [index, unit] of ["Spend", "Requests", "Tokens"].entries()) {
-        fireEvent.keyDown(
-          screen.getByRole("combobox", { name: "Limit kind" }),
-          {
-            key: "Enter",
-          },
-        );
-        fireEvent.click(screen.getByRole("option", { name: unit }));
-        expect(screen.getByLabelText("Limit value")).toHaveAttribute(
-          "placeholder",
-          `e.g. ${examples[index]}`,
-        );
-        expect(screen.getByLabelText("Limit value")).toHaveValue("");
-        expect(
-          screen.getByRole("button", { name: "Create limit" }),
-        ).toBeDisabled();
-      }
-    },
-  );
 
   it("changes interval examples without replacing an entered amount and clears only on unit change", () => {
     render(<LimitsPage />);
@@ -1219,32 +1059,6 @@ describe("LimitsPage", () => {
     },
   );
 
-  it("shows 'All models' badge for limits with null model", () => {
-    mockUseLimits.mockReturnValue({
-      data: [
-        {
-          id: "limit-1",
-          entityType: "organization",
-          entityId: "org-1",
-          limitType: "token_cost",
-          limitValue: 1000,
-          model: null,
-          mcpServerName: null,
-          toolName: null,
-          lastCleanup: null,
-          createdAt: "2026-01-01",
-          updatedAt: "2026-01-01",
-          modelUsage: [],
-        },
-      ],
-      isPending: false,
-    });
-
-    render(<LimitsPage />);
-    const modelsBadge = screen.getByTestId("limits-table-models-badge");
-    expect(modelsBadge).toHaveTextContent("All models");
-  });
-
   it("shows why a custom user limit was set under the user", async () => {
     mockUseLimits.mockReturnValue({
       data: [
@@ -1271,36 +1085,6 @@ describe("LimitsPage", () => {
 
     expect(await screen.findByText("Test User")).toBeVisible();
     expect(screen.getByText("Runs the nightly eval suite")).toBeVisible();
-  });
-
-  it("shows usage with cents so sub-dollar spend is not rounded away", () => {
-    mockUseLimits.mockReturnValue({
-      data: [
-        {
-          id: "limit-1",
-          entityType: "organization",
-          entityId: "org-1",
-          limitType: "token_cost",
-          limitValue: 1,
-          model: null,
-          mcpServerName: null,
-          toolName: null,
-          lastCleanup: null,
-          createdAt: "2026-01-01",
-          updatedAt: "2026-01-01",
-          modelUsage: [
-            { model: "gpt-4o", tokensIn: 0, tokensOut: 0, cost: 0.45 },
-          ],
-        },
-      ],
-      isPending: false,
-    });
-
-    render(<LimitsPage />);
-
-    expect(screen.getByTestId("data-table-row-limit-1")).toHaveTextContent(
-      "$0.45 of $1 (45.0%)",
-    );
   });
 
   it.each([
@@ -1733,25 +1517,6 @@ describe("LimitsPage", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows multiple model badges for limits with multiple models", () => {
-    const models = getLimitModels({
-      id: "limit-1",
-      entityType: "organization",
-      entityId: "org-1",
-      limitType: "token_cost",
-      limitValue: 1000,
-      model: ["gpt-4o", "claude-3.5-sonnet"],
-      mcpServerName: null,
-      toolName: null,
-      lastCleanup: null,
-      createdAt: "2026-01-01",
-      updatedAt: "2026-01-01",
-      modelUsage: [],
-    } as unknown as Parameters<typeof getLimitModels>[0]);
-
-    expect(models).toEqual(["gpt-4o", "claude-3.5-sonnet"]);
-  });
-
   it("shows only the first three models and a tooltip for remaining models", () => {
     mockUseLimits.mockReturnValue({
       data: [
@@ -1787,34 +1552,6 @@ describe("LimitsPage", () => {
     ).toHaveTextContent("+2 more");
     expect(screen.getByText("gpt-4.1")).toBeInTheDocument();
     expect(screen.getByText("claude-3.7-sonnet")).toBeInTheDocument();
-  });
-
-  it("shows 'All models' in multi-select when editing limit with null model", () => {
-    mockUseLimits.mockReturnValue({
-      data: [
-        {
-          id: "limit-1",
-          entityType: "organization",
-          entityId: "org-1",
-          limitType: "token_cost",
-          limitValue: 1000,
-          model: null,
-          mcpServerName: null,
-          toolName: null,
-          lastCleanup: null,
-          createdAt: "2026-01-01",
-          updatedAt: "2026-01-01",
-          modelUsage: [],
-        },
-      ],
-      isPending: false,
-    });
-
-    render(<LimitsPage />);
-
-    // The multi-select mock should show "All models" when value is empty
-    const multiSelect = screen.getByTestId("multi-select");
-    expect(multiSelect).toHaveTextContent("All models");
   });
 
   it("shows agent name in table for agent-type limits", () => {

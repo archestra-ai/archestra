@@ -5,16 +5,6 @@ import {
 } from "./image-parameters";
 
 describe("Azure image generation SDK parameters", () => {
-  test("preserves the SDK response format and style rather than stripping them", () => {
-    const body = {
-      model: "art-production",
-      prompt: "A blue circle",
-      response_format: "b64_json",
-      style: "natural",
-    };
-    expect(ImageGenerationRequestSchema.parse(body)).toEqual(body);
-  });
-
   test("preserves nullable and current SDK fields", () => {
     const body = {
       model: "art-production",

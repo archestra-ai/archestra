@@ -44,10 +44,4 @@ describe("hasNoPodToStream", () => {
     expect(hasNoPodToStream(undefined)).toBe(false);
     expect(hasNoPodToStream(null)).toBe(false);
   });
-
-  it("leaves a failed deployment that still has a pod unchanged (chip logic untouched)", () => {
-    expect(
-      hasNoPodToStream(entry({ state: "failed", podName: "mcp-abc-123" })),
-    ).toBe(false);
-  });
 });

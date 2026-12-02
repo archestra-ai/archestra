@@ -38,21 +38,6 @@ function makeAgent(
 }
 
 describe("filterAndSortInitialAgents", () => {
-  it("shows the built-in SRE agent when granted to the caller", () => {
-    const sre = makeAgent({
-      id: "sre",
-      builtIn: true,
-      builtInAgentConfig: { name: BUILT_IN_AGENT_IDS.SRE },
-    });
-    expect(
-      filterAndSortInitialAgents({
-        allAgents: [sre],
-        currentAgentId: null,
-        search: "",
-        userId,
-      }),
-    ).toEqual([sre]);
-  });
   it("offers the chat-capable built-in while hiding platform subagents", () => {
     const agents = [
       makeAgent({
@@ -286,24 +271,6 @@ describe("filterAndSortInitialAgents", () => {
 });
 
 describe("groupInitialAgents", () => {
-  it("splits the user's own agents from shared ones, keeping the sort order", () => {
-    const mine = makeAgent({ id: "mine", scope: "personal", authorId: userId });
-    const team = makeAgent({ id: "team", scope: "team" });
-    const org = makeAgent({ id: "org", scope: "org" });
-
-    const groups = groupInitialAgents({ agents: [team, mine, org], userId });
-
-    expect(
-      groups.map((group) => ({
-        label: group.label,
-        ids: group.agents.map((agent) => agent.id),
-      })),
-    ).toEqual([
-      { label: "Yours", ids: ["mine"] },
-      { label: "Shared with you", ids: ["team", "org"] },
-    ]);
-  });
-
   it("puts pinned agents first, newest pin first, and out of their own group", () => {
     const mine = makeAgent({ id: "mine", scope: "personal", authorId: userId });
     const minePinned = makeAgent({

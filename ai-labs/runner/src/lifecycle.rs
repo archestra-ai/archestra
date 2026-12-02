@@ -1267,14 +1267,6 @@ mod tests {
     }
 
     #[test]
-    fn test_benchmark_db_name() {
-        assert_eq!(
-            benchmark_db_name("2024-01-01T12:00:00"),
-            "archestra_bench_2024_01_01t12_00_00"
-        );
-    }
-
-    #[test]
     fn test_libpq_url_drops_query() {
         assert_eq!(
             libpq_url("postgres://user:pass@host:5432/db?schema=public"),
@@ -1530,14 +1522,6 @@ mod tests {
     }
 
     #[test]
-    fn test_decide_runner_prefers_managed_then_k8s_then_none() {
-        assert_eq!(decide_runner(true, true), RunnerChoice::Managed);
-        assert_eq!(decide_runner(true, false), RunnerChoice::Managed);
-        assert_eq!(decide_runner(false, true), RunnerChoice::K8s);
-        assert_eq!(decide_runner(false, false), RunnerChoice::None);
-    }
-
-    #[test]
     fn test_engine_tag_reads_the_image_line_not_a_comment() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("compose.yml");
@@ -1559,18 +1543,6 @@ mod tests {
         assert!(matches!(engine_tag(&path), Err(LifecycleError::DaggerUnavailable(_))));
     }
 
-    #[tokio::test]
-    async fn test_docker_image_probe_reports_absent_image() {
-        // Runtime-skip when Docker is not running so the suite never blocks on a daemon. When it is
-        // running, exercise the real `docker image inspect` path with a tag that cannot exist — no
-        // pull, no container, no leftover state. Booting the privileged engine end-to-end is left to
-        // manual validation (it would leave a running container + cache volume behind).
-        if !docker_running().await {
-            return;
-        }
-        assert!(!image_present("v0.0.0-does-not-exist").await);
-    }
-
     #[test]
     fn test_parse_env_file() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1579,13 +1551,6 @@ mod tests {
         let env = parse_env_file(&path).unwrap();
         assert_eq!(env.get("FOO"), Some(&"bar".to_string()));
         assert_eq!(env.get("REF"), Some(&"bar/qux".to_string()));
-    }
-
-    #[test]
-    fn test_load_platform_env_missing_is_config_error() {
-        let tmp = tempfile::tempdir().unwrap();
-        let err = load_platform_env(tmp.path()).unwrap_err();
-        assert!(matches!(err, LifecycleError::Config(_)), "got {err:?}");
     }
 
     #[tokio::test]

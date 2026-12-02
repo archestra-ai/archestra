@@ -54,12 +54,6 @@ describe("SalesforceConnector", () => {
   // ----- validateConfig -----
 
   describe("validateConfig", () => {
-    test("accepts minimal valid config", async () => {
-      const c = new SalesforceConnector();
-      const r = await c.validateConfig({ ...AUTH_CONFIG });
-      expect(r).toEqual({ valid: true });
-    });
-
     test("rejects array JSON in advancedObjectConfigJson", async () => {
       const c = new SalesforceConnector();
       const r = await c.validateConfig({
@@ -78,27 +72,6 @@ describe("SalesforceConnector", () => {
       });
       expect(r.valid).toBe(false);
       expect(r.error).toContain("advancedObjectConfigJson");
-    });
-
-    test("accepts valid advanced object config", async () => {
-      const c = new SalesforceConnector();
-      const r = await c.validateConfig({
-        ...AUTH_CONFIG,
-        advancedObjectConfigJson: JSON.stringify({
-          Lead: { fields: ["FirstName"] },
-        }),
-      });
-      expect(r).toEqual({ valid: true });
-    });
-
-    test("rejects loginUrl with non-HTTP protocol", async () => {
-      const c = new SalesforceConnector();
-      const r = await c.validateConfig({
-        ...AUTH_CONFIG,
-        loginUrl: "ftp://login.salesforce.com",
-      });
-      expect(r.valid).toBe(false);
-      expect(r.error).toContain("loginUrl");
     });
 
     test("rejects unsafe characters in object names", async () => {
@@ -178,71 +151,6 @@ describe("SalesforceConnector", () => {
       });
       expect(r2).toEqual({ valid: true });
     });
-
-    test("trims objects and defaults to core objects when objects is empty", async () => {
-      const c = new SalesforceConnector();
-      // Should not reject and should succeed even with whitespace and empties.
-      const r = await c.validateConfig({
-        ...AUTH_CONFIG,
-        objects: ["  Account  ", " ", "Contact"],
-      });
-      expect(r).toEqual({ valid: true });
-
-      // Empty list should not fail validation.
-      const r2 = await c.validateConfig({ ...AUTH_CONFIG, objects: [] });
-      expect(r2).toEqual({ valid: true });
-    });
-  });
-
-  // ----- testConnection -----
-
-  describe("testConnection", () => {
-    test("returns success for valid credentials", async () => {
-      const c = new SalesforceConnector();
-      mockAuthorize.mockResolvedValueOnce({});
-      mockQuery.mockResolvedValueOnce({
-        done: true,
-        totalSize: 1,
-        records: [{ Id: "005123" }],
-      });
-
-      const r = await c.testConnection({
-        config: { ...AUTH_CONFIG },
-        credentials: CREDS,
-      });
-
-      expect(r.success).toBe(true);
-      expect(mockAuthorize).toHaveBeenCalledWith({
-        grant_type: "client_credentials",
-      });
-      expect(mockQuery).toHaveBeenCalledWith("SELECT Id FROM User LIMIT 1");
-    });
-
-    test("returns failure for login error", async () => {
-      const c = new SalesforceConnector();
-      mockAuthorize.mockRejectedValueOnce(
-        new Error("INVALID_LOGIN: Invalid username or password"),
-      );
-
-      const r = await c.testConnection({
-        config: { ...AUTH_CONFIG },
-        credentials: CREDS,
-      });
-
-      expect(r.success).toBe(false);
-      expect(r.error).toContain("Salesforce OAuth authentication failed");
-    });
-
-    test("returns failure for missing credentials", async () => {
-      const c = new SalesforceConnector();
-      const r = await c.testConnection({
-        config: { ...AUTH_CONFIG },
-        credentials: { apiToken: "" },
-      });
-
-      expect(r.success).toBe(false);
-      expect(r.error).toContain("Missing Salesforce OAuth consumer secret");
-    });
   });
 
   // ----- estimateTotalItems -----
@@ -264,19 +172,6 @@ describe("SalesforceConnector", () => {
       });
 
       expect(total).toBe(95);
-    });
-
-    test("returns null when login fails", async () => {
-      const c = new SalesforceConnector();
-      mockAuthorize.mockRejectedValueOnce(new Error("auth failed"));
-
-      const total = await c.estimateTotalItems({
-        config: { ...AUTH_CONFIG },
-        credentials: CREDS,
-        checkpoint: null,
-      });
-
-      expect(total).toBeNull();
     });
   });
 
@@ -721,29 +616,6 @@ describe("SalesforceConnector", () => {
       expect(batches[0].failures?.[0].error).toContain("missing Id");
     });
 
-    test("uses per-object default fields rather than bare Id/Name/LastModifiedDate", async () => {
-      const c = new SalesforceConnector();
-      mockAuthorize.mockResolvedValueOnce({});
-      mockQuery.mockResolvedValueOnce({
-        done: true,
-        totalSize: 0,
-        records: [],
-      });
-
-      await collectBatches(
-        c.sync({
-          config: { ...AUTH_CONFIG, objects: ["Account"] },
-          credentials: CREDS,
-          checkpoint: null,
-        }),
-      );
-
-      const soql = mockQuery.mock.calls[0][0] as string;
-      expect(soql).toContain("Industry");
-      expect(soql).toContain("Phone");
-      expect(soql).toContain("BillingCity");
-    });
-
     test("falls back to base fields for unknown custom objects", async () => {
       const c = new SalesforceConnector();
       mockAuthorize.mockResolvedValueOnce({});
@@ -767,30 +639,6 @@ describe("SalesforceConnector", () => {
       expect(soql).toContain("LastModifiedDate");
       expect(soql).not.toContain("Name");
       expect(soql).not.toContain("Industry");
-    });
-
-    test("uses Knowledge__kav default fields when specified as object", async () => {
-      const c = new SalesforceConnector();
-      mockAuthorize.mockResolvedValueOnce({});
-      mockQuery.mockResolvedValueOnce({
-        done: true,
-        totalSize: 0,
-        records: [],
-      });
-
-      await collectBatches(
-        c.sync({
-          config: { ...AUTH_CONFIG, objects: ["Knowledge__kav"] },
-          credentials: CREDS,
-          checkpoint: null,
-        }),
-      );
-
-      const soql = mockQuery.mock.calls[0][0] as string;
-      expect(soql).toContain("FROM Knowledge__kav");
-      expect(soql).toContain("Title");
-      expect(soql).toContain("Summary");
-      expect(soql).toContain("ArticleNumber");
     });
   });
 

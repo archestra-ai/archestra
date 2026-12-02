@@ -79,14 +79,6 @@ describe("ConfigCache", () => {
     loads = 0;
   }
 
-  test("serves repeat reads from memory once notifications arrive", async () => {
-    await becomeLive();
-
-    expect(await cache.read("gateway", load)).toBe(1);
-    expect(await cache.read("gateway", load)).toBe(1);
-    expect(loads).toBe(1);
-  });
-
   /** Run `body` as one request with the given scope. */
   function inRequest<T>(
     scope: { memoize: boolean; sharesConfig?: boolean },

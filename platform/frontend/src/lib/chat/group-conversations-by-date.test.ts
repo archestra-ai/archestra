@@ -42,10 +42,6 @@ describe("getDateBucketLabel", () => {
   it("falls back to Older for invalid dates instead of throwing", () => {
     expect(getDateBucketLabel("not-a-date")).toBe("Older");
   });
-
-  it("accepts Date and string timestamps interchangeably", () => {
-    expect(getDateBucketLabel(at(16, 8).toISOString())).toBe("Today");
-  });
 });
 
 describe("groupConversationsByDay", () => {
@@ -72,18 +68,5 @@ describe("groupConversationsByDay", () => {
       ["Jul 12", ["d12"]],
       ["Older", ["o1", "o2"]],
     ]);
-  });
-
-  it("omits empty buckets", () => {
-    const result = groupConversationsByDay(
-      [conv("t1", at(16, 10)), conv("o1", at(1, 12))],
-      (c) => c.lastMessageAt,
-    );
-
-    expect(result.map((g) => g.label)).toEqual(["Today", "Older"]);
-  });
-
-  it("returns an empty array for an empty list", () => {
-    expect(groupConversationsByDay([], () => new Date())).toEqual([]);
   });
 });

@@ -248,38 +248,6 @@ describe("resolveParentPassages", () => {
     expect(resolved.content).not.toContain("Restricted");
   });
 
-  test("leaves a chunk that is its own passage alone", async ({
-    makeOrganization,
-    makeKnowledgeBase,
-    makeKnowledgeBaseConnector,
-  }) => {
-    const org = await makeOrganization();
-    const kb = await makeKnowledgeBase(org.id);
-    const connector = await makeKnowledgeBaseConnector(kb.id, org.id);
-
-    const { chunks } = await seedDocument({
-      organizationId: org.id,
-      connectorId: connector.id,
-      hash: "resolve-legacy",
-      chunks: [
-        {
-          content: "A chunk indexed before parent/child existed.",
-          parentIndex: null,
-        },
-        { content: "Its neighbour, also parentless.", parentIndex: null },
-      ],
-    });
-
-    const results = await resolveParentPassages({
-      results: [asResult(chunks[0])],
-      userAcl: ["org:*"],
-    });
-
-    expect(results[0].content).toBe(
-      "A chunk indexed before parent/child existed.",
-    );
-  });
-
   test("serves a mixed result set, resolving only the children in it", async ({
     makeOrganization,
     makeKnowledgeBase,

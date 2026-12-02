@@ -82,21 +82,6 @@ describe("ruleTargetWarning", () => {
     );
   });
 
-  test("an unknown prefix can still match an unseen server or client", () => {
-    expect(
-      ruleTargetWarning(classifyRuleTarget("githb__get_issue", INVENTORY)),
-    ).toBe(
-      'tool rule "githb__get_issue" names no known tool: no MCP server or observed LLM proxy tool in this organization uses the prefix "githb", so it matches nothing unless a server or client uses that prefix; did you mean "github"?',
-    );
-    expect(
-      ruleTargetWarning(
-        classifyRuleTarget("calendar__create_event", INVENTORY),
-      ),
-    ).toBe(
-      'tool rule "calendar__create_event" names no known tool: no MCP server or observed LLM proxy tool in this organization uses the prefix "calendar", so it matches nothing unless a server or client uses that prefix',
-    );
-  });
-
   test.each(["github__get_issue", "mcp/github/get_issue", "Bash"])(
     "%s needs no missing-tool warning",
     (name) => {

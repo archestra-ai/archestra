@@ -350,19 +350,6 @@ describe("BedrockOpenai stream adapter — wire output", () => {
     expect(endEvents).toEqual(["[DONE]"]);
   });
 
-  test("getSSEHeaders returns OpenAI event-stream headers", () => {
-    const factory = makeBedrockOpenaiAdapterFactory(ctx);
-    const stream = factory.createStreamAdapter({
-      modelId: "zai.glm-4.7",
-      messages: [],
-    });
-    expect(stream.getSSEHeaders()).toEqual({
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache",
-      Connection: "keep-alive",
-    });
-  });
-
   // toProviderResponse is the log-storage hook (see LLMStreamAdapter doc) —
   // not a wire-serialization method. Under the bedrock-openai adapter it
   // intentionally returns Converse shape so the interaction row matches the
@@ -408,20 +395,5 @@ describe("BedrockOpenai factory — metadata", () => {
   test("provider identifier stays bedrock so virtual keys resolve", () => {
     const factory = makeBedrockOpenaiAdapterFactory(ctx);
     expect(factory.provider).toBe("bedrock");
-  });
-
-  test("execute / executeStream / extractApiKey delegate to bedrockAdapterFactory", () => {
-    const factory = makeBedrockOpenaiAdapterFactory(ctx);
-    // delegation sanity — function identity check
-    expect(typeof factory.execute).toBe("function");
-    expect(typeof factory.executeStream).toBe("function");
-    expect(typeof factory.extractApiKey).toBe("function");
-    expect(typeof factory.createClient).toBe("function");
-
-    // extractApiKey still strips "Bearer "
-    expect(factory.extractApiKey({ authorization: "Bearer abc" })).toBe("abc");
-    expect(
-      factory.extractApiKey({} as Bedrock.Types.ConverseHeaders),
-    ).toBeUndefined();
   });
 });

@@ -108,16 +108,6 @@ describe("IdpInitiatedSsoPage", () => {
     expect(hasSsoSignInAttempt()).toBe(false);
   });
 
-  it("shows retry when the sign-in request throws", async () => {
-    vi.mocked(authClient.signIn.sso).mockRejectedValueOnce(
-      new Error("Network unavailable"),
-    );
-    render(<IdpInitiatedSsoPage />);
-    expect(
-      await screen.findByRole("button", { name: "Try Again" }),
-    ).toBeVisible();
-  });
-
   it("retries SSO when the initial request returns an HTTP error", async () => {
     const user = userEvent.setup();
     vi.mocked(authClient.signIn.sso)

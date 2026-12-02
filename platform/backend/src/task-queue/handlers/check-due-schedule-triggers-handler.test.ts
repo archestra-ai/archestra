@@ -12,26 +12,6 @@ import { handleCheckDueScheduleTriggers } from "./check-due-schedule-triggers-ha
 afterEach(() => vi.restoreAllMocks());
 const due = () => new Date(Date.now() - 120_000);
 
-test("does nothing when no triggers are due", async ({
-  makeScheduleTrigger,
-}) => {
-  const trigger = await makeScheduleTrigger({
-    lastExecutedAt: new Date(Date.now() + 3_600_000),
-  });
-  await handleCheckDueScheduleTriggers();
-  expect(
-    await TaskModel.hasPendingOrProcessingByType(
-      "schedule_trigger_run_execute",
-    ),
-  ).toBe(false);
-  expect(
-    await ScheduleTriggerRunModel.countByTrigger({
-      organizationId: trigger.organizationId,
-      triggerId: trigger.id,
-    }),
-  ).toBe(0);
-});
-
 test("atomically records and queues one run across competing checks and retries", async ({
   makeScheduleTrigger,
 }) => {

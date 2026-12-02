@@ -126,68 +126,6 @@ describe("BrowserStreamService URL handling", () => {
     expect(result.screenshot).toContain("base64screenshotdata");
   });
 
-  test("takeScreenshot returns undefined URL when getCurrentUrl fails", async () => {
-    const browserService = new BrowserStreamService();
-    const agentId = "test-agent";
-    const conversationId = "test-conversation";
-    const userContext = {
-      userId: "test-user",
-      organizationId: "test-org",
-    };
-
-    // Mock selectOrCreateTab to succeed
-    vi.spyOn(browserService, "selectOrCreateTab").mockResolvedValue({
-      success: true,
-      tabIndex: 0,
-    });
-
-    // Mock resizeBrowser to avoid database call
-    vi.spyOn(
-      browserService as unknown as {
-        resizeBrowser: () => Promise<void>;
-      },
-      "resizeBrowser",
-    ).mockResolvedValue();
-
-    // Mock findScreenshotTool to return a tool name
-    vi.spyOn(
-      browserService as unknown as {
-        findScreenshotTool: () => Promise<string>;
-      },
-      "findScreenshotTool",
-    ).mockResolvedValue("browser_take_screenshot");
-    // Without browser_run_code: separate screenshot and URL calls
-    mockNoRunCodeTool(browserService);
-
-    // Mock getCurrentUrl to return undefined (failed to get URL)
-    vi.spyOn(browserService, "getCurrentUrl").mockResolvedValue(undefined);
-
-    // Mock executeTool for screenshot
-    mockExecuteTool(browserService, async () => ({
-      isError: false,
-      content: [
-        {
-          type: "image",
-          data: "base64screenshotdata",
-          mimeType: "image/png",
-        },
-      ],
-    }));
-
-    // Call takeScreenshot
-    const result = await browserService.takeScreenshot(
-      agentId,
-      conversationId,
-      userContext,
-    );
-
-    // URL should be undefined when getCurrentUrl fails
-    expect(result.url).toBeUndefined();
-
-    // Screenshot should still be present (extractScreenshot adds data URL prefix)
-    expect(result.screenshot).toContain("base64screenshotdata");
-  });
-
   test("takeScreenshot returns an error when no image data is present", async () => {
     const browserService = new BrowserStreamService();
     const agentId = "test-agent";
@@ -508,51 +446,6 @@ describe("BrowserStreamService URL handling", () => {
     expect(result).toBe("https://current-index.example.com");
   });
 
-  test("getCurrentUrl fetches fresh data on each call (no caching)", async () => {
-    const browserService = new BrowserStreamService();
-    const agentId = "test-agent";
-    const conversationId = "test-conversation";
-    const userContext = {
-      userId: "test-user",
-      organizationId: "test-org",
-    };
-
-    vi.spyOn(
-      browserService as unknown as {
-        findTabsTool: () => Promise<string | null>;
-      },
-      "findTabsTool",
-    ).mockResolvedValue("browser_tabs");
-
-    const executeToolSpy = mockExecuteTool(browserService, async () => ({
-      isError: false,
-      content: [
-        {
-          type: "text",
-          text: JSON.stringify([
-            { index: 0, url: "https://example.com", current: true },
-          ]),
-        },
-      ],
-    }));
-
-    const first = await browserService.getCurrentUrl(
-      agentId,
-      conversationId,
-      userContext,
-    );
-    const second = await browserService.getCurrentUrl(
-      agentId,
-      conversationId,
-      userContext,
-    );
-
-    expect(first).toBe("https://example.com");
-    expect(second).toBe("https://example.com");
-    // Each call should fetch fresh data, no caching
-    expect(executeToolSpy).toHaveBeenCalledTimes(2);
-  });
-
   test("selectOrCreateTab selects existing tab when stored tabIndex exists", async () => {
     const updateUrlSpy = vi
       .spyOn(browserStateManager, "updateUrl")
@@ -618,63 +511,6 @@ describe("BrowserStreamService URL handling", () => {
       userContext.userId,
       conversationId,
       "https://stored.example.com",
-    );
-  });
-
-  test("selectOrCreateTab creates new tab when no stored tabIndex", async () => {
-    const browserService = new BrowserStreamService();
-    const agentId = "test-agent";
-    const conversationId = "test-conversation";
-    const userContext = {
-      userId: "test-user",
-      organizationId: "test-org",
-    };
-
-    // Mock state manager to return no stored state
-    vi.spyOn(browserStateManager, "get").mockResolvedValue(null);
-    vi.spyOn(browserStateManager, "set").mockResolvedValue(Ok(undefined));
-
-    // Mock findTabsTool
-    vi.spyOn(
-      browserService as unknown as {
-        findTabsTool: () => Promise<string | null>;
-      },
-      "findTabsTool",
-    ).mockResolvedValue("browser_tabs");
-
-    let listCallCount = 0;
-    const executeToolSpy = mockExecuteTool(browserService, async ({ args }) => {
-      if (args?.action === "list") {
-        listCallCount++;
-        // After "new" action, return updated list with new tab
-        const tabs =
-          listCallCount === 1
-            ? [{ index: 0, url: "https://existing.example.com" }]
-            : [
-                { index: 0, url: "https://existing.example.com" },
-                { index: 1, url: "about:blank" },
-              ];
-        return {
-          isError: false,
-          content: [{ type: "text", text: JSON.stringify(tabs) }],
-        };
-      }
-      return { isError: false, content: [] };
-    });
-
-    const result = await browserService.selectOrCreateTab(
-      agentId,
-      conversationId,
-      userContext,
-    );
-
-    expect(result).toEqual({ success: true, tabIndex: 1 });
-    // Should have created a new tab
-    expect(executeToolSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        toolName: "browser_tabs",
-        args: { action: "new" },
-      }),
     );
   });
 

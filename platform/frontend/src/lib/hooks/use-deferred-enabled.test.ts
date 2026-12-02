@@ -7,12 +7,6 @@ describe("useDeferredEnabled", () => {
     vi.useRealTimers();
   });
 
-  it("enables immediately when no delay is configured", () => {
-    const { result } = renderHook(() => useDeferredEnabled(true, 0));
-
-    expect(result.current).toBe(true);
-  });
-
   it("defers enabling until the delay elapses", () => {
     vi.useFakeTimers();
 

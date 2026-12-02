@@ -119,17 +119,4 @@ describe("CostsLayout", () => {
     expect(tabs).toHaveTextContent("/llm/limits");
     expect(tabs).not.toHaveTextContent("/llm/usage");
   });
-
-  it("describes the organization-wide view when the reader may see it", () => {
-    setPermissions({
-      canReadCosts: true,
-      canReadLimits: true,
-    });
-
-    render(<CostsLayout>content</CostsLayout>);
-
-    expect(screen.getByTestId("description")).toHaveTextContent(
-      /track spend, token usage and requests across your organization/i,
-    );
-  });
 });

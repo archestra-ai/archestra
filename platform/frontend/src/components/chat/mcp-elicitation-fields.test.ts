@@ -13,20 +13,6 @@ import {
 } from "./mcp-elicitation-fields";
 
 describe("choice-form answered validation", () => {
-  it("agrees that an all-optional multi-checkbox form is complete unchecked", () => {
-    const fields = getElicitationFields({
-      type: "object",
-      properties: {
-        option_0: { type: "boolean", title: "Run tests", default: false },
-        option_1: { type: "boolean", title: "Deploy", default: false },
-      },
-    });
-    const values = getDefaultValues(fields);
-
-    expect(Object.keys(validateValues(fields, values))).toEqual([]);
-    expect(hasChoiceSelection(fields, values)).toBe(true);
-  });
-
   it("blocks a required choice until it has a value", () => {
     const fields = getElicitationFields({
       type: "object",

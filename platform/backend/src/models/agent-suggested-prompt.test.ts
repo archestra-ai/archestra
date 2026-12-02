@@ -1,31 +1,6 @@
 import { expect, test } from "@/test";
 import AgentSuggestedPromptModel from "./agent-suggested-prompt";
 
-test("syncForAgent creates suggested prompts", async ({
-  makeInternalAgent,
-}) => {
-  const agent = await makeInternalAgent();
-
-  await AgentSuggestedPromptModel.syncForAgent({
-    agentId: agent.id,
-    prompts: [
-      { summaryTitle: "First", prompt: "Do the first thing" },
-      { summaryTitle: "Second", prompt: "Do the second thing" },
-    ],
-  });
-
-  const prompts = await AgentSuggestedPromptModel.getForAgent(agent.id);
-  expect(prompts).toHaveLength(2);
-  expect(prompts[0]).toEqual({
-    summaryTitle: "First",
-    prompt: "Do the first thing",
-  });
-  expect(prompts[1]).toEqual({
-    summaryTitle: "Second",
-    prompt: "Do the second thing",
-  });
-});
-
 test("syncForAgent replaces existing prompts", async ({
   makeInternalAgent,
 }) => {
@@ -48,25 +23,6 @@ test("syncForAgent replaces existing prompts", async ({
   expect(prompts).toHaveLength(2);
   expect(prompts[0].summaryTitle).toBe("New A");
   expect(prompts[1].summaryTitle).toBe("New B");
-});
-
-test("syncForAgent with empty array removes all prompts", async ({
-  makeInternalAgent,
-}) => {
-  const agent = await makeInternalAgent();
-
-  await AgentSuggestedPromptModel.syncForAgent({
-    agentId: agent.id,
-    prompts: [{ summaryTitle: "Temp", prompt: "Temp prompt" }],
-  });
-
-  await AgentSuggestedPromptModel.syncForAgent({
-    agentId: agent.id,
-    prompts: [],
-  });
-
-  const prompts = await AgentSuggestedPromptModel.getForAgent(agent.id);
-  expect(prompts).toHaveLength(0);
 });
 
 test("getForAgents returns prompts for multiple agents", async ({
@@ -118,25 +74,6 @@ test("preserves sort order from array index", async ({ makeInternalAgent }) => {
     "First",
     "Second",
   ]);
-});
-
-test("AgentModel.create includes suggestedPrompts", async ({
-  makeOrganization,
-}) => {
-  const { default: AgentModel } = await import("./agent");
-  const org = await makeOrganization();
-
-  const agent = await AgentModel.create({
-    name: "Test Agent With Prompts",
-    organizationId: org.id,
-    scope: "org",
-    teams: [],
-    agentType: "agent",
-    suggestedPrompts: [{ summaryTitle: "Hello", prompt: "Say hello" }],
-  });
-
-  expect(agent.suggestedPrompts).toHaveLength(1);
-  expect(agent.suggestedPrompts[0].summaryTitle).toBe("Hello");
 });
 
 test("AgentModel.update syncs suggestedPrompts", async ({

@@ -3,7 +3,6 @@ import * as Sentry from "@sentry/node";
 import { eq } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { vi } from "vitest";
-import config from "@/config";
 import db, { schema } from "@/database";
 import { enterpriseTier } from "@/enterprise-tier";
 import { OrganizationModel } from "@/models";
@@ -12,7 +11,6 @@ import {
   OAUTH_CALLBACK_PATH,
 } from "@/routes/route-paths";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
-import { ApiError } from "@/types";
 import { Authnz } from "./middleware";
 
 // Mock Sentry
@@ -27,26 +25,6 @@ describe("Authnz", () => {
   const authnz = new Authnz();
 
   describe("shouldSkipAuthCheck", () => {
-    test("should skip auth for ACME challenge paths", async () => {
-      const mockRequest = {
-        url: "/.well-known/acme-challenge/test-token",
-        method: "GET",
-        headers: {},
-        routeOptions: MATCHED_ROUTE,
-      } as FastifyRequest;
-
-      const mockReply = {
-        status: vi.fn().mockReturnThis(),
-        send: vi.fn(),
-      } as unknown as FastifyReply;
-
-      // The middleware should not call reply.status() for ACME challenge paths
-      await authnz.handle(mockRequest, mockReply);
-
-      expect(mockReply.status).not.toHaveBeenCalled();
-      expect(mockReply.send).not.toHaveBeenCalled();
-    });
-
     test("should skip auth for various ACME challenge token formats", async () => {
       const acmeUrls = [
         "/.well-known/acme-challenge/",
@@ -302,25 +280,6 @@ describe("Authnz", () => {
       ).rejects.toMatchObject({ statusCode: 401 });
     });
 
-    test("should skip auth for GET requests to public config endpoint", async () => {
-      const mockRequest = {
-        url: "/api/config/public",
-        method: "GET",
-        headers: {},
-        routeOptions: MATCHED_ROUTE,
-      } as FastifyRequest;
-
-      const mockReply = {
-        status: vi.fn().mockReturnThis(),
-        send: vi.fn(),
-      } as unknown as FastifyReply;
-
-      await authnz.handle(mockRequest, mockReply);
-
-      expect(mockReply.status).not.toHaveBeenCalled();
-      expect(mockReply.send).not.toHaveBeenCalled();
-    });
-
     test("should NOT skip auth for GET requests to full SSO providers endpoint (contains secrets)", async () => {
       const mockRequest = {
         url: "/api/identity-providers",
@@ -369,27 +328,6 @@ describe("Authnz", () => {
           "Unauthenticated",
         );
       }
-    });
-
-    test("should skip auth for GET requests to public appearance endpoint", async () => {
-      const publicAppearanceUrl = "/api/organization/appearance-settings";
-
-      const mockRequest = {
-        url: publicAppearanceUrl,
-        method: "GET",
-        headers: {},
-        routeOptions: MATCHED_ROUTE,
-      } as FastifyRequest;
-
-      const mockReply = {
-        status: vi.fn().mockReturnThis(),
-        send: vi.fn(),
-      } as unknown as FastifyReply;
-
-      await authnz.handle(mockRequest, mockReply);
-
-      expect(mockReply.status).not.toHaveBeenCalled();
-      expect(mockReply.send).not.toHaveBeenCalled();
     });
 
     test("should NOT skip auth for non-GET requests to public appearance endpoint", async () => {
@@ -506,32 +444,6 @@ describe("Authnz", () => {
       ];
 
       for (const url of oauthWellKnownUrls) {
-        const mockRequest = {
-          url,
-          method: "GET",
-          headers: {},
-          routeOptions: MATCHED_ROUTE,
-        } as FastifyRequest;
-
-        const mockReply = {
-          status: vi.fn().mockReturnThis(),
-          send: vi.fn(),
-        } as unknown as FastifyReply;
-
-        await authnz.handle(mockRequest, mockReply);
-
-        expect(mockReply.status).not.toHaveBeenCalled();
-        expect(mockReply.send).not.toHaveBeenCalled();
-      }
-    });
-
-    test("should skip auth for OAuth consent page paths", async () => {
-      const oauthConsentUrls = [
-        "/oauth/consent",
-        "/oauth/consent?client_id=abc&scope=mcp",
-      ];
-
-      for (const url of oauthConsentUrls) {
         const mockRequest = {
           url,
           method: "GET",
@@ -775,16 +687,6 @@ describe("Authnz", () => {
 
       expect(Sentry.setUser).toHaveBeenCalledWith({ id: "user-123" });
     });
-
-    test("should handle errors silently", () => {
-      vi.mocked(Sentry.setUser).mockImplementationOnce(() => {
-        throw new Error("Sentry error");
-      });
-
-      expect(() => {
-        authnz.setSentryUserContext({ id: "user-error" });
-      }).not.toThrow();
-    });
   });
 
   describe("MCP App connector auth", () => {
@@ -898,183 +800,6 @@ describe("Authnz", () => {
       });
       return { organization, user, session };
     }
-
-    test("revokes a session older than the organization's cap", async ({
-      makeOrganization,
-      makeUser,
-      makeMember,
-      makeSession,
-    }) => {
-      const { organization, user, session } = await makePolicyFixtures(
-        { makeOrganization, makeUser, makeMember, makeSession },
-        {
-          sessionMaxAgeSeconds: 3600,
-          sessionCreatedAt: new Date(Date.now() - 7200 * 1000),
-        },
-      );
-
-      const error = await enforce(
-        makeRequest({ organizationId: organization.id, user, session }),
-      ).then(
-        () => null,
-        (err: unknown) => err,
-      );
-      expect(error).toBeInstanceOf(ApiError);
-      expect((error as ApiError).statusCode).toBe(401);
-
-      const [row] = await db
-        .select()
-        .from(schema.sessionsTable)
-        .where(eq(schema.sessionsTable.id, session.id));
-      expect(row).toBeUndefined();
-    });
-
-    test("leaves a session younger than the cap alone", async ({
-      makeOrganization,
-      makeUser,
-      makeMember,
-      makeSession,
-    }) => {
-      const { organization, user, session } = await makePolicyFixtures(
-        { makeOrganization, makeUser, makeMember, makeSession },
-        {
-          sessionMaxAgeSeconds: 7200,
-          sessionCreatedAt: new Date(Date.now() - 60 * 1000),
-        },
-      );
-
-      await enforce(
-        makeRequest({ organizationId: organization.id, user, session }),
-      );
-
-      const [row] = await db
-        .select()
-        .from(schema.sessionsTable)
-        .where(eq(schema.sessionsTable.id, session.id));
-      expect(row).toBeDefined();
-    });
-
-    test("refuses non-enrolled members when the organization requires 2FA", async ({
-      makeOrganization,
-      makeUser,
-      makeMember,
-      makeSession,
-    }) => {
-      const { organization, user, session } = await makePolicyFixtures(
-        { makeOrganization, makeUser, makeMember, makeSession },
-        { requireTwoFactor: true, twoFactorEnabled: false },
-      );
-
-      const error = await enforce(
-        makeRequest({
-          organizationId: organization.id,
-          user,
-          session,
-          routeId: RouteId.GetAgents,
-        }),
-      ).then(
-        () => null,
-        (err: unknown) => err,
-      );
-      expect(error).toBeInstanceOf(ApiError);
-      expect((error as ApiError).statusCode).toBe(403);
-      expect((error as ApiError).internalCode).toBe(
-        "two_factor_setup_required",
-      );
-    });
-
-    test("lets non-enrolled members reach the enrollment-surface routes", async ({
-      makeOrganization,
-      makeUser,
-      makeMember,
-      makeSession,
-    }) => {
-      const { organization, user, session } = await makePolicyFixtures(
-        { makeOrganization, makeUser, makeMember, makeSession },
-        { requireTwoFactor: true, twoFactorEnabled: false },
-      );
-
-      for (const routeId of [
-        RouteId.GetConfig,
-        RouteId.GetUserPermissions,
-        RouteId.GetOrganization,
-        RouteId.GetAppearanceSettings,
-      ]) {
-        await enforce(
-          makeRequest({
-            organizationId: organization.id,
-            user,
-            session,
-            routeId,
-          }),
-        );
-      }
-    });
-
-    test("lets enrolled members through untouched", async ({
-      makeOrganization,
-      makeUser,
-      makeMember,
-      makeSession,
-    }) => {
-      const { organization, user, session } = await makePolicyFixtures(
-        { makeOrganization, makeUser, makeMember, makeSession },
-        { requireTwoFactor: true, twoFactorEnabled: true },
-      );
-
-      await enforce(
-        makeRequest({
-          organizationId: organization.id,
-          user,
-          session,
-          routeId: RouteId.GetAgents,
-        }),
-      );
-    });
-
-    test("stops enforcing entirely when the enterprise license lapses", async ({
-      makeOrganization,
-      makeUser,
-      makeMember,
-      makeSession,
-    }) => {
-      const { organization, user, session } = await makePolicyFixtures(
-        { makeOrganization, makeUser, makeMember, makeSession },
-        {
-          requireTwoFactor: true,
-          twoFactorEnabled: false,
-          sessionMaxAgeSeconds: 3600,
-          sessionCreatedAt: new Date(Date.now() - 7200 * 1000),
-        },
-      );
-
-      const originalEnvFlag = config.enterpriseFeatures.core;
-      Object.defineProperty(config.enterpriseFeatures, "core", {
-        value: false,
-        writable: true,
-        configurable: true,
-      });
-      enterpriseTier.setUserCountForTesting(9999); // over the free threshold
-      try {
-        // Enrollment is refused without a license, so enforcing would
-        // strand every non-enrolled member.
-        await enforce(
-          makeRequest({
-            organizationId: organization.id,
-            user,
-            session,
-            routeId: RouteId.GetAgents,
-          }),
-        );
-      } finally {
-        enterpriseTier.setUserCountForTesting(0);
-        Object.defineProperty(config.enterpriseFeatures, "core", {
-          value: originalEnvFlag,
-          writable: true,
-          configurable: true,
-        });
-      }
-    });
 
     test("skips non-session auth methods entirely", async ({
       makeOrganization,

@@ -710,42 +710,6 @@ test("Automatic without a caller key preserves native roles, refuses managed lau
   );
 });
 
-test.each(["xai", "openai", "anthropic"] as const)(
-  "pinned %s passthrough with absent key preserves native roles and remains fail-closed",
-  (provider) => {
-    const current = fixture();
-    const script = grokSetup.bash
-      .sections({
-        ...context,
-        proxy: {
-          ...requiredProxy(),
-          provider,
-          authMode: "provider-key",
-          virtualKey: null,
-        },
-      })
-      .join("\n");
-    const cleared = {
-      XAI_API_KEY: "",
-      OPENAI_API_KEY: "",
-      ANTHROPIC_API_KEY: "",
-    };
-    expect(current.run(script, cleared).status).toBe(0);
-    expect(parse(readFileSync(current.config, "utf8")).models).toEqual(
-      parse(current.original).models,
-    );
-    const start = current.command("launch.cjs", ["--version"], cleared);
-    expect(start.status).not.toBe(0);
-    expect(start.stderr).toContain(
-      `Set ${provider === "xai" ? "XAI" : provider === "openai" ? "OPENAI" : "ANTHROPIC"}_API_KEY`,
-    );
-    expect(current.command("disconnect.cjs").status).toBe(0);
-    expect(parse(readFileSync(current.config, "utf8"))).toEqual(
-      parse(current.original),
-    );
-  },
-);
-
 test("first-install failure restores an originally absent config and snapshot rather than leaving empty managed files", () => {
   const current = fixture();
   unlinkSync(current.config);

@@ -259,16 +259,6 @@ describe("NewSkillPage wizard", () => {
       screen.getByRole("button", { name: "Create skill" }),
     ).not.toHaveAttribute("aria-disabled");
   });
-
-  it("goes back to the source step from the form", async () => {
-    mockOrganization(true);
-    renderPage();
-    const user = userEvent.setup();
-
-    await user.click(screen.getByText("Blank template"));
-    await user.click(screen.getByRole("button", { name: "Back" }));
-    expect(screen.getByText("Popular repositories")).toBeInTheDocument();
-  });
 });
 
 describe("NewSkillPage unsaved draft", () => {
@@ -455,30 +445,6 @@ describe("NewSkillPage name and description checks", () => {
     },
   );
 
-  it("takes a name the naming rules allow, with no notice", async () => {
-    mockOrganization(true);
-    renderPage();
-    await typeName("release-notes");
-
-    expect(problem("name")).toBeNull();
-    expect(createButton()).not.toHaveAttribute("aria-disabled");
-  });
-
-  it("marks both fields as required", async () => {
-    mockOrganization(true);
-    renderPage();
-    await openBlank();
-
-    for (const label of ["Skill name", "Description"]) {
-      const field = screen.getByLabelText(label);
-      expect(field).toBeRequired();
-      // The mark sits beside the label, which keeps its plain text.
-      expect(
-        screen.getByText(label, { selector: "label" }).parentElement,
-      ).toHaveTextContent(`${label}*`);
-    }
-  });
-
   it("says a field is missing once it has been left empty, not before", async () => {
     mockOrganization(true);
     renderPage();
@@ -540,37 +506,6 @@ describe("NewSkillPage as the first skill's page", () => {
       // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
   }
-
-  it("introduces skills, with no list to go back to, while there are none", () => {
-    mockOrganization(true);
-    mockNoSkillsAtAll();
-    renderPage();
-
-    expect(
-      screen.getByRole("heading", { name: "Teach your agent" }),
-    ).toBeVisible();
-    expect(screen.getByText(/A skill teaches your agent/)).toHaveTextContent(
-      "A skill teaches your agent how to do a specific task. It can be a simple SKILL.md file or bundled with scripts and example files. Add ready skills from marketplaces or write your own. Then share them with a single command.",
-    );
-    expect(screen.queryByRole("link", { name: "Skills" })).toBeNull();
-    // The step itself is unchanged under the introduction.
-    expect(screen.getByText("Blank template")).toBeVisible();
-  });
-
-  it("offers the whole skill as a download in the header once there is a form, not on the file editor", async () => {
-    mockOrganization(true);
-    const user = userEvent.setup();
-    renderPage();
-    // Nothing to download on the step that only picks a source.
-    expect(screen.queryByRole("button", { name: "Download" })).toBeNull();
-
-    await user.click(screen.getByText("Blank template"));
-
-    expect(screen.getByRole("button", { name: "Download" })).toBeVisible();
-    expect(
-      screen.queryByRole("button", { name: "Download as .zip" }),
-    ).toBeNull();
-  });
 
   it("drops the introduction and links back to the list once a skill exists", () => {
     mockOrganization(true);

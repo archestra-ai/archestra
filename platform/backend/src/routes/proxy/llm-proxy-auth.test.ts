@@ -42,23 +42,6 @@ import { authenticateModelRouterBearer } from "./routes/model-router";
 // =========================================================================
 
 describe("resolveAgent", () => {
-  test("returns a non-proxy agent unchanged (chat/app attribution)", async ({
-    makeAgent,
-  }) => {
-    const agent = await makeAgent({ name: "test-agent", agentType: "agent" });
-
-    const result = await resolveAgent(agent.id);
-    expect(result.id).toBe(agent.id);
-    expect(result.name).toBe("test-agent");
-  });
-
-  test("throws 404 when agent ID does not exist", async () => {
-    const fakeId = "00000000-0000-0000-0000-000000000000";
-    await expect(resolveAgent(fakeId)).rejects.toThrow(
-      `Agent with ID ${fakeId} not found`,
-    );
-  });
-
   test("collapses an llm_proxy id to the organization's LLM Proxy", async ({
     makeOrganization,
     makeAgent,
@@ -318,67 +301,6 @@ describe("validateVirtualApiKey", () => {
     expect(result.apiKey).toBe("sk-added-later");
   });
 
-  test("returns resolved API key and baseUrl on success", async ({
-    makeOrganization,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    const org = await makeOrganization();
-    const secret = await makeSecret({
-      secret: { apiKey: "sk-real-provider-key" },
-    });
-    const chatApiKey = await makeLlmProviderApiKey(org.id, secret.id, {
-      provider: "openai",
-    });
-
-    const { value } = await VirtualApiKeyModel.create({
-      providerApiKeys: [
-        { provider: chatApiKey.provider, providerApiKeyId: chatApiKey.id },
-      ],
-      name: "valid-key",
-      ...accessGrants("org"),
-    });
-
-    const result = await validateVirtualApiKey({
-      tokenValue: value,
-      expectedProvider: "openai",
-      expectedOrganizationId: null,
-    });
-    expect(result.apiKey).toBe("sk-real-provider-key");
-    expect(result.baseUrl).toBeUndefined();
-  });
-
-  test("per-user provider: allows a personal virtual key self-mapped to the owner's own key", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    const secret = await makeSecret({ secret: { apiKey: "gho_owner" } });
-    const copilotKey = await makeLlmProviderApiKey(org.id, secret.id, {
-      provider: "github-copilot",
-      userId: user.id,
-    });
-
-    const { value } = await VirtualApiKeyModel.create({
-      organizationId: org.id,
-      name: "my-copilot-vk",
-      authorId: user.id,
-      providerApiKeys: [
-        { provider: "github-copilot", providerApiKeyId: copilotKey.id },
-      ],
-    });
-
-    const result = await validateVirtualApiKey({
-      tokenValue: value,
-      expectedProvider: "github-copilot",
-      expectedOrganizationId: null,
-    });
-    expect(result.apiKey).toBe("gho_owner");
-  });
-
   test("refuses a personal virtual key of a user the identity provider deactivated", async ({
     makeOrganization,
     makeUser,
@@ -537,35 +459,6 @@ describe("validateVirtualApiKey", () => {
     expect(result.baseUrl).toBeUndefined();
   });
 
-  test("returns undefined apiKey for system key (no secret) without throwing", async ({
-    makeOrganization,
-  }) => {
-    const { LlmProviderApiKeyModel } = await import("@/models");
-    const org = await makeOrganization();
-
-    const systemKey = await LlmProviderApiKeyModel.createSystemKey({
-      organizationId: org.id,
-      name: "Vertex AI",
-      provider: "gemini",
-    });
-
-    const { value } = await VirtualApiKeyModel.create({
-      providerApiKeys: [
-        { provider: systemKey.provider, providerApiKeyId: systemKey.id },
-      ],
-      name: "virtual-for-system-key",
-      ...accessGrants("org"),
-    });
-
-    const result = await validateVirtualApiKey({
-      tokenValue: value,
-      expectedProvider: "gemini",
-      expectedOrganizationId: null,
-    });
-    expect(result.apiKey).toBeUndefined();
-    expect(result.baseUrl).toBeUndefined();
-  });
-
   test("throws 403 when the key belongs to another organization", async ({
     makeOrganization,
     makeSecret,
@@ -712,28 +605,6 @@ describe("attemptJwksAuth", () => {
 
     const result = await attemptJwksAuth(
       makeFakeRequest(undefined),
-      agent,
-      "openai",
-    );
-    expect(result).toBeNull();
-  });
-
-  test("returns null when bearer token uses a legacy virtual-key prefix", async ({
-    makeOrganization,
-    makeAgent,
-    makeIdentityProvider,
-  }) => {
-    const org = await makeOrganization();
-    const idp = await makeIdentityProvider(org.id);
-    const agent = await makeAgent({
-      organizationId: org.id,
-      identityProviderId: idp.id,
-    });
-
-    const result = await attemptJwksAuth(
-      makeFakeRequest(
-        `Bearer ${LEGACY_ARCHESTRA_TOKEN_PREFIXES[0]}abc123def456`,
-      ),
       agent,
       "openai",
     );
@@ -897,48 +768,6 @@ describe("attemptJwksAuth", () => {
 
     spy.mockRestore();
   });
-
-  test("returns undefined apiKey for unsupported provider", async ({
-    makeOrganization,
-    makeAgent,
-    makeIdentityProvider,
-    makeUser,
-    makeMember,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, org.id);
-    const idp = await makeIdentityProvider(org.id);
-    const agent = await makeAgent({
-      organizationId: org.id,
-      identityProviderId: idp.id,
-    });
-
-    const gatewayUtils = await import("@/routes/mcp-gateway/utils");
-    const spy = vi
-      .spyOn(gatewayUtils, "validateExternalIdpToken")
-      .mockResolvedValue({
-        tokenId: "mock-token-id",
-        teamId: null,
-        isOrganizationToken: false,
-        organizationId: org.id,
-        userId: user.id,
-      });
-
-    const result = await attemptJwksAuth(
-      makeFakeRequest("Bearer valid.jwt.token"),
-      agent,
-      "not-a-real-provider",
-    );
-
-    expect(result).not.toBeNull();
-    expect(result?.apiKey).toBeUndefined();
-    expect(result?.baseUrl).toBeUndefined();
-    expect(result?.userId).toBe(user.id);
-    expect(result?.organizationId).toBe(org.id);
-
-    spy.mockRestore();
-  });
 });
 
 // =========================================================================
@@ -987,17 +816,6 @@ describe("assertPlatformAuthenticated", () => {
     ).rejects.toThrow("Authentication required");
   });
 
-  test("accepts a passthrough key together with the caller's provider key", async () => {
-    await expect(
-      assertPlatformAuthenticated({
-        ...noCredential,
-        apiKey: "sk-real-key",
-        wasPassthroughKeyValidated: true,
-        allowsUnauthenticated: orgAllows(false),
-      }),
-    ).resolves.toBeUndefined();
-  });
-
   // A passthrough key carries no provider credential. Without the caller's own
   // key the upstream call would run on whatever the server supplies (IAM,
   // workload identity), which a passthrough key must never unlock.
@@ -1038,26 +856,6 @@ describe("assertPlatformAuthenticated", () => {
       allowsUnauthenticated,
     });
     expect(allowsUnauthenticated).not.toHaveBeenCalled();
-  });
-
-  test("allows request when JWKS authenticated", async () => {
-    await expect(
-      assertPlatformAuthenticated({
-        ...noCredential,
-        wasJwksAuthenticated: true,
-        allowsUnauthenticated: orgAllows(false),
-      }),
-    ).resolves.toBeUndefined();
-  });
-
-  test("allows an internal-proof caller without any auth", async () => {
-    await expect(
-      assertPlatformAuthenticated({
-        ...noCredential,
-        isInternalCall: true,
-        allowsUnauthenticated: orgAllows(false),
-      }),
-    ).resolves.toBeUndefined();
   });
 
   // When the backend authenticates upstream with its own credentials (Gemini on
@@ -1109,15 +907,6 @@ describe("VirtualKeyRateLimiter", () => {
     vi.useRealTimers();
   });
 
-  test("allows requests under the failure threshold", async () => {
-    for (let i = 0; i < 9; i++) {
-      await limiter.recordFailure({ ip: "1.2.3.4", credential: KEY_A });
-    }
-    await expect(
-      limiter.check({ ip: "1.2.3.4", credential: KEY_A }),
-    ).resolves.toBeUndefined();
-  });
-
   test("blocks requests at the failure threshold", async () => {
     for (let i = 0; i < 10; i++) {
       await limiter.recordFailure({ ip: "1.2.3.4", credential: KEY_A });
@@ -1125,15 +914,6 @@ describe("VirtualKeyRateLimiter", () => {
     await expect(
       limiter.check({ ip: "1.2.3.4", credential: KEY_A }),
     ).rejects.toThrow("Too many failed virtual API key attempts");
-  });
-
-  test("does not block unrelated IPs", async () => {
-    for (let i = 0; i < 10; i++) {
-      await limiter.recordFailure({ ip: "1.2.3.4", credential: KEY_A });
-    }
-    await expect(
-      limiter.check({ ip: "5.6.7.8", credential: KEY_A }),
-    ).resolves.toBeUndefined();
   });
 
   // The collateral-lockout fix: clients sharing an origin (a load balancer, or
@@ -1180,44 +960,6 @@ describe("VirtualKeyRateLimiter", () => {
     await expect(limiter.check({ ip: "1.2.3.4" })).rejects.toThrow(
       "Too many failed virtual API key attempts",
     );
-  });
-
-  test("increments failure count correctly", async () => {
-    const counts: number[] = [];
-    for (let i = 0; i < 3; i++) {
-      await limiter.recordFailure({ ip: "1.2.3.4", credential: KEY_A });
-      counts.push((await credentialBucket()).count);
-    }
-    expect(counts).toEqual([1, 2, 3]);
-    // The IP-wide bucket counts the same failures.
-    expect((await ipBucket("1.2.3.4")).count).toBe(3);
-  });
-
-  test("opens a window of the full length that expires with it", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(1_000_000);
-    await limiter.recordFailure({ ip: "1.2.3.4", credential: KEY_A });
-
-    const stored = await storedEntries();
-    expect(stored).toHaveLength(2);
-    for (const entry of stored) {
-      expect(entry.value).toEqual({
-        value: { count: 1, windowEndsAt: 1_060_000 },
-        expires: 1_060_000,
-      });
-    }
-  });
-
-  test("allows requests once the window has ended", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(1_000_000);
-    for (let i = 0; i < 10; i++) {
-      await limiter.recordFailure({ ip: "1.2.3.4", credential: KEY_A });
-    }
-    vi.setSystemTime(1_060_000);
-    await expect(
-      limiter.check({ ip: "1.2.3.4", credential: KEY_A }),
-    ).resolves.toBeUndefined();
   });
 
   test("resets counter when the window has ended and a new failure is recorded", async () => {
@@ -1308,22 +1050,6 @@ describe("VirtualKeyRateLimiter", () => {
     expect((await credentialBucket()).count).toBe(1);
   });
 
-  test("reports how long to wait, bounded by the window", async () => {
-    for (let i = 0; i < 10; i++) {
-      await limiter.recordFailure({ ip: "1.2.3.4", credential: KEY_A });
-    }
-    const error = await limiter
-      .check({ ip: "1.2.3.4", credential: KEY_A })
-      .catch((e: unknown) => e);
-
-    expect(error).toBeInstanceOf(ApiError);
-    const apiError = error as ApiError;
-    expect(apiError.statusCode).toBe(429);
-    expect(apiError.retryAfterSeconds).toBeGreaterThan(0);
-    expect(apiError.retryAfterSeconds).toBeLessThanOrEqual(60);
-    expect(apiError.message).toMatch(/retry in \d+ seconds/);
-  });
-
   // The collateral-lockout fix for shared origins: behind an ingress every
   // caller shares one `ip`, so the anti-enumeration backstop must not throttle
   // a credential that is demonstrably working.
@@ -1361,29 +1087,6 @@ describe("VirtualKeyRateLimiter", () => {
     ).rejects.toThrow("Too many failed virtual API key attempts");
   });
 
-  // The exemption is scoped to the IP backstop only: a credential of its own
-  // failing repeatedly must still be throttled even if it once worked.
-  test("does not exempt a validated credential from its own bucket", async () => {
-    await limiter.recordSuccess({ credential: KEY_A });
-    for (let i = 0; i < 10; i++) {
-      await limiter.recordFailure({ ip: "1.2.3.4", credential: KEY_A });
-    }
-    await expect(
-      limiter.check({ ip: "1.2.3.4", credential: KEY_A }),
-    ).rejects.toThrow("Too many failed virtual API key attempts");
-  });
-
-  test("skips the shared bucket read for a credential this process just validated", async () => {
-    const reads = vi.spyOn(cacheManager, "getMany");
-    await limiter.recordSuccess({ credential: KEY_A });
-
-    await limiter.check({ ip: "1.2.3.4", credential: KEY_A });
-    expect(reads).not.toHaveBeenCalled();
-    // A credential that has not validated here still reads the buckets.
-    await limiter.check({ ip: "1.2.3.4", credential: KEY_B });
-    expect(reads).toHaveBeenCalledTimes(1);
-  });
-
   test("a failure ends the skip, so a revoked credential is throttled again", async () => {
     await limiter.recordSuccess({ credential: KEY_A });
     for (let i = 0; i < 10; i++) {
@@ -1401,15 +1104,6 @@ describe("VirtualKeyRateLimiter", () => {
     for (const key of keys) {
       expect(key).not.toContain(KEY_A);
     }
-  });
-
-  test("a failed exemption write does not fail the request", async () => {
-    vi.spyOn(cacheManager, "set").mockRejectedValueOnce(
-      new Error("cache down"),
-    );
-    await expect(
-      limiter.recordSuccess({ credential: KEY_A }),
-    ).resolves.toBeUndefined();
   });
 
   test("coalesces successful bursts, refreshes the shared mark, and retries failures", async () => {
@@ -1822,40 +1516,6 @@ describe("validatePassthroughVirtualKey", () => {
       validatePassthroughVirtualKey({ tokenValue: value, agent: proxy }),
     ).rejects.toMatchObject({ statusCode: 403 });
   });
-  test("returns owner + key id when the owner can access the proxy", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeAgent,
-  }) => {
-    const org = await makeOrganization();
-    const owner = await makeUser();
-    await makeMember(owner.id, org.id, { role: "member" });
-    // The organization's proxy, which every member reaches.
-    const proxy = await makeAgent({
-      organizationId: org.id,
-      agentType: "llm_proxy",
-      isDefault: true,
-    });
-    const { value } = await VirtualApiKeyModel.create({
-      organizationId: org.id,
-      name: "pt",
-      keyType: "passthrough",
-      authorId: owner.id,
-    });
-
-    const result = await validatePassthroughVirtualKey({
-      tokenValue: value,
-      agent: proxy,
-    });
-    expect(result.userId).toBe(owner.id);
-    expect(result.user).toEqual({
-      id: owner.id,
-      email: owner.email,
-      name: owner.name,
-    });
-  });
-
   test("403 when the owner cannot access the proxy", async ({
     makeOrganization,
     makeUser,

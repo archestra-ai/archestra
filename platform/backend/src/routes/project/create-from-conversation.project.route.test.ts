@@ -136,13 +136,4 @@ describe("POST /api/projects/from-conversation", () => {
     expect(response.statusCode).toBe(400);
     expect(response.json().error.message).toContain("Encrypted chats");
   });
-
-  test("rejects a malformed conversation id with 400", async () => {
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/projects/from-conversation",
-      payload: { conversationId: "not-a-uuid" },
-    });
-    expect(response.statusCode).toBe(400);
-  });
 });

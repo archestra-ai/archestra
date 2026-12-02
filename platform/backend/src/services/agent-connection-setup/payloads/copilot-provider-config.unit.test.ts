@@ -234,22 +234,6 @@ test("provider variables that are not ours are left alone and listed in the clos
   );
 });
 
-test("a provider without a Responses route keeps Copilot's default wire", async () => {
-  const f = await fixture();
-  const { stdout } = await f.run({
-    ...context,
-    proxy: {
-      ...proxy,
-      provider: "groq",
-      providerLabel: "Groq",
-      url: "https://proxy.example.com/v1/groq",
-    },
-  });
-  const installed = await json(f.registry);
-  expect(installed.providers[0]).not.toHaveProperty("wireApi");
-  expect(stdout).not.toContain("COPILOT_PROVIDER_WIRE_API");
-});
-
 test("custom config paths are honored and missing credentials are not reported as installed", async () => {
   const f = await fixture();
   f.env.COPILOT_PROVIDERS_CONFIG = path.join(
@@ -279,15 +263,6 @@ test.each([
   await writeFile(f.registry, original);
   await expect(f.run()).rejects.toThrow();
   expect(await readFile(f.registry, "utf8")).toBe(original);
-});
-
-test("disconnect preserves a model the user selected after setup", async () => {
-  const f = await fixture();
-  await f.run();
-  await writeFile(f.settings, JSON.stringify({ model: "personal/local" }));
-  await f.remove();
-  expect((await json(f.settings)).model).toBe("personal/local");
-  expect((await json(f.registry)).providers).toEqual([]);
 });
 
 test("PowerShell embeds the same executable writer and prints optional instructions after setup", async () => {

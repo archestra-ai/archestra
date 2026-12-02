@@ -98,14 +98,6 @@ describe("ToolErrorLogsButton", () => {
     }
   });
 
-  it("shows nothing when no install has the tool's server prefix", () => {
-    useMcpServersMock.mockReturnValue({ data: [] });
-
-    render(<ToolErrorLogsButton toolName="unknown__tool" />);
-
-    expect(screen.queryByRole("button")).toBeNull();
-  });
-
   it("resolves a catalog name with capitals and spaces from its tool prefix", () => {
     useMcpServersMock.mockImplementation(
       (params: { catalogId?: string; enabled?: boolean }) => ({

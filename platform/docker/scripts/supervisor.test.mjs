@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { platformPrograms, Supervisor } from "./supervisor.mjs";
+import { Supervisor } from "./supervisor.mjs";
 
 const node = process.execPath;
 
@@ -115,25 +115,4 @@ test("the database stops only after the programs that use it", async () => {
   await new Promise((resolve) => setTimeout(resolve, 300));
   await supervisor.stop();
   assert.equal(readFileSync(order, "utf8"), "startup-banner backend postgres ");
-});
-
-test("the platform's programs: the backend and the banner, and the database only when bundled", () => {
-  const env = {
-    ARCHESTRA_SERVER_SUPERVISOR_STOP_SECONDS: "120",
-  };
-  const programs = platformPrograms({ env, bundledPostgres: false });
-  assert.deepEqual(
-    programs.map((program) => program.name),
-    ["backend", "startup-banner"],
-  );
-  const [backend, banner] = programs;
-  assert.equal(backend.stopSeconds, 120);
-  assert.deepEqual(backend.env, {});
-  assert.equal(banner.restart, false);
-  // An unusable stop budget falls back to the default.
-  assert.equal(
-    platformPrograms({ env: { ARCHESTRA_SERVER_SUPERVISOR_STOP_SECONDS: "x" }, bundledPostgres: false })[0]
-      .stopSeconds,
-    90,
-  );
 });

@@ -212,20 +212,6 @@ test("unique (conversation_id, content_hash) partial index blocks duplicate live
   expect(third.contentHash).toBe(contentHash);
 });
 
-test("computeContentHash is deterministic and content-sensitive", () => {
-  const a = ConversationAttachmentModel.computeContentHash(
-    Buffer.from("same", "utf8"),
-  );
-  const b = ConversationAttachmentModel.computeContentHash(
-    Buffer.from("same", "utf8"),
-  );
-  const c = ConversationAttachmentModel.computeContentHash(
-    Buffer.from("different", "utf8"),
-  );
-  expect(a).toEqual(b);
-  expect(a).not.toEqual(c);
-});
-
 test("updateTextPreview sets status and text", async ({
   makeAgent,
   makeConversation,

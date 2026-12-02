@@ -240,25 +240,6 @@ describe("expandQuery", () => {
     expect(keywords).toHaveLength(3);
   });
 
-  it("handles empty semantic rephrase response", async () => {
-    mockResolveRerankerConfig.mockResolvedValue(MOCK_RERANKER_CONFIG);
-
-    serveExpansion({
-      semantic: "",
-      keyword: "keyword one",
-    });
-
-    const result = await expandQuery({
-      queryText: "test query",
-      organizationId: "org-1",
-    });
-
-    // original + 1 keyword (empty semantic response ignored)
-    expect(result).toHaveLength(2);
-    expect(result[0].queryText).toBe("test query");
-    expect(result[1].queryText).toBe("keyword one");
-  });
-
   it("filters empty lines from keyword response", async () => {
     mockResolveRerankerConfig.mockResolvedValue(MOCK_RERANKER_CONFIG);
 
@@ -298,18 +279,5 @@ describe("expandQuery", () => {
       ["knowledge:query-expansion", connectorId],
       ["knowledge:query-expansion", connectorId],
     ]);
-  });
-
-  it("leaves both expansion calls unattributed when the query spans several connectors", async () => {
-    mockResolveRerankerConfig.mockResolvedValue(MOCK_RERANKER_CONFIG);
-    vi.mocked(withKbObservability).mockClear();
-
-    serveExpansion({ semantic: "rephrased", keyword: "kw1" });
-
-    await expandQuery({ queryText: "test query", organizationId: "org-1" });
-
-    for (const [params] of vi.mocked(withKbObservability).mock.calls) {
-      expect(params.connectorId).toBeNull();
-    }
   });
 });

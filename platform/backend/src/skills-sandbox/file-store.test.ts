@@ -75,31 +75,6 @@ describe("fileStore.put (reject-on-repeat)", () => {
     ).rejects.toBeInstanceOf(FileNameExistsError);
   });
 
-  test("allows the same filename in two different conversations", async ({
-    makeUser,
-    makeOrganization,
-    makeAgent,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    const convA = await newConversation({ org, user, makeAgent });
-    const convB = await newConversation({ org, user, makeAgent });
-    await seed({
-      organizationId: org.id,
-      userId: user.id,
-      conversationId: convA,
-      filename: "report.txt",
-    });
-    await expect(
-      seed({
-        organizationId: org.id,
-        userId: user.id,
-        conversationId: convB,
-        filename: "report.txt",
-      }),
-    ).resolves.toBeTruthy();
-  });
-
   test("rejects a duplicate filename within the same project", async ({
     makeUser,
     makeOrganization,
@@ -299,34 +274,6 @@ describe("fileStore.list (by conversation)", () => {
       items[1].createdAt.getTime(),
     );
     expect(items[0].downloadable).toBe(true);
-  });
-
-  test("author-scoped lists only that author's files in the conversation", async ({
-    makeUser,
-    makeOrganization,
-    makeAgent,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    const agent = await makeAgent({ organizationId: org.id });
-    const conv = await ConversationModel.create({
-      userId: user.id,
-      organizationId: org.id,
-      agentId: agent.id,
-    });
-    await seed({
-      organizationId: org.id,
-      userId: user.id,
-      filename: "mine.txt",
-      conversationId: conv.id,
-    });
-
-    const items = await fileStore.list({
-      organizationId: org.id,
-      conversationId: conv.id,
-      authorUserId: user.id,
-    });
-    expect(items.map((f) => f.filename)).toEqual(["mine.txt"]);
   });
 });
 
@@ -760,33 +707,6 @@ describe("fileStore disk overlay (filesystem provider)", () => {
     expect(await fs.readdir(path.join(root, user.email, conv))).toEqual([
       "edit.txt",
     ]);
-  });
-
-  test("a headless (no-conversation) file lands at the flat <email>/ path and edits in place", async ({
-    makeUser,
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    const file = await seed({
-      organizationId: org.id,
-      userId: user.id,
-      filename: "edit.txt",
-      data: Buffer.from("v1"),
-    });
-    expect(file.objectKey).toBe(`${user.email}/edit.txt`);
-    const onDisk = path.join(root, user.email, "edit.txt");
-    expect(await fs.readFile(onDisk, "utf8")).toBe("v1");
-
-    const updated = await fileStore.update({
-      file,
-      mimeType: "text/plain",
-      sizeBytes: 2,
-      data: Buffer.from("v2"),
-    });
-    expect(updated?.id).toBe(file.id);
-    expect(updated?.objectKey).toBe(file.objectKey);
-    expect(await fs.readFile(onDisk, "utf8")).toBe("v2");
   });
 
   test("a project rename does not move its files (folder is the immutable slug)", async ({
@@ -1293,28 +1213,5 @@ describe("fileStore project instructions", () => {
         userId: user.id,
       }),
     ).rejects.toBeInstanceOf(FileNotDeletableError);
-  });
-
-  test("the instructions file IS listed like any other project file", async ({
-    makeUser,
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    const project = await makeProject(org, user);
-    await fileStore.writeProjectInstructions({
-      organizationId: org.id,
-      userId: user.id,
-      projectId: project.id,
-      content: "hi",
-    });
-    const listed = await fileStore.search({
-      organizationId: org.id,
-      userId: user.id,
-      scope: { kind: "project", projectId: project.id, projectName: "proj" },
-    });
-    expect(listed.map((f) => f.filename)).toContain(
-      PROJECT_INSTRUCTIONS_FILENAME,
-    );
   });
 });

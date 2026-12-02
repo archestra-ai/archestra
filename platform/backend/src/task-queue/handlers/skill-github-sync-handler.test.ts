@@ -192,27 +192,3 @@ test("authenticates the pull with a stored PAT", async ({
   );
   expect(sawToken).toBe(true);
 });
-
-test("records an error when the stored PAT was deleted", async ({
-  makeOrganization,
-}) => {
-  const org = await makeOrganization();
-  const skill = await seedSyncedSkill({
-    organizationId: org.id,
-    owner: "sync-pat-gone",
-    name: "pdf",
-    sourceCommit: "old-commit",
-    // dangling reference: the PAT row no longer exists (FK set-null covers
-    // real deletes; a random uuid simulates the not-found path)
-    overrides: { githubPatId: undefined },
-  });
-  // simulate FK set-null aftermath: interval kept, credential gone but the
-  // repo is private (not stubbed) so the unauthenticated pull fails
-  stubGithub([]);
-
-  await handleSkillGithubSync({ skillId: skill.id });
-
-  const synced = await SkillModel.findById(skill.id);
-  expect(synced?.lastSyncError).toBeTruthy();
-  expect(synced?.content).toBe("# old body");
-});

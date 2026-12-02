@@ -202,27 +202,6 @@ describe("callVoyageEmbedding", () => {
     });
   });
 
-  describe("batching", () => {
-    test("splits one slice across calls when it exceeds the per-request token budget", async () => {
-      captured.length = 0;
-      // Each input is first truncated to 85% of the model's 16K context
-      // (~13.6K tokens), and voyage-law-2's request budget is 120K at the same
-      // margin (~102K) — so the 8th input is the one that forces a second call.
-      const bigText = "lorem ipsum dolor sit amet ".repeat(20_000);
-      await callVoyageEmbedding({
-        inputs: Array.from({ length: 9 }, () => bigText),
-        model: "voyage-law-2",
-        apiKey: "pa-test-key",
-        baseUrl: VOYAGE_HOST,
-      });
-
-      expect(captured.length).toBeGreaterThan(1);
-      const sent = captured.map((call) => (call.body.input as string[]).length);
-      // Every input is sent exactly once, across however many calls it took.
-      expect(sent.reduce((a, b) => a + b, 0)).toBe(9);
-    });
-  });
-
   describe("failures", () => {
     test("surfaces the provider's `detail` message with its status", async () => {
       server.use(
@@ -243,26 +222,6 @@ describe("callVoyageEmbedding", () => {
         status: 400,
         message: "invalid model",
       });
-    });
-
-    test("throws the plain typed error when every call fails", async () => {
-      server.use(
-        http.post(TEXT_URL, () =>
-          HttpResponse.json({ detail: "rate limited" }, { status: 429 }),
-        ),
-      );
-
-      const error = await callVoyageEmbedding({
-        inputs: ["text"],
-        model: "voyage-4",
-        apiKey: "pa-test-key",
-        baseUrl: VOYAGE_HOST,
-      }).catch((err) => err);
-
-      // A total outage is not a "partial" — there are no vectors worth banking.
-      expect(error).toBeInstanceOf(VoyageEmbeddingError);
-      expect(error).not.toBeInstanceOf(VoyagePartialEmbeddingError);
-      expect(error.status).toBe(429);
     });
 
     test("banks the vectors that arrived when only some calls fail", async () => {

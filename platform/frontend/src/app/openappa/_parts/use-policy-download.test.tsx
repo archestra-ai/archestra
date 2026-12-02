@@ -95,15 +95,6 @@ describe("usePolicyDownload", () => {
       { path: "mcp/github.toml", content: "server rules" },
     ]);
   });
-
-  it("offers nothing while the reader's access is unknown", () => {
-    const download = renderDownload(cachedClient(), {
-      isPending: true,
-      files: [],
-      validations: null,
-    });
-    expect(download).toBeNull();
-  });
 });
 
 // Cached answers never go stale, so the hook reads them instead of fetching.

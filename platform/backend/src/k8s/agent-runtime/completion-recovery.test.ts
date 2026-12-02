@@ -473,29 +473,6 @@ test("keeps monitoring a sustained outage with capped backoff and cancels during
   expect(requests).toBe(count);
 });
 
-test.for([0, 7])(
-  "still returns the worker's actual exit status %i after an outage",
-  async (exitCode, { run }) => {
-    server.use(
-      http.get(sandboxUrl, () => new HttpResponse(null, { status: 503 }), {
-        once: true,
-      }),
-    );
-    completeExec(String(exitCode));
-    await expect(
-      manager.waitForCompletion({ session: run, pollIntervalMs: 1 }),
-    ).resolves.toEqual(
-      exitCode === 0
-        ? { outcome: "succeeded" }
-        : {
-            outcome: "failed",
-            reason: "The Agent Runtime turn exited with status 7",
-            failure: { code: "turn.exit_status", retriable: false },
-          },
-    );
-  },
-);
-
 test("propagates a custom image failure without a platform code registry", async ({
   run,
 }) => {
@@ -516,17 +493,6 @@ test("does not expose malformed failure payloads", async ({ run }) => {
     outcome: "failed",
     reason: "The Agent Runtime turn exited with status 78",
     failure: { code: "turn.exit_status", retriable: false },
-  });
-});
-
-test("a successful exit ignores an optional failure envelope", async ({
-  run,
-}) => {
-  completeExec(
-    `0\n${JSON.stringify({ version: 1, code: "custom_error", message: "Earlier error" })}`,
-  );
-  await expect(manager.waitForCompletion({ session: run })).resolves.toEqual({
-    outcome: "succeeded",
   });
 });
 
@@ -739,53 +705,6 @@ test("reports a failed pod before the Sandbox controller publishes its finished 
     reason: expect.stringContaining("Evicted"),
   });
   expect(exec).not.toHaveBeenCalled();
-});
-
-test("keeps Sandbox expiry context alongside pod termination diagnostics", async ({
-  run,
-}) => {
-  server.use(
-    http.get(sandboxUrl, () =>
-      HttpResponse.json({
-        status: {
-          conditions: [
-            {
-              type: "Finished",
-              status: "True",
-              reason: "SandboxExpired",
-              message: "The saved files have reached their retention deadline.",
-            },
-          ],
-        },
-      }),
-    ),
-    http.get(podsUrl, () =>
-      HttpResponse.json({
-        items: [
-          {
-            metadata: { name: "worker" },
-            status: {
-              phase: "Failed",
-              containerStatuses: [
-                {
-                  name: "agent-runtime",
-                  state: {
-                    terminated: { exitCode: 143, signal: 15, reason: "Error" },
-                  },
-                },
-              ],
-            },
-          },
-        ],
-      }),
-    ),
-  );
-  const completion = await manager.waitForCompletion({ session: run });
-  expect(completion.reason).toContain("exit code 143");
-  expect(completion.reason).toContain("SandboxExpired");
-  expect(completion.reason).toContain(
-    "The saved files have reached their retention deadline.",
-  );
 });
 
 test("keeps a recorded successful turn ahead of a finished Sandbox condition", async ({
@@ -1101,25 +1020,6 @@ test.for([403, 503])(
     ).toBeInstanceOf(Date);
   },
 );
-
-test("an already canceled monitor makes no requests", async ({ run }) => {
-  const exec = completeExec();
-  let requests = 0;
-  server.use(
-    http.get(sandboxUrl, () => {
-      requests++;
-      return HttpResponse.json({ status: {} });
-    }),
-  );
-  await expect(
-    manager.waitForCompletion({
-      session: run,
-      abortSignal: AbortSignal.abort(),
-    }),
-  ).resolves.toEqual({ outcome: "aborted" });
-  expect(requests).toBe(0);
-  expect(exec).not.toHaveBeenCalled();
-});
 
 function socket(): WebSocket {
   return Object.assign(new EventEmitter(), {

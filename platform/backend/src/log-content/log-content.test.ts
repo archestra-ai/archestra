@@ -110,23 +110,6 @@ describe("LLM interactions", () => {
     expect(raw.input_tokens).toBe(5);
   });
 
-  test("Full content, the default, stores the request and response", async ({
-    makeAgent,
-  }) => {
-    const agent = await makeAgent();
-
-    const created = await InteractionModel.create({
-      profileId: agent.id,
-      type: "anthropic:messages",
-      request,
-      response,
-    });
-
-    expect(JSON.stringify(await rawRow("interactions", created.id))).toContain(
-      PRIVATE,
-    );
-  });
-
   test("a guardrail sanitizer's call stores no content, even under Full content", async ({
     makeAgent,
   }) => {

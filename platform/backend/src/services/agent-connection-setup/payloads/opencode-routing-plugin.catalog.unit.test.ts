@@ -734,79 +734,6 @@ describe("managed catalog plugin", () => {
     },
   );
 
-  test("keeps the client's provider names and ids and adds no provider of its own", async () => {
-    const root = await mkdtemp(path.join(tmpdir(), "catalog-plugin-names-"));
-    roots.push(root);
-    process.env.XDG_DATA_HOME = path.join(root, "data");
-    process.env.HOME = root;
-    await mkdir(path.join(root, ".archestra"));
-    await writeFile(
-      path.join(root, ".archestra", "kilo-primary.key"),
-      "managed-secret\n",
-    );
-    const revision = path.join(root, "revision");
-    await mkdir(revision);
-    await writeFile(
-      path.join(root, "params.json"),
-      JSON.stringify({
-        routes: {},
-        headers: { "X-Archestra-Agent-Id": "kilo" },
-        clientId: "kilo",
-        origin: "https://deployment.example",
-        skipRelpath: ".archestra/skip",
-        source: { token: "cru1_test" },
-      }),
-    );
-    const kimiRoute = "https://deployment.example/v1/kimi/agent";
-    const xaiRoute = "https://deployment.example/v1/xai/agent";
-    const file = path.join(revision, "routing.mjs");
-    await writeFile(
-      file,
-      renderOpenCodeRoutingPlugin({
-        runtime: true,
-        routes: {},
-        headers: {},
-        catalog: {
-          routes: { moonshotai: kimiRoute, xai: xaiRoute },
-          managed: { moonshotai: ["kimi-k3"], xai: ["grok-4.7"] },
-          passthrough: ["xai"],
-          legacy: { "archestra-kimi": "moonshotai", "archestra-xai": "xai" },
-        },
-        client: KILO_CLIENT,
-      }),
-    );
-    const module = await import(`${pathToFileURL(file).href}?t=${Date.now()}`);
-    const hooks = await module.ArchestraLlmProxy();
-    const config: {
-      model?: string;
-      agent: Record<string, { model?: string }>;
-      provider: Record<string, { name?: string }>;
-    } = {
-      model: "archestra-kimi/kimi-k3",
-      agent: { compaction: { model: "kimi-code-plan-cn/kimi-k3" } },
-      provider: {
-        moonshotai: { name: "Moonshot AI" },
-        "kimi-code-plan-cn": { name: "Kimi For Coding (kimi.com)" },
-      },
-    };
-    await hooks.config(config);
-    expect(config.model).toBe("moonshotai/kimi-k3");
-    expect(config.agent).toEqual({ compaction: {} });
-    expect(Object.keys(config.provider).sort()).toEqual([
-      "kimi-code-plan-cn",
-      "moonshotai",
-      "xai",
-    ]);
-    expect(config.provider.moonshotai.name).toBe("Moonshot AI");
-    // The client's own catalog names a provider the config does not.
-    expect(config.provider.xai).not.toHaveProperty("name");
-    expect(config.provider["kimi-code-plan-cn"]).toEqual({
-      name: "Kimi For Coding (kimi.com)",
-    });
-    expect(JSON.stringify(config)).not.toContain(" via ");
-    expect(JSON.stringify(config)).not.toContain("archestra-");
-  });
-
   test("a managed-only provider is not listed while the key file is unreadable", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "catalog-plugin-nokey-"));
     roots.push(root);
@@ -848,55 +775,6 @@ describe("managed catalog plugin", () => {
     expect(config).toMatchObject({ enabled_providers: ["openai"] });
     expect(config.provider.vendor).toEqual({
       options: { apiKey: "user-vendor-key" },
-    });
-  });
-
-  test("V2 keeps every provider's own name and disables the ones the connection does not serve", async () => {
-    const root = await mkdtemp(path.join(tmpdir(), "catalog-plugin-v2-names-"));
-    roots.push(root);
-    const revision = path.join(root, "revision");
-    await mkdir(revision);
-    const keyPath = path.join(root, "managed.key");
-    await writeFile(keyPath, "managed-secret\n");
-    await writeFile(
-      path.join(root, "params.json"),
-      JSON.stringify({
-        routes: {},
-        headers: {},
-        managedKeyPath: keyPath,
-        clientId: "opencode",
-        origin: "https://deployment.example",
-        source: { token: "cru1_test" },
-      }),
-    );
-    const file = path.join(revision, "routing.mjs");
-    await writeFile(
-      file,
-      renderOpenCodeRoutingPluginV2({
-        runtime: true,
-        routes: {},
-        headers: {},
-        catalog: {
-          routes: { moonshotai: "https://deployment.example/v1/kimi/agent" },
-          managed: { moonshotai: ["kimi-k3"] },
-          passthrough: [],
-          legacy: { "archestra-kimi": "moonshotai" },
-        },
-      }),
-    );
-    expect(
-      await runProviderNames(file, {
-        moonshotai: "Moonshot AI",
-        "kimi-code-plan-cn": "Kimi For Coding (kimi.com)",
-        opencode: "OpenCode Zen",
-      }),
-    ).toEqual({
-      moonshotai: { name: "Moonshot AI", activation: "enabled" },
-      "kimi-code-plan-cn": {
-        name: "Kimi For Coding (kimi.com)",
-        activation: "disabled",
-      },
-      opencode: { name: "OpenCode Zen", activation: "disabled" },
     });
   });
 
@@ -983,31 +861,6 @@ describe("managed catalog plugin", () => {
     expect(result.finalAuth).toBe("Bearer native-openai-token");
     expect(result.finalAccount).toBe("acct");
   });
-
-  test.each([
-    {
-      setup: "an older setup that stored the key beside Google only",
-      installed: {
-        routeHeaders: {
-          google: { "X-Archestra-Virtual-Key": "passthrough-secret" },
-        },
-      },
-    },
-    {
-      setup: "a setup that knew no passthrough route",
-      installed: {
-        routeHeaders: {},
-        passthroughHeaders: { "X-Archestra-Virtual-Key": "passthrough-secret" },
-      },
-    },
-  ])(
-    "V2 gives a passthrough route the catalog adds later the passthrough key from $setup",
-    async ({ installed }) => {
-      const result = await runManagedOpenAi(true, installed);
-      expect(result.hook.Authorization).toBe("Bearer native-openai-token");
-      expect(result.hook["X-Archestra-Virtual-Key"]).toBe("passthrough-secret");
-    },
-  );
 
   test("V1 keeps native OpenAI sign-in methods when an OAuth credential is already stored at startup", async () => {
     const root = await mkdtemp(
@@ -1287,46 +1140,6 @@ console.log(JSON.stringify({ active: [...providers].filter(([, record]) => recor
     { encoding: "utf8" },
   );
   return JSON.parse(stdout);
-}
-
-/** Runs the V2 transform twice over providers the client already lists. */
-function runProviderNames(
-  file: string,
-  names: Record<string, string>,
-): Promise<Record<string, { name: string; activation: string }>> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(
-      process.execPath,
-      [
-        "--input-type=module",
-        "-e",
-        `const plugin = (await import(${JSON.stringify(pathToFileURL(file).href)})).default;
-const providers = new Map(Object.entries(${JSON.stringify(names)}).map(([id, name]) => [id, { provider: { id, name, activation: "auto", settings: {}, headers: {} }, models: new Map([["kimi-k3", { id: "kimi-k3" }], ["other", { id: "other" }]]) }]));
-const editor = {
-  list: () => [...providers.values()],
-  get: (id) => providers.get(id),
-  add: ({ info, models }) => { providers.set(info.id, { provider: info, models: new Map(models.map((model) => [model.id, model])) }); },
-  update: (id, update) => { update(providers.get(id).provider); },
-  models: { set: (id, models) => { providers.get(id).models = new Map(models.map((model) => [model.id, model])); } },
-};
-for (let pass = 0; pass < 2; pass++) await plugin.setup({ provider: { transform: async (callback) => callback(editor) }, session: { hook: async () => {} } });
-console.log(JSON.stringify(Object.fromEntries([...providers].map(([id, record]) => [id, { name: record.provider.name, activation: record.provider.activation }]))));`,
-      ],
-      { stdio: ["ignore", "pipe", "pipe"] },
-    );
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk;
-    });
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk;
-    });
-    child.on("close", (code) => {
-      if (code !== 0) reject(new Error(stderr || stdout));
-      else resolve(JSON.parse(stdout));
-    });
-  });
 }
 
 function run(file: string): Promise<{

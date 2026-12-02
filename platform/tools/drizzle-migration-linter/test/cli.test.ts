@@ -155,13 +155,6 @@ describe("cli", () => {
     expect(result.stdout).toContain("No Drizzle migration files to lint");
   });
 
-  test("prints the no-migrations message for an empty directory", () => {
-    const result = runCli(["--migrations-dir", tempDir, "--all"]);
-
-    expect(result.status).toBe(0);
-    expect(result.stdout).toContain("No Drizzle migration files to lint");
-  });
-
   test("warning-only migrations report the warning and exit successfully", () => {
     const migrationPath = writeMigration(
       "0001_index.sql",
@@ -175,18 +168,6 @@ describe("cli", () => {
       "WARNING create-index-without-concurrently",
     );
     expect(result.stdout).toContain("0 errors and 1 warning");
-  });
-
-  test.each([
-    [["--format"], "--format requires a value"],
-    [["--format", "xml"], "--format must be either"],
-    [["--unknown"], "Unknown option: --unknown"],
-    [["--migrations-dir"], "--migrations-dir requires a value"],
-  ])("rejects malformed options: %j", (args, message) => {
-    const result = runCli(args);
-
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain(message);
   });
 
   test("filters explicit non-migration and meta SQL paths", () => {

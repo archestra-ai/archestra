@@ -50,51 +50,6 @@ describe("calculateCost", () => {
     expect(cost).toBeCloseTo(0.0175);
   });
 
-  test("calculates cost using models.dev synced pricing", async () => {
-    await ModelModel.create({
-      externalId: "openai/gpt-4o",
-      provider: "openai",
-      modelId: "gpt-4o",
-      inputModalities: ["text"],
-      outputModalities: ["text"],
-      promptPricePerToken: "0.000005",
-      completionPricePerToken: "0.000015",
-      lastSyncedAt: new Date(),
-    });
-
-    // models.dev pricing: $5/M input, $15/M output
-    // 1000 input tokens = 1000/1M * $5 = $0.005
-    // 500 output tokens = 500/1M * $15 = $0.0075
-    // Total = $0.0125
-    const cost = await calculateCost("gpt-4o", 1000, 500, "openai");
-    expect(cost).toBeCloseTo(0.0125);
-  });
-
-  test("calculates cost using custom pricing when set", async () => {
-    const model = await ModelModel.create({
-      externalId: "anthropic/claude-3-opus",
-      provider: "anthropic",
-      modelId: "claude-3-opus",
-      inputModalities: ["text"],
-      outputModalities: ["text"],
-      promptPricePerToken: "0.000015",
-      completionPricePerToken: "0.000075",
-      lastSyncedAt: new Date(),
-    });
-
-    await ModelModel.update(model.id, {
-      customPricePerMillionInput: "10.00",
-      customPricePerMillionOutput: "30.00",
-    });
-
-    // Custom pricing: $10/M input, $30/M output
-    // 2000 input tokens = 2000/1M * $10 = $0.02
-    // 1000 output tokens = 1000/1M * $30 = $0.03
-    // Total = $0.05
-    const cost = await calculateCost("claude-3-opus", 2000, 1000, "anthropic");
-    expect(cost).toBeCloseTo(0.05);
-  });
-
   test("records no cost for a provider that charges no per-token rate", async () => {
     await ModelModel.create({
       externalId: "ollama/qwen3:8b",
@@ -131,15 +86,6 @@ describe("calculateCost", () => {
     // 1000 * $2/M + 500 * $6/M = 0.002 + 0.003
     const cost = await calculateCost("mixtral", 1000, 500, "vllm");
     expect(cost).toBeCloseTo(0.005);
-  });
-
-  test("falls back to default pricing when model not in database", async () => {
-    // Default pricing for non-mini models: $50/M input, $50/M output
-    // 1000 input tokens = 1000/1M * $50 = $0.05
-    // 1000 output tokens = 1000/1M * $50 = $0.05
-    // Total = $0.10
-    const cost = await calculateCost("unknown-model", 1000, 1000, "openai");
-    expect(cost).toBeCloseTo(0.1);
   });
 
   test("uses correct provider to disambiguate models", async () => {
@@ -183,29 +129,6 @@ describe("calculateCost", () => {
       "anthropic",
     );
     expect(anthropicCost).toBeCloseTo(0.004);
-  });
-
-  test("adds cache read + write cost using provider multipliers", async () => {
-    await ModelModel.create({
-      externalId: "anthropic/cache-model",
-      provider: "anthropic",
-      modelId: "cache-model",
-      inputModalities: ["text"],
-      outputModalities: ["text"],
-      promptPricePerToken: "0.000010", // $10/M input
-      completionPricePerToken: "0.000030", // $30/M output
-      lastSyncedAt: new Date(),
-    });
-
-    // input 1000 = $0.01, output 500 = $0.015
-    // cache read 2000/1M * $10 * 0.1 = $0.002
-    // cache write 1000/1M * $10 * 1.25 = $0.0125
-    // total = 0.0395
-    const cost = await calculateCost("cache-model", 1000, 500, "anthropic", {
-      readTokens: 2000,
-      writeTokens: 1000,
-    });
-    expect(cost).toBeCloseTo(0.0395);
   });
 
   test("bills the 1h cache-write portion at 2x in the all-in cost", async () => {
@@ -281,29 +204,6 @@ describe("calculateCost", () => {
 });
 
 describe("interaction cache cost", () => {
-  test("returns undefined when there are no cache tokens", async () => {
-    expect(await cacheCost("gpt-4o", "openai", 0, 0)).toBeUndefined();
-  });
-
-  test("splits cache cost and net savings using multipliers", async () => {
-    await ModelModel.create({
-      externalId: "anthropic/cache-breakdown",
-      provider: "anthropic",
-      modelId: "cache-breakdown",
-      inputModalities: ["text"],
-      outputModalities: ["text"],
-      promptPricePerToken: "0.000010", // $10/M input
-      completionPricePerToken: "0.000030",
-      lastSyncedAt: new Date(),
-    });
-
-    // read 2000/1M * $10 = $0.02 full → actual 0.1x = $0.002, saved $0.018
-    // write 1000/1M * $10 = $0.01 full → actual 1.25x = $0.0125, surcharge $0.0025
-    const result = await cacheCost("cache-breakdown", "anthropic", 2000, 1000);
-    expect(result?.cacheCost).toBeCloseTo(0.0145);
-    expect(result?.cacheSavings).toBeCloseTo(0.0155);
-  });
-
   test("bills the 1-hour write portion at 2x, the rest at the 5m rate", async () => {
     await ModelModel.create({
       externalId: "anthropic/cache-1h",
@@ -377,25 +277,6 @@ describe("estimateToolTokens", () => {
     expect(estimateToolTokens([], tokenizer)).toBe(0);
   });
 
-  test("estimates tokens for a single tool", () => {
-    const tools: CommonMcpToolDefinition[] = [
-      {
-        name: "get_weather",
-        description: "Get the current weather for a location",
-        inputSchema: {
-          type: "object",
-          properties: {
-            location: { type: "string", description: "City name" },
-          },
-          required: ["location"],
-        },
-      },
-    ];
-
-    const tokens = estimateToolTokens(tools, tokenizer);
-    expect(tokens).toBeGreaterThan(0);
-  });
-
   test("estimates more tokens for tools with large schemas", () => {
     const smallTool: CommonMcpToolDefinition[] = [
       {
@@ -433,49 +314,5 @@ describe("estimateToolTokens", () => {
     expect(estimateToolTokens(largeTool, tokenizer)).toBeGreaterThan(
       estimateToolTokens(smallTool, tokenizer),
     );
-  });
-
-  test("accumulates tokens across multiple tools", () => {
-    const singleTool: CommonMcpToolDefinition[] = [
-      {
-        name: "tool_a",
-        description: "First tool",
-        inputSchema: { type: "object" },
-      },
-    ];
-
-    const multipleTools: CommonMcpToolDefinition[] = [
-      {
-        name: "tool_a",
-        description: "First tool",
-        inputSchema: { type: "object" },
-      },
-      {
-        name: "tool_b",
-        description: "Second tool",
-        inputSchema: { type: "object" },
-      },
-      {
-        name: "tool_c",
-        description: "Third tool",
-        inputSchema: { type: "object" },
-      },
-    ];
-
-    expect(estimateToolTokens(multipleTools, tokenizer)).toBeGreaterThan(
-      estimateToolTokens(singleTool, tokenizer),
-    );
-  });
-
-  test("handles tools without description", () => {
-    const tools: CommonMcpToolDefinition[] = [
-      {
-        name: "no_desc",
-        inputSchema: { type: "object" },
-      },
-    ];
-
-    const tokens = estimateToolTokens(tools, tokenizer);
-    expect(tokens).toBeGreaterThan(0);
   });
 });

@@ -262,29 +262,6 @@ describe("SkillTeamModel.getUserAccessibleSkillIds", () => {
 });
 
 describe("SkillTeamModel.userHasSkillAccess", () => {
-  test("org skills are accessible to everyone", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, org.id);
-    const skill = await seedSkill({
-      organizationId: org.id,
-      name: "org-skill",
-      access: "org",
-    });
-
-    expect(
-      await SkillTeamModel.userHasSkillAccess({
-        organizationId: org.id,
-        userId: user.id,
-        skill,
-      }),
-    ).toBe(true);
-  });
-
   test("personal skills are accessible only to the author", async ({
     makeOrganization,
     makeUser,

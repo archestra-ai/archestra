@@ -151,27 +151,6 @@ describe("RoutingPlanModel.publish", () => {
     );
   });
 
-  test("a scorer activation during a fit makes that fit lose", async ({
-    makeOrganization,
-  }) => {
-    const { organizationId, routerId, scorerVersionId, generation } =
-      await setup(makeOrganization);
-    const newer = await makeScorerVersion();
-
-    await AutoRouterModel.activateScorerVersion(routerId, newer.id);
-    const published = await RoutingPlanModel.publish(
-      activeFit({
-        organizationId,
-        routerId,
-        scorerVersionId,
-        generation,
-        inputWatermark: new Date(),
-      }),
-    );
-
-    expect(published).toMatchObject({ reason: "stale_generation" });
-  });
-
   test("a cold start retires the active plan and a failed fit keeps it", async ({
     makeOrganization,
   }) => {

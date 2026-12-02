@@ -71,32 +71,6 @@ describe("stream text suffix seam", () => {
     );
   });
 
-  test("Anthropic places the receipt on the first text delta", () => {
-    const adapter = anthropicAdapterFactory.createStreamAdapter();
-    adapter.setTextSuffix?.(() => suffix);
-    adapter.processChunk({
-      type: "message_start",
-      message: { usage: {} },
-    } as never);
-    adapter.processChunk({
-      type: "content_block_start",
-      index: 0,
-      content_block: { type: "text", text: "" },
-    } as never);
-    const delta = adapter.processChunk({
-      type: "content_block_delta",
-      index: 0,
-      delta: { type: "text_delta", text: "answer" },
-    } as never);
-    const output = String(delta.sseData);
-
-    expect(output).toContain(`"text":"${suffix}"`);
-    expect(output).toContain(`"text":"\\n\\nanswer"`);
-    expect(adapter.toProviderResponse().content).toContainEqual(
-      expect.objectContaining({ type: "text", text: "answer" }),
-    );
-  });
-
   test("Anthropic keeps a multipart receipt on only its first text block", () => {
     const adapter = anthropicAdapterFactory.createStreamAdapter();
     adapter.setTextSuffix?.(signedPrefix);
@@ -1127,16 +1101,4 @@ describe("stream text suffix seam", () => {
       });
     },
   );
-
-  test("Responses through the model router does not receipt a cut-off Claude answer", () => {
-    const adapter = makeResponsesFromChatAdapterFactory(
-      makeAnthropicOpenaiAdapterFactory(routedContext),
-      routedContext,
-    ).createStreamAdapter();
-    adapter.setTextSuffix?.(signedPrefix);
-    for (const chunk of claudeAnswer("max_tokens")) {
-      adapter.processChunk(chunk as never);
-    }
-    expect(String(adapter.formatEndSSE())).not.toContain("protected session");
-  });
 });

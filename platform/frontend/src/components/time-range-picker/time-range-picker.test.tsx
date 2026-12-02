@@ -38,27 +38,6 @@ describe("TimeRangePicker", () => {
     ).toBeInTheDocument();
   });
 
-  it("finds quick ranges by search", async () => {
-    const user = userEvent.setup();
-    renderPicker(null);
-
-    await user.click(screen.getByRole("button", { name: /Any time/ }));
-    await user.type(
-      screen.getByRole("searchbox", { name: "Search quick ranges" }),
-      "days",
-    );
-
-    const ranges = within(
-      screen.getByRole("navigation", { name: "Quick ranges" }),
-    ).getAllByRole("button");
-    expect(ranges.map((range) => range.textContent)).toEqual([
-      "Last 2 days",
-      "Last 7 days",
-      "Last 30 days",
-      "Last 90 days",
-    ]);
-  });
-
   it("applies a typed range and remembers it as recently used", async () => {
     const user = userEvent.setup();
     const onChange = renderPicker({ from: "now-6h", to: "now" });

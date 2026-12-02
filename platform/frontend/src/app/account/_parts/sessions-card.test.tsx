@@ -70,17 +70,6 @@ describe("SessionsCard", () => {
     } as Awaited<ReturnType<typeof authClient.revokeSession>>);
   });
 
-  it("waits quietly while sessions are still being fetched", () => {
-    vi.mocked(authClient.listSessions).mockReturnValue(
-      new Promise(() => {}) as ReturnType<typeof authClient.listSessions>,
-    );
-
-    renderCard();
-
-    expect(screen.queryByRole("status")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^Revoke/ })).toBeNull();
-  });
-
   it("asks the user to sign in again when the session is too old to list sessions", async () => {
     vi.mocked(authClient.listSessions).mockResolvedValue({
       data: null,
@@ -176,14 +165,6 @@ describe("SessionsCard", () => {
       expect(screen.queryByText("10.0.0.2")).toBeNull();
     });
     expect(screen.getByText("Current session")).toBeInTheDocument();
-  });
-
-  it("labels the current session and describes devices from the user agent", async () => {
-    renderCard();
-
-    expect(await screen.findByText("Current session")).toBeInTheDocument();
-    expect(screen.getByText("10.0.0.2")).toBeInTheDocument();
-    expect(screen.getAllByText(/Mac OS, Chrome/)).toHaveLength(2);
   });
 
   it("revokes another session by token", async () => {

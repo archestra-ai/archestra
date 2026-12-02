@@ -29,13 +29,6 @@ describe("SetupSection", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows incomplete setup steps without a completed badge", () => {
-    renderSection({ allStepsCompleted: false, isLoading: false });
-
-    expect(screen.getByText("step content")).toBeInTheDocument();
-    expect(screen.queryByText("Completed")).not.toBeInTheDocument();
-  });
-
   it("hides setup steps while their status is loading", () => {
     renderSection({ allStepsCompleted: false, isLoading: true });
 

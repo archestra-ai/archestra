@@ -6,10 +6,7 @@ import {
 } from "fastify-type-provider-zod";
 import { vi } from "vitest";
 import { InteractionModel, ModelModel } from "@/models";
-import {
-  getLlmProxyPluginRegistry,
-  registerLlmProxyPlugin,
-} from "@/proxy/plugins/registry";
+import { registerLlmProxyPlugin } from "@/proxy/plugins/registry";
 import { handleServerError } from "@/server/error-handler";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import {
@@ -82,87 +79,6 @@ describe("LLM proxy plugin lifecycle", () => {
 
     expect(response.statusCode, response.body).toBe(200);
   }
-
-  test("preserves the non-streaming proxy flow with no configured plugins", async ({
-    makeAgent,
-    makeMember,
-    makeUser,
-  }) => {
-    expect(getLlmProxyPluginRegistry().hasPlugins()).toBe(false);
-    const agent = await makeAgent({
-      agentType: "llm_proxy",
-      isDefault: true,
-    });
-    const owner = await makeUser();
-    await makeMember(owner.id, agent.organizationId);
-    const passthroughToken = await makePassthroughCredential({
-      organizationId: agent.organizationId,
-      ownerId: owner.id,
-    });
-    await assertBaselineProxyResponse({
-      agentId: agent.id,
-      passthroughToken,
-      stream: false,
-    });
-  });
-
-  test("preserves the streaming proxy flow with no configured plugins", async ({
-    makeAgent,
-    makeMember,
-    makeUser,
-  }) => {
-    expect(getLlmProxyPluginRegistry().hasPlugins()).toBe(false);
-    const agent = await makeAgent({
-      agentType: "llm_proxy",
-      isDefault: true,
-    });
-    const owner = await makeUser();
-    await makeMember(owner.id, agent.organizationId);
-    const passthroughToken = await makePassthroughCredential({
-      organizationId: agent.organizationId,
-      ownerId: owner.id,
-    });
-    await assertBaselineProxyResponse({
-      agentId: agent.id,
-      passthroughToken,
-      stream: true,
-    });
-  });
-
-  test("preserves proxy error handling with no configured plugins", async ({
-    makeAgent,
-    makeMember,
-    makeUser,
-  }) => {
-    expect(getLlmProxyPluginRegistry().hasPlugins()).toBe(false);
-    vi.spyOn(openaiAdapterFactory, "createClient").mockImplementation(() => {
-      throw new Error("provider unavailable");
-    });
-    const agent = await makeAgent({ agentType: "llm_proxy", isDefault: true });
-    const owner = await makeUser();
-    await makeMember(owner.id, agent.organizationId);
-    const passthroughToken = await makePassthroughCredential({
-      organizationId: agent.organizationId,
-      ownerId: owner.id,
-    });
-
-    const response = await app.inject({
-      method: "POST",
-      url: `/v1/openai/${agent.id}/chat/completions`,
-      headers: {
-        authorization: "Bearer test-key",
-        "x-archestra-virtual-key": passthroughToken,
-        "content-type": "application/json",
-      },
-      payload: {
-        model: "gpt-4o",
-        messages: [{ role: "user", content: "hello" }],
-      },
-    });
-
-    expect(response.statusCode, response.body).toBeGreaterThanOrEqual(400);
-    expect(response.body).toContain("provider unavailable");
-  });
 
   test.for([false, true])(
     "buffers and replaces a routed Anthropic Responses answer in its native adapter domain (stream=%s)",

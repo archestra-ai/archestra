@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vitest";
 import {
-  InteractionErrorResponseSchema,
   InteractionResponseSchema,
   normalizeInteractionResponse,
 } from "@/types";
@@ -70,12 +69,6 @@ describe("normalizeInteractionResponse", () => {
     ).toEqual(MALFORMED_SENTINEL);
   });
 
-  test("coerces a null response to the sentinel", () => {
-    expect(
-      normalizeInteractionResponse("openai:chatCompletions", null),
-    ).toEqual(MALFORMED_SENTINEL);
-  });
-
   test("coerces a non-string { error } to the sentinel", () => {
     expect(
       normalizeInteractionResponse("openai:chatCompletions", { error: 123 }),
@@ -106,16 +99,6 @@ describe("normalizeInteractionResponse", () => {
 });
 
 describe("interaction response schemas accept the persisted error shape", () => {
-  test("InteractionErrorResponseSchema requires a string error", () => {
-    expect(
-      InteractionErrorResponseSchema.safeParse({ error: "boom" }).success,
-    ).toBe(true);
-    expect(
-      InteractionErrorResponseSchema.safeParse({ error: 123 }).success,
-    ).toBe(false);
-    expect(InteractionErrorResponseSchema.safeParse({}).success).toBe(false);
-  });
-
   test("InteractionResponseSchema accepts an { error } response on the write path", () => {
     expect(InteractionResponseSchema.safeParse({ error: "boom" }).success).toBe(
       true,

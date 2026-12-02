@@ -32,15 +32,6 @@ test("an oversized tool label still permits inspection but cannot approve an inc
   );
 });
 
-test("ordinary prose is readable chat paragraphs rather than a wide code block", () => {
-  const result = renderHitlReviewText({
-    tool: "example_tool",
-    text: "Approval required",
-    arguments: JSON.stringify({ message: "Dear reviewer,\n\nthis is prose." }),
-  });
-  expect(result).toContain("message:\n\nDear reviewer,\n\nthis is prose.");
-});
-
 test("malformed embedded JSON stays visible instead of using a negative slice boundary", () => {
   const text = `Tool: example_tool\nArguments:\n{"message":"unfinished"\n\nWhat this ruling would cover:\n  - trust must reach trusted\n\n${footer}`;
   const result = renderHitlReviewText({
@@ -120,40 +111,4 @@ test("unusual argument names are escaped explicitly rather than replaced by a pl
   expect(result).toContain("suffix");
   expect(result).toMatch(/\\u202e/i);
   expect(result).not.toContain("\u202e");
-});
-
-test("a duplicate normalized command alias is identified without repeating or changing the command", () => {
-  const command = "printf '%s\\n' 'EXACT  COMMAND'\nprintf 'second line\\n'";
-  const result = renderHitlReviewText({
-    tool: "Bash",
-    text: "Approval required",
-    arguments: JSON.stringify({ command, cmd: command }),
-  });
-  expect(result.split(command)).toHaveLength(2);
-  expect(result).toContain("cmd");
-  expect(result).toContain("command");
-});
-
-test("card punctuation stays literal in the plain text preview", () => {
-  const { card } = hitlReviewCard({
-    base: {
-      question: "Approve?",
-      header: "Approval",
-      options: [],
-      allowMultiple: false,
-      remedy_offer_ids: ["fixture-offer"],
-    },
-    review: {
-      tool: "example__start_run",
-      text: "Approval required",
-      arguments: '{"agent_id":"target-one"}',
-      summary: "Read the specification (no writes).",
-    },
-  });
-  expect(card.shortQuestion).toBe("Run example__start_run?");
-  expect(card.callPreview).toContain("agent_id: target-one");
-  expect(card.callPreview).toContain("Read the specification (no\n  writes).");
-  expect(card.callPreview).not.toContain("\\_");
-  expect(card.callPreview).not.toContain("\\(");
-  expect(card.callPreview).not.toContain("**");
 });

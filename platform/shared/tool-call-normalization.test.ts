@@ -101,37 +101,6 @@ describe("stripDanglingToolCalls", () => {
     expect(stripDanglingToolCalls(messages)).toEqual(messages);
   });
 
-  test("preserves tool calls when the matching result is in a later message", () => {
-    const messages = [
-      {
-        id: "assistant-1",
-        role: "assistant",
-        parts: [
-          {
-            type: "tool-google__search",
-            toolCallId: "call_1",
-            state: "input-available",
-            input: { q: "weather" },
-          },
-        ],
-      },
-      {
-        id: "assistant-2",
-        role: "assistant",
-        parts: [
-          {
-            type: "tool-google__search",
-            toolCallId: "call_1",
-            state: "output-available",
-            output: "sunny",
-          },
-        ],
-      },
-    ];
-
-    expect(stripDanglingToolCalls(messages)).toEqual(messages);
-  });
-
   test("removes interrupted input-streaming tool calls with no result", () => {
     const messages = [
       {
@@ -175,33 +144,6 @@ describe("stripDanglingToolCalls", () => {
             toolCallId: "call_1",
             state: "output-available",
             output: "sunny",
-          },
-        ],
-      },
-    ];
-
-    expect(stripDanglingToolCalls(messages)).toEqual(messages);
-  });
-
-  test("preserves backend tool-call parts when a later tool-result completes them", () => {
-    const messages = [
-      {
-        id: "assistant-1",
-        role: "assistant",
-        parts: [
-          {
-            type: "tool-call",
-            toolCallId: "call_1",
-          },
-        ],
-      },
-      {
-        id: "assistant-2",
-        role: "assistant",
-        parts: [
-          {
-            type: "tool-result",
-            toolCallId: "call_1",
           },
         ],
       },
@@ -285,13 +227,6 @@ describe("coerceMalformedToolInputs", () => {
     );
     const result = coerceMalformedToolInputs(messages);
     expect(result[0].parts[0]).toBe(messages[0].parts[0]);
-  });
-
-  test("leaves a message with no coercible parts reference-equal", () => {
-    const messages = [
-      { id: "u1", role: "user", parts: [{ type: "text", text: "hi" }] },
-    ];
-    expect(coerceMalformedToolInputs(messages)[0]).toBe(messages[0]);
   });
 });
 

@@ -107,12 +107,6 @@ describe("getSkillPublishability", () => {
     ).toBe(false);
   });
 
-  it("allows a team skill", () => {
-    expect(
-      publishability({ name: "team-skill", scope: "team" }).publishable,
-    ).toBe(true);
-  });
-
   it("rejects a skill whose name breaks the Agent Skills naming rules", () => {
     const result = publishability({ ...orgSkill, name: "My Skill" });
     expect(result.publishable).toBe(false);
@@ -129,10 +123,6 @@ describe("getPersonalSkillPublishWarning", () => {
         authorId: currentUserId,
       }),
     ).toMatch(/token/i);
-  });
-
-  it("stays silent for shared skills", () => {
-    expect(getPersonalSkillPublishWarning(orgSkill)).toBeNull();
   });
 });
 

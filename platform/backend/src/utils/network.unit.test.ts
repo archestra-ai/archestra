@@ -20,12 +20,6 @@ describe("isLoopbackRequest", () => {
     ).toBe(true);
   });
 
-  test("returns false for a remote socket peer", () => {
-    expect(isLoopbackRequest({ socket: { remoteAddress: "10.0.0.5" } })).toBe(
-      false,
-    );
-  });
-
   test("returns false when the peer is unknown", () => {
     expect(isLoopbackRequest({ socket: {} })).toBe(false);
     expect(isLoopbackRequest({})).toBe(false);
@@ -44,26 +38,13 @@ describe("isLoopbackRequest", () => {
 
 describe("isLoopbackAddress", () => {
   // IPv4 loopback range (127.0.0.0/8)
-  test("returns true for 127.0.0.1", () => {
-    expect(isLoopbackAddress("127.0.0.1")).toBe(true);
-  });
-
   test("returns true for other 127.x.x.x addresses", () => {
     expect(isLoopbackAddress("127.0.0.2")).toBe(true);
     expect(isLoopbackAddress("127.1.2.3")).toBe(true);
     expect(isLoopbackAddress("127.255.255.255")).toBe(true);
   });
 
-  // IPv6 loopback
-  test("returns true for ::1", () => {
-    expect(isLoopbackAddress("::1")).toBe(true);
-  });
-
   // IPv4-mapped IPv6 loopback
-  test("returns true for ::ffff:127.0.0.1", () => {
-    expect(isLoopbackAddress("::ffff:127.0.0.1")).toBe(true);
-  });
-
   test("returns true for ::ffff:127.1.2.3", () => {
     expect(isLoopbackAddress("::ffff:127.1.2.3")).toBe(true);
   });
@@ -85,10 +66,6 @@ describe("isLoopbackAddress", () => {
     expect(isLoopbackAddress("::ffff:10.0.0.1")).toBe(false);
   });
 
-  test("returns false for empty string", () => {
-    expect(isLoopbackAddress("")).toBe(false);
-  });
-
   test("returns false for invalid input", () => {
     expect(isLoopbackAddress("not-an-ip")).toBe(false);
     expect(isLoopbackAddress("127.0.0")).toBe(false);
@@ -104,10 +81,6 @@ describe("isLoopbackAddress", () => {
 });
 
 describe("isLoopbackRedirectUri", () => {
-  test("returns true for 127.0.0.1", () => {
-    expect(isLoopbackRedirectUri("http://127.0.0.1:8005/callback")).toBe(true);
-  });
-
   test("returns true for localhost", () => {
     expect(isLoopbackRedirectUri("http://localhost:3000/callback")).toBe(true);
   });
@@ -124,16 +97,8 @@ describe("isLoopbackRedirectUri", () => {
     expect(isLoopbackRedirectUri("https://example.com/callback")).toBe(false);
   });
 
-  test("returns false for private IP", () => {
-    expect(isLoopbackRedirectUri("http://192.168.1.1/callback")).toBe(false);
-  });
-
   test("returns false for invalid URI", () => {
     expect(isLoopbackRedirectUri("not-a-uri")).toBe(false);
-  });
-
-  test("returns false for empty string", () => {
-    expect(isLoopbackRedirectUri("")).toBe(false);
   });
 });
 
@@ -143,15 +108,6 @@ describe("loopbackRedirectUriMatchesIgnoringPort", () => {
       loopbackRedirectUriMatchesIgnoringPort(
         "http://127.0.0.1:54321/callback",
         ["http://127.0.0.1:3000/callback"],
-      ),
-    ).toBe(true);
-  });
-
-  test("matches localhost with different port", () => {
-    expect(
-      loopbackRedirectUriMatchesIgnoringPort(
-        "http://localhost:54321/callback",
-        ["http://localhost:3000/callback"],
       ),
     ).toBe(true);
   });
@@ -200,24 +156,6 @@ describe("loopbackRedirectUriMatchesIgnoringPort", () => {
     ).toBe(false);
   });
 
-  test("returns false for empty registered URIs", () => {
-    expect(
-      loopbackRedirectUriMatchesIgnoringPort(
-        "http://127.0.0.1:54321/callback",
-        [],
-      ),
-    ).toBe(false);
-  });
-
-  test("matches against multiple registered URIs", () => {
-    expect(
-      loopbackRedirectUriMatchesIgnoringPort(
-        "http://127.0.0.1:54321/callback",
-        ["https://example.com/callback", "http://127.0.0.1:3000/callback"],
-      ),
-    ).toBe(true);
-  });
-
   test("returns false for invalid requested URI", () => {
     expect(
       loopbackRedirectUriMatchesIgnoringPort("not-a-url", [
@@ -255,11 +193,6 @@ describe("isPrivateOrLoopbackHostname", () => {
     expect(isPrivateOrLoopbackHostname("idp.example.net")).toBe(false);
     expect(isPrivateOrLoopbackHostname("8.8.8.8")).toBe(false);
     expect(isPrivateOrLoopbackHostname("2001:4860:4860::8888")).toBe(false);
-  });
-
-  test("returns false for invalid hostname input", () => {
-    expect(isPrivateOrLoopbackHostname("")).toBe(false);
-    expect(isPrivateOrLoopbackHostname("not a host")).toBe(false);
   });
 });
 

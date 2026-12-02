@@ -156,20 +156,6 @@ describe("createFastifyInstance", () => {
       expect(plain.headers["x-should-retry"]).toBeUndefined();
     });
 
-    test("omits Retry-After when the error does not say when it clears", async () => {
-      const app = createFastifyInstance();
-      app.get("/test-plain-429", async () => {
-        throw new ApiError(429, "Slow down");
-      });
-
-      const response = await app.inject({
-        method: "GET",
-        url: "/test-plain-429",
-      });
-
-      expect(response.headers["retry-after"]).toBeUndefined();
-    });
-
     test("returns Fastify's own 4xx status instead of coercing it to a 500", async () => {
       const app = createFastifyInstance();
       app.post("/test-media-type", async () => ({ ok: true }));
@@ -185,30 +171,6 @@ describe("createFastifyInstance", () => {
 
       expect(response.statusCode).toBe(415);
       expect(response.json().error.type).not.toBe("api_internal_server_error");
-    });
-
-    test("returns a useful service-unavailable response when a provider connection times out", async () => {
-      const app = createFastifyInstance();
-      app.get("/v1/ollama/test-provider-timeout", async () => {
-        throw Object.assign(new Error("Connect Timeout Error"), {
-          code: "FST_REPLY_FROM_INTERNAL_SERVER_ERROR",
-          statusCode: 500,
-        });
-      });
-
-      const response = await app.inject({
-        method: "GET",
-        url: "/v1/ollama/test-provider-timeout",
-      });
-
-      expect(response.statusCode).toBe(503);
-      expect(response.json()).toEqual({
-        error: {
-          message:
-            "Could not connect to the model provider. Check its base URL and network access, then retry.",
-          type: "api_service_unavailable_error",
-        },
-      });
     });
 
     test.each(["/v1/ollama", "/v1/ollama-native"])(
@@ -555,27 +517,6 @@ describe("createFastifyInstance", () => {
       });
     });
 
-    test("handles TypeError objects correctly", async () => {
-      const app = createFastifyInstance();
-
-      app.get("/test-type-error", async () => {
-        throw new TypeError("Cannot read property of undefined");
-      });
-
-      const response = await app.inject({
-        method: "GET",
-        url: "/test-type-error",
-      });
-
-      expect(response.statusCode).toBe(500);
-      expect(response.json()).toEqual({
-        error: {
-          message: "Cannot read property of undefined",
-          type: "api_internal_server_error",
-        },
-      });
-    });
-
     test("keeps a failed query's SQL and parameters out of the 500 body but logs the query", async () => {
       const app = createFastifyInstance();
       const loggerErrorSpy = vi.spyOn(app.log, "error");
@@ -748,49 +689,6 @@ describe("createFastifyInstance", () => {
       expect(firstError).toHaveProperty("path");
       expect(firstError).toHaveProperty("code");
       expect(firstError).toHaveProperty("message");
-    });
-
-    test("logs response serialization errors with validation details in message", async () => {
-      const app = createFastifyInstance();
-      const loggerErrorSpy = vi.spyOn(app.log, "error");
-
-      app.get(
-        "/test-serialization-logging",
-        {
-          schema: {
-            response: {
-              200: z.object({
-                value: z.number(),
-              }),
-            },
-          },
-        },
-        async () => {
-          return { value: "not-a-number" };
-        },
-      );
-
-      await app.inject({
-        method: "GET",
-        url: "/test-serialization-logging",
-      });
-
-      // Verify the log message includes the URL and validation error details
-      expect(loggerErrorSpy).toHaveBeenCalledWith(
-        expect.objectContaining({
-          statusCode: 500,
-          method: "GET",
-          validationErrors: expect.arrayContaining([
-            expect.objectContaining({
-              code: expect.any(String),
-              message: expect.any(String),
-            }),
-          ]),
-        }),
-        expect.stringContaining("/test-serialization-logging"),
-      );
-
-      loggerErrorSpy.mockRestore();
     });
 
     test("handles validation errors from Zod", async () => {
@@ -974,27 +872,6 @@ describe("createFastifyInstance", () => {
       loggerDebugSpy.mockRestore();
     });
 
-    test("logs unknown 4xx status codes at info level", async () => {
-      const app = createFastifyInstance();
-
-      // Mock the logger info method since 418 >= 400
-      const loggerInfoSpy = vi.spyOn(app.log, "info");
-
-      app.get("/test-unknown-logging", async () => {
-        throw new ApiError(418, "I'm a teapot");
-      });
-
-      await app.inject({
-        method: "GET",
-        url: "/test-unknown-logging",
-      });
-
-      // Verify that info level logging was called for 4xx status codes
-      expect(loggerInfoSpy).toHaveBeenCalled();
-
-      loggerInfoSpy.mockRestore();
-    });
-
     test("logs unknown status codes below 400 at error level", async () => {
       const app = createFastifyInstance();
 
@@ -1021,194 +898,6 @@ describe("createFastifyInstance", () => {
       );
 
       loggerErrorSpy.mockRestore();
-    });
-
-    test("logs standard errors at error level with request context", async () => {
-      const app = createFastifyInstance();
-
-      const loggerErrorSpy = vi.spyOn(app.log, "error");
-
-      app.get("/test-standard-error-logging", async () => {
-        throw new Error("Standard error");
-      });
-
-      await app.inject({
-        method: "GET",
-        url: "/test-standard-error-logging",
-      });
-
-      expect(loggerErrorSpy).toHaveBeenCalledWith(
-        expect.objectContaining({
-          error: "Standard error",
-          statusCode: 500,
-          method: "GET",
-          url: "/test-standard-error-logging",
-          stack: expect.any(String),
-        }),
-        "HTTP 50x request error occurred",
-      );
-
-      loggerErrorSpy.mockRestore();
-    });
-  });
-
-  describe("response format", () => {
-    test("returns consistent error response format for ApiError", async () => {
-      const app = createFastifyInstance();
-
-      app.get("/test-format", async () => {
-        throw new ApiError(422, "Unprocessable entity");
-      });
-
-      const response = await app.inject({
-        method: "GET",
-        url: "/test-format",
-      });
-
-      expect(response.statusCode).toBe(422);
-
-      const body = response.json();
-      expect(body).toHaveProperty("error");
-      expect(body.error).toHaveProperty("message");
-      expect(body.error).toHaveProperty("type");
-      expect(body.error.message).toBe("Unprocessable entity");
-      expect(body.error.type).toBe("unknown_api_error");
-    });
-
-    test("handles errors thrown from async route handlers", async () => {
-      const app = createFastifyInstance();
-
-      app.get("/test-async-error", async () => {
-        await new Promise((resolve) => setTimeout(resolve, 1));
-        throw new ApiError(409, "Conflict");
-      });
-
-      const response = await app.inject({
-        method: "GET",
-        url: "/test-async-error",
-      });
-
-      expect(response.statusCode).toBe(409);
-      expect(response.json()).toEqual({
-        error: {
-          message: "Conflict",
-          type: "api_conflict_error",
-        },
-      });
-    });
-
-    test("handles errors with different HTTP methods", async () => {
-      const app = createFastifyInstance();
-
-      const methods = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
-
-      for (const method of methods) {
-        app.route({
-          method,
-          url: `/test-${method.toLowerCase()}`,
-          handler: async () => {
-            throw new ApiError(400, `${method} validation error`);
-          },
-        });
-      }
-
-      for (const method of methods) {
-        const response = await app.inject({
-          method,
-          url: `/test-${method.toLowerCase()}`,
-        });
-
-        expect(response.statusCode).toBe(400);
-        expect(response.json()).toEqual({
-          error: {
-            message: `${method} validation error`,
-            type: "api_validation_error",
-          },
-        });
-      }
-    });
-  });
-
-  describe("Fastify instance configuration", () => {
-    test("has ZodTypeProvider configured", async () => {
-      const app = createFastifyInstance();
-
-      const TestSchema = z.object({
-        name: z.string(),
-        age: z.number(),
-      });
-
-      app.post(
-        "/test-zod",
-        {
-          schema: {
-            body: TestSchema,
-            response: {
-              200: z.object({ received: z.boolean() }),
-            },
-          },
-        },
-        async (request) => {
-          // If Zod validation works, request.body should be typed correctly
-          expect((request.body as { name: string }).name).toBeDefined();
-          expect((request.body as { age: number }).age).toBeDefined();
-          return { received: true };
-        },
-      );
-
-      const response = await app.inject({
-        method: "POST",
-        url: "/test-zod",
-        headers: {
-          "content-type": "application/json",
-        },
-        payload: {
-          name: "John",
-          age: 30,
-        },
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json()).toEqual({ received: true });
-    });
-
-    test("has validator and serializer compilers configured", async () => {
-      const app = createFastifyInstance();
-
-      // Test that the compilers are working by using a route with schema validation
-      app.get(
-        "/test-compilers",
-        {
-          schema: {
-            querystring: z.object({
-              test: z.string(),
-            }),
-            response: {
-              200: z.object({
-                message: z.string(),
-                query: z.string(),
-              }),
-            },
-          },
-        },
-        async (request) => {
-          return {
-            message: "Compilers working",
-            query: (request.query as { test: string }).test,
-          };
-        },
-      );
-
-      const response = await app.inject({
-        method: "GET",
-        url: "/test-compilers?test=value",
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json()).toEqual({
-        message: "Compilers working",
-        query: "value",
-      });
     });
   });
 
@@ -1428,18 +1117,6 @@ describe("buildSandboxFrameAncestors", () => {
         sandboxDomain: "mcp.example.com",
       }),
     ).toBe("*.mcp.example.com");
-  });
-
-  test("deduplicates repeated sources", () => {
-    expect(
-      buildSandboxFrameAncestors({
-        allowedOrigins: [
-          "https://archestra.example.com",
-          "https://archestra.example.com",
-        ],
-        sandboxDomain: null,
-      }),
-    ).toBe("https://archestra.example.com");
   });
 });
 

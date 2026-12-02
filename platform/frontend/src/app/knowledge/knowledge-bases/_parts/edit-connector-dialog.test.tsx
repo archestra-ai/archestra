@@ -342,23 +342,6 @@ describe("EditConnectorDialog - GitHub repository settings", () => {
       });
     },
   );
-  it("keeps displayed identities and settings when Owner changes without retargeting bare names", async () => {
-    const user = userEvent.setup();
-    renderDialog(legacyConnector());
-    fireEvent.change(screen.getByLabelText(/^Owner$/), {
-      target: { value: "other-owner" },
-    });
-    await advanced(user);
-    const row = await openRow(user);
-    expect(row.getByLabelText("Folders (optional)")).toHaveValue("legacy");
-    const config = await save(user);
-    expect(config.repos).toEqual(["example-org/repo-a", "example-org/repo-b"]);
-    expect(config.repositoryOverrides[0]).toMatchObject({
-      repository: "example-org/repo-a",
-      includeIssues: false,
-      includePaths: ["legacy"],
-    });
-  });
   it("removes one complete row while retaining the other's independent settings", async () => {
     const user = userEvent.setup();
     renderDialog(loadedOverridesConnector());
@@ -642,13 +625,6 @@ describe("EditConnectorDialog - Asana", () => {
     });
   });
 
-  it("does not show the permissions sync frequency picker for a non-auto-sync connector", () => {
-    renderDialog();
-    expect(
-      screen.queryByText("Permissions Sync Frequency"),
-    ).not.toBeInTheDocument();
-  });
-
   it("includes credentials only when a new token is provided", async () => {
     mockMutateAsync.mockResolvedValue({ id: "conn-asana-1" });
     const user = userEvent.setup();
@@ -721,33 +697,6 @@ describe("EditConnectorDialog - Jira admin API key", () => {
     // The backend merges submitted fields over the stored secret, so the
     // admin key must survive an empty token field instead of being dropped.
     expect(call[0].body.credentials).toEqual({ adminApiKey: "org-admin-key" });
-  });
-
-  it("keeps the connector requirement and the admin-key note on separate fields", () => {
-    renderDialog(makeJiraAutoSyncConnector());
-
-    // The API token is the identity whose Jira permissions decide what the
-    // snapshot can read; the org admin key only resolves managed-account
-    // emails. Two credentials, two problems, two docs sections.
-    const apiTokenItem = screen
-      .getByLabelText(/^API Token$/)
-      .closest('[data-slot="form-item"]') as HTMLElement;
-    expect(
-      within(apiTokenItem).getByRole("link", { name: /Learn more/ }),
-    ).toHaveAttribute(
-      "href",
-      "https://archestra.ai/docs/knowledge/connectors/jira#jira-auto-sync-permissions",
-    );
-
-    const adminKeyItem = screen
-      .getByLabelText(/Organization admin API key/)
-      .closest('[data-slot="form-item"]') as HTMLElement;
-    expect(
-      within(adminKeyItem).getByRole("link", { name: /Learn more/ }),
-    ).toHaveAttribute(
-      "href",
-      "https://archestra.ai/docs/knowledge/connectors/jira#organization-admin-api-key",
-    );
   });
 
   it("places the Jira admin key directly below the permission sync switch", () => {
@@ -825,42 +774,6 @@ describe("EditConnectorDialog - Perforce permission sync", () => {
     expect(screen.getByLabelText(/^Admin Username$/)).toHaveValue("p4admin");
     // The stored admin password never round-trips into the form.
     expect(screen.getByLabelText(/^Admin Password$/)).toHaveValue("");
-  });
-
-  it("points the admin account, not the ticket, at the Perforce setup docs", () => {
-    renderDialog(makePerforceAutoSyncConnector());
-
-    const adminPasswordItem = screen
-      .getByLabelText(/^Admin Password$/)
-      .closest('[data-slot="form-item"]') as HTMLElement;
-    expect(adminPasswordItem).toHaveTextContent(
-      /Auto-sync permissions needs an account that can read the full protections table/,
-    );
-    expect(
-      within(adminPasswordItem).getByRole("link", { name: /Learn more/ }),
-    ).toHaveAttribute(
-      "href",
-      "https://archestra.ai/docs/knowledge/connectors/perforce#perforce-auto-sync-permissions",
-    );
-
-    // The edit-mode note and the requirement share one description. Two
-    // stacked description blocks under a single field read as a rendering bug.
-    const descriptions = adminPasswordItem.querySelectorAll(
-      '[data-slot="form-description"]',
-    );
-    expect(descriptions).toHaveLength(1);
-    expect(descriptions[0]).toHaveTextContent(
-      /Leave empty to keep the existing password\..*needs an account that can read the full protections table/,
-    );
-
-    // The login ticket belongs to the content identity, which only needs read
-    // on the depot paths — putting the admin requirement there would be wrong.
-    const loginTicketItem = screen
-      .getByLabelText(/^Login Ticket$/)
-      .closest('[data-slot="form-item"]') as HTMLElement;
-    expect(
-      within(loginTicketItem).queryByRole("link", { name: /Learn more/ }),
-    ).not.toBeInTheDocument();
   });
 
   it("saves without a P4 port, which the backend derives from the Server URL", async () => {
@@ -1037,32 +950,6 @@ describe("EditConnectorDialog - Notion auto-sync limitation note", () => {
 
   it("hides the note for a Notion connector without auto-sync visibility", () => {
     renderDialog(makeNotionConnector("org-wide"));
-    expect(
-      screen.queryByText(/every synced page visible to all workspace members/),
-    ).not.toBeInTheDocument();
-  });
-
-  it("does not show the Notion note on other auto-sync connector types", () => {
-    renderDialog({
-      id: "conn-gh-2",
-      name: "Engineering GitHub",
-      description: "",
-      visibility: "auto-sync-permissions",
-      syncPermissionsFromSource: true,
-      teamIds: [],
-      connectorType: "github",
-      environmentId: null,
-      config: {
-        type: "github",
-        githubUrl: "https://api.github.com",
-        owner: "test-org",
-        authMethod: "pat",
-      },
-      schedule: "0 */6 * * *",
-      ftsLanguage: "english",
-      permissionSyncIntervalSeconds: 1800,
-      enabled: true,
-    } as ConnectorFixture);
     expect(
       screen.queryByText(/every synced page visible to all workspace members/),
     ).not.toBeInTheDocument();

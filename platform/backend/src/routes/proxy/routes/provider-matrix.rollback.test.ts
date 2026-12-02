@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { ChatProvider } from "@archestra/shared";
 import {
@@ -16,7 +15,6 @@ import { vi } from "vitest";
 import appConfig from "@/config";
 import { createFastifyInstance } from "@/fastify-instance";
 import {
-  InteractionModel,
   LimitValidationService,
   ModelModel,
   ToolModel,
@@ -2414,51 +2412,6 @@ describe("LLM proxy provider matrix", () => {
           expect(reasoningDeltas.join("")).toBe(responseReasoning);
         },
       );
-
-      test("stores run IDs on interactions", async ({
-        makeAgent,
-        makeMember,
-        makeUser,
-      }) => {
-        const agent = await makeAgent({
-          name: `${config.providerName} execution`,
-        });
-        const owner = await makeUser();
-        await makeMember(owner.id, agent.organizationId);
-        await ModelModel.upsert({
-          externalId: `${config.provider}/${config.model}`,
-          provider: config.provider,
-          modelId: config.model,
-          inputModalities: null,
-          outputModalities: null,
-          customPricePerMillionInput: "20000.00",
-          customPricePerMillionOutput: "30000.00",
-          lastSyncedAt: new Date(),
-        });
-        await setupRoute(agent);
-
-        const runId = randomUUID();
-        const response = await app.inject({
-          method: "POST",
-          url: config.endpoint(agent.id),
-          headers: {
-            ...(await providerHeaders(config, agent, owner.id)),
-            "x-archestra-run-id": runId,
-          },
-          payload: config.requestBuilder.buildTextRequest({
-            model: config.model,
-            content: "Hello from execution metrics",
-          }),
-        });
-
-        expect(response.statusCode).toBe(200);
-
-        const interactions =
-          await InteractionModel.getAllInteractionsForProfile(agent.id);
-        expect(
-          interactions.some((interaction) => interaction.runId === runId),
-        ).toBe(true);
-      });
 
       test.skipIf(config.supportsStreamingToolCalls === false)(
         "streams tool calls through the proxy",

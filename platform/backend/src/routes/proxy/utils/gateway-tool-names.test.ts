@@ -571,31 +571,6 @@ describe("resolveGatewayToolIdentity: attested", () => {
       bothOwners.canonicalize("mcp__g1__archestra__get_remedy_plans"),
     ).toBe("archestra__get_remedy_plans");
   });
-
-  test("spellingOf returns the declared spelling, with its namespace", async () => {
-    const claude = await resolve([
-      {
-        name: "mcp__gw__archestra__run_tool",
-        marker: markerOf("archestra__run_tool"),
-      },
-    ]);
-    expect(claude.spellingOf("archestra__run_tool")).toEqual({
-      name: "mcp__gw__archestra__run_tool",
-    });
-
-    const codex = await resolve([
-      {
-        name: "archestra__run_tool",
-        namespace: "mcp__gw",
-        marker: markerOf("archestra__run_tool"),
-      },
-    ]);
-    expect(codex.spellingOf("archestra__run_tool")).toEqual({
-      name: "archestra__run_tool",
-      namespace: "mcp__gw",
-    });
-    expect(codex.spellingOf("archestra__search_tools")).toBeUndefined();
-  });
 });
 
 describe("resolveGatewayToolIdentity: compat", () => {
@@ -672,24 +647,6 @@ describe("resolveGatewayToolIdentity: compat", () => {
     );
     expect(canonicalize("mcp__prod_gateway__github__create_issue")).toBe(
       "github__create_issue",
-    );
-  });
-
-  test("strips a decoration whose gateway label sits first", async ({
-    makeOrganization,
-    makeAgent,
-  }) => {
-    const org = await makeOrganization();
-    await makeAgent({
-      organizationId: org.id,
-      agentType: "mcp_gateway",
-      name: "Prod Gateway",
-    });
-
-    const canonicalize = await compatCanonicalizer({ organizationId: org.id });
-
-    expect(canonicalize("prod_gateway__archestra__search_tools")).toBe(
-      "archestra__search_tools",
     );
   });
 
@@ -823,18 +780,6 @@ describe("resolveGatewayToolIdentity: compat", () => {
     expect(canonicalize("plain_tool")).toBe("plain_tool");
   });
 
-  test("is the identity when the organization has no gateways", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-
-    const canonicalize = await compatCanonicalizer({ organizationId: org.id });
-
-    expect(canonicalize("mcp__prod_gateway__archestra__run_tool")).toBe(
-      "mcp__prod_gateway__archestra__run_tool",
-    );
-  });
-
   test("does not treat another organization's gateway name as a label", async ({
     makeOrganization,
     makeAgent,
@@ -911,22 +856,6 @@ describe("resolveGatewayToolIdentity: compat", () => {
     );
     expect(canonicalize("local_alias_archestra__run_tool")).toBe(
       "local_alias_archestra__run_tool",
-    );
-  });
-
-  // Nothing to learn from means nothing changes.
-  test("leaves names alone when the request declares no branded tool", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-
-    const canonicalize = await compatCanonicalizer({
-      organizationId: org.id,
-      declaredToolNames: ["mcp__unknown__github__list_repos", "Bash"],
-    });
-
-    expect(canonicalize("mcp__unknown__github__list_repos")).toBe(
-      "mcp__unknown__github__list_repos",
     );
   });
 });

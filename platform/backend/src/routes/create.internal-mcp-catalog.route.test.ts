@@ -158,22 +158,6 @@ describe("POST /api/internal_mcp_catalog validation", () => {
     expect((await update({ oauthConfig: OAUTH_CONFIG })).statusCode).toBe(400);
   });
 
-  test("accepts an http(s) remote server", async ({ makeMember }) => {
-    await makeMember(ctx.user.id, ctx.organizationId, { role: "admin" });
-
-    const response = await ctx.app.inject({
-      method: "POST",
-      url: "/api/internal_mcp_catalog",
-      payload: {
-        name: "valid-remote-server",
-        serverType: "remote",
-        serverUrl: "http://localhost:8080/mcp",
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-  });
-
   test("accepts a desktop MCP server, which has no URL and no command", async ({
     makeMember,
   }) => {

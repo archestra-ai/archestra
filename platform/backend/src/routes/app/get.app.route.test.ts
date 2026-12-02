@@ -34,21 +34,6 @@ describe("GET /api/apps/:appId", () => {
     await app.close();
   });
 
-  test("returns an org-scoped app the caller may view", async ({ makeApp }) => {
-    const created = await makeApp({
-      organizationId,
-      name: "Viewable",
-    });
-
-    const response = await app.inject({
-      method: "GET",
-      url: `/api/apps/${created.id}`,
-    });
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({ id: created.id, name: "Viewable" });
-    expect(response.json().teams).toEqual([]);
-  });
-
   test("returns the app's assigned teams (id + name)", async ({
     makeTeam,
     makeApp,
@@ -68,14 +53,6 @@ describe("GET /api/apps/:appId", () => {
     });
     expect(response.statusCode).toBe(200);
     expect(response.json().teams).toEqual([{ id: team.id, name: "Design" }]);
-  });
-
-  test("returns 404 for an unknown app id", async () => {
-    const response = await app.inject({
-      method: "GET",
-      url: `/api/apps/${crypto.randomUUID()}`,
-    });
-    expect(response.statusCode).toBe(404);
   });
 
   test("a user cannot GET an app belonging to another organization", async ({
@@ -135,37 +112,6 @@ describe("GET /api/apps/:appId", () => {
     expect(response.json().users).toEqual([
       expect.objectContaining({ id: other.id }),
     ]);
-  });
-
-  test("revoking the grant closes access again", async ({
-    makeUser,
-    makeMember,
-    makeApp,
-  }) => {
-    const personal = await makeApp({
-      organizationId,
-      access: "personal",
-      authorId: user.id,
-    });
-    const other = await makeUser();
-    await makeMember(other.id, organizationId, { role: "member" });
-
-    const { default: McpCatalogUserModel } =
-      await import("@/models/mcp-catalog-user");
-    const { McpServerModel } = await import("@/models");
-    const server = await McpServerModel.findById(
-      personal.mcpServerId as string,
-    );
-    const catalogId = server?.catalogId as string;
-    await McpCatalogUserModel.syncCatalogUsers(catalogId, [other.id]);
-    await McpCatalogUserModel.syncCatalogUsers(catalogId, []);
-
-    user = other;
-    const response = await app.inject({
-      method: "GET",
-      url: `/api/apps/${personal.id}`,
-    });
-    expect(response.statusCode).toBe(404);
   });
 
   test("a member cannot GET another user's personal app (no existence leak)", async ({

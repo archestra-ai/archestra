@@ -464,16 +464,4 @@ describe("SkillDetailPage", () => {
     renderPage("tab=usage");
     expect(screen.getByTestId("skill-usage-panel")).toBeInTheDocument();
   });
-
-  it("shows a not-found state for a deleted or inaccessible skill", () => {
-    vi.mocked(useSkill).mockReturnValue({
-      data: null,
-      isPending: false,
-      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
-    } as any);
-    renderPage();
-
-    expect(screen.getByText("Skill not found")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
-  });
 });

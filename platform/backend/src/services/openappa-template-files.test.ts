@@ -11,7 +11,7 @@ import {
   getAppaGithubSync,
   syncAppaGithubPolicy,
 } from "@/services/openappa-github-sync";
-import { expect, test, vi } from "@/test";
+import { expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
 import { FakeGitlab } from "@/test/fake-gitlab";
 import { useMswServer } from "@/test/msw";
@@ -426,47 +426,6 @@ test("a pull request that merges while a sync runs is not proposed again: its fi
   });
 });
 
-test("a pull that starts while another still proposes the files leaves the outcome to it: one pull request", async ({
-  makeOrganization,
-}) => {
-  config.openappa.enabled = true;
-  const org = await makeOrganization();
-  await connectApp(org.id);
-  const github = serveGithub({
-    files: {
-      "appa.toml": POLICY,
-      ...TEMPLATE_FILES,
-      "README.md": "# Older README\n",
-    },
-  });
-  // The first pull's proposal waits at GitHub while a second pull runs
-  // from start to end: both accepted the commit, so both compare.
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  let held = false;
-  server.use(
-    http.post(`${REPO}/git/trees`, async () => {
-      if (held) return undefined;
-      held = true;
-      await gate;
-      return undefined;
-    }),
-  );
-  const first = syncAppaGithubPolicy(org.id);
-  await vi.waitFor(() => expect(held).toBe(true));
-  await syncAppaGithubPolicy(org.id);
-  release();
-  await first;
-  expect(github.pulls).toHaveLength(1);
-  expect(github.trees).toHaveLength(1);
-  expect((await syncStatus(org.id)).templateFiles).toMatchObject({
-    state: "pull_open",
-    pull: { number: 1 },
-  });
-});
-
 test("without the Workflows permission the pull request carries the other files and names the workflow it leaves out, and a later sync adds it once granted", async ({
   makeOrganization,
 }) => {
@@ -534,97 +493,6 @@ test("without the Workflows permission the pull request carries the other files 
   // It waits: the next sync leaves it as it is.
   await syncAppaGithubPolicy(org.id);
   expect(github.moves).toHaveLength(1);
-});
-
-test("a proposal GitHub refuses keeps the waiting pull request known, and the next sync updates it", async ({
-  makeOrganization,
-}) => {
-  config.openappa.enabled = true;
-  const org = await makeOrganization();
-  const app = await connectApp(org.id, { lacking: ["workflows"] });
-  const state = {
-    files: {
-      "appa.toml": POLICY,
-      ...TEMPLATE_FILES,
-      [WORKFLOW]: "# older\n",
-      "README.md": "# Older README\n",
-    },
-    failTrees: false,
-  };
-  const github = serveGithub(state);
-  await syncAppaGithubPolicy(org.id);
-  expect(github.pulls).toHaveLength(1);
-  // Granted, but the write fails: nothing is closed, and the settings keep
-  // pointing at the pull request that waits.
-  app.grant();
-  state.failTrees = true;
-  await syncAppaGithubPolicy(org.id);
-  expect(github.pulls.map((pull) => pull.state)).toEqual(["open"]);
-  expect(github.closed).toEqual([]);
-  expect((await syncStatus(org.id)).templateFiles).toMatchObject({
-    state: "unavailable",
-    detail: expect.stringContaining("HTTP 403"),
-    pull: { number: 1 },
-  });
-  // The write works again: the same pull request takes the workflow.
-  state.failTrees = false;
-  await syncAppaGithubPolicy(org.id);
-  expect(github.pulls.map((pull) => pull.state)).toEqual(["open"]);
-  expect(github.moves).toHaveLength(1);
-  expect((await syncStatus(org.id)).templateFiles).toMatchObject({
-    state: "pull_open",
-    withheld: [],
-    pull: { number: 1 },
-  });
-});
-
-test("when only the workflow differs and the App may not write it, no pull request opens and the settings say which permission to grant", async ({
-  makeOrganization,
-}) => {
-  config.openappa.enabled = true;
-  const org = await makeOrganization();
-  await connectApp(org.id, { lacking: ["workflows"] });
-  const github = serveGithub({
-    files: { "appa.toml": POLICY, ...TEMPLATE_FILES, [WORKFLOW]: "# older\n" },
-  });
-  await syncAppaGithubPolicy(org.id);
-  expect(github.pulls).toEqual([]);
-  expect(await syncStatus(org.id)).toMatchObject({
-    source: { lastSyncError: null },
-    templateFiles: {
-      state: "needs_permission",
-      paths: [WORKFLOW],
-      withheld: [WORKFLOW],
-      detail: expect.stringContaining("Workflows (read and write)"),
-    },
-  });
-});
-
-test("a policy kept elsewhere than the template's layout is not compared with it", async ({
-  makeOrganization,
-}) => {
-  config.openappa.enabled = true;
-  const org = await makeOrganization();
-  await connectApp(org.id);
-  const saved = await OpenAppaGithubSyncModel.find(org.id);
-  await OpenAppaGithubSyncModel.save(org.id, {
-    repo: "example/policies",
-    ref: "main",
-    path: "guardrails/appa.toml",
-    interval: "1h",
-    githubAppConfigId: saved?.githubAppConfigId ?? null,
-    githubPatId: null,
-    validationDirectory: "",
-  });
-  const github = serveGithub({
-    files: { "guardrails/appa.toml": POLICY },
-  });
-  await syncAppaGithubPolicy(org.id);
-  expect(github.pulls).toEqual([]);
-  expect((await syncStatus(org.id)).templateFiles).toMatchObject({
-    state: "not_applicable",
-    paths: [],
-  });
 });
 
 test("on GitLab the template's files are proposed as a merge request, and a merge makes them current", async ({

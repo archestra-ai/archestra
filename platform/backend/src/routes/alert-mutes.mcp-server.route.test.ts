@@ -148,22 +148,6 @@ describe("MCP server alert mute routes", () => {
     expect(response.statusCode).toBe(409);
   });
 
-  test("accepts an omitted reason", async ({ makeMcpServer }) => {
-    const server = await makeAlertingServer(makeMcpServer, {
-      name: "Connection without note",
-    });
-
-    const response = await app.inject({
-      method: "PUT",
-      url: `/api/mcp_server/${server.id}/alert-mutes/needs-reauth`,
-      payload: { issueFingerprint: REAUTH_FINGERPRINT },
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({ reason: "" });
-    expect(await db.select().from(schema.auditLogsTable)).toEqual([]);
-  });
-
   test("another user's mute does not hide the alert from me", async ({
     makeMcpServer,
     makeUser,

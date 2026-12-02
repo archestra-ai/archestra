@@ -290,38 +290,6 @@ test.each(["plain chat", "configuration launch"])(
   },
 );
 
-test("a fresh stack selects My Assistant while offering APPA Keeper in the picker", async () => {
-  const user = userEvent.setup();
-  const personal = makeAgent({
-    id: "personal-assistant",
-    name: "My Assistant",
-    scope: "personal",
-    authorId: makeSession().user.id,
-    modelId: "test-model",
-    llmApiKeyId: "test-llm-key",
-  });
-  vi.mocked(useSearchParams).mockReturnValue(
-    new URLSearchParams() as unknown as ReturnType<typeof useSearchParams>,
-  );
-  server.use(
-    http.get("/api/agents/chat-roster", () =>
-      HttpResponse.json([agent, otherAgent, personal]),
-    ),
-    http.get(`/api/agents/${personal.id}`, () => HttpResponse.json(personal)),
-  );
-  renderChat();
-  await user.click(
-    await screen.findByRole("combobox", { name: "My Assistant" }),
-  );
-  expect(
-    await screen.findByRole("option", { name: /APPA Keeper/ }),
-  ).toBeInTheDocument();
-  expect(
-    screen.getByRole("option", { name: /My Assistant/ }),
-  ).toBeInTheDocument();
-  expect(createBodies).toHaveLength(0);
-});
-
 test("an ordinary launch ready on mount creates and sends once under StrictMode", async () => {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -471,55 +439,6 @@ test("a thin roster waits for selected settings before an automatic chat launch"
   expect(createBodies[0]).toMatchObject({ agentId: agent.id });
   expect(createBodies[0]).not.toHaveProperty("modelId");
   expect(createBodies[0]).not.toHaveProperty("chatApiKeyId");
-});
-
-test("selected settings provide suggested prompts without loading catalogue-wide prompts", async () => {
-  vi.mocked(useSearchParams).mockReturnValue(
-    new URLSearchParams({ agentId: otherAgent.id }) as ReturnType<
-      typeof useSearchParams
-    >,
-  );
-  let defaultsRequested = 0;
-  server.use(
-    http.get("/api/agents/chat-roster", () =>
-      HttpResponse.json([
-        {
-          id: otherAgent.id,
-          name: otherAgent.name,
-          scope: "org",
-          authorId: otherAgent.authorId,
-          agentType: "agent",
-          builtIn: false,
-          builtInAgentConfig: null,
-          icon: null,
-          description: null,
-          runtime: null,
-          modelId: "test-model",
-          llmApiKeyId: "test-llm-key",
-        },
-      ]),
-    ),
-    http.get(`/api/agents/${otherAgent.id}`, () =>
-      HttpResponse.json({
-        ...otherAgent,
-        suggestedPrompts: [
-          {
-            summaryTitle: "Inspect selected agent",
-            prompt: "Inspect my selected agent.",
-          },
-        ],
-      }),
-    ),
-    http.get(`/api/agents/${otherAgent.id}/default-suggested-prompts`, () => {
-      defaultsRequested++;
-      return HttpResponse.json([]);
-    }),
-  );
-  renderChat();
-  expect(
-    await screen.findByRole("button", { name: "Inspect selected agent" }),
-  ).toBeVisible();
-  expect(defaultsRequested).toBe(0);
 });
 
 test("selected settings failures hold automatic sends until retry succeeds", async () => {

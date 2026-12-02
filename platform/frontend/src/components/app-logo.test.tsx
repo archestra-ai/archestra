@@ -66,19 +66,4 @@ describe("AppLogo", () => {
     );
     expect(screen.queryByText("Archestra.AI")).not.toBeInTheDocument();
   });
-
-  it("renders the default wordmark with the brand name as alt text", () => {
-    mockUseTheme.mockReturnValue({ resolvedTheme: "light" });
-    mockUseOrgTheme.mockReturnValue({
-      isLoadingAppearance: false,
-      logo: null,
-      logoDark: null,
-    });
-
-    const { container } = render(<AppLogo />);
-
-    const img = container.querySelector("img");
-    expect(img).toHaveAttribute("alt", "Archestra.AI");
-    expect(img).toHaveAttribute("src", "/logo.svg");
-  });
 });

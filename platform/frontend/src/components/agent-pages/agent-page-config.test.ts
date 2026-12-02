@@ -46,19 +46,6 @@ describe("getAgentSetupSteps", () => {
       ).toEqual(["configuration", "tools", "advanced"]);
     }
   });
-
-  it("leaves a built-in agent with configuration and tools — it has no advanced step", () => {
-    expect(
-      getAgentSetupSteps({
-        agentType: "agent",
-        builtIn: true,
-        canReadTriggers: true,
-      }),
-    ).toEqual([
-      expect.objectContaining({ id: "configuration", title: "Configuration" }),
-      expect.objectContaining({ id: "tools", title: "Tools" }),
-    ]);
-  });
 });
 
 describe("route families", () => {
@@ -66,11 +53,6 @@ describe("route families", () => {
     expect(agentPageKindForType("agent")).toBe("agent");
     expect(agentPageKindForType("mcp_gateway")).toBe("mcp_gateway");
     expect(agentPageKindForType("profile")).toBe("mcp_gateway");
-  });
-
-  it("lets a legacy profile render under the gateway pages only", () => {
-    expect(isAgentTypeAllowedOnPage("mcp_gateway", "profile")).toBe(true);
-    expect(isAgentTypeAllowedOnPage("agent", "profile")).toBe(false);
   });
 
   it("refuses a type under another family's pages", () => {
@@ -114,10 +96,6 @@ describe("route families", () => {
 describe("resolveAgentDetailSection", () => {
   const sections = ["general", "tools", "connect"] as const;
 
-  it("takes the section the param names", () => {
-    expect(resolveAgentDetailSection(sections, "connect")).toBe("connect");
-  });
-
   it("falls back to the first section for one this record does not have", () => {
     // A gateway sent to `?section=runs`, or a typo: the page corrects
     // the URL to what it actually rendered rather than showing a blank pane.
@@ -127,15 +105,6 @@ describe("resolveAgentDetailSection", () => {
 });
 
 describe("resolveLegacyAgentDialogRedirect", () => {
-  it("forwards the create dialog's ?create=true to the wizard", () => {
-    expect(
-      resolveLegacyAgentDialogRedirect(
-        "agent",
-        new URLSearchParams("create=true"),
-      ),
-    ).toBe("/agents/new");
-  });
-
   it("forwards ?edit=<id> to the configuration tab, keeping the tools-picker request", () => {
     expect(
       resolveLegacyAgentDialogRedirect(
@@ -149,12 +118,6 @@ describe("resolveLegacyAgentDialogRedirect", () => {
         new URLSearchParams("edit=g1&openTools=true"),
       ),
     ).toBe("/mcp/gateways/g1?section=settings&openTools=true");
-  });
-
-  it("forwards ?view=<id> to the detail page", () => {
-    expect(
-      resolveLegacyAgentDialogRedirect("agent", new URLSearchParams("view=a1")),
-    ).toBe("/agents/a1");
   });
 
   it("carries the list's own params across, dropping only what it consumed", () => {

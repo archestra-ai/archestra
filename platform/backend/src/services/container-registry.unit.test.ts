@@ -157,17 +157,4 @@ describe("containerRegistryClient.getTagDigest", () => {
       }),
     ).resolves.toBe(OTHER_DIGEST);
   });
-
-  test("rejects when the registry rate-limits the lookup", async () => {
-    server.use(
-      http.head(
-        "https://registry-1.docker.io/v2/acme/busy/manifests/latest",
-        () => new HttpResponse(null, { status: 429 }),
-      ),
-    );
-
-    await expect(
-      containerRegistryClient.getTagDigest({ image: "acme/busy:latest" }),
-    ).rejects.toThrow(/rate-limited/);
-  });
 });

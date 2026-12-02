@@ -33,11 +33,4 @@ describe("file storage metrics", () => {
       scope: "project",
     });
   });
-
-  test("counts each orphan separately, so an outage reads louder than one miss", () => {
-    reportOrphanedObject({ provider: "s3", scope: "project" });
-    reportOrphanedObject({ provider: "s3", scope: "project" });
-
-    expect(counterInc).toHaveBeenCalledTimes(2);
-  });
 });

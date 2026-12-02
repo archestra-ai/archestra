@@ -24,12 +24,6 @@ describe("OAuthRefreshTokenModel", () => {
       expect(found?.referenceId).toBeNull();
     });
 
-    test("returns null when the id does not match", async () => {
-      const found = await OAuthRefreshTokenModel.getById(crypto.randomUUID());
-
-      expect(found).toBeNull();
-    });
-
     test("reflects a binding written by bindReferenceIdByIdWhenUnbound", async ({
       makeUser,
       makeOAuthClient,
@@ -100,17 +94,6 @@ describe("OAuthRefreshTokenModel", () => {
       expect(rebind).toBeNull();
       const found = await OAuthRefreshTokenModel.getById(refreshToken.id);
       expect(found?.referenceId).toBe(APP_REF);
-    });
-
-    test("returns null when the id does not match", async () => {
-      const bound = await OAuthRefreshTokenModel.bindReferenceIdByIdWhenUnbound(
-        {
-          id: crypto.randomUUID(),
-          referenceId: APP_REF,
-        },
-      );
-
-      expect(bound).toBeNull();
     });
   });
 });

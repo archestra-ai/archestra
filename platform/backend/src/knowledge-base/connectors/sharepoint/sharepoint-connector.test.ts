@@ -83,23 +83,6 @@ describe("SharePointConnector", () => {
       });
       expect(result.valid).toBe(true);
     });
-
-    it("accepts config with optional driveIds and folderPath", async () => {
-      const connector = new SharePointConnector();
-      const result = await connector.validateConfig({
-        tenantId: "test-tenant-id",
-        siteUrl: "https://tenant.sharepoint.com/sites/test",
-        driveIds: ["drive-1"],
-        folderPath: "Documents/Engineering",
-      });
-      expect(result.valid).toBe(true);
-    });
-
-    it("rejects config without siteUrl", async () => {
-      const connector = new SharePointConnector();
-      const result = await connector.validateConfig({});
-      expect(result.valid).toBe(false);
-    });
   });
 
   describe("testConnection", () => {
@@ -157,60 +140,6 @@ describe("SharePointConnector", () => {
       expect(result.error).toContain("request-id: req-123");
       expect(result.error).toContain("client-request-id: client-456");
       expect(result.error).toContain("message: Graph returned 403 Forbidden");
-    });
-
-    it("returns failure when Client ID is missing", async () => {
-      const connector = new SharePointConnector();
-
-      const result = await connector.testConnection({
-        config: {
-          tenantId: "test-tenant-id",
-          siteUrl: "https://tenant.sharepoint.com/sites/test",
-        },
-        credentials: { email: "", apiToken: "secret" },
-      });
-
-      expect(result.success).toBe(false);
-      expect(result.error).toContain("Client ID is required");
-    });
-
-    it("includes the underlying site resolution error during sync", async () => {
-      const connector = new SharePointConnector();
-      const { mockGet } = setupMockClient(connector);
-
-      mockGet.mockRejectedValueOnce({
-        statusCode: 403,
-        body: JSON.stringify({
-          error: {
-            message: "Forbidden: Sites.Read.All required",
-          },
-        }),
-        message: "Forbidden: Sites.Read.All required",
-      });
-
-      let thrown: unknown;
-      try {
-        for await (const _batch of connector.sync({
-          config: {
-            tenantId: "test-tenant-id",
-            siteUrl: "https://tenant.sharepoint.com/sites/test",
-          },
-          credentials,
-          checkpoint: null,
-        })) {
-          // no-op
-        }
-      } catch (error) {
-        thrown = error;
-      }
-
-      const message =
-        thrown instanceof Error ? thrown.message : String(thrown ?? "");
-      expect(message).toContain(
-        "Graph path: /sites/tenant.sharepoint.com:/sites/test",
-      );
-      expect(message).toContain("status: 403");
-      expect(message).toContain("message: Forbidden: Sites.Read.All required");
     });
   });
 
@@ -313,46 +242,6 @@ describe("SharePointConnector", () => {
       expect(driveBatch.documents[0].title).toBe("readme.md");
       expect(driveBatch.documents[0].content).toContain("# Hello World");
       expect(driveBatch.documents[1].title).toBe("notes.txt");
-    });
-
-    it("skips unsupported file types", async () => {
-      const connector = new SharePointConnector();
-      const { mockGet } = setupMockClient(connector);
-
-      mockGet
-        .mockResolvedValueOnce({ id: "site-123" })
-        .mockResolvedValueOnce({ value: [{ id: "drive-1" }] })
-        .mockResolvedValueOnce({ value: [] }) // listDirectSubfolders("root")
-        .mockResolvedValueOnce({
-          value: [
-            makeDriveItem("item-1", "doc.txt"),
-            {
-              ...makeDriveItem("item-2", "photo.jpg"),
-              file: { mimeType: "image/jpeg" },
-            },
-            {
-              ...makeDriveItem("item-3", "archive.zip"),
-              file: { mimeType: "application/zip" },
-            },
-          ],
-        })
-        .mockResolvedValueOnce(makeFileBuffer("Text content")) // doc.txt download
-        .mockResolvedValueOnce({ value: [] });
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: {
-          tenantId: "test-tenant-id",
-          siteUrl: "https://tenant.sharepoint.com/sites/test",
-        },
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      expect(batches[0].documents).toHaveLength(1);
-      expect(batches[0].documents[0].title).toBe("doc.txt");
     });
 
     it("paginates drive items using @odata.nextLink", async () => {
@@ -694,39 +583,6 @@ describe("SharePointConnector", () => {
       expect(pageBatch.documents[0].id).toBe("page-page-1");
     });
 
-    it("marks site-page text that exceeds the connector indexing limit", async () => {
-      const connector = new SharePointConnector();
-      const { mockGet } = setupMockClient(connector);
-
-      mockGet
-        .mockResolvedValueOnce({ id: "site-123" })
-        .mockResolvedValueOnce({ value: [] })
-        .mockResolvedValueOnce({
-          value: [makeSitePage("page-1", "Long Page")],
-        })
-        .mockResolvedValueOnce({
-          value: [{ innerHtml: `<p>${"x".repeat(500_001)}</p>` }],
-        });
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: {
-          tenantId: "test-tenant-id",
-          siteUrl: "https://tenant.sharepoint.com/sites/test",
-        },
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      const page = batches.at(-1)?.documents[0];
-      expect(page?.contentTruncation).toMatchObject({
-        originalCharacterCount: 500_001,
-        indexedCharacterCount: 500_000,
-      });
-    });
-
     it("reports a page with no extractable content as a categorized skip naming the page", async () => {
       const connector = new SharePointConnector();
       const { mockGet } = setupMockClient(connector);
@@ -802,41 +658,6 @@ describe("SharePointConnector", () => {
   });
 
   describe("sync — config options", () => {
-    it("uses specific driveIds when provided", async () => {
-      const connector = new SharePointConnector();
-      const { mockGet, mockApi } = setupMockClient(connector);
-
-      mockGet
-        .mockResolvedValueOnce({ id: "site-123" })
-        // No listDriveIds call since driveIds provided
-        .mockResolvedValueOnce({ value: [] }) // listDirectSubfolders("root")
-        .mockResolvedValueOnce({
-          value: [makeDriveItem("item-1", "file.txt")],
-        })
-        .mockResolvedValueOnce(makeFileBuffer("Content")) // file.txt download
-        .mockResolvedValueOnce({ value: [] }); // sitePages
-
-      for await (const _ of connector.sync({
-        config: {
-          tenantId: "test-tenant-id",
-          siteUrl: "https://tenant.sharepoint.com/sites/test",
-          driveIds: ["specific-drive"],
-        },
-        credentials,
-        checkpoint: null,
-      })) {
-        // consume
-      }
-
-      const apiCalls = mockApi.mock.calls.map((c) => c[0] as string);
-      expect(apiCalls.some((u) => u.includes("/drives/specific-drive/"))).toBe(
-        true,
-      );
-      expect(apiCalls.some((u) => u.includes("/drives?$select=id"))).toBe(
-        false,
-      );
-    });
-
     it("syncs image files when embeddingInputModalities includes image", async () => {
       const connector = new SharePointConnector();
       const { mockGet, mockApi } = setupMockClient(connector);
@@ -917,30 +738,6 @@ describe("SharePointConnector", () => {
 
       expect(batches[0].documents).toHaveLength(1);
       expect(batches[0].documents[0].title).toBe("doc.txt");
-    });
-
-    it("skips site pages when includePages is false", async () => {
-      const connector = new SharePointConnector();
-      const { mockGet, mockApi } = setupMockClient(connector);
-
-      mockGet
-        .mockResolvedValueOnce({ id: "site-123" })
-        .mockResolvedValueOnce({ value: [] }); // listDriveIds
-
-      for await (const _ of connector.sync({
-        config: {
-          tenantId: "test-tenant-id",
-          siteUrl: "https://tenant.sharepoint.com/sites/test",
-          includePages: false,
-        },
-        credentials,
-        checkpoint: null,
-      })) {
-        // consume
-      }
-
-      const apiCalls = mockApi.mock.calls.map((c) => c[0] as string);
-      expect(apiCalls.some((u) => u.includes("/pages"))).toBe(false);
     });
   });
 

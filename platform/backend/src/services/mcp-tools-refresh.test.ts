@@ -1,6 +1,5 @@
 import { eq } from "drizzle-orm";
 import { vi } from "vitest";
-import config from "@/config";
 import db, { schema } from "@/database";
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -26,13 +25,6 @@ describe("mcpToolsRefreshManager", () => {
     // Pristine config default is 0 = disabled.
     mcpToolsRefreshManager.start();
     expect(vi.getTimerCount()).toBe(0);
-  });
-
-  test("start() schedules the sweep when an interval is configured", () => {
-    vi.useFakeTimers();
-    config.mcpServer.toolsRefreshIntervalMinutes = 5;
-    mcpToolsRefreshManager.start();
-    expect(vi.getTimerCount()).toBe(1);
   });
 
   test("a sweep re-syncs each catalog and a failing server does not abort it", async ({

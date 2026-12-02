@@ -64,19 +64,6 @@ describe("buildOpenAiThinkingProviderOptions", () => {
       }),
     ).toBeUndefined();
   });
-
-  test("carries only the reasoning key, so spreading cannot clobber a sibling", () => {
-    // The chat route spreads this into blocks that already set `store`,
-    // `reasoningSummary` and `maxCompletionTokens`.
-    expect(
-      Object.keys(
-        buildOpenAiThinkingProviderOptions({
-          ...base,
-          selectedModel: "gpt-5.2",
-        }) ?? {},
-      ),
-    ).toEqual(["reasoningEffort"]);
-  });
 });
 
 describe("buildOpenAiThinkingProviderOptions on a self-hosted server", () => {

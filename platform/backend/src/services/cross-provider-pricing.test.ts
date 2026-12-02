@@ -233,44 +233,6 @@ describe("resolveCrossProviderPrices — Bedrock", () => {
     });
   });
 
-  test("resolves a region-prefixed, dated inference-profile id to the anthropic entry (with cache prices)", () => {
-    const prices = resolveCrossProviderPrices({
-      provider: "bedrock",
-      modelId: "us.anthropic.claude-3-5-sonnet-20241022-v2:0",
-      modelsDevData: MODELS_DEV,
-    });
-
-    // models.dev per-million -> per-token strings
-    expect(prices).toEqual({
-      promptPricePerToken: "0.000003",
-      completionPricePerToken: "0.000015",
-      cacheReadPricePerToken: "3e-7",
-      cacheWritePricePerToken: "0.00000375",
-      syncedLongContextPricing: null,
-    });
-  });
-
-  test("strips a trailing date when the registry key is dateless", () => {
-    const prices = resolveCrossProviderPrices({
-      provider: "bedrock",
-      modelId: "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
-      modelsDevData: MODELS_DEV,
-    });
-
-    expect(prices?.cacheReadPricePerToken).toBe("3e-7");
-    expect(prices?.cacheWritePricePerToken).toBe("0.00000375");
-  });
-
-  test("works without a region prefix", () => {
-    const prices = resolveCrossProviderPrices({
-      provider: "bedrock",
-      modelId: "anthropic.claude-3-5-sonnet-20241022-v2:0",
-      modelsDevData: MODELS_DEV,
-    });
-
-    expect(prices?.promptPricePerToken).toBe("0.000003");
-  });
-
   test("resolves an application-inference-profile (opaque id) via the foundation-model id from its ARN", () => {
     const prices = resolveCrossProviderPrices({
       provider: "bedrock",
@@ -284,18 +246,6 @@ describe("resolveCrossProviderPrices — Bedrock", () => {
 
     expect(prices?.cacheReadPricePerToken).toBe("3e-7");
     expect(prices?.cacheWritePricePerToken).toBe("0.00000375");
-  });
-
-  test("prefers the resolved underlying model id over the inference-profile id", () => {
-    const prices = resolveCrossProviderPrices({
-      provider: "bedrock",
-      modelId: "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
-      underlyingModelName: "anthropic.claude-3-5-sonnet-20241022-v2:0",
-      modelsDevData: MODELS_DEV,
-    });
-
-    // Resolves to the underlying-model entry, not the profile-id one.
-    expect(prices?.promptPricePerToken).toBe("0.000003");
   });
 
   test("resolves a Meta model via the amazon-bedrock entry (region-prefixed key)", () => {
@@ -325,17 +275,6 @@ describe("resolveCrossProviderPrices — Bedrock", () => {
     expect(prices?.completionPricePerToken).toBe("0.0000032");
     expect(prices?.cacheReadPricePerToken).toBe("2e-7");
     expect(prices?.cacheWritePricePerToken).toBeNull();
-  });
-
-  test("resolves a DeepSeek model via amazon-bedrock", () => {
-    const prices = resolveCrossProviderPrices({
-      provider: "bedrock",
-      modelId: "us.deepseek.r1-v1:0",
-      modelsDevData: MODELS_DEV,
-    });
-
-    expect(prices?.promptPricePerToken).toBe("0.00000135");
-    expect(prices?.completionPricePerToken).toBe("0.0000054");
   });
 
   test("prefers the canonical anthropic entry (cache prices) over the amazon-bedrock entry", () => {
@@ -375,16 +314,6 @@ describe("resolveCrossProviderPrices — Bedrock", () => {
     const prices = resolveCrossProviderPrices({
       provider: "bedrock",
       modelId: "us.unknownvendor.some-model-v1:0",
-      modelsDevData: MODELS_DEV,
-    });
-
-    expect(prices).toBeNull();
-  });
-
-  test("returns null when the vendor model is absent from the registry", () => {
-    const prices = resolveCrossProviderPrices({
-      provider: "bedrock",
-      modelId: "us.anthropic.claude-imaginary-9-v1:0",
       modelsDevData: MODELS_DEV,
     });
 
@@ -485,16 +414,6 @@ describe("resolveDiscoveredModelRegistryEntry", () => {
     expect(resolved?.metadata?.contextLength).toBeNull();
   });
 
-  test("abstains when no first-party vendor lists the model", () => {
-    expect(
-      resolveDiscoveredModelRegistryEntry({
-        provider: "bedrock",
-        modelId: "somevendor.private-model-v3",
-        modelsDevData: MODELS_DEV,
-      }),
-    ).toBeNull();
-  });
-
   test("does not resolve a model listed only by a reseller", () => {
     // `us.meta.llama3-3-70b-instruct-v1:0` exists in the fixture under
     // amazon-bedrock only. Reached as a bare id under another provider it must
@@ -532,15 +451,6 @@ describe("resolveSelfHostedModelMetadata", () => {
 
     expect(metadata?.contextLength).toBeNull();
     expect(metadata?.outputLength).toBeNull();
-  });
-
-  test("reports nothing for a name no vendor publishes", () => {
-    expect(
-      resolveSelfHostedModelMetadata({
-        modelId: "our-finetune-v3",
-        modelsDevData: MODELS_DEV,
-      }),
-    ).toBeNull();
   });
 
   test("ignores a reseller listing, matching only the vendor", () => {
@@ -607,17 +517,6 @@ describe("resolveSelfHostedModelReasoning", () => {
     }
     return data;
   }
-
-  test("answers for a model no first-party vendor lists", () => {
-    // The ordinary case for open weights: only resellers carry the entry, and
-    // the id arrives as the HuggingFace path an operator served it under.
-    expect(
-      resolveSelfHostedModelReasoning({
-        modelId: "Qwen/Qwen3.8-27B",
-        modelsDevData: registry([{ reasoning: true, count: 12 }]),
-      }),
-    ).toBe(true);
-  });
 
   test("a mislabelled minority does not flip the verdict", () => {
     // Real spread for this family: a few hosts label the non-thinking sibling

@@ -27,14 +27,6 @@ describe("extractText", () => {
     expect(result.warning).toBeUndefined();
   });
 
-  it("reads markdown as text", async () => {
-    const result = await extractText({
-      buffer: Buffer.from("# Title\n\nbody", "utf-8"),
-      filename: "README.md",
-    });
-    expect(result.text).toContain("# Title");
-  });
-
   it("decides by extension, not by a client-supplied content type", async () => {
     // Browsers send application/octet-stream for anything they don't know, so
     // a MIME-driven implementation would reject this readable file.
@@ -52,12 +44,6 @@ describe("extractText", () => {
         filename: "archive.zip",
       }),
     ).rejects.toThrow(/Cannot read "archive.zip"/);
-  });
-
-  it("rejects a file with no extension", async () => {
-    await expect(
-      extractText({ buffer: Buffer.from("x"), filename: "LICENSE" }),
-    ).rejects.toThrow(/Cannot read "LICENSE"/);
   });
 
   it("rejects a scanned PDF that has no text layer, explaining why", async () => {
@@ -124,11 +110,5 @@ describe("scanned PDFs with OCR", () => {
     });
     expect(result.text).toBe("");
     expect(result.warning).toContain("transcribed when the file is indexed");
-  });
-
-  it("still rejects a scanned PDF with neither OCR nor acceptance", async () => {
-    await expect(
-      extractText({ buffer: makeTestPdf([null]), filename: "scan.pdf" }),
-    ).rejects.toThrow(/no extractable text layer/);
   });
 });

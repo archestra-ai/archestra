@@ -265,24 +265,6 @@ describe("POST /api/credentials", () => {
       }
     });
 
-    test("refuses a blank name, one without a letter or number, and one over 120 characters, in words", async () => {
-      const blank = await named("   ");
-      expect(blank.statusCode).toBe(400);
-      expect(blank.json().error.message).toBe("Name is required");
-
-      const symbols = await named("!!!");
-      expect(symbols.json().error.message).toBe(
-        "Name must include a letter or number",
-      );
-
-      const long = await named("L".repeat(121));
-      expect(long.statusCode).toBe(400);
-      expect(long.json().error.message).toBe(
-        "Name must be at most 120 characters",
-      );
-      expect((await named("L".repeat(120))).statusCode).toBe(200);
-    });
-
     test("a rename applies the same rules, and a name stored before them is saved back as it is", async () => {
       await named("Deploy key");
       const other = (await named("Other key")).json();

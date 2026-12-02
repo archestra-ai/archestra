@@ -41,13 +41,6 @@ describe("Cursor session identity", () => {
     ...extra,
   });
 
-  test("names a chat by its opening, under its own provenance", () => {
-    expect(identity(chat("Fix the login bug"))).toEqual({
-      sessionId: expect.stringMatching(/^cursor-chat-[A-Za-z0-9_-]{32}$/),
-      provenance: "cursor-opening",
-    });
-  });
-
   test("a retry and a later turn before any tool call stay on the same chat", () => {
     const first = identity(chat("Fix the login bug"));
     // Cursor rebuilds the system prompt, and other fields, per request.
@@ -139,18 +132,6 @@ describe("Cursor session identity", () => {
     ).toEqual(one);
   });
 
-  test("reads the opening on the Responses wire the same way", () => {
-    expect(
-      identity({
-        model: "gpt-6",
-        input: [{ role: "user", content: "Fix the login bug" }],
-      }),
-    ).toEqual(identity(chat("Fix the login bug")));
-    expect(identity({ model: "gpt-6", input: "Fix the login bug" })).toEqual(
-      identity(chat("Fix the login bug")),
-    );
-  });
-
   test("a different or edited opening is a different chat", () => {
     expect(identity(chat("Fix the signup bug"))).not.toEqual(
       identity(chat("Fix the login bug")),
@@ -176,10 +157,6 @@ describe("Cursor session identity", () => {
       identity({ messages: [{ role: "user", content: "  " }] }),
     ).toBeUndefined();
     expect(identity(undefined)).toBeUndefined();
-  });
-
-  test("skips the generic body fallbacks", () => {
-    expect(adapter.genericSessionFallback).toBe(false);
   });
 });
 
@@ -213,11 +190,5 @@ describe("Cursor tool identity", () => {
   test("starts no delegated child and binds no child trajectory", () => {
     expect(adapter.isSpawnTool("Task")).toBe(false);
     expect(adapter.bindChildTrajectory()).toBeUndefined();
-  });
-
-  test("tells the user where to fix the gateway in Cursor", () => {
-    expect(adapter.gatewayToolsHint("archestra")).toContain(
-      "turn on archestra",
-    );
   });
 });

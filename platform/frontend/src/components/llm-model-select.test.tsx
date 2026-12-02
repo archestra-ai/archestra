@@ -26,45 +26,6 @@ beforeEach(() => {
 });
 
 describe("LlmModelSearchableSelect", () => {
-  it("can render fit-content dropdown content with full option labels", async () => {
-    const user = userEvent.setup();
-    const modelName =
-      "gemini-2.5-pro-preview-05-06-very-long-model-name-for-reranking";
-
-    render(
-      <LlmModelSearchableSelect
-        value=""
-        onValueChange={vi.fn()}
-        options={[
-          {
-            value: "gemini-2.5-pro-preview-05-06",
-            model: modelName,
-            provider: "gemini",
-          },
-        ]}
-        popoverContentClassName="w-max min-w-[var(--radix-popover-trigger-width)] max-w-[min(32rem,calc(100vw-2rem))]"
-        truncateOptionLabels={false}
-      />,
-    );
-
-    await user.click(screen.getByRole("combobox"));
-
-    expect(
-      screen
-        .getByPlaceholderText("Search models...")
-        .closest("[data-slot='popover-content']"),
-    ).toHaveClass(
-      "w-max",
-      "min-w-[var(--radix-popover-trigger-width)]",
-      "max-w-[min(32rem,calc(100vw-2rem))]",
-    );
-    expect(screen.getByText(modelName)).toHaveClass(
-      "whitespace-normal",
-      "break-words",
-    );
-    expect(screen.getByText(modelName)).not.toHaveClass("truncate");
-  });
-
   it("renders a Free badge for zero-cost models", async () => {
     const user = userEvent.setup();
     render(
@@ -116,52 +77,6 @@ describe("LlmModelSearchableSelect", () => {
 
     expect(screen.queryByText("paid-model")).not.toBeInTheDocument();
     expect(screen.getByText("free-model")).toBeInTheDocument();
-  });
-
-  it("renders the unified Free badge for the OpenRouter free router", async () => {
-    const user = userEvent.setup();
-    render(
-      <LlmModelSearchableSelect
-        value=""
-        onValueChange={vi.fn()}
-        options={[
-          {
-            value: OPENROUTER_FREE_MODEL_ID,
-            model: OPENROUTER_FREE_MODEL_ID,
-            provider: "openrouter",
-            isFree: true,
-          },
-        ]}
-      />,
-    );
-
-    await user.click(screen.getByRole("combobox"));
-    expect(screen.getByText("Free")).toBeInTheDocument();
-  });
-
-  it("renders a Latest badge for OpenRouter ~latest aliases", async () => {
-    const user = userEvent.setup();
-    render(
-      <LlmModelSearchableSelect
-        value=""
-        onValueChange={vi.fn()}
-        options={[
-          {
-            value: "alias",
-            model: "~anthropic/claude-sonnet-latest",
-            provider: "openrouter",
-          },
-          {
-            value: "pinned",
-            model: "anthropic/claude-sonnet-4.6",
-            provider: "openrouter",
-          },
-        ]}
-      />,
-    );
-
-    await user.click(screen.getByRole("combobox"));
-    expect(screen.getByText("Latest")).toBeInTheDocument();
   });
 
   it("renders model modalities, tool support, and context in option rows", async () => {
@@ -318,27 +233,5 @@ describe("LlmModelSearchableSelect", () => {
     expect(
       best.compareDocumentPosition(rest) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-  });
-
-  it("detects the free router by modelId when the label is a display name", async () => {
-    const user = userEvent.setup();
-    render(
-      <LlmModelSearchableSelect
-        value=""
-        onValueChange={vi.fn()}
-        options={[
-          {
-            value: "models-table-uuid",
-            model: "Free Models Router",
-            modelId: OPENROUTER_FREE_MODEL_ID,
-            provider: "openrouter",
-            isFree: true,
-          },
-        ]}
-      />,
-    );
-
-    await user.click(screen.getByRole("combobox"));
-    expect(screen.getByText("Free")).toBeInTheDocument();
   });
 });

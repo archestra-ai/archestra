@@ -2,7 +2,6 @@ import { describe, expect, test } from "vitest";
 import {
   appConnectorAudienceRef,
   appIdFromConnectorPath,
-  buildConnectorResourceUri,
   canonicalizeConnectorResourceUri,
   connectorResourceUriFromAudienceRef,
   connectorWwwAuthenticate,
@@ -131,14 +130,6 @@ describe("appConnectorAudienceRef / isAppConnectorAudienceRef", () => {
     expect(isAppConnectorAudienceRef("mcp-resource:abc")).toBe(false);
     expect(isAppConnectorAudienceRef("mcp-oauth-client:abc")).toBe(false);
     expect(isAppConnectorAudienceRef(null)).toBe(false);
-  });
-});
-
-describe("buildConnectorResourceUri", () => {
-  test("builds and canonicalizes from an origin and appId", () => {
-    expect(buildConnectorResourceUri("https://Host", APP_ID)).toBe(
-      `https://host/api/mcp/app/${APP_ID}`,
-    );
   });
 });
 

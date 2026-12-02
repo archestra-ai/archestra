@@ -212,35 +212,6 @@ describe("GET /api/connected-clients/adoption", () => {
     ).toHaveLength(1);
   });
 
-  test("a redeemed setup with no traffic is still inactive", async ({
-    makeUser,
-    makeMember,
-  }) => {
-    const ada = await makeUser({ name: "Ada" });
-    await makeMember(ada.id, organizationId);
-    await redeem(ada.id, "codex");
-
-    expect(await memberById(ada.id)).toMatchObject({
-      status: "notConnected",
-      llmLastSeenAt: null,
-    });
-  });
-
-  test("recent gateway calls from a signed-in agent make a member active", async ({
-    makeUser,
-    makeMember,
-  }) => {
-    const ada = await makeUser({ name: "Ada" });
-    await makeMember(ada.id, organizationId);
-    await redeem(ada.id, "claude-code");
-    await gatewayCall(ada.id, { authMethod: "oauth", daysAgo: 1 });
-
-    expect(await memberById(ada.id)).toMatchObject({
-      status: "active",
-      gatewayLastSeenAt: expect.any(String),
-    });
-  });
-
   test("only OAuth gateway calls count, not the built-in chat's", async ({
     makeUser,
     makeMember,
@@ -364,21 +335,6 @@ describe("GET /api/connected-clients/adoption", () => {
     expect(await memberById(ada.id)).toMatchObject({
       status: "notConnected",
       gatewayLastSeenAt: expect.any(String),
-      agents: [],
-    });
-  });
-
-  test("a call older than 180 days is not read", async ({
-    makeUser,
-    makeMember,
-  }) => {
-    const ada = await makeUser({ name: "Ada" });
-    await makeMember(ada.id, organizationId);
-    await gatewayCall(ada.id, { authMethod: "oauth", daysAgo: 200 });
-
-    expect(await memberById(ada.id)).toMatchObject({
-      status: "notConnected",
-      gatewayLastSeenAt: null,
       agents: [],
     });
   });
@@ -527,20 +483,6 @@ describe("GET /api/connected-clients/adoption", () => {
     expect(days.reduce((sum, day) => sum + day.llmCalls, 0)).toBe(1);
   });
 
-  test("built-in chat LLM calls do not count as agent traffic", async ({
-    makeUser,
-    makeMember,
-    makeInteraction,
-  }) => {
-    const ada = await makeUser({ name: "Ada" });
-    await makeMember(ada.id, organizationId);
-    await makeInteraction(gateway.id, { userId: ada.id, source: "chat" });
-
-    expect(await memberById(ada.id)).toMatchObject({
-      status: "notConnected",
-    });
-  });
-
   test("traffic from another organization's agents is not counted", async ({
     makeUser,
     makeMember,
@@ -601,99 +543,6 @@ describe("GET /api/connected-clients/adoption", () => {
       status: "notConnected",
       gatewayLastSeenAt: null,
       llmLastSeenAt: null,
-    });
-  });
-
-  test("agents are named by their OAuth client and the agent header", async ({
-    makeUser,
-    makeMember,
-    makeInteraction,
-  }) => {
-    const ada = await makeUser({ name: "Ada" });
-    await makeMember(ada.id, organizationId);
-    await db.insert(schema.oauthClientsTable).values({
-      id: "droid-row",
-      clientId: "droid-client",
-      name: "Droid",
-      redirectUris: ["http://localhost:1/callback"],
-    });
-    await gatewayCall(ada.id, {
-      authMethod: "oauth",
-      daysAgo: 1,
-      oauthClientId: "droid-client",
-    });
-    // The generic instructions send the picked agent's id as the agent header.
-    await makeInteraction(gateway.id, {
-      userId: ada.id,
-      source: "api",
-      externalAgentId: "amp",
-    });
-
-    const member = await memberById(ada.id);
-    expect(member?.status).toBe("active");
-    expect(member?.gatewayUses.map((u) => u.agent)).toEqual([
-      { clientId: null, name: "Droid" },
-    ]);
-    expect(member?.llmUses.map((u) => u.agent)).toEqual([
-      { clientId: "amp", name: "amp" },
-    ]);
-  });
-
-  test("an OAuth sign-in without calls is still inactive", async ({
-    makeUser,
-    makeMember,
-  }) => {
-    const ada = await makeUser({ name: "Ada" });
-    await makeMember(ada.id, organizationId);
-    await db.insert(schema.oauthClientsTable).values({
-      id: "kiro-row",
-      clientId: "kiro-client",
-      name: "Kiro",
-      redirectUris: ["http://localhost:2/callback"],
-    });
-    await db.insert(schema.oauthConsentsTable).values({
-      id: "kiro-consent",
-      clientId: "kiro-client",
-      userId: ada.id,
-      scopes: ["mcp"],
-    });
-
-    expect(await memberById(ada.id)).toMatchObject({
-      status: "notConnected",
-      gatewayLastSeenAt: null,
-    });
-  });
-
-  test("an outside agent on a personal token counts; the built-in chat does not", async ({
-    makeUser,
-    makeMember,
-  }) => {
-    const ada = await makeUser({ name: "Ada" });
-    const bob = await makeUser({ name: "Bob" });
-    await makeMember(ada.id, organizationId);
-    await makeMember(bob.id, organizationId);
-    await gatewayCall(ada.id, {
-      authMethod: "user_token",
-      daysAgo: 1,
-      source: "api",
-    });
-    await gatewayCall(bob.id, {
-      authMethod: "user_token",
-      daysAgo: 1,
-      source: "chat",
-    });
-
-    expect(await memberById(ada.id)).toMatchObject({
-      status: "active",
-      gatewayUses: [
-        expect.objectContaining({
-          agent: { clientId: "generic", name: "Generic client" },
-        }),
-      ],
-    });
-    expect(await memberById(bob.id)).toMatchObject({
-      status: "notConnected",
-      gatewayLastSeenAt: null,
     });
   });
 

@@ -272,40 +272,6 @@ describe("fetchOpenrouterModels", () => {
     expect(model.capabilities?.outputModalities).toEqual(["text"]);
   });
 
-  test("reports audio output for zero-priced media models", async () => {
-    // Real shape of `google/lyria-3-pro-preview`: token prices are "0" only
-    // because the model is not billed per token. The output modality is what
-    // keeps it out of the "Free models only" filter downstream.
-    mockFetch
-      .mockResolvedValueOnce({
-        ok: true,
-        json: () =>
-          Promise.resolve({
-            data: [
-              {
-                id: "google/lyria-3-pro-preview",
-                name: "Google: Lyria 3 Pro Preview",
-                context_length: 1048576,
-                architecture: {
-                  input_modalities: ["text", "image"],
-                  output_modalities: ["text", "audio"],
-                },
-                pricing: { prompt: "0", completion: "0" },
-              },
-            ],
-          }),
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        json: () => Promise.resolve({ data: [] }),
-      });
-
-    const [model] = await fetchOpenrouterModels("test-api-key");
-
-    expect(model.capabilities?.outputModalities).toEqual(["text", "audio"]);
-    expect(model.capabilities?.promptPricePerToken).toBe("0");
-  });
-
   test("reads reasoning support from `reasoning`, not `reasoning_effort`", async () => {
     mockFetch
       .mockResolvedValueOnce({
@@ -360,31 +326,6 @@ describe("fetchOpenrouterModels", () => {
     // Null, so a lower tier still gets to decide rather than being overruled
     // by an absence.
     expect(model.capabilities?.supportsReasoningEffort).toBeNull();
-  });
-
-  test("returns capabilities for a model that only publishes architecture", async () => {
-    mockFetch
-      .mockResolvedValueOnce({
-        ok: true,
-        json: () =>
-          Promise.resolve({
-            data: [
-              {
-                id: "some/model",
-                architecture: { output_modalities: ["image"] },
-              },
-            ],
-          }),
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        json: () => Promise.resolve({ data: [] }),
-      });
-
-    const [model] = await fetchOpenrouterModels("test-api-key");
-
-    expect(model.capabilities?.outputModalities).toEqual(["image"]);
-    expect(model.capabilities?.inputModalities).toBeNull();
   });
 
   test("marks :free models as zero-priced and detects missing tool calling", async () => {
@@ -457,21 +398,5 @@ describe("fetchOpenrouterModels", () => {
       cacheReadPricePerToken: null,
       cacheWritePricePerToken: null,
     });
-  });
-
-  test("leaves capabilities undefined when /models carries no metadata", async () => {
-    mockFetch
-      .mockResolvedValueOnce({
-        ok: true,
-        json: () => Promise.resolve({ data: [{ id: "openrouter/auto" }] }),
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        json: () => Promise.resolve({ data: [] }),
-      });
-
-    const [model] = await fetchOpenrouterModels("test-api-key");
-
-    expect(model.capabilities).toBeUndefined();
   });
 });

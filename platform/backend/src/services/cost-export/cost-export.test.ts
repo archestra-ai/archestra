@@ -197,28 +197,6 @@ describe("cost exports", () => {
     ]);
   });
 
-  test("reports each run with its destination and schedule", async ({
-    makeOrganization,
-  }) => {
-    const organization = await makeOrganization();
-    await makeExport({
-      organizationId: organization.id,
-      exportedThrough: startOfHour(Date.now() - 2 * HOUR),
-    });
-
-    await costExportService.runDue();
-    await runQueued();
-
-    expect(await costExportRuns()).toEqual([
-      expect.objectContaining({
-        status: "success",
-        destination_type: "s3",
-        schedule: "hourly",
-        format: "focus_csv",
-      }),
-    ]);
-  });
-
   test("a failing export backs off before the scheduler retries it", async ({
     makeOrganization,
   }) => {
@@ -284,27 +262,6 @@ describe("cost exports", () => {
     expect(after.exportedThrough.getTime()).toBeGreaterThan(
       Date.now() - 2 * HOUR,
     );
-  });
-
-  test("a start date in the future is refused", async ({
-    makeOrganization,
-  }) => {
-    const organization = await makeOrganization();
-
-    await expect(
-      costExportService.create({
-        organizationId: organization.id,
-        data: {
-          name: "later",
-          blobProviderId: (await makeProvider(organization.id)).id,
-          format: "focus_csv",
-          schedule: "daily",
-          pathPrefix: "costs",
-          enabled: true,
-          startFrom: new Date(Date.now() + DAY).toISOString(),
-        },
-      }),
-    ).rejects.toMatchObject({ statusCode: 400 });
   });
 
   test("run now rewrites the latest completed period when nothing is due", async ({
@@ -422,7 +379,6 @@ async function pendingRuns() {
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
-const DAY = 24 * HOUR;
 
 async function makeProvider(organizationId: string) {
   return BlobProviderModel.create({

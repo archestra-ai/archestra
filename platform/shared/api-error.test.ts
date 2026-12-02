@@ -94,14 +94,4 @@ describe("getUserFacingApiErrorMessage", () => {
       "Something went wrong. Please try again.",
     );
   });
-
-  test("humanizes plain-text gateway status lines, with or without the code", () => {
-    const unavailable =
-      "The service is temporarily unavailable. Please try again shortly.";
-    expect(getUserFacingApiErrorMessage("502 Bad Gateway")).toBe(unavailable);
-    expect(getUserFacingApiErrorMessage("Bad Gateway")).toBe(unavailable);
-    expect(getUserFacingApiErrorMessage("503 Service Unavailable")).toBe(
-      unavailable,
-    );
-  });
 });

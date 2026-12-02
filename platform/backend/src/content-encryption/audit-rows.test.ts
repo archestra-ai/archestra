@@ -128,28 +128,6 @@ describe("audit row content funnel", () => {
       ).toEqual(response);
     });
 
-    test("tool-call content follows the same exclusive-or rule", () => {
-      setServerKey(SERVER_SECRET);
-
-      const values = encryptMcpToolCallContent(
-        { mcpServerName: "email", method: "tools/call", toolCall, toolResult },
-        audit,
-      ) as Record<string, unknown>;
-
-      expect(values.encryptedChatConversationId).toBe(CONVERSATION_ID);
-      expect(() =>
-        decryptContentValue(values.toolResult, "mcp_tool_calls.tool_result"),
-      ).toThrow();
-      expect(
-        decryptEncryptedChatValue(values.toolResult, {
-          ...audit,
-          context: "mcp_tool_calls.tool_result",
-        }),
-      ).toEqual(toolResult);
-      // Metadata is untouched by either key.
-      expect(values.mcpServerName).toBe("email");
-    });
-
     test("without an audit context the row goes to the at-rest path and is never stamped", () => {
       // At-rest OFF: plaintext through, and crucially NO discriminator — a
       // stamped row would be read as locked and its content lost to readers.

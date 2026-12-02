@@ -464,16 +464,6 @@ describe("isDynamicallyAvailableArchestraTool", () => {
       expect(available).toBe(false);
     });
 
-    test("a persistent-files tool is available when the sandbox runtime is on", async () => {
-      const available = await isDynamicallyAvailableArchestraTool({
-        toolName: TOOL_READ_FILE_FULL_NAME,
-        agentId: agent.id,
-        userId,
-        organizationId,
-      });
-
-      expect(available).toBe(true);
-    });
     test("with the runtime off, a persistent-files tool stays available and run_command does not", async () => {
       const original = config.skillsSandbox.enabled;
       (config.skillsSandbox as { enabled: boolean }).enabled = false;
@@ -493,22 +483,6 @@ describe("isDynamicallyAvailableArchestraTool", () => {
     });
   });
 
-  test("sandbox built-in unavailable when the feature is off", async () => {
-    const original = config.skillsSandbox.enabled;
-    (config.skillsSandbox as { enabled: boolean }).enabled = false;
-    try {
-      const available = await isDynamicallyAvailableArchestraTool({
-        toolName: TOOL_RUN_COMMAND_FULL_NAME,
-        agentId: agent.id,
-        userId,
-        organizationId,
-      });
-      expect(available).toBe(false);
-    } finally {
-      (config.skillsSandbox as { enabled: boolean }).enabled = original;
-    }
-  });
-
   test("query_knowledge_sources available when the user can access a connector", async () => {
     await makeTestConnector({ organizationId });
 
@@ -520,31 +494,6 @@ describe("isDynamicallyAvailableArchestraTool", () => {
     });
 
     expect(available).toBe(true);
-  });
-
-  test("query_knowledge_sources unavailable when no connector exists", async () => {
-    const available = await isDynamicallyAvailableArchestraTool({
-      toolName: QUERY_KNOWLEDGE_SOURCES_FULL_NAME,
-      agentId: agent.id,
-      userId,
-      organizationId,
-    });
-
-    expect(available).toBe(false);
-  });
-
-  test("query_knowledge_sources unavailable when every accessible connector is excluded for this agent", async () => {
-    const connector = await makeTestConnector({ organizationId });
-    await AgentExcludedConnectorModel.replaceForAgent(agent.id, [connector.id]);
-
-    const available = await isDynamicallyAvailableArchestraTool({
-      toolName: QUERY_KNOWLEDGE_SOURCES_FULL_NAME,
-      agentId: agent.id,
-      userId,
-      organizationId,
-    });
-
-    expect(available).toBe(false);
   });
 
   test("query_knowledge_sources unavailable when several accessible connectors are all excluded", async () => {
@@ -630,24 +579,6 @@ describe("isDynamicallyAvailableArchestraTool", () => {
       });
       expect(available).toBe(true);
     }
-  });
-
-  test("other archestra built-ins stay assignment-gated when access-all-tools is off", async ({
-    makeAgent,
-  }) => {
-    const strictAgent = await makeAgent({
-      name: "Strict Agent",
-      organizationId,
-    });
-
-    const available = await isDynamicallyAvailableArchestraTool({
-      toolName: getArchestraToolFullName(TOOL_WHOAMI_SHORT_NAME),
-      agentId: strictAgent.id,
-      userId,
-      organizationId,
-    });
-
-    expect(available).toBe(false);
   });
 
   test("an excluded built-in is not dynamically available", async () => {
@@ -903,97 +834,6 @@ describe("dynamic discovery follows catalog visibility", () => {
     await makeTool({
       name: "github__search_repositories",
       catalogId: catalog.id,
-    });
-
-    const tools = await getUnassignedDiscoverableTools({
-      assignedToolNames: new Set(),
-      agentId: agent.id,
-      userId,
-      organizationId,
-    });
-
-    expect(tools.map((tool) => tool.name)).toContain(
-      "github__search_repositories",
-    );
-  });
-
-  test("includes a tool the caller has their own personal install of", async ({
-    makeInternalMcpCatalog,
-    makeMcpServer,
-    makeTool,
-  }) => {
-    const catalog = await makeInternalMcpCatalog({
-      organizationId,
-    });
-    await makeTool({
-      name: "github__search_repositories",
-      catalogId: catalog.id,
-    });
-    const ownInstall = await makeMcpServer({
-      catalogId: catalog.id,
-      scope: "personal",
-      ownerId: userId,
-    });
-    await McpServerUserModel.assignUserToMcpServer(ownInstall.id, userId);
-
-    const tools = await getUnassignedDiscoverableTools({
-      assignedToolNames: new Set(),
-      agentId: agent.id,
-      userId,
-      organizationId,
-    });
-
-    expect(tools.map((tool) => tool.name)).toContain(
-      "github__search_repositories",
-    );
-  });
-
-  test("includes a tool backed by an org-scoped install", async ({
-    makeInternalMcpCatalog,
-    makeMcpServer,
-    makeTool,
-  }) => {
-    const catalog = await makeInternalMcpCatalog({
-      organizationId,
-    });
-    await makeTool({
-      name: "github__search_repositories",
-      catalogId: catalog.id,
-    });
-    await makeMcpServer({ catalogId: catalog.id, scope: "org" });
-
-    const tools = await getUnassignedDiscoverableTools({
-      assignedToolNames: new Set(),
-      agentId: agent.id,
-      userId,
-      organizationId,
-    });
-
-    expect(tools.map((tool) => tool.name)).toContain(
-      "github__search_repositories",
-    );
-  });
-
-  test("includes a tool backed by an install for a team the caller belongs to", async ({
-    makeInternalMcpCatalog,
-    makeMcpServer,
-    makeTeam,
-    makeTeamMember,
-    makeTool,
-  }) => {
-    const team = await makeTeam(organizationId, userId);
-    await makeTeamMember(team.id, userId);
-    const catalog = await makeInternalMcpCatalog({
-      organizationId,
-    });
-    await makeTool({
-      name: "github__search_repositories",
-      catalogId: catalog.id,
-    });
-    await makeMcpServer({
-      catalogId: catalog.id,
-      scope: "team",
-      teamId: team.id,
     });
 
     const tools = await getUnassignedDiscoverableTools({

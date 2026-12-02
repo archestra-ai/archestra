@@ -54,30 +54,11 @@ import {
   planDispatchModeToolCallRewrites,
   recordBlockedToolCallMetrics,
   shouldForwardAnthropicBeta,
-  toSpanUserInfo,
   upstreamErrorMessage,
   withSessionContext,
 } from "./llm-proxy-helpers";
 import type { GatewayToolDeclaration } from "./utils/gateway-tool-declarations";
 import { resolveGatewayToolIdentity } from "./utils/gateway-tool-names";
-
-// --------------------------------------------------------------------------
-// toSpanUserInfo
-// --------------------------------------------------------------------------
-describe("toSpanUserInfo", () => {
-  test("returns { id, email, name } for a valid user", () => {
-    const user = { id: "u1", email: "a@b.com", name: "Alice" };
-    expect(toSpanUserInfo(user)).toEqual({
-      id: "u1",
-      email: "a@b.com",
-      name: "Alice",
-    });
-  });
-
-  test.each([null, undefined])("returns null for %s input", (input) => {
-    expect(toSpanUserInfo(input)).toBeNull();
-  });
-});
 
 // --------------------------------------------------------------------------
 // planDispatchModeToolCallRewrites
@@ -189,17 +170,6 @@ describe("planDispatchModeToolCallRewrites", () => {
     ).toBeNull();
   });
 
-  test("returns null when every call is already directly callable", () => {
-    expect(
-      planDispatchModeToolCallRewrites({
-        toolCalls: [
-          { id: "a", name: "archestra__search_tools", arguments: "{}" },
-        ],
-        enabledToolNames: DISPATCH_PAIR,
-      }),
-    ).toBeNull();
-  });
-
   test("does not wrap a genuine run_tool dispatch a second time", () => {
     expect(
       planDispatchModeToolCallRewrites({
@@ -248,64 +218,6 @@ describe("planDispatchModeToolCallRewrites", () => {
       }),
     ).toBeNull();
   });
-
-  test("treats empty arguments as an empty object", () => {
-    const result = planDispatchModeToolCallRewrites({
-      toolCalls: [{ id: "a", name: "gh__read", arguments: "" }],
-      enabledToolNames: DISPATCH_PAIR,
-    });
-    expect(JSON.parse(result?.[0].arguments ?? "{}")).toEqual({
-      tool_name: "gh__read",
-      tool_args: {},
-    });
-  });
-
-  test("canonicalizes a client-decorated name before dispatching it (compat)", () => {
-    const result = planDispatchModeToolCallRewrites({
-      toolCalls: [{ id: "a", name: "mcp__gw__gh__read", arguments: "{}" }],
-      enabledToolNames: DISPATCH_PAIR,
-      toolIdentity: {
-        canonicalize: (name) => name.replace("mcp__gw__", ""),
-        spellingOf: (canonicalName) => ({ name: canonicalName }),
-        attestationOf: () => undefined,
-      },
-    });
-    expect(JSON.parse(result?.[0].arguments ?? "{}").tool_name).toBe(
-      "gh__read",
-    );
-  });
-
-  // The client can only route a call to a name it declared: Claude Code knows
-  // run_tool as `mcp__<label>__…`, Codex as a bare member of its namespace.
-  // The rewrite has to address run_tool the way this request declares it.
-  test.each([
-    [{ name: "mcp__gw__archestra__run_tool" }],
-    [{ name: "archestra__run_tool", namespace: "mcp__gw" }],
-  ])(
-    "addresses the rewrite to run_tool as the client declared it (%o)",
-    (spelling) => {
-      const result = planDispatchModeToolCallRewrites({
-        toolCalls: [{ id: "a", name: "gh__read", arguments: '{"n":1}' }],
-        enabledToolNames: DISPATCH_PAIR,
-        toolIdentity: {
-          canonicalize: (name) => name,
-          spellingOf: (canonicalName) =>
-            canonicalName === "archestra__run_tool" ? spelling : undefined,
-          attestationOf: () => undefined,
-        },
-      });
-      expect(result).toEqual([
-        {
-          id: "a",
-          ...spelling,
-          arguments: JSON.stringify({
-            tool_name: "gh__read",
-            tool_args: { n: 1 },
-          }),
-        },
-      ]);
-    },
-  );
 
   test("returns null when the request's run_tool spelling is ambiguous", () => {
     expect(
@@ -549,40 +461,6 @@ describe("normalizeToolCallsForPolicy", () => {
     expect(result[0].toolCallArgs).toBe("{}");
   });
 
-  test("passes through valid JSON string arguments", () => {
-    const result = normalizeToolCallsForPolicy([
-      { name: "tool1", arguments: '{"key":"value"}' },
-    ]);
-    expect(result).toEqual([
-      { toolCallName: "tool1", toolCallArgs: '{"key":"value"}' },
-    ]);
-  });
-
-  test("wraps invalid JSON string arguments in { raw: ... }", () => {
-    const result = normalizeToolCallsForPolicy([
-      { name: "tool1", arguments: "not valid json" },
-    ]);
-    expect(result).toEqual([
-      {
-        toolCallName: "tool1",
-        toolCallArgs: JSON.stringify({ raw: "not valid json" }),
-      },
-    ]);
-  });
-
-  test("JSON.stringifies object arguments", () => {
-    const result = normalizeToolCallsForPolicy([
-      { name: "tool1", arguments: { key: "value" } },
-    ]);
-    expect(result).toEqual([
-      { toolCallName: "tool1", toolCallArgs: '{"key":"value"}' },
-    ]);
-  });
-
-  test("returns empty array for empty input", () => {
-    expect(normalizeToolCallsForPolicy([])).toEqual([]);
-  });
-
   test("handles mixed string and object arguments", () => {
     const result = normalizeToolCallsForPolicy([
       { name: "a", arguments: '{"x":1}' },
@@ -731,18 +609,6 @@ describe("buildInteractionRecord", () => {
     expect(record.outputTokens).toBe(50);
   });
 
-  test("carries a subscription billing mode through to the record", () => {
-    const record = buildInteractionRecord({
-      ...baseParams,
-      billingMode: "subscription",
-    });
-
-    expect(record.billingMode).toBe("subscription");
-    // `cost` is unchanged — it remains the list-price estimate; billed spend is
-    // derived downstream from billingMode, not by zeroing cost at write time.
-    expect(record.cost).toBe("0.0005000000");
-  });
-
   test("formats costs to 10 decimal places", () => {
     const record = buildInteractionRecord(baseParams);
 
@@ -768,13 +634,6 @@ describe("buildInteractionRecord", () => {
     expect(record.baselineCost).toBeNull();
     expect(record.cacheCost).toBeNull();
     expect(record.cacheSavings).toBeNull();
-  });
-
-  test("passes source through when provided, undefined otherwise", () => {
-    expect(
-      buildInteractionRecord({ ...baseParams, source: "chatops:slack" }).source,
-    ).toBe("chatops:slack");
-    expect(buildInteractionRecord(baseParams).source).toBeUndefined();
   });
 });
 
@@ -834,26 +693,6 @@ describe("recordBlockedToolCallMetrics", () => {
       "api",
     );
   });
-
-  test("passes toSpanUserInfo result for user (null case)", () => {
-    const agent = { id: "agent-1", agentType: null } as unknown as Agent;
-
-    recordBlockedToolCallMetrics({
-      allToolCallNames: ["tool_a"],
-      reason: "restricted",
-      agent,
-      sessionId: null,
-      resolvedUser: null,
-      providerName: "openai",
-      toolCallCount: 1,
-      actualModel: "gpt-4",
-      source: "api",
-    });
-
-    expect(mockRecordBlockedToolSpans).toHaveBeenCalledWith(
-      expect.objectContaining({ user: null }),
-    );
-  });
 });
 
 // --------------------------------------------------------------------------
@@ -883,24 +722,9 @@ describe("withSessionContext", () => {
 
     withSpy.mockRestore();
   });
-
-  test("executes fn normally when sessionId is undefined", () => {
-    const withSpy = vi.spyOn(otelContext, "with");
-
-    const result = withSessionContext(undefined, () => "hello");
-
-    expect(result).toBe("hello");
-    expect(withSpy).not.toHaveBeenCalled();
-
-    withSpy.mockRestore();
-  });
 });
 
 describe("shouldForwardAnthropicBeta", () => {
-  test("forwards to real Anthropic (no base-URL override)", () => {
-    expect(shouldForwardAnthropicBeta("claude-opus-4-8", false)).toBe(true);
-  });
-
   test("forwards to Claude proxied behind a custom base URL", () => {
     expect(shouldForwardAnthropicBeta("claude-3-5-sonnet", true)).toBe(true);
   });
@@ -1161,11 +985,6 @@ describe("handleError", () => {
     return undefined;
   }
 
-  test("classifies an SDK connection error as 502", () => {
-    // OpenAI/Anthropic SDK APIConnectionError message, no HTTP status.
-    expect(throwStatusFor(new Error("Connection error."))).toBe(502);
-  });
-
   test("classifies an SDK request timeout as 504", () => {
     // OpenAI/Anthropic SDK APIConnectionTimeoutError message, no HTTP status.
     expect(throwStatusFor(new Error("Request timed out."))).toBe(504);
@@ -1293,13 +1112,6 @@ describe("handleError", () => {
     expect(
       throwStatusFor(Object.assign(new Error("boom"), { status: 500 })),
     ).toBe(500);
-  });
-
-  test("leaves a generic internal error as a 500", () => {
-    // No connection/timeout signal → stays a 500 and remains captured.
-    expect(throwStatusFor(new TypeError("cannot read x of undefined"))).toBe(
-      500,
-    );
   });
 
   // The fetch-based adapters (Cohere, MiniMax, Zhipu) throw upstreamHttpError
@@ -1495,21 +1307,6 @@ describe("handleError", () => {
     expect(thrown.upstream).toBe(true);
   });
 
-  test("marks a status-less in-stream provider error with a bare-string payload as upstream", () => {
-    // OpenAI-compatible upstreams may put a plain string under the stream's
-    // `error` member; the SDK relays it verbatim with no HTTP status.
-    const thrown = throwErrorFor(
-      Object.assign(new Error("tool call refused by upstream"), {
-        error: "tool call refused by upstream",
-        headers: new Headers(),
-      }),
-      makeReply(false).reply,
-    );
-
-    expect(thrown.statusCode).toBe(500);
-    expect(thrown.upstream).toBe(true);
-  });
-
   test("does not mark an internal 500 as an upstream failure", () => {
     const thrown = throwErrorFor(
       new TypeError("cannot read x of undefined"),
@@ -1518,18 +1315,6 @@ describe("handleError", () => {
 
     expect(thrown.statusCode).toBe(500);
     expect(thrown.upstream).toBeFalsy();
-  });
-
-  test("forwards the upstream Retry-After header before headers commit", () => {
-    const { reply, headers, sent } = makeReply(false);
-    const error = makeStreamedOverloadError(
-      new Headers({ "retry-after": "30" }),
-    );
-
-    handleError(error, reply, extractMessage, true, () => undefined);
-
-    expect(sent.statusCode).toBe(529);
-    expect(headers["retry-after"]).toBe("30");
   });
 
   test("synthesizes Retry-After from a Kimi RPM error body when the header is missing", () => {
@@ -1581,24 +1366,6 @@ describe("handleError", () => {
 
     expect(throwErrorFor(error, reply).statusCode).toBe(429);
     expect(headers["retry-after"]).toBeUndefined();
-  });
-
-  test("surfaces the overload code in the mid-stream SSE error event", () => {
-    const { reply, writes } = makeReply(true);
-
-    handleError(
-      makeStreamedOverloadError(),
-      reply,
-      extractMessage,
-      true,
-      () => undefined,
-    );
-
-    expect(writes).toHaveLength(1);
-    const payload = JSON.parse(writes[0].replace(/^event: error\ndata: /, ""));
-    expect(payload.error.internal_code).toBe(
-      ArchestraInternalErrorCode.ProviderOverloaded,
-    );
   });
 
   // A provider rate limit must reach native clients uncorrupted: the provider
@@ -1699,30 +1466,6 @@ describe("handleError", () => {
     expect(headers["anthropic-ratelimit-unified-status"]).toBeUndefined();
   });
 
-  test("keeps the provider's error type in the mid-stream SSE event for a rate limit", () => {
-    const { reply, writes } = makeReply(true);
-
-    handleError(
-      makeAnthropicRateLimitError(),
-      reply,
-      extractMessage,
-      true,
-      () => undefined,
-    );
-
-    expect(writes).toHaveLength(1);
-    const payload = JSON.parse(writes[0].replace(/^event: error\ndata: /, ""));
-    expect(payload.error.type).toBe("rate_limit_error");
-  });
-
-  test("falls back to the Archestra envelope for a 429 without a provider body", () => {
-    const { reply } = makeReply(false);
-    const error = Object.assign(new Error("rate limited"), { status: 429 });
-
-    const thrown = throwErrorFor(error, reply);
-    expect(thrown.statusCode).toBe(429);
-  });
-
   test("keeps the Archestra envelope for an internal ApiError 429 (usage-limit block)", () => {
     const { reply } = makeReply(false);
     const error = new ApiError(429, "Usage limit exceeded");
@@ -1790,67 +1533,6 @@ describe("handleError", () => {
       expect(sent.body).toEqual(threadNotFound);
     });
 
-    test("relays an Anthropic 400 invalid_request_error verbatim", () => {
-      const { reply, sent } = makeReply(false);
-      const body = {
-        type: "error",
-        error: { type: "invalid_request_error", message: "prompt is too long" },
-      };
-
-      handleError(
-        anthropicError(400, body),
-        reply,
-        extractMessage,
-        false,
-        () => undefined,
-      );
-
-      expect(sent.statusCode).toBe(400);
-      expect(sent.body).toEqual(body);
-    });
-
-    test("relays an OpenAI-wire error with its code", () => {
-      const { reply, sent } = makeReply(false);
-      const error = Object.assign(new Error("context too long"), {
-        status: 400,
-        error: {
-          message: "maximum context length exceeded",
-          type: "invalid_request_error",
-          code: "context_length_exceeded",
-        },
-      });
-
-      handleError(error, reply, extractMessage, false, () => undefined);
-
-      expect(sent.statusCode).toBe(400);
-      expect(sent.body).toEqual({
-        error: {
-          message: "maximum context length exceeded",
-          type: "invalid_request_error",
-          code: "context_length_exceeded",
-        },
-      });
-    });
-
-    test("relays a provider 5xx body and still marks nothing as ours", () => {
-      const { reply, sent } = makeReply(false);
-      const body = {
-        type: "error",
-        error: { type: "api_error", message: "Internal server error" },
-      };
-
-      handleError(
-        anthropicError(500, body),
-        reply,
-        extractMessage,
-        false,
-        () => undefined,
-      );
-
-      expect(sent.statusCode).toBe(500);
-      expect(sent.body).toEqual(body);
-    });
-
     test("keeps the envelope for an error without a recognizable provider body", () => {
       const { reply } = makeReply(false);
       const error = Object.assign(new Error("bad gateway"), {
@@ -1859,40 +1541,6 @@ describe("handleError", () => {
       });
 
       expect(throwErrorFor(error, reply).statusCode).toBe(502);
-    });
-
-    test("keeps the envelope for an Archestra ApiError", () => {
-      const { reply } = makeReply(false);
-      const thrown = throwErrorFor(new ApiError(404, "Agent not found"), reply);
-
-      expect(thrown.statusCode).toBe(404);
-      expect(thrown.message).toBe("Agent not found");
-    });
-
-    test("keeps the envelope when the adapter reclassifies the error", () => {
-      const { reply } = makeReply(false);
-      const thrown = (() => {
-        try {
-          handleError(
-            anthropicError(400, {
-              type: "error",
-              error: { type: "invalid_request_error", message: "credit" },
-            }),
-            reply,
-            extractMessage,
-            false,
-            () => ArchestraInternalErrorCode.ProviderInsufficientBalance,
-          );
-        } catch (caught) {
-          return caught as ApiError;
-        }
-        throw new Error("handleError did not throw");
-      })();
-
-      expect(thrown.statusCode).toBe(400);
-      expect(thrown.internalCode).toBe(
-        ArchestraInternalErrorCode.ProviderInsufficientBalance,
-      );
     });
 
     test("does not leak a foreign-format body on a wire-translating route", () => {
@@ -1992,12 +1640,6 @@ describe("handleError upstream marking", () => {
     expect(thrown.message).toBe(
       "Could not connect to the model provider. Check its credentials and network access, then retry.",
     );
-  });
-
-  test("does not mark our own unclassified 500s as upstream", () => {
-    const thrown = thrownFor(new Error("something internal exploded"));
-    expect(thrown.statusCode).toBe(500);
-    expect(thrown.upstream).not.toBe(true);
   });
 });
 

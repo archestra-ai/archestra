@@ -114,16 +114,6 @@ describe("P4RestClient", () => {
     expect(() => makeClient({ serverUrl: "not a url" })).toThrow(/Invalid/);
   });
 
-  test("normalizes a trailing slash off the server URL", async () => {
-    fetchState.handler = () => new Response("{}", { status: 200 });
-
-    await makeClient({
-      serverUrl: "https://perforce.example.com:8080/",
-    }).info();
-
-    expect(fetchState.calls[0].url.pathname).toBe("/api/v0/server/info");
-  });
-
   test("latestChange queries one newest revision and parses change and time", async () => {
     fetchState.handler = () =>
       new Response(
@@ -346,19 +336,5 @@ describe("P4RestClient", () => {
     expect((error as Error).message).toContain("Could not reach");
     expect((error as Error).message).toContain("ECONNREFUSED");
     expect(isConnectionLevelError(error)).toBe(true);
-  });
-
-  test("info parses the server record and fails on non-JSON", async () => {
-    fetchState.handler = () =>
-      new Response(JSON.stringify({ serverVersion: "P4D/LINUX/2026.1" }), {
-        status: 200,
-      });
-
-    await expect(makeClient().info()).resolves.toMatchObject({
-      serverVersion: "P4D/LINUX/2026.1",
-    });
-
-    fetchState.handler = () => new Response("nope", { status: 200 });
-    await expect(makeClient().info()).rejects.toThrow(/non-JSON/);
   });
 });

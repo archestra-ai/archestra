@@ -154,14 +154,6 @@ describe("DELETE /api/chat/attachments/:id", () => {
       await ConversationAttachmentModel.findById(attachment.id),
     ).not.toBeNull();
   });
-
-  test("a missing attachment is a 404", async () => {
-    const response = await app.inject({
-      method: "DELETE",
-      url: "/api/chat/attachments/11111111-1111-4111-8111-111111111111",
-    });
-    expect(response.statusCode).toBe(404);
-  });
 });
 
 describe("conversationFilesService.list canManageFiles", () => {

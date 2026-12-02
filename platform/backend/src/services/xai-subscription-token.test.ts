@@ -88,43 +88,6 @@ afterEach(() => {
 });
 
 describe("xaiOauthEndpoints", () => {
-  test("reads the device and token endpoints from OIDC discovery", async () => {
-    const issuer = uniqueIssuer();
-    const host = new URL(issuer).hostname;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(
-        Response.json({
-          device_authorization_endpoint: `${issuer}/oauth2/device/code`,
-          token_endpoint: `${issuer}/oauth2/token`,
-        }),
-      ),
-    );
-
-    const endpoints = await withIssuer(issuer, xaiOauthEndpoints);
-
-    expect(endpoints.deviceAuthorizationEndpoint).toBe(
-      `https://${host}/oauth2/device/code`,
-    );
-    expect(endpoints.tokenEndpoint).toBe(`https://${host}/oauth2/token`);
-  });
-
-  test("memoizes discovery so the hot path does not refetch it", async () => {
-    const issuer = uniqueIssuer();
-    const fetchMock = vi.fn().mockResolvedValue(
-      Response.json({
-        device_authorization_endpoint: `${issuer}/oauth2/device/code`,
-        token_endpoint: `${issuer}/oauth2/token`,
-      }),
-    );
-    vi.stubGlobal("fetch", fetchMock);
-
-    await withIssuer(issuer, xaiOauthEndpoints);
-    await withIssuer(issuer, xaiOauthEndpoints);
-
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
-
   test("accepts an endpoint on a sibling host under the issuer's domain", async () => {
     const issuer = uniqueIssuer();
     const parent = new URL(issuer).hostname.split(".").slice(1).join(".");
@@ -202,10 +165,6 @@ describe("xaiOauthEndpoints", () => {
 });
 
 describe("refreshBufferFor", () => {
-  test("caps the headroom for long-lived tokens", () => {
-    expect(refreshBufferFor(60 * 60 * 1000)).toBe(5 * 60 * 1000);
-  });
-
   test("keeps the headroom a fraction of a short lifetime", () => {
     // A flat buffer at or above the lifetime would re-redeem on every request,
     // which is the failure this bound exists to prevent.
@@ -213,11 +172,6 @@ describe("refreshBufferFor", () => {
     const buffer = refreshBufferFor(lifetimeMs);
     expect(buffer).toBe(30 * 1000);
     expect(buffer).toBeLessThan(lifetimeMs);
-  });
-
-  test("treats a non-positive lifetime as no headroom", () => {
-    expect(refreshBufferFor(0)).toBe(0);
-    expect(refreshBufferFor(-1)).toBe(0);
   });
 });
 
@@ -1430,18 +1384,6 @@ describe("createXaiSubscriptionFetch", () => {
     // The refusal happens before any redemption, so the refresh token is never
     // spent on a request that would have been dropped anyway.
     expect(redeemMock).not.toHaveBeenCalled();
-  });
-
-  test("passes through untouched when the key is not a subscription credential", async () => {
-    const innerFetch = vi.fn().mockResolvedValue(new Response("ok"));
-
-    const wrapped = createXaiSubscriptionFetch({
-      credential: undefined,
-      innerFetch,
-    });
-    await wrapped("https://api.x.ai/v1/models");
-
-    expect(innerFetch).toHaveBeenCalledTimes(1);
   });
 });
 

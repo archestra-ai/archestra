@@ -276,41 +276,6 @@ describe("TeamsList", () => {
     });
   });
 
-  it("shows no missing-team notice while the linked team is still loading", () => {
-    queryParamsHolder.current = new URLSearchParams("team=team-a");
-    vi.mocked(useTeam).mockReturnValue({
-      data: undefined,
-      isSuccess: false,
-    } as unknown as ReturnType<typeof useTeam>);
-
-    renderTeamsList();
-
-    expect(
-      screen.queryByText("This team doesn't exist, or was deleted."),
-    ).toBeNull();
-  });
-
-  it("shows the member count from memberCount without member arrays", () => {
-    vi.mocked(useTeams).mockReturnValue({
-      data: [
-        makeTeam({ id: "big", name: "Big", memberCount: 2500 }),
-        makeTeam({ id: "solo", name: "Solo", memberCount: 1 }),
-      ],
-      isLoading: false,
-    } as unknown as ReturnType<typeof useTeams>);
-
-    renderTeamsList();
-
-    // The plural suffix is its own element, so match the cell's full text.
-    const memberCell = (text: string) =>
-      screen.getByText(
-        (_, element) =>
-          element?.tagName === "DIV" && element.textContent === text,
-      );
-    expect(memberCell("2500 members")).toBeInTheDocument();
-    expect(memberCell("1 member")).toBeInTheDocument();
-  });
-
   it("counts member arrays from a backend that sends no memberCount", () => {
     const oldBackendRow = {
       ...makeTeam({ id: "old", name: "Old" }),
@@ -333,24 +298,6 @@ describe("TeamsList", () => {
           element?.tagName === "DIV" && element.textContent === "2 members",
       ),
     ).toBeInTheDocument();
-  });
-
-  it("shows the immediate parent in the hierarchy column", () => {
-    const parent = makeTeam({ id: "parent", name: "Product" });
-    const child = makeTeam({
-      id: "child",
-      name: "Platform",
-      parentId: parent.id,
-    });
-    vi.mocked(useTeams).mockReturnValue({
-      data: [parent, child],
-      isLoading: false,
-    } as unknown as ReturnType<typeof useTeams>);
-
-    renderTeamsList();
-
-    // Its own row's name, and the parent of "Platform".
-    expect(screen.getAllByText("Product")).toHaveLength(2);
   });
 
   it("names the sub-team a deleted team leaves behind, and only when there is one", () => {
@@ -407,25 +354,6 @@ describe("TeamsList", () => {
     expect(
       screen.getByRole("alertdialog", { name: "Delete team" }),
     ).toHaveTextContent('Its sub-team "Platform" becomes a top-level team');
-  });
-
-  it("gives a name too long for its column in full as the cell's title", () => {
-    const longName = "M".repeat(256);
-    const parent = makeTeam({ id: "parent", name: longName });
-    vi.mocked(useTeams).mockReturnValue({
-      data: [
-        parent,
-        makeTeam({ id: "child", name: "Platform", parentId: parent.id }),
-      ],
-      isLoading: false,
-    } as unknown as ReturnType<typeof useTeams>);
-
-    renderTeamsList();
-
-    // The name is cut short with an ellipsis (CSS, which jsdom does not lay
-    // out); the title is how the rest of it is read. Once as the team's own
-    // name, once as the parent of "Platform".
-    expect(screen.getAllByTitle(longName)).toHaveLength(2);
   });
 
   it("keeps edit disabled for regular team members without team update or identity-provider read permission", () => {

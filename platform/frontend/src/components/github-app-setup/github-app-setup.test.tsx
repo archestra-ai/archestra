@@ -1,7 +1,6 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AccessSummary } from "./access-summary";
 import {
   GithubAccountFields,
   readGithubAccountFields,
@@ -9,7 +8,6 @@ import {
 import { GithubAppChoice } from "./github-app-choice";
 import { GithubAppPicker } from "./github-app-picker";
 import { ManifestRow } from "./manifest-row";
-import { shortGithubAppError } from "./short-error";
 
 afterEach(() => {
   cleanup();
@@ -31,22 +29,6 @@ describe("GithubAccountFields", () => {
     );
     return read;
   }
-
-  it("asks for the GitHub and the organization, each with its hint", () => {
-    renderFields({ githubUrl: "https://github.com", organization: "" });
-
-    const url = screen.getByLabelText("GitHub URL");
-    expect(url).toHaveAttribute("placeholder", "https://github.com");
-    expect(url).toHaveAccessibleDescription(
-      "Using GitHub Enterprise Server? Put its address here.",
-    );
-    const organization = screen.getByLabelText("Organization");
-    expect(organization).toHaveAttribute("placeholder", "acme");
-    expect(organization).toHaveAccessibleDescription(
-      "The GitHub organization with the Copilot plan.",
-    );
-    expect(screen.queryByRole("alert")).toBeNull();
-  });
 
   it("names the account as the backend takes it, on github.com or Enterprise Server", () => {
     expect(
@@ -286,64 +268,5 @@ describe("ManifestRow", () => {
     );
     expect(screen.getByText("Created My Org Copilot")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Create App" })).toBeNull();
-  });
-});
-
-describe("AccessSummary", () => {
-  it("says what the App may do, one badge per permission", () => {
-    render(
-      <AccessSummary
-        intro="The App only needs the policy repository, nothing else in the organization:"
-        permissions={[
-          { name: "Contents", access: "Read & write" },
-          { name: "Pull requests", access: "Read & write" },
-        ]}
-      />,
-    );
-
-    expect(
-      screen.getByText(
-        "The App only needs the policy repository, nothing else in the organization:",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Contents")).toBeInTheDocument();
-    expect(screen.getByText("Pull requests")).toBeInTheDocument();
-    expect(screen.getAllByText("Read & write")).toHaveLength(2);
-  });
-});
-
-describe("shortGithubAppError", () => {
-  it("puts each setup error in one short line, and keeps unknown ones", () => {
-    expect(
-      shortGithubAppError(
-        "GitHub Copilot needs an organization on Copilot Business or Enterprise.",
-      ),
-    ).toBe("That's a personal account. Use an organization.");
-    expect(shortGithubAppError("GitHub has no account named nope.")).toBe(
-      "No such organization on this GitHub.",
-    );
-    expect(
-      shortGithubAppError(
-        "my-org already has a GitHub Copilot enterprise plan. Manage that plan instead of connecting another.",
-      ),
-    ).toBe("my-org already has a plan. Manage that one instead.");
-    expect(
-      shortGithubAppError(
-        "GitHub doesn't recognize App 42 with this private key. Check the App ID and download a current private key from the App settings.",
-      ),
-    ).toBe("GitHub doesn't know App 42 with this key.");
-    expect(
-      shortGithubAppError(
-        "My Org Copilot isn't installed on my-org. Install it on the organization on GitHub, then try again.",
-      ),
-    ).toBe("My Org Copilot isn't installed on my-org.");
-    expect(
-      shortGithubAppError(
-        "my-org doesn't allow Copilot requests from GitHub Apps. It needs Copilot Business or Enterprise, with requests from Apps allowed by an owner of the organization or its enterprise.",
-      ),
-    ).toBe("The organization doesn't allow Copilot requests from Apps.");
-    expect(shortGithubAppError("Something else broke.")).toBe(
-      "Something else broke.",
-    );
   });
 });

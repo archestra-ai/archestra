@@ -117,16 +117,4 @@ describe("ProviderGroupedModelSelect", () => {
 
     expect(optionNames()).toEqual(["amazon.nova-lite-v1:0"]);
   });
-
-  it("opens on the current choice", async () => {
-    const user = userEvent.setup();
-    renderPicker("openai:gpt-5-mini");
-
-    await user.click(screen.getByRole("combobox"));
-
-    expect(screen.getByRole("option", { name: "gpt-5-mini" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-  });
 });

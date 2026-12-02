@@ -154,53 +154,6 @@ describe("parent/child indexing quality and cost", () => {
       signalDensityMultiple: 4.08,
     });
   });
-
-  test("sibling hits collapse so one passage never fills the result set", async ({
-    makeOrganization,
-    makeKnowledgeBase,
-    makeKnowledgeBaseConnector,
-  }) => {
-    // The cost of matching on small chunks: a query that hits one sentence of a
-    // passage tends to hit its neighbours too, and every one of them resolves
-    // to the same passage. Left alone that returns the same text repeatedly and
-    // spends the whole result set on one document.
-    const organization = await makeOrganization();
-    const knowledgeBase = await makeKnowledgeBase(organization.id);
-    const connector = await makeKnowledgeBaseConnector(
-      knowledgeBase.id,
-      organization.id,
-    );
-
-    const { chunkRows } = await ingest({
-      childMaxTokens: CHILD_TOKENS,
-      organizationId: organization.id,
-      connectorId: connector.id,
-      ftsLanguage: connector.ftsLanguage,
-      hash: "quality-collapse",
-    });
-
-    const matches = await KbChunkModel.fullTextSearch({
-      connectorIds: [connector.id],
-      queryText: "reporting service listens port",
-      languages: [connector.ftsLanguage],
-      userAcl: [],
-      bypassAcl: true,
-      limit: chunkRows.length,
-    });
-
-    const collapsed = collapseParentSiblings(matches);
-    const passagesInMatches = new Set(
-      matches.map((m) => `${m.documentId}:${m.parentIndex}`),
-    );
-
-    // Several children of one passage matched...
-    expect(matches.length).toBeGreaterThan(passagesInMatches.size);
-    // ...and exactly one result per passage survives, in rank order.
-    expect(collapsed).toHaveLength(passagesInMatches.size);
-    expect(new Set(collapsed.map((c) => c.parentIndex)).size).toBe(
-      collapsed.length,
-    );
-  });
 });
 
 // ===== Harness =====

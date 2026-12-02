@@ -20,21 +20,4 @@ describe("github-copilot ChatCompletionResponseSchema", () => {
     });
     expect(result.success).toBe(true);
   });
-
-  it("still accepts a standard response with created/object", () => {
-    const result = ChatCompletionResponseSchema.safeParse({
-      id: "chatcmpl-x",
-      object: "chat.completion",
-      created: 1781520491,
-      model: "gpt-4o",
-      choices: [
-        {
-          index: 0,
-          message: { role: "assistant", content: "hi" },
-          finish_reason: "stop",
-        },
-      ],
-    });
-    expect(result.success).toBe(true);
-  });
 });

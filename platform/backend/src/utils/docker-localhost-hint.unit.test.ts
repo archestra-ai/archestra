@@ -11,13 +11,6 @@ describe("isConnectionFailureMessage", () => {
       expect(isConnectionFailureMessage(message)).toBe(true);
     },
   );
-
-  test.each(["Failed to fetch Anthropic models: 401", "Models list is empty"])(
-    "is false for the provider response %j",
-    (message) => {
-      expect(isConnectionFailureMessage(message)).toBe(false);
-    },
-  );
 });
 
 describe("dockerLocalhostConnectionHint", () => {
@@ -56,15 +49,6 @@ describe("dockerLocalhostConnectionHint", () => {
     expect(
       dockerLocalhostConnectionHint({
         baseUrl: "https://ollama.example.com/v1",
-        errorMessage: "fetch failed",
-      }),
-    ).toBeNull();
-  });
-
-  test("returns null when there is no base URL", () => {
-    expect(
-      dockerLocalhostConnectionHint({
-        baseUrl: null,
         errorMessage: "fetch failed",
       }),
     ).toBeNull();

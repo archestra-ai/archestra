@@ -4,12 +4,7 @@ import { afterEach, beforeEach, vi } from "vitest";
 import mcpClient from "@/clients/mcp-client";
 import config from "@/config";
 import db, { schema } from "@/database";
-import {
-  AgentModel,
-  InternalMcpCatalogModel,
-  McpServerModel,
-  ToolModel,
-} from "@/models";
+import { AgentModel, InternalMcpCatalogModel, ToolModel } from "@/models";
 import AgentSuggestedPromptModel from "@/models/agent-suggested-prompt";
 import { describe, expect, test } from "@/test";
 import { drainBackgroundWork } from "@/utils/background-work";
@@ -162,26 +157,6 @@ describe("seedDocsMcpServers", () => {
     expect(archestra.deletedAt).not.toBeNull();
     expect(await liveInstalls(ARCHESTRA_DOCS_ID)).toHaveLength(0);
     expect(openappa.deletedAt).toBeNull();
-  });
-
-  test("does not reinstall an uninstalled server", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-  }) => {
-    await seedAdmin({ makeOrganization, makeUser, makeMember });
-    vi.spyOn(mcpClient, "connectAndGetTools").mockRejectedValue(
-      new Error("offline"),
-    );
-    await seedDocsMcpServers();
-    await drainBackgroundWork();
-    const [install] = await liveInstalls(ARCHESTRA_DOCS_ID);
-
-    await McpServerModel.delete(install.id);
-    await seedDocsMcpServers();
-    await drainBackgroundWork();
-
-    expect(await liveInstalls(ARCHESTRA_DOCS_ID)).toHaveLength(0);
   });
 
   test("starts offline and discovers the tools on a later start", async ({

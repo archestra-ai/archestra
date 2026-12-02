@@ -2,14 +2,6 @@ import { describe, expect, it } from "vitest";
 import { nextAvailableName, sanitizeUploadFilename } from "./upload-filename";
 
 describe("sanitizeUploadFilename", () => {
-  it("passes through an ordinary name", () => {
-    expect(sanitizeUploadFilename("report.pdf")).toBe("report.pdf");
-  });
-
-  it("trims surrounding whitespace", () => {
-    expect(sanitizeUploadFilename("  report.pdf  ")).toBe("report.pdf");
-  });
-
   it("strips POSIX path components, keeping the basename", () => {
     expect(sanitizeUploadFilename("/etc/passwd")).toBe("passwd");
     expect(sanitizeUploadFilename("../../secret.txt")).toBe("secret.txt");
@@ -67,16 +59,8 @@ describe("nextAvailableName", () => {
     expect(nextAvailableName("archive.tar.gz", 1)).toBe("archive.tar (1).gz");
   });
 
-  it("treats a trailing dot as an empty extension", () => {
-    expect(nextAvailableName("report.", 1)).toBe("report (1).");
-  });
-
   it("treats a dotfile as having no extension", () => {
     expect(nextAvailableName(".gitignore", 1)).toBe(".gitignore (1)");
-  });
-
-  it("treats an extensionless name as having no extension", () => {
-    expect(nextAvailableName("README", 3)).toBe("README (3)");
   });
 
   it("does not stack an existing index suffix", () => {

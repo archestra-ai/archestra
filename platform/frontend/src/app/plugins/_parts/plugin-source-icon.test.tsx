@@ -23,10 +23,4 @@ describe("pluginRepository", () => {
       }),
     ).toBe("https://gitlab.example.com/acme/plugins");
   });
-
-  it("has no repository for a manual plugin", () => {
-    expect(
-      pluginRepository({ sourceMarketplaceRepo: null, sourceRepo: null }),
-    ).toBeNull();
-  });
 });

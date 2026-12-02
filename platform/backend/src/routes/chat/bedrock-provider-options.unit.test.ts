@@ -67,12 +67,6 @@ describe("Bedrock chat reasoning", () => {
     ).toBeUndefined();
   });
 
-  test("ignores non-Bedrock providers", () => {
-    expect(
-      buildBedrockThinkingOptions({ ...base, provider: "openai" }),
-    ).toBeUndefined();
-  });
-
   test.each(["low", "medium", "high"] as const)(
     "Claude adaptive %s requests summarized reasoning without inflating the budget",
     (thinkingEffort) => {

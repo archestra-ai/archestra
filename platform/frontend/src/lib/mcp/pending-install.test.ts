@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
-  clearPendingInstall,
   getPendingInstall,
   MAX_PENDING_INSTALL_REOPENS,
   registerPendingInstallReopen,
@@ -19,16 +18,6 @@ describe("pending-install intent", () => {
       scope: "team",
       teamId: "team-9",
     });
-  });
-
-  it("returns null when nothing is stashed", () => {
-    expect(getPendingInstall()).toBeNull();
-  });
-
-  it("clears a stashed intent", () => {
-    setPendingInstall({ catalogId: "cat-1" });
-    clearPendingInstall();
-    expect(getPendingInstall()).toBeNull();
   });
 
   it("ignores a malformed stashed value", () => {

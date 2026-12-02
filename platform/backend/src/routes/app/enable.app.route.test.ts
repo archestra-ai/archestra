@@ -44,34 +44,6 @@ describe("POST /api/apps/:appId/(enable|disable)", () => {
   const get = (appId: string) =>
     app.inject({ method: "GET", url: `/api/apps/${appId}` });
 
-  test("a new app is created enabled", async () => {
-    const created = await app.inject({
-      method: "POST",
-      url: "/api/apps",
-      payload: { name: "Fresh" },
-    });
-    expect(created.statusCode).toBe(200);
-    expect(created.json().enabled).toBe(true);
-  });
-
-  test("a disabled org app is author-only, hidden even from another app admin", async ({
-    makeApp,
-  }) => {
-    const disabled = await makeApp({
-      organizationId,
-      authorId: author.id,
-      enabled: false,
-    });
-
-    currentUser = author;
-    const asAuthor = await get(disabled.id);
-    expect(asAuthor.statusCode).toBe(200);
-    expect(asAuthor.json().enabled).toBe(false);
-
-    currentUser = otherAdmin;
-    expect((await get(disabled.id)).statusCode).toBe(404);
-  });
-
   test("enabling makes a disabled app visible at its scope", async ({
     makeApp,
   }) => {

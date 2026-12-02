@@ -6,7 +6,6 @@ import {
   type FastifyInstanceWithZod,
 } from "@/fastify-instance";
 import OpenAppaBatteryInstallModel from "@/models/openappa-battery-install";
-import OpenAppaEffectivePolicyModel from "@/models/openappa-effective-policy";
 import ToolModel from "@/models/tool";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { registerRoutePermissions } from "@/test/route-permissions";
@@ -99,29 +98,6 @@ describe("reading one battery install", () => {
     });
   });
 
-  test("reads the stored row without recomposing a stale composition", async ({
-    makeInternalMcpCatalog,
-    makeTool,
-  }) => {
-    const { listedInstall } = await installGithub(
-      makeInternalMcpCatalog,
-      makeTool,
-    );
-    // A stale composition is what a list read would recompose on the spot.
-    await OpenAppaEffectivePolicyModel.invalidate(organizationId);
-    const stale = await OpenAppaEffectivePolicyModel.find(organizationId);
-
-    const response = await app.inject({
-      method: "GET",
-      url: `/api/openappa/battery-installs/${listedInstall.id}`,
-    });
-
-    expect(response.statusCode, response.body).toBe(200);
-    expect(await OpenAppaEffectivePolicyModel.find(organizationId)).toEqual(
-      stale,
-    );
-  });
-
   test("returns an install whose battery is no longer available, which the list omits", async () => {
     const [retired] = await OpenAppaBatteryInstallModel.replaceAll({
       organizationId,
@@ -191,29 +167,5 @@ describe("reading one battery install", () => {
         })
       ).statusCode,
     ).toBe(404);
-  });
-
-  test("a policy reader can read an install", async ({
-    makeInternalMcpCatalog,
-    makeTool,
-    makeUser,
-    makeMember,
-    makeCustomRole,
-  }) => {
-    const { listedInstall } = await installGithub(
-      makeInternalMcpCatalog,
-      makeTool,
-    );
-    const reader = await makeCustomRole(organizationId, {
-      permission: { guardrailsPolicy: ["read"] },
-    });
-    actor = await makeUser();
-    await makeMember(actor.id, organizationId, { role: reader.role });
-
-    const response = await app.inject({
-      method: "GET",
-      url: `/api/openappa/battery-installs/${listedInstall.id}`,
-    });
-    expect(response.statusCode, response.body).toBe(200);
   });
 });

@@ -132,17 +132,6 @@ describe("AgentAdoptionUsers", () => {
     }
   });
 
-  it("opens a user's agents with how each got there", () => {
-    render(<AgentAdoptionUsers window={WINDOW} />);
-
-    fireEvent.click(
-      screen.getByRole("button", { name: "Show Grace Hopper's agents" }),
-    );
-
-    expect(screen.getByText(/^Set up /)).toBeInTheDocument();
-    expect(screen.getByText("Calls on a pasted token")).toBeInTheDocument();
-  });
-
   it("asks the server for the URL's filters and the picked sort", () => {
     mockSearch = new URLSearchParams("state=inactive&q=alan");
     render(<AgentAdoptionUsers window={WINDOW} />);

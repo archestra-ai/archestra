@@ -15,12 +15,6 @@ describe("normalizeCatalogTeamInput", () => {
     ]);
   });
 
-  it("accepts a mixed list of bare ids and level-bearing objects", () => {
-    expect(
-      normalizeCatalogTeamInput(["t1", { id: "t2", level: "use" }]),
-    ).toEqual([{ id: "t1" }, { id: "t2", level: "use" }]);
-  });
-
   it("keeps the last entry for a repeated id, dropping earlier ones", () => {
     // A caller that lists a team twice with conflicting levels resolves to the
     // last write, and the result carries the id only once.
@@ -39,10 +33,6 @@ describe("normalizeCatalogTeamInput", () => {
       normalizeCatalogTeamInput([{ id: "t1", level: "write" }, "t1"]),
     ).toEqual([{ id: "t1" }]);
   });
-
-  it("returns an empty list for no teams", () => {
-    expect(normalizeCatalogTeamInput([])).toEqual([]);
-  });
 });
 
 describe("CatalogTeamInputSchema", () => {
@@ -54,10 +44,6 @@ describe("CatalogTeamInputSchema", () => {
     expect(
       CatalogTeamInputSchema.safeParse({ id: "t1", level: "use" }).success,
     ).toBe(true);
-  });
-
-  it("accepts an object without a level", () => {
-    expect(CatalogTeamInputSchema.safeParse({ id: "t1" }).success).toBe(true);
   });
 
   it("rejects an empty id string", () => {

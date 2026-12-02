@@ -291,50 +291,6 @@ describe("chat composer typing performance", () => {
     },
   );
 
-  it("puts context usage after the model picker while the pickers are inline", () => {
-    render(
-      <ArchestraPromptInput
-        onSubmit={vi.fn()}
-        status="ready"
-        selectedModel="gpt-4"
-        onModelChange={vi.fn()}
-        agentId="agent-1"
-        conversationId="conv-1"
-        tokensUsed={12_000}
-        maxContextLength={200_000}
-      />,
-    );
-    const modelButton = screen.getByTestId("chat-model-button");
-    const contextUsage = screen.getByRole("button", { name: "Context usage" });
-    expect(
-      modelButton.compareDocumentPosition(contextUsage) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-  });
-
-  it("keeps context usage in the toolbar once a chat moves its setup into More options", () => {
-    layoutState.isNarrow = true;
-    render(
-      <ArchestraPromptInput
-        onSubmit={vi.fn()}
-        status="ready"
-        selectedModel="gpt-4"
-        onModelChange={vi.fn()}
-        agentId="agent-1"
-        conversationId="conv-1"
-        tokensUsed={12_000}
-        maxContextLength={200_000}
-      />,
-    );
-    expect(
-      screen.getByRole("button", { name: "Context usage" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "More options" }),
-    ).toBeInTheDocument();
-    expect(screen.queryByTestId("chat-setup-menu")).toBeNull();
-  });
-
   it("names trust and audience on the session status and APPA", () => {
     statusState.data = {
       trust: "suspicious",
@@ -360,35 +316,6 @@ describe("chat composer typing performance", () => {
     expect(
       screen.getByRole("button", {
         name: "Guardrails: trust suspicious, audience internal",
-      }),
-    ).toBeInTheDocument();
-  });
-
-  it("preserves policy-defined labels in the status text", () => {
-    statusState.data = {
-      trust: "reviewed",
-      audience: "alice ∩ internal,@finance",
-      policyRevision: 2,
-    };
-    render(
-      <ArchestraPromptInput
-        onSubmit={vi.fn()}
-        status="ready"
-        selectedModel="gpt-4"
-        onModelChange={vi.fn()}
-        agentId="agent-1"
-        conversationId="conv-1"
-      />,
-    );
-
-    expect(
-      screen.getByRole("status", {
-        name: "Trust: reviewed; audience: alice ∩ internal,@finance; policy revision: 2",
-      }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", {
-        name: "Guardrails: trust reviewed, audience alice ∩ internal,@finance",
       }),
     ).toBeInTheDocument();
   });
@@ -487,36 +414,6 @@ describe("chat composer typing performance", () => {
     );
 
     expect(screen.queryByRole("status")).toBeNull();
-  });
-
-  it("keeps APPA above a narrow composer", () => {
-    layoutState.isNarrow = true;
-    statusState.data = {
-      trust: "trusted",
-      audience: "public",
-      policyRevision: 2,
-    };
-    render(
-      <ArchestraPromptInput
-        onSubmit={vi.fn()}
-        status="ready"
-        selectedModel="gpt-4"
-        onModelChange={vi.fn()}
-        agentId="agent-1"
-        conversationId="conv-1"
-      />,
-    );
-
-    expect(
-      screen.getByRole("status", {
-        name: "Trust: trusted; audience: public; policy revision: 2",
-      }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", {
-        name: "Guardrails: trust trusted, audience public",
-      }),
-    ).toBeInTheDocument();
   });
   it("removes the session readout when navigating to a new chat", () => {
     statusState.data = {

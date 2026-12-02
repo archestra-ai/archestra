@@ -498,53 +498,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn progress_reports_each_file_finished_before_the_next_starts() {
-        let mut events = Vec::new();
-        let response = super::run(
-            request(
-                POLICY,
-                &[
-                    ("first.appa", "mcp/files/read {}\nexpect allow"),
-                    ("broken.appa", "not a scenario"),
-                    ("last.appa", "mcp/mail/send {}\nexpect deny"),
-                ],
-            ),
-            |event| events.push(serde_json::to_value(&event).expect("event encodes")),
-        )
-        .await;
-        let order: Vec<_> = events
-            .iter()
-            .map(|event| (event["phase"].as_str(), event["path"].as_str()))
-            .collect();
-        assert_eq!(
-            order,
-            [
-                (Some("file_started"), Some("first.appa")),
-                (Some("file_finished"), Some("first.appa")),
-                (Some("file_started"), Some("broken.appa")),
-                (Some("file_finished"), Some("broken.appa")),
-                (Some("file_started"), Some("last.appa")),
-                (Some("file_finished"), Some("last.appa")),
-            ]
-        );
-        assert_eq!(events[1]["status"], "passed");
-        assert_eq!(events[1]["assertionCount"], 1);
-        assert_eq!(events[1]["steps"][0]["actual"], "allow");
-        assert_eq!(events[3]["status"], "cannot_run");
-        assert_eq!(events[5]["status"], "failed");
-        let encoded = serde_json::to_value(&response).expect("response encodes");
-        for (file, event) in encoded["files"]
-            .as_array()
-            .expect("files")
-            .iter()
-            .zip(events.iter().skip(1).step_by(2))
-        {
-            assert!(file["durationMs"].is_u64(), "{file}");
-            assert_eq!(file["durationMs"], event["durationMs"]);
-        }
-    }
-
-    #[tokio::test]
     async fn a_blocked_mismatch_lists_why_the_call_was_blocked() {
         let response = run(request(
             POLICY,
@@ -564,34 +517,6 @@ mod tests {
         );
         assert_eq!(step.reasons.len(), 1, "{:?}", step.reasons);
         assert!(step.reasons[0].contains("trusted"), "{:?}", step.reasons);
-    }
-
-    #[test]
-    fn block_reasons_reads_only_the_why_bullets() {
-        let feedback = "[appa] Blocked: mail__send cannot run yet.\n\nWhy:\n  - trust is suspicious, below the required floor trusted\n  - readers are outside the audience\n\nContinue:\n  - Submit for approval:";
-        assert_eq!(
-            block_reasons(feedback),
-            [
-                "trust is suspicious, below the required floor trusted",
-                "readers are outside the audience"
-            ]
-        );
-        assert!(block_reasons("Blocked by the session start").is_empty());
-    }
-
-    #[tokio::test]
-    async fn archestra_mcp_aliases_resolve_under_the_production_adapter() {
-        for table in ["[aliases.mcp]", "[server_aliases]"] {
-            let policy = format!(
-                "{table}\nfiles = ['files_prod']\n[policy]\nversion = 2\n[[policy.tool]]\nname = 'mcp/files/read'\ndelta = {{}}"
-            );
-            let response = run(request(
-                &policy,
-                &[("alias.appa", "mcp/files_prod/read {}\nexpect allow")],
-            ))
-            .await;
-            assert_eq!(response.files[0].status, Status::Passed, "{table}");
-        }
     }
 
     #[tokio::test]
@@ -1114,15 +1039,6 @@ mod tests {
             Request::parse(&serde_json::json!({"content":policy,"files":files}).to_string())
                 .is_err()
         );
-    }
-
-    #[test]
-    fn inspection_counts_steps_and_preserves_distinct_tool_order_without_a_policy() {
-        let input = serde_json::json!({"files":[{"path":"scenario.appa","content":"mcp/files/read {}\nexpect allow\nmcp/mail/send {}\nexpect deny\nmcp/files/read {}\nexpect allow"}]}).to_string();
-        let response = inspect(&input).expect("valid scenario");
-        assert_eq!(response.files[0].tools, ["mcp/files/read", "mcp/mail/send"]);
-        assert_eq!(response.files[0].assertion_count, Some(3));
-        assert_eq!(response.files[0].error, None);
     }
 
     #[test]

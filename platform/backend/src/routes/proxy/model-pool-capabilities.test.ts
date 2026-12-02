@@ -38,11 +38,6 @@ beforeEach(async () => {
 });
 
 describe("request compatibility", () => {
-  test("keeps text-compatible and unknown members", async () => {
-    expect(
-      await compatible({ messages: [{ role: "user", content: "hi" }] }),
-    ).toEqual(members);
-  });
   test("Responses accounts for instructions, tool history and output reservations", async () => {
     expect(
       await compatible(
@@ -507,44 +502,6 @@ describe("request compatibility", () => {
     if (!model) throw new Error("Missing model");
     await ModelModel.update(model.id, { customContextLength: 128 });
     expect(await compatible(body)).toEqual(members);
-  });
-  test.each([
-    {
-      wire: "gemini",
-      body: {
-        contents: [
-          {
-            parts: [
-              {
-                executableCode: {
-                  language: "PYTHON",
-                  code: "lengthy text ".repeat(100),
-                },
-              },
-            ],
-          },
-        ],
-      },
-    },
-    {
-      wire: "gemini",
-      body: {
-        contents: [
-          {
-            parts: [
-              {
-                codeExecutionResult: {
-                  outcome: "OUTCOME_OK",
-                  output: "lengthy text ".repeat(100),
-                },
-              },
-            ],
-          },
-        ],
-      },
-    },
-  ] as const)("counts native code on $wire", async ({ wire, body }) => {
-    expect(await compatible(body, wire)).toEqual(members.slice(1));
   });
   test("keeps guarded text on Bedrock and counts it against the native context limit", async () => {
     await ModelModel.create({

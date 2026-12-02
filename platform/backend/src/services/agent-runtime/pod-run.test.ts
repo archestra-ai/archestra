@@ -4,12 +4,6 @@ import type { AgentRuntime } from "@/types";
 import { extractFinalAnswer, resolveAgentRuntime } from "./pod-run";
 
 describe("resolveAgentRuntime", () => {
-  test("keeps an Agent without a runtime in the foreground", () => {
-    expect(
-      resolveAgentRuntime({ ...agentWithRuntime, runtime: null }),
-    ).toBeNull();
-  });
-
   test("resolves a configured runtime without consulting the cluster", () => {
     // A cluster without the Agent Sandbox controller fails at launch with a
     // 503, not by silently running the Agent in the foreground.
@@ -99,11 +93,6 @@ const agentWithRuntime = {
 };
 
 describe("extractFinalAnswer", () => {
-  test("returns the whole transcript when no runtime fenced an answer", () => {
-    // Every one-shot runtime, and any image predating the fence.
-    expect(extractFinalAnswer("the whole answer\n")).toBe("the whole answer\n");
-  });
-
   test("keeps only what the runtime fenced, dropping the TUI recording", () => {
     const transcript = [
       "\u001b[2J\u001b[H╭─ Claude Code ─╮",

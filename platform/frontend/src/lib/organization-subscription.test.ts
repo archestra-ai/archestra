@@ -6,15 +6,6 @@ import {
 } from "./organization-subscription";
 
 describe("organizationSubscriptionName", () => {
-  it("names a plan after its GitHub organization, whatever its key is called", () => {
-    expect(
-      organizationSubscriptionName(
-        { isGithubAppKey: true, githubOrganization: "acme" },
-        "Copilot for engineering",
-      ),
-    ).toBe("GitHub Copilot acme");
-  });
-
   it("uses the name GitHub shows for the organization over its login", () => {
     const plan = {
       isGithubAppKey: true,

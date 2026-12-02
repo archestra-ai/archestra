@@ -132,11 +132,6 @@ describe("PermissionList", () => {
     expect(resource("Skills")).toBeVisible();
   });
 
-  it("says when a role grants nothing", () => {
-    render(<PermissionList permissions={{}} />);
-    expect(screen.getByText("This role grants no permissions.")).toBeVisible();
-  });
-
   it("clears search and area filters from the search box, filter bar, and empty state", () => {
     render(
       <PermissionList

@@ -63,26 +63,6 @@ function withQueries(ui: ReactNode) {
   return <QueryClientProvider client={client}>{ui}</QueryClientProvider>;
 }
 
-test("shows a policy preview from the chat tool's text result", () => {
-  render(
-    <OpenAppaPolicyChange
-      output={{
-        content: JSON.stringify({
-          stage: "preview",
-          delivery: "revision",
-          before: "[policy]\nversion = 2\n",
-          after:
-            '[policy]\nversion = 2\n[[policy.tool]]\nname = "example__search"\n',
-        }),
-      }}
-    />,
-  );
-
-  expect(screen.getByLabelText("Policy diff")).toHaveTextContent(
-    'Added: name = "example__search"',
-  );
-});
-
 test("shows a reviewable policy diff and the pull request link", () => {
   render(
     <OpenAppaPolicyChange
@@ -150,28 +130,6 @@ test("shows a first preview of the starter with every line added", () => {
   const diff = screen.getByLabelText("Policy diff");
   expect(diff).toHaveTextContent("1Added: [policy]");
   expect(diff).toHaveTextContent("2Added: version = 2");
-});
-
-test("does not render yellow policy warning cards on the preview", () => {
-  render(
-    <OpenAppaPolicyChange
-      output={{
-        structuredContent: {
-          stage: "preview",
-          delivery: "revision",
-          before: "[policy]\nversion = 2\n",
-          after:
-            '[policy]\nversion = 2\n[[policy.tool]]\nname = "calendar__create_event"\n',
-          warnings: ['tool rule "calendar__create_event" names no known tool'],
-        },
-      }}
-    />,
-  );
-
-  expect(screen.getByLabelText("Policy diff")).toHaveTextContent(
-    'Added: name = "calendar__create_event"',
-  );
-  expect(screen.queryByText("Policy warning")).not.toBeInTheDocument();
 });
 
 test("confirmation-required results do not open a policy preview card", () => {

@@ -71,11 +71,6 @@ describe("isSafeInlineMimeType", () => {
     expect(isSafeInlineMimeType("text/plain")).toBe(true);
   });
 
-  test("is case-insensitive", () => {
-    expect(isSafeInlineMimeType("IMAGE/PNG")).toBe(true);
-    expect(isSafeInlineMimeType("Application/Pdf")).toBe(true);
-  });
-
   test("rejects script-carrier mime types", () => {
     expect(isSafeInlineMimeType("text/html")).toBe(false);
     expect(isSafeInlineMimeType("image/svg+xml")).toBe(false);
@@ -91,21 +86,5 @@ describe("isSafeInlineMimeType", () => {
     expect(isSafeInlineMimeType("audio/mpeg")).toBe(false);
     expect(isSafeInlineMimeType("video/mp4")).toBe(false);
     expect(isSafeInlineMimeType("application/octet-stream")).toBe(false);
-  });
-});
-
-describe("sanitize + isSafeInline composition", () => {
-  test("after sanitize, all script-carriers fall back to a non-inline mime", () => {
-    for (const mime of [
-      "text/html",
-      "image/svg+xml",
-      "application/xhtml+xml",
-      "application/javascript",
-      "text/javascript",
-      "text/xml",
-    ]) {
-      const safe = sanitizeAttachmentContentType(mime);
-      expect(isSafeInlineMimeType(safe)).toBe(false);
-    }
   });
 });

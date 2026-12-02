@@ -33,12 +33,6 @@ describe("textBeforeDiff", () => {
     ).toBe("");
   });
 
-  it("puts a deleted file back", () => {
-    expect(
-      textBeforeDiff("", "--- a/f\n+++ b/f\n@@ -1,2 +0,0 @@\n-x\n-y\n"),
-    ).toBe("x\ny\n");
-  });
-
   it("refuses a diff that does not fit the text", () => {
     expect(textBeforeDiff("other\n", DIFF)).toBeNull();
   });

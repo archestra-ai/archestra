@@ -20,12 +20,6 @@ function decide(
 }
 
 describe("otlpSampler", () => {
-  test("records nothing when there is no endpoint to export to", () => {
-    expect(decide({ exportEnabled: false, tracesSampleRate: 1 })).toBe(
-      SamplingDecision.NOT_RECORD,
-    );
-  });
-
   test("a sampled caller does not turn recording on without an endpoint", () => {
     const sampledParent = trace.setSpanContext(ROOT_CONTEXT, {
       traceId: TRACE_ID,

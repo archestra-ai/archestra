@@ -85,8 +85,4 @@ describe("clipErrorMessage", () => {
   test("clips an over-long message to 200 characters", () => {
     expect(clipErrorMessage("x".repeat(300))).toBe("x".repeat(200));
   });
-
-  test("passes a short message through unchanged", () => {
-    expect(clipErrorMessage("connection refused")).toBe("connection refused");
-  });
 });

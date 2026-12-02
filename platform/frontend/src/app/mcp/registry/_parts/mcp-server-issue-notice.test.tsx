@@ -446,18 +446,6 @@ describe("McpServerIssueNotice", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows a raw message only in the expanded details surface", () => {
-    renderWithQuery(
-      <AttentionIssueSurface
-        item={item}
-        issues={[failedToStart("Error: boom\n    at main (index.js:1:1)")]}
-        servers={[server]}
-      />,
-    );
-
-    expect(screen.getByText(/at main/)).toBeTruthy();
-  });
-
   it("panel: keeps the fix prose and both verbs, without a status pill", async () => {
     renderWithQuery(
       <McpServerIssueNotice

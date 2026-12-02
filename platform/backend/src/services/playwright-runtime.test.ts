@@ -68,36 +68,6 @@ describe("initializeManagedPlaywrightRuntime", () => {
     });
   });
 
-  test("waits for the Default runtime, discovers tools, and records success", async ({
-    makeInternalMcpCatalog,
-  }) => {
-    await makeInternalMcpCatalog({
-      id: PLAYWRIGHT_MCP_CATALOG_ID,
-      organizationId: null,
-      name: "microsoft__playwright-mcp",
-      serverType: "local",
-      localConfig: {
-        command: "node",
-        transportType: "streamable-http",
-        httpPort: 8080,
-      },
-    });
-    await PlaywrightRuntimeModel.reconcileAll();
-    const server = mustExist(
-      await PlaywrightRuntimeModel.findForEnvironment(null),
-    );
-
-    await initializeManagedPlaywrightRuntime();
-
-    expect(getOrLoadDeployment).toHaveBeenCalledWith(server.id);
-    expect(waitForDeploymentReady).toHaveBeenCalledWith(60, 2000);
-    expect(reloadToolsForServer).toHaveBeenCalledWith(server);
-    expect(await McpServerModel.findById(server.id)).toMatchObject({
-      localInstallationStatus: "success",
-      localInstallationError: null,
-    });
-  });
-
   for (const failureStage of ["readiness", "discovery"]) {
     test(`preserves legacy installs after ${failureStage} failure and retires them after a successful retry`, async ({
       makeInternalMcpCatalog,

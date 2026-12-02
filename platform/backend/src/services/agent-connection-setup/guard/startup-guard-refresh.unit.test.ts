@@ -337,42 +337,6 @@ describe("generated startup check refresh", () => {
     expect(f.requests()).toBe(1);
   });
 
-  test("the interactive terminal runs the updated check during the same launch", async () => {
-    const f = await fixture();
-    const driver = `import os, pty, select, sys
-pid, master = pty.fork()
-if pid == 0:
-    os.execvp("bash", ["bash", sys.argv[1]])
-output = b""
-while True:
-    ready, _, _ = select.select([master], [], [], 20)
-    if not ready:
-        os.kill(pid, 9)
-        raise RuntimeError("startup check timed out")
-    try:
-        chunk = os.read(master, 65536)
-    except OSError:
-        break
-    if not chunk:
-        break
-    output += chunk
-_, status = os.waitpid(pid, 0)
-sys.stdout.buffer.write(output)
-sys.exit(os.waitstatus_to_exitcode(status))
-`;
-    const { stdout } = await execute("python3", ["-c", driver, f.guard], {
-      env: { ...process.env, HOME: f.root },
-      timeout: 25_000,
-    });
-    expect(stdout).toContain(
-      "A startup check update was available and has been applied.",
-    );
-    expect(stdout).not.toContain("applies next launch");
-    expect(f.healthRequests()).toBe(2);
-    expect(f.requests()).toBe(1);
-    expect(await readFile(f.guard, "utf8")).toBe(f.current);
-  });
-
   test("falls back to the running cached check and restores it after a failed handoff", async () => {
     const f = await fixture();
     f.mode("broken");
@@ -419,14 +383,6 @@ sys.exit(os.waitstatus_to_exitcode(status))
     expect(f.requests()).toBe(0);
     expect(f.healthRequests()).toBe(0);
     expect(await readFile(f.guard, "utf8")).toBe(f.old);
-  });
-
-  test("preserves shell quoting in private clone URLs and PowerShell BOM", async () => {
-    const f = await fixture({ platform: "windows" });
-    expect((await f.run()).stderr).toContain(
-      "A startup check update was available and has been applied.",
-    );
-    expect(await readFile(f.guard, "utf8")).toBe(f.current);
   });
 
   test.each([

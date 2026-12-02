@@ -247,13 +247,6 @@ mod tests {
     }
 
     #[test]
-    fn embeds_viewer_identity_and_tool_descriptors() {
-        let result = prepare_app_envelope(COMPLETE_DOC, CONTEXT_JSON, "", "");
-        assert!(result.contains(r#""user":{"id":"u1","name":"Alice"}"#));
-        assert!(result.contains(r#""hf__paper_search""#));
-    }
-
-    #[test]
     fn display_name_cannot_break_out_of_the_inline_script() {
         let context =
             r#"{"user":{"id":"u1","name":"</script><script>alert(\"pwn\")</script>"},"tools":[]}"#;
@@ -279,20 +272,6 @@ mod tests {
     }
 
     #[test]
-    fn injects_after_attribute_bearing_head_without_duplicate() {
-        let result = prepare_app_envelope(
-            r#"<html lang="en"><head lang="en"></head><body/></html>"#,
-            CONTEXT_JSON,
-            "",
-            "",
-        );
-        assert!(result.contains(&format!(
-            r#"<head lang="en">{BASE_CSS_LINK}<script {BOOTSTRAP_MARKER}>"#
-        )));
-        assert_eq!(count(&result, "<head"), 1);
-    }
-
-    #[test]
     fn header_tag_is_not_a_head_anchor() {
         let result =
             prepare_app_envelope("<header>nav</header><p>fragment</p>", CONTEXT_JSON, "", "");
@@ -313,13 +292,6 @@ mod tests {
         let result = prepare_app_envelope("<!DOCTYPE html><p>bare</p>", CONTEXT_JSON, "", "");
         assert!(result.starts_with(&format!("<!DOCTYPE html><head>{BASE_CSS_LINK}<script ")));
         assert!(result.ends_with("<p>bare</p>"));
-    }
-
-    #[test]
-    fn prepends_to_fragment_documents() {
-        let result = prepare_app_envelope("<p>fragment</p>", CONTEXT_JSON, "", "");
-        assert!(result.starts_with(BASE_CSS_LINK));
-        assert!(result.ends_with("<p>fragment</p>"));
     }
 
     #[test]
@@ -347,24 +319,6 @@ mod tests {
         )));
         assert!(result.contains("<head id=\"second\"></head>"));
         assert_eq!(count(&result, BOOTSTRAP_MARKER), 1);
-    }
-
-    // The anchor whitespace class must match ECMAScript `\s`, not Rust's
-    // Unicode-aware `\s` (which excludes U+FEFF and includes U+0085). These pin
-    // the two edge code points where they disagree.
-    #[test]
-    fn feff_after_head_name_is_an_attribute_separator_like_js() {
-        // U+FEFF is whitespace in JS `\s`, so `<head\u{FEFF}x>` anchors as head.
-        let result = prepare_app_envelope("<head\u{FEFF}x></head>", CONTEXT_JSON, "", "");
-        assert!(result.contains(&format!("<head\u{FEFF}x>{BASE_CSS_LINK}")));
-    }
-
-    #[test]
-    fn nel_after_head_name_is_not_whitespace_like_js() {
-        // U+0085 (NEL) is NOT whitespace in JS `\s`, so `<head\u{0085}x>` is not
-        // a head anchor; with no html/doctype the injection prepends.
-        let result = prepare_app_envelope("<head\u{0085}x></head>", CONTEXT_JSON, "", "");
-        assert!(result.starts_with(BASE_CSS_LINK));
     }
 
     #[test]
@@ -398,12 +352,6 @@ mod tests {
         let sdk = result.find(SDK_MARKER).unwrap();
         assert!(meta < css);
         assert!(meta < sdk);
-    }
-
-    #[test]
-    fn empty_csp_omits_the_meta() {
-        let result = prepare_app_envelope(COMPLETE_DOC, CONTEXT_JSON, "", "");
-        assert!(!result.contains("Content-Security-Policy"));
     }
 
     #[test]

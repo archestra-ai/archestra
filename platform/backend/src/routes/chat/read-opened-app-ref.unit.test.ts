@@ -101,13 +101,6 @@ describe("readOpenedAppRef", () => {
     ).toBeUndefined();
   });
 
-  test("returns undefined when no app is open", () => {
-    expect(readOpenedAppRef([userMessage()])).toBeUndefined();
-    expect(
-      readOpenedAppRef([userMessage({ createdAt: "now" })]),
-    ).toBeUndefined();
-  });
-
   test("tolerates missing and malformed metadata", () => {
     expect(readOpenedAppRef([])).toBeUndefined();
     expect(

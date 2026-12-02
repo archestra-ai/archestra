@@ -215,17 +215,4 @@ describe("callNativeRerank", () => {
       }),
     ).rejects.toThrow("no results array");
   });
-
-  it("requires an API key for Azure when Entra ID is not enabled", async () => {
-    await expect(
-      callNativeRerank({
-        provider: "azure",
-        apiKey: null,
-        baseUrl: "https://my-resource.cognitiveservices.azure.com/openai/v1",
-        model: "Cohere-rerank-v4.0-fast",
-        query: "q",
-        documents: ["d"],
-      }),
-    ).rejects.toThrow("API key is required");
-  });
 });

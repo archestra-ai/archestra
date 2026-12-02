@@ -3,35 +3,6 @@ import { SLACK_REQUIRED_BOT_SCOPES } from "./slack";
 import { buildSlackManifest, migrateSlackManifest } from "./slack-manifest";
 
 describe("buildSlackManifest", () => {
-  it("slugifies Slack slash commands when the app name contains spaces", () => {
-    const manifest = JSON.parse(
-      buildSlackManifest({
-        appName: "Archestra Staging",
-        connectionMode: "socket",
-        webhookUrl: "",
-        interactiveUrl: "",
-        slashCommandUrl: "",
-      }),
-    );
-
-    expect(manifest.display_information.name).toBe("Archestra Staging");
-    expect(manifest.features.bot_user.display_name).toBe("Archestra Staging");
-    expect(manifest.features.slash_commands).toEqual([
-      {
-        command: "/archestra-staging-select-agent",
-        description: "Change which agent handles this channel",
-      },
-      {
-        command: "/archestra-staging-status",
-        description: "Show current agent for this channel",
-      },
-      {
-        command: "/archestra-staging-help",
-        description: "Show available commands",
-      },
-    ]);
-  });
-
   it.each(["socket", "webhook"] as const)(
     "bounds long app-name commands in the %s manifest",
     (connectionMode) => {

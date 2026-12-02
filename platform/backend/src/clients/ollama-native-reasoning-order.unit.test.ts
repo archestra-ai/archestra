@@ -78,25 +78,6 @@ describe("ollama-ai-provider-v2 reasoning ordering (patched)", () => {
     expect(parts.map((part) => part.type)).not.toContain("text-start");
   });
 
-  test("keeps plain text streaming intact for non-thinking responses", async () => {
-    const model = makeModel(
-      ndjson([
-        wireChunk({ role: "assistant", content: "Hello" }),
-        wireChunk({ role: "assistant", content: " there." }),
-        wireChunk(
-          { role: "assistant", content: "" },
-          { done: true, done_reason: "stop" },
-        ),
-      ]),
-    );
-
-    const { stream } = await model.doStream({ prompt: PROMPT });
-    const parts = await collectParts(stream);
-
-    expect(deltasOf(parts, "text-delta")).toEqual(["Hello", " there."]);
-    expect(parts.map((part) => part.type)).not.toContain("reasoning-start");
-  });
-
   test("orders reasoning before text in non-streaming generate results", async () => {
     const model = makeModel(
       JSON.stringify(

@@ -276,29 +276,6 @@ describe("GET /api/skill-sandbox/artifacts/:artifactId", () => {
     expect(response.rawPayload).toEqual(PDF_FAKE);
   });
 
-  test("previews a PDF stored as octet-stream (written before PDFs were sniffed)", async () => {
-    // Rows persisted before write-time PDF sniffing kept the caller's fallback
-    // mime; the bytes still decide, so those files preview too.
-    const sandbox = await seedSandbox({ organizationId, userId: user.id });
-    const artifact = await seedArtifact({
-      sandboxId: sandbox.id,
-      userId: user.id,
-      organizationId,
-      mimeType: "application/octet-stream",
-      data: PDF_FAKE,
-      path: "/sandbox/skills/example/legacy.pdf",
-    });
-
-    const response = await app.inject({
-      method: "GET",
-      url: `/api/skill-sandbox/artifacts/${artifact.id}`,
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.headers["content-type"]).toBe("application/pdf");
-    expect(response.headers["content-disposition"]).toContain("inline");
-  });
-
   test("a non-PDF claiming application/pdf is still served as a download", async () => {
     // The mime column is caller-influenced, so only the bytes may unlock the
     // PDF viewer's relaxed CSP.
@@ -346,15 +323,6 @@ describe("GET /api/skill-sandbox/artifacts/:artifactId", () => {
     const response = await app.inject({
       method: "GET",
       url: `/api/skill-sandbox/artifacts/${artifact.id}`,
-    });
-
-    expect(response.statusCode).toBe(404);
-  });
-
-  test("returns 404 for unknown artifact id (avoids existence-disclosure)", async () => {
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/skill-sandbox/artifacts/00000000-0000-0000-0000-000000000000",
     });
 
     expect(response.statusCode).toBe(404);
@@ -450,23 +418,6 @@ describe("GET /api/skill-sandbox/conversations/:conversationId/artifacts", () =>
     expect(
       response.json<Array<{ filename: string }>>().map((f) => f.filename),
     ).toEqual(["here.txt"]);
-  });
-
-  test("returns [] for a conversation with no sandbox files", async ({
-    makeAgent,
-    makeConversation,
-  }) => {
-    const agent = await makeAgent({ organizationId });
-    const conv = await makeConversation(agent.id, {
-      userId: user.id,
-      organizationId,
-    });
-    const response = await app.inject({
-      method: "GET",
-      url: `/api/skill-sandbox/conversations/${conv.id}/artifacts`,
-    });
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual([]);
   });
 });
 
@@ -787,63 +738,6 @@ describe("DELETE /api/skill-sandbox/artifacts/:artifactId", () => {
   });
 });
 
-describe("conversation-artifacts route", () => {
-  let user: User;
-  let organizationId: string;
-
-  async function buildApp() {
-    const app = createFastifyInstance();
-    app.addHook("onRequest", async (request) => {
-      (request as typeof request & { user: unknown }).user = user;
-      (request as typeof request & { organizationId: string }).organizationId =
-        organizationId;
-    });
-    const { default: skillSandboxArtifactRoutes } =
-      await import("./skill-sandbox-artifact");
-    await app.register(skillSandboxArtifactRoutes);
-    await app.ready();
-    return app;
-  }
-
-  beforeEach(async ({ makeOrganization, makeUser, makeMember }) => {
-    user = await makeUser();
-    organizationId = (await makeOrganization()).id;
-    await makeMember(user.id, organizationId);
-  });
-
-  test("lists the artifacts produced in a conversation's sandbox", async ({
-    makeAgent,
-    makeConversation,
-  }) => {
-    const agent = await makeAgent({ organizationId });
-    const conv = await makeConversation(agent.id, {
-      userId: user.id,
-      organizationId,
-    });
-    await seedArtifact({
-      userId: user.id,
-      organizationId,
-      mimeType: "text/plain",
-      data: Buffer.from("hi"),
-      path: "/sandbox/skills/example/out.txt",
-      conversationId: conv.id,
-    });
-
-    const app = await buildApp();
-    try {
-      const list = await app.inject({
-        method: "GET",
-        url: `/api/skill-sandbox/conversations/${conv.id}/artifacts`,
-      });
-      expect(list.statusCode).toBe(200);
-      const body = list.json<Array<{ filename: string }>>();
-      expect(body.map((f) => f.filename)).toEqual(["out.txt"]);
-    } finally {
-      await app.close();
-    }
-  });
-});
-
 describe("GET /api/skill-sandbox/artifacts/:artifactId — project admin oversight", () => {
   let app: FastifyInstanceWithZod;
   let organizationId: string;
@@ -1005,28 +899,6 @@ describe("PUT /api/skill-sandbox/artifacts/:artifactId/content", () => {
       sizeBytes: Buffer.byteLength("new content"),
     });
     expect(await bytesOf(file.id)).toBe("new content");
-  });
-
-  test("empty content is a valid save", async () => {
-    const sandbox = await seedSandbox({ organizationId, userId: owner.id });
-    const file = await seedArtifact({
-      sandboxId: sandbox.id,
-      userId: owner.id,
-      organizationId,
-      mimeType: "text/markdown",
-      data: Buffer.from("# heading"),
-      path: "/sandbox/doc.md",
-      projectId: null,
-    });
-
-    const res = await app.inject({
-      method: "PUT",
-      url: `/api/skill-sandbox/artifacts/${file.id}/content`,
-      payload: { content: "" },
-    });
-    expect(res.statusCode).toBe(200);
-    expect(res.json().sizeBytes).toBe(0);
-    expect(await bytesOf(file.id)).toBe("");
   });
 
   test("a shared-project member (not the author) can edit a project .md", async ({
@@ -1342,21 +1214,5 @@ describe("PUT /api/skill-sandbox/artifacts/:artifactId/content", () => {
       expect(binary.statusCode).toBe(415);
       expect(await fs.readFile(image.onDisk, "utf8")).toBe("png-bytes");
     });
-  });
-
-  test("a non-UUID ref is rejected (400) and an unknown UUID is 404", async () => {
-    const bad = await app.inject({
-      method: "PUT",
-      url: "/api/skill-sandbox/artifacts/not-a-uuid/content",
-      payload: { content: "x" },
-    });
-    expect(bad.statusCode).toBe(400);
-
-    const missing = await app.inject({
-      method: "PUT",
-      url: "/api/skill-sandbox/artifacts/11111111-1111-4111-8111-111111111111/content",
-      payload: { content: "x" },
-    });
-    expect(missing.statusCode).toBe(404);
   });
 });

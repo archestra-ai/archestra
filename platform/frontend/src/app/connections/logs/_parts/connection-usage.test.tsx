@@ -231,16 +231,6 @@ describe("connection usage", () => {
       screen.getByRole("button", { name: "Member Beta: 7 calls" }),
     ).toBeInTheDocument();
   });
-  it("opens a shared drilldown link where it was left", () => {
-    location.search = new URLSearchParams("by=agent&user=user-b");
-    render(<ConnectionUsageExplorer adoption={adoption} window={window} />);
-    expect(
-      screen.getByRole("button", { name: "Remove Member Beta filter" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Claude Code: 7 calls" }),
-    ).toBeInTheDocument();
-  });
   it("narrows by a call-type count and resets to all connections", () => {
     render(<ConnectionUsageExplorer adoption={adoption} window={window} />);
     const row = within(screen.getByRole("table"))

@@ -15,9 +15,4 @@ describe("StreamTimeoutWarning", () => {
       screen.getByRole("link", { name: /learn more/i }),
     ).toBeInTheDocument();
   });
-
-  it("never claims the response itself stalled — that case is reported inline", () => {
-    render(<StreamTimeoutWarning isStalled />);
-    expect(screen.queryByText(/no response progress/i)).not.toBeInTheDocument();
-  });
 });

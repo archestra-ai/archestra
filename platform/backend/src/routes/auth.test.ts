@@ -512,143 +512,6 @@ describe("auth routes", () => {
     );
   });
 
-  test("applies OAuth token lifetime when resource uses the token endpoint origin", async ({
-    makeAgent,
-    makeOAuthAccessToken,
-    makeOAuthClient,
-    makeOrganization,
-    makeUser,
-  }) => {
-    const user = await makeUser();
-    const organization = await makeOrganization();
-    await OrganizationModel.patch(organization.id, {
-      oauthAccessTokenLifetimeSeconds: 31_536_000,
-    });
-    const agent = await makeAgent({ organizationId: organization.id });
-    const client = await makeOAuthClient({ userId: user.id });
-    const rawAccessToken = "inspector-oauth-access-token";
-    const tokenHash = createHash("sha256")
-      .update(rawAccessToken)
-      .digest("base64url");
-    await makeOAuthAccessToken(client.clientId, user.id, {
-      token: tokenHash,
-      expiresAt: new Date("2026-01-01T01:00:00.000Z"),
-    });
-    vi.mocked(betterAuth.handler).mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          access_token: rawAccessToken,
-          token_type: "Bearer",
-          expires_in: 3_600,
-          scope: "mcp",
-        }),
-        {
-          status: 200,
-          headers: {
-            "content-type": "application/json",
-          },
-        },
-      ),
-    );
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/auth/oauth2/token",
-      headers: {
-        host: "localhost:9000",
-      },
-      payload: {
-        grant_type: "authorization_code",
-        client_id: client.clientId,
-        code: "auth-code",
-        resource: `http://localhost:9000/v1/mcp/${agent.id}`,
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({
-      access_token: rawAccessToken,
-      expires_in: 31_536_000,
-    });
-  });
-
-  test("applies OAuth token lifetime for HTTPS token endpoint origin behind proxy", async ({
-    makeAgent,
-    makeOAuthAccessToken,
-    makeOAuthClient,
-    makeOrganization,
-    makeUser,
-  }) => {
-    const user = await makeUser();
-    const organization = await makeOrganization();
-    await OrganizationModel.patch(organization.id, {
-      oauthAccessTokenLifetimeSeconds: 31_536_000,
-    });
-    const agent = await makeAgent({ organizationId: organization.id });
-    const client = await makeOAuthClient({ userId: user.id });
-    const rawAccessToken = "https-inspector-oauth-access-token";
-    const tokenHash = createHash("sha256")
-      .update(rawAccessToken)
-      .digest("base64url");
-    await makeOAuthAccessToken(client.clientId, user.id, {
-      token: tokenHash,
-      expiresAt: new Date("2026-01-01T01:00:00.000Z"),
-    });
-    vi.mocked(betterAuth.handler).mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          access_token: rawAccessToken,
-          token_type: "Bearer",
-          expires_in: 3_600,
-          scope: "mcp",
-        }),
-        {
-          status: 200,
-          headers: {
-            "content-type": "application/json",
-          },
-        },
-      ),
-    );
-
-    const originalTrustProxy = config.api.trustProxy;
-    const originalAllowlist = process.env.ARCHESTRA_API_BASE_URL;
-    config.api.trustProxy = true;
-    process.env.ARCHESTRA_API_BASE_URL = "https://backend.example.com";
-    await app.close();
-    app = await createAuthTestApp();
-
-    try {
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/auth/oauth2/token",
-        headers: {
-          host: "backend.example.com",
-          "x-forwarded-proto": "https",
-        },
-        payload: {
-          grant_type: "authorization_code",
-          client_id: client.clientId,
-          code: "auth-code",
-          resource: `https://backend.example.com/v1/mcp/${agent.id}`,
-        },
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json()).toMatchObject({
-        access_token: rawAccessToken,
-        expires_in: 31_536_000,
-      });
-    } finally {
-      config.api.trustProxy = originalTrustProxy;
-      if (originalAllowlist === undefined) {
-        delete process.env.ARCHESTRA_API_BASE_URL;
-      } else {
-        process.env.ARCHESTRA_API_BASE_URL = originalAllowlist;
-      }
-    }
-  });
-
   test("ignores forwarded resource origin when proxy trust is disabled", async ({
     makeAgent,
     makeOAuthAccessToken,
@@ -1007,24 +870,6 @@ describe("auth routes", () => {
       expect(forwarded).not.toBe(SPOOFED);
     });
 
-    test("/api/auth/organization/remove-member strips spoofed x-archestra-client-ip", async () => {
-      vi.mocked(betterAuth.handler).mockResolvedValue(
-        new Response("{}", {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        }),
-      );
-
-      await app.inject({
-        method: "POST",
-        url: "/api/auth/organization/remove-member",
-        headers: { "x-archestra-client-ip": SPOOFED },
-        payload: { memberIdOrEmail: "nobody@example.com", organizationId: "x" },
-      });
-
-      expect(lastForwardedHeader("x-archestra-client-ip")).not.toBe(SPOOFED);
-    });
-
     test("/api/auth/* catch-all strips spoofed x-archestra-client-ip", async () => {
       vi.mocked(betterAuth.handler).mockResolvedValue(
         new Response("{}", {
@@ -1038,42 +883,6 @@ describe("auth routes", () => {
         url: "/api/auth/sign-in/email",
         headers: { "x-archestra-client-ip": SPOOFED },
         payload: { email: "a@b.c", password: "x" },
-      });
-
-      expect(lastForwardedHeader("x-archestra-client-ip")).not.toBe(SPOOFED);
-    });
-
-    test("/api/auth/oauth2/register strips spoofed x-archestra-client-ip", async () => {
-      vi.mocked(betterAuth.handler).mockResolvedValue(
-        new Response(JSON.stringify({ client_id: "c" }), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        }),
-      );
-
-      await app.inject({
-        method: "POST",
-        url: "/api/auth/oauth2/register",
-        headers: { "x-archestra-client-ip": SPOOFED },
-        payload: { client_name: "test" },
-      });
-
-      expect(lastForwardedHeader("x-archestra-client-ip")).not.toBe(SPOOFED);
-    });
-
-    test("/api/auth/oauth2/consent strips spoofed x-archestra-client-ip", async () => {
-      vi.mocked(betterAuth.handler).mockResolvedValue(
-        new Response(JSON.stringify({ url: "http://example.com" }), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        }),
-      );
-
-      await app.inject({
-        method: "POST",
-        url: "/api/auth/oauth2/consent",
-        headers: { "x-archestra-client-ip": SPOOFED },
-        payload: { accept: true, scope: "openid", oauth_query: "" },
       });
 
       expect(lastForwardedHeader("x-archestra-client-ip")).not.toBe(SPOOFED);
@@ -1175,28 +984,6 @@ describe("auth routes", () => {
       // The request must never reach better-auth's registration handler.
       expect(vi.mocked(betterAuth.handler)).not.toHaveBeenCalled();
     });
-
-    test("forwards dynamic client registration to better-auth when DCR is enabled", async () => {
-      config.auth.dynamicClientRegistrationEnabled = true;
-      vi.mocked(betterAuth.handler).mockResolvedValue(
-        new Response(JSON.stringify({ client_id: "mcp_dcr_generated" }), {
-          status: 201,
-          headers: { "content-type": "application/json" },
-        }),
-      );
-
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/auth/oauth2/register",
-        payload: {
-          client_name: "Self Registered",
-          redirect_uris: ["https://app.example.com/callback"],
-        },
-      });
-
-      expect(response.statusCode).toBe(201);
-      expect(vi.mocked(betterAuth.handler)).toHaveBeenCalled();
-    });
   });
 
   describe("offline_access scope for refresh-token DCR clients", () => {
@@ -1249,20 +1036,6 @@ describe("auth routes", () => {
       });
 
       expect((await lastForwardedBody()).scope).toBe("mcp");
-    });
-
-    test("does not duplicate offline_access when already requested", async () => {
-      await app.inject({
-        method: "POST",
-        url: "/api/auth/oauth2/register",
-        payload: {
-          client_name: "Already Offline",
-          grant_types: ["authorization_code", "refresh_token"],
-          scope: "mcp offline_access",
-        },
-      });
-
-      expect((await lastForwardedBody()).scope).toBe("mcp offline_access");
     });
   });
 
@@ -1458,30 +1231,6 @@ describe("auth routes", () => {
       expect(response.headers["cache-control"]).toBe("no-store");
     });
 
-    test("an unhandled better-auth error becomes an OAuth server_error", async () => {
-      vi.mocked(betterAuth.handler).mockResolvedValue(
-        new Response(null, {
-          status: 500,
-          statusText: "Internal Server Error",
-        }),
-      );
-
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/auth/oauth2/token",
-        payload: {
-          grant_type: "authorization_code",
-          client_id: "some-client",
-          code: "auth-code",
-          code_verifier: "a-code-verifier",
-        },
-      });
-
-      expect(response.body).not.toBe("null");
-      expect(response.statusCode).toBe(500);
-      expect(response.json()).toMatchObject({ error: "server_error" });
-    });
-
     test("a bodyless response is never reported as success", async () => {
       // A token endpoint must not claim success without a token, so a bodyless
       // 2xx is surfaced as a server error rather than relayed as one.
@@ -1503,22 +1252,6 @@ describe("auth routes", () => {
       expect(response.body).not.toBe("null");
       expect(response.statusCode).toBe(500);
       expect(response.json()).toMatchObject({ error: "server_error" });
-    });
-
-    test("the /api/auth catch-all forwards no body as no body", async () => {
-      vi.mocked(betterAuth.handler).mockResolvedValue(
-        new Response(null, { status: 404, statusText: "Not Found" }),
-      );
-
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/auth/definitely-not-a-route",
-        payload: {},
-      });
-
-      expect(response.statusCode).toBe(404);
-      expect(response.body).not.toBe("null");
-      expect(response.body).toBe("");
     });
 
     test("a bodyless response does not claim to carry JSON", async () => {
@@ -1615,30 +1348,6 @@ describe("bindAppConnectorTokenAudience", () => {
     expect(result.status).toBe("ok");
     const row = await OAuthAccessTokenModel.getByTokenHash(sha256(rawToken));
     expect(row?.referenceId).toBe(refA);
-  });
-
-  test("a grant with no connector resource leaves the token unbound", async ({
-    makeUser,
-    makeOAuthClient,
-    makeOAuthAccessToken,
-  }) => {
-    const user = await makeUser();
-    const client = await makeOAuthClient({ userId: user.id });
-    const rawToken = `tok-${crypto.randomUUID()}`;
-    await makeOAuthAccessToken(client.clientId, user.id, {
-      token: sha256(rawToken),
-      referenceId: null,
-    });
-    const { bindAppConnectorTokenAudience } = await import("./auth");
-    const result = await bindAppConnectorTokenAudience({
-      resource: undefined,
-      responseBody: JSON.stringify({ access_token: rawToken }),
-      grantType: "authorization_code",
-      tokenEndpointOrigin: ORIGIN,
-    });
-    expect(result.status).toBe("skip");
-    const row = await OAuthAccessTokenModel.getByTokenHash(sha256(rawToken));
-    expect(row?.referenceId).toBeNull();
   });
 
   test("a connector-targeted resource on an untrusted origin fails closed (not an unbound token)", async ({

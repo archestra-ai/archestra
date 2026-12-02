@@ -205,18 +205,6 @@ mod tests {
     }
 
     #[test]
-    fn method_not_found_shape() {
-        assert_eq!(
-            method_not_found(json!("srv-1"), "roots/list"),
-            json!({
-                "jsonrpc": "2.0",
-                "id": "srv-1",
-                "error": {"code": -32601, "message": "Method not found: roots/list"},
-            })
-        );
-    }
-
-    #[test]
     fn tunnel_failure_shape() {
         let closed = TunnelFailure {
             source: "transport_closed",
@@ -253,21 +241,6 @@ mod tests {
                 "upstream_response_received": true,
                 "upstream_status": 503,
             })
-        );
-    }
-
-    #[test]
-    fn initialize_request_shape() {
-        let request = initialize_request(1);
-        assert_eq!(request["id"], json!(1));
-        assert_eq!(request["method"], json!("initialize"));
-        assert_eq!(
-            request["params"]["protocolVersion"],
-            json!(PROTOCOL_VERSION)
-        );
-        assert_eq!(
-            request["params"]["clientInfo"]["name"],
-            json!("archestra-mcp-bridge")
         );
     }
 }

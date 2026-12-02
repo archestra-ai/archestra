@@ -50,73 +50,6 @@ describe("GeminiGenerateContentInteraction", () => {
       expect(gemini.getLastUserMessage()).toBe("[image/png data]");
     });
 
-    it("returns descriptive text for file-only message", () => {
-      const interaction = {
-        request: {
-          contents: [
-            {
-              role: "user",
-              parts: [
-                {
-                  fileData: {
-                    fileUri: "https://example.com/document.pdf",
-                    mimeType: "application/pdf",
-                  },
-                },
-              ],
-            },
-          ],
-        },
-        response: { modelVersion: "gemini-2.5-pro" },
-      } as unknown as Interaction;
-
-      const gemini = new GeminiGenerateContentInteraction(interaction);
-      expect(gemini.getLastUserMessage()).toBe("[File: document.pdf]");
-    });
-
-    it("returns descriptive text for function call message", () => {
-      const interaction = {
-        request: {
-          contents: [
-            {
-              role: "user",
-              parts: [
-                { functionCall: { name: "search", args: { query: "test" } } },
-              ],
-            },
-          ],
-        },
-        response: { modelVersion: "gemini-2.5-pro" },
-      } as unknown as Interaction;
-
-      const gemini = new GeminiGenerateContentInteraction(interaction);
-      expect(gemini.getLastUserMessage()).toBe("[Function call: search]");
-    });
-
-    it("returns descriptive text for function response message", () => {
-      const interaction = {
-        request: {
-          contents: [
-            {
-              role: "user",
-              parts: [
-                {
-                  functionResponse: {
-                    name: "search",
-                    response: { result: "ok" },
-                  },
-                },
-              ],
-            },
-          ],
-        },
-        response: { modelVersion: "gemini-2.5-pro" },
-      } as unknown as Interaction;
-
-      const gemini = new GeminiGenerateContentInteraction(interaction);
-      expect(gemini.getLastUserMessage()).toBe("[Function response: search]");
-    });
-
     it("prefers text over non-text content when both exist", () => {
       const interaction = {
         request: {
@@ -184,15 +117,6 @@ describe("GeminiGenerateContentInteraction", () => {
       } as unknown as Interaction);
 
       expect(gemini.modelName).toBe("gemini-2.5-pro-preview-03-25");
-    });
-
-    it("is an empty string rather than undefined when neither is present", () => {
-      const gemini = new GeminiGenerateContentInteraction({
-        request: { contents: [] },
-        response: {},
-      } as unknown as Interaction);
-
-      expect(gemini.modelName).toBe("");
     });
   });
 

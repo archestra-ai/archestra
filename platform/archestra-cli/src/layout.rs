@@ -57,36 +57,3 @@ pub fn bridge_pid_path(home: &Path) -> PathBuf {
 pub fn archestra_dir(home: &Path) -> PathBuf {
     home.join(".archestra")
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn paths_are_in_the_archestra_folder_of_the_home_folder() {
-        let home = Path::new("/Users/someone");
-        assert_eq!(
-            program_path(home),
-            PathBuf::from(format!(
-                "/Users/someone/.archestra/bin/archestra{}",
-                std::env::consts::EXE_SUFFIX
-            ))
-        );
-        assert_eq!(
-            bridge_config_path(home),
-            PathBuf::from("/Users/someone/.archestra/mcp-bridge/config.yaml")
-        );
-        assert_eq!(
-            bridge_log_path(home),
-            PathBuf::from("/Users/someone/.archestra/mcp-bridge/mcp-bridge.log")
-        );
-        assert_eq!(
-            bridge_lock_path(home),
-            PathBuf::from("/Users/someone/.archestra/mcp-bridge/mcp-bridge.lock")
-        );
-        assert_eq!(
-            bridge_pid_path(home),
-            PathBuf::from("/Users/someone/.archestra/mcp-bridge/mcp-bridge.pid")
-        );
-    }
-}

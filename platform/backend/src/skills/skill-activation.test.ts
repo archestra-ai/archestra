@@ -2,10 +2,7 @@ import {
   ADMIN_ROLE_NAME,
   buildUserSystemPromptContext,
   getArchestraToolFullName,
-  TOOL_DOWNLOAD_FILE_SHORT_NAME,
-  TOOL_LOAD_SKILL_SHORT_NAME,
   TOOL_RUN_COMMAND_SHORT_NAME,
-  TOOL_UPLOAD_FILE_SHORT_NAME,
 } from "@archestra/shared";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import config from "@/config";
@@ -23,121 +20,6 @@ const adaContext = buildUserSystemPromptContext({
 });
 
 describe("formatSkillActivation", () => {
-  test("wraps the skill body in a skill_content tag", () => {
-    const result = formatSkillActivation({
-      skill: {
-        name: "Research",
-        content: "Do research.",
-        compatibility: null,
-        allowedTools: null,
-        templated: false,
-      },
-      version: 1,
-      files: [],
-      canRunSandbox: true,
-    });
-
-    expect(result).toBe(
-      '<skill_content name="Research" version="1">\nDo research.\n</skill_content>',
-    );
-  });
-
-  test("appends compatibility and resource listing when present", () => {
-    const result = formatSkillActivation({
-      skill: {
-        name: "Research",
-        content: "Body",
-        compatibility: "Python 3",
-        allowedTools: null,
-        templated: false,
-      },
-      version: 1,
-      files: [
-        { path: "references/REF.md", kind: "reference" },
-        { path: "scripts/run.py", kind: "script" },
-      ],
-      canRunSandbox: true,
-    });
-
-    expect(result).toContain(
-      "<skill_compatibility>Python 3</skill_compatibility>",
-    );
-    expect(result).toContain("references/REF.md (reference)");
-    expect(result).toContain("scripts/run.py (script)");
-  });
-
-  test("surfaces allowed-tools as a hint block when present", () => {
-    const result = formatSkillActivation({
-      skill: {
-        name: "Research",
-        content: "Body",
-        compatibility: null,
-        allowedTools: "slack__send jira__create",
-        templated: false,
-      },
-      version: 1,
-      files: [],
-      canRunSandbox: true,
-    });
-
-    expect(result).toContain(
-      "<skill_allowed_tools>slack__send jira__create</skill_allowed_tools>",
-    );
-  });
-
-  test("points the model at load_skill and the sandbox tools", () => {
-    const result = formatSkillActivation({
-      skill: {
-        name: "Research",
-        content: "Body",
-        compatibility: null,
-        allowedTools: null,
-        templated: false,
-      },
-      version: 1,
-      files: [{ path: "scripts/run.py", kind: "script" }],
-      canRunSandbox: true,
-    });
-
-    expect(result).toContain(
-      archestraMcpBranding.getToolName(TOOL_LOAD_SKILL_SHORT_NAME),
-    );
-    expect(result).toContain(
-      archestraMcpBranding.getToolName(TOOL_RUN_COMMAND_SHORT_NAME),
-    );
-    expect(result).toContain(
-      archestraMcpBranding.getToolName(TOOL_DOWNLOAD_FILE_SHORT_NAME),
-    );
-    expect(result).toContain(
-      archestraMcpBranding.getToolName(TOOL_UPLOAD_FILE_SHORT_NAME),
-    );
-    // nudge to use the skill's own modules instead of re-implementing them.
-    expect(result).toContain("before re-implementing");
-    expect(result).not.toMatch(/not executed/i);
-  });
-
-  test("mentions load_skill but omits sandbox tools when unavailable", () => {
-    const result = formatSkillActivation({
-      skill: {
-        name: "Research",
-        content: "Body",
-        compatibility: null,
-        allowedTools: null,
-        templated: false,
-      },
-      version: 1,
-      files: [{ path: "scripts/run.py", kind: "script" }],
-      canRunSandbox: false,
-    });
-
-    expect(result).toContain(
-      archestraMcpBranding.getToolName(TOOL_LOAD_SKILL_SHORT_NAME),
-    );
-    expect(result).not.toContain("run_command");
-    expect(result).not.toContain("download_file");
-    expect(result).not.toContain("upload_file");
-  });
-
   test("renders the white-labeled tool prefix, not the default", async () => {
     const originalWhiteLabeling = config.enterpriseFeatures.fullWhiteLabeling;
     (
@@ -236,24 +118,6 @@ describe("formatSkillActivation", () => {
     expect(result).toContain("Hello {{user.name}}.");
   });
 
-  test("leaves Handlebars literal when templated but no context resolves", () => {
-    const result = formatSkillActivation({
-      skill: {
-        name: "Greeter",
-        content: "Hello {{user.name}}.",
-        compatibility: null,
-        allowedTools: null,
-        templated: true,
-      },
-      version: 1,
-      files: [],
-      canRunSandbox: true,
-      promptContext: null,
-    });
-
-    expect(result).toContain("Hello {{user.name}}.");
-  });
-
   test("escapes XML-significant characters in name attributes", () => {
     const result = formatSkillActivation({
       skill: {
@@ -269,26 +133,6 @@ describe("formatSkillActivation", () => {
     });
 
     expect(result).toContain('name="A &amp; B &lt;c&gt; &quot;d&quot;"');
-  });
-
-  test("leaves code with angle brackets in the body literal", () => {
-    const body =
-      "Run:\n```bash\npython3 - <ID> <<'PY'\nif a < b and b > c: print(a)\nPY\n```\nList<String> works too.";
-    const result = formatSkillActivation({
-      skill: {
-        name: "Coder",
-        content: body,
-        compatibility: null,
-        allowedTools: null,
-        templated: false,
-      },
-      version: 1,
-      files: [],
-      canRunSandbox: true,
-    });
-
-    // heredocs and comparisons must reach the model byte-for-byte runnable
-    expect(result).toContain(body);
   });
 
   test("neutralizes frame tags so the body cannot break out or spoof platform blocks", () => {

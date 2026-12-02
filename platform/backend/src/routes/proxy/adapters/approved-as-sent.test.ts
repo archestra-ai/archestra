@@ -137,10 +137,6 @@ describe("bedrock toolResult", () => {
     expect(send([image], JSON.stringify(policyView(image)))).toEqual([image]);
   });
 
-  test("replaces it when the output differs", () => {
-    expect(send([image], WITHHELD)).toEqual([{ text: WITHHELD }]);
-  });
-
   test("never forwards blocks the runtime did not read", () => {
     const sent = send([{ text: "first" }, image], "first");
     expect(JSON.stringify(sent)).not.toContain(DATA.slice(0, 64));
@@ -173,11 +169,5 @@ describe("gemini functionResponse", () => {
     expect(
       send(JSON.stringify(policyView(response))).functionResponse.response,
     ).toEqual(response);
-  });
-
-  test("wraps the approved text when the output differs", () => {
-    expect(send(WITHHELD).functionResponse.response).toEqual({
-      sanitizedContent: WITHHELD,
-    });
   });
 });

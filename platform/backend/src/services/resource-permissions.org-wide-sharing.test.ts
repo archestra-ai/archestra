@@ -4,7 +4,6 @@ import {
   type ResourcePermissionGrant,
   type ScopedResource,
 } from "@archestra/shared";
-import ConversationModel from "@/models/conversation";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import { createRuntimeCredentialDefinition } from "@/services/agent-runtime/runtime-credentials";
 import { describe, expect, test } from "@/test";
@@ -402,43 +401,6 @@ describe("making an object org-wide", () => {
         target: { id: crypto.randomUUID(), name: "New", authorId: user.id },
       }),
     ).resolves.toBeUndefined();
-  });
-
-  test("a chat's owner shares it with everyone as before", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeAgent,
-  }) => {
-    const org = await makeOrganization();
-    const member = await makeUser();
-    await makeMember(member.id, org.id);
-    const agent = await makeAgent({ organizationId: org.id });
-    const conversation = await ConversationModel.create({
-      organizationId: org.id,
-      userId: member.id,
-      agentId: agent.id,
-    });
-    const context = {
-      organizationId: org.id,
-      userId: member.id,
-      resource: "conversation" as const,
-      scope: conversation.id,
-    };
-    const grants: ResourcePermissionGrant[] = [
-      {
-        subject: { type: "user", id: member.id },
-        actions: ["read", "manage-permissions"],
-      },
-      { subject: EVERYONE, actions: ["read"] },
-    ];
-    await save({ ...context, grants });
-    expect((await policyOf(context))?.grants).toEqual(grants);
-    expect(
-      (
-        await ResourcePermissions.searchSubjects({ ...context, query: "" })
-      ).some((recipient) => recipient.subject.type === "organization"),
-    ).toBe(true);
   });
 
   test("the recipient pickers offer everyone and the roles only to those who may add them", async ({

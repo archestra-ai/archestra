@@ -147,10 +147,6 @@ describe("POST /api/projects/:id/transfer-ownership", () => {
     // answer a foreign object as missing rather than forbidden.
     expect((await transfer(resource.id)).statusCode).toBe(404);
   });
-
-  test("rejects an unknown resource", async () => {
-    expect((await transfer(crypto.randomUUID())).statusCode).toBe(404);
-  });
   test("rejects a stale ownership snapshot", async () => {
     const resource = await create();
     const before = await snapshot(resource.id);

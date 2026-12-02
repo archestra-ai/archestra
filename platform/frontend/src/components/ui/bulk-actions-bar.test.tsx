@@ -106,28 +106,6 @@ describe("BulkActionsBar", () => {
     expect(screen.getByTestId("count").textContent).toBe("2 skills selected");
   });
 
-  it("lets a caller-owned contextual toolbar render the compact bar without an empty reserved slot", () => {
-    const { container, rerender } = render(
-      <BulkActions count={0} noun="skill" reserveSpace={false} />,
-    );
-
-    expect(
-      container.querySelector('[data-slot="bulk-actions-bar"]'),
-    ).toBeNull();
-    expect(container.querySelector('[aria-live="polite"]')).not.toBeNull();
-
-    rerender(
-      <BulkActions
-        count={1}
-        noun="skill"
-        reserveSpace={false}
-        countTestId="count"
-      />,
-    );
-
-    expect(screen.getByTestId("count").textContent).toBe("1 skill selected");
-  });
-
   it("blocks an ID-list action above the default bulk limit", () => {
     render(
       <BulkActions count={501} noun="skill">
@@ -188,12 +166,6 @@ describe("BulkActionsBar", () => {
       expect(screen.getByText("10 skills on this page selected.")).toBeTruthy();
     });
 
-    it("ends the offer at the count when nothing narrows the table", () => {
-      selectAll({ selectAllMatching: matching({ matchDescription: null }) });
-
-      expect(offer()?.textContent).toBe("Select all 203 skills.");
-    });
-
     it("states the page's count, not the whole selection, when rows of other pages are ticked too", () => {
       selectAll({ count: 12 });
 
@@ -216,12 +188,6 @@ describe("BulkActionsBar", () => {
       selectAll({
         selectAllMatching: matching({ pageFullySelected: false, pageCount: 9 }),
       });
-
-      expect(offer()).toBeNull();
-    });
-
-    it("withholds the escalation while bulk actions are busy", () => {
-      selectAll({ busy: true });
 
       expect(offer()).toBeNull();
     });

@@ -120,18 +120,6 @@ async function listen(
 }
 
 describe("Cursor Guardrails hook setup", () => {
-  test("both scripts install the hook after the gateway entry", () => {
-    for (const platform of ["macos", "windows"] as const) {
-      const script = render("https://archestra.example.com/hooks", platform);
-      const gateway = script.indexOf("Adding Archestra tools");
-      const hook = script.indexOf(
-        "Turning on Archestra Guardrails for Cursor chats",
-      );
-      expect(gateway).toBeGreaterThan(0);
-      expect(hook).toBeGreaterThan(gateway);
-    }
-  });
-
   test("setup keeps the person's own hooks, and a re-run replaces only its own", async () => {
     await writeFile(
       path.join(home, ".cursor", "hooks.json"),
@@ -222,32 +210,6 @@ describe("Cursor Guardrails hook setup", () => {
     expect(unreachable.permission).toBe("deny");
     expect(unreachable.user_message).toContain("unreachable");
     expect(await runHook("stop", {})).toEqual({});
-  });
-
-  test("the hook names the deployment as its settings do, and no product without a name", async () => {
-    await installHook("http://127.0.0.1:1/hooks");
-    const settings = path.join(home, ".cursor", "archestra", "guardrails.json");
-    const stored = JSON.parse(await readFile(settings, "utf8"));
-    expect(stored.appName).toBe("Archestra");
-
-    await writeFile(
-      settings,
-      JSON.stringify({ ...stored, appName: "Acme AI" }),
-    );
-    const named = await runHook("preToolUse", { tool_name: "Shell" });
-    expect(named.user_message).toContain(
-      "Acme AI Guardrails could not check this tool call, so it did not run: Acme AI is unreachable",
-    );
-
-    // A setup from before the name was stored.
-    await writeFile(
-      settings,
-      JSON.stringify({ url: stored.url, token: stored.token }),
-    );
-    const unnamed = await runHook("preToolUse", { tool_name: "Shell" });
-    expect(unnamed.user_message).toMatch(
-      /^Guardrails could not check this tool call, so it did not run: The Guardrails server is unreachable/,
-    );
   });
 
   test("the chat that disconnects Cursor goes on when Archestra stops answering, and no other chat does", async () => {

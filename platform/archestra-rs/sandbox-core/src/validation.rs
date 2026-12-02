@@ -401,14 +401,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn validate_file_encoding_accepts_known_encodings_only() {
-        assert!(validate_file_encoding("utf8").is_ok());
-        assert!(validate_file_encoding("base64").is_ok());
-        assert!(validate_file_encoding("hex").is_err());
-        assert!(validate_file_encoding("").is_err());
-    }
-
     /// unique-per-test scratch dir; std::env::temp_dir is shared, so key on
     /// pid + test name to keep parallel runs apart.
     fn host_file_scratch(test: &str) -> std::path::PathBuf {

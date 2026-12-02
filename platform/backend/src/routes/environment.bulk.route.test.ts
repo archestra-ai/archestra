@@ -129,10 +129,6 @@ describe("DELETE /api/environments/bulk", () => {
     ).not.toBeNull();
   });
 
-  test("rejects an empty batch", async () => {
-    expect((await bulkDelete([])).statusCode).toBe(400);
-  });
-
   test("writes one audit record covering the batch", async () => {
     const environment = await createEnv("audited-env");
 

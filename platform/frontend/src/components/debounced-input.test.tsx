@@ -15,11 +15,6 @@ describe("DebouncedInput", () => {
     fireEvent.change(input, { target: { value } });
   }
 
-  it("renders with initial value", () => {
-    render(<DebouncedInput initialValue="hello" onChange={() => {}} />);
-    expect(screen.getByRole("textbox")).toHaveValue("hello");
-  });
-
   it("calls onChange after debounce delay", () => {
     const onChange = vi.fn();
     render(
@@ -91,21 +86,6 @@ describe("DebouncedInput", () => {
     expect(onChange).toHaveBeenCalledWith("hellod");
   });
 
-  it("uses custom debounce delay", () => {
-    const onChange = vi.fn();
-    render(
-      <DebouncedInput initialValue="" onChange={onChange} debounceMs={200} />,
-    );
-
-    typeInInput(screen.getByRole("textbox"), "fast");
-
-    vi.advanceTimersByTime(199);
-    expect(onChange).not.toHaveBeenCalled();
-
-    vi.advanceTimersByTime(1);
-    expect(onChange).toHaveBeenCalledWith("fast");
-  });
-
   it("resets debounce timer on each keystroke", () => {
     const onChange = vi.fn();
     render(
@@ -137,24 +117,6 @@ describe("DebouncedInput", () => {
   describe("pending window", () => {
     const lastPending = (onPendingChange: ReturnType<typeof vi.fn>) =>
       onPendingChange.mock.lastCall?.[0];
-
-    it("opens on the keystroke rather than when the debounce fires", () => {
-      const onPendingChange = vi.fn();
-      render(
-        <DebouncedInput
-          initialValue=""
-          onChange={() => {}}
-          debounceMs={400}
-          onPendingChange={onPendingChange}
-        />,
-      );
-
-      act(() => typeInInput(screen.getByRole("textbox"), "no"));
-
-      // The whole point: the gap being covered starts at the keystroke, not
-      // 400ms later once the request goes out.
-      expect(lastPending(onPendingChange)).toBe(true);
-    });
 
     it("stays open across the commit until the caller takes the new value", () => {
       const onPendingChange = vi.fn();

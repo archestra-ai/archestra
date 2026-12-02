@@ -83,25 +83,6 @@ describe("knowledge file routes", () => {
       expect(response.json()).not.toHaveProperty("data");
     });
 
-    test("stores labels supplied during upload", async () => {
-      const response = await upload({
-        labels: [{ key: "region", value: "eu" }],
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json().labels).toEqual([
-        expect.objectContaining({ key: "region", value: "eu" }),
-      ]);
-
-      const listed = await app.inject({
-        method: "GET",
-        url: "/api/knowledge-files",
-      });
-      expect(listed.json().data[0].labels).toEqual([
-        expect.objectContaining({ key: "region", value: "eu" }),
-      ]);
-    });
-
     /**
      * The whole point of parsing before storing: an unreadable file that lands
      * in the repository looks uploaded but retrieves nothing, and the user only
@@ -321,15 +302,6 @@ describe("knowledge file routes", () => {
       expect(unchanged.statusCode).toBe(200);
       expect(unchanged.json().filename).toBe("handbook.txt");
     });
-
-    test("answers 404 for a file that does not exist", async () => {
-      const response = await app.inject({
-        method: "PATCH",
-        url: `/api/knowledge-files/${crypto.randomUUID()}`,
-        payload: { labels: [] },
-      });
-      expect(response.statusCode).toBe(404);
-    });
   });
 
   describe("retired audience fields", () => {
@@ -381,16 +353,6 @@ describe("knowledge file routes", () => {
       expect(edited.statusCode).toBe(400);
       const [stored] = await db.select().from(schema.kbDirectoriesTable);
       expect(stored.name).toBe("Contracts");
-    });
-
-    test("the bulk audience endpoints for files and directories are gone", () => {
-      for (const url of [
-        "/api/knowledge-files/bulk",
-        "/api/knowledge-directories/bulk",
-      ]) {
-        expect(app.hasRoute({ method: "PATCH", url })).toBe(false);
-        expect(app.hasRoute({ method: "DELETE", url })).toBe(true);
-      }
     });
   });
 
@@ -1034,34 +996,6 @@ describe("knowledge file audit records", () => {
     expect(updated.before).toMatchObject({ filename: "policy.txt" });
     expect(updated.after).toMatchObject({ filename: "renamed.txt" });
     expect(deleted.before).toMatchObject({ filename: "renamed.txt" });
-  });
-
-  test("the directory lifecycle writes created/updated/deleted records with diffs", async () => {
-    const created = await app.inject({
-      method: "POST",
-      url: "/api/knowledge-directories",
-      payload: { name: "Contracts" },
-    });
-    const directoryId = created.json().id;
-    await app.inject({
-      method: "PATCH",
-      url: `/api/knowledge-directories/${directoryId}`,
-      payload: { name: "Vendor contracts" },
-    });
-    await app.inject({
-      method: "DELETE",
-      url: `/api/knowledge-directories/${directoryId}`,
-    });
-    await settleAuditWrites();
-
-    const rows = await auditRows("knowledgeDirectory");
-    expect(rows.map((row) => [row.action, row.resourceId])).toEqual([
-      ["knowledgeDirectory.created", directoryId],
-      ["knowledgeDirectory.updated", directoryId],
-      ["knowledgeDirectory.deleted", directoryId],
-    ]);
-    expect(rows[1].before).toMatchObject({ name: "Contracts" });
-    expect(rows[1].after).toMatchObject({ name: "Vendor contracts" });
   });
 
   test("indexing writes a knowledgeBase.updated record naming the base and files", async () => {

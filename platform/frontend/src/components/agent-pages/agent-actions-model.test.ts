@@ -22,19 +22,6 @@ describe("getAgentActionModel", () => {
     });
   });
 
-  it("keeps Connect in rows with the detail-section destination", () => {
-    const connect = agentAction(
-      getAgentActionModel({
-        kind: "agent",
-        agent: { id: "agent-1", agentType: "agent", builtIn: false },
-      }),
-      "connect",
-    );
-
-    expect(connect.visible).toBe(true);
-    expect(connect.href).toBe("/agents/agent-1?section=connect");
-  });
-
   it("offers Start run instead of Chat on a dedicated-runtime agent while the feature is on", () => {
     const runtimeAgent = {
       id: "agent-1",

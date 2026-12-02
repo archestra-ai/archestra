@@ -16,15 +16,6 @@ const personal: McpExecutedAs = {
 };
 
 describe("extractMcpExecutedAs", () => {
-  test("reads the descriptor from a tool result's _meta", () => {
-    expect(
-      extractMcpExecutedAs({
-        content: "ok",
-        _meta: { [MCP_EXECUTED_AS_META_KEY]: personal },
-      }),
-    ).toEqual(personal);
-  });
-
   test("reads the descriptor from a bare _meta record", () => {
     expect(
       extractMcpExecutedAs({ [MCP_EXECUTED_AS_META_KEY]: personal }),

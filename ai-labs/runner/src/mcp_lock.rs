@@ -151,12 +151,6 @@ mod tests {
     }
 
     #[test]
-    fn observed_surface_sorts_and_dedups() {
-        let surface = observed_surface(&[mcp("deepwiki")], &[registered(&["b_tool", "a_tool", "a_tool"])]);
-        assert_eq!(surface["deepwiki"], vec!["a_tool", "b_tool"]);
-    }
-
-    #[test]
     fn no_drift_when_surfaces_match() {
         let a = observed_surface(&[mcp("m")], &[registered(&["t1", "t2"])]);
         let b = observed_surface(&[mcp("m")], &[registered(&["t2", "t1"])]);

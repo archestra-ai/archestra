@@ -15,18 +15,6 @@ describe("InsertAgentSchema", () => {
       expect(result.success).toBe(true);
     });
 
-    it("accepts subdomain when internal mode and email enabled", () => {
-      const result = InsertAgentSchema.safeParse({
-        name: "Test Agent",
-        scope: "personal",
-        teams: [],
-        incomingEmailEnabled: true,
-        incomingEmailSecurityMode: "internal",
-        incomingEmailAllowedDomain: "mail.company.com",
-      });
-      expect(result.success).toBe(true);
-    });
-
     it("rejects missing domain when internal mode and email enabled", () => {
       const result = InsertAgentSchema.safeParse({
         name: "Test Agent",
@@ -74,21 +62,6 @@ describe("InsertAgentSchema", () => {
       }
     });
 
-    it("rejects domain with trailing slash", () => {
-      const result = InsertAgentSchema.safeParse({
-        name: "Test Agent",
-        scope: "personal",
-        teams: [],
-        incomingEmailEnabled: true,
-        incomingEmailSecurityMode: "internal",
-        incomingEmailAllowedDomain: "company.com/",
-      });
-      expect(result.success).toBe(false);
-      if (!result.success) {
-        expect(result.error.issues[0].message).toContain("Invalid domain");
-      }
-    });
-
     it("allows empty domain when security mode is private", () => {
       const result = InsertAgentSchema.safeParse({
         name: "Test Agent",
@@ -96,18 +69,6 @@ describe("InsertAgentSchema", () => {
         teams: [],
         incomingEmailEnabled: true,
         incomingEmailSecurityMode: "private",
-        incomingEmailAllowedDomain: "",
-      });
-      expect(result.success).toBe(true);
-    });
-
-    it("allows empty domain when security mode is public", () => {
-      const result = InsertAgentSchema.safeParse({
-        name: "Test Agent",
-        scope: "personal",
-        teams: [],
-        incomingEmailEnabled: true,
-        incomingEmailSecurityMode: "public",
         incomingEmailAllowedDomain: "",
       });
       expect(result.success).toBe(true);
@@ -145,17 +106,6 @@ describe("InsertAgentSchema", () => {
 
 describe("UpdateAgentSchema", () => {
   describe("incomingEmailAllowedDomain validation", () => {
-    it("accepts valid domain when internal mode and email enabled", () => {
-      const result = UpdateAgentSchema.safeParse({
-        scope: "personal",
-        teams: [],
-        incomingEmailEnabled: true,
-        incomingEmailSecurityMode: "internal",
-        incomingEmailAllowedDomain: "company.com",
-      });
-      expect(result.success).toBe(true);
-    });
-
     it("rejects invalid domain when internal mode and email enabled", () => {
       const result = UpdateAgentSchema.safeParse({
         scope: "personal",

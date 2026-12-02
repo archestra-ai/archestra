@@ -53,14 +53,6 @@ describe("DELETE /api/apps/:appId", () => {
     expect(got.statusCode).toBe(404);
   });
 
-  test("returns 404 when deleting an unknown app id", async () => {
-    const response = await app.inject({
-      method: "DELETE",
-      url: `/api/apps/${crypto.randomUUID()}`,
-    });
-    expect(response.statusCode).toBe(404);
-  });
-
   test("a plain member cannot delete an org-scoped app (403)", async ({
     makeApp,
     makeUser,

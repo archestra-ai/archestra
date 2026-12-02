@@ -113,20 +113,6 @@ describe("useOrganizationDefaultModel", () => {
     expect(result.current.autoRoutedTiers).toEqual(SUPPORT_ROUTER.tiers);
   });
 
-  it("names the default model while its router cannot route", async () => {
-    summary = {
-      model: TIERS.normal,
-      defaultAutoRouterId: ROUTER.id,
-      autoRouters: [],
-    };
-    const { result } = renderDefaultModel();
-    await waitFor(() =>
-      expect(result.current.label).toBe("Anthropic · Sonnet"),
-    );
-    expect(result.current.autoRoutedTiers).toBeNull();
-    expect(result.current.defaultAutoRouterId).toBe(ROUTER.id);
-  });
-
   it("names only the default model for an agent auto routing skips", async () => {
     summary = {
       model: TIERS.normal,

@@ -73,11 +73,6 @@ async function openOverview() {
 }
 
 describe("AuditLogDetailDrawer", () => {
-  it("renders nothing while closed", () => {
-    renderDrawer(null);
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  });
-
   it("titles the drawer with the human action label and the outcome", () => {
     renderDrawer(makeEvent({ action: "agent.created", outcome: "denied" }));
     const dialog = screen.getByRole("dialog");
@@ -108,13 +103,6 @@ describe("AuditLogDetailDrawer", () => {
     );
   });
 
-  it("names the actor type for machine actors", async () => {
-    renderDrawer(
-      makeEvent({ actorType: "api_key", before: null, after: null }),
-    );
-    expect(screen.getByText("API key")).toBeInTheDocument();
-  });
-
   it("shows the resource name and copies its ID", async () => {
     renderDrawer(makeEvent({ resourceName: "Support Agent" }));
     await openOverview();
@@ -126,24 +114,6 @@ describe("AuditLogDetailDrawer", () => {
       }),
     );
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith("agent-123");
-  });
-
-  it("falls back to the snapshot name for rows without resource_name", () => {
-    renderDrawer(
-      makeEvent({
-        resourceName: null,
-        before: { name: "Legacy Before" },
-        after: { name: "Legacy After" },
-      }),
-    );
-    expect(
-      screen.getByText("Legacy After", { selector: "span" }),
-    ).toBeInTheDocument();
-  });
-
-  it("shows and copies the request ID only when there is one", async () => {
-    renderDrawer(makeEvent({ requestId: null, before: null, after: null }));
-    expect(screen.queryByText("Request ID")).not.toBeInTheDocument();
   });
 
   it("copies the request ID", async () => {

@@ -5896,6 +5896,187 @@ describe("McpClient", () => {
         refreshSpy.mockRestore();
       });
 
+      describe("a retry that fails after a token refresh is attributed to the caller", () => {
+        const setUpRefreshingServer = async (
+          userId: string,
+          name: string,
+        ): Promise<{ toolName: string; restore: () => void }> => {
+          const oauthCatalog = await InternalMcpCatalogModel.create({
+            name,
+            serverType: "remote",
+            serverUrl: "https://mcp.atlassian.example.com/mcp/",
+            oauthConfig: {
+              name: "Jira",
+              server_url: "https://mcp.atlassian.example.com/mcp/",
+              client_id: "test-client-id",
+              redirect_uris: ["http://localhost:3000/callback"],
+              scopes: ["read:jira-work"],
+              default_scopes: ["read:jira-work"],
+              supports_resource_metadata: false,
+            },
+          });
+          const secret = await secretManager().createSecret(
+            {
+              access_token: "expired-token",
+              refresh_token: "refresh-token",
+              expires_at: Date.now() + 24 * 3_600_000,
+            },
+            `${name}-secret`,
+          );
+          const mcpServer = await McpServerModel.create({
+            name,
+            catalogId: oauthCatalog.id,
+            secretId: secret.id,
+            serverType: "remote",
+            ownerId: userId,
+          });
+          const tool = await ToolModel.createToolIfNotExists({
+            name: `${name}__get_issue`,
+            description: "Get issue",
+            parameters: {},
+            catalogId: oauthCatalog.id,
+          });
+          await AgentToolModel.create(agentId, tool.id, {
+            mcpServerId: mcpServer.id,
+          });
+          const refreshSpy = vi
+            .spyOn(oauthRoutes, "refreshOAuthToken")
+            .mockImplementation(async () => {
+              await secretManager().updateSecret(secret.id, {
+                access_token: "refreshed-token",
+                refresh_token: "refresh-token",
+                expires_at: Date.now() + 3_600_000,
+              });
+              return { ok: true };
+            });
+          mockConnect.mockResolvedValue(undefined);
+          return {
+            toolName: tool.name,
+            restore: () => refreshSpy.mockRestore(),
+          };
+        };
+
+        const loggedCallers = () =>
+          db
+            .select({
+              userId: schema.mcpToolCallsTable.userId,
+              authMethod: schema.mcpToolCallsTable.authMethod,
+            })
+            .from(schema.mcpToolCallsTable)
+            .where(eq(schema.mcpToolCallsTable.agentId, agentId));
+
+        test("when the retry is refused as unauthorized", async ({
+          makeUser,
+        }) => {
+          const testUser = await makeUser({
+            email: "oauth-retry-auth-attribution@example.com",
+          });
+          const { toolName, restore } = await setUpRefreshingServer(
+            testUser.id,
+            "jira-retry-auth-attribution",
+          );
+          const { UnauthorizedError } =
+            await import("@modelcontextprotocol/sdk/client/auth.js");
+          const controller = new AbortController();
+          mockCallTool
+            .mockRejectedValueOnce(new UnauthorizedError())
+            .mockImplementationOnce(async () => {
+              controller.abort();
+              throw new UnauthorizedError();
+            });
+
+          try {
+            const result = await mcpClient.executeToolCallForOwner(
+              {
+                id: "call_retry_auth_attribution",
+                name: toolName,
+                arguments: {},
+              },
+              agentOwner(agentId),
+              {
+                tokenId: "test-token",
+                teamId: null,
+                isOrganizationToken: false,
+                isUserToken: true,
+                userId: testUser.id,
+              },
+              { abortSignal: controller.signal },
+            );
+
+            expect(result._meta).toMatchObject({
+              archestraError: { type: "auth_expired" },
+            });
+            const rows = await loggedCallers();
+            expect(rows.length).toBeGreaterThan(0);
+            for (const row of rows) {
+              expect(row).toEqual({
+                userId: testUser.id,
+                authMethod: "user_token",
+              });
+            }
+          } finally {
+            restore();
+          }
+        });
+
+        test("when the server stops answering a background call", async ({
+          makeUser,
+        }) => {
+          const testUser = await makeUser({
+            email: "oauth-retry-stopped-attribution@example.com",
+          });
+          const { toolName, restore } = await setUpRefreshingServer(
+            testUser.id,
+            "jira-retry-stopped-attribution",
+          );
+          const { UnauthorizedError } =
+            await import("@modelcontextprotocol/sdk/client/auth.js");
+          const syncTimeoutMs = config.mcpGateway.toolCallTimeoutMs;
+          let now = 1000;
+          const clock = vi
+            .spyOn(performance, "now")
+            .mockImplementation(() => now);
+          mockCallTool
+            .mockRejectedValueOnce(new UnauthorizedError())
+            .mockImplementationOnce(async () => {
+              now += syncTimeoutMs;
+              throw new Error("Not connected");
+            });
+
+          try {
+            const result = await mcpClient.executeToolCallForOwner(
+              {
+                id: "call_retry_stopped_attribution",
+                name: toolName,
+                arguments: {},
+              },
+              agentOwner(agentId),
+              {
+                tokenId: "test-token",
+                teamId: null,
+                isOrganizationToken: false,
+                isUserToken: true,
+                userId: testUser.id,
+              },
+              { upstreamTimeoutMs: syncTimeoutMs * 2 },
+            );
+
+            expect(result.isError).toBe(true);
+            const rows = await loggedCallers();
+            expect(rows.length).toBeGreaterThan(0);
+            for (const row of rows) {
+              expect(row).toEqual({
+                userId: testUser.id,
+                authMethod: "user_token",
+              });
+            }
+          } finally {
+            clock.mockRestore();
+            restore();
+          }
+        });
+      });
+
       test("does not refresh when a tool returns an application-level access denied error", async ({
         makeUser,
       }) => {

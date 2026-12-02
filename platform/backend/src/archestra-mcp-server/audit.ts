@@ -974,11 +974,23 @@ const TOOL_AUDIT_SPECS: Record<string, ToolAuditSpecEntry> = {
     idFromArgs: (a) => str(a.appId),
     fetchById: appFetch,
   },
-  publish_app: {
+  set_app_labels: {
     resourceType: "app",
     action: "app.updated",
     idFromArgs: (a) => str(a.appId),
     fetchById: appFetch,
+  },
+  // Publishing rewrites the app's permission policy, as the permissions route
+  // does, and is recorded the same way.
+  publish_app: {
+    resourceType: "resourcePermissions",
+    action: "resourcePermissions.updated",
+    idFromArgs: (a) => str(a.appId),
+    fetchById: (scope, orgId) =>
+      ResourcePermissionPolicyModel.findByIdForAudit(scope, orgId, {
+        resource: "app",
+      }),
+    skipUnchanged: true,
   },
   delete_app: {
     resourceType: "app",

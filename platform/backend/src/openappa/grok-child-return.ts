@@ -43,7 +43,7 @@ const MULTI_TASK = new RegExp(
 const NEXT_MULTI_TASK = new RegExp(
   `\\n--- Task [^\\n]+ \\[(?:${STATUS}|not_found)\\] ---\\n`,
 );
-const MISSING_TASK = /^Task ([^\n]+?) not found\. Known task IDs: \[[^\n]*\]$/;
+const MISSING_TASK = /^Task (\S+) not found\. Known task IDs: \[[^\n\]]*\]$/;
 const MISSING_TASKS = /^Tasks not found: ([^\n]+)\.$/;
 const NATIVE_ID = new RegExp(`^${ID}$`);
 const SINGLE_STATUS = new RegExp(`^Status: (${STATUS})$`, "m");

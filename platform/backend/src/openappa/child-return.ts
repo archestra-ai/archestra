@@ -154,9 +154,8 @@ export function collectAndStripChildReturns(
             { ...options, grokDurableHistory: false },
           );
           collected.completions.push(...nested.completions);
-          collected.transcriptCommandTasks.push(
-            ...nested.transcriptCommandTasks,
-          );
+          for (const task of nested.transcriptCommandTasks)
+            collected.transcriptCommandTasks.push(task);
           return history.serialize();
         }
       }
@@ -171,11 +170,9 @@ export function collectAndStripChildReturns(
           // A live result's tasks are checked beside its call; a transcript's
           // results have no call to check them by.
           if (options.grokDurableHistory === false)
-            collected.transcriptCommandTasks.push(
-              ...tasks.flatMap((task) =>
-                task.kind === "subagent" ? [] : [task.id],
-              ),
-            );
+            for (const task of tasks)
+              if (task.kind !== "subagent")
+                collected.transcriptCommandTasks.push(task.id);
           if (outputs.length === 0) return undefined;
           return JSON.stringify({
             status: Object.fromEntries(

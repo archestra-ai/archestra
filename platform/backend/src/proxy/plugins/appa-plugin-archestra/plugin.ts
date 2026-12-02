@@ -3753,7 +3753,7 @@ async function approveChildReturnCarriers(params: {
   const nativeResults = params.results.filter(
     (result) =>
       params.binding.request.restoredNoticeCallIds?.has(result.id) !== true &&
-      !otherTasks.has(result.id) &&
+      !otherTasks.has(result) &&
       adapter?.isChildCompletionResult?.(result) === true,
   );
   const ignored = new Set<string>();
@@ -4387,10 +4387,11 @@ function isReportingReviewTool(tool: string | undefined): boolean {
 async function retrievalsOfOtherTasks(params: {
   binding: AppaPluginBinding;
   results: LlmProxyToolResultsContext["toolResults"];
-}): Promise<Set<string>> {
+}): Promise<Set<LlmProxyToolResultsContext["toolResults"][number]>> {
+  // By result, not by call id: a second result under the same id clears nothing.
   const retrievals = params.results.flatMap((result) => {
     const tasks = params.binding.adapter?.retrievedOtherTasks?.(result);
-    return tasks ? [{ resultId: result.id, tasks }] : [];
+    return tasks ? [{ result, tasks }] : [];
   });
   const transcript =
     params.binding.request.childReturns?.transcriptCommandTasks ?? [];
@@ -4424,8 +4425,8 @@ async function retrievalsOfOtherTasks(params: {
       childNativeId: framedChild,
     });
   return new Set(
-    retrievals.flatMap(({ resultId, tasks }) =>
-      childAmong(tasks) === undefined ? [resultId] : [],
+    retrievals.flatMap(({ result, tasks }) =>
+      childAmong(tasks) === undefined ? [result] : [],
     ),
   );
 }

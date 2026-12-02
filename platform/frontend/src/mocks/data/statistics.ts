@@ -18,6 +18,7 @@ type UserStatistics = archestraApiTypes.GetUserStatisticsResponses["200"];
 type UserStatisticsRow = UserStatistics["data"][number];
 type TeamStatistics = archestraApiTypes.GetTeamStatisticsResponses["200"];
 type AgentStatistics = archestraApiTypes.GetAgentStatisticsResponses["200"];
+type AgentUsage = archestraApiTypes.GetAgentUsageResponses["200"];
 type AppUsage = archestraApiTypes.GetAppUsageResponses["200"];
 type SkillUsage = archestraApiTypes.GetSkillUsageResponses["200"];
 type ToolCallUsage = archestraApiTypes.GetMcpToolCallUsageResponses["200"];
@@ -323,6 +324,146 @@ export function agentStatisticsFor(query: URLSearchParams): AgentStatistics {
     })
     .filter((a) => a.requests > 0)
     .sort((a, b) => b.cost - a.cost);
+}
+
+/** `GET /api/statistics/agent-usage` — built agents and external clients. */
+export function agentUsageFor(query: URLSearchParams): AgentUsage {
+  const dims = groupByParam(query);
+  const org = orgFacts(query.get("timeframe"));
+  const entities = [
+    ...AGENTS.filter((a) => a.type === "agent" && a.llmWeight > 0)
+      .slice(0, 4)
+      .map((a) => ({
+        kind: "agent" as const,
+        agentKey: `agent:${a.id}`,
+        agentName: a.name,
+        agentId: a.id,
+        clientId: null as string | null,
+        source: "chat",
+        weight: a.llmWeight,
+      })),
+    {
+      kind: "client" as const,
+      agentKey: "client:claude-code",
+      agentName: "Claude Code",
+      agentId: null as string | null,
+      clientId: "claude-code" as string | null,
+      source: "llm_proxy",
+      weight: 22,
+    },
+    {
+      kind: "client" as const,
+      agentKey: "client:cursor",
+      agentName: "Cursor",
+      agentId: null as string | null,
+      clientId: "cursor" as string | null,
+      source: "llm_proxy",
+      weight: 12,
+    },
+  ];
+  const totalWeight = sum(entities.map((e) => e.weight)) || 1;
+  const groups = new Map<string, AgentUsage["data"][number]>();
+  const totals: AgentUsage["totals"] = {
+    requests: 0,
+    failedRequests: 0,
+    toolCalls: 0,
+    sessions: 0,
+    totalTokens: 0,
+    billedCost: 0,
+    subscriptionCost: 0,
+  };
+  const includeKind = dims.has("kind") || dims.has("agent");
+  const sampleUser = USERS[0];
+
+  org.window.buckets.forEach((bucket, i) => {
+    const day = iso(bucket.start).slice(0, 10);
+    const whole = org.totals[i];
+    if (whole.requests <= 0) return;
+    entities.forEach((entity) => {
+      const scaled = scaleUsage(
+        whole,
+        entity.weight / totalWeight,
+        `agent-usage|${entity.agentKey}|${bucket.start}`,
+      );
+      if (scaled.requests <= 0) return;
+      const sessions = Math.max(1, Math.round(scaled.requests * 0.12));
+      const toolCalls = Math.round(scaled.requests * 0.35);
+      const failedRequests = Math.round(scaled.requests * 0.01);
+      const totalTokens = reportedTokens(scaled);
+      const billedCost = scaled.billedCost;
+      const subscriptionCost = scaled.subscriptionCost;
+
+      const key = [
+        dims.has("day") ? day : "",
+        includeKind ? entity.kind : "",
+        dims.has("agent") ? entity.agentKey : "",
+        dims.has("source") ? entity.source : "",
+        dims.has("userId") ? sampleUser.id : "",
+      ].join("|");
+      let row = groups.get(key);
+      if (!row) {
+        row = {
+          ...(dims.has("day") ? { day } : {}),
+          ...(includeKind ? { kind: entity.kind } : {}),
+          ...(dims.has("agent")
+            ? {
+                agentKey: entity.agentKey,
+                agentName: entity.agentName,
+                agentId: entity.agentId,
+                clientId: entity.clientId,
+              }
+            : {}),
+          ...(dims.has("source") ? { source: entity.source } : {}),
+          ...(dims.has("userId")
+            ? { userId: sampleUser.id, userName: sampleUser.name }
+            : {}),
+          requests: 0,
+          failedRequests: 0,
+          toolCalls: 0,
+          sessions: 0,
+          totalTokens: 0,
+          billedCost: 0,
+          subscriptionCost: 0,
+        };
+        groups.set(key, row);
+      }
+      row.requests += scaled.requests;
+      row.failedRequests += failedRequests;
+      row.toolCalls += toolCalls;
+      row.sessions += sessions;
+      row.totalTokens += totalTokens;
+      row.billedCost += billedCost;
+      row.subscriptionCost += subscriptionCost;
+
+      totals.requests += scaled.requests;
+      totals.failedRequests += failedRequests;
+      totals.toolCalls += toolCalls;
+      totals.sessions += sessions;
+      totals.totalTokens += totalTokens;
+      totals.billedCost += billedCost;
+      totals.subscriptionCost += subscriptionCost;
+    });
+  });
+
+  const data = [...groups.values()]
+    .map((row) => ({
+      ...row,
+      billedCost: money(row.billedCost),
+      subscriptionCost: money(row.subscriptionCost),
+    }))
+    .sort(
+      (a, b) =>
+        (a.day ?? "").localeCompare(b.day ?? "") || b.requests - a.requests,
+    );
+
+  return {
+    data,
+    totals: {
+      ...totals,
+      billedCost: money(totals.billedCost),
+      subscriptionCost: money(totals.subscriptionCost),
+    },
+  };
 }
 
 /** `GET /api/statistics/app-usage` — grouped by any of day, appId, userId. */

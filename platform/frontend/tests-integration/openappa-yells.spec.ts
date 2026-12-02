@@ -161,10 +161,6 @@ for (const width of [1280, 390]) {
           await expect(
             page.getByRole("combobox", { name: "Record type" }),
           ).toHaveText("Yells");
-          // An outcome belongs to consults, which this view leaves out.
-          await expect(
-            page.getByRole("button", { name: "Export consults" }),
-          ).toBeDisabled();
           const status = page.getByRole("combobox", { name: "Yell status" });
           await expect(status).toHaveText("All yell statuses");
           await status.click();

@@ -25,10 +25,10 @@ order: 5
 | [`delete_knowledge_connector`](#delete_knowledge_connector) | Delete a knowledge connector by ID. | [`knowledgeSource:delete`](/docs/reference/permissions#knowledgeSource:delete) |
 | [`assign_knowledge_connector_to_knowledge_base`](#assign_knowledge_connector_to_knowledge_base) | Assign a knowledge connector to a knowledge base. | [`knowledgeSource:update`](/docs/reference/permissions#knowledgeSource:update) |
 | [`unassign_knowledge_connector_from_knowledge_base`](#unassign_knowledge_connector_from_knowledge_base) | Remove a knowledge connector from a knowledge base. | [`knowledgeSource:update`](/docs/reference/permissions#knowledgeSource:update) |
-| [`assign_knowledge_base_to_agent`](#assign_knowledge_base_to_agent) | Assign a knowledge base to an agent. | [`knowledgeSource:update`](/docs/reference/permissions#knowledgeSource:update) |
-| [`unassign_knowledge_base_from_agent`](#unassign_knowledge_base_from_agent) | Remove a knowledge base from an agent. | [`knowledgeSource:update`](/docs/reference/permissions#knowledgeSource:update) |
-| [`assign_knowledge_connector_to_agent`](#assign_knowledge_connector_to_agent) | Directly assign a knowledge connector to an agent (bypassing knowledge base). | [`knowledgeSource:update`](/docs/reference/permissions#knowledgeSource:update) |
-| [`unassign_knowledge_connector_from_agent`](#unassign_knowledge_connector_from_agent) | Remove a directly-assigned knowledge connector from an agent. | [`knowledgeSource:update`](/docs/reference/permissions#knowledgeSource:update) |
+| [`assign_knowledge_base_to_agent`](#assign_knowledge_base_to_agent) | Assign a knowledge base to an agent. | None |
+| [`unassign_knowledge_base_from_agent`](#unassign_knowledge_base_from_agent) | Remove a knowledge base from an agent. | None |
+| [`assign_knowledge_connector_to_agent`](#assign_knowledge_connector_to_agent) | Directly assign a knowledge connector to an agent (bypassing knowledge base). | None |
+| [`unassign_knowledge_connector_from_agent`](#unassign_knowledge_connector_from_agent) | Remove a directly-assigned knowledge connector from an agent. | None |
 
 ### query_knowledge_sources
 
@@ -300,7 +300,7 @@ Required RBAC permission: [`knowledgeSource:update`](/docs/reference/permissions
 
 ### assign_knowledge_base_to_agent
 
-Required RBAC permission: [`knowledgeSource:update`](/docs/reference/permissions#knowledgeSource:update)
+Required RBAC permission: None
 
 #### Input
 
@@ -312,7 +312,7 @@ Required RBAC permission: [`knowledgeSource:update`](/docs/reference/permissions
 
 ### unassign_knowledge_base_from_agent
 
-Required RBAC permission: [`knowledgeSource:update`](/docs/reference/permissions#knowledgeSource:update)
+Required RBAC permission: None
 
 #### Input
 
@@ -324,7 +324,7 @@ Required RBAC permission: [`knowledgeSource:update`](/docs/reference/permissions
 
 ### assign_knowledge_connector_to_agent
 
-Required RBAC permission: [`knowledgeSource:update`](/docs/reference/permissions#knowledgeSource:update)
+Required RBAC permission: None
 
 #### Input
 
@@ -336,7 +336,7 @@ Required RBAC permission: [`knowledgeSource:update`](/docs/reference/permissions
 
 ### unassign_knowledge_connector_from_agent
 
-Required RBAC permission: [`knowledgeSource:update`](/docs/reference/permissions#knowledgeSource:update)
+Required RBAC permission: None
 
 #### Input
 
@@ -355,8 +355,10 @@ Required RBAC permission: [`knowledgeSource:update`](/docs/reference/permissions
 | [`edit_mcp_description`](#edit_mcp_description) | Edit an MCP server's display information and metadata. | `update` on the MCP registry entry (granted per item) |
 | [`edit_mcp_config`](#edit_mcp_config) | Edit an MCP server's technical configuration. | `update` on the MCP registry entry (granted per item) |
 | [`create_mcp_server`](#create_mcp_server) | Create a new MCP server in the private registry. | [`mcpRegistry:create`](/docs/reference/permissions#mcpRegistry:create) |
-| [`deploy_mcp_server`](#deploy_mcp_server) | Deploy (install) an MCP server from the catalog. | `update` on the MCP registry entry (granted per item) |
-| [`list_mcp_server_deployments`](#list_mcp_server_deployments) | List deployed (installed) MCP server instances the current user can read. | [`mcpRegistry:read`](/docs/reference/permissions#mcpRegistry:read) |
+| [`uninstall_mcp_server`](#uninstall_mcp_server) | Uninstall an installed MCP server (a connection to a registry entry) by its ID. | [`mcpServerInstallation:delete`](/docs/reference/permissions#mcpServerInstallation:delete) |
+| [`delete_mcp_registry_entry`](#delete_mcp_registry_entry) | Delete a private MCP registry entry by its ID. | None |
+| [`deploy_mcp_server`](#deploy_mcp_server) | Deploy (install) an MCP server from the catalog. | [`mcpServerInstallation:create`](/docs/reference/permissions#mcpServerInstallation:create) |
+| [`list_mcp_server_deployments`](#list_mcp_server_deployments) | List deployed (installed) MCP server instances the current user can read. | [`mcpServerInstallation:read`](/docs/reference/permissions#mcpServerInstallation:read) |
 | [`get_mcp_server_logs`](#get_mcp_server_logs) | Get recent container logs from a deployed local (K8s) MCP server. | [`mcpRegistry:read`](/docs/reference/permissions#mcpRegistry:read) |
 | [`reload_mcp_server_tools`](#reload_mcp_server_tools) | Re-discover a deployed MCP server's tools from the live server and refresh Archestra's tool catalog for it — picks up added, removed, and changed tools (names, descriptions, and input schemas) with... | [`mcpServerInstallation:create`](/docs/reference/permissions#mcpServerInstallation:create) |
 
@@ -567,9 +569,31 @@ Required RBAC permission: [`mcpRegistry:create`](/docs/reference/permissions#mcp
 | `userConfig` | `object` | No | User-configurable fields shown during installation. |
 
 
+### uninstall_mcp_server
+
+Required RBAC permission: [`mcpServerInstallation:delete`](/docs/reference/permissions#mcpServerInstallation:delete)
+
+#### Input
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `id` | `string` | Yes |  |
+
+
+### delete_mcp_registry_entry
+
+Required RBAC permission: None
+
+#### Input
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `id` | `string` | Yes |  |
+
+
 ### deploy_mcp_server
 
-Required RBAC permission: `update` on the MCP registry entry (granted per item)
+Required RBAC permission: [`mcpServerInstallation:create`](/docs/reference/permissions#mcpServerInstallation:create)
 
 #### Input
 
@@ -583,7 +607,7 @@ Required RBAC permission: `update` on the MCP registry entry (granted per item)
 
 ### list_mcp_server_deployments
 
-Required RBAC permission: [`mcpRegistry:read`](/docs/reference/permissions#mcpRegistry:read)
+Required RBAC permission: [`mcpServerInstallation:read`](/docs/reference/permissions#mcpServerInstallation:read)
 
 This tool takes no arguments.
 
@@ -614,13 +638,13 @@ Required RBAC permission: [`mcpServerInstallation:create`](/docs/reference/permi
 
 | Tool | Description | Permission |
 |------|-------------|--------------------------|
-| [`create_mcp_gateway`](#create_mcp_gateway) | Create a new MCP gateway with the specified name, optional labels, and optional assigned knowledge bases or knowledge connectors. | [`mcpGateway:create`](/docs/reference/permissions#mcpGateway:create) |
-| [`get_mcp_gateway`](#get_mcp_gateway) | Get a specific MCP gateway by ID or name. | [`mcpGateway:read`](/docs/reference/permissions#mcpGateway:read) |
-| [`edit_mcp_gateway`](#edit_mcp_gateway) | Edit an existing MCP gateway. | `update` on the MCP gateway (granted per item) |
+| [`create_mcp_gateway`](#create_mcp_gateway) | Create a new MCP gateway with the specified name, optional labels, and optional assigned knowledge bases or knowledge connectors. | None |
+| [`get_mcp_gateway`](#get_mcp_gateway) | Get a specific MCP gateway by ID or name. | None |
+| [`edit_mcp_gateway`](#edit_mcp_gateway) | Edit an existing MCP gateway. | None |
 
 ### create_mcp_gateway
 
-Required RBAC permission: [`mcpGateway:create`](/docs/reference/permissions#mcpGateway:create)
+Required RBAC permission: None
 
 #### Input
 
@@ -650,7 +674,7 @@ Required RBAC permission: [`mcpGateway:create`](/docs/reference/permissions#mcpG
 
 ### get_mcp_gateway
 
-Required RBAC permission: [`mcpGateway:read`](/docs/reference/permissions#mcpGateway:read)
+Required RBAC permission: None
 
 #### Input
 
@@ -697,7 +721,7 @@ Required RBAC permission: [`mcpGateway:read`](/docs/reference/permissions#mcpGat
 
 ### edit_mcp_gateway
 
-Required RBAC permission: `update` on the MCP gateway (granted per item)
+Required RBAC permission: None
 
 #### Input
 
@@ -726,13 +750,13 @@ Required RBAC permission: `update` on the MCP gateway (granted per item)
 
 | Tool | Description | Permission |
 |------|-------------|--------------------------|
-| [`bulk_assign_tools_to_agents`](#bulk_assign_tools_to_agents) | Assign multiple tools to multiple agents in bulk with validation and error handling | `update` on the agent (granted per item) |
-| [`bulk_remove_tools_from_agents`](#bulk_remove_tools_from_agents) | Remove multiple tools from multiple agents in bulk. | `update` on the agent (granted per item) |
-| [`bulk_assign_tools_to_mcp_gateways`](#bulk_assign_tools_to_mcp_gateways) | Assign multiple tools to multiple MCP gateways in bulk with validation and error handling | `update` on the MCP gateway (granted per item) |
+| [`bulk_assign_tools_to_agents`](#bulk_assign_tools_to_agents) | Assign multiple tools to multiple agents in bulk with validation and error handling | None |
+| [`bulk_remove_tools_from_agents`](#bulk_remove_tools_from_agents) | Remove multiple tools from multiple agents in bulk. | None |
+| [`bulk_assign_tools_to_mcp_gateways`](#bulk_assign_tools_to_mcp_gateways) | Assign multiple tools to multiple MCP gateways in bulk with validation and error handling | None |
 
 ### bulk_assign_tools_to_agents
 
-Required RBAC permission: `update` on the agent (granted per item)
+Required RBAC permission: None
 
 #### Input
 
@@ -753,24 +777,18 @@ Required RBAC permission: `update` on the agent (granted per item)
 | `succeeded[].agentId` | `string` | Yes | The target agent ID. |
 | `succeeded[].toolId` | `string` | Yes | The tool ID. |
 | `succeeded[].error` | `string` | No | Validation or assignment error. |
-| `succeeded[].errorCode` | `"not_found" \| "validation_error" \| "forbidden"` | No | Structured assignment error code. |
-| `succeeded[].errorType` | `string` | No | Structured assignment error type. |
 | `failed` | `object[]` | Yes | Assignments that failed. |
 | `failed[].agentId` | `string` | Yes | The target agent ID. |
 | `failed[].toolId` | `string` | Yes | The tool ID. |
 | `failed[].error` | `string` | No | Validation or assignment error. |
-| `failed[].errorCode` | `"not_found" \| "validation_error" \| "forbidden"` | No | Structured assignment error code. |
-| `failed[].errorType` | `string` | No | Structured assignment error type. |
 | `duplicates` | `object[]` | Yes | Assignments skipped because they already existed. |
 | `duplicates[].agentId` | `string` | Yes | The target agent ID. |
 | `duplicates[].toolId` | `string` | Yes | The tool ID. |
 | `duplicates[].error` | `string` | No | Validation or assignment error. |
-| `duplicates[].errorCode` | `"not_found" \| "validation_error" \| "forbidden"` | No | Structured assignment error code. |
-| `duplicates[].errorType` | `string` | No | Structured assignment error type. |
 
 ### bulk_remove_tools_from_agents
 
-Required RBAC permission: `update` on the agent (granted per item)
+Required RBAC permission: None
 
 #### Input
 
@@ -799,7 +817,7 @@ Required RBAC permission: `update` on the agent (granted per item)
 
 ### bulk_assign_tools_to_mcp_gateways
 
-Required RBAC permission: `update` on the MCP gateway (granted per item)
+Required RBAC permission: None
 
 #### Input
 
@@ -820,17 +838,11 @@ Required RBAC permission: `update` on the MCP gateway (granted per item)
 | `succeeded[].mcpGatewayId` | `string` | Yes | The target MCP gateway ID. |
 | `succeeded[].toolId` | `string` | Yes | The tool ID. |
 | `succeeded[].error` | `string` | No | Validation or assignment error. |
-| `succeeded[].errorCode` | `"not_found" \| "validation_error" \| "forbidden"` | No | Structured assignment error code. |
-| `succeeded[].errorType` | `string` | No | Structured assignment error type. |
 | `failed` | `object[]` | Yes | Assignments that failed. |
 | `failed[].mcpGatewayId` | `string` | Yes | The target MCP gateway ID. |
 | `failed[].toolId` | `string` | Yes | The tool ID. |
 | `failed[].error` | `string` | No | Validation or assignment error. |
-| `failed[].errorCode` | `"not_found" \| "validation_error" \| "forbidden"` | No | Structured assignment error code. |
-| `failed[].errorType` | `string` | No | Structured assignment error type. |
 | `duplicates` | `object[]` | Yes | Assignments skipped because they already existed. |
 | `duplicates[].mcpGatewayId` | `string` | Yes | The target MCP gateway ID. |
 | `duplicates[].toolId` | `string` | Yes | The tool ID. |
 | `duplicates[].error` | `string` | No | Validation or assignment error. |
-| `duplicates[].errorCode` | `"not_found" \| "validation_error" \| "forbidden"` | No | Structured assignment error code. |
-| `duplicates[].errorType` | `string` | No | Structured assignment error type. |

@@ -8,7 +8,16 @@ import type { AutoRoutingScorerState } from "@/types/auto-routing-api";
 import { DecisionsResponseSchema } from "@/types/llm-providers/jev/api";
 import { resolveProviderApiKey } from "@/utils/llm-api-key-resolution";
 import { type CircuitPermit, ScorerCircuitBreaker } from "./circuit-breaker";
-import { JEV_SESSION_SPEC, type JevSessionSpec, type ScorerSpec } from "./spec";
+import {
+  DEFAULT_DECISION_PROVIDER,
+  type DecisionProvider,
+  decisionEndpoint,
+  type DecisionEndpoint,
+  decisionRequestBody,
+  isDecisionProvider,
+  normalizeDecisionResponse,
+} from "./decision-providers";
+import { JEV_SESSION_SPEC, type JevSessionSpec } from "./spec";
 import {
   type PreRunInput,
   type PreRunSignalSource,
@@ -41,12 +50,6 @@ const SECRET = new RegExp(`${CREDENTIAL.source}|[A-Za-z0-9+/=_-]{40,}`, "g");
 /** Jev's probabilities are rounded; anything further from 1 is a broken answer. */
 const PROBABILITY_SUM_TOLERANCE = 0.01;
 
-interface DecisionsRequest {
-  model: string;
-  state: Record<string, string>;
-  questions: ScorerSpec["questions"];
-}
-
 const SessionAnswersSchema = DecisionsResponseSchema.extend({
   answers: z.object({
     tier_needed: z.object({
@@ -67,10 +70,24 @@ export async function scorerState(
 ): Promise<AutoRoutingScorerState> {
   const { apiKey } = await resolveProviderApiKey({
     organizationId,
-    provider: "jev",
+    provider: await decisionKeyProvider(apiKeyId),
     agentLlmApiKeyId: apiKeyId,
   });
   return apiKey ? "ready" : "no_jev_key";
+}
+
+/**
+ * The provider a router's decision key belongs to. A router without a key of
+ * its own asks with the organization's primary Jev key.
+ */
+async function decisionKeyProvider(
+  apiKeyId: string | null | undefined,
+): Promise<DecisionProvider> {
+  if (!apiKeyId) return DEFAULT_DECISION_PROVIDER;
+  const key = await LlmProviderApiKeyModel.findById(apiKeyId);
+  return key && isDecisionProvider(key.provider)
+    ? key.provider
+    : DEFAULT_DECISION_PROVIDER;
 }
 
 /**
@@ -161,27 +178,45 @@ export class JevSessionSource implements PreRunSignalSource<
     input: PreRunInput,
     ctx: SignalSourceContext,
   ): Promise<JevSessionReading> {
+    const provider = await decisionKeyProvider(ctx.apiKeyId);
     const { apiKey, baseUrl, chatApiKeyId, source } =
       await resolveProviderApiKey({
         organizationId: ctx.organizationId,
-        provider: "jev",
+        provider,
         agentLlmApiKeyId: ctx.apiKeyId,
       });
     if (!apiKey) {
       throw new SignalSourceError(
         "no_credentials",
-        "No Jev API key is configured for the organization",
+        `No ${provider} API key is configured for the decision model`,
       );
     }
     if (ctx.exactApiKey && chatApiKeyId !== ctx.apiKeyId) {
       throw new SignalSourceError(
         "no_credentials",
-        "The Jev API key this read must use is no longer usable",
+        "The decision-model API key this read must use is no longer usable",
       );
     }
-    const url = baseUrl ?? config.llm.jev.baseUrl;
-    assertHttpUrl(url);
     const normalizedApiKey = apiKey.replace(/^Bearer\s+/i, "");
+    let endpoint: DecisionEndpoint;
+    try {
+      endpoint = decisionEndpoint({
+        provider,
+        apiKey: normalizedApiKey,
+        baseUrl: baseUrl ?? null,
+        model: this.spec.model,
+      });
+    } catch (error) {
+      throw new SignalSourceError(
+        "http",
+        "Decision model endpoint URL is invalid",
+        {
+          cause: error,
+        },
+      );
+    }
+    const { url } = endpoint;
+    assertHttpUrl(url);
     let permit: CircuitPermit | null = null;
     if (ctx.useCircuitBreaker) {
       const breakerKey = await hashBreakerKey({
@@ -196,17 +231,18 @@ export class JevSessionSource implements PreRunSignalSource<
       if (!permit) {
         throw new SignalSourceError(
           "circuit_open",
-          "Jev scorer circuit breaker is open",
+          "Decision model circuit breaker is open",
         );
       }
     }
-    let request: DecisionsRequest;
+    let request: Record<string, unknown>;
     try {
-      request = {
+      request = decisionRequestBody({
+        wire: endpoint.wire,
         model: this.spec.model,
         state: sessionState(input),
         questions: this.spec.questions,
-      };
+      });
     } catch (error) {
       if (permit) jevCircuitBreaker.release(permit);
       throw error;
@@ -217,17 +253,19 @@ export class JevSessionSource implements PreRunSignalSource<
       );
       const body = await postDecisions({
         url,
-        apiKey: normalizedApiKey,
+        headers: endpoint.headers,
         request,
         signal: timeout,
       }).catch((error: unknown) => {
         throw transportFailure(error, timeout);
       });
-      const parsed = SessionAnswersSchema.safeParse(body);
+      const parsed = SessionAnswersSchema.safeParse(
+        normalizeDecisionResponse(endpoint.wire, body),
+      );
       if (!parsed.success) {
         throw new SignalSourceError(
           "invalid_response",
-          "Jev answers do not match",
+          "Decision model answers do not match",
           {
             cause: parsed.error,
           },
@@ -236,15 +274,10 @@ export class JevSessionSource implements PreRunSignalSource<
       const { tier_needed, long_context } = parsed.data.answers;
       const inputTokens = parsed.data.usage?.input_tokens ?? null;
       const outputTokens = parsed.data.usage?.output_tokens ?? null;
-      // A custom endpoint may charge a different rate. Only the first-party
-      // endpoint can use TypeSafe's published rate when no cost is reported.
-      // TypeSafe: https://help.typesafe.ai/articles/5187202169-how-much-does-jev-cost
-      // Output tokens are free. Keep this rate out of endpoint-agnostic model sync.
-      const inputPricePerMillion =
-        url === "https://api.typesafe.ai/v1/systemone" &&
-        this.spec.model === "jev-1.13.0"
-          ? 0.042
-          : null;
+      // A custom endpoint may charge a different rate. Only a first-party
+      // endpoint uses its published rate when no cost is reported. Output
+      // tokens are free. Keep these rates out of endpoint-agnostic model sync.
+      const { inputPricePerMillion } = endpoint;
       const calculatedCost =
         inputTokens !== null && inputPricePerMillion !== null
           ? (inputTokens * inputPricePerMillion) / 1_000_000
@@ -291,16 +324,23 @@ function assertHttpUrl(url: string): void {
   try {
     parsed = new URL(url);
   } catch (error) {
-    throw new SignalSourceError("http", "Jev endpoint URL is invalid", {
-      cause: error,
-    });
+    throw new SignalSourceError(
+      "http",
+      "Decision model endpoint URL is invalid",
+      {
+        cause: error,
+      },
+    );
   }
   if (
     (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
     parsed.username.length > 0 ||
     parsed.password.length > 0
   ) {
-    throw new SignalSourceError("http", "Jev endpoint URL is invalid");
+    throw new SignalSourceError(
+      "http",
+      "Decision model endpoint URL is invalid",
+    );
   }
 }
 
@@ -348,14 +388,14 @@ function isTransientScorerError(error: SignalSourceError): boolean {
 
 async function postDecisions(params: {
   url: string;
-  apiKey: string;
-  request: DecisionsRequest;
+  headers: Record<string, string>;
+  request: Record<string, unknown>;
   signal: AbortSignal;
 }): Promise<unknown> {
   const response = await fetch(params.url, {
     method: "POST",
     headers: {
-      authorization: `Bearer ${params.apiKey}`,
+      ...params.headers,
       "content-type": "application/json",
     },
     body: JSON.stringify(params.request),
@@ -368,7 +408,7 @@ async function postDecisions(params: {
         : undefined;
     throw new SignalSourceError(
       "http",
-      `Jev answered HTTP ${response.status}`,
+      `Decision model answered HTTP ${response.status}`,
       {
         status: response.status,
         ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
@@ -383,19 +423,23 @@ function transportFailure(error: unknown, timeout: AbortSignal): unknown {
     case error instanceof SignalSourceError:
       return error;
     case timeout.aborted:
-      return new SignalSourceError("timeout", "Jev did not answer in time", {
-        cause: error,
-      });
+      return new SignalSourceError(
+        "timeout",
+        "Decision model did not answer in time",
+        {
+          cause: error,
+        },
+      );
     case error instanceof SyntaxError:
       return new SignalSourceError(
         "invalid_response",
-        "Jev answered non-JSON",
+        "Decision model answered non-JSON",
         {
           cause: error,
         },
       );
     default:
-      return new SignalSourceError("http", "Jev request failed", {
+      return new SignalSourceError("http", "Decision model request failed", {
         cause: error,
       });
   }
@@ -411,7 +455,7 @@ function tierDistribution(
   if (!(Math.abs(sum - 1) <= PROBABILITY_SUM_TOLERANCE)) {
     throw new SignalSourceError(
       "invalid_response",
-      "Jev tier_needed probabilities are not a distribution over three levels",
+      "Decision model tier_needed probabilities are not a distribution over three levels",
     );
   }
   return [fast / sum, normal / sum, smart / sum];

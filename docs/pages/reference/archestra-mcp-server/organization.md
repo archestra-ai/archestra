@@ -1424,7 +1424,7 @@ Required RBAC permission: [`team:read`](/docs/reference/permissions#team:read)
 | [`get_resource_permissions`](#get_resource_permissions) | Read who may reach one object, or every object of a type: the direct grants, the grants inherited from the organization default, the caller's own actions, and the revision update_resource_permissio... | None † |
 | [`update_resource_permissions`](#update_resource_permissions) | Replace the direct grants on one object, or on every object of a type with scope "*" (the organization default). | None † |
 | [`transfer_ownership`](#transfer_ownership) | Make another member the owner of an agent, MCP gateway, skill, plugin, project, app, private registry entry or remote agent. | None |
-| [`list_roles`](#list_roles) | List the organization's roles: the built-in ones and, for a caller who can create roles, the custom ones. | [`ac:read`](/docs/reference/permissions#ac:read) |
+| [`list_roles`](#list_roles) | List the organization's roles, built-in and custom. | [`ac:read`](/docs/reference/permissions#ac:read) |
 | [`get_role`](#get_role) | Read one role by built-in name (for example admin) or custom role ID, with the permissions it grants. | [`ac:read`](/docs/reference/permissions#ac:read) |
 | [`create_role`](#create_role) | Create a custom role that grants a set of permissions. | [`ac:create`](/docs/reference/permissions#ac:create) |
 | [`update_role`](#update_role) | Rename a custom role, change its description, or replace its permissions. | [`ac:update`](/docs/reference/permissions#ac:update) |

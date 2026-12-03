@@ -488,23 +488,7 @@ describe("OrganizationRoleModel", () => {
   });
 
   describe("getAllPaginated", () => {
-    test("returns predefined roles for non-admin users", async ({
-      makeOrganization,
-    }) => {
-      const org = await makeOrganization();
-
-      const result = await OrganizationRoleModel.getAllPaginated({
-        organizationId: org.id,
-        limit: 10,
-        offset: 0,
-        isAdmin: false,
-      });
-
-      expect(result.data.length).toBeGreaterThan(0);
-      expect(result.data.every((r) => r.predefined)).toBe(true);
-    });
-
-    test("returns predefined + custom roles for admin users", async ({
+    test("returns predefined and custom roles", async ({
       makeOrganization,
       makeCustomRole,
     }) => {
@@ -515,7 +499,6 @@ describe("OrganizationRoleModel", () => {
         organizationId: org.id,
         limit: 20,
         offset: 0,
-        isAdmin: true,
       });
 
       const predefined = result.data.filter((r) => r.predefined);
@@ -537,7 +520,6 @@ describe("OrganizationRoleModel", () => {
         organizationId: org.id,
         limit: 20,
         offset: 0,
-        isAdmin: true,
       });
 
       // Find the first non-predefined role index
@@ -563,7 +545,6 @@ describe("OrganizationRoleModel", () => {
         limit: 20,
         offset: 0,
         name: "engineer",
-        isAdmin: true,
       });
 
       // Should match "Engineering Lead" (and possibly predefined roles with "engineer" in the name)
@@ -585,30 +566,11 @@ describe("OrganizationRoleModel", () => {
         organizationId: org.id,
         limit: 2,
         offset: 0,
-        isAdmin: true,
       });
 
       expect(page1.data).toHaveLength(2);
       // Total should include predefined + 5 custom
       expect(page1.total).toBeGreaterThanOrEqual(5);
-    });
-
-    test("does not include custom roles for non-admin", async ({
-      makeOrganization,
-      makeCustomRole,
-    }) => {
-      const org = await makeOrganization();
-      await makeCustomRole(org.id, { name: "Secret Role" });
-
-      const result = await OrganizationRoleModel.getAllPaginated({
-        organizationId: org.id,
-        limit: 20,
-        offset: 0,
-        isAdmin: false,
-      });
-
-      expect(result.data.every((r) => r.predefined)).toBe(true);
-      expect(result.data.some((r) => r.name === "Secret Role")).toBe(false);
     });
   });
 });

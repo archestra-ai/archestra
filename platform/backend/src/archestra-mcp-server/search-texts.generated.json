@@ -556,7 +556,7 @@
     "searchText": "list projects search browse find project id by name or description, my projects, shared with me or team, organization-wide projects, filter by owner user, shared with role team user service account, admin access, discover accessible workspaces"
   },
   "list_roles": {
-    "definitionHash": "5e6d2d1d082c56e50bc573ce2f302328422f4056b5d8ffa0805bd06e76d298d0",
+    "definitionHash": "d1aedf792e18b9231b5911cca2d25b85ec475c02bf7653e2fe91e6b5af022346",
     "searchText": "list roles, predefined and custom roles, permissions per role, RBAC access control"
   },
   "list_runtime_credentials": {

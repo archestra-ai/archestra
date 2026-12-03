@@ -23,6 +23,12 @@ AGENT_MARKER = "<!-- archestra-backport-agent -->"
 # At most this many agent runs are requested by one scan.
 MAX_AGENT_REQUESTS = 10
 
+# Status line for a conflict that this run hands to the agent. backport.yml
+# starts the agent right after the scan, and backport-fixer.py then replaces
+# this line with the run link (or with manual steps if the run fails to start).
+AGENT_STARTING = ("The cherry-pick conflicts with this release branch. Starting the Backport Fixer agent "
+                  "to resolve it; this comment links its run once it starts. Nothing merges without review.")
+
 
 class ManualBackportRequired(Exception):
     pass
@@ -46,6 +52,9 @@ class Backporter:
         self.agent_enabled = False
         self.restart_agent = False
         self.agent_requests = []
+        # The default branch is looked up and fetched once per run, not once
+        # per labelled PR.
+        self.default_branch = None
 
     def poll(self):
         # Scan the durable label requests, including old PRs after an outage.
@@ -89,7 +98,10 @@ class Backporter:
 
     def run(self, number, target_override=""):
         pr = self.api(f"repos/{self.repo}/pulls/{number}")
-        default = self.api(f"repos/{self.repo}")["default_branch"]
+        if self.default_branch is None:
+            self.default_branch = self.api(f"repos/{self.repo}")["default_branch"]
+            self.fetch(self.default_branch)
+        default = self.default_branch
         if not pr["merged"] or pr["base"]["ref"] != default:
             raise ValueError("Only merged default-branch PRs can be backported")
         # Fork PRs are eligible: only the reviewed merge commit on the default
@@ -105,8 +117,10 @@ class Backporter:
         if not requested:
             print("No backport labels found.")
             return
-        self.git("fetch", "origin", f"+refs/heads/{default}:refs/remotes/origin/{default}")
-        self.git("merge-base", "--is-ancestor", sha, f"origin/{default}")
+        if self.git("merge-base", "--is-ancestor", sha, f"origin/{default}", check=False).returncode:
+            # Merged after this run's fetch (a long scan); fetch it once more.
+            self.fetch(default)
+            self.git("merge-base", "--is-ancestor", sha, f"origin/{default}")
         parents = self.git("show", "-s", "--format=%P", sha).stdout.split()
         if not parents:
             raise ValueError("Cannot backport a root commit")
@@ -119,6 +133,14 @@ class Backporter:
                 if not self.find_backport(number, target):
                     self.report(number, target, "This branch is not enabled in .github/backport-targets.json. No backport was created; open one by hand if this release needs the change.")
                 continue
+            # Once the agent owns the status comment, it reports there; rewriting
+            # the comment or starting another agent would undo its progress.
+            # Checked before the cherry-pick so that every scan does not repeat
+            # one for each request the agent already handled.
+            comment = self.find_comment(number, target)
+            if comment and AGENT_MARKER in comment["body"] and not self.restart_agent:
+                print(f"The Backport Fixer agent already handles #{number} onto {target}.")
+                continue
             try:
                 if has_schema_changes(files):
                     raise ManualBackportRequired("This PR changes database schemas or migrations. Stable fixes exclude schema migrations; prepare a separately reviewed fix without those changes.")
@@ -129,16 +151,12 @@ class Backporter:
                 self.report(number, target, str(error))
 
     def conflict(self, number, target, sha, is_merge, message):
-        # Once the agent owns the status comment, it reports there; rewriting
-        # the comment or starting another agent would undo its progress.
-        comment = self.find_comment(number, target)
-        if comment and AGENT_MARKER in comment["body"] and not self.restart_agent:
-            print(f"The Backport Fixer agent already handles #{number} onto {target}.")
+        if not self.agent_enabled or len(self.agent_requests) >= MAX_AGENT_REQUESTS:
+            self.report(number, target, message)
             return
-        comment_id = self.report(number, target, message)
-        if self.agent_enabled and len(self.agent_requests) < MAX_AGENT_REQUESTS:
-            self.agent_requests.append({"pull_request": number, "target": target, "commit": sha,
-                                        "merge_commit": is_merge, "comment_id": comment_id})
+        comment_id = self.report(number, target, AGENT_STARTING)
+        self.agent_requests.append({"pull_request": number, "target": target, "commit": sha,
+                                    "merge_commit": is_merge, "comment_id": comment_id})
 
     def backport(self, pr, target, sha, is_merge):
         number = pr["number"]
@@ -220,6 +238,9 @@ class Backporter:
                                 text=True, capture_output=True, check=True)
         data = json.loads(result.stdout)
         return [item for page in data for item in page] if paginate else data
+
+    def fetch(self, branch):
+        self.git("fetch", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}")
 
     def git(self, *args, cwd=None, check=True):
         # Commit identity comes from the workflow-configured checkout and is

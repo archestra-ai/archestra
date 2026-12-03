@@ -151,6 +151,25 @@ export const AUDIT_DECISIONS = {
     audited: true,
     model: ResourcePermissionPolicyModel,
   },
+  roomsTable: {
+    audited: false,
+    reason:
+      "internal rooms, off unless the deployment turns them on; not configuration",
+  },
+  roomMembersTable: {
+    audited: false,
+    reason: "join: room × user; rooms are not audited",
+  },
+  roomMessagesTable: {
+    audited: false,
+    reason:
+      "room feed messages posted by coding sessions; high-volume content, not configuration",
+  },
+  roomFilesTable: {
+    audited: false,
+    reason:
+      "files attached to room messages; high-volume content, read only by the room's members",
+  },
   runtimeCredentialDefinitionsTable: {
     audited: true,
     model: RuntimeCredentialDefinitionModel,

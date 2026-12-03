@@ -656,10 +656,7 @@ test("a branch rule left behind with self-service off is named, and the card say
   show();
   // One short sentence: the ruleset on GitHub, and what the check is.
   const check = await screen.findByRole("link", { name: "guardrails check" });
-  expect(check).toHaveAttribute(
-    "href",
-    expect.stringContaining("git-sync#the-check-and-the-ruleset"),
-  );
+  expect(check).toHaveAttribute("href", expect.stringMatching(/\/git-sync$/));
   const line = check.closest("p") as HTMLElement;
   expect(line).toHaveTextContent(
     /^Ruleset still requires the guardrails check\.$/,

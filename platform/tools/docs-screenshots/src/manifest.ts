@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 import { LOG_SESSION } from "./dataset";
-import { USAGE_TIMEFRAME } from "./determinism";
+import { FIXTURE_TIME, USAGE_TIMEFRAME } from "./determinism";
 import type { Shot } from "./shot";
 
 /**
@@ -756,7 +756,158 @@ export const SHOTS: Shot[] = [
         .waitFor();
     },
   },
+  {
+    asset: "automated_screenshots/agents-guardrails-git-sync_settings",
+    route: () => "/settings/guardrails",
+    fixedTime: true,
+    beforeNavigate: async (page, seed) => {
+      // Git sync status, App permissions, and branch ruleset protection come
+      // from a live GitHub App installation, which is absent in local/CI
+      // captures. Provide a connected GitHub App repository for this scene
+      // without mutating the shared demo organization's policy state.
+      const githubAppConfigId = "a7c1e200-0000-4000-8000-000000000001";
+      const lastSyncedAt = new Date(
+        new Date(FIXTURE_TIME).getTime() - 4 * 60 * 1000,
+      ).toISOString();
+      await page.route("**/api/openappa/github-sync", async (route) => {
+        if (route.request().method() !== "GET") {
+          await route.continue();
+          return;
+        }
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            enabled: true,
+            source: {
+              organizationId: seed.organization.id,
+              repo: "acme/guardrails-policy",
+              ref: "main",
+              path: "appa.toml",
+              interval: "15m",
+              githubPatId: null,
+              githubAppConfigId,
+              gitlabTokenId: null,
+              revision: "b8d2f300-0000-4000-8000-000000000001",
+              sourceCommit: "4f8c2a19d3e6b7a0c1f2e3d4a5b6c7d8e9f01234",
+              setupPullRequestNumber: null,
+              selfService: true,
+              selfServiceDirectory: "mcp",
+              selfServiceAutoMerge: true,
+              lastSyncedAt,
+              lastSyncError: null,
+            },
+            selfService: {
+              enabled: true,
+              setting: true,
+              directory: "mcp",
+            },
+            autoMerge: {
+              enabled: true,
+              setting: true,
+            },
+            hasPolicy: true,
+            validationDirectory: "traces",
+            githubWebUrl: "https://github.com",
+            provider: "github",
+            templateFiles: {
+              templateCommit: "9a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b",
+              state: "current",
+              paths: [],
+              checkedAt: lastSyncedAt,
+            },
+            check: {
+              name: "Check OpenAPPA Guardrails",
+              state: "posted",
+            },
+          }),
+        });
+      });
+      await page.route(
+        "**/api/openappa/github-sync/app-permissions",
+        async (route) => {
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              name: "Archestra Guardrails",
+              url: "https://github.com/apps/archestra-guardrails",
+              settingsUrl:
+                "https://github.com/organizations/acme/settings/apps/archestra-guardrails/permissions",
+              installationUrl:
+                "https://github.com/organizations/acme/settings/installations/1",
+              permissions: [
+                { name: "contents", granted: true, requested: true },
+                { name: "pull_requests", granted: true, requested: true },
+                { name: "checks", granted: true, requested: true },
+                { name: "workflows", granted: true, requested: true },
+              ],
+            }),
+          });
+        },
+      );
+      await page.route(
+        "**/api/openappa/github-sync/protection*",
+        async (route) => {
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              checkName: "Check OpenAPPA Guardrails",
+              app: {
+                name: "Archestra Guardrails",
+                url: "https://github.com/apps/archestra-guardrails",
+                settingsUrl:
+                  "https://github.com/organizations/acme/settings/apps/archestra-guardrails/permissions",
+                installationUrl:
+                  "https://github.com/organizations/acme/settings/installations/1",
+                permissions: [
+                  { name: "contents", granted: true },
+                  { name: "pull_requests", granted: true },
+                  { name: "checks", granted: true },
+                  { name: "workflows", granted: true },
+                ],
+              },
+              branchRules: {
+                state: "active",
+                url: "https://github.com/acme/guardrails-policy/rules/1",
+                settingsUrl: "https://github.com/acme/guardrails-policy/rules",
+              },
+              include: {
+                folder: "mcp",
+                state: "included",
+              },
+            }),
+          });
+        },
+      );
+    },
+    prepare: async (page) => {
+      const section = gitSyncSection(page);
+      await section.scrollIntoViewIfNeeded();
+      await expect(
+        section.getByText("Connected", { exact: true }),
+      ).toBeVisible();
+      await expect(section.getByText("acme/guardrails-policy")).toBeVisible();
+      await expect(
+        section.getByText(
+          "Admitted Guardrails pull requests merge automatically.",
+        ),
+      ).toBeVisible();
+      await expect(
+        section.getByText("Ruleset protects the policy on the branch"),
+      ).toBeVisible();
+    },
+    target: (page) => gitSyncSection(page),
+  },
 ];
+
+// The Connected badge sits inside the Git sync section's heading.
+function gitSyncSection(page: Page) {
+  return page.locator("section").filter({
+    has: page.getByRole("heading", { name: /^Git sync\b/ }),
+  });
+}
 
 // The Beta badge sits inside the Hooks section's heading.
 function hooksHeading(page: Page) {

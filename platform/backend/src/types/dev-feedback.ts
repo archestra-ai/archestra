@@ -47,6 +47,11 @@ export const CreateDevFeedbackCommentBodySchema =
     /** Absent when the commenter declined the screen-share prompt. */
     screenshot: DevFeedbackFileSchema(["image/png", "image/jpeg"]).optional(),
     clip: DevFeedbackFileSchema(["video/mp4", "video/webm"]).optional(),
+    /**
+     * Hand the comment to the agent that answers in the feedback channel, as
+     * the commenter, to start fixing it. Ignored when no agent answers there.
+     */
+    startAgentSession: z.boolean().optional(),
   });
 
 /** The saved choice of bot and channel. Holds no credential. */
@@ -60,6 +65,11 @@ const DevFeedbackSetupSchema = z.object({
 export const DevFeedbackSetupStatusSchema = z.object({
   configured: z.boolean(),
   channelName: z.string().nullable(),
+  /**
+   * The chatops agent that answers in the feedback channel, which a comment
+   * can be handed to. Null when the channel has none.
+   */
+  agentName: z.string().nullable(),
 });
 
 export const DevFeedbackBotSchema = z.object({

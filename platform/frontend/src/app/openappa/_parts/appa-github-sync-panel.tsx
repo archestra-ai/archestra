@@ -499,10 +499,7 @@ function SelfServiceRow({
             the{" "}
             {hostLink(
               getVisibleDocsUrl(
-                getDocsUrl(
-                  DocsPage.PlatformAiToolGuardrailsGitSync,
-                  "the-check-and-the-ruleset",
-                ),
+                getDocsUrl(DocsPage.PlatformAiToolGuardrailsGitSync),
               ),
               "guardrails check",
             )}

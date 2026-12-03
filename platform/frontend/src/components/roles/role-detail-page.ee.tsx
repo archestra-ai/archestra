@@ -73,6 +73,9 @@ export function RoleDetailPage({ roleId }: { roleId: string }) {
       backLink: (
         <PageBackLink href="/settings/roles">Back to roles</PageBackLink>
       ),
+      breadcrumb: role
+        ? [{ label: <span className="capitalize">{role.name}</span> }]
+        : undefined,
     });
     return () => setPageHeader(null);
   }, [setPageHeader, role]);

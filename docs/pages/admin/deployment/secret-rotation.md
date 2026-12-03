@@ -105,7 +105,7 @@ Users stay signed in and stored credentials stay readable.
 
 ### Encrypted Chat Escrow Key
 
-[`ARCHESTRA_ENCRYPTED_CHAT_ESCROW_PUBLIC_KEY`](/docs/admin/deployment/configuration#ARCHESTRA_ENCRYPTED_CHAT_ESCROW_PUBLIC_KEY) applies only to [encrypted chats](/docs/chat#encrypted-chats) created after the change. Older chats stay escrowed to the old key, so keep its private key while those chats exist. Each escrowed chat key records the fingerprint of the public key it used, so recovery operators can tell which private key opens it.
+[`ARCHESTRA_ENCRYPTED_CHAT_ESCROW_PUBLIC_KEY`](/docs/admin/deployment/configuration#ARCHESTRA_ENCRYPTED_CHAT_ESCROW_PUBLIC_KEY) applies only to [encrypted chats](/docs/chat#encrypted-chats) created after the change. Older chats stay escrowed to the old key, so keep its private key while those chats exist. Each escrowed chat key records the fingerprint of the public key it used, so recovery operators can tell which private key opens it. The same applies when you move from an RSA key to an ML-KEM-1024 key: keep the RSA private key for chats created before the switch.
 
 ## Credentials in the App
 

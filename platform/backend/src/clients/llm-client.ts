@@ -38,10 +38,7 @@ import {
   subscriptionKindFromCredential,
   USER_ID_HEADER,
 } from "@archestra/shared";
-import {
-  type AzureModelEvidence,
-  isAzureAnthropicBackingModel,
-} from "@archestra/shared/azure-models";
+import type { AzureModelEvidence } from "@archestra/shared/azure-models";
 import { context, propagation } from "@opentelemetry/api";
 import {
   extractReasoningMiddleware,
@@ -59,10 +56,10 @@ import { anthropicVertexClient } from "@/clients/anthropic-vertex";
 import { createAzureMediaLanguageModel } from "@/clients/azure-media-language-model";
 import { isAzureOpenAiEntraIdEnabled } from "@/clients/azure-openai-credentials";
 import {
+  azureChatUsesResponsesApi,
   buildAzureDeploymentBaseUrl,
   buildAzureResponsesBaseUrl,
   createAzureFetchWithApiVersion,
-  isAzureOpenAiFirstPartyModelName,
   normalizeAzureApiKey,
   shouldUseAzureOpenAiApiVersion,
 } from "@/clients/azure-url";
@@ -1041,14 +1038,10 @@ const providerModelConfigs: Record<SupportedProvider, ProviderModelConfig> = {
       if (!baseURL) {
         throw new ApiError(400, "Azure AI Foundry base URL is required.");
       }
-      // Claude deployments serve Responses but reject Chat Completions.
-      const useResponses =
-        isAzureOpenAiFirstPartyModelName(
-          azureCapabilities?.underlyingModelName ?? modelName,
-        ) ||
-        isAzureAnthropicBackingModel({
-          underlyingModelName: azureCapabilities?.underlyingModelName,
-        });
+      const useResponses = azureChatUsesResponsesApi({
+        deploymentName: modelName,
+        underlyingModelName: azureCapabilities?.underlyingModelName,
+      });
 
       // Only direct classic Azure calls need the AI SDK to inject api-version.
       // Proxied calls let the adapter choose from the actual upstream URL:

@@ -22,14 +22,9 @@ import {
 const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
   // Internal: every route is hidden from the API reference (`hide`), so the
   // generated client has no functions for them.
-  // Every handler 404s unless the deployment turns rooms on, so the routes
-  // are inert in the shipped product. onRequest, so a disabled deployment
-  // answers before authentication and never parses an upload body.
-  fastify.addHook("onRequest", async () => {
-    if (!roomsService.isAvailable) {
-      throw new ApiError(404, "Rooms are not enabled");
-    }
-  });
+  // No route exists unless the deployment turns rooms on: a disabled
+  // deployment answers these addresses as it answers any unknown one.
+  if (!roomsService.isAvailable) return;
 
   // Membership is of people: a service account has no user to be a member.
   fastify.addHook("preHandler", async (request) => {

@@ -229,27 +229,48 @@ tests:
           path: spec.connectionDraining.drainingTimeoutSec
           value: 30
 
-  - it: should not include connectionDraining when not provided
+  - it: should drain both BackendConfigs for the pods' request drain by default
     set:
       archestra.gkeBackendConfig.enabled: true
-    documentIndex: 0
     asserts:
-      - notExists:
-          path: spec.connectionDraining
+      - equal:
+          path: spec.connectionDraining.drainingTimeoutSec
+          value: 60
 
-  - it: should not include connectionDraining when provided without drainingTimeoutSec (backend)
+  - it: should follow a configured request drain by default
+    set:
+      archestra.gkeBackendConfig.enabled: true
+      archestra.shutdown.requestDrainSeconds: 90
+    asserts:
+      - equal:
+          path: spec.connectionDraining.drainingTimeoutSec
+          value: 90
+
+  - it: should default when connectionDraining is provided without drainingTimeoutSec (backend)
     set:
       archestra.gkeBackendConfig.enabled: true
       archestra.gkeBackendConfig.backend.connectionDraining: {}
     documentIndex: 0
     asserts:
+      - equal:
+          path: spec.connectionDraining.drainingTimeoutSec
+          value: 60
+
+  - it: should not include connectionDraining when drainingTimeoutSec is 0 (backend)
+    set:
+      archestra.gkeBackendConfig.enabled: true
+      archestra.gkeBackendConfig.backend.connectionDraining:
+        drainingTimeoutSec: 0
+    documentIndex: 0
+    asserts:
       - notExists:
           path: spec.connectionDraining
 
-  - it: should not include connectionDraining when provided without drainingTimeoutSec (frontend)
+  - it: should not include connectionDraining when drainingTimeoutSec is 0 (frontend)
     set:
       archestra.gkeBackendConfig.enabled: true
-      archestra.gkeBackendConfig.frontend.connectionDraining: {}
+      archestra.gkeBackendConfig.frontend.connectionDraining:
+        drainingTimeoutSec: 0
     documentIndex: 1
     asserts:
       - notExists:

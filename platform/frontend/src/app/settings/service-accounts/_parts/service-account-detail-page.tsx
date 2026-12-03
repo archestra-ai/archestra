@@ -120,6 +120,7 @@ export function ServiceAccountDetailPage({
           Back to service accounts
         </PageBackLink>
       ),
+      breadcrumb: account ? [{ label: account.name }] : undefined,
       tabs: DETAIL_TABS.map((tab) => ({
         label: tab.label,
         href: detailTabHref(pathname, tab.id),

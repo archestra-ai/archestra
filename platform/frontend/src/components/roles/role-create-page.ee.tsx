@@ -74,6 +74,7 @@ export function RoleCreatePage() {
       backLink: (
         <PageBackLink href="/settings/roles">Back to roles</PageBackLink>
       ),
+      breadcrumb: [{ label: "New role" }],
     });
     return () => setPageHeader(null);
   }, [setPageHeader]);

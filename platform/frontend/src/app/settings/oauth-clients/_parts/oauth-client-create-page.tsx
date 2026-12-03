@@ -83,6 +83,7 @@ export function OAuthClientCreatePage() {
       backLink: (
         <PageBackLink href={LIST_HREF}>Back to OAuth clients</PageBackLink>
       ),
+      breadcrumb: [{ label: "New OAuth client" }],
     });
     return () => setPageHeader(null);
   }, [setPageHeader]);

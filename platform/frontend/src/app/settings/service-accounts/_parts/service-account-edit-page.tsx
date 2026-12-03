@@ -88,6 +88,9 @@ export function ServiceAccountEditPage({
       backLink: (
         <PageBackLink href={detailHref}>Back to service account</PageBackLink>
       ),
+      breadcrumb: account
+        ? [{ label: account.name, href: detailHref }, { label: "Edit" }]
+        : undefined,
     });
     return () => setPageHeader(null);
   }, [setPageHeader, account, detailHref]);

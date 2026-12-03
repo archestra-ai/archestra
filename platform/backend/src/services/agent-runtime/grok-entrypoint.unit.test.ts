@@ -946,7 +946,10 @@ describe("Grok Build LLM wire adapter", () => {
         },
       },
     }),
-    headers: oversized ? {} : { "retry-after": "1" },
+    headers: (oversized ? {} : { "retry-after": "1" }) as Record<
+      string,
+      string
+    >,
   });
   const completion = {
     contentType: "application/json",

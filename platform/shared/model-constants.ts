@@ -1309,6 +1309,39 @@ export function lacksOpenAiChatCompletions(modelId: string): boolean {
 }
 
 /**
+ * True when the provider has no chat-completions endpoint for the model at
+ * all, so only a Responses request can reach it. A model served there only
+ * without function tools (gpt-5.6, gpt-6) is not one of them.
+ */
+export function modelLacksChatCompletions(model: {
+  provider: string;
+  modelId: string;
+  supportedEndpoints: readonly string[] | null | undefined;
+}): boolean {
+  return (
+    requiresResponsesApi(model.supportedEndpoints) ||
+    (model.provider === "openai" && lacksOpenAiChatCompletions(model.modelId))
+  );
+}
+
+/**
+ * True when a request with function tools can reach the model only on the
+ * Responses API: it has no chat-completions endpoint, or (gpt-5.6, gpt-6)
+ * that endpoint rejects tools. The platform's own chats and agents send
+ * tools on the chat wire, so they cannot run on such a model.
+ */
+export function modelRequiresResponsesApi(model: {
+  provider: string;
+  modelId: string;
+  supportedEndpoints: readonly string[] | null | undefined;
+}): boolean {
+  return (
+    requiresResponsesApi(model.supportedEndpoints) ||
+    (model.provider === "openai" && requiresOpenAiResponsesApi(model.modelId))
+  );
+}
+
+/**
  * True for `perplexity` models served by the Agent API rather than
  * chat-completions. The two catalogs are disjoint by construction: the Agent
  * API's ids are vendor-prefixed (`perplexity/glm-5.2`, `anthropic/…`,

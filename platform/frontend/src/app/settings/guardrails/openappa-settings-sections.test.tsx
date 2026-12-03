@@ -1,12 +1,6 @@
 import { archestraApiClient, type archestraApiTypes } from "@archestra/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
 import { toast } from "sonner";
@@ -19,7 +13,7 @@ import {
   test,
   vi,
 } from "vitest";
-import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
+import { useHasPermissions } from "@/lib/auth/auth.query";
 import appConfig from "@/lib/config/config";
 import { useFeature } from "@/lib/config/config.query";
 import {
@@ -29,7 +23,6 @@ import {
 } from "@/lib/guardrails-deployment.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import {
-  OpenAppaAnnotatorModelSetting,
   OpenAppaClientCoverageSetting,
   OpenAppaEnforcedMarksSetting,
   OpenAppaEnforcementSetting,
@@ -72,7 +65,6 @@ function deployment() {
 }
 beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
 beforeEach(() => {
-  vi.mocked(toast.success).mockClear();
   // The Guardrails status is read only while OpenAPPA is on.
   vi.mocked(useFeature).mockImplementation(
     (feature) => feature === "openappaEnabled",
@@ -187,9 +179,7 @@ test("the mode cannot be chosen before a policy exists", async () => {
   revision = 0;
   show(<OpenAppaEnforcementSetting />);
   expect(
-    await screen.findByRole("link", {
-      name: "Create one on the Guardrails page",
-    }),
+    await screen.findByRole("link", { name: "Create your policy" }),
   ).toHaveAttribute("href", "/openappa");
   expect(
     screen.getByRole("combobox", { name: "Guardrails mode" }),
@@ -321,24 +311,6 @@ test("an administrator blocks requests from other clients", async () => {
     expect(updates).toEqual([{ unsupportedClientAction: "block" }]),
   );
   await waitFor(() => expect(selector).toHaveTextContent("Blocked"));
-  // Tightening needs no question, but the pick is acknowledged.
-  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  expect(toast.success).toHaveBeenCalledWith("Other clients setting saved");
-
-  // Allowing them again stops a check, so it is asked first.
-  fireEvent.click(selector);
-  fireEvent.click(screen.getByRole("option", { name: /Allowed/ }));
-  const dialog = await screen.findByRole("dialog", {
-    name: "Allow requests from other clients?",
-  });
-  expect(updates).toHaveLength(1);
-  expect(selector).toHaveTextContent("Blocked");
-  fireEvent.click(within(dialog).getByRole("button", { name: "Allow" }));
-  await waitFor(() => expect(selector).toHaveTextContent("Allowed"));
-  expect(updates).toEqual([
-    { unsupportedClientAction: "block" },
-    { unsupportedClientAction: "bypass" },
-  ]);
 });
 
 test("a rejected change keeps other clients allowed", async () => {
@@ -373,41 +345,6 @@ test.each([
   ).toBeDisabled();
 });
 
-test("a provider key picked for the annotator without a model says it is not saved yet", async () => {
-  const put = vi.fn(() => new HttpResponse(null, { status: 500 }));
-  // The pickers read provider names from the organization; none is needed.
-  vi.mocked(useSession).mockReturnValue({ data: null } as ReturnType<
-    typeof useSession
-  >);
-  server.use(
-    http.put(`${api}/guardrails-deployment`, put),
-    http.get(`${api}/llm-provider-api-keys/available`, () =>
-      HttpResponse.json([
-        { id: "key-1", name: "Anthropic", provider: "anthropic", scope: "org" },
-      ]),
-    ),
-    http.get(`${api}/llm-models/available`, () => HttpResponse.json([])),
-  );
-  show(<OpenAppaAnnotatorModelSetting />);
-  const keyPicker = await screen.findByRole("button", {
-    name: "Annotator provider key",
-  });
-  expect(keyPicker).toHaveTextContent("Organization default");
-  expect(screen.queryByText(/Not saved yet/)).not.toBeInTheDocument();
-
-  fireEvent.click(keyPicker);
-  fireEvent.click(await screen.findByRole("option", { name: "Anthropic" }));
-
-  // The key shows as selected at once, but a key alone is never stored.
-  await waitFor(() => expect(keyPicker).toHaveTextContent("Anthropic"));
-  expect(
-    screen.getByText("Not saved yet. Pick a model to save this key and model."),
-  ).toBeVisible();
-  expect(
-    screen.getByRole("combobox", { name: "Annotator model" }),
-  ).toBeInTheDocument();
-  expect(put).not.toHaveBeenCalled();
-});
 test("links 'more' to the clients page and 'OpenAPPA session headers' to session-headers", async () => {
   show(<OpenAppaClientCoverageSetting />);
   const moreLink = await screen.findByRole("link", { name: /^more/ });

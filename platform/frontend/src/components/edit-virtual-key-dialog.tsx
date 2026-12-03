@@ -138,7 +138,7 @@ export function EditVirtualKeyDialog({
   const initialSnapshotRef = useRef<Record<string, unknown> | null>(null);
   const labelsRef = useRef<ProfileLabelsRef>(null);
   // The permissions section keeps its edits in its own form. This dialog's
-  // Save changes is the only Save on screen, so it has to commit them too.
+  // Save Changes is the only Save on screen, so it has to commit them too.
   const permissionsSave = useRef<(() => Promise<void>) | null>(null);
   const registerPermissionsSave = useCallback(
     (save: (() => Promise<void>) | null) => {
@@ -335,7 +335,7 @@ export function EditVirtualKeyDialog({
               {updateMutation.isPending && (
                 <Loader2 className="h-4 w-4 animate-spin" />
               )}
-              <span>Save changes</span>
+              <span>Save Changes</span>
             </Button>
           </>
         )

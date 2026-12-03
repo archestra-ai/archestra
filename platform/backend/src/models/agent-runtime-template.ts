@@ -105,21 +105,14 @@ class AgentRuntimeTemplateModel {
         | "knowledgeConnectorOverrides"
       >
     >;
-    /**
-     * Sees the stored row once it is locked and throws to refuse the save, so
-     * a check against what is stored cannot run on a copy another save is
-     * about to change.
-     */
-    validate?: (stored: Organization) => void;
   }) {
     const organization = await withDbTransaction(async (tx) => {
       const [row] = await tx
-        .select()
+        .select({ id: schema.organizationsTable.id })
         .from(schema.organizationsTable)
         .where(eq(schema.organizationsTable.id, params.organizationId))
         .for("update");
       if (!row) return null;
-      params.validate?.(row);
       const settings = await AgentRuntimeTemplateModel.readStoredSettings(
         params.organizationId,
         tx,

@@ -12,7 +12,7 @@ import type {
   AzureBlobProviderConfig,
   AzureBlobProviderCredentials,
 } from "@/types/blob-provider";
-import { BlobProvider, type BlobStoreAddress } from "./blob-provider";
+import { BlobProvider, describeBlobProviderError } from "./blob-provider";
 
 /**
  * An Azure Blob Storage container, with the default Azure credential, a
@@ -48,9 +48,9 @@ export class AzureBlobProvider extends BlobProvider {
         return `${code}: the identity can't write blobs in "${container}". Assign it the Storage Blob Data Contributor role on the container or account${this.config.authMethod === "sas_token" ? ", or issue a SAS token with create, write and delete permissions" : ""}.`;
       case "AuthenticationFailed":
         return `AuthenticationFailed: Azure rejected the ${this.config.authMethod === "sas_token" ? "SAS token (expired, or signed for another resource?)" : this.config.authMethod === "account_key" ? "account key" : "credentials"}.`;
+      case "ENOTFOUND":
+        return `Could not resolve ${serviceUrl(this.config)}. Check the storage account name${this.config.endpoint ? " and endpoint" : ""}.`;
     }
-    const unreachable = this.describeUnreachable(error);
-    if (unreachable) return unreachable;
     if (e.name === "CredentialUnavailableError") {
       return "No Azure credential found on the server. Use AKS Workload Identity or a managed identity, set AZURE_CLIENT_ID / AZURE_TENANT_ID / AZURE_CLIENT_SECRET, or pick another auth method.";
     }
@@ -66,26 +66,10 @@ export class AzureBlobProvider extends BlobProvider {
     if (code && e.message) {
       return `${code}${e.statusCode ? `, HTTP ${e.statusCode}` : ""}: ${firstLine(e.message)}`;
     }
-    // Azure Blob Storage names every error (`x-ms-error-code`). An answer
-    // without a name came from some other server.
-    if (e.name === "RestError" && e.statusCode) {
-      return this.describeForeignAnswer({
-        kind: "Azure Blob Storage",
-        status: e.statusCode,
-      });
-    }
-    return super.describeError(error);
-  }
-
-  protected address(): BlobStoreAddress {
-    return {
-      url: serviceUrl(this.config),
-      setBy: this.config.endpoint ? "endpoint" : "account",
-    };
+    return describeBlobProviderError(error);
   }
 
   protected async putObject(params: {
-    signal?: AbortSignal;
     key: string;
     body: Buffer | string;
     contentType: string;
@@ -95,18 +79,12 @@ export class AzureBlobProvider extends BlobProvider {
     await this.container
       .getBlockBlobClient(params.key)
       .upload(body, body.byteLength, {
-        abortSignal: params.signal,
         blobHTTPHeaders: { blobContentType: params.contentType },
       });
   }
 
-  protected async deleteObject(
-    key: string,
-    signal?: AbortSignal,
-  ): Promise<void> {
-    await this.container
-      .getBlockBlobClient(key)
-      .delete({ abortSignal: signal });
+  protected async deleteObject(key: string): Promise<void> {
+    await this.container.getBlockBlobClient(key).delete();
   }
 
   protected locationOf(key: string): string {

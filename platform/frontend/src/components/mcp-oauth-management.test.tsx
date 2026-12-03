@@ -139,11 +139,11 @@ describe("McpOauthManagement", () => {
     await user.click(
       screen.getByRole("button", { name: "Rotate secret for Assigned client" }),
     );
-    expect(screen.getByText("Rotate client secret")).toBeInTheDocument();
+    expect(screen.getByText("Rotate Client Secret")).toBeInTheDocument();
     await user.click(
       screen.getByRole("button", { name: "Delete Assigned client" }),
     );
-    expect(screen.getByText("Delete OAuth client")).toBeInTheDocument();
+    expect(screen.getByText("Delete OAuth Client")).toBeInTheDocument();
   });
 
   it("hides edit and delete when grants cover a different client", () => {

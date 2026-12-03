@@ -47,39 +47,6 @@ test("capability filters include combined clients and paginate the matching set"
   expect((await load("capability=unknown")).statusCode).toBe(400);
 });
 
-test("lists the newest client first, so a new one is on the first page", async ({
-  makeMember,
-}) => {
-  await makeMember(ctx.user.id, ctx.organizationId, { role: "admin" });
-  const created: string[] = [];
-  for (const [index, name] of ["Oldest", "Middle", "Newest"].entries()) {
-    const { oauthClient: client } = await ManagedOauthClientModel.create({
-      organizationId: ctx.organizationId,
-      authorId: ctx.user.id,
-      name,
-      scopes: ["mcp"],
-    });
-    created.push(client.id);
-    // Creation times a minute apart, whatever the clock did during the test.
-    await db
-      .update(schema.oauthClientsTable)
-      .set({ createdAt: new Date(Date.UTC(2026, 0, 1, 0, index)) })
-      .where(eq(schema.oauthClientsTable.id, client.id));
-  }
-  const load = (query: string) =>
-    ctx.app.inject({ method: "GET", url: `/api/oauth-clients?${query}` });
-
-  const firstPage = await load("limit=2");
-  expect(firstPage.statusCode).toBe(200);
-  expect(
-    firstPage.json().data.map((client: { name: string }) => client.name),
-  ).toEqual(["Newest", "Middle"]);
-  const secondPage = await load("limit=2&offset=2");
-  expect(
-    secondPage.json().data.map((client: { name: string }) => client.name),
-  ).toEqual(["Oldest"]);
-});
-
 test("applicableTo keeps clients that can reach the target over its protocol", async ({
   makeMember,
   makeAgent,

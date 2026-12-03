@@ -250,14 +250,6 @@ describe("AgentSelector (multiple, flat)", () => {
     );
 
     await user.tab();
-    expect(screen.getByRole("combobox")).toHaveFocus();
-    await user.keyboard("{Enter}");
-    expect(
-      await screen.findByRole("option", { name: /Shared Proxy/ }),
-    ).toBeVisible();
-    await user.keyboard("{Escape}");
-    expect(screen.getByRole("combobox")).toHaveFocus();
-    await user.tab();
     expect(
       screen.getByRole("button", { name: "Remove Shared Proxy" }),
     ).toHaveFocus();

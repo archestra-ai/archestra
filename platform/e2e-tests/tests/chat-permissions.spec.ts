@@ -67,8 +67,7 @@ async function ensureOrgProviderKey(request: APIRequestContext): Promise<void> {
     },
   );
 
-  // 409: another worker created the key between the list and this create.
-  if (!createResponse.ok() && createResponse.status() !== 409) {
+  if (!createResponse.ok()) {
     throw new Error(
       `Failed to create org LLM provider API key: ${createResponse.status()} ${await createResponse.text()}`,
     );

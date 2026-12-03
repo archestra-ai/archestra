@@ -114742,15 +114742,13 @@ export type GetMembersData = {
         limit?: number;
         offset?: number;
         /**
-         * Search by user name or email. Case and accents are ignored ("zoe" finds "Zoë"): every whitespace-separated word must appear in the name or the email, in any order, so "Ada Lovelace" also matches "Lovelace, Ada M."
+         * Search by user name or email. Case-insensitive: every whitespace-separated word must appear in the name or the email, in any order, so "Ada Lovelace" also matches "Lovelace, Ada M."
          */
         name?: string;
         /**
          * Filter by exact role name
          */
         role?: string;
-        sortBy?: 'name' | 'email' | 'createdAt';
-        sortDirection?: 'asc' | 'desc';
     };
     url: '/api/members';
 };
@@ -114941,165 +114939,23 @@ export type GetMemberOwnedResourcesResponses = {
             id: string;
             kind: 'agent' | 'mcpGateway' | 'skill' | 'plugin' | 'catalog' | 'app' | 'remoteAgent';
             name: string;
-            ownerId: string;
             sharedWith: {
                 organization: boolean;
                 teams: Array<string>;
-                /**
-                 * People other than the owner who use it and stay in the organization
-                 */
                 people: number;
-                /**
-                 * People who use it and are among the members described, so they leave with its owner
-                 */
-                leavingPeople: number;
             };
         }>;
         /**
-         * Resources only this member can reach, by kind, with named preview items. They are deleted with the member.
+         * Resources only this member can reach, by kind. They are deleted with the member.
          */
         personal: Array<{
             kind: 'agent' | 'mcpGateway' | 'skill' | 'plugin' | 'catalog' | 'app' | 'remoteAgent';
             count: number;
-            /**
-             * Up to 100 personal items of this kind so the admin can inspect what will be deleted
-             */
-            items: Array<{
-                id: string;
-                name: string;
-                ownerId: string;
-            }>;
         }>;
     };
 };
 
 export type GetMemberOwnedResourcesResponse = GetMemberOwnedResourcesResponses[keyof GetMemberOwnedResourcesResponses];
-
-export type GetMembersOwnedResourcesData = {
-    body: {
-        /**
-         * User ids of the members to describe
-         */
-        userIds: Array<string>;
-    };
-    path?: never;
-    query?: never;
-    url: '/api/members/owned-resources';
-};
-
-export type GetMembersOwnedResourcesErrors = {
-    /**
-     * Default Response
-     */
-    400: {
-        error: {
-            message: string;
-            type: 'api_validation_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    401: {
-        error: {
-            message: string;
-            type: 'api_authentication_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    403: {
-        error: {
-            message: string;
-            type: 'api_authorization_error';
-            internal_code?: string;
-            details?: {
-                [key: string]: unknown;
-            };
-        };
-    };
-    /**
-     * Default Response
-     */
-    404: {
-        error: {
-            message: string;
-            type: 'api_not_found_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    409: {
-        error: {
-            message: string;
-            type: 'api_conflict_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    500: {
-        error: {
-            message: string;
-            type: 'api_internal_server_error';
-            internal_code?: string;
-        };
-    };
-};
-
-export type GetMembersOwnedResourcesError = GetMembersOwnedResourcesErrors[keyof GetMembersOwnedResourcesErrors];
-
-export type GetMembersOwnedResourcesResponses = {
-    /**
-     * Default Response
-     */
-    200: {
-        /**
-         * Resources others use. They move to the new owner.
-         */
-        shared: Array<{
-            id: string;
-            kind: 'agent' | 'mcpGateway' | 'skill' | 'plugin' | 'catalog' | 'app' | 'remoteAgent';
-            name: string;
-            ownerId: string;
-            sharedWith: {
-                organization: boolean;
-                teams: Array<string>;
-                /**
-                 * People other than the owner who use it and stay in the organization
-                 */
-                people: number;
-                /**
-                 * People who use it and are among the members described, so they leave with its owner
-                 */
-                leavingPeople: number;
-            };
-        }>;
-        /**
-         * Resources only this member can reach, by kind, with named preview items. They are deleted with the member.
-         */
-        personal: Array<{
-            kind: 'agent' | 'mcpGateway' | 'skill' | 'plugin' | 'catalog' | 'app' | 'remoteAgent';
-            count: number;
-            /**
-             * Up to 100 personal items of this kind so the admin can inspect what will be deleted
-             */
-            items: Array<{
-                id: string;
-                name: string;
-                ownerId: string;
-            }>;
-        }>;
-    };
-};
-
-export type GetMembersOwnedResourcesResponse = GetMembersOwnedResourcesResponses[keyof GetMembersOwnedResourcesResponses];
 
 export type BulkDeleteMembersData = {
     body: {
@@ -121776,9 +121632,6 @@ export type GetOauthClientResponse = GetOauthClientResponses[keyof GetOauthClien
 
 export type UpdateOauthClientData = {
     body: {
-        /**
-         * The client's name: trimmed, required, at most 256 characters. The stored name sent back keeps it as it is.
-         */
         name: string;
         /**
          * An emoji, a logo id or an image data URL shown beside the name. Omit on update to keep it; null clears it.
@@ -131904,10 +131757,6 @@ export type GetRolesData = {
          * Limit the list to one kind of role. `custom` leaves out the built-in roles, which cannot be edited.
          */
         kind?: 'custom';
-        /**
-         * Include `usage`: how many users, pending invitations, teams and service accounts hold each role. Off by default: it costs four extra counts.
-         */
-        withUsage?: boolean;
     };
     url: '/api/roles';
 };
@@ -131997,27 +131846,6 @@ export type GetRolesResponses = {
             createdAt: string;
             updatedAt: string | null;
             predefined: boolean;
-            /**
-             * Who holds the role, by kind. Present when the request asks for it with `withUsage=true`. A custom role can be deleted only when every count is zero.
-             */
-            usage?: {
-                /**
-                 * Members the role is assigned to
-                 */
-                users: number;
-                /**
-                 * Pending invitations that grant the role
-                 */
-                invitations: number;
-                /**
-                 * Teams that pass the role to their members
-                 */
-                teams: number;
-                /**
-                 * Service accounts that act with the role
-                 */
-                serviceAccounts: number;
-            };
         }>;
         pagination: {
             currentPage: number;
@@ -132129,27 +131957,6 @@ export type CreateRoleResponses = {
         createdAt: string;
         updatedAt: string | null;
         predefined: boolean;
-        /**
-         * Who holds the role, by kind. Present when the request asks for it with `withUsage=true`. A custom role can be deleted only when every count is zero.
-         */
-        usage?: {
-            /**
-             * Members the role is assigned to
-             */
-            users: number;
-            /**
-             * Pending invitations that grant the role
-             */
-            invitations: number;
-            /**
-             * Teams that pass the role to their members
-             */
-            teams: number;
-            /**
-             * Service accounts that act with the role
-             */
-            serviceAccounts: number;
-        };
     };
 };
 
@@ -132254,12 +132061,7 @@ export type GetRoleData = {
          */
         roleId: 'admin' | 'platform_admin' | 'editor' | 'member' | string;
     };
-    query?: {
-        /**
-         * Include `usage`: how many users, pending invitations, teams and service accounts hold each role. Off by default: it costs four extra counts.
-         */
-        withUsage?: boolean;
-    };
+    query?: never;
     url: '/api/roles/{roleId}';
 };
 
@@ -132347,27 +132149,6 @@ export type GetRoleResponses = {
         createdAt: string;
         updatedAt: string | null;
         predefined: boolean;
-        /**
-         * Who holds the role, by kind. Present when the request asks for it with `withUsage=true`. A custom role can be deleted only when every count is zero.
-         */
-        usage?: {
-            /**
-             * Members the role is assigned to
-             */
-            users: number;
-            /**
-             * Pending invitations that grant the role
-             */
-            invitations: number;
-            /**
-             * Teams that pass the role to their members
-             */
-            teams: number;
-            /**
-             * Service accounts that act with the role
-             */
-            serviceAccounts: number;
-        };
     };
 };
 
@@ -132475,27 +132256,6 @@ export type UpdateRoleResponses = {
         createdAt: string;
         updatedAt: string | null;
         predefined: boolean;
-        /**
-         * Who holds the role, by kind. Present when the request asks for it with `withUsage=true`. A custom role can be deleted only when every count is zero.
-         */
-        usage?: {
-            /**
-             * Members the role is assigned to
-             */
-            users: number;
-            /**
-             * Pending invitations that grant the role
-             */
-            invitations: number;
-            /**
-             * Teams that pass the role to their members
-             */
-            teams: number;
-            /**
-             * Service accounts that act with the role
-             */
-            serviceAccounts: number;
-        };
     };
 };
 
@@ -143546,10 +143306,7 @@ export type ListRuntimeCredentialsResponse = ListRuntimeCredentialsResponses[key
 
 export type CreateRuntimeCredentialData = {
     body: {
-        /**
-         * The identifier resources refer to the credential by. Omit it to have one derived from the name.
-         */
-        key?: string;
+        key: string;
         name: string;
         kind?: 'secret' | 'github_app' | 'github_app_user' | 'gitlab_token';
         githubUrl?: string | null;
@@ -154783,9 +154540,6 @@ export type GetTeamResponse = GetTeamResponses[keyof GetTeamResponses];
 
 export type UpdateTeamData = {
     body: {
-        /**
-         * The new team name: trimmed, required, at most 256 characters. Omit it, or send the stored name back, to keep the name.
-         */
         name?: string;
         description?: string;
         roles?: Array<string>;
@@ -156351,10 +156105,6 @@ export type GetUserPermissionSourcesResponses = {
      */
     200: Array<{
         role: string;
-        /**
-         * The role's name as people read it: a custom role's name as its author typed it
-         */
-        roleName: string;
         team: {
             id: string;
             name: string;

@@ -32,6 +32,7 @@ import type {
   UsageView,
 } from "@/types";
 import {
+  ApiError,
   extractCommonMessageText,
   extractCommonToolCallArguments,
 } from "@/types";
@@ -544,6 +545,7 @@ class AnthropicResponseAdapter implements LLMResponseAdapter<AnthropicResponse> 
     response: AnthropicResponse,
     readonly provider: SupportedProvider = "anthropic",
   ) {
+    assertResponseHasContent(response, provider);
     this.response = response;
   }
 
@@ -1994,4 +1996,25 @@ function replaceToolUseIds<T>(
     ) as T;
   }
   return value;
+}
+
+/**
+ * An Anthropic-compatible server can answer 200 with an error body and no
+ * `content`. Reading such an answer as a message would throw, so it becomes
+ * a provider error that carries the upstream message when there is one.
+ */
+function assertResponseHasContent(
+  response: AnthropicResponse,
+  provider: SupportedProvider,
+): void {
+  if (Array.isArray(response?.content)) return;
+  const embeddedError = (
+    response as unknown as { error?: { message?: unknown } }
+  )?.error;
+  throw new ApiError(
+    502,
+    typeof embeddedError?.message === "string" && embeddedError.message
+      ? embeddedError.message
+      : `Upstream ${provider} provider returned a response without content`,
+  );
 }

@@ -31,7 +31,6 @@ import {
   type AppearanceDraft,
   appearanceDefaults,
   appearancePatch,
-  getAppNameProblem,
 } from "./appearance-form";
 import { AppearancePagesRow } from "./appearance-navigation";
 import { APPEARANCE_PAGES, type AppearancePageId } from "./appearance-pages";
@@ -121,47 +120,17 @@ function AppearanceForm({
     () => appearanceDefaults(organization, notification),
     [organization, notification],
   );
-  const form = useForm<AppearanceDraft>({
-    defaultValues: defaults,
-    // The app name says what is wrong with it while it is typed.
-    mode: "onChange",
-  });
+  const form = useForm<AppearanceDraft>({ defaultValues: defaults });
   const { dirtyFields, isDirty } = form.formState;
   const router = useRouter();
   const [showErrors, setShowErrors] = useState(false);
   const [saving, setSaving] = useState(false);
   // Refetches refresh untouched fields. A save resets its own snapshot after
-  // every mutation succeeds, so cache updates must not race that reset. What
-  // the form says about the draft (a refused file, an invalid name) stays.
+  // every mutation succeeds, so cache updates must not race that reset.
   useEffect(() => {
     if (!saving)
-      form.reset(defaults, {
-        keepDirtyValues: true,
-        keepDirty: true,
-        keepErrors: true,
-      });
+      form.reset(defaults, { keepDirtyValues: true, keepDirty: true });
   }, [defaults, form, saving]);
-  // A Save that validation stops must not look like nothing happened: the
-  // page with the first problem opens and that field takes the focus, scrolled
-  // clear of the floating save bar.
-  const sections = useRef<HTMLDivElement>(null);
-  const [blockedSave, setBlockedSave] = useState<{
-    pageId: AppearancePageId;
-  } | null>(null);
-  useEffect(() => {
-    if (!blockedSave || blockedSave.pageId !== pageId) return;
-    // On the next frame, after this render's other effects: the page layout
-    // scrolls back to the top when the path changes.
-    const frame = requestAnimationFrame(() => {
-      setBlockedSave(null);
-      const field =
-        sections.current?.querySelector<HTMLElement>('[aria-invalid="true"]') ??
-        sections.current?.querySelector<HTMLElement>('[role="alert"]');
-      field?.focus({ preventScroll: true });
-      field?.scrollIntoView({ block: "center" });
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [blockedSave, pageId]);
   const update = useUpdateAppearanceSettings(
     "Appearance settings updated",
     "Failed to update appearance settings",
@@ -189,21 +158,9 @@ function AppearanceForm({
     const wizardError = validateOnboardingWizard(current.onboardingWizard, {
       requireComplete: true,
     });
-    // Checked here as well as at the field: the field only checks itself
-    // while its page is the one on screen.
-    const nameProblem = getAppNameProblem(current.appName);
-    if (nameProblem)
-      form.setError("appName", { type: "validate", message: nameProblem });
-    if (nameProblem || invalidLinks || wizardError.label || wizardError.pages) {
-      const problemPage = nameProblem
-        ? "branding"
-        : invalidLinks
-          ? "chat"
-          : "other";
+    if (invalidLinks || wizardError.label || wizardError.pages) {
       setShowErrors(true);
-      setBlockedSave({ pageId: problemPage });
-      if (problemPage !== pageId)
-        router.push(`/settings/appearance/${problemPage}`);
+      router.push(`/settings/appearance/${invalidLinks ? "chat" : "other"}`);
       return;
     }
     const patch = appearancePatch(current, dirtyFields);
@@ -263,42 +220,39 @@ function AppearanceForm({
   };
 
   return (
-    <div className="min-w-0">
+    <SettingsSectionStack className="min-w-0 space-y-4">
       <SmallTeamTierBanner />
-      <AppearancePagesRow />
       {!canEdit && (
-        <InlineNotice variant="neutral" className="mb-6">
+        <InlineNotice variant="neutral">
           <Info />
           <InlineNoticeText>
             Your role cannot update organization settings.
           </InlineNoticeText>
         </InlineNotice>
       )}
-      <SettingsSectionStack className="min-w-0">
-        <div ref={sections} className="space-y-8">
-          {page.sections.map((id) => (
+      <AppearancePagesRow />
+      <div className="max-w-3xl divide-y">
+        {page.sections.map((id, index) => (
+          <section key={id} className={index === 0 ? "pb-6" : "py-6"}>
             <AppearanceEditor
-              key={id}
               id={id}
               form={form}
               canEdit={canEdit && !saving}
               showErrors={showErrors}
             />
-          ))}
-        </div>
-        <SettingsSaveBar
-          hasChanges={canEdit && isDirty}
-          isSaving={saving}
-          permissions={{ organizationSettings: ["update"] }}
-          // The layout keeps edits while moving between appearance pages.
-          editsSurviveWithin="/settings/appearance"
-          onSave={save}
-          onCancel={() => {
-            form.reset(appearanceDefaults(organization, notification));
-            setShowErrors(false);
-          }}
-        />
-      </SettingsSectionStack>
-    </div>
+          </section>
+        ))}
+      </div>
+      <SettingsSaveBar
+        hasChanges={canEdit && isDirty}
+        isSaving={saving}
+        permissions={{ organizationSettings: ["update"] }}
+        onSave={save}
+        onCancel={() => {
+          form.reset(appearanceDefaults(organization, notification));
+          setShowErrors(false);
+        }}
+      />
+    </SettingsSectionStack>
   );
 }

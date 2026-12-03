@@ -29,13 +29,6 @@ export function AgentRuntimeSettings() {
         {runtimeBackend && (
           <RuntimeTiersBlock
             canEdit={canEditTiers === true && runtimeEnabled === true}
-            lockedReason={
-              canEditTiers === false
-                ? "Changing the tiers needs permission to update organization settings."
-                : runtimeEnabled === false
-                  ? "Tiers can be changed once Agent Runtime is available."
-                  : undefined
-            }
           />
         )}
         {runtimeBackend && <RuntimeBackendSection />}

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { FormDialog } from "@/components/form-dialog";
 import { Button, type ButtonProps } from "@/components/ui/button";
 import {
@@ -8,7 +8,6 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { isImeComposing } from "@/lib/utils/ime";
 
 type DeleteConfirmDialogProps = {
   open: boolean;
@@ -20,8 +19,6 @@ type DeleteConfirmDialogProps = {
   confirmLabel?: string;
   pendingLabel?: string;
   confirmDisabled?: boolean;
-  allowCancelWhilePending?: boolean;
-  returnFocusRef?: React.RefObject<HTMLElement | null>;
   /**
    * Defaults to the destructive red this dialog is named for. Reusable by
    * confirmations that are merely irreversible-looking rather than destructive,
@@ -50,8 +47,6 @@ export function DeleteConfirmDialog({
   confirmLabel = "Delete",
   pendingLabel = "Deleting...",
   confirmDisabled = false,
-  allowCancelWhilePending = false,
-  returnFocusRef,
   confirmVariant = "destructive",
   confirmationPhrase,
   confirmDelayMs,
@@ -71,44 +66,8 @@ export function DeleteConfirmDialog({
     const timer = setTimeout(() => setCoolingDown(false), confirmDelayMs);
     return () => clearTimeout(timer);
   }, [open, confirmDelayMs]);
-  const [confirmMinWidth, setConfirmMinWidth] = useState<number | undefined>(
-    undefined,
-  );
-  useEffect(() => {
-    if (!open) setConfirmMinWidth(undefined);
-  }, [open]);
-
-  // Keep the open copy and pending button state latched through the dialog's
-  // exit animation so clearing the target item or settling the mutation on
-  // close never flashes `Delete ""?` or bounces `Deleting...` back to `Delete`.
-  const latchedCopyRef = useRef({
-    title,
-    description,
-    confirmLabel,
-    pendingLabel,
-  });
-  if (open) {
-    latchedCopyRef.current = {
-      title,
-      description,
-      confirmLabel,
-      pendingLabel,
-    };
-  }
-  const wasPendingWhileOpenRef = useRef(false);
-  if (open && isPending) {
-    wasPendingWhileOpenRef.current = true;
-  } else if (open && !isPending) {
-    wasPendingWhileOpenRef.current = false;
-  }
-  const effectivePending =
-    isPending || (!open && wasPendingWhileOpenRef.current);
-  const displayed = open
-    ? { title, description, confirmLabel, pendingLabel }
-    : latchedCopyRef.current;
-
   const blocked =
-    effectivePending ||
+    isPending ||
     confirmDisabled ||
     coolingDown ||
     (confirmationPhrase !== undefined && typed.trim() !== confirmationPhrase);
@@ -117,31 +76,32 @@ export function DeleteConfirmDialog({
     if (!blocked) onConfirm();
   };
 
-  const cancelLocked = effectivePending && !allowCancelWhilePending;
-
   return (
     <FormDialog
       open={open}
-      onOpenChange={(next) => {
-        if (!cancelLocked) onOpenChange(next);
-      }}
-      title={displayed.title}
-      description={displayed.description}
+      onOpenChange={onOpenChange}
+      title={title}
+      description={description}
       size="small"
-      isDirty={false}
-      returnFocusRef={returnFocusRef}
     >
       <DialogForm
         className="flex min-h-0 flex-1 flex-col"
-        onKeyDown={(event) => {
-          if (
-            event.key === "Enter" &&
-            (event.repeat || isImeComposing(event))
-          ) {
-            event.preventDefault();
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) {
+            return;
           }
+          // A held Enter repeats; only the press itself confirms.
+          if (e.repeat) {
+            e.preventDefault();
+            return;
+          }
+          e.preventDefault();
+          confirm();
         }}
-        onSubmit={(event) => event.preventDefault()}
+        onSubmit={(e) => {
+          e.preventDefault();
+          confirm();
+        }}
       >
         {confirmationPhrase !== undefined && (
           <DialogBody className="flex flex-col gap-2">
@@ -156,8 +116,6 @@ export function DeleteConfirmDialog({
               value={typed}
               onChange={(e) => setTyped(e.target.value)}
               autoComplete="off"
-              autoCorrect="off"
-              autoCapitalize="none"
               spellCheck={false}
               autoFocus
             />
@@ -167,20 +125,14 @@ export function DeleteConfirmDialog({
           <Button
             type="button"
             variant="outline"
-            disabled={cancelLocked}
             onClick={() => onOpenChange(false)}
           >
             Cancel
           </Button>
           <Button
-            type="button"
+            type="submit"
             variant={confirmVariant}
             disabled={blocked}
-            style={
-              effectivePending && confirmMinWidth
-                ? { minWidth: confirmMinWidth }
-                : undefined
-            }
             // `isPending` reaches this button one render after the click
             // that started the request, and the second click of a double
             // click lands inside that gap: the removal was sent twice, and
@@ -188,16 +140,10 @@ export function DeleteConfirmDialog({
             // The browser counts the clicks of a double click, so the second
             // is refused by its count, with no timer to guess the gap.
             onClick={(event) => {
-              if (event.detail > 1) return;
-              if (!blocked) {
-                setConfirmMinWidth(
-                  event.currentTarget.offsetWidth || undefined,
-                );
-              }
-              confirm();
+              if (event.detail > 1) event.preventDefault();
             }}
           >
-            {effectivePending ? displayed.pendingLabel : displayed.confirmLabel}
+            {isPending ? pendingLabel : confirmLabel}
           </Button>
         </DialogStickyFooter>
       </DialogForm>

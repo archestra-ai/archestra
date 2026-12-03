@@ -28,7 +28,6 @@ export function ResourceAccessSection({
   onDirtyChange,
   registerSave,
   standalone,
-  hideAudience,
 }: {
   resource: ScopedResource;
   /** Omitted while the object is still being created. */
@@ -44,13 +43,6 @@ export function ResourceAccessSection({
   registerSave?: (save: (() => Promise<void>) | null) => void;
   /** Set when the section is a tab pane of its own, not one field among many. */
   standalone?: boolean;
-  /**
-   * Leaves out the saved object's "Who can use it" line and its Personal,
-   * Team-wide or Org-wide chip, for an object that belongs to the
-   * organization rather than to a person: a service account or an OAuth
-   * client with no grants yet is not "Personal".
-   */
-  hideAudience?: boolean;
 }) {
   if (!id)
     return (
@@ -70,7 +62,6 @@ export function ResourceAccessSection({
       onDirtyChange={onDirtyChange}
       registerSave={registerSave}
       standalone={standalone}
-      hideAudience={hideAudience}
       title="Permissions"
       embedded
     />

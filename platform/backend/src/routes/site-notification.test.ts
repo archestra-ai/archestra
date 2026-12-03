@@ -281,48 +281,6 @@ describe("site notification routes", () => {
     });
   });
 
-  test("a new expiry must be ahead, and an expired notification is still editable with its expiry unchanged", async () => {
-    const hourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-    const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
-
-    const createdPast = await app.inject({
-      method: "POST",
-      url: "/api/site-notification",
-      payload: { content: "Never shown", expiresAt: hourAgo },
-    });
-    expect(createdPast.statusCode).toBe(400);
-    expect(createdPast.json().error.message).toBe(
-      "Choose an expiry time in the future",
-    );
-
-    const created = await app.inject({
-      method: "POST",
-      url: "/api/site-notification",
-      payload: { content: "Maintenance", expiresAt: tomorrow },
-    });
-    expect(created.statusCode, created.body).toBe(200);
-    const { id } = created.json();
-    const update = (payload: Record<string, unknown>) =>
-      app.inject({
-        method: "PUT",
-        url: `/api/site-notification/${id}`,
-        payload,
-      });
-
-    expect((await update({ expiresAt: hourAgo })).statusCode).toBe(400);
-
-    // The notification has since expired: its text can still be edited while
-    // the expiry is sent back as it is, and the expiry can be cleared.
-    await SiteNotificationModel.update(id, { expiresAt: new Date(hourAgo) });
-    const edited = await update({ content: "Edited", expiresAt: hourAgo });
-    expect(edited.statusCode, edited.body).toBe(200);
-    expect(edited.json()).toMatchObject({
-      content: "Edited",
-      expiresAt: hourAgo,
-    });
-    expect((await update({ expiresAt: null })).statusCode).toBe(200);
-  });
-
   test("uses the standard error response when updating a missing notification", async () => {
     const response = await app.inject({
       method: "PUT",

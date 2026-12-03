@@ -1,15 +1,6 @@
-import {
-  type BlobProviderLocationField,
-  checkNameOnSave,
-  getBlobProviderLocationProblem,
-} from "@archestra/shared";
 import type { BlobProvider } from "@/blob-providers/blob-provider";
 import { blobProviderDefinition } from "@/blob-providers/registry";
 import logger from "@/logging";
-import {
-  type NameClaim,
-  nameClaimAfterCheck,
-} from "@/models/_shared/name-claim";
 import BlobProviderModel from "@/models/blob-provider";
 import CostExportModel from "@/models/cost-export";
 import { secretManager } from "@/secrets-manager";
@@ -22,11 +13,6 @@ import {
   type PublicBlobProvider,
   type UpdateBlobProviderRequest,
 } from "@/types";
-import {
-  RESOURCE_NAME_CLAIMS_UNIQUE_INDEX,
-  saveWithNameCheck,
-  violatesAny,
-} from "@/utils/name-conflict";
 
 /**
  * Organization blob providers: CRUD with credentials kept in the secrets
@@ -54,10 +40,7 @@ class BlobProviderService {
     data: CreateBlobProviderRequest;
   }): Promise<PublicBlobProvider> {
     const { organizationId, data } = params;
-    const checkName = () =>
-      this.requireUniqueName({ organizationId, name: data.name });
-    const checked = await checkName();
-    assertLocationIsWellFormed({ config: data.config });
+    await this.requireUniqueName({ organizationId, name: data.name });
     const credentials = this.credentialsFor(data.config, data.credentials);
     if (!data.skipConnectionTest) {
       await this.requireWorking(data.config, credentials);
@@ -66,23 +49,11 @@ class BlobProviderService {
       ? (await secretManager().createSecret(credentials, secretName(data.name)))
           .id
       : null;
-    const row = await saveWithNameCheck({
-      checked,
-      recheck: checkName,
-      write: (nameClaim) =>
-        BlobProviderModel.create({
-          organizationId,
-          name: data.name,
-          config: data.config,
-          secretId,
-          nameClaim,
-        }),
-      isNameViolation: isBlobProviderNameViolation,
-      taken: () => blobProviderNameTaken(data.name),
-    }).catch(async (error) => {
-      // The secret was stored for a row that does not exist.
-      if (secretId) await removeSecret(secretId);
-      throw error;
+    const row = await BlobProviderModel.create({
+      organizationId,
+      name: data.name,
+      config: data.config,
+      secretId,
     });
     return toPublic(row, []);
   }
@@ -94,21 +65,12 @@ class BlobProviderService {
   }): Promise<PublicBlobProvider> {
     const { id, organizationId, data } = params;
     const existing = await this.require({ id, organizationId });
-    const { name } = data;
-    const checkName = async () =>
-      name !== undefined
-        ? this.requireUniqueName({ organizationId, name, editingId: id })
-        : undefined;
-    const checked = await checkName();
+    if (data.name && data.name !== existing.name) {
+      await this.requireUniqueName({ organizationId, name: data.name });
+    }
     const config = data.config ?? existing.config;
     if (config.type !== existing.type) {
       throw new ApiError(400, "A blob provider's type cannot be changed");
-    }
-    if (data.config) {
-      assertLocationIsWellFormed({
-        config: data.config,
-        stored: existing.config,
-      });
     }
     const definition = blobProviderDefinition(config);
     const usage = definition.credentials(config);
@@ -139,42 +101,26 @@ class BlobProviderService {
 
     let secretId: string | null = null;
     if (credentials && data.credentials) {
-      // Copy-on-write: allocate a fresh secret and switch the provider row to
-      // it atomically so a rejected update (for example a 409 name race) leaves
-      // the live provider's existing secret untouched.
-      secretId = (
-        await secretManager().createSecret(
-          credentials,
-          secretName(data.name ?? existing.name),
-        )
-      ).id;
+      if (existing.secretId) {
+        await secretManager().updateSecret(existing.secretId, credentials);
+        secretId = existing.secretId;
+      } else {
+        secretId = (
+          await secretManager().createSecret(
+            credentials,
+            secretName(data.name ?? existing.name),
+          )
+        ).id;
+      }
     } else if (credentials) {
       secretId = existing.secretId;
     }
 
-    const updated = await saveWithNameCheck({
-      checked,
-      recheck: checkName,
-      write: (nameClaim) =>
-        BlobProviderModel.update(
-          { id, organizationId },
-          { name, config: data.config, secretId, nameClaim },
-        ),
-      isNameViolation: isBlobProviderNameViolation,
-      taken: () => blobProviderNameTaken(name ?? existing.name),
-    }).catch(async (error) => {
-      // A secret this request stored is not referenced by any row.
-      if (secretId && secretId !== existing.secretId) {
-        await removeSecret(secretId);
-      }
-      throw error;
-    });
-    if (!updated) {
-      if (secretId && secretId !== existing.secretId) {
-        await removeSecret(secretId);
-      }
-      throw new ApiError(404, "Blob provider not found");
-    }
+    const updated = await BlobProviderModel.update(
+      { id, organizationId },
+      { name: data.name, config: data.config, secretId },
+    );
+    if (!updated) throw new ApiError(404, "Blob provider not found");
     if (existing.secretId && existing.secretId !== secretId) {
       await removeSecret(existing.secretId);
     }
@@ -241,23 +187,16 @@ class BlobProviderService {
     return row;
   }
 
-  /**
-   * Names are unique as they read: case and spacing do not tell two names
-   * apart. A provider saved before this rule keeps its name until it is
-   * renamed (`editingId`). Returns what the save may claim.
-   */
   private async requireUniqueName(params: {
     organizationId: string;
     name: string;
-    editingId?: string;
-  }): Promise<NameClaim> {
-    const check = checkNameOnSave({
-      rows: await BlobProviderModel.findByOrganization(params.organizationId),
-      name: params.name,
-      editingId: params.editingId,
-    });
-    if (check.conflict) throw blobProviderNameTaken(check.conflict.name);
-    return nameClaimAfterCheck(check);
+  }): Promise<void> {
+    if (await BlobProviderModel.findByName(params)) {
+      throw new ApiError(
+        409,
+        `A blob provider named "${params.name}" already exists`,
+      );
+    }
   }
 
   /** The credentials to store for a new configuration, validated. */
@@ -339,62 +278,6 @@ async function connectionFailure(
   }
 }
 
-/**
- * The bucket, region and key prefix must have the form their store accepts,
- * before any connection test: a malformed one otherwise comes back as the
- * store's own error, or is saved with "Save anyway". Google Cloud Storage and
- * Azure names are checked by their request schemas already.
- *
- * A value the provider already stores is not checked, so a provider saved
- * before this rule can still be edited.
- */
-function assertLocationIsWellFormed(params: {
-  config: BlobProviderConfig;
-  stored?: BlobProviderConfig;
-}): void {
-  const { config, stored } = params;
-  const fields: Array<{
-    label: string;
-    rule: BlobProviderLocationField;
-    value: string;
-    storedValue: string | undefined;
-  }> = [
-    {
-      label: "Key prefix",
-      rule: "keyPrefix",
-      value: config.keyPrefix,
-      storedValue: stored?.keyPrefix,
-    },
-  ];
-  if (config.type === "s3") {
-    const storedS3 = stored?.type === "s3" ? stored : undefined;
-    fields.push(
-      {
-        label: "Bucket",
-        rule: "s3Bucket",
-        value: config.bucket,
-        storedValue: storedS3?.bucket,
-      },
-      {
-        label: "Region",
-        rule: "s3Region",
-        value: config.region,
-        storedValue: storedS3?.region,
-      },
-    );
-  }
-  for (const { label, rule, value, storedValue } of fields) {
-    if (value === storedValue) continue;
-    const problem = getBlobProviderLocationProblem(rule, value);
-    if (problem) {
-      throw new ApiError(
-        400,
-        `${label} ${problem.charAt(0).toLowerCase()}${problem.slice(1)}`,
-      );
-    }
-  }
-}
-
 /** The fields that decide which identity a configuration authenticates as. */
 function authKey(config: BlobProviderConfig): string {
   return JSON.stringify([config.type, config.authMethod]);
@@ -414,14 +297,3 @@ async function removeSecret(secretId: string): Promise<void> {
     );
   }
 }
-
-/** The answer of the name check, also given when a save loses a race for a name. */
-function blobProviderNameTaken(name: string): ApiError {
-  return new ApiError(409, `A blob provider named "${name}" already exists`);
-}
-
-/** A save that lost a race for a blob provider name at the database. */
-const isBlobProviderNameViolation = violatesAny(
-  "blob_providers_organization_id_name_idx",
-  RESOURCE_NAME_CLAIMS_UNIQUE_INDEX,
-);

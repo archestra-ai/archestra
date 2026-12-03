@@ -36,7 +36,7 @@ export function TeamSyncConfigForm({
 }: TeamSyncConfigFormProps) {
   const content = (
     <>
-      <IdentityProviderSectionHeader title="Team sync">
+      <IdentityProviderSectionHeader title="Team Sync">
         Sync team membership from sign-in groups. Link groups to a team in its
         Team Sync settings.
       </IdentityProviderSectionHeader>
@@ -53,7 +53,7 @@ export function TeamSyncConfigForm({
                 />
               </FormControl>
               <div className="space-y-1 leading-none">
-                <FormLabel>Enable team sync</FormLabel>
+                <FormLabel>Enable Team Sync</FormLabel>
                 <FormDescription>
                   Add and remove team members automatically when they sign in.
                 </FormDescription>
@@ -68,7 +68,7 @@ export function TeamSyncConfigForm({
         name="teamSyncConfig.groupsExpression"
         render={({ field }) => (
           <FormItem>
-            <FormLabel>Groups Handlebars template</FormLabel>
+            <FormLabel>Groups Handlebars Template</FormLabel>
             <FormDescription>
               {groupsExpressionDescription ?? (
                 <>

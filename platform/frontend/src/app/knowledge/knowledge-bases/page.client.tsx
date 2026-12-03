@@ -65,6 +65,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
+import { DEFAULT_TABLE_LIMIT } from "@/consts";
 import { reportBulkOutcome } from "@/lib/bulk-action";
 import {
   useKnowledgeBaseLabelKeys,
@@ -75,7 +76,6 @@ import {
   useBulkCardSelection,
 } from "@/lib/hooks/use-bulk-card-selection";
 import { useControlledRowSelection } from "@/lib/hooks/use-bulk-selection";
-import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import { useDialogUrlParam } from "@/lib/hooks/use-dialog-url-param";
 import {
   useConnectors as useAllConnectors,
@@ -127,12 +127,8 @@ function KnowledgeBasesList() {
   const router = useRouter();
   const pathname = usePathname();
 
-  const {
-    pageIndex,
-    pageSize,
-    offset,
-    setPagination: goToPage,
-  } = useDataTableQueryParams();
+  const pageFromUrl = searchParams.get("page");
+  const pageSizeFromUrl = searchParams.get("pageSize");
   const search = searchParams.get("search") || "";
   // The trash view; the backend gates the deleted slice on
   // `knowledgeSource:delete`, and the status filter itself is gated the same way.
@@ -140,6 +136,9 @@ function KnowledgeBasesList() {
   // Label filtering is server-side, so the value rides the list query.
   const { hasActiveScopeFilters, ...scopeFilters } = useScopeFilterParams();
   const labelsFilter = searchParams.get("labels") || undefined;
+  const pageIndex = Number(pageFromUrl || "1") - 1;
+  const pageSize = Number(pageSizeFromUrl || DEFAULT_TABLE_LIMIT);
+  const offset = pageIndex * pageSize;
 
   const {
     data: knowledgeBases,
@@ -270,6 +269,16 @@ function KnowledgeBasesList() {
     : items.filter((kb) => effectiveRowSelection[kb.id]);
   const selectedKnowledgeBases =
     allMatchingActive && allMatching ? allMatching : pageSelection;
+  const goToPage = useCallback(
+    (next: { pageIndex: number; pageSize: number }) => {
+      const params = new URLSearchParams(searchParams.toString());
+      params.set("page", String(next.pageIndex + 1));
+      params.set("pageSize", String(next.pageSize));
+      router.push(`${pathname}?${params.toString()}`, { scroll: false });
+    },
+    [pathname, router, searchParams],
+  );
+
   const hasActiveFilters =
     hasActiveScopeFilters || !!search || isDeletedView || Boolean(labelsFilter);
   const clearFilters = useCallback(() => {
@@ -534,7 +543,6 @@ function KnowledgeBasesList() {
                 pageFullySelected:
                   items.length > 0 &&
                   items.every((kb) => effectiveRowSelection[kb.id]),
-                pageCount: pageSelection.length,
                 active: allMatchingActive,
                 onSelectAll: () => setSelectAllMatchingFor(filterSignature),
                 matchDescription: "match this search",

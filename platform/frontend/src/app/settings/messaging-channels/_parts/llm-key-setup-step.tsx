@@ -32,16 +32,16 @@ export function LlmKeySetupStep() {
   return (
     <>
       <SetupStep
-        title="Set up an LLM provider key"
-        description="Connect an LLM provider so the agent can generate responses."
+        title="Setup LLM Provider Key"
+        description="Connect an LLM provider so the agent can generate responses"
         done={hasAnyApiKey}
-        ctaLabel="Add API key"
+        ctaLabel="Add API Key"
         onAction={() => setIsDialogOpen(true)}
       />
       <CreateLlmProviderApiKeyDialog
         open={isDialogOpen}
         onOpenChange={setIsDialogOpen}
-        title="Add API key"
+        title="Add API Key"
         description="Add an LLM provider API key to start chatting"
         defaultValues={DEFAULT_FORM_VALUES}
         showConsoleLink

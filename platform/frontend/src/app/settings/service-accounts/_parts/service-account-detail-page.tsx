@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  FileX,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -9,13 +8,7 @@ import {
   PowerOff,
   Trash2,
 } from "lucide-react";
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { useEffect, useState } from "react";
 import {
   useSetSettingsAction,
   useSetSettingsPageHeader,
@@ -45,41 +38,28 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@/components/ui/empty";
 import { PermissionButton } from "@/components/ui/permission-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useHasPermissions } from "@/lib/auth/auth.query";
-import { reportBulkOutcome } from "@/lib/bulk-action";
 import { useEnterpriseFeature } from "@/lib/config/config.query";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { getAccountHealth } from "@/lib/service-account-status";
 import {
   type ServiceAccountDetail,
-  useBulkSetServiceAccountsDisabled,
   useDeleteServiceAccount,
   useServiceAccount,
+  useUpdateServiceAccount,
 } from "@/lib/service-account.query";
 import { useTeam } from "@/lib/teams/team.query";
 import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
 import { formatRoleName } from "@/lib/utils/role";
 // SPDX-SnippetEnd
-import {
-  DisableServiceAccountsDialog,
-  disableInsteadHint,
-} from "./disable-confirm-dialogs";
 import { ServiceAccountApiKeys } from "./service-account-api-keys";
-import { ServiceAccountDialog } from "./service-account-dialog";
 
 /**
  * A service account: what it is and who may use it, then one tab per way to
- * sign in as it. Credentials and the account's own details are edited in
- * dialogs without leaving the page.
+ * sign in as it. Credentials are managed in place, in small dialogs; the
+ * account's own fields are edited on a page of their own, the way a role is.
  */
 export function ServiceAccountDetailPage({
   serviceAccountId,
@@ -106,22 +86,11 @@ export function ServiceAccountDetailPage({
     data: account,
     isPending,
     isLoadingError,
-    error,
     refetch,
   } = useServiceAccount(serviceAccountId);
-  const setDisabledMutation = useBulkSetServiceAccountsDisabled();
+  const updateMutation = useUpdateServiceAccount();
   const deleteMutation = useDeleteServiceAccount();
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const [disableOpen, setDisableOpen] = useState(false);
-  const [editOpen, setEditOpen] = useState(false);
-  const [isLeavingAfterDelete, setIsLeavingAfterDelete] = useState(false);
-  const heldAccountRef = useRef<typeof account>(null);
-  if (account) heldAccountRef.current = account;
-  const displayedAccount = isLeavingAfterDelete
-    ? (account ?? heldAccountRef.current)
-    : account;
-  // The record is known to be missing: there is nothing its tabs could show.
-  const missing = !isPending && !isLoadingError && !displayedAccount;
   // The credential tabs' create dialogs, opened by the header's main button.
   const [createKeyOpen, setCreateKeyOpen] = useState(false);
   const [addCredentialOpen, setAddCredentialOpen] = useState(false);
@@ -135,87 +104,46 @@ export function ServiceAccountDetailPage({
   const activeTab: DetailTab = DETAIL_TABS.some((tab) => tab.id === tabParam)
     ? (tabParam as DetailTab)
     : "overview";
-  const setDisabledMutate = setDisabledMutation.mutate;
-  // The same request and the same toast as the list's row action.
-  const setDisabled = useCallback(
-    (target: { id: string; name: string }, disabled: boolean) =>
-      setDisabledMutate(
-        { accounts: [target], disabled },
-        {
-          onSuccess: (outcome) => {
-            reportBulkOutcome({
-              outcome,
-              verb: disabled ? "Disabled" : "Enabled",
-              failureVerb: disabled ? "disable" : "enable",
-              noun: "service account",
-            });
-            setDisableOpen(false);
-          },
-        },
-      ),
-    [setDisabledMutate],
-  );
+  const toggleDisabled = updateMutation.mutate;
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     setPageHeader({
-      title: displayedAccount ? (
-        <span className="block min-w-0 truncate">{displayedAccount.name}</span>
+      title: account ? (
+        <span className="block min-w-0 truncate">{account.name}</span>
       ) : (
         "Service account"
       ),
-      documentTitle: displayedAccount?.name ?? "Service account",
-      icon: displayedAccount ? (
-        <AgentIcon icon={displayedAccount.icon} size={24} />
-      ) : undefined,
+      documentTitle: account?.name ?? "Service account",
+      icon: account ? <AgentIcon icon={account.icon} size={24} /> : undefined,
       backLink: (
         <PageBackLink href="/settings/service-accounts">
           Back to service accounts
         </PageBackLink>
       ),
-      // No tabs for a record that does not exist: they would open nothing.
-      tabs: missing
-        ? undefined
-        : DETAIL_TABS.map((tab) => ({
-            label: tab.label,
-            href: detailTabHref(pathname, tab.id),
-            // The overview is the absence of `?tab=`, so it is a prefix of
-            // every other tab's URL; selection is decided here rather than by
-            // matching.
-            selected: activeTab === tab.id,
-          })),
+      tabs: DETAIL_TABS.map((tab) => ({
+        label: tab.label,
+        href: detailTabHref(pathname, tab.id),
+        // The overview is the absence of `?tab=`, so it is a prefix of every
+        // other tab's URL; selection is decided here rather than by matching.
+        selected: activeTab === tab.id,
+      })),
     });
     return () => setPageHeader(null);
-  }, [setPageHeader, displayedAccount, activeTab, pathname, missing]);
+  }, [setPageHeader, account, activeTab, pathname]);
 
-  const editRequested = searchParams.get("edit") === "1";
   useEffect(() => {
-    if (!editRequested || canUpdate === undefined) return;
-    if (canUpdate && displayedAccount) setEditOpen(true);
-    const next = new URLSearchParams(searchParams.toString());
-    next.delete("edit");
-    const qs = next.toString();
-    router.replace(qs ? `${pathname}?${qs}` : pathname);
-  }, [
-    editRequested,
-    canUpdate,
-    displayedAccount,
-    pathname,
-    router,
-    searchParams,
-  ]);
-
-  useLayoutEffect(() => {
-    if (!displayedAccount) {
+    if (!account) {
       setActionButton(null);
       return;
     }
+    const href = `/settings/service-accounts/${account.id}`;
     // The header's main button is the tab's own main action; on the
     // credential tabs, editing the account moves into the menu.
     const primary =
       activeTab === "api-keys" ? (
         <PermissionButton
           permissions={{ serviceAccount: ["update"] }}
-          permissionScope={displayedAccount.id}
+          permissionScope={account.id}
           size="sm"
           onClick={() => setCreateKeyOpen(true)}
         >
@@ -226,7 +154,7 @@ export function ServiceAccountDetailPage({
         federationAvailable ? (
           <PermissionButton
             permissions={{ serviceAccount: ["update"] }}
-            permissionScope={displayedAccount.id}
+            permissionScope={account.id}
             size="sm"
             onClick={() => setAddCredentialOpen(true)}
           >
@@ -237,9 +165,9 @@ export function ServiceAccountDetailPage({
       ) : (
         <PermissionButton
           permissions={{ serviceAccount: ["update"] }}
-          permissionScope={displayedAccount.id}
+          permissionScope={account.id}
           size="sm"
-          onClick={() => setEditOpen(true)}
+          onClick={() => router.push(`${href}/edit`)}
         >
           <Pencil className="size-4" />
           <span className="max-sm:sr-only">Edit</span>
@@ -259,7 +187,7 @@ export function ServiceAccountDetailPage({
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               {editInMenu && (
-                <DropdownMenuItem onClick={() => setEditOpen(true)}>
+                <DropdownMenuItem onClick={() => router.push(`${href}/edit`)}>
                   <Pencil className="size-4" />
                   Edit service account
                 </DropdownMenuItem>
@@ -267,17 +195,18 @@ export function ServiceAccountDetailPage({
               {canUpdate && (
                 <DropdownMenuItem
                   onClick={() =>
-                    displayedAccount.disabled
-                      ? setDisabled(displayedAccount, false)
-                      : setDisableOpen(true)
+                    toggleDisabled({
+                      id: account.id,
+                      body: { disabled: !account.disabled },
+                    })
                   }
                 >
-                  {displayedAccount.disabled ? (
+                  {account.disabled ? (
                     <Power className="size-4" />
                   ) : (
                     <PowerOff className="size-4" />
                   )}
-                  {displayedAccount.disabled
+                  {account.disabled
                     ? "Enable service account"
                     : "Disable service account"}
                 </DropdownMenuItem>
@@ -299,10 +228,11 @@ export function ServiceAccountDetailPage({
     return () => setActionButton(null);
   }, [
     setActionButton,
-    displayedAccount,
+    account,
+    router,
     canUpdate,
     canDelete,
-    setDisabled,
+    toggleDisabled,
     activeTab,
     federationAvailable,
   ]);
@@ -321,36 +251,27 @@ export function ServiceAccountDetailPage({
     return (
       <QueryLoadError
         title="Couldn't load this service account"
-        error={error}
         onRetry={() => refetch()}
       />
     );
   }
-  if (isPending && !displayedAccount) {
+  if (isPending) {
     return <Skeleton className="h-64 w-full" />;
   }
-  if (!displayedAccount) {
+  if (!account) {
     return (
-      <Empty className="border">
-        <EmptyHeader>
-          <EmptyMedia variant="icon">
-            <FileX />
-          </EmptyMedia>
-          <EmptyTitle>Service account not found</EmptyTitle>
-          <EmptyDescription>
-            This service account doesn&apos;t exist, or was deleted.
-          </EmptyDescription>
-        </EmptyHeader>
-      </Empty>
+      <p className="text-sm text-muted-foreground">
+        This service account doesn't exist, or was deleted.
+      </p>
     );
   }
 
   return (
     <>
-      {activeTab === "overview" && <Overview account={displayedAccount} />}
+      {activeTab === "overview" && <Overview account={account} />}
       {activeTab === "api-keys" && (
         <ServiceAccountApiKeys
-          serviceAccount={displayedAccount}
+          serviceAccount={account}
           canUpdate={!!canUpdate}
           createOpen={createKeyOpen}
           onCreateOpenChange={setCreateKeyOpen}
@@ -361,7 +282,7 @@ export function ServiceAccountDetailPage({
           SPDX-License-Identifier: LicenseRef-Archestra-Enterprise */}
       {activeTab === "federated-credentials" && (
         <FederatedCredentialsTab
-          owner={{ kind: "serviceAccount", id: displayedAccount.id }}
+          owner={{ kind: "serviceAccount", id: account.id }}
           canUpdate={!!canUpdate}
           createOpen={addCredentialOpen}
           onCreateOpenChange={setAddCredentialOpen}
@@ -372,33 +293,15 @@ export function ServiceAccountDetailPage({
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
         title="Delete service account"
-        description={
-          <span className="break-words">
-            {`Delete "${displayedAccount.name}"? Its API keys stop working immediately.${disableInsteadHint(displayedAccount)}`}
-          </span>
-        }
+        description="Deleting a service account immediately invalidates all of its API keys. To stop it reversibly, disable it instead."
         isPending={deleteMutation.isPending}
         onConfirm={() =>
-          deleteMutation.mutate(displayedAccount.id, {
+          deleteMutation.mutate(account.id, {
             onSuccess: (deleted) => {
-              if (deleted) {
-                setIsLeavingAfterDelete(true);
-                router.push("/settings/service-accounts");
-              }
+              if (deleted) router.push("/settings/service-accounts");
             },
           })
         }
-      />
-      <DisableServiceAccountsDialog
-        accounts={disableOpen ? [displayedAccount] : null}
-        isPending={setDisabledMutation.isPending}
-        onCancel={() => setDisableOpen(false)}
-        onConfirm={() => setDisabled(displayedAccount, true)}
-      />
-      <ServiceAccountDialog
-        open={editOpen}
-        onOpenChange={setEditOpen}
-        account={displayedAccount}
       />
     </>
   );
@@ -415,8 +318,8 @@ type DetailTab = "overview" | "api-keys" | "federated-credentials";
 
 const DETAIL_TABS: { id: DetailTab; label: string }[] = [
   { id: "overview", label: "Overview" },
-  { id: "api-keys", label: "API keys" },
-  { id: "federated-credentials", label: "Federated credentials" },
+  { id: "api-keys", label: "API Keys" },
+  { id: "federated-credentials", label: "Federated Credentials" },
 ];
 
 function Overview({ account }: { account: ServiceAccountDetail }) {
@@ -438,8 +341,7 @@ function Overview({ account }: { account: ServiceAccountDetail }) {
             value: <AccountHealthBadge health={getAccountHealth(account)} />,
           },
           {
-            // "Roles", as the list's column and the form's field are named.
-            label: "Roles",
+            label: roles.length === 1 ? "Role" : "Roles",
             value: (
               <span className="flex flex-wrap gap-1">
                 {roles.map((role) => (
@@ -508,7 +410,6 @@ function Overview({ account }: { account: ServiceAccountDetail }) {
           resource="serviceAccount"
           id={account.id}
           standalone
-          hideAudience
         />
       </SettingsSection>
       {/* SPDX-SnippetEnd */}

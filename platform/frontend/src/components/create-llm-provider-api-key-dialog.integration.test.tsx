@@ -81,7 +81,7 @@ describe("CreateLlmProviderApiKeyDialog integration", () => {
         <CreateLlmProviderApiKeyDialog
           open
           onOpenChange={vi.fn()}
-          title="Add API key"
+          title="Add API Key"
           description="Shared dialog"
           allowedProviders={allowedProviders}
         />
@@ -91,7 +91,7 @@ describe("CreateLlmProviderApiKeyDialog integration", () => {
     const view = render(renderDialog(["anthropic", "openai"]));
     view.rerender(renderDialog(["anthropic", "openai"]));
 
-    expect(screen.getByRole("dialog", { name: "Add API key" })).toBeVisible();
+    expect(screen.getByRole("dialog", { name: "Add API Key" })).toBeVisible();
     expect(screen.getByLabelText("Provider")).toBeVisible();
   });
 
@@ -105,7 +105,7 @@ describe("CreateLlmProviderApiKeyDialog integration", () => {
         <CreateLlmProviderApiKeyDialog
           open
           onOpenChange={vi.fn()}
-          title="Add API key"
+          title="Add API Key"
           description="Shared dialog"
           allowedProviders={["openai"]}
         />
@@ -113,7 +113,7 @@ describe("CreateLlmProviderApiKeyDialog integration", () => {
     );
 
     expect(
-      screen.getByRole("dialog", { name: "Add OpenAI API key" }),
+      screen.getByRole("dialog", { name: "Add OpenAI API Key" }),
     ).toBeVisible();
     expect(screen.queryByLabelText("Provider")).not.toBeInTheDocument();
   });
@@ -129,7 +129,7 @@ describe("CreateLlmProviderApiKeyDialog integration", () => {
         <CreateLlmProviderApiKeyDialog
           open
           onOpenChange={vi.fn()}
-          title="Add API key"
+          title="Add API Key"
           description="Shared dialog"
           allowedProviders={["anthropic", "bedrock", "openai"]}
         />
@@ -160,7 +160,7 @@ describe("CreateLlmProviderApiKeyDialog integration", () => {
         <CreateLlmProviderApiKeyDialog
           open
           onOpenChange={vi.fn()}
-          title="Add API key"
+          title="Add API Key"
           description="Create a provider key"
           allowedProviders={["anthropic"]}
         />
@@ -181,7 +181,7 @@ describe("CreateLlmProviderApiKeyDialog integration", () => {
       screen.queryByRole("button", { name: "Permissions" }),
     ).not.toBeInTheDocument();
     expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Test & create" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Test & Create" })).toBeVisible();
   });
 
   it("creates a key without submitting its parent form through the dialog portal", async () => {
@@ -209,15 +209,15 @@ describe("CreateLlmProviderApiKeyDialog integration", () => {
             open
             onOpenChange={vi.fn()}
             onSuccess={onSuccess}
-            title="Add API key"
+            title="Add API Key"
             description="Create a provider key"
             allowedProviders={["anthropic"]}
           />
         </form>
       </QueryClientProvider>,
     );
-    await user.type(screen.getByLabelText(/^API key/), "test-provider-key");
-    await user.click(screen.getByRole("button", { name: "Test & create" }));
+    await user.type(screen.getByLabelText(/^API Key/), "test-provider-key");
+    await user.click(screen.getByRole("button", { name: "Test & Create" }));
     await waitFor(() => expect(onSuccess).toHaveBeenCalledWith("created-key"));
     expect(onParentSubmit).not.toHaveBeenCalled();
     expect(screen.getByLabelText("Pending timeout")).toHaveValue("42");
@@ -247,7 +247,7 @@ describe("CreateLlmProviderApiKeyDialog integration", () => {
           onOpenChange={onOpenChange}
           onSuccess={onSuccess}
           defaultValues={{ shared: false }}
-          title="Add API key"
+          title="Add API Key"
           description="Create a provider key"
           allowedProviders={["anthropic"]}
         />
@@ -258,7 +258,7 @@ describe("CreateLlmProviderApiKeyDialog integration", () => {
       screen.queryByRole("button", { name: "Connectivity" }),
     ).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Base URL/)).not.toBeInTheDocument();
-    await user.type(screen.getByLabelText(/^API key/), "test-provider-key");
+    await user.type(screen.getByLabelText(/^API Key/), "test-provider-key");
     await user.click(screen.getByRole("button", { name: "Advanced" }));
     expect(screen.getByLabelText(/Base URL/)).toBeVisible();
     expect(screen.getByText("Extra HTTP headers")).toBeVisible();
@@ -271,7 +271,7 @@ describe("CreateLlmProviderApiKeyDialog integration", () => {
     await user.type(screen.getByLabelText("Header value"), "test-value");
     await user.click(screen.getByRole("button", { name: "Advanced" }));
     expect(screen.queryByLabelText(/Base URL/)).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Test & create" }));
+    await user.click(screen.getByRole("button", { name: "Test & Create" }));
     await waitFor(() => expect(onSuccess).toHaveBeenCalledWith("created-key"));
     expect(onOpenChange).toHaveBeenCalledWith(false);
     expect(requests).toEqual([

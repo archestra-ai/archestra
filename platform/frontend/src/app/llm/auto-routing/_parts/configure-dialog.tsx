@@ -1,7 +1,11 @@
 "use client";
 
-import { providerSupportsChat } from "@archestra/shared";
-import { Loader2, TriangleAlert } from "lucide-react";
+import {
+  modelLacksChatCompletions,
+  modelRequiresResponsesApi,
+  providerSupportsChat,
+} from "@archestra/shared";
+import { Info, Loader2, TriangleAlert } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { Controller, type UseFormReturn, useForm } from "react-hook-form";
 import { FormDialog } from "@/components/form-dialog";
@@ -178,6 +182,13 @@ function ConfigureForm({
   // The tiers are saved together, so an edited one needs the other two.
   const tiersEdited = !router || !!form.formState.dirtyFields.tiers;
   const nameError = validateName(values.nameSuffix, router, existingNames);
+  // One such tier limits the whole router; the tier with no chat completions at all limits it most.
+  const limitedTiers = TIER_NAMES.flatMap(
+    (tier) => options.chatLimits.get(values.tiers[tier].modelId) ?? [],
+  );
+  const limitedTier =
+    limitedTiers.find((limit) => limit.kind === "responses-only") ??
+    limitedTiers[0];
   const problem =
     nameError ??
     (missingTier && tiersEdited
@@ -219,6 +230,7 @@ function ConfigureForm({
             form={form}
             router={router}
             autoTaken={existingNames.includes(AUTO_ROUTER_NAME)}
+            error={isDirty ? nameError : null}
             disabled={isPending}
           />
           <section className="space-y-3">
@@ -248,6 +260,23 @@ function ConfigureForm({
                 />
               ))}
             </ul>
+            {limitedTier && (
+              <InlineNotice variant="info">
+                <Info />
+                <InlineNoticeBody>
+                  <span className="font-medium">
+                    {limitedTier.kind === "responses-only"
+                      ? `${limitedTier.name} is served only on the Responses API`
+                      : `${limitedTier.name} takes tools only on the Responses API`}
+                  </span>
+                  <InlineNoticeText>
+                    {limitedTier.kind === "responses-only"
+                      ? "While it is a tier, the router serves Responses requests only. Chat completions requests are refused, and chats and agents on the router are not routed."
+                      : "While it is a tier, chats and agents on the router are not routed. Requests to the Unified Model API still are."}
+                  </InlineNoticeText>
+                </InlineNoticeBody>
+              </InlineNotice>
+            )}
             {unsharedKey && (
               <InlineNotice>
                 <TriangleAlert />
@@ -315,11 +344,14 @@ function NameSection({
   form,
   router,
   autoTaken,
+  error,
   disabled,
 }: {
   form: UseFormReturn<FormValues>;
   router: AutoRouter | null;
   autoTaken: boolean;
+  /** What is wrong with the name as typed, shown under the field. */
+  error: string | null;
   disabled: boolean;
 }) {
   // The bare name `auto` is a name like any other: free unless another router has it.
@@ -339,13 +371,22 @@ function NameSection({
           placeholder="support"
           autoComplete="off"
           disabled={disabled}
+          aria-invalid={error !== null}
+          aria-describedby="auto-router-name-hint"
           {...form.register("nameSuffix")}
         />
       </div>
-      <p className="text-xs text-muted-foreground">
-        {autoFree
-          ? "The model name clients request. Leave it empty to name the router auto."
-          : "The model name clients request. Lowercase letters, numbers, dots, dashes and underscores."}
+      <p
+        id="auto-router-name-hint"
+        className={cn(
+          "text-xs",
+          error ? "text-destructive" : "text-muted-foreground",
+        )}
+      >
+        {error ??
+          (autoFree
+            ? "The model name clients request. Leave it empty to name the router auto."
+            : "The model name clients request. Lowercase letters, numbers, dots, dashes and underscores.")}
       </p>
     </section>
   );
@@ -941,13 +982,52 @@ function useTierOptions(router: AutoRouter | null, state: AutoRoutingState) {
             model: model.description || model.modelId,
             modelId: model.modelId,
             provider: model.provider,
+            badge:
+              chatLimit(model) === "responses-only"
+                ? "Responses only"
+                : undefined,
           },
         ]);
       }
     }
     return byKey;
   }, [models]);
-  return { keys, eligible, modelsByKey };
+  const chatLimits = useMemo(
+    () =>
+      new Map(
+        models.flatMap((model) => {
+          const kind = chatLimit(model);
+          const name = model.description || model.modelId;
+          return kind ? [[model.id, { kind, name }] as const] : [];
+        }),
+      ),
+    [models],
+  );
+  return { keys, eligible, modelsByKey, chatLimits };
+}
+
+/**
+ * How a model as a tier limits its router. "responses-only": the provider has
+ * no chat-completions endpoint for it, so those requests are refused.
+ * "no-chat-tools": its chat-completions endpoint rejects tools, which the
+ * platform's own chats and agents send. Both take chats and agents off the
+ * router.
+ */
+function chatLimit(model: {
+  provider: string;
+  modelId: string;
+  supportedEndpoints: unknown;
+}): "responses-only" | "no-chat-tools" | null {
+  const { supportedEndpoints } = model;
+  const described = {
+    provider: model.provider,
+    modelId: model.modelId,
+    supportedEndpoints: Array.isArray(supportedEndpoints)
+      ? supportedEndpoints.filter((entry) => typeof entry === "string")
+      : null,
+  };
+  if (modelLacksChatCompletions(described)) return "responses-only";
+  return modelRequiresResponsesApi(described) ? "no-chat-tools" : null;
 }
 
 function toFormValues(

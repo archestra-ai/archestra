@@ -10,7 +10,6 @@ import {
   InlineNoticeBody,
   InlineNoticeText,
 } from "@/components/ui/inline-notice";
-import { WebhookAddressWarning } from "@/components/webhook-address-warning";
 import { useChatOpsStatus } from "@/lib/chatops/chatops.query";
 import config from "@/lib/config/config";
 import { useConfig, usePublicBaseUrl } from "@/lib/config/config.query";
@@ -49,7 +48,6 @@ export default function MsTeamsPage() {
     configData?.features.isQuickstart || config.environment === "development";
   const { msTeams: allStepsCompleted } = useTriggerStatuses();
   const channelLabel = MESSAGING_CHANNEL_LABELS["ms-teams"];
-  const webhookAddress = `${publicBaseUrl}/api/webhooks/chatops/ms-teams`;
 
   return (
     <div className="flex flex-col gap-4">
@@ -61,29 +59,23 @@ export default function MsTeamsPage() {
         collapseWhenDone
       >
         {!isLocalDev && (
-          <>
-            <InlineNotice variant="info">
-              <Info />
-              <InlineNoticeBody>
-                <span className="font-medium">
-                  {configuredAppName}'s webhook must be reachable from the
-                  Internet
-                </span>
-                <InlineNoticeText>
-                  The webhook endpoint{" "}
-                  <code className="bg-muted px-1 py-0.5 rounded text-xs break-all">
-                    POST {webhookAddress}
-                  </code>{" "}
-                  must be publicly accessible so {channelLabel} can deliver
-                  messages to {configuredAppName}.
-                </InlineNoticeText>
-              </InlineNoticeBody>
-            </InlineNotice>
-            <WebhookAddressWarning
-              address={webhookAddress}
-              vendor={channelLabel}
-            />
-          </>
+          <InlineNotice variant="info">
+            <Info />
+            <InlineNoticeBody>
+              <span className="font-medium">
+                {configuredAppName}'s webhook must be reachable from the
+                Internet
+              </span>
+              <InlineNoticeText>
+                The webhook endpoint{" "}
+                <code className="bg-muted px-1 py-0.5 rounded text-xs">
+                  POST {`${publicBaseUrl}/api/webhooks/chatops/ms-teams`}
+                </code>{" "}
+                must be publicly accessible so {channelLabel} can deliver
+                messages to {configuredAppName}
+              </InlineNoticeText>
+            </InlineNoticeBody>
+          </InlineNotice>
         )}
         <LlmKeySetupStep />
         {isLocalDev && (
@@ -126,10 +118,10 @@ export default function MsTeamsPage() {
           </SetupStep>
         )}
         <SetupStep
-          title={`Set up ${channelLabel}`}
-          description={`Register a Teams bot application and connect it to ${configuredAppName}.`}
+          title={`Setup ${channelLabel}`}
+          description={`Register a Teams bot application and connect it to ${configuredAppName}`}
           done={!!msTeams?.configured}
-          ctaLabel={`Set up ${channelLabel}`}
+          ctaLabel={`Setup ${channelLabel}`}
           onAction={() => setMsTeamsSetupOpen(true)}
           doneActionLabel="Reconfigure"
           onDoneAction={() => setMsTeamsSetupOpen(true)}
@@ -140,7 +132,7 @@ export default function MsTeamsPage() {
               value={msTeams?.credentials?.appId}
             />
             <CredentialField
-              label="App secret"
+              label="App Secret"
               value={msTeams?.credentials?.appSecret}
             />
             <CredentialField

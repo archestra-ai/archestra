@@ -15,6 +15,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  Server,
   Trash2,
   UserRoundCheck,
   Users,
@@ -86,7 +87,6 @@ import {
 import { useBulkSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import { useDialogUrlParam } from "@/lib/hooks/use-dialog-url-param";
-import { useModelProviderCatalog } from "@/lib/integration-overrides";
 import {
   type ModelWithApiKeys,
   useBulkUpdateModelVisibility,
@@ -103,7 +103,6 @@ import {
 import { formatContextLength } from "@/lib/utils/format-context-length";
 import { formatThousands } from "@/lib/utils/format-thousands";
 import { EditModelDialog } from "./_parts/edit-model-dialog";
-import { ModelSourceKeys } from "./_parts/model-source-keys";
 import {
   canFilterFreeModelsForApiKey,
   filterModelsForPage,
@@ -116,7 +115,6 @@ import {
 
 export default function ModelsPage() {
   const { searchParams, setFilters } = useDataTableQueryParams();
-  const providerCatalog = useModelProviderCatalog();
   const apiKeyFilter = searchParams.get("apiKey") ?? "all";
   const tabs = useModelProvidersTabs();
   const { hasActiveScopeFilters, access, sharedWith } = useScopeFilterParams();
@@ -309,7 +307,7 @@ export default function ModelsPage() {
         <RefreshCw
           className={`h-4 w-4 ${isRefreshingModels ? "animate-spin" : ""}`}
         />
-        {isRefreshingModels ? "Refreshing..." : "Refresh models"}
+        {isRefreshingModels ? "Refreshing..." : "Refresh Models"}
       </PermissionButton>
       <ResourceListActions resource="llmModel" />
     </div>
@@ -364,16 +362,6 @@ export default function ModelsPage() {
                     ) && <PerUserModelBadge />}
                   {row.original.embeddingDimensions !== null && (
                     <EmbeddingModelBadge />
-                  )}
-                  {providerCatalog.isHidden(provider) && (
-                    // The same mark the keys list puts on this provider's keys:
-                    // pickers no longer offer these models.
-                    <Badge
-                      variant="outline"
-                      className="text-xs text-muted-foreground"
-                    >
-                      Provider turned off
-                    </Badge>
                   )}
                   {row.original.teams.length > 0 && (
                     <TooltipProvider>
@@ -463,7 +451,20 @@ export default function ModelsPage() {
             }
             return <span className="text-sm text-muted-foreground">-</span>;
           }
-          return <ModelSourceKeys apiKeys={apiKeys} />;
+          return (
+            <div className="flex flex-wrap gap-1">
+              {apiKeys.map((apiKey) => (
+                <Badge
+                  key={apiKey.id}
+                  variant={apiKey.isSystem ? "secondary" : "outline"}
+                  className="text-xs gap-1 max-w-full"
+                >
+                  {apiKey.isSystem && <Server className="h-3 w-3 shrink-0" />}
+                  <span className="truncate">{apiKey.name}</span>
+                </Badge>
+              ))}
+            </div>
+          );
         },
       },
       {
@@ -649,13 +650,7 @@ export default function ModelsPage() {
         ),
       },
     ],
-    [
-      updateModel,
-      openEditDialog,
-      canUpdateModel,
-      baseCanUpdate,
-      providerCatalog,
-    ],
+    [updateModel, openEditDialog, canUpdateModel, baseCanUpdate],
   );
 
   if (isModelsLoadError) {
@@ -663,7 +658,7 @@ export default function ModelsPage() {
       <PageLayout
         title={MODEL_PROVIDERS_TITLE}
         tabs={tabs}
-        description='Models available from your configured providers. Use "Refresh models" to re-fetch models and capabilities from providers.'
+        description='Models available from your configured providers. Use "Refresh Models" to re-fetch models and capabilities from providers.'
         actionButton={refreshModelsButton}
       >
         <QueryLoadError
@@ -679,7 +674,7 @@ export default function ModelsPage() {
     <PageLayout
       title={MODEL_PROVIDERS_TITLE}
       tabs={tabs}
-      description='Models available from your configured providers. Use "Refresh models" to re-fetch models and capabilities from providers.'
+      description='Models available from your configured providers. Use "Refresh Models" to re-fetch models and capabilities from providers.'
       actionButton={refreshModelsButton}
     >
       {(apiKeys.some((key) => key.requiresReauthentication) ||
@@ -900,7 +895,7 @@ export default function ModelsPage() {
             apiKeys.length === 0 ? (
               <Button onClick={() => setIsCreateApiKeyDialogOpen(true)}>
                 <Plus className="h-4 w-4" />
-                <span>Add API key</span>
+                <span>Add API Key</span>
               </Button>
             ) : undefined
           }
@@ -910,7 +905,7 @@ export default function ModelsPage() {
       <CreateLlmProviderApiKeyDialog
         open={isCreateApiKeyDialogOpen}
         onOpenChange={setIsCreateApiKeyDialogOpen}
-        title="Add API key"
+        title="Add API Key"
         description="Add a new LLM provider API key to load its available models."
       />
 

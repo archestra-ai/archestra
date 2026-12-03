@@ -1,5 +1,63 @@
 # Changelog
 
+## [1.5.0-rc.48](https://github.com/archestra-ai/archestra/compare/platform-v1.5.0-rc.47...platform-v1.5.0-rc.48) (2026-12-03)
+
+
+### Features
+
+* **insights:** merge LLM spend and agent usage into one Usage page ([#11459](https://github.com/archestra-ai/archestra/issues/11459)) ([15fd989](https://github.com/archestra-ai/archestra/commit/15fd98940ea5ab442e40323eb1970015a7568c61))
+* **mcp:** add built-in tools to read and change resource permissions ([#11507](https://github.com/archestra-ai/archestra/issues/11507)) ([caae5b7](https://github.com/archestra-ai/archestra/commit/caae5b75fefae17ce239fce233f1728f62048a85))
+
+
+### Bug Fixes
+
+* **agent-runtime:** remove the base image's unused npm from the agent images ([#11510](https://github.com/archestra-ai/archestra/issues/11510)) ([dd4e7bb](https://github.com/archestra-ai/archestra/commit/dd4e7bb5024f15d736b669742d169c2de4c8cd44))
+* **backend:** answer client and upstream errors instead of 500 on six request paths ([#11530](https://github.com/archestra-ai/archestra/issues/11530)) ([24e24a9](https://github.com/archestra-ai/archestra/commit/24e24a94dfcd2ed8f8be30878bdfd61bf04da0e4))
+* **chatops:** handle Slack messages an app posts with a person's user token ([#11513](https://github.com/archestra-ai/archestra/issues/11513)) ([b10a56e](https://github.com/archestra-ai/archestra/commit/b10a56e51da4e9b3ae177381c9aac04f55b5f9df))
+* **docker:** restore the agent and sandbox base digests that pass the release scan ([#11560](https://github.com/archestra-ai/archestra/issues/11560)) ([938b4ff](https://github.com/archestra-ai/archestra/commit/938b4ff30b1935e3ae2fdd808d1ddf417ec3dbec))
+* **docs-screenshots:** drop the stray brace that breaks the screenshot manifest ([#11547](https://github.com/archestra-ai/archestra/issues/11547)) ([8595674](https://github.com/archestra-ai/archestra/commit/8595674119272fcbeb138aec7a0a82d1208436ec))
+* **frontend:** tidy the Expires and Key owner fields in the passthrough key dialog ([#11527](https://github.com/archestra-ai/archestra/issues/11527)) ([5bf9f40](https://github.com/archestra-ai/archestra/commit/5bf9f40235ed139e0e7f03a81fa9b334391bafef))
+* **frontend:** update MSW mocks and integration specs after [#11459](https://github.com/archestra-ai/archestra/issues/11459) ([#11556](https://github.com/archestra-ai/archestra/issues/11556)) ([87608b2](https://github.com/archestra-ai/archestra/commit/87608b2153d6968274a81d869e4ea756b327502a))
+* **licensing:** hide the free-tier notice when an enterprise license is activated ([#11531](https://github.com/archestra-ai/archestra/issues/11531)) ([e2cd26d](https://github.com/archestra-ai/archestra/commit/e2cd26dcd3f17d2b7b86aa82084655684129fa5d))
+* **llm-proxy:** close the open items from the LLM section feedback ([#11529](https://github.com/archestra-ai/archestra/issues/11529)) ([a4fcd2d](https://github.com/archestra-ai/archestra/commit/a4fcd2d68e85e3a712a862bcb6105786cecd6e3f))
+* **mcp:** attribute tool calls that fail after a token refresh to the caller ([#11511](https://github.com/archestra-ai/archestra/issues/11511)) ([bea9f08](https://github.com/archestra-ai/archestra/commit/bea9f08995c6416561e628685ba15f02a2a3af7c))
+* **openappa:** keep a runtime's reply when its return is held only for an open call ([#11505](https://github.com/archestra-ai/archestra/issues/11505)) ([de0cb8c](https://github.com/archestra-ai/archestra/commit/de0cb8cd81eb610f3c449d6d55b25538ed3e06d6))
+* **users:** speed up list sorting and show initial loading ([#11526](https://github.com/archestra-ai/archestra/issues/11526)) ([82719ee](https://github.com/archestra-ai/archestra/commit/82719ee4ccfd38999705d8b7ae6ce5bd8fa5688f))
+
+
+### Performance Improvements
+
+* **openappa:** share credential lookup across permission probes ([#11502](https://github.com/archestra-ai/archestra/issues/11502)) ([a3286bb](https://github.com/archestra-ai/archestra/commit/a3286bb399b75e5e1722ed74156dba1ae38d374d))
+* **usage:** load agent sessions and tool calls faster ([#11542](https://github.com/archestra-ai/archestra/issues/11542)) ([14df862](https://github.com/archestra-ai/archestra/commit/14df8625fccbf755baeb8c9f228104b49b1b60b0))
+* **usage:** read agent sessions and tool calls from hourly rollups ([#11546](https://github.com/archestra-ai/archestra/issues/11546)) ([7341686](https://github.com/archestra-ai/archestra/commit/7341686b4f1ba567f891e3bc1f0569204e57849f))
+
+
+### Documentation
+
+* **agents:** choose the account an Agent Runtime agent runs on ([#11127](https://github.com/archestra-ai/archestra/issues/11127)) ([f5d67b0](https://github.com/archestra-ai/archestra/commit/f5d67b02c3e6ad6c45b2dfd0e6aa0178a60b9b24))
+* **agents:** document Agent Runtime Delegation modes and automatic failover ([#11261](https://github.com/archestra-ai/archestra/issues/11261)) ([067465a](https://github.com/archestra-ai/archestra/commit/067465af8cc0dae4479db78453c501f72c1d31d9))
+* **plugins:** document per-plugin grant requirements in MCP reference and UI ([#11063](https://github.com/archestra-ai/archestra/issues/11063)) ([6c12adb](https://github.com/archestra-ai/archestra/commit/6c12adb38d7d0b2be25ece24186567fcc063acf0))
+
+
+### Dependencies
+
+* bump the base-images group across 4 directories with 2 updates ([#11457](https://github.com/archestra-ai/archestra/issues/11457)) ([1435f06](https://github.com/archestra-ai/archestra/commit/1435f06a89b129a0a6a09ece9c839153db91dcf8))
+* bump the sandbox-base-images group across 1 directory with 2 updates ([#11463](https://github.com/archestra-ai/archestra/issues/11463)) ([8c9d969](https://github.com/archestra-ai/archestra/commit/8c9d9694eb842b73fe973a33deb10fbfac6cdf7b))
+
+
+### Reverts
+
+* **settings:** restore settings pages, dialogs and validation from before [#11444](https://github.com/archestra-ai/archestra/issues/11444) ([#11548](https://github.com/archestra-ai/archestra/issues/11548)) ([0295fff](https://github.com/archestra-ai/archestra/commit/0295fff39f2be67e8111911cf6601aeb11728bfe))
+
+
+### Miscellaneous Chores
+
+* **diagnostics:** identify finalizer validation failures ([#11503](https://github.com/archestra-ai/archestra/issues/11503)) ([b7df415](https://github.com/archestra-ai/archestra/commit/b7df415f1c36f02cb7c6e61cb8277061fd4e916f))
+* update agent runtime CLIs ([#11500](https://github.com/archestra-ai/archestra/issues/11500)) ([1b1dfdb](https://github.com/archestra-ai/archestra/commit/1b1dfdb619a67a52f0fc3310a64146931eb067a2))
+* update client versions ([#11497](https://github.com/archestra-ai/archestra/issues/11497)) ([7da0651](https://github.com/archestra-ai/archestra/commit/7da065193bcca7dcfab8186eb4a678af86b9f921))
+* update client versions ([#11523](https://github.com/archestra-ai/archestra/issues/11523)) ([a3818d6](https://github.com/archestra-ai/archestra/commit/a3818d606ae7d234a710d247908da37e7faef5e0))
+* update client versions ([#11558](https://github.com/archestra-ai/archestra/issues/11558)) ([840ad29](https://github.com/archestra-ai/archestra/commit/840ad29994601400f87caa453811eaf5745b443a))
+
 ## [1.5.0-rc.47](https://github.com/archestra-ai/archestra/compare/platform-v1.5.0-rc.46...platform-v1.5.0-rc.47) (2026-12-02)
 
 

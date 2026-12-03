@@ -14,7 +14,6 @@ import Image from "@/components/image";
 import {
   ModelCapabilityBadges,
   ModelContextLengthIndicator,
-  type ModelContextLengthKind,
 } from "@/components/model-capability-indicators";
 import { SearchableMultiSelect } from "@/components/searchable-multi-select";
 import { Badge } from "@/components/ui/badge";
@@ -47,12 +46,6 @@ export type LlmModelSelectOption = {
   isBest?: boolean;
   /** Input modalities, tool support, and context shown in rich option rows. */
   capabilities?: ModelCapabilities;
-  /**
-   * What `capabilities.contextLength` measures for this model. Omit it for a
-   * chat model: its context window. An embedding model has no conversation to
-   * hold, so its number is the longest input it takes in one call.
-   */
-  contextLengthKind?: ModelContextLengthKind;
 };
 
 /** The provider's native model id, used for badge detection and ordering. */
@@ -141,7 +134,6 @@ export function LlmModelOptionLabel({
                 />
                 <ModelContextLengthIndicator
                   contextLength={option.capabilities.contextLength}
-                  kind={option.contextLengthKind}
                 />
               </div>
             )}
@@ -217,14 +209,6 @@ function LlmModelSelectedBadge({ option }: { option: LlmModelSelectOption }) {
 type SharedProps = {
   options: LlmModelSelectOption[];
   placeholder?: string;
-  /** Applied to the single-select trigger, so a `<Label htmlFor>` names it. */
-  id?: string;
-  /**
-   * Accessible name of the single-select trigger, for a picker without a
-   * visible label of its own. A combobox is named by its author, not by the
-   * model it shows, so without one of the two it announces as unnamed.
-   */
-  ariaLabel?: string;
   className?: string;
   showPricing?: boolean;
   disabled?: boolean;
@@ -271,8 +255,6 @@ export function LlmModelSearchableSelect(props: LlmModelSearchableSelectProps) {
   const {
     options,
     placeholder = "Select model...",
-    id,
-    ariaLabel,
     className,
     showPricing = false,
     disabled = false,
@@ -363,8 +345,6 @@ export function LlmModelSearchableSelect(props: LlmModelSearchableSelectProps) {
     />
   ) : (
     <SearchableSelect
-      id={id}
-      ariaLabel={ariaLabel}
       value={props.value}
       onValueChange={props.onValueChange}
       placeholder={placeholder}

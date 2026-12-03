@@ -256,6 +256,88 @@ describe("VirtualKeysPage provider-key filter", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  it("names the model pools and auto routers a key without provider keys runs on", async () => {
+    window.localStorage.setItem("archestra-llm-virtual-keys-view", "table");
+    const id = "33333333-3333-4444-8555-666666666666";
+    virtualKeys = [
+      {
+        id,
+        name: "Pool key",
+        keyType: "standard",
+        tokenStart: "arch_abc",
+        authorId: "user-1",
+        authorName: "Current User",
+        scope: "personal",
+        teams: [],
+        providerApiKeys: [],
+        expiresAt: null,
+        lastUsedAt: null,
+        labels: [],
+      },
+    ];
+    server.use(
+      http.get(`${API_ORIGIN}/api/model-pools`, () =>
+        HttpResponse.json([
+          { id: "pool-1", name: "fast-pool", virtualApiKeyIds: [id] },
+          { id: "pool-2", name: "other-pool", virtualApiKeyIds: [] },
+        ]),
+      ),
+      http.get(`${API_ORIGIN}/api/auto-routing/routers/available`, () =>
+        HttpResponse.json([
+          { id: "router-1", name: "auto:support", virtualApiKeyIds: [id] },
+        ]),
+      ),
+    );
+
+    renderPage("");
+
+    const table = await screen.findByRole("table");
+    expect(
+      await within(table).findByText("fast-pool, auto:support"),
+    ).toBeInTheDocument();
+    expect(within(table).queryByText("None")).not.toBeInTheDocument();
+  });
+
+  it("does not say None for a key whose pools the viewer cannot read", async () => {
+    window.localStorage.setItem("archestra-llm-virtual-keys-view", "table");
+    virtualKeys = [
+      {
+        id: "44444444-3333-4444-8555-666666666666",
+        name: "Pool key",
+        keyType: "standard",
+        tokenStart: "arch_abc",
+        authorId: "user-1",
+        authorName: "Current User",
+        scope: "personal",
+        teams: [],
+        providerApiKeys: [],
+        expiresAt: null,
+        lastUsedAt: null,
+        labels: [],
+      },
+    ];
+    vi.mocked(useHasPermissions).mockImplementation(
+      (permissions) =>
+        ({
+          data: !("llmModel" in permissions),
+          isPending: false,
+        }) as unknown as ReturnType<typeof useHasPermissions>,
+    );
+    server.use(
+      http.get(`${API_ORIGIN}/api/auto-routing/routers/available`, () =>
+        HttpResponse.json([]),
+      ),
+    );
+
+    renderPage("");
+
+    const table = await screen.findByRole("table");
+    const row = (await within(table).findByText("Pool key")).closest("tr");
+    if (!row) throw new Error("Missing row");
+    expect(within(row).getByText("—")).toBeInTheDocument();
+    expect(within(row).queryByText("None")).not.toBeInTheDocument();
+  });
+
   it("keeps identity, access, and activity scannable without separate metadata columns", async () => {
     window.localStorage.setItem("archestra-llm-virtual-keys-view", "table");
     virtualKeys = [

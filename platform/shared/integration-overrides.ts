@@ -8,7 +8,6 @@ import {
   type SupportedProvider,
   SupportedProvidersSchema,
 } from "./model-constants";
-import { isSameResourceName } from "./resource-name";
 import {
   isPersonalSubscriptionProvider,
   PERSONAL_SUBSCRIPTION_LABELS,
@@ -542,114 +541,6 @@ export function copilotEnterprisePlanLabel(
   const custom =
     overrides?.["github-copilot"]?.plans?.enterprise?.displayName?.trim();
   return custom ? custom : GITHUB_COPILOT_ORGANIZATION_LABEL;
-}
-
-/**
- * A provider name an admin typed that reads the same as the name another
- * provider shows under, so every picker would list the name twice.
- */
-export interface ModelProviderNameClash {
-  provider: SupportedProvider;
-  /** Set for plans that carry a display name of their own. */
-  plan?: "personal" | "enterprise";
-  /** The typed name. */
-  name: string;
-  /** The built-in name of the entry the typed name was given to. */
-  label: string;
-}
-
-/**
- * The custom provider names that clash with another provider's name in
- * effect, custom or built-in. `stored` is what the organization holds now: a
- * name that was already stored is not reported, so a clash saved before this
- * rule does not stop an unrelated edit.
- */
-export function findModelProviderNameClashes(
-  overrides: ModelProviderOverrides | null,
-  stored?: ModelProviderOverrides | null,
-): ModelProviderNameClash[] {
-  const entries = modelProviderNameEntries(overrides);
-  const storedNames = new Map(
-    modelProviderNameEntries(stored ?? null).map((entry) => [
-      entry.id,
-      entry.custom,
-    ]),
-  );
-  return entries.flatMap((entry): ModelProviderNameClash[] => {
-    if (!entry.custom) return [];
-    const stillStored = storedNames.get(entry.id);
-    if (stillStored && isSameResourceName(stillStored, entry.custom)) return [];
-    const clashes = entries.some(
-      (other) =>
-        other.id !== entry.id &&
-        isSameResourceName(other.custom ?? other.label, entry.custom ?? ""),
-    );
-    return clashes
-      ? [
-          {
-            provider: entry.provider,
-            ...(entry.plan ? { plan: entry.plan } : {}),
-            name: entry.custom,
-            label: entry.label,
-          },
-        ]
-      : [];
-  });
-}
-
-/** The sentence for a clash, under the field or in the API's answer. */
-export function modelProviderNameClashMessage(
-  clash: ModelProviderNameClash,
-): string {
-  return `Another provider is already shown as "${clash.name}". Choose a different name for ${clash.label}.`;
-}
-
-/**
- * Every name the Model providers setting can hold: one per provider, plus the
- * plans that carry a display name of their own (personal subscriptions beside
- * API keys and the GitHub Copilot enterprise plan).
- */
-function modelProviderNameEntries(overrides: ModelProviderOverrides | null) {
-  return SupportedProvidersSchema.options.flatMap((provider) => {
-    const override = overrides?.[provider];
-    const entries: Array<{
-      id: string;
-      provider: SupportedProvider;
-      plan?: "personal" | "enterprise";
-      label: string;
-      custom: string | null;
-    }> = [
-      {
-        id: provider,
-        provider,
-        label: builtInProviderLabel(provider),
-        custom: override?.displayName?.trim() || null,
-      },
-    ];
-    if (
-      provider !== "github-copilot" &&
-      providerPlans(provider).includes("personal") &&
-      isPersonalSubscriptionProvider(provider)
-    ) {
-      entries.push({
-        id: `${provider}:personal`,
-        provider,
-        plan: "personal",
-        label: PERSONAL_SUBSCRIPTION_LABELS[provider],
-        custom: override?.plans?.personal?.displayName?.trim() || null,
-      });
-    }
-    if (provider === "github-copilot") {
-      entries.push({
-        id: `${provider}:enterprise`,
-        provider,
-        plan: "enterprise",
-        label: GITHUB_COPILOT_ORGANIZATION_LABEL,
-        custom: override?.plans?.enterprise?.displayName?.trim() || null,
-      });
-    }
-    return entries;
-  });
 }
 
 /**

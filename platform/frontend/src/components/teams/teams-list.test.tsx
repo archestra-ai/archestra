@@ -15,12 +15,10 @@ import { TeamsList } from "./teams-list";
 
 type Team = archestraApiTypes.GetTeamsResponses["200"]["data"][number];
 
-const { mockSetSettingsAction, mockUpdateQueryParams, queryParamsHolder } =
-  vi.hoisted(() => ({
-    mockSetSettingsAction: vi.fn(),
-    mockUpdateQueryParams: vi.fn(),
-    queryParamsHolder: { current: new URLSearchParams() },
-  }));
+const { mockSetSettingsAction, queryParamsHolder } = vi.hoisted(() => ({
+  mockSetSettingsAction: vi.fn(),
+  queryParamsHolder: { current: new URLSearchParams() },
+}));
 
 vi.mock("@/lib/navigation");
 
@@ -28,22 +26,8 @@ vi.mock("@/app/settings/layout", () => ({
   useSetSettingsAction: () => mockSetSettingsAction,
 }));
 
-// The question a confirmation asks, without the dialog machinery.
 vi.mock("@/components/delete-confirm-dialog", () => ({
-  DeleteConfirmDialog: ({
-    open,
-    title,
-    description,
-  }: {
-    open: boolean;
-    title: string;
-    description: React.ReactNode;
-  }) =>
-    open ? (
-      <div role="alertdialog" aria-label={title}>
-        {description}
-      </div>
-    ) : null,
+  DeleteConfirmDialog: () => null,
 }));
 
 vi.mock("@/components/search-input", () => ({
@@ -59,18 +43,12 @@ vi.mock("@/components/ui/data-table", () => ({
     data: Team[];
   }) => {
     const actionsColumn = columns.find((column) => column.id === "actions");
-    const nameColumn = columns.find((column) => column.id === "name");
     const parentColumn = columns.find((column) => column.id === "parent");
     const membersColumn = columns.find((column) => column.id === "members");
     return (
       <div>
         {data.map((team) => (
           <div key={team.id}>
-            {typeof nameColumn?.cell === "function"
-              ? nameColumn.cell({
-                  row: { original: team },
-                } as Parameters<NonNullable<typeof nameColumn.cell>>[0])
-              : null}
             {typeof parentColumn?.cell === "function"
               ? parentColumn.cell({
                   row: { original: team },
@@ -110,9 +88,7 @@ vi.mock("@/components/ui/permission-button", () => ({
 vi.mock("@/components/table-row-actions", () => ({
   TableRowActions: ({
     actions,
-    itemName,
   }: {
-    itemName?: string;
     actions: Array<{
       label: string;
       disabled?: boolean;
@@ -125,8 +101,7 @@ vi.mock("@/components/table-row-actions", () => ({
         <button
           key={action.label}
           type="button"
-          // As the real component names a row's buttons.
-          aria-label={itemName ? `${action.label} ${itemName}` : action.label}
+          aria-label={action.label}
           data-testid={action.testId}
           disabled={action.disabled}
           onClick={action.onClick}
@@ -143,7 +118,7 @@ vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/hooks/use-data-table-query-params", () => ({
   useDataTableQueryParams: () => ({
     searchParams: queryParamsHolder.current,
-    updateQueryParams: mockUpdateQueryParams,
+    updateQueryParams: vi.fn(),
     setFilters: vi.fn(),
     pageIndex: 0,
     pageSize: 10,
@@ -212,7 +187,7 @@ describe("TeamsList", () => {
 
     renderTeamsList();
 
-    const editButton = screen.getByRole("button", { name: "Edit Team A" });
+    const editButton = screen.getByRole("button", { name: "Edit" });
     expect(editButton).toBeEnabled();
 
     fireEvent.click(editButton);
@@ -238,56 +213,6 @@ describe("TeamsList", () => {
       "data-read-only",
       "false",
     );
-  });
-
-  it("says so when the linked team does not exist instead of staying silent", () => {
-    queryParamsHolder.current = new URLSearchParams("team=gone");
-    vi.mocked(useTeam).mockReturnValue({
-      data: null,
-      isSuccess: true,
-    } as unknown as ReturnType<typeof useTeam>);
-
-    renderTeamsList();
-
-    expect(
-      screen.getByText("This team doesn't exist, or was deleted."),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Dismiss" })).toBeEnabled();
-    expect(screen.queryByText(/^Edit dialog for/)).toBeNull();
-  });
-
-  it("dismisses the missing-team notice by dropping the link, keeping the filters", () => {
-    queryParamsHolder.current = new URLSearchParams(
-      "team=gone&section=members&search=plat&page=2",
-    );
-    vi.mocked(useTeam).mockReturnValue({
-      data: null,
-      isSuccess: true,
-    } as unknown as ReturnType<typeof useTeam>);
-
-    renderTeamsList();
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
-
-    // Only what pointed at the team goes; search and page are not named.
-    expect(mockUpdateQueryParams).toHaveBeenCalledTimes(1);
-    expect(mockUpdateQueryParams).toHaveBeenCalledWith({
-      team: null,
-      section: null,
-    });
-  });
-
-  it("shows no missing-team notice while the linked team is still loading", () => {
-    queryParamsHolder.current = new URLSearchParams("team=team-a");
-    vi.mocked(useTeam).mockReturnValue({
-      data: undefined,
-      isSuccess: false,
-    } as unknown as ReturnType<typeof useTeam>);
-
-    renderTeamsList();
-
-    expect(
-      screen.queryByText("This team doesn't exist, or was deleted."),
-    ).toBeNull();
   });
 
   it("shows the member count from memberCount without member arrays", () => {
@@ -349,83 +274,7 @@ describe("TeamsList", () => {
 
     renderTeamsList();
 
-    // Its own row's name, and the parent of "Platform".
-    expect(screen.getAllByText("Product")).toHaveLength(2);
-  });
-
-  it("names the sub-team a deleted team leaves behind, and only when there is one", () => {
-    const parent = makeTeam({ id: "parent", name: "Product" });
-    const child = makeTeam({
-      id: "child",
-      name: "Platform",
-      parentId: parent.id,
-    });
-    vi.mocked(useTeams).mockReturnValue({
-      data: [parent, child],
-      isLoading: false,
-    } as unknown as ReturnType<typeof useTeams>);
-
-    renderTeamsList();
-    fireEvent.click(screen.getByRole("button", { name: "Delete Product" }));
-
-    expect(
-      screen.getByRole("alertdialog", { name: "Delete team" }),
-    ).toHaveTextContent(
-      'Are you sure you want to delete "Product"? Its sub-team "Platform" becomes a top-level team and stops inheriting access through it. This action cannot be undone.',
-    );
-
-    // A team without sub-teams gets the plain question.
-    fireEvent.click(screen.getByRole("button", { name: "Delete Platform" }));
-
-    expect(
-      screen.getByRole("alertdialog", { name: "Delete team" }),
-    ).toHaveTextContent(
-      /^Are you sure you want to delete "Platform"\? This action cannot be undone\.$/,
-    );
-  });
-
-  it("warns about a sub-team the current search hides", () => {
-    const parent = makeTeam({ id: "parent", name: "Product" });
-    const child = makeTeam({
-      id: "child",
-      name: "Platform",
-      parentId: parent.id,
-    });
-    queryParamsHolder.current = new URLSearchParams("search=prod");
-    // The filtered list holds the parent only; the unfiltered one has both.
-    vi.mocked(useTeams).mockImplementation(
-      (params) =>
-        ({
-          data: params?.name ? [parent] : [parent, child],
-          isLoading: false,
-        }) as unknown as ReturnType<typeof useTeams>,
-    );
-
-    renderTeamsList();
-    fireEvent.click(screen.getByRole("button", { name: "Delete Product" }));
-
-    expect(
-      screen.getByRole("alertdialog", { name: "Delete team" }),
-    ).toHaveTextContent('Its sub-team "Platform" becomes a top-level team');
-  });
-
-  it("gives a name too long for its column in full as the cell's title", () => {
-    const longName = "M".repeat(256);
-    const parent = makeTeam({ id: "parent", name: longName });
-    vi.mocked(useTeams).mockReturnValue({
-      data: [
-        parent,
-        makeTeam({ id: "child", name: "Platform", parentId: parent.id }),
-      ],
-      isLoading: false,
-    } as unknown as ReturnType<typeof useTeams>);
-
-    renderTeamsList();
-
-    // The name is cut short with an ellipsis (CSS, which jsdom does not lay
-    // out); the title is how the rest of it is read. Once as the team's own
-    // name, once as the parent of "Platform".
-    expect(screen.getAllByTitle(longName)).toHaveLength(2);
+    expect(screen.getByText("Product")).toBeInTheDocument();
   });
 
   it("keeps edit disabled for regular team members without team update or identity-provider read permission", () => {
@@ -439,7 +288,7 @@ describe("TeamsList", () => {
 
     renderTeamsList();
 
-    expect(screen.getByRole("button", { name: "Edit Team A" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Edit" })).toBeDisabled();
   });
 
   it("offers identity-provider readers a view-only group sync action instead of edit", () => {
@@ -452,10 +301,8 @@ describe("TeamsList", () => {
 
     renderTeamsList();
 
-    expect(screen.queryByRole("button", { name: /^Edit/ })).toBeNull();
-    const viewButton = screen.getByRole("button", {
-      name: "View group sync Team A",
-    });
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    const viewButton = screen.getByRole("button", { name: "View group sync" });
     expect(viewButton).toBeEnabled();
 
     fireEvent.click(viewButton);

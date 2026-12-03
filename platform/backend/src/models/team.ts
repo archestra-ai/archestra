@@ -31,15 +31,7 @@ import type {
 } from "@/types";
 import { ApiError } from "@/types";
 import type { TeamMemberRole } from "@/types/team-role";
-import { assertNameUpdateMatched } from "@/utils/name-conflict";
 import { escapeLikePattern } from "@/utils/sql-search";
-import {
-  keptNameCondition,
-  type NameClaim,
-  releaseNameClaim,
-  syncNameClaimOnInsert,
-  syncNameClaimOnUpdate,
-} from "./_shared/name-claim";
 import AgentLabelModel from "./agent-label";
 import CreatedByModel from "./created-by";
 import TeamLabelModel from "./team-label";
@@ -132,8 +124,6 @@ class TeamModel {
   static async create(
     input: Omit<InsertTeam, "id" | "createdAt" | "updatedAt"> & {
       labels?: LabelWithDetails[];
-      /** From the name check; the team then holds its name against a racing save. */
-      nameClaim?: NameClaim;
     },
   ): Promise<Team> {
     logger.debug(
@@ -167,13 +157,6 @@ class TeamModel {
           }),
         )
         .returning();
-      await syncNameClaimOnInsert(tx, {
-        kind: "team",
-        resourceId: createdTeam.id,
-        organizationId: createdTeam.organizationId,
-        name: createdTeam.name,
-        claim: input.nameClaim,
-      });
 
       // `created_by` alone confers nothing: every team-scoped check reads
       // `team_member`, so without this row the creator cannot see their own
@@ -252,16 +235,6 @@ class TeamModel {
         id: schema.teamsTable.id,
         parentId: schema.teamsTable.parentId,
       })
-      .from(schema.teamsTable)
-      .where(eq(schema.teamsTable.organizationId, organizationId));
-  }
-
-  /** Every team name of an organization, for the uniqueness check on names. */
-  static async listNamesForOrganization(
-    organizationId: string,
-  ): Promise<Array<{ id: string; name: string }>> {
-    return db
-      .select({ id: schema.teamsTable.id, name: schema.teamsTable.name })
       .from(schema.teamsTable)
       .where(eq(schema.teamsTable.organizationId, organizationId));
   }
@@ -432,14 +405,10 @@ class TeamModel {
    */
   static async update(
     id: string,
-    input: UpdateTeam & {
-      labels?: LabelWithDetails[];
-      /** From the name check, when `name` is set. */
-      nameClaim?: NameClaim;
-    },
+    input: UpdateTeam & { labels?: LabelWithDetails[] },
   ): Promise<Team | null> {
     logger.debug({ id, input }, "TeamModel.update: updating team");
-    const { labels, nameClaim, ...columns } = input;
+    const { labels, ...columns } = input;
 
     const updatedTeam = await withDbTransaction(async (tx) => {
       const [team] = await tx
@@ -448,27 +417,11 @@ class TeamModel {
           ...columns,
           updatedAt: new Date(),
         })
-        .where(
-          and(
-            eq(schema.teamsTable.id, id),
-            keptNameCondition(schema.teamsTable.name, nameClaim),
-          ),
-        )
+        .where(eq(schema.teamsTable.id, id))
         .returning();
-      assertNameUpdateMatched(team, typeof nameClaim === "object");
 
       if (!team) {
         return null;
-      }
-
-      if (columns.name !== undefined) {
-        await syncNameClaimOnUpdate(tx, {
-          kind: "team",
-          resourceId: team.id,
-          organizationId: team.organizationId,
-          name: team.name,
-          claim: nameClaim,
-        });
       }
 
       // Only touch labels when the caller explicitly provided them, so a PUT
@@ -506,16 +459,11 @@ class TeamModel {
    */
   static async delete(id: string): Promise<boolean> {
     logger.debug({ id }, "TeamModel.delete: deleting team");
-    const deleted = await withDbTransaction(async (tx) => {
-      const rows = await tx
-        .delete(schema.teamsTable)
-        .where(eq(schema.teamsTable.id, id))
-        .returning({ id: schema.teamsTable.id });
-      if (rows.length > 0) {
-        await releaseNameClaim(tx, { kind: "team", resourceId: id });
-      }
-      return rows.length > 0;
-    });
+    const rows = await db
+      .delete(schema.teamsTable)
+      .where(eq(schema.teamsTable.id, id))
+      .returning({ id: schema.teamsTable.id });
+    const deleted = rows.length > 0;
     logger.debug({ id, deleted }, "TeamModel.delete: completed");
     return deleted;
   }

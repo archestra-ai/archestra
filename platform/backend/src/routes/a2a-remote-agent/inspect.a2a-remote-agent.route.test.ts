@@ -1,3 +1,5 @@
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, test } from "@/test";
 import { useRouteTestApp } from "@/test/route-test-app";
 import a2aRemoteAgentRoutes from "./a2a-remote-agent.routes";
@@ -428,6 +430,33 @@ describe("POST /api/a2a/remote-agents/inspect", () => {
     expect(response.statusCode).toBe(400);
     expect(JSON.stringify(response.json())).toContain(
       "A saved outbound A2A agent is required when reusing a credential",
+    );
+  });
+
+  test("refuses an Agent Card that is not a JSON object", async () => {
+    const server: Server = createServer((_request, response) => {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end("null");
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    closeFixture = () =>
+      new Promise<void>((resolve) => server.close(() => resolve()));
+    const { port } = server.address() as AddressInfo;
+
+    const response = await ctx.app.inject({
+      method: "POST",
+      url: "/api/a2a/remote-agents/inspect",
+      payload: {
+        source: { type: "well_known", url: `http://127.0.0.1:${port}` },
+        auth: { type: "none" },
+      },
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(JSON.stringify(response.json())).toContain(
+      "The Agent Card must be a JSON object",
     );
   });
 

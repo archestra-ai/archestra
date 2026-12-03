@@ -18,7 +18,7 @@ RUN apt-get update -qq \
 
 # Upstream gh 2.103.2 and 2.103.3 embed x/net 0.60.0 (CVE-2026-78661).
 # Rebuild the existing CLI release with the fixed module until upstream ships it.
-FROM golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea AS gh-build
+FROM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS gh-build
 WORKDIR /src
 RUN curl -fsSL --retry 3 \
       https://codeload.github.com/cli/cli/tar.gz/4f2cfe92e3499f8581bf39db77e0a1431fa7b55c \
@@ -26,7 +26,7 @@ RUN curl -fsSL --retry 3 \
  && echo '0eda9a553f1e191d7d63214dd1373f184a8f922b221387af510e63252c1d5419  /tmp/gh-source.tar.gz' | sha256sum -c - \
  && tar -xzf /tmp/gh-source.tar.gz --strip-components=1 \
  && rm /tmp/gh-source.tar.gz \
- && go get golang.org/x/net@v0.62.0 \
+ && go get golang.org/x/net@v0.63.0 \
  && go mod verify \
  && CGO_ENABLED=0 go build -trimpath \
       -ldflags='-s -w -X github.com/cli/cli/v2/internal/build.Version=2.103.2 -X github.com/cli/cli/v2/internal/build.Date=2026-10-23' \
@@ -36,15 +36,16 @@ RUN curl -fsSL --retry 3 \
  && /out/gh api --help >/dev/null \
  && /out/gh auth git-credential --help >/dev/null
 
-FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS agent-base
+FROM node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS agent-base
 
-# Require fixed apt, OpenSSL and Cyrus SASL packages and refresh cached apt layers.
+# Require fixed apt, OpenSSL, Cyrus SASL, PAM and zlib packages and refresh cached apt layers.
 # CVE-2026-109518 (apt), CVE-2026-84782 (OpenSSL), CVE-2026-107161 (Cyrus SASL).
 RUN apt-get update -qq \
  && apt-get install -y --no-install-recommends \
       apt libapt-pkg6.0 build-essential ca-certificates curl ffmpeg fonts-dejavu-core git jq less \
+      libpam0g libpam-modules libpam-modules-bin libpam-runtime \
       libsasl2-2 libsasl2-modules-db libssl-dev libssl3 \
-      openssh-client openssl pkg-config procps python3 python3-venv ripgrep tmux \
+      openssh-client openssl pkg-config procps python3 python3-venv ripgrep tmux zlib1g \
  && for package in apt libapt-pkg6.0; do \
       dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '2.6.2' || exit 1; \
     done \
@@ -54,6 +55,10 @@ RUN apt-get update -qq \
  && for package in libsasl2-2 libsasl2-modules-db; do \
       dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '2.1.28+dfsg-10+deb12u1' || exit 1; \
     done \
+ && for package in libpam0g libpam-modules libpam-modules-bin libpam-runtime; do \
+      dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '1.5.2-6+deb12u3' || exit 1; \
+    done \
+ && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' zlib1g)" ge '1:1.2.13.dfsg-1+deb12u1' \
  && rm -rf /var/lib/apt/lists/*
 
 # A local PostgreSQL with pgvector for projects that need a database. Debian's
@@ -256,7 +261,7 @@ RUN python3 -m venv /opt/hermes \
  && /opt/hermes/bin/pip install --no-cache-dir 'hermes-agent[mcp]==0.19.0' \
  && /opt/hermes/bin/pip install --no-cache-dir \
       Pillow==13.0.0 PyJWT==2.14.0 certifi==2026.10.19 \
-      cryptography==50.0.0 mcp==1.28.1 starlette==1.3.1 \
+      cryptography==50.0.0 mcp==1.30.0 starlette==1.3.1 \
       jaraco-context==6.1.0 wheel==0.46.2 \
  && HERMES_SITE_PACKAGES=$(/opt/hermes/bin/python -c 'import site; print(site.getsitepackages()[0])') \
  && printf '%s\n' docker > "${HERMES_SITE_PACKAGES}/.install_method" \

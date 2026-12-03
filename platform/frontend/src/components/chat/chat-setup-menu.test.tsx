@@ -11,6 +11,8 @@ const {
   readiness,
   mutateConversation,
   hiddenProviders,
+  hiddenPersonalSubscriptions,
+  subscriptionNames,
   navigate,
 } = vi.hoisted(() => ({
   agents: [
@@ -67,6 +69,8 @@ const {
     },
   ],
   hiddenProviders: new Set<string>(),
+  hiddenPersonalSubscriptions: new Set<string>(),
+  subscriptionNames: new Map<string, string>(),
   keys: [
     {
       id: "key-org",
@@ -133,6 +137,20 @@ vi.mock("@/lib/integration-overrides", () => ({
   useModelProviderCatalog: () => ({
     label: (provider: string) => (provider === "vllm" ? "vLLM" : provider),
     isHidden: (provider: string) => hiddenProviders.has(provider),
+    isKeyHidden: (key: {
+      provider: string;
+      plan?: string | null;
+      subscriptionKind?: string | null;
+    }) =>
+      hiddenProviders.has(key.provider) ||
+      (Boolean(key.subscriptionKind || key.plan === "personal") &&
+        hiddenPersonalSubscriptions.has(key.provider)),
+    canAddKey: (provider: string) => !hiddenProviders.has(provider),
+    canAddPersonalSubscription: (provider: string) =>
+      !hiddenProviders.has(provider) &&
+      !hiddenPersonalSubscriptions.has(provider),
+    personalSubscriptionLabel: (provider: string, fallback?: string) =>
+      subscriptionNames.get(provider) ?? fallback ?? provider,
   }),
 }));
 
@@ -150,6 +168,8 @@ beforeAll(() => {
 beforeEach(() => {
   keys.splice(0, keys.length, ...originalKeys);
   hiddenProviders.clear();
+  hiddenPersonalSubscriptions.clear();
+  subscriptionNames.clear();
   navigate.mockClear();
   readiness.splice(0);
   mutateConversation.mockReset();
@@ -301,6 +321,18 @@ describe("ChatSetupMenu", () => {
     ).toBeInTheDocument();
   });
 
+  it("omits a sign-in for a personal subscription that is turned off, and names one the organization renamed", async () => {
+    hiddenPersonalSubscriptions.add("openai");
+    subscriptionNames.set("xai", "Company Grok");
+    const user = userEvent.setup();
+    renderMenu();
+    await user.click(screen.getByRole("tab", { name: /^Key:/ }));
+
+    expect(screen.queryByText("ChatGPT Subscription")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("option", { name: /Company Grok/ }),
+    ).toBeInTheDocument();
+  });
   it("lets the footer keep its own Enter key without selecting the highlighted credential", async () => {
     const user = userEvent.setup();
     const props = renderMenu();
@@ -373,6 +405,85 @@ describe("ChatSetupMenu", () => {
     expect(
       screen.getAllByRole("radiogroup", { name: "Reasoning effort" }),
     ).toHaveLength(1);
+  });
+});
+
+describe("ChatSetupMenu behind one form field", () => {
+  const formProps: Partial<ChatSetupMenuProps> = {
+    conversationId: undefined,
+    agentId: null,
+    onAgentChange: undefined,
+    onProviderChange: undefined,
+    suppressAutoSelect: true,
+  };
+
+  it("lists only keys, only the caller's, offers no sign-in, and closes on a choice", async () => {
+    const user = userEvent.setup();
+    const onApiKeyChange = vi.fn();
+    const props = renderMenu({
+      ...formProps,
+      onApiKeyChange,
+      only: "key",
+      keyFilter: (key) => key.scope === "team",
+      keyNote: "1 other is hidden.",
+    });
+
+    // One setting, so no tabs and no way to the models from here.
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("option", { name: /Qwen3 32B/ }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /Team vLLM/ })).toBeVisible();
+    expect(
+      screen.queryByRole("option", { name: /Org vLLM/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Personal subscriptions"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("1 other is hidden.")).toBeVisible();
+    expect(screen.getByPlaceholderText("Search keys…")).toBeVisible();
+
+    await user.click(screen.getByRole("option", { name: /Team vLLM/ }));
+    expect(onApiKeyChange).toHaveBeenCalledWith("key-team");
+    expect(props.close).toHaveBeenCalledOnce();
+  });
+
+  it("adds a key from the key list, even while it is empty", async () => {
+    const user = userEvent.setup();
+    const onAddKey = vi.fn();
+    const props = renderMenu({
+      ...formProps,
+      apiKeyId: null,
+      only: "key",
+      keyFilter: () => false,
+      onAddKey,
+    });
+
+    expect(screen.queryByRole("option")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Add a key" }));
+    expect(onAddKey).toHaveBeenCalledOnce();
+    expect(props.close).toHaveBeenCalledOnce();
+  });
+
+  it("lists only models, and only those that pass the caller's filter", async () => {
+    const user = userEvent.setup();
+    const props = renderMenu({
+      ...formProps,
+      apiKeyId: "key-team",
+      only: "model",
+      modelFilter: (model) => model.dbId === "model-plain",
+    });
+
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("option", { name: /Team vLLM/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("option", { name: /Qwen3 32B/ }),
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole("option", { name: /Llama 3 8B/ }));
+    expect(props.onModelChange).toHaveBeenCalledWith("model-plain");
+    expect(props.close).toHaveBeenCalledOnce();
   });
 });
 

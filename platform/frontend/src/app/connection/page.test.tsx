@@ -12,6 +12,7 @@ import {
   fireEvent,
   render as rtlRender,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -31,7 +32,10 @@ import {
 } from "vitest";
 import { useDefaultMcpGateway, useProfile } from "@/lib/agent.query";
 import { useAgentOptionsByIds } from "@/lib/agent-options.query";
-import { useHasPermissions } from "@/lib/auth/auth.query";
+import {
+  useHasPermissions,
+  useScopedCapabilities,
+} from "@/lib/auth/auth.query";
 import { useConfig } from "@/lib/config/config.query";
 import { postConnected } from "@/lib/connect-signal";
 import { useGuardrailsDeployment } from "@/lib/guardrails-deployment.query";
@@ -1404,6 +1408,17 @@ describe("ConnectPage plugins", () => {
     vi.mocked(useHasPermissions).mockReturnValue({
       data: true,
     } as ReturnType<typeof useHasPermissions>);
+    vi.mocked(useScopedCapabilities).mockReturnValue({
+      data: [
+        {
+          organizationId: "org-1",
+          resource: "plugin",
+          scope: "*",
+          action: "use",
+        },
+      ],
+      isPending: false,
+    } as unknown as ReturnType<typeof useScopedCapabilities>);
     vi.mocked(useConfig).mockReturnValue({
       data: { features: { plugins: true } },
     } as unknown as ReturnType<typeof useConfig>);
@@ -1577,10 +1592,14 @@ describe("ConnectPage after copying the command", () => {
     userEvent.click(screen.getByRole("button", { name: /^(Copy|Copied)$/ }));
   const status = () =>
     screen.queryByRole("region", { name: "Connection status" });
-  const approveElsewhere = async () => {
-    postConnected();
-    await screen.findByText(/^Connected\./);
-  };
+  // The page starts to listen in an effect, a moment after the copy that
+  // makes it wait. An approval sent before then is lost, so send it until
+  // the page has heard one.
+  const approveElsewhere = () =>
+    waitFor(() => {
+      postConnected();
+      expect(screen.getByText(/^Connected\./)).toBeVisible();
+    });
 
   it("waits for approval once the command is copied, then offers the welcome prompt", async () => {
     show(["cursor"]);

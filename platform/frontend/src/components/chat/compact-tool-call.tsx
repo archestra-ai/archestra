@@ -2,6 +2,7 @@
 
 import {
   ARCHESTRA_MCP_CATALOG_ID,
+  type ArchestraToolShortName,
   extractMcpExecutedAs,
   parseFullToolName,
   TOOL_GET_REMEDY_PLANS_SHORT_NAME,
@@ -10,11 +11,11 @@ import {
 } from "@archestra/shared";
 import type { DynamicToolUIPart, ToolUIPart } from "ai";
 import { BotIcon, CheckCircleIcon, ClockIcon, WebhookIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  SectionLabel,
   Tool,
   ToolContent,
-  ToolErrorDetails,
   ToolHeader,
   ToolInput,
   ToolOutput,
@@ -30,9 +31,11 @@ import {
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { useSession } from "@/lib/auth/auth.query";
 import {
+  type CompactToolState,
   getCompactToolState,
   getHumanRulingDisplay,
   getToolHeaderState,
+  hasToolRequest,
 } from "@/lib/chat/chat-tools-display.utils";
 import { useArchestraMcpIdentity } from "@/lib/mcp/archestra-mcp-server";
 import { cn } from "@/lib/utils/tailwind";
@@ -43,6 +46,7 @@ import {
 } from "./battery-credentials-tool";
 import {
   type AppEntryRender,
+  getApprovalToolDisplay,
   getToolCardTitle,
   resolveAppEntryRender,
   resolveRunToolTargetName,
@@ -59,15 +63,20 @@ import {
   getOpenAppaSaveResult,
   isOpenAppaPolicyChange,
   isOpenAppaPreview,
-  OpenAppaPolicyArguments,
   OpenAppaPolicyChange,
   OpenAppaPolicyCompletion,
   OpenAppaValidationCompletion,
 } from "./openappa-policy-change";
 import { isPolicyChangeTool } from "./openappa-policy-change.utils";
 import {
+  collectRemedyTargetsFromCalls,
+  linearizeGuardedCalls,
+  useRemedyTargetsContext,
+} from "./openappa-remedy-target";
+import {
   PreviewedChangeReview,
   proposalApprovalText,
+  usePinnedPreviewToolCallIds,
   usePreviewedChange,
 } from "./previewed-policy-change";
 import { withoutProxyTransportArguments } from "./proxy-transport-arguments";
@@ -146,7 +155,7 @@ function CompactCircle({
 }: {
   toolName: string;
   toolCallId?: string;
-  state: "running" | "completed" | "error" | "denied";
+  state: CompactToolState;
   /** Displays specific status text, such as a user review decision. */
   stateLabel?: string;
   isExpanded: boolean;
@@ -158,23 +167,39 @@ function CompactCircle({
   // A call that detached into a background task reads as running, but is worth
   // distinguishing: it is no longer bounded by the usual wait, and it can be
   // cancelled from the expanded card.
-  const { task } = useMcpTaskFor(toolCallId);
-  const isBackground = task?.status === "working" && state === "running";
+  const { task, isQueued: waitsForItsTurn } = useMcpTaskFor(toolCallId);
+  // A call a background task still runs outlives its turn, so the turn's end
+  // does not make it a stopped call.
+  const isWorkingTask =
+    task?.status === "working" &&
+    (state === "running" || state === "cancelled");
   // A cancelled task still reports a tool result, so the underlying state
   // reads as completed. It wasn't — the user stopped it.
-  const isCancelled = task?.status === "cancelled";
+  const isCancelled =
+    task?.status === "cancelled" || (state === "cancelled" && !isWorkingTask);
+  // A server runs a few calls at a time. The rest of a batch waits, and must
+  // not read as running while it does. A waiting call can become a background
+  // task before it starts (the task's clock covers the wait): it still waits.
+  const isQueued = waitsForItsTurn && state === "running";
+  const isBackground = isWorkingTask && !isQueued;
   const elapsed = useElapsedSince(task?.startedAt ?? 0, Boolean(isBackground));
-  const stateSuffix = isBackground
-    ? " (running in the background)"
-    : stateLabel
-      ? ` (${stateLabel.toLowerCase()})`
-      : state === "running"
-        ? " (running)"
-        : state === "error"
-          ? " (error)"
-          : state === "denied"
-            ? " (denied)"
-            : "";
+  const stateSuffix = isCancelled
+    ? " (cancelled)"
+    : isBackground
+      ? " (running in the background)"
+      : isQueued
+        ? " (queued)"
+        : stateLabel
+          ? ` (${stateLabel.toLowerCase()})`
+          : state === "approval-requested"
+            ? " (approval required)"
+            : state === "running"
+              ? " (running)"
+              : state === "error"
+                ? " (error)"
+                : state === "denied"
+                  ? " (denied)"
+                  : "";
   const label =
     getToolCardTitle(toolName) ??
     parseFullToolName(toolName).toolName.replace(/_/g, " ");
@@ -211,12 +236,17 @@ function CompactCircle({
                 isCancelled && "bg-muted-foreground",
                 !isCancelled && state === "completed" && "bg-green-500",
                 !isCancelled &&
+                  state === "approval-requested" &&
+                  "bg-amber-500 animate-pulse",
+                !isCancelled && isBackground && "bg-amber-500 animate-pulse",
+                !isCancelled && isQueued && "bg-blue-500/40",
+                !isCancelled &&
+                  !isBackground &&
+                  !isQueued &&
                   state === "running" &&
-                  (isBackground
-                    ? "bg-amber-500 animate-pulse"
-                    : "bg-blue-500 animate-pulse"),
-                state === "error" && "bg-destructive",
-                state === "denied" && "bg-orange-500",
+                  "bg-blue-500 animate-pulse",
+                !isCancelled && state === "error" && "bg-destructive",
+                !isCancelled && state === "denied" && "bg-orange-500",
               )}
             />
           </UnstyledButton>
@@ -227,8 +257,12 @@ function CompactCircle({
             <span>{" (cancelled)"}</span>
           ) : isBackground ? (
             <span>{` (running in the background · ${formatElapsed(elapsed)})`}</span>
+          ) : isQueued ? (
+            <span>{" (queued)"}</span>
           ) : stateLabel ? (
             <span>{` (${stateLabel.toLowerCase()})`}</span>
+          ) : state === "approval-requested" ? (
+            <span>{" (approval required)"}</span>
           ) : state === "running" ? (
             <span>{" (running)"}</span>
           ) : state === "error" ? (
@@ -254,7 +288,7 @@ function ToolCallSkillPill({
 }: {
   toolName: string;
   skillName: string | null;
-  state: "running" | "completed" | "error" | "denied";
+  state: CompactToolState;
 }) {
   const display = getSkillPillDisplay(skillName);
   const tooltipLabel = (() => {
@@ -262,6 +296,8 @@ function ToolCallSkillPill({
     const target = display.source
       ? `${display.name} from ${display.source}`
       : display.name;
+    if (state === "approval-requested")
+      return `Approval required for ${target}`;
     if (state === "running") return `Loading ${target}`;
     if (state === "error") return `Failed to load ${target}`;
     if (state === "denied") return `Access denied for ${target}`;
@@ -277,11 +313,14 @@ function ToolCallSkillPill({
       tabIndex={display.source ? 0 : undefined}
       showNativeTitle={false}
     >
-      {state === "running" || state === "error" ? (
+      {state === "running" ||
+      state === "approval-requested" ||
+      state === "error" ? (
         <span
           className={cn(
             "absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full border-2 border-background",
             state === "running" && "bg-blue-500 animate-pulse",
+            state === "approval-requested" && "bg-amber-500 animate-pulse",
             state === "error" && "bg-destructive",
           )}
         />
@@ -368,34 +407,16 @@ function HookCircle({
   );
 }
 
-export function CompactToolGroup({
-  tools,
-  toolIconMap,
-  canExpandToolCalls = true,
-  onToolApprovalResponse,
-  appContext,
-}: {
-  tools: CompactEntry[];
-  toolIconMap?: ToolIconMap;
-  canExpandToolCalls?: boolean;
-  onToolApprovalResponse?: (params: {
-    id: string;
-    approved: boolean;
-    reason?: string;
-  }) => void;
-  appContext?: CompactAppContext;
-}) {
-  const [expandedKey, setExpandedKey] = useState<string | null>(null);
-  const { isToolName, getToolShortName } = useArchestraMcpIdentity();
-  const { isAppOpen, toggleAppOpen, portalTarget } = useApps();
-  // The latest proposed or saved Guardrails change opens its circle once, so
-  // the diff or the save result shows without a click; a circle the user
-  // picked is left alone. It opens for every reader, also one who cannot
-  // open tool calls: a change the person is asked to approve is theirs to
-  // see, not a detail of how the agent worked.
-  const userToggledRef = useRef(false);
-  const autoOpenedRef = useRef(new Set<string>());
-  const policyChangeKey = tools.findLast((entry) => {
+/**
+ * Finds the key of the latest Guardrails policy preview or save entry across a
+ * sequence of compact entries, so only the newest one in a message auto-opens.
+ */
+export function findLatestPolicyChangeKey(params: {
+  entries: ReadonlyArray<CompactEntry>;
+  getToolShortName: (toolName: string) => ArchestraToolShortName | null;
+}): string | undefined {
+  const { entries, getToolShortName } = params;
+  return entries.findLast((entry) => {
     if (entry.kind === "hook") return false;
     const shortName = getToolShortName(
       resolveRunToolTargetName(entry.part, entry.toolName, {
@@ -409,15 +430,154 @@ export function CompactToolGroup({
         isOpenAppaPreview({ shortName, output, input: entry.part.input }))
     );
   })?.key;
+}
+
+export function CompactToolGroup({
+  tools,
+  toolIconMap,
+  canExpandToolCalls = true,
+  onToolApprovalResponse,
+  appContext,
+  turnActive = false,
+  autoOpenPolicyKey,
+  renderAuthCard,
+  onBeforeToggle,
+}: {
+  tools: CompactEntry[];
+  /** The row's turn is still running: a call without a result is running. */
+  turnActive?: boolean;
+  toolIconMap?: ToolIconMap;
+  canExpandToolCalls?: boolean;
+  onToolApprovalResponse?: (params: {
+    id: string;
+    approved: boolean;
+    reason?: string;
+  }) => void;
+  appContext?: CompactAppContext;
+  /**
+   * Message-wide key of the latest policy preview/save entry that should
+   * auto-open. When omitted, defaults to the latest policy change in this row.
+   */
+  autoOpenPolicyKey?: string | null;
+  /**
+   * Renders an inline authentication card directly under the circle row when a
+   * tool call requires user action.
+   */
+  renderAuthCard?: (params: {
+    toolName: string;
+    part: ToolUIPart | DynamicToolUIPart;
+    toolResultPart: ToolUIPart | DynamicToolUIPart | null;
+    errorText: string | undefined;
+  }) => React.ReactNode;
+  /**
+   * Called when a circle is clicked, before its card opens or closes. The
+   * chat uses it to stop following its own bottom, so the row stays put.
+   */
+  onBeforeToggle?: () => void;
+}) {
+  const [expandedKey, setExpandedKey] = useState<string | null>(null);
+  const [dismissedApprovalKeys, setDismissedApprovalKeys] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
+  const [dismissedPinnedPreviewKeys, setDismissedPinnedPreviewKeys] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
+  const { isToolName, getToolShortName } = useArchestraMcpIdentity();
+  const { isAppOpen, toggleAppOpen, portalTarget } = useApps();
+  const pinnedPreviewToolCallIds = usePinnedPreviewToolCallIds();
+  // The latest proposed or saved Guardrails change opens its circle once, so
+  // the diff or the save result shows without a click; a circle the user
+  // picked is left alone. It opens for every reader, also one who cannot
+  // open tool calls: a change the person is asked to approve is theirs to
+  // see, not a detail of how the agent worked.
+  const userToggledRef = useRef(false);
+  const autoOpenedRef = useRef(new Set<string>());
+  const remedyContext = useRemedyTargetsContext();
+  const localRemedyTargets = useMemo(
+    () =>
+      collectRemedyTargetsFromCalls(
+        tools.flatMap((entry) => (entry.kind === "hook" ? [] : [entry])),
+        getToolShortName,
+      ),
+    [tools, getToolShortName],
+  );
+  const remedyTargets = remedyContext ?? localRemedyTargets;
+  const policyChangeKey =
+    autoOpenPolicyKey !== undefined
+      ? autoOpenPolicyKey &&
+        tools.some((entry) => entry.key === autoOpenPolicyKey)
+        ? autoOpenPolicyKey
+        : undefined
+      : findLatestPolicyChangeKey({ entries: tools, getToolShortName });
   useEffect(() => {
-    if (!policyChangeKey || autoOpenedRef.current.has(policyChangeKey)) return;
+    if (!policyChangeKey) {
+      if (autoOpenPolicyKey !== undefined && !userToggledRef.current) {
+        setExpandedKey((prev) =>
+          prev && autoOpenedRef.current.has(prev) ? null : prev,
+        );
+      }
+      return;
+    }
+    if (autoOpenedRef.current.has(policyChangeKey)) return;
     autoOpenedRef.current.add(policyChangeKey);
     if (!userToggledRef.current) setExpandedKey(policyChangeKey);
-  }, [policyChangeKey]);
+  }, [policyChangeKey, autoOpenPolicyKey]);
+
+  // Tool calls waiting on user approval stay open directly under their circles,
+  // even alongside an auto-opened policy diff preview in the same row and even
+  // for viewers who cannot expand ordinary tool calls.
+  const approvalPendingKeys = new Set(
+    tools.filter(isApprovalPendingEntry).map((entry) => entry.key),
+  );
+  // Previews still referenced by an unresolved proposal ("The change previewed
+  // above") stay open even when a newer preview arrives in this or a later row.
+  const pinnedPreviewKeys = new Set(
+    tools
+      .filter(
+        (entry) =>
+          entry.kind !== "hook" &&
+          entry.part.toolCallId !== undefined &&
+          pinnedPreviewToolCallIds.has(entry.part.toolCallId),
+      )
+      .map((entry) => entry.key),
+  );
+
+  const isEntryExpanded = (key: string) =>
+    approvalPendingKeys.has(key)
+      ? !dismissedApprovalKeys.has(key)
+      : pinnedPreviewKeys.has(key)
+        ? !dismissedPinnedPreviewKeys.has(key)
+        : expandedKey === key;
 
   const handleToggle = (key: string) => {
+    onBeforeToggle?.();
+    if (approvalPendingKeys.has(key)) {
+      setDismissedApprovalKeys((prev) => {
+        const next = new Set(prev);
+        if (next.has(key)) {
+          next.delete(key);
+        } else {
+          next.add(key);
+        }
+        return next;
+      });
+      return;
+    }
     if (!canExpandToolCalls) return;
     userToggledRef.current = true;
+    if (pinnedPreviewKeys.has(key)) {
+      setDismissedPinnedPreviewKeys((prev) => {
+        const next = new Set(prev);
+        if (next.has(key)) {
+          next.delete(key);
+        } else {
+          next.add(key);
+        }
+        return next;
+      });
+      setExpandedKey((prev) => (prev === key ? null : prev));
+      return;
+    }
     // Expanding a tool card collapses any inline app open in this row — the
     // mirror of an app pill collapsing an expanded tool card, so only one
     // thing unfolds under the row at a time. Panel-hosted apps are untouched
@@ -435,8 +595,6 @@ export function CompactToolGroup({
     }
     setExpandedKey((prev) => (prev === key ? null : key));
   };
-
-  const expandedEntry = tools.find((t) => t.key === expandedKey);
 
   // Resolve each app entry's render once: the pill needs the app identity, the
   // content below the row needs the full mount props. A `null` render (e.g. a
@@ -457,6 +615,33 @@ export function CompactToolGroup({
     }
   }
 
+  const orderedTools = linearizeGuardedCalls(
+    tools,
+    (entry) => {
+      if (entry.kind === "hook") return undefined;
+      if (entry.kind === "app" && appRenders.has(entry.key)) return undefined;
+      return entry.part.toolCallId;
+    },
+    remedyTargets,
+  );
+
+  const openEntries = orderedTools.filter((entry) =>
+    isEntryExpanded(entry.key),
+  );
+
+  const authCards = renderAuthCard
+    ? orderedTools.flatMap((entry) => {
+        if (entry.kind === "hook") return [];
+        const card = renderAuthCard({
+          toolName: entry.toolName,
+          part: entry.part,
+          toolResultPart: entry.toolResultPart,
+          errorText: entry.errorText,
+        });
+        return card ? [{ key: entry.key, card }] : [];
+      })
+    : [];
+
   const circleIconProps = (displayToolName: string) => {
     const iconInfo = toolIconMap?.get(displayToolName);
     return {
@@ -470,13 +655,17 @@ export function CompactToolGroup({
   return (
     <div className="mb-4">
       <div className="flex flex-wrap gap-1.5 items-center">
-        {tools.map((entry) => {
+        {orderedTools.map((entry) => {
+          const entryExpanded = isEntryExpanded(entry.key);
+          const entryExpandable =
+            canExpandToolCalls || approvalPendingKeys.has(entry.key);
+
           if (entry.kind === "hook") {
             return (
               <HookCircle
                 key={entry.key}
                 data={entry.data}
-                isExpanded={expandedKey === entry.key}
+                isExpanded={entryExpanded}
                 isExpandable={canExpandToolCalls}
                 onClick={() => handleToggle(entry.key)}
               />
@@ -485,6 +674,7 @@ export function CompactToolGroup({
           const state = getCompactToolState({
             part: entry.part,
             toolResultPart: entry.toolResultPart,
+            turnActive,
           });
           if (entry.kind === "app") {
             const render = appRenders.get(entry.key);
@@ -503,8 +693,8 @@ export function CompactToolGroup({
                   toolName={displayToolName}
                   toolCallId={entry.part.toolCallId}
                   state={state}
-                  isExpanded={expandedKey === entry.key}
-                  isExpandable={canExpandToolCalls}
+                  isExpanded={entryExpanded}
+                  isExpandable={entryExpandable}
                   onClick={() => handleToggle(entry.key)}
                   {...iconProps}
                 />
@@ -527,7 +717,10 @@ export function CompactToolGroup({
               />
             );
           }
-          if (getToolShortName(entry.toolName) === TOOL_LOAD_SKILL_SHORT_NAME) {
+          if (
+            getToolShortName(entry.toolName) === TOOL_LOAD_SKILL_SHORT_NAME &&
+            state !== "approval-requested"
+          ) {
             const input = (entry.part.input ?? {}) as {
               name?: unknown;
               path?: unknown;
@@ -557,12 +750,20 @@ export function CompactToolGroup({
           }
           // A run_tool dispatch belongs visually to its *target* tool: unwrap
           // so the circle shows the underlying MCP server's icon (and tooltip
-          // name) instead of the generic Archestra built-in icon.
-          const displayToolName = resolveRunToolTargetName(
-            entry.part,
-            entry.toolName,
-            { getToolShortName },
-          );
+          // name) instead of the generic Archestra built-in icon. Approval
+          // prompts also fall back to the raw short name so branded prefixes
+          // unwrap before identity data resolves.
+          const displayToolName =
+            state === "approval-requested"
+              ? getApprovalToolDisplay({
+                  toolName: entry.toolName,
+                  input: entry.part.input,
+                  isApprovalRequested: true,
+                  getToolShortName,
+                }).toolName
+              : resolveRunToolTargetName(entry.part, entry.toolName, {
+                  getToolShortName,
+                });
           const iconInfo = toolIconMap?.get(displayToolName);
           const fallbackCatalogId =
             iconInfo?.catalogId ??
@@ -581,8 +782,8 @@ export function CompactToolGroup({
                   toolResultPart: entry.toolResultPart,
                 })?.label
               }
-              isExpanded={expandedKey === entry.key}
-              isExpandable={canExpandToolCalls}
+              isExpanded={entryExpanded}
+              isExpandable={entryExpandable}
               onClick={() => handleToggle(entry.key)}
               icon={iconInfo?.icon}
               catalogId={fallbackCatalogId}
@@ -630,15 +831,31 @@ export function CompactToolGroup({
           />
         );
       })}
-      {expandedEntry && (
-        <div className="mt-2">
-          {expandedEntry.kind === "hook" ? (
-            <HookRunChip data={expandedEntry.data} defaultOpen />
-          ) : (
-            <ExpandedToolCard
-              tool={expandedEntry}
-              onToolApprovalResponse={onToolApprovalResponse}
-            />
+      {authCards.length > 0 && (
+        <div className="mt-2 flex flex-col gap-2">
+          {authCards.map(({ key, card }) => (
+            <div key={key}>{card}</div>
+          ))}
+        </div>
+      )}
+      {openEntries.length > 0 && (
+        <div className="mt-2 flex flex-col gap-2">
+          {openEntries.map((entry) =>
+            entry.kind === "hook" ? (
+              <HookRunChip
+                key={entry.key}
+                data={entry.data}
+                defaultOpen
+                className="mb-0"
+              />
+            ) : (
+              <ExpandedToolCard
+                key={entry.key}
+                tool={entry}
+                turnActive={turnActive}
+                onToolApprovalResponse={onToolApprovalResponse}
+              />
+            ),
           )}
         </div>
       )}
@@ -677,6 +894,7 @@ export function CompactToolGroup({
                 toolDetails={
                   <ExpandedToolCard
                     tool={entry}
+                    turnActive={turnActive}
                     onToolApprovalResponse={onToolApprovalResponse}
                   />
                 }
@@ -689,11 +907,20 @@ export function CompactToolGroup({
   );
 }
 
+/** Whether an entry is waiting on a user approval decision. */
+function isApprovalPendingEntry(entry: CompactEntry): boolean {
+  if (entry.kind === "hook") return false;
+  return !entry.toolResultPart && entry.part.state === "approval-requested";
+}
+
 function ExpandedToolCard({
   tool,
+  turnActive,
   onToolApprovalResponse,
 }: {
   tool: CompactToolEntry | CompactAppEntry;
+  /** The call's turn is still running. */
+  turnActive: boolean;
   onToolApprovalResponse?: (params: {
     id: string;
     approved: boolean;
@@ -707,7 +934,17 @@ function ExpandedToolCard({
     task,
     cancel: cancelTask,
     isCancelling: isCancellingTask,
+    isQueued,
   } = useMcpTaskFor(part.toolCallId);
+  const isApprovalRequested = part.state === "approval-requested";
+  const approvalDisplay = getApprovalToolDisplay({
+    toolName,
+    input: part.input,
+    isApprovalRequested,
+    getToolShortName,
+  });
+  const displayToolName = approvalDisplay.toolName;
+  const displayShortName = getToolShortName(displayToolName);
   const toolShortName = getToolShortName(toolName);
   const policyOutput = toolResultPart?.output ?? part.output;
   const resolvedPolicyToolName = resolveRunToolTargetName(part, toolName, {
@@ -736,25 +973,25 @@ function ExpandedToolCard({
   const previewedChange =
     previewed && !saveResult && !policyChange && !errorText ? previewed : null;
   const input = withoutProxyTransportArguments({
-    toolName,
-    shortName: toolShortName,
+    toolName: displayToolName,
+    shortName: displayShortName,
     input:
       toolShortName === TOOL_GET_REMEDY_PLANS_SHORT_NAME
         ? withParsedArguments(part.input)
-        : part.input,
+        : isApprovalRequested
+          ? approvalDisplay.input
+          : part.input,
   });
-  const hasInput = input && Object.keys(input).length > 0;
-  const isApprovalRequested = part.state === "approval-requested";
   // Whose credential the gateway used against the upstream server.
   const executedAs = extractMcpExecutedAs(
     toolResultPart ? toolResultPart.output : part.output,
   );
 
   const logsButton = errorText ? (
-    <ToolErrorLogsButton toolName={toolName} />
+    <ToolErrorLogsButton toolName={displayToolName} />
   ) : null;
   const humanRuling = getHumanRulingDisplay({ part, toolResultPart });
-  const headerState =
+  const settledHeaderState =
     task?.status === "cancelled"
       ? ("output-cancelled" as const)
       : humanRuling?.ruling === "deny"
@@ -763,13 +1000,21 @@ function ExpandedToolCard({
             state: part.state || "input-available",
             toolResultPart,
             errorText,
+            output: toolResultPart?.output ?? part.output,
+            // A call a background task still runs outlives its turn.
+            turnActive: turnActive || task?.status === "working",
           });
+  // Waiting for a free place on its server: the call has not started.
+  const headerState =
+    isQueued && settledHeaderState === "input-available"
+      ? ("input-queued" as const)
+      : settledHeaderState;
 
   return (
-    <Tool open>
+    <Tool open className="mb-0">
       <ToolHeader
-        type={`tool-${toolName}`}
-        title={getToolCardTitle(toolName)}
+        type={`tool-${displayToolName}`}
+        title={getToolCardTitle(displayToolName)}
         state={headerState}
         statusLabel={humanRuling?.label}
         isCollapsible={false}
@@ -794,9 +1039,7 @@ function ExpandedToolCard({
             isCancelling={isCancellingTask}
           />
         ) : null}
-        {hasInput && !policyChange && !saveResult && !previewedChange ? (
-          <ToolInput input={input} defaultOpen />
-        ) : null}
+        {hasToolRequest(input) ? <ToolInput input={input} defaultOpen /> : null}
         {previewedChange ? (
           <PreviewedChangeReview previewed={previewedChange} input={input} />
         ) : null}
@@ -839,7 +1082,12 @@ function ExpandedToolCard({
               ]}
             />
           )}
-        {errorText ? <ToolErrorDetails errorText={errorText} /> : null}
+        {/* A policy change's result reads as its diff, a save's as one line. */}
+        {policyChange || saveResult ? (
+          <div className="px-3 pt-2">
+            <SectionLabel accent="bg-emerald-400">Result</SectionLabel>
+          </div>
+        ) : null}
         {policyChange && (
           <OpenAppaPolicyChange
             output={policyOutput}
@@ -852,26 +1100,17 @@ function ExpandedToolCard({
         ) : saveResult === "policy" ? (
           <OpenAppaPolicyCompletion output={policyOutput} />
         ) : null}
-        {toolResultPart && !policyChange && !saveResult && (
-          <ToolOutput
-            label={errorText ? "Error" : "Result"}
-            output={toolResultPart.output}
-            errorText={errorText}
-          />
-        )}
-        {!toolResultPart &&
-          !policyChange &&
+        {/* One section for the outcome. A failed call shows its error here
+            once, with or without a result beside it. */}
+        {!policyChange &&
           !saveResult &&
-          Boolean(part.output) && (
+          (toolResultPart || Boolean(part.output) || errorText) && (
             <ToolOutput
               label={errorText ? "Error" : "Result"}
-              output={part.output}
+              output={toolResultPart ? toolResultPart.output : part.output}
               errorText={errorText}
             />
           )}
-        {hasInput && (policyChange || saveResult) ? (
-          <OpenAppaPolicyArguments input={input} />
-        ) : null}
       </ToolContent>
     </Tool>
   );

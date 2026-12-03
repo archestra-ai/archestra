@@ -2,7 +2,7 @@
 title: Configuration
 description: Every environment variable that configures an Archestra deployment
 order: 1
-lastUpdated: 2026-11-13
+lastUpdated: 2026-11-20
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
@@ -42,6 +42,21 @@ Helm cannot read timeout values inside a Secret or ConfigMap. When importing lon
   - Default: `30000`
   - Values: `0` disables the timeout.
   - Raise it if you run legitimate long queries.
+
+- **`ARCHESTRA_DATABASE_IAM_AUTH_ENABLED`** - Signs a fresh 15-minute Amazon RDS or Aurora IAM token for each new PostgreSQL connection in the query pool, cache pool, LISTEN/NOTIFY client, and migration Job, keeping TLS certificate and hostname verification with the RDS CA bundle.
+  - Default: `false`
+  - Values: `true`, `false`
+  - In Helm, set `archestra.database.iamAuth.enabled: true`. See [Amazon RDS IAM Authentication](/docs/admin/deployment#amazon-rds-iam-authentication).
+
+- **`ARCHESTRA_DATABASE_ENTRA_AUTH_ENABLED`** - Signs in to Azure Database for PostgreSQL flexible server with a Microsoft Entra ID access token for the pod's Azure identity on each new PostgreSQL connection in the query pool, cache pool, LISTEN/NOTIFY client, and migration Job, keeping TLS certificate and hostname verification.
+  - Default: `false`
+  - Values: `true`, `false`
+  - Put the managed identity's name as the user in [`ARCHESTRA_DATABASE_URL`](/docs/reference/configuration#ARCHESTRA_DATABASE_URL). Cannot be combined with [`ARCHESTRA_DATABASE_IAM_AUTH_ENABLED`](/docs/reference/configuration#ARCHESTRA_DATABASE_IAM_AUTH_ENABLED).
+  - In Helm, set `archestra.database.entraAuth.enabled: true`. See [Azure PostgreSQL with Microsoft Entra ID](/docs/admin/deployment#azure-postgresql-with-microsoft-entra-id).
+
+- **`ARCHESTRA_DATABASE_AWS_REGION`** - AWS region used to sign RDS IAM database authentication tokens.
+  - Default: derived from an `*.rds.amazonaws.com` database hostname, falling back to `AWS_REGION` or `AWS_DEFAULT_REGION`
+  - Set it when connecting to RDS or Aurora through a custom DNS name without `AWS_REGION` set.
 
 ## Server and Network
 
@@ -923,7 +938,7 @@ Archestra creates one Dagger engine per organization and per environment. Each e
   - Setting it enables the code sandbox. Agents bound to an [environment](/docs/admin/environments) still run on that environment's managed engine.
 
 - **`ARCHESTRA_DAGGER_RUNTIME_IMAGE`** - Base image for sandbox containers.
-  - Default: `ghcr.io/astral-sh/uv:0.13.4-python3.14-trixie-slim`
+  - Default: `ghcr.io/astral-sh/uv:0.13.8-python3.14-trixie-slim`
   - Values: a Debian-based image
 
 - **`ARCHESTRA_CODE_RUNTIME_BASE_PREBUILT`** - Skips the per-sandbox package install because [`ARCHESTRA_DAGGER_RUNTIME_IMAGE`](/docs/reference/configuration#ARCHESTRA_DAGGER_RUNTIME_IMAGE) is a pre-built sandbox base image.
@@ -1053,9 +1068,9 @@ Agent Runtime turns on when the orchestrator's cluster has the Agent Sandbox con
   - Default: unset (scheduled like any other pod)
   - Values: comma-separated `key=value` pairs, for example `archestra-agent-runtime=true`. Each pair also adds a matching `NoSchedule` toleration.
 
-- **`ARCHESTRA_AGENT_RUNTIME_RUNTIME_CLASS_NAME`** - RuntimeClass for unprivileged runtime pods, such as `gvisor`, so a run does not share the node's kernel.
+- **`ARCHESTRA_AGENT_RUNTIME_RUNTIME_CLASS_NAME`** - RuntimeClass for runtime pods, such as `gvisor` or `kata-vm-isolation`, so a run does not share the node's kernel.
   - Default: unset (the cluster's default runtime)
-  - Privileged runtime pods ignore it, because gVisor cannot run privileged containers. The cluster needs nodes that serve the RuntimeClass, such as a GKE Sandbox node pool.
+  - Privileged runtime pods use it too, except when its name contains `gvisor` or `runsc`: gVisor cannot run privileged containers, so those pods use the node's default runtime. The cluster needs nodes that serve the RuntimeClass, such as a GKE Sandbox node pool.
 
 - **`ARCHESTRA_AGENT_RUNTIME_PLATFORM_POD_SELECTOR`** - Label selector for the platform's API pods. Runtime pods may send traffic only to pods that match.
   - Default: `archestra.io/platform-api=true` (set on API pods by the Helm chart)

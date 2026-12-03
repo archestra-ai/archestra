@@ -32,6 +32,9 @@ import {
   registerTableRangeSelection,
   useBulkRangeSelectionController,
 } from "@/lib/bulk-range-selection-context";
+import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
+import type { QueryParamsAdapter } from "@/lib/hooks/use-query-params-adapter";
+import type { PaginationChange } from "@/lib/utils/table-pagination";
 import { cn } from "@/lib/utils/tailwind";
 import { DATA_TABLE_SELECT_COLUMN_SIZE } from "./data-table.constants";
 import {
@@ -57,13 +60,44 @@ interface DataTableProps<TData, TValue> {
     pageSize: number;
     total: number;
   };
-  onPaginationChange?: (pagination: {
-    pageIndex: number;
-    pageSize: number;
-  }) => void;
+  /**
+   * The second argument is set when the table itself moved the page (see
+   * `PaginationChange`); a handler that writes the page to the URL replaces
+   * the history entry for those instead of adding one.
+   */
+  onPaginationChange?: (
+    pagination: {
+      pageIndex: number;
+      pageSize: number;
+    },
+    change?: PaginationChange,
+  ) => void;
   /** Cursor pagination is intentionally separate from offset pagination. */
   cursorPagination?: CursorPaginationState;
   manualPagination?: boolean;
+  /**
+   * Keep the page of a table that pages its own rows (no `pagination` prop)
+   * in the URL, as `page` and `pageSize`.
+   *
+   * Set it on a page's main table. A reload, the Back button and a shared
+   * link then open the same rows, and the `page=1` that `SearchInput` and
+   * the filter controls write when they narrow the list takes effect.
+   * Without it the page lives in component state: the URL's `page` is
+   * ignored and a search made on page 3 stays on page 3.
+   *
+   * Pass the section's adapter where several tables share one URL. Leave it
+   * off for a table inside a card or a dialog, which has no claim on the URL;
+   * give that one a `resetPageKey` instead.
+   */
+  urlPagination?: boolean | QueryParamsAdapter;
+  /**
+   * For a table that keeps its page in component state: whatever narrows the
+   * rows, as one value (the search text, a filter signature). When it
+   * changes, the table returns to its first page, where the first matches
+   * are. Not needed with `urlPagination`, where the control that narrows the
+   * list writes `page=1` itself.
+   */
+  resetPageKey?: string | number | null;
   onSortingChange?: (sorting: SortingState) => void;
   manualSorting?: boolean;
   sorting?: SortingState;
@@ -138,13 +172,58 @@ interface DataTableProps<TData, TValue> {
   columnDropOrder?: string[];
 }
 
+/**
+ * The app's table. It pages its own rows unless the caller pages them
+ * (`pagination`, `cursorPagination`); see `urlPagination` and `resetPageKey`
+ * for where the page is kept.
+ */
 export function DataTable<TData, TValue>({
+  urlPagination,
+  ...props
+}: DataTableProps<TData, TValue>) {
+  // A caller that pages the rows itself already owns the page.
+  if (!urlPagination || props.pagination || props.cursorPagination) {
+    return <DataTableView {...props} />;
+  }
+  return (
+    <UrlPaginatedDataTable
+      {...props}
+      queryParamsAdapter={urlPagination === true ? undefined : urlPagination}
+    />
+  );
+}
+
+/**
+ * The table with its page read from and written to the URL. A component of
+ * its own because the URL hooks need a router: a table in a dialog, a card
+ * or a unit test has none, and never mounts this.
+ */
+function UrlPaginatedDataTable<TData, TValue>({
+  queryParamsAdapter,
+  ...props
+}: DataTableProps<TData, TValue> & {
+  queryParamsAdapter?: QueryParamsAdapter;
+}) {
+  const { pageIndex, pageSize, setPagination } = useDataTableQueryParams({
+    queryParamsAdapter,
+  });
+  return (
+    <DataTableView
+      {...props}
+      pagination={{ pageIndex, pageSize, total: props.data.length }}
+      onPaginationChange={setPagination}
+    />
+  );
+}
+
+function DataTableView<TData, TValue>({
   columns,
   data,
   pagination,
   onPaginationChange,
   cursorPagination,
   manualPagination = false,
+  resetPageKey,
   onSortingChange,
   manualSorting = false,
   sorting: controlledSorting,
@@ -188,21 +267,26 @@ export function DataTable<TData, TValue>({
   // from the container's width; see `columnsToFit`.
   const [autoHidden, setAutoHidden] = useState<string[]>([]);
   const [containerWidth, setContainerWidth] = useState<number | null>(null);
-  const scrollContainerRef = React.useRef<HTMLDivElement>(null);
-  React.useLayoutEffect(() => {
-    const element = scrollContainerRef.current;
-    // Absent outside browsers (jsdom); every column then stays shown.
-    if (!element || typeof ResizeObserver === "undefined") return;
-    setContainerWidth(element.clientWidth);
-    const observer = new ResizeObserver(([entry]) =>
-      setContainerWidth(entry.contentRect.width),
-    );
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
+  const [scrollEdges, setScrollEdges] = useState({ left: false, right: false });
+  const scrollContainerRef = React.useRef<HTMLElement>(null);
 
   // Use controlled sorting if provided, otherwise use internal state
   const sorting = controlledSorting ?? internalSorting;
+
+  // Preserve the last settled row total when a controlled server-paginated
+  // caller passes `total: 0` while the next page is still in flight, so the
+  // footer never flashes "Page 2 of 1" or unmounts `hidePaginationWhenSinglePage`.
+  const lastKnownTotalRef = React.useRef<number | undefined>(undefined);
+  if (pagination && (!isLoading || pagination.total > 0)) {
+    lastKnownTotalRef.current = pagination.total;
+  }
+  const effectivePaginationTotal = pagination
+    ? isLoading &&
+      pagination.total === 0 &&
+      lastKnownTotalRef.current !== undefined
+      ? lastKnownTotalRef.current
+      : pagination.total
+    : undefined;
 
   const table = useReactTable({
     data,
@@ -246,9 +330,10 @@ export function DataTable<TData, TValue>({
     manualPagination,
     manualSorting,
     autoResetPageIndex: false,
-    pageCount: pagination
-      ? Math.ceil(pagination.total / pagination.pageSize)
-      : undefined,
+    pageCount:
+      pagination && effectivePaginationTotal !== undefined
+        ? Math.ceil(effectivePaginationTotal / pagination.pageSize)
+        : undefined,
     state: {
       sorting,
       columnVisibility: {
@@ -288,10 +373,12 @@ export function DataTable<TData, TValue>({
   });
   registerTableRangeSelection({ table, controller: rangeSelection });
 
+  const lastResetPageKey = React.useRef(resetPageKey);
+
   // With autoResetPageIndex disabled, a shrinking row count (e.g. a filter
   // applied while on a later page) strands the table on a nonexistent page.
-  // Clamp to the last valid page; setPageIndex routes through
-  // onPaginationChange, covering both controlled and internal pagination.
+  // Clamp to the last valid page, for controlled and internal pagination
+  // alike, and say that it is a correction: nobody chose this page.
   // Joined rather than the array itself: a new array identity every render
   // would re-fire the effect forever.
   const pageRowIdsKey = table
@@ -304,14 +391,36 @@ export function DataTable<TData, TValue>({
 
   const pageCount = table.getPageCount();
   const pageIndex = table.getState().pagination.pageIndex;
+  const onPaginationChangeRef = React.useRef(onPaginationChange);
   React.useEffect(() => {
+    onPaginationChangeRef.current = onPaginationChange;
+  });
+  React.useEffect(() => {
+    // A narrowed list starts from its first page: that is where its first
+    // matches are. Decided here, ahead of the clamp below, because both read
+    // the same render: a search that also leaves fewer pages would otherwise
+    // be sent to page one and then, by the clamp, to the last page left.
+    if (lastResetPageKey.current !== resetPageKey) {
+      lastResetPageKey.current = resetPageKey;
+      table.setPageIndex(0);
+      return;
+    }
     // pageCount is -1 when manual pagination has no known page count
     if (isLoading || pageCount < 0) return;
     const maxPageIndex = Math.max(pageCount - 1, 0);
     if (pageIndex > maxPageIndex) {
-      table.setPageIndex(maxPageIndex);
+      const corrected = {
+        pageIndex: maxPageIndex,
+        pageSize: table.getState().pagination.pageSize,
+      };
+      const report = onPaginationChangeRef.current;
+      if (report) {
+        report(corrected, { reason: "correction" });
+      } else {
+        setInternalPagination(corrected);
+      }
     }
-  }, [isLoading, pageCount, pageIndex, table]);
+  }, [resetPageKey, isLoading, pageCount, pageIndex, table]);
 
   // Drop the table's listed columns until the rest fit the container, so a
   // narrow window shows fewer columns instead of a horizontal scroll. Measured
@@ -340,6 +449,49 @@ export function DataTable<TData, TValue>({
   }, [nextAutoHiddenKey]);
 
   const visibleColumns = table.getVisibleLeafColumns();
+  const tableMinWidth = minimumTableWidth({
+    columns: visibleColumns,
+    flexibleColumnIds,
+  });
+  const updateScrollEdges = React.useCallback(() => {
+    const element = scrollContainerRef.current;
+    if (!element) return;
+    const clientWidth = element.clientWidth;
+    if (clientWidth <= 0) {
+      setScrollEdges((prev) =>
+        prev.left || prev.right ? { left: false, right: false } : prev,
+      );
+      return;
+    }
+    const effectiveScrollWidth = Math.max(element.scrollWidth, tableMinWidth);
+    const maxScrollLeft = Math.max(effectiveScrollWidth - clientWidth, 0);
+    const clampedScrollLeft = Math.min(
+      Math.max(element.scrollLeft, 0),
+      maxScrollLeft,
+    );
+    const left = maxScrollLeft > 1 && clampedScrollLeft > 1;
+    const right = maxScrollLeft > 1 && maxScrollLeft - clampedScrollLeft > 1;
+    setScrollEdges((prev) =>
+      prev.left === left && prev.right === right ? prev : { left, right },
+    );
+  }, [tableMinWidth]);
+
+  React.useLayoutEffect(() => {
+    updateScrollEdges();
+    const element = scrollContainerRef.current;
+    // Absent outside browsers (jsdom); every column then stays shown.
+    if (!element || typeof ResizeObserver === "undefined") return;
+    setContainerWidth(element.clientWidth);
+    const observer = new ResizeObserver(([entry]) => {
+      setContainerWidth(entry?.contentRect.width ?? element.clientWidth);
+      updateScrollEdges();
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [updateScrollEdges]);
+
+  const isHorizontallyScrollable = scrollEdges.left || scrollEdges.right;
+
   const selectColumn = visibleColumns.find(
     (column) => column.id === SELECT_COLUMN_ID,
   );
@@ -368,14 +520,26 @@ export function DataTable<TData, TValue>({
 
   return (
     <div className="w-full space-y-4">
-      {/* The bar is a sibling of the scrolling container, not a child: an
-          absolutely positioned child of an `overflow-x-auto` element scrolls
-          away with the content on a table wide enough to scroll. */}
-      <div className="relative">
+      {/* The bar and directional edge shadows sit on a non-scrolling wrapper
+          around the `overflow-x-auto` container so they stay pinned to the
+          viewport edges while the table scrolls underneath. */}
+      <div
+        data-scroll-left={scrollEdges.left ? "" : undefined}
+        data-scroll-right={scrollEdges.right ? "" : undefined}
+        className={cn(
+          "relative rounded-md before:pointer-events-none before:absolute before:inset-y-px before:left-px before:z-10 before:w-5 before:rounded-l-md before:bg-gradient-to-r before:from-black/10 before:to-transparent before:transition-opacity before:duration-200 before:content-[''] motion-reduce:before:transition-none dark:before:from-black/45 after:pointer-events-none after:absolute after:inset-y-px after:right-px after:z-10 after:w-5 after:rounded-r-md after:bg-gradient-to-l after:from-black/10 after:to-transparent after:transition-opacity after:duration-200 after:content-[''] motion-reduce:after:transition-none dark:after:from-black/45",
+          scrollEdges.left ? "before:opacity-100" : "before:opacity-0",
+          scrollEdges.right ? "after:opacity-100" : "after:opacity-0",
+        )}
+      >
         {isLoading && <TableLoadingBar />}
-        <div
+        <section
           ref={scrollContainerRef}
-          className="overflow-x-auto rounded-md border"
+          onScroll={updateScrollEdges}
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable table regions must be keyboard focusable (WCAG 2.1.1)
+          tabIndex={isHorizontallyScrollable ? 0 : undefined}
+          aria-label={isHorizontallyScrollable ? "Scrollable table" : undefined}
+          className="overflow-x-auto rounded-md border focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
         >
           {/* The table never shrinks below the columns' summed sizes (tanstack
             defaults unsized columns to 150px; flexible ones count at their
@@ -385,11 +549,9 @@ export function DataTable<TData, TValue>({
           <Table
             aria-busy={isLoading}
             className={tableClassName}
+            containerClassName="overflow-x-visible"
             style={{
-              minWidth: minimumTableWidth({
-                columns: visibleColumns,
-                flexibleColumnIds,
-              }),
+              minWidth: tableMinWidth,
             }}
           >
             {!hideHeader && (
@@ -411,7 +573,7 @@ export function DataTable<TData, TValue>({
                                 ? "ascending"
                                 : sorted === "desc"
                                   ? "descending"
-                                  : "none"
+                                  : undefined
                               : undefined
                           }
                           className={getColumnClassName(
@@ -453,7 +615,7 @@ export function DataTable<TData, TValue>({
               undelayed so results land at full strength. */}
             <TableBody
               className={cn(
-                "transition-opacity duration-200 motion-reduce:transition-none",
+                "transition-opacity duration-200 motion-reduce:duration-0",
                 isLoading && "opacity-60 delay-150",
               )}
             >
@@ -559,18 +721,18 @@ export function DataTable<TData, TValue>({
               )}
             </TableBody>
           </Table>
-        </div>
+        </section>
       </div>
       {(pagination || cursorPagination || !manualPagination) &&
         (!hidePaginationWhenSinglePage ||
           (cursorPagination
             ? cursorPagination.pageIndex > 0 || cursorPagination.hasNext
-            : (pagination?.total ?? data.length) >
+            : (effectivePaginationTotal ?? data.length) >
               (pagination?.pageSize ??
                 table.getState().pagination.pageSize))) && (
           <DataTablePagination
             table={table}
-            totalRows={pagination?.total}
+            totalRows={effectivePaginationTotal}
             hideSelectedCount={hideSelectedCount ?? !rowSelection}
             compactPagination={compactPagination}
             cursorPagination={cursorPagination}
@@ -596,7 +758,7 @@ function TableLoadingBar() {
       aria-label="Loading results"
       // Inset by a pixel so it sits inside the container's border rather than
       // across it, and rounded to match the corner it tucks into.
-      className="pointer-events-none absolute inset-x-px top-px z-10 h-[3px] overflow-hidden rounded-t-[5px] bg-primary/15 animate-in fade-in-0 duration-200 [animation-delay:150ms] [animation-fill-mode:backwards] motion-reduce:animate-none"
+      className="pointer-events-none absolute inset-x-px top-px z-10 h-[3px] overflow-hidden rounded-t-[5px] bg-primary/15 animate-in fade-in-0 duration-200 [animation-delay:150ms] [animation-fill-mode:backwards] motion-reduce:duration-0"
     >
       <div className="archestra-loading-sweep h-full rounded-full bg-primary" />
     </div>
@@ -704,6 +866,8 @@ function columnsToFit<TData>(params: {
   return hidden;
 }
 
+const TANSTACK_DEFAULT_MIN_SIZE = 20;
+
 function minimumTableWidth<TData>(params: {
   columns: Column<TData, unknown>[];
   flexibleColumnIds: string[];
@@ -711,8 +875,17 @@ function minimumTableWidth<TData>(params: {
   return params.columns.reduce((total, column) => {
     if (column.id === SELECT_COLUMN_ID)
       return total + DATA_TABLE_SELECT_COLUMN_SIZE;
-    if (params.flexibleColumnIds.includes(column.id))
-      return total + Math.min(column.getSize(), FLEXIBLE_COLUMN_FLOOR);
-    return total + column.getSize();
+    const explicitMinSize =
+      column.columnDef.minSize !== undefined &&
+      column.columnDef.minSize !== TANSTACK_DEFAULT_MIN_SIZE
+        ? column.columnDef.minSize
+        : undefined;
+    if (params.flexibleColumnIds.includes(column.id)) {
+      return (
+        total +
+        Math.min(column.getSize(), explicitMinSize ?? FLEXIBLE_COLUMN_FLOOR)
+      );
+    }
+    return total + (explicitMinSize ?? column.getSize());
   }, 0);
 }

@@ -531,6 +531,17 @@ it("finds a linked tool call from a page past the session's end", async () => {
 
 it("stops looking for a linked tool call when the viewer pages elsewhere", async () => {
   serveLinkedCall({ requests: 120, callAt: "2026-01-01T00:00:30.000Z" });
+  // Page one's rows are slow, so the viewer picks page two before they land
+  // (useDataTableQueryParams stages page=1 optimistically as soon as push fires).
+  server.use(
+    http.get(`${origin}/api/interactions/summaries`, async ({ request }) => {
+      const params = new URL(request.url).searchParams;
+      if (params.get("offset") === "0" && params.get("limit") === "50") {
+        await delay(300);
+      }
+      return undefined;
+    }),
+  );
   let search = new URLSearchParams("toolCall=linked-call&page=3&pageSize=50");
   vi.mocked(useSearchParams).mockImplementation(
     () => search as ReturnType<typeof useSearchParams>,

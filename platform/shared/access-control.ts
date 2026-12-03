@@ -340,10 +340,13 @@ export const permissionDescriptions: Record<string, string> = {
   "skill:read": "Open Skills",
   "skill:create": "Create new agent skills",
   "skill:delete": "Permanently delete skills from the trash",
-  "plugin:read": "View plugins and their file metadata",
+  "plugin:read":
+    "Open Plugins; viewing an individual plugin requires a grant on that plugin",
   "plugin:create": "Create plugins",
-  "plugin:update": "Modify plugin metadata and files",
-  "plugin:delete": "Delete plugins",
+  "plugin:update":
+    "No standalone effect; editing a plugin requires a Can edit or Full access grant on that plugin",
+  "plugin:delete":
+    "No standalone effect; deleting a plugin requires a Full access grant on that plugin",
   "app:read": "Open Apps",
   "app:create": "Create new MCP Apps",
   "guardrailsPolicy:read": "View Guardrails policy, batteries, and coverage",
@@ -504,10 +507,17 @@ export const requiredEndpointPermissionsMap: Partial<
   // Saved credentials: the routes below without a role action check the
   // caller's grant on the one credential they name.
   [RouteId.GetAgentRuntimePreflight]: {},
+  [RouteId.GetAgentRuntimeAccount]: {},
+  [RouteId.UpdateAgentRuntimeAccount]: {},
+  [RouteId.ClearAgentRuntimeAccount]: {},
   [RouteId.GetClaudeCodeAccount]: {},
   [RouteId.StartClaudeCodeSignIn]: {},
   [RouteId.CompleteClaudeCodeSignIn]: {},
   [RouteId.DisconnectClaudeCodeAccount]: {},
+  [RouteId.GetMyClaudeCodeAccount]: {},
+  [RouteId.StartMyClaudeCodeSignIn]: {},
+  [RouteId.CompleteMyClaudeCodeSignIn]: {},
+  [RouteId.DisconnectMyClaudeCodeAccount]: {},
   [RouteId.GetClaudeCodeModels]: {},
   [RouteId.SetAgentRuntimeCredential]: {},
   [RouteId.DeleteAgentRuntimeCredential]: {},
@@ -615,7 +625,7 @@ export const requiredEndpointPermissionsMap: Partial<
   // Ownership transfers on per-entry resources need update and
   // manage-permissions grants on the entry itself (authorizeOwnershipTransfer).
   [RouteId.TransferSkillOwnership]: {},
-  [RouteId.TransferPluginOwnership]: { plugin: ["update"] },
+  [RouteId.TransferPluginOwnership]: {},
   [RouteId.TransferProjectOwnership]: { project: ["update"] },
   [RouteId.TransferAppOwnership]: {},
   [RouteId.TransferMcpCatalogOwnership]: {},
@@ -1708,11 +1718,13 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.UpdateSkill]: {},
   [RouteId.DeleteSkill]: {},
   [RouteId.BulkDeleteSkills]: {},
+  [RouteId.BulkRestoreSkills]: {},
   [RouteId.RestoreSkill]: {},
   // Permanent deletion is irreversible, so the handler narrows this further to
   // a built-in admin ROLE — no skill permission, `skill:admin` included, gets
   // you past the trash.
   [RouteId.PermanentlyDeleteSkill]: { skill: ["delete"] },
+  [RouteId.BulkPermanentlyDeleteSkills]: { skill: ["delete"] },
   [RouteId.ResetSkill]: {},
   // Any member: the Connect page shows whether guardrails apply to their
   // agent. It reveals only the on/off switch and the unrecognized-client
@@ -1743,6 +1755,7 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.UpdateAppaGithubSync]: { organizationSettings: ["update"] },
   [RouteId.GetOpenappaBatteries]: { guardrailsPolicy: ["read"] },
   [RouteId.GetOpenappaBatteryPolicySource]: { guardrailsPolicy: ["read"] },
+  [RouteId.GetOpenappaBatterySource]: { guardrailsPolicy: ["read"] },
   [RouteId.GetOpenappaEffectivePolicy]: { guardrailsPolicy: ["read"] },
   [RouteId.GetOpenappaBatteryMatches]: { guardrailsPolicy: ["read"] },
   [RouteId.CreateOpenappaBatteryInstall]: { guardrailsPolicy: ["update"] },
@@ -1785,34 +1798,37 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetOpenappaRemedies]: { guardrailsPolicy: ["read"] },
   [RouteId.GetOpenappaRemediesActivity]: { guardrailsPolicy: ["read"] },
   [RouteId.UpdateSkillGithubSync]: {},
-  [RouteId.GetPlugins]: { plugin: ["read"] },
-  [RouteId.GetPluginLabelKeys]: { plugin: ["read"] },
-  [RouteId.GetPluginLabelValues]: { plugin: ["read"] },
+  // Plugin Routes - access to one plugin is a grant on it, enforced in the
+  // handlers; only creating a plugin is a role action.
+  [RouteId.GetPlugins]: {},
+  [RouteId.GetPluginLabelKeys]: {},
+  [RouteId.GetPluginLabelValues]: {},
   [RouteId.CreatePlugin]: { plugin: ["create"] },
-  [RouteId.GetPlugin]: { plugin: ["read"] },
-  [RouteId.UpdatePlugin]: { plugin: ["update"] },
-  [RouteId.DeletePlugin]: { plugin: ["delete"] },
+  [RouteId.GetPlugin]: {},
+  [RouteId.UpdatePlugin]: {},
+  [RouteId.DeletePlugin]: {},
+  // Authorized per plugin by its grants, like the delete it undoes.
+  [RouteId.RestorePlugin]: {},
+  // Irreversible, so the handler narrows this to a built-in admin role, as
+  // the skills purge does.
+  [RouteId.PermanentlyDeletePlugin]: {},
   [RouteId.PreviewGithubPlugin]: { plugin: ["create"] },
   [RouteId.ImportGithubPlugin]: { plugin: ["create"] },
-  [RouteId.PreviewGithubPluginUpdate]: { plugin: ["update"] },
-  [RouteId.ApplyGithubPluginUpdate]: { plugin: ["update"] },
+  [RouteId.PreviewGithubPluginUpdate]: {},
+  [RouteId.ApplyGithubPluginUpdate]: {},
   [RouteId.DiscoverGithubPluginMarketplace]: {
     plugin: ["create"],
   },
   [RouteId.ImportGithubPluginMarketplace]: {
     plugin: ["create"],
   },
-  [RouteId.UpdatePluginGithubSync]: { plugin: ["update"] },
-  [RouteId.TriggerPluginGithubSync]: { plugin: ["update"] },
+  [RouteId.UpdatePluginGithubSync]: {},
+  [RouteId.TriggerPluginGithubSync]: {},
   // Skills projected from plugin file trees: a Skills surface over plugin
-  // metadata, so it needs both floors — per-plugin visibility is enforced
-  // in the handlers.
-  [RouteId.GetPluginSkills]: { skill: ["read"], plugin: ["read"] },
-  [RouteId.GetPluginSkill]: { skill: ["read"], plugin: ["read"] },
-  [RouteId.GetPluginSkillUsageStatistics]: {
-    skill: ["read"],
-    plugin: ["read"],
-  },
+  // metadata, where per-plugin read grants decide visibility in the handlers.
+  [RouteId.GetPluginSkills]: { skill: ["read"] },
+  [RouteId.GetPluginSkill]: { skill: ["read"] },
+  [RouteId.GetPluginSkillUsageStatistics]: { skill: ["read"] },
   [RouteId.DiscoverGithubSkills]: { skill: ["read"] },
   [RouteId.SearchSkillCatalog]: { skill: ["read"] },
   [RouteId.PreviewGithubSkill]: { skill: ["read"] },

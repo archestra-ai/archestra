@@ -2710,11 +2710,12 @@ const config = {
       "ARCHESTRA_AGENT_RUNTIME_NODE_SELECTOR",
     ),
     /**
-     * RuntimeClass for unprivileged Agent Runtime pods, such as `gvisor` on a
-     * GKE Sandbox node pool, so a run's processes do not share the node's
-     * kernel. Privileged runtimes never receive it: gVisor cannot host a
-     * privileged container, and their nested Docker needs one. Unset runs
-     * with the cluster's default runtime.
+     * RuntimeClass for Agent Runtime pods, such as `gvisor` on a GKE Sandbox
+     * node pool or a Kata Containers class, so a run's processes do not share
+     * the node's kernel. Privileged runs keep it too, except on gVisor, which
+     * cannot host the privileged container their nested Docker needs (see
+     * resolveAgentRuntimeClassName). Unset runs with the cluster's default
+     * runtime.
      */
     runtimeClassName:
       process.env.ARCHESTRA_AGENT_RUNTIME_RUNTIME_CLASS_NAME?.trim() ||
@@ -2848,6 +2849,10 @@ const config = {
     statementTimeoutMillis: parseDatabaseStatementTimeoutMillis(
       process.env.ARCHESTRA_DATABASE_STATEMENT_TIMEOUT_MILLIS,
     ),
+    iamAuthEnabled: process.env.ARCHESTRA_DATABASE_IAM_AUTH_ENABLED === "true",
+    entraAuthEnabled:
+      process.env.ARCHESTRA_DATABASE_ENTRA_AUTH_ENABLED === "true",
+    awsRegion: process.env.ARCHESTRA_DATABASE_AWS_REGION?.trim() || "",
   },
   // Cost/billing behavior for LLM interactions. Kept separate from `llm` (which
   // is a per-provider config map iterated as provider descriptors).

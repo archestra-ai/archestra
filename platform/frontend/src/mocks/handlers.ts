@@ -60,6 +60,7 @@ import {
 } from "./data/skill-usage";
 import {
   catalogSkillSeed,
+  DEMO_SKILL_IDS,
   githubDiscoverSeed,
   githubPreviewSeed,
   makeImportedSkill,
@@ -664,6 +665,26 @@ export const handlers: HttpHandler[] = [
     agents: [],
     hiddenBlockingCount: 0,
   }),
+  // A runtime agent's page and composer read the viewer's own account.
+  ...getJson("/api/agents/:id/runtime/account", {
+    agentAccount: {
+      authentication: "provider",
+      llmApiKeyId: null,
+      modelId: null,
+    },
+    // Nothing is set for the company API key at any level, and nothing
+    // resolves: its connection and model are the viewer's to pick.
+    companyKey: false,
+    companyAccount: {
+      connection: { id: null, name: null, provider: null, fixedBy: null },
+      model: { id: null, name: null, fixedBy: null },
+      usesOrganizationDefault: false,
+    },
+    choice: null,
+    choiceError: null,
+    lock: null,
+    subscription: null,
+  }),
   ...postJson("/api/agents", makeAgent()),
   ...postJson(
     "/api/agents/:id/clone",
@@ -953,7 +974,7 @@ const USAGE_STATISTICS_BY_SKILL: Record<
   string,
   typeof skillUsageStatisticsSeed
 > = {
-  "skill-jira-task": skillUsageStatisticsSeed,
-  "skill-release-checklist": skillUsageStatisticsQuietSeed,
-  "skill-incident-postmortem": skillUsageStatisticsEmptySeed,
+  [DEMO_SKILL_IDS.jiraTask]: skillUsageStatisticsSeed,
+  [DEMO_SKILL_IDS.releaseChecklist]: skillUsageStatisticsQuietSeed,
+  [DEMO_SKILL_IDS.incidentPostmortem]: skillUsageStatisticsEmptySeed,
 };

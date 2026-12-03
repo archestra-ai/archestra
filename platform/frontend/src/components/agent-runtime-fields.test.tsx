@@ -300,7 +300,7 @@ describe("AgentRuntimeFields", () => {
         name: "Cancel",
       }),
     );
-    await user.click(screen.getByRole("button", { name: "Discard changes" }));
+    await user.click(screen.getByRole("button", { name: "Discard" }));
     await user.click(screen.getByRole("button", { name: "Edit GITHUB_TOKEN" }));
     dialog = screen.getByRole("dialog");
     expect(within(dialog).getByLabelText("Secret source")).toHaveTextContent(
@@ -400,6 +400,27 @@ describe("AgentRuntimeFields", () => {
     expect(screen.getByTestId("config")).toHaveTextContent("null");
     // Nothing to turn it back on with.
     expect(toggle).toBeDisabled();
+  });
+
+  it("cannot switch off the runtime a saved agent keeps", () => {
+    vi.mocked(useFeature).mockImplementation((flag) =>
+      flag === "agentRuntime" ? true : undefined,
+    );
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <Harness initial={defaultAgentRuntime()} keepsRuntime />
+      </QueryClientProvider>,
+    );
+    const toggle = screen.getByRole("switch", {
+      name: "Dedicated Agent runtime",
+    });
+    expect(toggle).toBeChecked();
+    expect(toggle).toBeDisabled();
+    expect(screen.getByText(/It keeps its runtime/)).toBeVisible();
   });
 
   it("shows client-supplied credentials as accepted until turned off", async () => {
@@ -583,11 +604,21 @@ describe("AgentRuntimeFields", () => {
   });
 });
 
-function Harness({ initial = null }: { initial?: AgentRuntimeConfig | null }) {
+function Harness({
+  initial = null,
+  keepsRuntime = false,
+}: {
+  initial?: AgentRuntimeConfig | null;
+  keepsRuntime?: boolean;
+}) {
   const [value, setValue] = useState<AgentRuntimeConfig | null>(initial);
   return (
     <>
-      <AgentRuntimeFields value={value} onChange={setValue} />
+      <AgentRuntimeFields
+        value={value}
+        onChange={setValue}
+        keepsRuntime={keepsRuntime}
+      />
       <output data-testid="config">{JSON.stringify(value)}</output>
     </>
   );

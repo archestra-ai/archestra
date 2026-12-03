@@ -747,6 +747,7 @@ describe("McpClient", () => {
     // Name resolution (listTools) is on the same cancellable path.
     expect(mockListTools).toHaveBeenCalledWith(undefined, {
       signal: controller.signal,
+      timeout: config.mcpGateway.toolCallTimeoutMs,
     });
   });
 
@@ -1124,6 +1125,392 @@ describe("McpClient", () => {
     expect(failure.message).not.toContain(upstreamBody);
     expect(failure.message).not.toContain("secret detail");
     expect(mockClose).toHaveBeenCalledTimes(1);
+  });
+
+  describe("connectAndGetTools on a remote server that limits requests", () => {
+    const remoteCatalogItem = async () => {
+      const catalogItem = await InternalMcpCatalogModel.findById(catalogId);
+      if (!catalogItem) throw new Error("expected catalog item");
+      return {
+        ...catalogItem,
+        serverType: "remote" as const,
+        serverUrl: "https://example.test/mcp",
+      };
+    };
+    const rateLimited = async () => {
+      const { StreamableHTTPError } = await import(
+        "@modelcontextprotocol/sdk/client/streamableHttp.js"
+      );
+      return new StreamableHTTPError(
+        429,
+        "Error POSTing to endpoint: The MCP server returned HTTP 429 (Too Many Requests).",
+      );
+    };
+    /** The server's initialize answer, as the transport delivers it. */
+    const declareSkillsExtension = (transport: {
+      onmessage?: (message: unknown) => void;
+    }) => {
+      transport.onmessage = () => {};
+      transport.onmessage?.({
+        jsonrpc: "2.0",
+        id: 0,
+        result: {
+          protocolVersion: "2025-06-18",
+          capabilities: {
+            extensions: { "io.modelcontextprotocol/skills": {} },
+          },
+        },
+      });
+    };
+
+    test("tries again, and connects once the server lets the request through", async () => {
+      const catalogItem = await remoteCatalogItem();
+      mockListTools
+        .mockRejectedValueOnce(await rateLimited())
+        .mockRejectedValueOnce(await rateLimited())
+        .mockResolvedValueOnce({
+          tools: [{ name: "search", inputSchema: { type: "object" } }],
+        });
+
+      const tools = await withVirtualWakeTime(
+        () =>
+          mcpClient.connectAndGetTools({
+            catalogItem,
+            mcpServerId,
+            secrets: {},
+          }),
+        10_000,
+      );
+
+      expect(tools.map((tool) => tool.name)).toEqual(["search"]);
+      expect(mockListTools).toHaveBeenCalledTimes(3);
+      // Each failed attempt closed its own connection.
+      expect(mockClose).toHaveBeenCalledTimes(3);
+    });
+
+    test("gives up on a server that keeps limiting requests, and says what to do", async () => {
+      const catalogItem = await remoteCatalogItem();
+      mockListTools.mockRejectedValue(await rateLimited());
+
+      const failure = await withVirtualWakeTime(
+        () =>
+          mcpClient
+            .connectAndGetTools({ catalogItem, mcpServerId, secrets: {} })
+            .catch((error: Error) => error),
+        30_000,
+      );
+
+      expect(mockListTools).toHaveBeenCalledTimes(4);
+      expect((failure as Error).message).toContain(
+        "Upstream MCP server returned HTTP 429 while listing tools. The MCP server is limiting requests. Try again in a minute.",
+      );
+    });
+
+    test("does not try a refused credential again", async () => {
+      const catalogItem = await remoteCatalogItem();
+      const { StreamableHTTPError } = await import(
+        "@modelcontextprotocol/sdk/client/streamableHttp.js"
+      );
+      mockListTools.mockRejectedValue(
+        new StreamableHTTPError(401, "Error POSTing to endpoint: no"),
+      );
+
+      await expect(
+        mcpClient.connectAndGetTools({ catalogItem, mcpServerId, secrets: {} }),
+      ).rejects.toThrow("HTTP 401");
+      expect(mockListTools).toHaveBeenCalledTimes(1);
+    });
+
+    test("keeps a Skills server that has no tool list, as a server with no tools", async () => {
+      const catalogItem = await remoteCatalogItem();
+      mockConnect.mockImplementationOnce(async (transport) =>
+        declareSkillsExtension(transport),
+      );
+      // Such servers refuse the two methods in more ways than
+      // method-not-found; none of them is a reason to fail the install.
+      mockListTools.mockRejectedValueOnce({ code: -32601 });
+      mockListResources.mockRejectedValueOnce({
+        code: -32603,
+        message: "resources are not served here",
+      });
+
+      const originalEnabled = config.mcpGateway.skillsEnabled;
+      config.mcpGateway.skillsEnabled = true;
+      try {
+        expect(
+          await mcpClient.connectAndGetTools({
+            catalogItem,
+            mcpServerId,
+            secrets: {},
+          }),
+        ).toEqual([]);
+      } finally {
+        config.mcpGateway.skillsEnabled = originalEnabled;
+      }
+    });
+
+    test.each([
+      [401, "invalid_token"],
+      [403, "Forbidden"],
+    ])("fails a Skills server that refuses the credential with HTTP %i, instead of installing it with no tools", async (status, body) => {
+      const catalogItem = await remoteCatalogItem();
+      mockConnect.mockImplementationOnce(async (transport) =>
+        declareSkillsExtension(transport),
+      );
+      const { StreamableHTTPError } = await import(
+        "@modelcontextprotocol/sdk/client/streamableHttp.js"
+      );
+      // The server turned down who is asking. It said nothing about whether
+      // it has a tool list.
+      mockListTools.mockRejectedValueOnce(
+        new StreamableHTTPError(status, `Error POSTing to endpoint: ${body}`),
+      );
+
+      await expect(
+        mcpClient.connectAndGetTools({ catalogItem, mcpServerId, secrets: {} }),
+      ).rejects.toThrow(`HTTP ${status}`);
+    });
+
+    test("fails a Skills server whose error reply is about the credential, instead of installing it with no tools", async () => {
+      const catalogItem = await remoteCatalogItem();
+      mockConnect.mockImplementationOnce(async (transport) =>
+        declareSkillsExtension(transport),
+      );
+      const { McpError } = await import("@modelcontextprotocol/sdk/types.js");
+      // Some servers answer a bad token with HTTP 200 and a JSON-RPC error.
+      mockListTools.mockRejectedValueOnce(
+        new McpError(-32001, "Unauthorized: token expired"),
+      );
+
+      await expect(
+        mcpClient.connectAndGetTools({ catalogItem, mcpServerId, secrets: {} }),
+      ).rejects.toThrow("token expired");
+    });
+
+    test("fails a Skills server whose tool list never answered, instead of installing it with no tools", async () => {
+      const catalogItem = await remoteCatalogItem();
+      mockConnect.mockImplementationOnce(async (transport) =>
+        declareSkillsExtension(transport),
+      );
+      // The request failed on its way: the server said nothing about what it
+      // offers.
+      mockListTools.mockRejectedValueOnce(new Error("fetch failed"));
+      const originalEnabled = config.mcpGateway.skillsEnabled;
+      config.mcpGateway.skillsEnabled = true;
+
+      await expect(
+        mcpClient
+          .connectAndGetTools({ catalogItem, mcpServerId, secrets: {} })
+          .finally(() => {
+            config.mcpGateway.skillsEnabled = originalEnabled;
+          }),
+      ).rejects.toThrow("fetch failed");
+    });
+
+    test("fails a Skills server that limits requests, instead of installing it with no tools", async () => {
+      const catalogItem = await remoteCatalogItem();
+      mockConnect.mockImplementation(async (transport) =>
+        declareSkillsExtension(transport),
+      );
+      mockListTools.mockRejectedValue(await rateLimited());
+      const originalEnabled = config.mcpGateway.skillsEnabled;
+      config.mcpGateway.skillsEnabled = true;
+      const failure = await withVirtualWakeTime(
+        () =>
+          mcpClient
+            .connectAndGetTools({ catalogItem, mcpServerId, secrets: {} })
+            .catch((error: Error) => error),
+        30_000,
+      ).finally(() => {
+        config.mcpGateway.skillsEnabled = originalEnabled;
+      });
+
+      // A rate limit says nothing about what the server offers. Reading it as
+      // "no tools" installed the server empty, or failed with "No tools found".
+      expect(failure).toBeInstanceOf(Error);
+      expect((failure as Error).message).toContain("HTTP 429");
+    });
+  });
+
+  describe("tool discovery for an OAuth install", () => {
+    const makeOAuthInstall = async (
+      userId: string,
+      secretValue: Record<string, unknown>,
+    ) => {
+      const oauthCatalog = await InternalMcpCatalogModel.create({
+        name: `oauth-discovery-${randomUUID()}`,
+        serverType: "remote",
+        serverUrl: "https://mcp.oauth.example.com/mcp",
+        oauthConfig: {
+          name: "Example",
+          server_url: "https://mcp.oauth.example.com/mcp",
+          client_id: "test-client-id",
+          redirect_uris: ["http://localhost:3000/callback"],
+          scopes: ["read"],
+          default_scopes: ["read"],
+          supports_resource_metadata: false,
+        },
+      });
+      const secret = await secretManager().createSecret(
+        secretValue,
+        `oauth-discovery-secret-${randomUUID()}`,
+      );
+      const mcpServer = await McpServerModel.create({
+        name: oauthCatalog.name,
+        catalogId: oauthCatalog.id,
+        secretId: secret.id,
+        serverType: "remote",
+        ownerId: userId,
+      });
+      return { oauthCatalog, secret, mcpServer };
+    };
+
+    const lastAuthorizationHeader = async () => {
+      const { StreamableHTTPClientTransport } = await import(
+        "@modelcontextprotocol/sdk/client/streamableHttp.js"
+      );
+      const [, options] =
+        vi.mocked(StreamableHTTPClientTransport).mock.calls.at(-1) ?? [];
+      return new Headers(options?.requestInit?.headers).get("authorization");
+    };
+
+    test("refreshes the access token and lists tools when the server refuses it", async ({
+      makeUser,
+    }) => {
+      const user = await makeUser();
+      const { oauthCatalog, secret, mcpServer } = await makeOAuthInstall(
+        user.id,
+        {
+          access_token: "expired-token",
+          refresh_token: "refresh-token",
+          // The provider revoked or expired it before the recorded expiry.
+          expires_at: Date.now() + 24 * 3_600_000,
+        },
+      );
+      const refreshSpy = vi
+        .spyOn(oauthRoutes, "refreshOAuthToken")
+        .mockImplementation(async () => {
+          await secretManager().updateSecret(secret.id, {
+            access_token: "refreshed-token",
+            refresh_token: "rotated-refresh-token",
+            expires_at: Date.now() + 3_600_000,
+          });
+          return { ok: true };
+        });
+      const { StreamableHTTPError } = await import(
+        "@modelcontextprotocol/sdk/client/streamableHttp.js"
+      );
+      mockListTools
+        .mockRejectedValueOnce(
+          new StreamableHTTPError(
+            401,
+            "Error POSTing to endpoint: invalid_token",
+          ),
+        )
+        .mockResolvedValueOnce({
+          tools: [{ name: "search", inputSchema: { type: "object" } }],
+        });
+
+      try {
+        const tools = await McpServerModel.getToolsFromServer(mcpServer);
+
+        expect(tools.map((tool) => tool.name)).toEqual(["search"]);
+        expect(refreshSpy).toHaveBeenCalledTimes(1);
+        expect(refreshSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            secretId: secret.id,
+            catalogId: oauthCatalog.id,
+          }),
+        );
+        expect(await lastAuthorizationHeader()).toBe("Bearer refreshed-token");
+        // The next reload reads the token the refresh stored.
+        expect(
+          (await secretManager().getSecret(secret.id))?.secret,
+        ).toMatchObject({
+          access_token: "refreshed-token",
+          refresh_token: "rotated-refresh-token",
+        });
+      } finally {
+        refreshSpy.mockRestore();
+      }
+    });
+
+    test("refreshes an expired access token before connecting", async ({
+      makeUser,
+    }) => {
+      const user = await makeUser();
+      const { secret, mcpServer } = await makeOAuthInstall(user.id, {
+        access_token: "expired-token",
+        refresh_token: "refresh-token",
+        expires_at: Date.now() - 3_600_000,
+      });
+      const refreshSpy = vi
+        .spyOn(oauthRoutes, "refreshOAuthToken")
+        .mockImplementation(async () => {
+          await secretManager().updateSecret(secret.id, {
+            access_token: "refreshed-token",
+            refresh_token: "rotated-refresh-token",
+            expires_at: Date.now() + 3_600_000,
+          });
+          return { ok: true };
+        });
+      mockListTools.mockResolvedValueOnce({
+        tools: [{ name: "search", inputSchema: { type: "object" } }],
+      });
+
+      try {
+        const tools = await McpServerModel.getToolsFromServer(mcpServer);
+
+        expect(tools.map((tool) => tool.name)).toEqual(["search"]);
+        expect(refreshSpy).toHaveBeenCalledTimes(1);
+        expect(mockListTools).toHaveBeenCalledTimes(1);
+        expect(await lastAuthorizationHeader()).toBe("Bearer refreshed-token");
+      } finally {
+        refreshSpy.mockRestore();
+      }
+    });
+
+    test("records a refresh token the provider rejects, and still fails the discovery", async ({
+      makeUser,
+    }) => {
+      const user = await makeUser();
+      const { mcpServer } = await makeOAuthInstall(user.id, {
+        access_token: "expired-token",
+        refresh_token: "revoked-refresh-token",
+        expires_at: Date.now() + 24 * 3_600_000,
+      });
+      const refreshSpy = vi
+        .spyOn(oauthRoutes, "refreshOAuthToken")
+        .mockResolvedValue({
+          ok: false,
+          kind: "terminal",
+          category: "refresh_failed",
+          message: "invalid_grant",
+          description: "The refresh token is invalid or has expired",
+        });
+      const { StreamableHTTPError } = await import(
+        "@modelcontextprotocol/sdk/client/streamableHttp.js"
+      );
+      mockListTools.mockRejectedValue(
+        new StreamableHTTPError(
+          401,
+          "Error POSTing to endpoint: invalid_token",
+        ),
+      );
+
+      try {
+        await expect(
+          McpServerModel.getToolsFromServer(mcpServer),
+        ).rejects.toThrow("HTTP 401");
+        expect(refreshSpy).toHaveBeenCalledTimes(1);
+        expect(mockListTools).toHaveBeenCalledTimes(1);
+        const row = await McpServerModel.findById(mcpServer.id);
+        expect(row?.oauthRefreshError).toBe("refresh_failed");
+        expect(row?.oauthRefreshErrorMessage).toBe("invalid_grant");
+      } finally {
+        refreshSpy.mockRestore();
+      }
+    });
   });
 
   describe("executeToolCallForOwner (app owner)", () => {
@@ -5507,6 +5894,189 @@ describe("McpClient", () => {
         });
 
         refreshSpy.mockRestore();
+      });
+
+      describe("a retry that fails after a token refresh is attributed to the caller", () => {
+        const setUpRefreshingServer = async (
+          userId: string,
+          name: string,
+        ): Promise<{ toolName: string; restore: () => void }> => {
+          const oauthCatalog = await InternalMcpCatalogModel.create({
+            name,
+            serverType: "remote",
+            serverUrl: "https://mcp.atlassian.example.com/mcp/",
+            oauthConfig: {
+              name: "Jira",
+              server_url: "https://mcp.atlassian.example.com/mcp/",
+              client_id: "test-client-id",
+              redirect_uris: ["http://localhost:3000/callback"],
+              scopes: ["read:jira-work"],
+              default_scopes: ["read:jira-work"],
+              supports_resource_metadata: false,
+            },
+          });
+          const secret = await secretManager().createSecret(
+            {
+              access_token: "expired-token",
+              refresh_token: "refresh-token",
+              expires_at: Date.now() + 24 * 3_600_000,
+            },
+            `${name}-secret`,
+          );
+          const mcpServer = await McpServerModel.create({
+            name,
+            catalogId: oauthCatalog.id,
+            secretId: secret.id,
+            serverType: "remote",
+            ownerId: userId,
+          });
+          const tool = await ToolModel.createToolIfNotExists({
+            name: `${name}__get_issue`,
+            description: "Get issue",
+            parameters: {},
+            catalogId: oauthCatalog.id,
+          });
+          await AgentToolModel.create(agentId, tool.id, {
+            mcpServerId: mcpServer.id,
+          });
+          const refreshSpy = vi
+            .spyOn(oauthRoutes, "refreshOAuthToken")
+            .mockImplementation(async () => {
+              await secretManager().updateSecret(secret.id, {
+                access_token: "refreshed-token",
+                refresh_token: "refresh-token",
+                expires_at: Date.now() + 3_600_000,
+              });
+              return { ok: true };
+            });
+          mockConnect.mockResolvedValue(undefined);
+          return {
+            toolName: tool.name,
+            restore: () => refreshSpy.mockRestore(),
+          };
+        };
+
+        const loggedCallers = () =>
+          db
+            .select({
+              userId: schema.mcpToolCallsTable.userId,
+              authMethod: schema.mcpToolCallsTable.authMethod,
+            })
+            .from(schema.mcpToolCallsTable)
+            .where(eq(schema.mcpToolCallsTable.agentId, agentId));
+
+        test("when the retry is refused as unauthorized", async ({
+          makeUser,
+        }) => {
+          const testUser = await makeUser({
+            email: "oauth-retry-auth-attribution@example.com",
+          });
+          const { toolName, restore } = await setUpRefreshingServer(
+            testUser.id,
+            "jira-retry-auth-attribution",
+          );
+          const { UnauthorizedError } = await import(
+            "@modelcontextprotocol/sdk/client/auth.js"
+          );
+          const controller = new AbortController();
+          mockCallTool
+            .mockRejectedValueOnce(new UnauthorizedError())
+            .mockImplementationOnce(async () => {
+              controller.abort();
+              throw new UnauthorizedError();
+            });
+
+          try {
+            const result = await mcpClient.executeToolCallForOwner(
+              {
+                id: "call_retry_auth_attribution",
+                name: toolName,
+                arguments: {},
+              },
+              agentOwner(agentId),
+              {
+                tokenId: "test-token",
+                teamId: null,
+                isOrganizationToken: false,
+                isUserToken: true,
+                userId: testUser.id,
+              },
+              { abortSignal: controller.signal },
+            );
+
+            expect(result._meta).toMatchObject({
+              archestraError: { type: "auth_expired" },
+            });
+            const rows = await loggedCallers();
+            expect(rows.length).toBeGreaterThan(0);
+            for (const row of rows) {
+              expect(row).toEqual({
+                userId: testUser.id,
+                authMethod: "user_token",
+              });
+            }
+          } finally {
+            restore();
+          }
+        });
+
+        test("when the server stops answering a background call", async ({
+          makeUser,
+        }) => {
+          const testUser = await makeUser({
+            email: "oauth-retry-stopped-attribution@example.com",
+          });
+          const { toolName, restore } = await setUpRefreshingServer(
+            testUser.id,
+            "jira-retry-stopped-attribution",
+          );
+          const { UnauthorizedError } = await import(
+            "@modelcontextprotocol/sdk/client/auth.js"
+          );
+          const syncTimeoutMs = config.mcpGateway.toolCallTimeoutMs;
+          let now = 1000;
+          const clock = vi
+            .spyOn(performance, "now")
+            .mockImplementation(() => now);
+          mockCallTool
+            .mockRejectedValueOnce(new UnauthorizedError())
+            .mockImplementationOnce(async () => {
+              now += syncTimeoutMs;
+              throw new Error("Not connected");
+            });
+
+          try {
+            const result = await mcpClient.executeToolCallForOwner(
+              {
+                id: "call_retry_stopped_attribution",
+                name: toolName,
+                arguments: {},
+              },
+              agentOwner(agentId),
+              {
+                tokenId: "test-token",
+                teamId: null,
+                isOrganizationToken: false,
+                isUserToken: true,
+                userId: testUser.id,
+              },
+              { upstreamTimeoutMs: syncTimeoutMs * 2 },
+            );
+
+            expect(result.isError).toBe(true);
+            const rows = await loggedCallers();
+            expect(rows.length).toBeGreaterThan(0);
+            for (const row of rows) {
+              expect(row).toEqual({
+                userId: testUser.id,
+                authMethod: "user_token",
+              });
+            }
+          } finally {
+            clock.mockRestore();
+            restore();
+          }
+        });
       });
 
       test("does not refresh when a tool returns an application-level access denied error", async ({

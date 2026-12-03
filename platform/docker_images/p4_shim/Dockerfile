@@ -9,10 +9,11 @@
 #
 # Debian (glibc) base — not Alpine like the platform's other images — because
 # the official `p4` binary is glibc-linked and does not run on musl.
-FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54
+FROM node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530
 
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends apt libapt-pkg6.0 tini libpcre2-8-0 perl-base \
+  && apt-get install -y --no-install-recommends apt libapt-pkg6.0 tini libpcre2-8-0 perl-base zlib1g \
+    libpam0g libpam-modules libpam-modules-bin libpam-runtime \
   # CVE-2026-109518: upgrade the package manager inherited from the base image.
   && for package in apt libapt-pkg6.0; do \
     dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge 2.6.2 || exit 1; \
@@ -27,6 +28,14 @@ RUN apt-get update \
   && dpkg --compare-versions \
     "$(dpkg-query --show --showformat='${Version}' perl-base)" \
     ge 5.36.0-7+deb12u4 \
+  # Reject a repository snapshot that predates the PAM update.
+  && for package in libpam0g libpam-modules libpam-modules-bin libpam-runtime; do \
+    dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge 1.5.2-6+deb12u3 || exit 1; \
+  done \
+  # Reject a repository snapshot that predates the zlib update.
+  && dpkg --compare-versions \
+    "$(dpkg-query --show --showformat='${Version}' zlib1g)" \
+    ge 1:1.2.13.dfsg-1+deb12u1 \
   && rm -rf /var/lib/apt/lists/*
 
 # The entrypoint is `node /app/server.mjs`, server.mjs imports nothing outside

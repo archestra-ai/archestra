@@ -1,10 +1,13 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import config, { parseLabelSelector } from "@/config";
-import { AGENT_RUNTIME_DIR } from "@/services/agent-runtime/runtime-contract";
+import {
+  AGENT_RUNTIME_CREDENTIALS_FILE,
+  AGENT_RUNTIME_DIR,
+} from "@/services/agent-runtime/runtime-contract";
 import {
   buildAgentRuntimePlatformEgressPolicy,
   buildAgentRuntimeSandbox,
@@ -67,7 +70,6 @@ describe("buildAgentRuntimeSandbox", () => {
       const script = buildAgentRuntimeTurnScript({
         ...SPEC,
         runtimeScope: SPEC.namespace,
-        renewableCredentials: {},
         command: ["/bin/sh", "-c", "echo AGENT_STARTED"],
       });
       const result = spawnSync(
@@ -99,6 +101,47 @@ describe("buildAgentRuntimeSandbox", () => {
     }
   });
 
+  it("holds a turn with only static credentials until its own bundle is projected", () => {
+    const directory = mkdtempSync(path.join(tmpdir(), "runtime-credentials-"));
+    const projected = path.join(directory, "current.json");
+    try {
+      // No renewableCredentials: a static GITHUB_TOKEN is only an env value.
+      const script = buildAgentRuntimeTurnScript({
+        ...SPEC,
+        runtimeScope: SPEC.namespace,
+        secretEnv: { GITHUB_TOKEN: "static-test-token" },
+        command: ["/bin/sh", "-c", "echo AGENT_STARTED"],
+      }).replaceAll(AGENT_RUNTIME_CREDENTIALS_FILE, projected);
+      const run = (bundle: string) => {
+        writeFileSync(projected, bundle);
+        return spawnSync("/bin/sh", ["-c", `sleep() { :; };\n${script}`], {
+          encoding: "utf8",
+          env: { PATH: "/usr/bin:/bin" },
+          timeout: 5_000,
+        });
+      };
+
+      // A released run's Secret is cleared, so the mounted file is empty.
+      const cleared = run("");
+      expect(cleared.status, cleared.stderr).toBe(75);
+      expect(cleared.stdout).not.toContain("AGENT_STARTED");
+
+      const previousTurn = run(
+        JSON.stringify({ taskId: "previous-turn", credentials: {} }),
+      );
+      expect(previousTurn.status, previousTurn.stderr).toBe(75);
+      expect(previousTurn.stdout).not.toContain("AGENT_STARTED");
+
+      const thisTurn = run(
+        JSON.stringify({ taskId: SPEC.taskId, credentials: {} }),
+      );
+      expect(thisTurn.status, thisTurn.stderr).toBe(0);
+      expect(thisTurn.stdout).toContain("AGENT_STARTED");
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("does not inherit removed credentials or settings in a subsequent turn", () => {
     const script = buildAgentRuntimeTurnScript(
       {
@@ -122,7 +165,8 @@ describe("buildAgentRuntimeSandbox", () => {
       },
     );
     expect(
-      execFileSync("/bin/sh", ["-c", script], {
+      // This turn's credentials are already projected.
+      execFileSync("/bin/sh", ["-c", `grep() { return 0; };\n${script}`], {
         encoding: "utf8",
         env: {
           PATH: "/usr/bin:/bin",
@@ -273,22 +317,22 @@ describe("buildAgentRuntimeSandbox", () => {
     ).toBe(true);
   });
 
-  it("sandboxes only unprivileged runs with the configured RuntimeClass", () => {
+  it("runs the pod on the RuntimeClass the launch resolved", () => {
     expect(
       buildAgentRuntimeSandbox(SPEC).spec.podTemplate.spec?.runtimeClassName,
     ).toBeUndefined();
 
-    const sandboxed = { ...SPEC, runtimeClassName: "gvisor" };
+    const sandboxed = { ...SPEC, runtimeClassName: "kata-vm-isolation" };
     expect(
       buildAgentRuntimeSandbox(sandboxed).spec.podTemplate.spec
         ?.runtimeClassName,
-    ).toBe("gvisor");
-    // gVisor cannot run a privileged container; such a pod would never start.
+    ).toBe("kata-vm-isolation");
+    // Kata hosts a privileged container in its own VM.
     const privileged = buildAgentRuntimeSandbox({
       ...sandboxed,
       privileged: true,
     }).spec.podTemplate.spec;
-    expect(privileged?.runtimeClassName).toBeUndefined();
+    expect(privileged?.runtimeClassName).toBe("kata-vm-isolation");
     expect(privileged?.containers[0]?.securityContext?.privileged).toBe(true);
   });
 
@@ -521,6 +565,7 @@ describe("buildAgentRuntimePlatformEgressPolicy", () => {
         config.agentRuntime.platformPodSelector,
       ),
       platformPorts: [9000],
+      clusterDnsIps: [],
     });
     const destination = policy.spec?.egress?.[0]?.to?.[0];
     expect(destination?.namespaceSelector?.matchLabels).toEqual({
@@ -545,6 +590,7 @@ describe("buildAgentRuntimePlatformEgressPolicy", () => {
       platformNamespace: "archestra",
       platformPodLabels: { "app.kubernetes.io/name": "archestra" },
       platformPorts: [9000],
+      clusterDnsIps: [],
     });
 
     expect(policy.spec?.podSelector?.matchLabels).toEqual({
@@ -554,39 +600,45 @@ describe("buildAgentRuntimePlatformEgressPolicy", () => {
     expect(policy.spec?.egress?.[0]?.ports?.[0]?.port).toBe(9000);
   });
 
-  it("permits DNS, without which the pod cannot resolve the platform at all", () => {
-    // Once any egress policy selects a pod, its egress is clamped to the union
-    // of the selecting policies — and no other policy selects Agent Runtime pods, so
-    // omitting DNS here would break every session at its first call.
+  it.each([
+    { ips: ["172.20.0.10"], cidrs: ["172.20.0.10/32"] },
+    { ips: ["169.254.20.10"], cidrs: ["169.254.20.10/32"] },
+    {
+      ips: ["10.96.0.10", "fd00:1234::10"],
+      cidrs: ["10.96.0.10/32", "fd00:1234::10/128"],
+    },
+    { ips: [], cidrs: [] },
+  ])("limits DNS to known resolvers and labelled kube-dns pods ($ips)", ({
+    ips,
+    cidrs,
+  }) => {
     const policy = buildAgentRuntimePlatformEgressPolicy({
       spec: SPEC,
       platformNamespace: "archestra",
       platformPodLabels: { "app.kubernetes.io/name": "archestra" },
       platformPorts: [9000],
+      clusterDnsIps: ips,
     });
 
     const dnsRules = (policy.spec?.egress ?? []).filter((rule) =>
       rule.ports?.some((port) => port.port === 53),
     );
-    expect(dnsRules.length).toBeGreaterThanOrEqual(2);
-    expect(
-      dnsRules.some((rule) =>
-        rule.to?.some(
-          (target) =>
-            target.podSelector?.matchLabels?.["k8s-app"] === "kube-dns",
-        ),
-      ),
-    ).toBe(true);
-    // Clusters whose resolver is not that labelled pod need the CIDR fallback.
-    expect(
-      dnsRules.some((rule) =>
-        rule.to?.some((target) => target.ipBlock?.cidr === "0.0.0.0/0"),
-      ),
-    ).toBe(true);
+    expect(dnsRules.flatMap((rule) => rule.to ?? [])).toEqual([
+      {
+        namespaceSelector: {
+          matchLabels: { "kubernetes.io/metadata.name": "kube-system" },
+        },
+        podSelector: { matchLabels: { "k8s-app": "kube-dns" } },
+      },
+      ...cidrs.map((cidr) => ({ ipBlock: { cidr } })),
+    ]);
+    // An empty `to` means all destinations in Kubernetes, not fail-closed.
     for (const rule of dnsRules) {
-      const protocols = (rule.ports ?? []).map((port) => port.protocol);
-      expect(protocols).toContain("UDP");
-      expect(protocols).toContain("TCP");
+      expect(rule.to?.length).toBeGreaterThan(0);
+      expect(rule.ports).toEqual([
+        { protocol: "UDP", port: 53 },
+        { protocol: "TCP", port: 53 },
+      ]);
     }
   });
 });

@@ -4,6 +4,7 @@ import { type SQL, sql } from "drizzle-orm";
 import Keyv, { type KeyvStoreAdapter } from "keyv";
 import config from "@/config";
 import db, { type Transaction } from "@/database";
+import { buildPgConnectionConfig } from "@/database/rds-iam";
 import logger from "@/logging";
 import CacheEntryModel from "@/models/cache-entry";
 
@@ -147,7 +148,7 @@ export const CacheKey = {
   /** Organization-scoped settings cache */
   OrganizationSettings: "organization-settings",
   /** Most active users in an organization's LLM logs, for the logs user filter */
-  InteractionUserOptions: "interaction-user-options-v2",
+  InteractionUserOptions: "interaction-user-options-v3",
   /** Per-user group-token resolution for auto-sync-permissions KB connectors */
   KbGroupTokens: "kb-group-tokens",
   /** Cross-pass upstream identity lookups (account id → email/profile) for KB permission sync */
@@ -720,8 +721,21 @@ export const cacheManager = new CacheManager();
 // === Internal helpers
 
 function createPostgresStore(): KeyvStoreAdapter {
+  const pgPoolOptions = buildPgConnectionConfig(
+    config.database.url,
+    { max: 10 },
+    {
+      iamAuthEnabled: config.database.iamAuthEnabled,
+      entraAuthEnabled: config.database.entraAuthEnabled,
+      awsRegion: config.database.awsRegion || undefined,
+    },
+  );
   return new KeyvPostgres({
-    uri: config.database.url,
+    ...pgPoolOptions,
+    uri:
+      config.database.iamAuthEnabled || config.database.entraAuthEnabled
+        ? undefined
+        : config.database.url,
     table: "keyv_cache",
     max: 10,
     /**

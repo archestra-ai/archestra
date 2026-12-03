@@ -866,6 +866,10 @@ test("Finish setup opened before GitHub has answered on the App's permissions mo
     selfService: selfServiceSetting(true),
   };
   let answered = false;
+  let releasePermissions!: () => void;
+  const permissionsGate = new Promise<void>((resolve) => {
+    releasePermissions = resolve;
+  });
   server.use(
     http.get(`${url}/protection`, () =>
       HttpResponse.json({
@@ -880,7 +884,7 @@ test("Finish setup opened before GitHub has answered on the App's permissions mo
     ),
     http.get(`${url}/app-permissions`, async () => {
       // GitHub answers on the permissions after the card is up.
-      await delay(150);
+      await permissionsGate;
       answered = true;
       return HttpResponse.json({
         name: "Policy App",
@@ -901,6 +905,7 @@ test("Finish setup opened before GitHub has answered on the App's permissions mo
   // The ruleset alone is enough for the notice, so it is there first.
   fireEvent.click(await screen.findByRole("button", { name: "Finish setup" }));
   expect(answered).toBe(false);
+  releasePermissions();
   // The wizard was opened on what was known; the App's missing permission
   // is the first thing to do, so it is shown, not left behind in the stepper.
   const dialog = await screen.findByRole("dialog", {
@@ -1159,7 +1164,7 @@ test("shows the deployment's self-service settings read-only, naming the variabl
   ).toBeNull();
   // Auto-merge too, off here: people merge the pull requests.
   expect(
-    screen.getByText("Self-service pull requests have to be merged manually."),
+    screen.getByText("Guardrails pull requests have to be merged manually."),
   ).toBeVisible();
   expect(
     code("ARCHESTRA_OPENAPPA_SELF_SERVICE_AUTO_MERGE=disabled"),
@@ -1173,25 +1178,18 @@ test("shows the deployment's self-service settings read-only, naming the variabl
   expect(screen.getByRole("button", { name: "Finish setup" })).toBeEnabled();
 });
 
-test("with auto-merge on, the card says admitted self-service pull requests merge automatically, and names the variable", async () => {
+test("with auto-merge on, the card says admitted Guardrails pull requests merge automatically, with self-service off too, and names the variable", async () => {
+  // Auto-merge covers every policy pull request Archestra opens, so it
+  // shows for a GitHub App source whether self-service is on or off.
   state = {
     ...state,
     source: { ...source, githubAppConfigId: "app-1" },
-    selfService: selfServiceSetting(true, "mcp", true),
+    selfService: selfServiceSetting(false, "mcp", true),
   };
-  server.use(
-    http.get(`${url}/protection`, () =>
-      HttpResponse.json({
-        checkName: "Guardrails Policy Admission",
-        include: { folder: "mcp", state: "included" },
-        branchRules: { state: "active" },
-      }),
-    ),
-  );
   show();
   expect(
     await screen.findByText(
-      "Admitted self-service pull requests merge automatically.",
+      "Admitted Guardrails pull requests merge automatically.",
     ),
   ).toBeVisible();
   expect(
@@ -1236,6 +1234,10 @@ test("self-service needs a GitHub App: a source without one gets no check or rul
     expect.stringContaining("git-sync#mcp-guardrails-self-service"),
   );
   expect(screen.queryByText(/Self-service branch protection/)).toBeNull();
+  // Nothing merges for a source without a GitHub App: no auto-merge row.
+  expect(
+    screen.queryByText("Guardrails pull requests have to be merged manually."),
+  ).toBeNull();
 });
 
 test("confirms disconnect, stops automatic updates and preserves the accepted policy", async () => {
@@ -2411,9 +2413,7 @@ test("asks before discarding a GitHub source draft", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
   expect(screen.getByLabelText("Repository")).toHaveValue("example/policies");
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Discard changes" }),
-  );
+  fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
   expect(close).toHaveBeenCalledWith(false);
 });
 

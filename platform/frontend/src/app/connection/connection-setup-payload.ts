@@ -1,11 +1,14 @@
 import {
   DEFAULT_MODELS,
-  ManagedResourceSchema,
+  isPersonalSubscriptionHidden,
+  isProviderKeyHidden,
+  type ModelProviderOverrides,
   OPENCODE_PRIMARY_PROVIDERS,
   type Permissions,
   PROVIDERS_REQUIRING_BASE_URL,
+  type ProviderPlan,
   providerRequiresPerUserCredential,
-  ResourcePermissionActionSchema,
+  type SubscriptionCredentialKind,
   type SupportedProvider,
 } from "@archestra/shared";
 import {
@@ -19,7 +22,11 @@ import {
 import { hasPermissions } from "@/lib/auth/auth.utils";
 import type { CreateConnectionSetupBody } from "@/lib/connection-setup.query";
 import type { PluginListItem } from "@/lib/plugins/plugin.query";
-import { isDeliverablePlugin } from "@/lib/plugins/plugin-eligibility";
+import {
+  canUseAnyPlugin,
+  canUsePlugin,
+  isDeliverablePlugin,
+} from "@/lib/plugins/plugin-eligibility";
 import type { ConnectClient } from "./clients";
 
 type ConnectProxyAuth = NonNullable<CreateConnectionSetupBody["proxyAuth"]>;
@@ -146,6 +153,7 @@ export function firstConnectionSetupInputs(params: {
     connectionSkillsEnabled?: boolean | null;
     connectionLlmProxyEnabled?: boolean | null;
     connectionPluginsEnabled?: boolean | null;
+    modelProviderOverrides?: ModelProviderOverrides | null;
     connectionClientProviderKeys?: Record<
       string,
       { provider: string }[]
@@ -154,7 +162,7 @@ export function firstConnectionSetupInputs(params: {
   /** The providers the organization offers; null offers all. */
   shownProviders: readonly SupportedProvider[] | null;
   permissions: Permissions;
-  /** Grants on scoped resources (`useHasPermissions` with a scope). */
+  /** Grants on scoped resources: plugins are offered by their `use` grant. */
   scopedCapabilities: { resource: string; action: string; scope: string }[];
   request: {
     exclude?: readonly string[] | null;
@@ -174,6 +182,8 @@ export function firstConnectionSetupInputs(params: {
         isPrimary: boolean;
         baseUrl?: string | null;
         requiresReauthentication?: boolean | null;
+        subscriptionKind?: SubscriptionCredentialKind | null;
+        plan?: ProviderPlan | null;
       }[]
     | null;
 }): ConnectionSetupInputs | null {
@@ -188,20 +198,9 @@ export function firstConnectionSetupInputs(params: {
   ) {
     return null;
   }
-  // As `useHasPermissions`: role permissions, and for a check with a scope,
-  // the grants on managed resources.
+  // As `useHasPermissions`: role permissions.
   const can = (resource: string, action: string) =>
     hasPermissions(params.permissions, { [resource]: [action] } as Permissions);
-  const canAnywhere = (resource: string, action: string) =>
-    ManagedResourceSchema.safeParse(resource).success &&
-    ResourcePermissionActionSchema.safeParse(action).success
-      ? params.scopedCapabilities.some(
-          (grant) =>
-            grant.resource === resource &&
-            grant.action === action &&
-            grant.scope === "*",
-        )
-      : can(resource, action);
 
   // Gateway (ConnectionFlow): URL, then admin default, then the member's
   // default, then the first listed.
@@ -233,12 +232,12 @@ export function firstConnectionSetupInputs(params: {
   // Plugins: every deliverable one compatible with the platform.
   const pluginsEnabled = organization.connectionPluginsEnabled === true;
   const pluginsQueryEnabled =
-    pluginsEnabled &&
-    canAnywhere("plugin", "read") &&
-    canAnywhere("plugin", "update");
+    pluginsEnabled && canUseAnyPlugin(params.scopedCapabilities);
   if (pluginsQueryEnabled && !params.plugins) return null;
   const plugins = (pluginsQueryEnabled ? (params.plugins ?? []) : []).filter(
-    (plugin) => isDeliverablePlugin(plugin, client.id),
+    (plugin) =>
+      isDeliverablePlugin(plugin, client.id) &&
+      canUsePlugin(params.scopedCapabilities, plugin.id),
   );
   const requested = params.requestedPlatform;
   const platformOption =
@@ -254,7 +253,15 @@ export function firstConnectionSetupInputs(params: {
 
   // Model routing.
   if (!params.availableKeys) return null;
-  const availableKeys = params.availableKeys;
+  const overrides = organization.modelProviderOverrides ?? null;
+  const availableKeys = params.availableKeys.filter(
+    (key) =>
+      !isProviderKeyHidden(overrides, {
+        provider: key.provider as SupportedProvider,
+        plan: key.plan,
+        subscriptionKind: key.subscriptionKind,
+      }),
+  );
   const canAttribute = can("llmVirtualKey", "create");
   const adminMappedProviders = new Set(
     (organization.connectionClientProviderKeys?.[client.id] ?? []).map(
@@ -295,6 +302,10 @@ export function firstConnectionSetupInputs(params: {
     shown && !allPrimaryProviders
       ? supported.filter((p) => shown.has(p))
       : supported;
+  const claudeDesktopSubscriptionHidden =
+    client.id === "claude-desktop" &&
+    proxyAuth === "provider-key" &&
+    isPersonalSubscriptionHidden(overrides, "anthropic");
   let providers: SupportedProvider[];
   if (allPrimaryProviders) {
     const backing =
@@ -306,6 +317,8 @@ export function firstConnectionSetupInputs(params: {
               .map((key) => key.provider),
           );
     providers = supportedProviders.filter((p) => backing.has(p));
+  } else if (claudeDesktopSubscriptionHidden) {
+    providers = [];
   } else if (proxyAuth !== "virtual-key") {
     providers = supportedProviders;
   } else {

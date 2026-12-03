@@ -293,6 +293,46 @@ describe("knowledge file routes", () => {
     });
   });
 
+  describe("editing labels alone", () => {
+    test("changes the labels and leaves the name and folder as they were", async () => {
+      const fileId = (await upload({ filename: "handbook.txt" })).json().id;
+
+      // The body sets no column of the file: labels live in their own table.
+      const labelled = await app.inject({
+        method: "PATCH",
+        url: `/api/knowledge-files/${fileId}`,
+        payload: { labels: [{ key: "region", value: "eu" }] },
+      });
+      expect(labelled.statusCode).toBe(200);
+      expect(labelled.json().filename).toBe("handbook.txt");
+      const listed = await app.inject({
+        method: "GET",
+        url: "/api/knowledge-files",
+      });
+      expect(listed.json().data[0].labels).toEqual([
+        expect.objectContaining({ key: "region", value: "eu" }),
+      ]);
+
+      // Nothing to change at all is not an error either.
+      const unchanged = await app.inject({
+        method: "PATCH",
+        url: `/api/knowledge-files/${fileId}`,
+        payload: {},
+      });
+      expect(unchanged.statusCode).toBe(200);
+      expect(unchanged.json().filename).toBe("handbook.txt");
+    });
+
+    test("answers 404 for a file that does not exist", async () => {
+      const response = await app.inject({
+        method: "PATCH",
+        url: `/api/knowledge-files/${crypto.randomUUID()}`,
+        payload: { labels: [] },
+      });
+      expect(response.statusCode).toBe(404);
+    });
+  });
+
   describe("retired audience fields", () => {
     // These fields only wrote the retired column and team rows; a file's
     // grants decide who reads and retrieves it. They are refused, not dropped.

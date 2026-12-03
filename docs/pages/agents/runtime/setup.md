@@ -52,7 +52,7 @@ The controller does not install a container isolation runtime. Check image archi
 
 Runtime workspaces use dynamically provisioned `ReadWriteOnce` volumes. Set [`ARCHESTRA_AGENT_RUNTIME_WORKSPACE_STORAGE_CLASS`](/docs/reference/configuration#ARCHESTRA_AGENT_RUNTIME_WORKSPACE_STORAGE_CLASS) to your storage class and [`ARCHESTRA_AGENT_RUNTIME_NODE_SELECTOR`](/docs/reference/configuration#ARCHESTRA_AGENT_RUNTIME_NODE_SELECTOR) to compatible Linux nodes. For zonal disks, use `WaitForFirstConsumer` and matching node zones. Node-local storage cannot preserve files after node loss.
 
-To run each unprivileged run in its own kernel, set [`ARCHESTRA_AGENT_RUNTIME_RUNTIME_CLASS_NAME`](/docs/reference/configuration#ARCHESTRA_AGENT_RUNTIME_RUNTIME_CLASS_NAME) to a sandboxing RuntimeClass such as `gvisor`.
+To run each run in its own kernel, set [`ARCHESTRA_AGENT_RUNTIME_RUNTIME_CLASS_NAME`](/docs/reference/configuration#ARCHESTRA_AGENT_RUNTIME_RUNTIME_CLASS_NAME) to a sandboxing RuntimeClass, such as `gvisor` for gVisor, or `kata-qemu` (`kata-vm-isolation` on AKS) for Kata Containers. [Privileged runs](#privileged-containers) keep a Kata RuntimeClass, so their Docker runs inside the VM. On gVisor they drop it and share the node's kernel.
 
 ## EKS With Fargate
 
@@ -79,6 +79,8 @@ Assigned containers never return to the pool. Without a spare, a run starts a ne
 ## Privileged Containers
 
 Ordinary coding agents do not need privilege. Docker-in-Docker and nested Kubernetes workloads may need it. Set [`ARCHESTRA_AGENT_RUNTIME_ALLOW_PRIVILEGED=true`](/docs/reference/configuration#ARCHESTRA_AGENT_RUNTIME_ALLOW_PRIVILEGED), enable elevated permissions on the agent, and use nodes whose runtime and admission policy permit privileged containers. Use a dedicated namespace and node pool.
+
+With Kata Containers as the RuntimeClass, a privileged run stays in its own VM. gVisor cannot run privileged containers, so there a privileged run uses the node's default runtime and shares the node's kernel. Archestra treats a RuntimeClass as gVisor when its name contains `gvisor` or `runsc`.
 
 After resuming a run, restart Docker and development services. The deployment setting does not override cloud-provider restrictions.
 

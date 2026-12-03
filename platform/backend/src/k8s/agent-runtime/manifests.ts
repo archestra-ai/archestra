@@ -105,9 +105,9 @@ export function buildAgentRuntimeTurnScript(
         throw new Error("Invalid runtime environment variable name");
       return `export ${name}=${shellQuote(value)}`;
     }),
-    ...(spec.renewableCredentials
-      ? [waitForCredentialProjection(spec.taskId)]
-      : []),
+    // Every turn has a bundle, and the image's credential readers reject one
+    // that belongs to another turn, so static credentials wait for it too.
+    waitForCredentialProjection(spec.taskId),
     resolveEntrypoint(spec.command),
   ].join("\n");
 }
@@ -278,10 +278,10 @@ export function buildAgentRuntimeSandbox(
                 })),
               }
             : {}),
-          // A sandboxing runtime (gVisor) gives the run its own kernel. It
-          // cannot host a privileged container, so a privileged run, which
-          // needs one for nested Docker, keeps the node's default runtime.
-          ...(spec.runtimeClassName && !spec.privileged
+          // A sandboxing runtime (gVisor, Kata) gives the run its own kernel.
+          // resolveAgentRuntimeClassName already left it out for a privileged
+          // run on gVisor, which cannot host a privileged container.
+          ...(spec.runtimeClassName
             ? { runtimeClassName: spec.runtimeClassName }
             : {}),
           // The agent authenticates to the platform with credentials mounted
@@ -468,6 +468,7 @@ export function buildAgentRuntimePlatformEgressPolicy(params: {
   platformNamespace: string;
   platformPodLabels: Record<string, string>;
   platformPorts: number[];
+  clusterDnsIps: string[];
   platformService?: { ips: string[]; port: number };
 }): k8s.V1NetworkPolicy {
   const names = agentRuntimeNames(params.spec.frozenName);
@@ -532,12 +533,19 @@ export function buildAgentRuntimePlatformEgressPolicy(params: {
           ],
           ports: DNS_PORTS,
         },
-        // Clusters whose resolver is not the labelled kube-dns pod (a node-local
-        // cache, or a managed control plane) need the port opened by CIDR too.
-        {
-          to: [{ ipBlock: { cidr: "0.0.0.0/0" } }],
-          ports: DNS_PORTS,
-        },
+        // Exact resolver IPs cover Service DNAT and resolvers without kube-dns
+        // labels, including node-local caches. Unknown resolvers must not open
+        // DNS to arbitrary destinations alongside a restricted Environment.
+        ...(params.clusterDnsIps.length
+          ? [
+              {
+                to: params.clusterDnsIps.map((ip) => ({
+                  ipBlock: { cidr: `${ip}/${isIP(ip) === 6 ? 128 : 32}` },
+                })),
+                ports: DNS_PORTS,
+              },
+            ]
+          : []),
       ],
     },
   };
@@ -589,7 +597,10 @@ function buildResourceRequirements(
   };
 }
 
-/** A continuation must not launch against the previous turn's projected Secret. */
+/**
+ * A continuation must not launch against the previous turn's projected Secret:
+ * the file is empty after a release, or still names the previous turn.
+ */
 function waitForCredentialProjection(taskId: string): string {
   return [
     "credential_polls=0",

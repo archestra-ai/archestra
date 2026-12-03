@@ -69,13 +69,16 @@ overrides:
   # command injection in quote() via a line terminator after a { comment }
   # token, vulnerable >=1.8.4 <1.11.0 — the floor must be >=1.11.0.
   shell-quote: '>=1.11.0'
-  ws@>=8: '>=8.21.0'
+  # CVE-2026-140009 (HIGH, uncontrolled resource consumption) fixed in 8.23.0.
+  ws@>=8: '>=8.23.0'
   # botframework-streaming pins ws 8.20.1, which the range selector above doesn't
   # catch; force that edge to the CVE-2026-48779 fix too.
-  botframework-streaming>ws: '>=8.21.0'
+  botframework-streaming>ws: '>=8.23.0'
   # CVE-2026-54466 (GHSA-xv26-6w52-cph6, message corruption via protocol
   # length-header abuse) fixed in 0.7.5, the package's latest release.
-  websocket-driver: '>=0.7.5'
+  # CVE-2026-140001 to CVE-2026-140005 (HIGH, uncontrolled resource
+  # consumption) are fixed by 0.8.1.
+  websocket-driver: 0.8.1
   # GHSA-vcvr-r3jv-pc5j (CRITICAL) fixed in 16.3.6; CVE-2026-94483 (HIGH, SSRF)
   # fixed in 16.3.8; GHSA-673q-mjm6-r5xr and GHSA-2464-fhr4-w9xw (CRITICAL)
   # fixed in 16.4.1.
@@ -103,6 +106,11 @@ overrides:
   # CVE-2026-116689: preserve cross-realm sensitiveHeaders on redirects.
   # Pin the reviewed security patch while it is inside the 7-day window.
   follow-redirects: 1.16.2
+  # CVE-2026-137199 (CRITICAL) and GHSA-w3gc-668g-rf8f: command injection
+  # through batch files on Windows. Linux images never take that path, but
+  # the release scan fails on the unfixed version. Pin the reviewed security
+  # patch while it is inside the 7-day window.
+  cross-spawn: 7.1.2
   mdast-util-to-hast: 13.2.1
   express: 5.2.0
   express-rate-limit: 8.3.1
@@ -157,6 +165,10 @@ overrides:
   '@xmldom/xmldom': 0.9.12
   mammoth>@xmldom/xmldom: 0.8.15
   samlify>@xmldom/xmldom: 0.8.15
+  # samlify verifies signatures through xml-crypto, which calls
+  # parseFromString without a mimeType; 0.9 throws on that, failing every
+  # SAML login with "Invalid SAML response".
+  xml-crypto>@xmldom/xmldom: 0.8.15
   path-to-regexp: '>=8.4.0'
   picomatch@>=4: '>=4.0.4'
   picomatch@<4: '>=2.3.2'
@@ -327,6 +339,12 @@ minimumReleaseAgeExclude:
   # CVE-2026-111181: exact urgent fix published 2026-10-22 11:39:38 UTC.
   # Remove after 2026-10-29 11:39:38 UTC when the 7-day window clears.
   - body-parser@2.4.0
+  # CVE-2026-137199: exact urgent fix published 2026-11-29 03:57:00 UTC.
+  # Remove after 2026-12-06 03:57:00 UTC when the 7-day window clears.
+  - cross-spawn@7.1.2
+  # CVE-2026-140001 to CVE-2026-140005: exact urgent fix published 2026-11-26 17:29:02 UTC.
+  # Remove after 2026-12-03 17:29:02 UTC when the 7-day window clears.
+  - websocket-driver@0.8.1
 # OpenTelemetry instrumentation requires these packages hoisted to root.
 # @hookform/resolvers/zod statically imports `zod/v4/core` but does not declare
 # zod as a peer dependency, so hoist zod to the root node_modules.

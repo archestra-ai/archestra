@@ -84,8 +84,14 @@ export function createOpenAiCompatibleAdapterFactory(
       return new OpenAIRequestAdapter(request, provider);
     },
 
-    createResponseAdapter(response: Response): LLMResponseAdapter<Response> {
-      return new OpenAIResponseAdapter(response, { provider });
+    createResponseAdapter(
+      response: Response,
+      request?: Request,
+    ): LLMResponseAdapter<Response> {
+      return new OpenAIResponseAdapter(response, {
+        provider,
+        requestedModel: request?.model,
+      });
     },
 
     createStreamAdapter(): LLMStreamAdapter<StreamChunk, Response> {

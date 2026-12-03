@@ -515,6 +515,177 @@ describe("SlackProvider.parseWebhookNotification", () => {
     expect(result).toBeNull();
   });
 
+  describe("message an app posted with a user token (bot_id and user)", () => {
+    // What Slack sends when n8n, Zapier or a script posts with a person's
+    // `xoxp-` token: `user` is the person, `bot_id` is the posting app.
+    const throughApp = (eventOverrides: Record<string, unknown> = {}) =>
+      makeEventPayload(
+        {},
+        {
+          type: "message",
+          user: "U_PERSON",
+          bot_id: "B_WORKFLOW_APP",
+          app_id: "A_WORKFLOW_APP",
+          text: "<@UBOT123> how many transactions today?",
+          ...eventOverrides,
+        },
+      );
+
+    function providerWithUsers(
+      users: Record<string, Record<string, unknown> | Error>,
+    ) {
+      const provider = createProvider();
+      const info = vi.fn(async ({ user }: { user: string }) => {
+        const found = users[user];
+        if (!found) throw new Error("user_not_found");
+        if (found instanceof Error) throw found;
+        return { ok: true, user: { id: user, ...found } };
+      });
+      // biome-ignore lint/suspicious/noExplicitAny: test-only — stub Slack client
+      (provider as any).client = { users: { info } };
+      return { provider, info };
+    }
+
+    test("is handled when the sender is a person", async () => {
+      const { provider } = providerWithUsers({
+        U_PERSON: { is_bot: false, real_name: "Pat Person" },
+      });
+
+      const result = await provider.parseWebhookNotification(throughApp(), {});
+
+      expect(result?.senderId).toBe("U_PERSON");
+      expect(result?.senderName).toBe("Pat Person");
+      expect(result?.text).toBe("how many transactions today?");
+      expect(result?.metadata?.botMentioned).toBe(true);
+    });
+
+    test("is handled as an app_mention event too", async () => {
+      const { provider } = providerWithUsers({
+        U_PERSON: { is_bot: false, real_name: "Pat Person" },
+      });
+
+      const result = await provider.parseWebhookNotification(
+        throughApp({ type: "app_mention" }),
+        {},
+      );
+
+      expect(result?.senderId).toBe("U_PERSON");
+    });
+
+    test.each([
+      ["a bot user", { is_bot: true }],
+      ["a workflow bot", { is_bot: false, is_workflow_bot: true }],
+      ["a deleted user", { is_bot: false, deleted: true }],
+      ["a user Slack does not describe as a person", {}],
+    ])("is ignored when the sender is %s", async (_name, user) => {
+      const { provider } = providerWithUsers({ U_PERSON: user });
+
+      const result = await provider.parseWebhookNotification(throughApp(), {});
+
+      expect(result).toBeNull();
+    });
+
+    test("is ignored when it has subtype bot_message, without asking Slack", async () => {
+      const { provider, info } = providerWithUsers({
+        U_PERSON: { is_bot: false },
+      });
+
+      const result = await provider.parseWebhookNotification(
+        throughApp({ subtype: "bot_message" }),
+        {},
+      );
+
+      expect(result).toBeNull();
+      expect(info).not.toHaveBeenCalled();
+    });
+
+    test("is ignored when it has no user", async () => {
+      const { provider, info } = providerWithUsers({});
+
+      const result = await provider.parseWebhookNotification(
+        throughApp({ user: undefined }),
+        {},
+      );
+
+      expect(result).toBeNull();
+      expect(info).not.toHaveBeenCalled();
+    });
+
+    test("is ignored from this bot, a sibling bot, Slackbot, and this bot's own app, without asking Slack", async () => {
+      const person = { is_bot: false };
+      const { provider, info } = providerWithUsers({
+        UBOT123: person,
+        U_SIBLING: person,
+        USLACKBOT: person,
+        U_PERSON: person,
+      });
+      provider.setSiblingBotUserIds(["UBOT123", "U_SIBLING"]);
+      // biome-ignore lint/suspicious/noExplicitAny: test-only — bypass private field
+      (provider as any).botId = "B_OWN";
+
+      for (const overrides of [
+        { user: "UBOT123" },
+        { user: "U_SIBLING" },
+        { user: "USLACKBOT" },
+        { user: "U_PERSON", bot_id: "B_OWN" },
+      ]) {
+        expect(
+          await provider.parseWebhookNotification(throughApp(overrides), {}),
+        ).toBeNull();
+      }
+      expect(info).not.toHaveBeenCalled();
+    });
+
+    test("is ignored when Slack cannot be asked, and asked again on the next message", async () => {
+      const users: Record<string, Record<string, unknown> | Error> = {
+        U_PERSON: new Error("ratelimited"),
+      };
+      const { provider } = providerWithUsers(users);
+
+      expect(
+        await provider.parseWebhookNotification(throughApp(), {}),
+      ).toBeNull();
+
+      users.U_PERSON = { is_bot: false, real_name: "Pat Person" };
+      const result = await provider.parseWebhookNotification(
+        throughApp({ ts: "1234567890.200000" }),
+        {},
+      );
+
+      expect(result?.senderId).toBe("U_PERSON");
+    });
+
+    test("asks Slack once per sender", async () => {
+      const { provider, info } = providerWithUsers({
+        U_APP_BOT: { is_bot: true },
+      });
+
+      for (const ts of ["1234567890.100000", "1234567890.200000"]) {
+        expect(
+          await provider.parseWebhookNotification(
+            throughApp({ user: "U_APP_BOT", ts }),
+            {},
+          ),
+        ).toBeNull();
+      }
+
+      expect(info).toHaveBeenCalledTimes(1);
+    });
+
+    test("still waits for an @mention in a channel", async () => {
+      const { provider } = providerWithUsers({
+        U_PERSON: { is_bot: false, real_name: "Pat Person" },
+      });
+
+      const result = await provider.parseWebhookNotification(
+        throughApp({ text: "nightly report is ready" }),
+        {},
+      );
+
+      expect(result).toBeNull();
+    });
+  });
+
   test("message from the bot itself (matching botUserId) returns null", async () => {
     const provider = createProvider({ botUserId: "UBOT123" });
     const payload = makeEventPayload({}, { user: "UBOT123" });
@@ -3908,6 +4079,85 @@ describe("SlackProvider.getThreadHistory file metadata", () => {
         size: 4096,
       },
     ]);
+  });
+
+  test("a message an app posted with a person's user token is that person's turn", async () => {
+    const provider = createProvider();
+    // biome-ignore lint/suspicious/noExplicitAny: test-only — bypass private field
+    (provider as any).botId = "B_OWN";
+    const file = {
+      id: "F1",
+      name: "report.pdf",
+      mimetype: "application/pdf",
+      size: 2048,
+      url_private_download: "https://files.slack.com/files-pri/T123/report.pdf",
+    };
+    // biome-ignore lint/suspicious/noExplicitAny: test-only — stub Slack client
+    (provider as any).client = {
+      users: {
+        info: vi.fn(async ({ user }: { user: string }) => ({
+          user:
+            user === "U_PERSON"
+              ? { id: user, is_bot: false, real_name: "Pat Person" }
+              : { id: user, is_bot: true, real_name: "Deploy Bot" },
+        })),
+      },
+      conversations: {
+        replies: vi.fn().mockResolvedValue({
+          messages: [
+            {
+              ts: "1000.001",
+              user: "U_PERSON",
+              bot_id: "B_WORKFLOW_APP",
+              bot_profile: { name: "Workflow App" },
+              text: "<@UBOT123> nightly numbers?",
+            },
+            {
+              // Text-less, file only: kept, as for a typed message.
+              ts: "1000.002",
+              user: "U_PERSON",
+              bot_id: "B_WORKFLOW_APP",
+              bot_profile: { name: "Workflow App" },
+              text: "",
+              files: [file],
+            },
+            {
+              ts: "1000.003",
+              user: "U_DEPLOY_BOT",
+              bot_id: "B_DEPLOY",
+              bot_profile: { name: "Deploy Bot" },
+              text: "Deploy finished",
+            },
+            {
+              ts: "1000.004",
+              user: "UBOT123",
+              bot_id: "B_OWN",
+              text: "Here are the numbers",
+            },
+          ],
+        }),
+      },
+    };
+
+    const history = await provider.getThreadHistory({
+      channelId: "C12345",
+      workspaceId: "T12345",
+      threadId: "1000.001",
+    });
+
+    expect(
+      history.map(({ senderId, senderName, isFromBot }) => ({
+        senderId,
+        senderName,
+        isFromBot,
+      })),
+    ).toEqual([
+      { senderId: "U_PERSON", senderName: "Pat Person", isFromBot: false },
+      { senderId: "U_PERSON", senderName: "Pat Person", isFromBot: false },
+      { senderId: "U_DEPLOY_BOT", senderName: "Deploy Bot", isFromBot: false },
+      { senderId: "UBOT123", senderName: "UBOT123", isFromBot: true },
+    ]);
+    expect(history[1]?.files).toHaveLength(1);
   });
 });
 

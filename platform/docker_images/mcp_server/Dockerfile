@@ -3,14 +3,14 @@
 # Go toolchain is sourced from the official golang:alpine image because Alpine's
 # community repo lags upstream Go patch releases. Stays binary-compatible since
 # both images share the Alpine base.
-FROM golang:1.26.10-alpine@sha256:87c65a688975c0b1d4585d204874c45ca78354670e3a5f11368c5a492303d696 AS go-bin
+FROM golang:1.26.11-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS go-bin
 
 FROM ghcr.io/astral-sh/uv:0.9.30@sha256:538e0b39736e7feae937a65983e49d2ab75e1559d35041f9878b7b7e51de91e4 AS uv-bin
 
 # TODO: return to Alpine's `nodejs` apk once v3.23 aarch64 ships nodejs>=24.22.1-r0
 # (CVE-2026-111497); it lagged at 24.18.1-r0 while x86_64 already had the fix.
 # Same Node base as platform/Dockerfile; it bundles its own Brotli.
-FROM node:24.22.1-alpine3.23@sha256:0468540aa58203ff9e40c2aab3907c52644ab818af6176b1c70a026137dc92a2 AS node-runtime
+FROM node:24.22.3-alpine3.23@sha256:3946fb783fdce8a2812136ea694bc95c698c4f4096f3fd18568dc27a8ac389dc AS node-runtime
 
 # Multi-stage build for minimal final image
 # Alpine is pinned to 3.23 (not the floating `-alpine`): 3.24's git and musl
@@ -167,13 +167,14 @@ RUN apk add --no-cache \
        "util-linux>=2.41.6-r1" && \
    # CVE-2026-63076, CVE-2026-63075, CVE-2026-63072, CVE-2026-54874, CVE-2026-18798,
    # CVE-2026-14457, CVE-2026-14456: OpenSSL vulnerabilities (HIGH) fixed in 3.5.8-r0.
+   # CVE-2026-107493, CVE-2026-84786: OpenSSL vulnerabilities (HIGH) fixed in 3.5.10-r0.
    # `openssl` is already in the bare `apk upgrade` list above, but that cannot express a
    # version floor and this RUN layer is Docker-cached on its instruction text, so it never
    # re-ran against the newer index and the image stayed on 3.5.7-r0. Explicit floors on all
    # four installed openssl-origin packages both guarantee the fixed version and bust the
    # stale cache.
-   apk add --no-cache --upgrade "openssl>=3.5.8-r0" "openssl-dev>=3.5.8-r0" \
-       "libcrypto3>=3.5.8-r0" "libssl3>=3.5.8-r0" && \
+   apk add --no-cache --upgrade "openssl>=3.5.10-r0" "openssl-dev>=3.5.10-r0" \
+       "libcrypto3>=3.5.10-r0" "libssl3>=3.5.10-r0" && \
    # Require patched expat and invalidate cached package layers that retain the
    # older XML parser. Python brings this package in transitively.
    apk add --no-cache --upgrade "expat>=2.10.0-r0" && \
@@ -198,7 +199,12 @@ RUN apk add --no-cache \
    # CVE-2026-112314, CVE-2026-107778: krb5 vulnerabilities (HIGH) fixed in 1.22.3-r0.
    # krb5-libs comes in transitively through bind-libs, bind-tools and libtirpc, so no
    # earlier line upgrades it; it is the only installed krb5-origin package.
-   apk add --no-cache --upgrade "krb5-libs>=1.22.3-r0"
+   apk add --no-cache --upgrade "krb5-libs>=1.22.3-r0" && \
+   # CVE-2026-140044: busybox vulnerability (HIGH) fixed in 1.37.0-r31. The pinned
+   # python:3.12-alpine base ships 1.37.0-r30 and no earlier line upgrades it, so all
+   # three installed busybox-origin packages get explicit floors.
+   apk add --no-cache --upgrade "busybox>=1.37.0-r31" "busybox-binsh>=1.37.0-r31" \
+       "ssl_client>=1.37.0-r31"
 
 # Go toolchain sourced from upstream Alpine-based image (Alpine apk currently ships go-1.25.9-r0)
 COPY --from=go-bin /usr/local/go /usr/local/go

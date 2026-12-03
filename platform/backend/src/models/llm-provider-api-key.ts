@@ -1,15 +1,19 @@
 import {
   getProvidersWithOptionalApiKey,
+  isAnthropicOAuthToken,
   isCredentialLevelSubscriptionProvider,
   isVaultReference,
   PROVIDERS_REQUIRING_BASE_URL,
+  type ProviderPlan,
   parseVaultReference,
   providerHasEndpointLocalModels,
+  providerKeyPlan,
   providerRequiresPerUserCredential,
   type ResourcePermissionGrant,
   SUBSCRIPTION_CREDENTIALS,
   type SubscriptionCredentialKind,
   type SupportedProvider,
+  subscriptionKindForProvider,
   subscriptionKindFromCredential,
 } from "@archestra/shared";
 import {
@@ -260,12 +264,14 @@ class LlmProviderApiKeyModel {
    * chat/agent preflight needs to know that the pinned credential is somebody's
    * personal subscription — and which one — to gate sending behind "connect
    * your own account" for every subscription kind, not just ChatGPT. Only
-   * credential-level subscription providers' secrets are ever resolved, and
-   * only the derived kind is returned — never the value.
+   * credential-level subscription providers' and Anthropic keys' secrets are
+   * inspected (to classify `sk-ant-oat…` OAuth tokens under Claude Code), and
+   * only the derived kind and plan are returned — never the value.
    */
   static async findByIdWithSubscriptionInfo(id: string): Promise<
     | (LlmProviderApiKey & {
         subscriptionKind: SubscriptionCredentialKind | null;
+        plan: ProviderPlan;
       })
     | null
   > {
@@ -298,13 +304,25 @@ class LlmProviderApiKeyModel {
       },
     ]);
     const { credentialKind: _credentialKind, ...apiKey } = row.apiKey;
+    const resolvedKind = kinds.get(apiKey.id) ?? null;
+    const subscriptionKind = subscriptionKindOf(apiKey.provider, resolvedKind);
+    const plan = await resolveKeyPlan(
+      {
+        id: apiKey.id,
+        provider: apiKey.provider,
+        secretId: apiKey.secretId,
+        secret: row.secret,
+        secretIsVault: row.secretIsVault,
+        secretIsByosVault: row.secretIsByosVault,
+        credentialKind: resolvedKind,
+      },
+      { inspectAnthropicSecret: true },
+    );
 
     return {
       ...apiKey,
-      subscriptionKind: subscriptionKindOf(
-        apiKey.provider,
-        kinds.get(apiKey.id),
-      ),
+      subscriptionKind,
+      plan,
     };
   }
 
@@ -478,16 +496,37 @@ class LlmProviderApiKeyModel {
 
     return CreatedByModel.attach(
       await Promise.all(
-        accessibleKeys.map(async (key) => ({
-          ...toApiKeyWithScopeInfo(
-            // `scope` from the owner column and grants, not the retired one.
-            { ...key, scope: displayScopes.get(key.id) ?? key.scope },
+        accessibleKeys.map(async (key) => {
+          const resolvedKind =
+            credentialKinds.get(key.id) ?? key.credentialKind;
+          const subscriptionKind =
             options?.includeSubscriptionInfo === true
               ? subscriptionKindOf(key.provider, credentialKinds.get(key.id))
-              : null,
-          ),
-          labels: labelsByKey.get(key.id) ?? [],
-        })),
+              : null;
+          const plan = await resolveKeyPlan(
+            {
+              id: key.id,
+              provider: key.provider,
+              secretId: key.secretId,
+              secret: key.secret,
+              secretIsVault: key.secretIsVault,
+              secretIsByosVault: key.secretIsByosVault,
+              credentialKind: resolvedKind,
+            },
+            {
+              inspectAnthropicSecret: options?.includeSubscriptionInfo === true,
+            },
+          );
+          return {
+            ...toApiKeyWithScopeInfo(
+              // `scope` from the owner column and grants, not the retired one.
+              { ...key, scope: displayScopes.get(key.id) ?? key.scope },
+              subscriptionKind,
+              plan,
+            ),
+            labels: labelsByKey.get(key.id) ?? [],
+          };
+        }),
       ),
       (key) => key.createdBy,
     );
@@ -549,6 +588,94 @@ class LlmProviderApiKeyModel {
     provider?: SupportedProvider,
     options?: { includeSubscriptionInfo?: boolean },
   ): Promise<LlmProviderApiKeyWithScopeInfo[]> {
+    const { keys: accessibleKeys, credentialKinds } =
+      await LlmProviderApiKeyModel.findUsableKeys({
+        organizationId,
+        userId,
+        provider,
+      });
+    const [labelsByKey, displayScopes] = await Promise.all([
+      LlmProviderApiKeyLabelModel.getLabelsForMany(
+        accessibleKeys.map((key) => key.id),
+      ),
+      LlmProviderApiKeyModel.findDisplayScopes({
+        organizationId,
+        keys: accessibleKeys,
+      }),
+    ]);
+
+    return CreatedByModel.attach(
+      await Promise.all(
+        accessibleKeys.map(async (key) => {
+          const resolvedKind =
+            credentialKinds.get(key.id) ?? key.credentialKind;
+          const subscriptionKind =
+            options?.includeSubscriptionInfo === true
+              ? subscriptionKindOf(key.provider, credentialKinds.get(key.id))
+              : null;
+          const plan = await resolveKeyPlan(
+            {
+              id: key.id,
+              provider: key.provider,
+              secretId: key.secretId,
+              secret: key.secret,
+              secretIsVault: key.secretIsVault,
+              secretIsByosVault: key.secretIsByosVault,
+              credentialKind: resolvedKind,
+            },
+            {
+              inspectAnthropicSecret: options?.includeSubscriptionInfo === true,
+            },
+          );
+          return {
+            ...toApiKeyWithScopeInfo(
+              // `scope` from the owner column and grants, not the retired one.
+              { ...key, scope: displayScopes.get(key.id) ?? key.scope },
+              subscriptionKind,
+              plan,
+            ),
+            labels: labelsByKey.get(key.id) ?? [],
+          };
+        }),
+      ),
+      (key) => key.createdBy,
+    );
+  }
+
+  /**
+   * The company connections `userId` may use, oldest first: keys nobody
+   * owns that hold an API key. Never a personal subscription, a per-person
+   * credential, a key of the person's own, or a key left without an owner:
+   * none of those is the company's to pay with.
+   */
+  static async findUsableCompanyKeyIds(params: {
+    organizationId: string;
+    userId: string;
+    provider?: SupportedProvider;
+  }): Promise<string[]> {
+    const { keys, credentialKinds } =
+      await LlmProviderApiKeyModel.findUsableKeys(params);
+    const shared = await LlmProviderApiKeyModel.withoutOrphans({
+      organizationId: params.organizationId,
+      keys: keys.filter(
+        (key) =>
+          key.userId === null &&
+          !isPerUserCredential(key.provider, credentialKinds.get(key.id)),
+      ),
+    });
+    return shared.map(({ id }) => id);
+  }
+
+  /**
+   * The keys `userId` may use, as `getAvailableKeysForUser` lists them but
+   * without their labels, display scopes and creators: for key selection.
+   */
+  static async findUsableKeys(params: {
+    organizationId: string;
+    userId: string;
+    provider?: SupportedProvider;
+  }) {
+    const { organizationId, userId, provider } = params;
     // Build conditions
     const conditions = [
       eq(schema.llmProviderApiKeysTable.organizationId, organizationId),
@@ -638,31 +765,7 @@ class LlmProviderApiKeyModel {
         userId,
       }),
     );
-    const [labelsByKey, displayScopes] = await Promise.all([
-      LlmProviderApiKeyLabelModel.getLabelsForMany(
-        accessibleKeys.map((key) => key.id),
-      ),
-      LlmProviderApiKeyModel.findDisplayScopes({
-        organizationId,
-        keys: accessibleKeys,
-      }),
-    ]);
-
-    return CreatedByModel.attach(
-      await Promise.all(
-        accessibleKeys.map(async (key) => ({
-          ...toApiKeyWithScopeInfo(
-            // `scope` from the owner column and grants, not the retired one.
-            { ...key, scope: displayScopes.get(key.id) ?? key.scope },
-            options?.includeSubscriptionInfo === true
-              ? subscriptionKindOf(key.provider, credentialKinds.get(key.id))
-              : null,
-          ),
-          labels: labelsByKey.get(key.id) ?? [],
-        })),
-      ),
-      (key) => key.createdBy,
-    );
+    return { keys: accessibleKeys, credentialKinds };
   }
   // SPDX-SnippetEnd
 
@@ -756,6 +859,32 @@ class LlmProviderApiKeyModel {
       }
     }
 
+    const available = await LlmProviderApiKeyModel.getRankedAvailableKeys({
+      organizationId,
+      userId,
+      userTeamIds,
+      provider,
+    });
+    return available[0]
+      ? LlmProviderApiKeyModel.findById(available[0].id)
+      : null;
+  }
+
+  /**
+   * Accessible keys for a provider ordered by resolution precedence:
+   * ownership rank (personal → team → org), primary first, then oldest first.
+   */
+  static async getRankedAvailableKeys({
+    organizationId,
+    userId,
+    userTeamIds,
+    provider,
+  }: {
+    organizationId: string;
+    userId: string;
+    userTeamIds: string[];
+    provider: SupportedProvider;
+  }) {
     const available = await LlmProviderApiKeyModel.withoutOrphans({
       organizationId,
       keys: await LlmProviderApiKeyModel.getAvailableKeysForUser(
@@ -777,9 +906,7 @@ class LlmProviderApiKeyModel {
         Number(b.isPrimary) - Number(a.isPrimary) ||
         a.createdAt.getTime() - b.createdAt.getTime(),
     );
-    return available[0]
-      ? LlmProviderApiKeyModel.findById(available[0].id)
-      : null;
+    return available;
   }
 
   /**
@@ -996,6 +1123,21 @@ class LlmProviderApiKeyModel {
   // SPDX-SnippetEnd
 
   /**
+   * Whether only the key's owner may use it: a personal subscription or a
+   * provider whose credential is always personal, but not a shared GitHub App
+   * key. A credential that could not be classified counts as personal.
+   */
+  static async isPersonalCredential(apiKey: {
+    id: string;
+    provider: SupportedProvider;
+  }): Promise<boolean> {
+    return isPerUserCredential(
+      apiKey.provider,
+      await LlmProviderApiKeyModel.findCredentialKind(apiKey.id),
+    );
+  }
+
+  /**
    * Resolution order among keys a caller may use (decision: owner column
    * first, then team-granted, then organization): their own key first, then
    * a key whose grants reach one of the caller's teams (or reach teams only),
@@ -1005,13 +1147,6 @@ class LlmProviderApiKeyModel {
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-  /**
-   * Drop the keys nobody was given: a personal key whose owner was deleted,
-   * which the upgrade left without an owner and with a policy that grants no
-   * one. An administrator reaches it through their authority over every key,
-   * to manage it, but it is nobody's to pick as a default credential. A shared
-   * key created without grants is not an orphan: it is for administrators.
-   */
   private static async findCredentialKind(
     id: string,
   ): Promise<LlmProviderCredentialKind | null> {
@@ -1034,6 +1169,13 @@ class LlmProviderApiKeyModel {
     return (await resolveCredentialKinds([row])).get(id) ?? null;
   }
 
+  /**
+   * Drop the keys nobody was given: a personal key whose owner was deleted,
+   * which the upgrade left without an owner and with a policy that grants no
+   * one. An administrator reaches it through their authority over every key,
+   * to manage it, but it is nobody's to pick as a default credential. A shared
+   * key created without grants is not an orphan: it is for administrators.
+   */
   private static async withoutOrphans<
     T extends { id: string; userId: string | null },
   >(params: { organizationId: string; keys: T[] }): Promise<T[]> {
@@ -1125,6 +1267,44 @@ class LlmProviderApiKeyModel {
     ) as SQL;
   }
   // SPDX-SnippetEnd
+
+  /**
+   * Which of its provider's plans a key belongs to (API key or personal
+   * subscription), read from its recorded credential kind. A key whose secret
+   * could not be classified counts as a personal subscription on a provider
+   * that offers one. Anthropic OAuth subscription tokens (`sk-ant-oat…`)
+   * stored as Anthropic keys also count as `personal` without changing their
+   * stored credential kind.
+   */
+  static async findPlan(apiKey: {
+    id: string;
+    provider: SupportedProvider;
+    secretId?: string | null;
+  }): Promise<ProviderPlan> {
+    const kind = await LlmProviderApiKeyModel.findCredentialKind(apiKey.id);
+    const plan = planFromCredentialKind(apiKey.provider, kind);
+    if (apiKey.provider === "anthropic" && plan === "apiKey") {
+      const secretId =
+        apiKey.secretId !== undefined
+          ? apiKey.secretId
+          : (await LlmProviderApiKeyModel.findById(apiKey.id))?.secretId;
+      if (secretId) {
+        try {
+          const secretValue =
+            await getSecretValueForLlmProviderApiKey(secretId);
+          if (isAnthropicOAuthToken(secretValue)) {
+            return "personal";
+          }
+        } catch (err) {
+          logger.warn(
+            { apiKeyId: apiKey.id, err },
+            "findPlan: failed to read Anthropic secret; falling back to stored plan",
+          );
+        }
+      }
+    }
+    return plan;
+  }
 
   /**
    * The acting user's own personal key for a provider (prefer isPrimary, then
@@ -1585,6 +1765,55 @@ class LlmProviderApiKeyModel {
   }
 }
 
+function planFromCredentialKind(
+  provider: SupportedProvider,
+  kind: LlmProviderCredentialKind | null | undefined,
+): ProviderPlan {
+  return providerKeyPlan({
+    provider,
+    subscriptionKind:
+      kind == null
+        ? subscriptionKindForProvider(provider)
+        : subscriptionKindOf(provider, kind),
+  });
+}
+
+async function resolveKeyPlan(
+  key: {
+    id: string;
+    provider: SupportedProvider;
+    secretId: string | null;
+    secret: SecretValue | null;
+    secretIsVault: boolean | null;
+    secretIsByosVault: boolean | null;
+    credentialKind: LlmProviderCredentialKind | null | undefined;
+  },
+  options: { inspectAnthropicSecret: boolean },
+): Promise<ProviderPlan> {
+  const plan = planFromCredentialKind(key.provider, key.credentialKind);
+  if (
+    options.inspectAnthropicSecret &&
+    key.provider === "anthropic" &&
+    plan === "apiKey"
+  ) {
+    try {
+      const value =
+        key.secretId && (key.secretIsVault || key.secretIsByosVault)
+          ? await getSecretValueForLlmProviderApiKey(key.secretId)
+          : readApiKeyValue(key.secret);
+      if (isAnthropicOAuthToken(value)) {
+        return "personal";
+      }
+    } catch (err) {
+      logger.warn(
+        { apiKeyId: key.id, err },
+        "resolveKeyPlan: failed to read Anthropic secret; falling back to stored plan",
+      );
+    }
+  }
+  return plan;
+}
+
 /**
  * Maps a list-query row (key + joined secret columns) to the response shape,
  * deriving the vault reference and dropping the secret columns.
@@ -1606,6 +1835,7 @@ function toApiKeyWithScopeInfo<
 >(
   key: T,
   subscriptionKind: SubscriptionCredentialKind | null,
+  plan: ProviderPlan,
 ): Omit<
   T,
   "secret" | "secretIsVault" | "secretIsByosVault" | "credentialKind"
@@ -1614,6 +1844,7 @@ function toApiKeyWithScopeInfo<
   vaultSecretKey: string | null;
   secretStorageType: SecretStorageType;
   subscriptionKind: SubscriptionCredentialKind | null;
+  plan: ProviderPlan;
 } {
   const vaultRef = key.secretIsByosVault
     ? parseVaultReferenceFromApiKey(decryptApiKeyValue(key.secret))
@@ -1635,6 +1866,7 @@ function toApiKeyWithScopeInfo<
       secretIsByosVault,
     ),
     subscriptionKind,
+    plan,
   };
 }
 

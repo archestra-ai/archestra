@@ -42,6 +42,7 @@ vi.mock("@/components/mcp-catalog-icon", () => ({
 }));
 
 import { CompactToolGroup } from "./compact-tool-call";
+import { McpTaskProvider } from "./mcp-task-context";
 import {
   collectPreviewedChanges,
   PreviewedChangesProvider,
@@ -84,7 +85,7 @@ describe("CompactToolGroup", () => {
     ["update_guardrails_policy", false],
     ["preview_guardrails_policy_change", true],
     ["update_guardrails_policy", true],
-  ] as const)("opens %s with collapsed arguments (wrapped: %s)", (shortName, wrapped) => {
+  ] as const)("shows the request of %s as for any tool, above its result (wrapped: %s)", (shortName, wrapped) => {
     mockGetToolShortName.mockImplementation((name: string) =>
       name.replace(/^archestra__/, ""),
     );
@@ -128,17 +129,60 @@ describe("CompactToolGroup", () => {
         />
       </QueryClientProvider>,
     );
-    const toggle = screen.getByRole("button", { name: "Arguments" });
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByText(/"expectedRevision":/)).not.toBeInTheDocument();
-    if (shortName.startsWith("preview")) {
-      expect(screen.getByLabelText("Policy diff")).toBeVisible();
-    } else {
-      expect(screen.getByText("Opened PR #7")).toBeVisible();
-    }
-    fireEvent.click(toggle);
-    expect(screen.getByText(/"expectedRevision":/)).toHaveTextContent("3");
-    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    // The card differs from another tool's only in how its result reads: a
+    // diff or one line, in place of the raw result.
+    const request = screen.getByText("Request");
+    const result = screen.getByText("Result");
+    const special = shortName.startsWith("preview")
+      ? screen.getByLabelText("Policy diff")
+      : screen.getByText("Opened PR #7");
+    expect(screen.getByText(/"expectedRevision":/)).toBeVisible();
+    expect(special).toBeVisible();
+    expect(
+      request.compareDocumentPosition(result) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      result.compareDocumentPosition(special) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.queryByText(/"delivery":/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Arguments" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("tells its host before a circle's card opens and before it closes", () => {
+    mockGetToolShortName.mockReturnValue(null);
+    const onBeforeToggle = vi.fn();
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CompactToolGroup
+          tools={[
+            {
+              kind: "tool",
+              key: "read-1",
+              toolName: "fs__read_file",
+              part: {
+                type: "tool-fs__read_file",
+                state: "output-available",
+                toolCallId: "call-read",
+                input: { path: "/notes.md" },
+                output: "notes",
+              } as never,
+              toolResultPart: null,
+              errorText: undefined,
+            },
+          ]}
+          onBeforeToggle={onBeforeToggle}
+        />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "read file" }));
+    expect(onBeforeToggle).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "read file" }));
+    expect(onBeforeToggle).toHaveBeenCalledTimes(2);
   });
 
   it("opens the latest policy result instead of an earlier preview", () => {
@@ -329,14 +373,10 @@ describe("CompactToolGroup", () => {
     expect(screen.getByLabelText("Policy diff")).toBeVisible();
     expect(screen.getByText(added)).toBeVisible();
     expect(screen.getByText("mcp/helpdesk.toml")).toBeVisible();
-    // Neither the raw result nor the raw file stands in for the diff.
-    expect(screen.queryByText("Result")).not.toBeInTheDocument();
+    // The raw result does not stand in for the diff; the request shows as
+    // for any tool.
     expect(screen.queryByText(/"stage":/)).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Arguments" })).toHaveAttribute(
-      "aria-expanded",
-      "false",
-    );
-    expect(screen.queryByText(/"mcpServerId":/)).not.toBeInTheDocument();
+    expect(screen.getByText("mcpServerId")).toBeVisible();
   });
 
   it("opens a rules preview on its diff for a reader who cannot open tool calls", () => {
@@ -405,30 +445,45 @@ describe("CompactToolGroup", () => {
         </PreviewedChangesProvider>
       </QueryClientProvider>,
     );
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: /^propose guardrails server rules change/,
-      }),
-    );
     return onToolApprovalResponse;
   };
 
-  it("asks the person to approve a proposed file by pointing at its preview, printing neither the diff nor the file again, and opens no pull request before they do", () => {
+  it("asks the person to approve a proposed file by pointing at its preview, printing no second diff, and opens no pull request before they do", () => {
     const onToolApprovalResponse = renderProposal(RULES_AFTER);
-    // The proposal's card is the open one here: it carries no diff of its
-    // own and no raw file.
-    expect(screen.queryByLabelText("Policy diff")).not.toBeInTheDocument();
-    expect(screen.queryByText(/"content":/)).not.toBeInTheDocument();
+    // Both the preview's diff and the pending approval card open automatically
+    // under their circles in order; the proposal carries no duplicate diff,
+    // and its request shows as for any tool.
     expect(
-      screen.getByText("Adds a note to the Helpdesk rules."),
-    ).toBeVisible();
+      screen.getByRole("button", {
+        name: "propose guardrails server rules change (approval required)",
+      }),
+    ).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getAllByLabelText("Policy diff")).toHaveLength(1);
+    expect(
+      screen.queryByRole("button", { name: "Arguments" }),
+    ).not.toBeInTheDocument();
+    // One request per card: the preview's and the proposal's.
+    expect(screen.getAllByText("expectedCommit")).toHaveLength(2);
+    expect(
+      screen.getAllByText("Adds a note to the Helpdesk rules.").length,
+    ).toBeGreaterThan(0);
     expect(screen.getByText("The change previewed above")).toBeVisible();
-    expect(screen.getByText("mcp/helpdesk.toml")).toBeVisible();
+    expect(screen.getAllByText("mcp/helpdesk.toml")).toHaveLength(2);
     expect(
       screen.getByText(
         "Approving opens a pull request with the change previewed above on the policy repository. It merges by itself once its checks pass.",
       ),
     ).toBeVisible();
+    // Collapsing the preview leaves only the proposal open, confirming the
+    // proposal card itself renders no diff of its own.
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "preview guardrails server rules change",
+      }),
+    );
+    expect(screen.queryByLabelText("Policy diff")).not.toBeInTheDocument();
+    expect(screen.getByText("The change previewed above")).toBeVisible();
+    expect(screen.getByText("mcp/helpdesk.toml")).toBeVisible();
     expect(onToolApprovalResponse).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: /Approve/ }));
     expect(onToolApprovalResponse).toHaveBeenCalledWith({
@@ -473,13 +528,21 @@ describe("CompactToolGroup", () => {
 
   it("shows what a proposal sends when its file is not the one previewed", () => {
     renderProposal(`${RULES_AFTER}# and one more line\n`);
-    // No preview stands for this file: the person reads the file itself.
-    expect(screen.queryByLabelText("Policy diff")).not.toBeInTheDocument();
+    // The proposal opens automatically under its circle alongside the earlier
+    // preview; collapsing the preview leaves only the unpreviewed proposal.
+    expect(screen.getAllByLabelText("Policy diff")).toHaveLength(1);
     expect(screen.getByText(/# and one more line/)).toBeVisible();
     expect(
       screen.getByText("Review this tool call before it can continue."),
     ).toBeVisible();
     expect(screen.getByRole("button", { name: /Approve/ })).toBeVisible();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "preview guardrails server rules change",
+      }),
+    );
+    expect(screen.queryByLabelText("Policy diff")).not.toBeInTheDocument();
+    expect(screen.getByText(/# and one more line/)).toBeVisible();
   });
 
   it.each([
@@ -576,7 +639,7 @@ describe("CompactToolGroup", () => {
     expect(screen.queryByLabelText("Policy diff")).not.toBeInTheDocument();
   });
 
-  it("keeps saved validations visible without claiming a run or policy activation", () => {
+  it("keeps saved validations and their run outcomes visible without claiming policy activation", () => {
     mockGetToolShortName.mockImplementation((name: string) =>
       name.replace(/^archestra__/, ""),
     );
@@ -626,6 +689,35 @@ describe("CompactToolGroup", () => {
     expect(screen.queryByText(/Saved revision/)).not.toBeInTheDocument();
     rerender(show({ content: JSON.stringify(publication) }));
     expect(screen.getByText("Saved validations")).toBeInTheDocument();
+    for (const [status, detail] of [
+      ["passed", "passed"],
+      ["failed", "failed"],
+      ["cannot_run", "could not run"],
+    ] as const) {
+      rerender(
+        show({
+          structuredContent: {
+            ...publication,
+            run: {
+              validation: { valid: true },
+              files: [{ path: "traces/check.appa", status, steps: [] }],
+            },
+          },
+        }),
+      );
+      expect(screen.getByText(`· ${detail} ·`)).toBeInTheDocument();
+      expect(
+        screen.getByRole("link", { name: "View Validations" }),
+      ).toHaveAttribute(
+        "href",
+        "/openappa/policy?entry=validation%3Atraces%2Fcheck.appa",
+      );
+    }
+    rerender(show({ structuredContent: { ...publication, run: null } }));
+    expect(screen.getByText("· saved ·")).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "View Validations" }),
+    ).toHaveAttribute("href", "/openappa/policy");
     rerender(
       show({
         structuredContent: {
@@ -816,6 +908,7 @@ describe("CompactToolGroup", () => {
 
     rerender(
       <CompactToolGroup
+        turnActive
         tools={[
           {
             ...entry,
@@ -1014,5 +1107,692 @@ describe("CompactToolGroup", () => {
     expect(await screen.findByTestId("hook-run-chip")).toHaveTextContent(
       "PreToolUse",
     );
+  });
+
+  it("auto-opens an approval-requested circle even when canExpandToolCalls is false and toggles on click", () => {
+    const onToolApprovalResponse = vi.fn();
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CompactToolGroup
+          canExpandToolCalls={false}
+          onToolApprovalResponse={onToolApprovalResponse}
+          tools={[
+            {
+              kind: "tool",
+              key: "approval-1",
+              toolName: "github__delete_branch",
+              part: {
+                type: "tool-github__delete_branch",
+                state: "approval-requested",
+                toolCallId: "call-approval",
+                input: { branch: "stale" },
+                approval: { id: "apr-1" },
+              } as never,
+              toolResultPart: null,
+              errorText: undefined,
+            },
+          ]}
+        />
+      </QueryClientProvider>,
+    );
+
+    const circle = screen.getByRole("button", {
+      name: "delete branch (approval required)",
+    });
+    expect(circle).toHaveAttribute("aria-expanded", "true");
+    expect(circle.querySelector(".bg-amber-500")).not.toBeNull();
+    expect(screen.getByText(/Approval required/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeVisible();
+
+    fireEvent.click(circle);
+    expect(circle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText(/Approval required/)).not.toBeInTheDocument();
+
+    fireEvent.click(circle);
+    expect(circle).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect(onToolApprovalResponse).toHaveBeenCalledWith({
+      id: "apr-1",
+      approved: true,
+    });
+  });
+
+  it("scopes policy auto-open across groups via autoOpenPolicyKey", () => {
+    mockGetToolShortName.mockImplementation((name: string) =>
+      name.replace(/^archestra__/, ""),
+    );
+    const previewTool = {
+      kind: "tool" as const,
+      key: "row-1-preview",
+      toolName: "archestra__preview_guardrails_policy_change",
+      part: {
+        type: "tool-archestra__preview_guardrails_policy_change",
+        state: "output-available",
+        toolCallId: "p1",
+        input: {
+          expectedRevision: 3,
+          edits: [{ oldText: "old", newText: "new" }],
+        },
+        output: {
+          structuredContent: {
+            stage: "preview",
+            delivery: "revision",
+            before: "old",
+            after: "new",
+          },
+        },
+      } as never,
+      toolResultPart: null,
+      errorText: undefined,
+    };
+
+    const view = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CompactToolGroup
+          tools={[previewTool]}
+          autoOpenPolicyKey="row-1-preview"
+        />
+      </QueryClientProvider>,
+    );
+
+    const circle = screen.getByRole("button", {
+      name: "preview guardrails policy change",
+    });
+    expect(circle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByLabelText("Policy diff")).toBeVisible();
+
+    // When a later row in the same message becomes the newest policy preview,
+    // this earlier row collapses automatically.
+    view.rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <CompactToolGroup
+          tools={[previewTool]}
+          autoOpenPolicyKey="row-2-preview"
+        />
+      </QueryClientProvider>,
+    );
+    expect(circle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByLabelText("Policy diff")).not.toBeInTheDocument();
+  });
+
+  it("keeps a preview referenced by a pending proposal open alongside a newer preview even when canExpandToolCalls is false", () => {
+    mockGetToolShortName.mockImplementation((name: string) =>
+      name.replace(/^archestra__/, ""),
+    );
+    const previewA = previewEntry(RULES_AFTER, { diff: RULES_DIFF });
+    const proposeA = proposeEntry(RULES_AFTER);
+    const betaDiff =
+      "--- a/mcp/billing.toml\n+++ b/mcp/billing.toml\n@@ -1,2 +1,3 @@\n [policy]\n version = 2\n+# second server\n";
+    const previewB = {
+      kind: "tool" as const,
+      key: "preview-b",
+      toolName: "archestra__preview_guardrails_server_rules_change",
+      part: {
+        type: "tool-archestra__preview_guardrails_server_rules_change",
+        state: "output-available",
+        toolCallId: "preview-b",
+        input: {
+          mcpServerId: "server-2",
+          content: "[policy]\nversion = 2\n# second server\n",
+          expectedCommit: "c2",
+        },
+        output: storedResult({
+          valid: true,
+          path: "mcp/billing.toml",
+          mcpServer: { id: "server-2", name: "Billing" },
+          diff: betaDiff,
+        }),
+      } as never,
+      toolResultPart: null,
+      errorText: undefined,
+    };
+
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <PreviewedChangesProvider
+          value={collectPreviewedChanges(
+            [
+              {
+                id: "m1",
+                role: "assistant",
+                parts: [previewA.part, proposeA.part, previewB.part],
+              } as never,
+            ],
+            (name: string) => name.replace(/^archestra__/, "") as never,
+          )}
+        >
+          <CompactToolGroup
+            canExpandToolCalls={false}
+            tools={[previewA, proposeA, previewB]}
+            autoOpenPolicyKey="preview-b"
+            onToolApprovalResponse={vi.fn()}
+          />
+        </PreviewedChangesProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getAllByLabelText("Policy diff")).toHaveLength(2);
+    expect(screen.getByText("The change previewed above")).toBeVisible();
+    expect(screen.getByRole("button", { name: /Approve/ })).toBeVisible();
+    expect(screen.getByText("mcp/billing.toml")).toBeVisible();
+  });
+
+  it("renders inline auth cards under the circle row while keeping the error circle clickable", () => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CompactToolGroup
+          tools={[
+            {
+              kind: "tool",
+              key: "auth-1",
+              toolName: "github__get_me",
+              part: {
+                type: "tool-github__get_me",
+                state: "output-error",
+                toolCallId: "call-auth",
+                input: {},
+                errorText: "Authentication expired",
+              } as never,
+              toolResultPart: null,
+              errorText: "Authentication expired",
+            },
+          ]}
+          renderAuthCard={({ toolName }) => (
+            <div data-testid="inline-auth-card">Re-authenticate {toolName}</div>
+          )}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByTestId("inline-auth-card")).toHaveTextContent(
+      "Re-authenticate github__get_me",
+    );
+    const circle = screen.getByRole("button", { name: "get me (error)" });
+    expect(circle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(circle);
+    expect(circle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Authentication expired")).toBeVisible();
+  });
+
+  it("shows the request of a call that takes no arguments, like any other call", () => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CompactToolGroup
+          tools={[
+            {
+              kind: "tool",
+              key: "no-args",
+              toolName: "github__get_me",
+              part: {
+                type: "tool-github__get_me",
+                state: "output-available",
+                toolCallId: "call-no-args",
+                input: {},
+                output: { content: "octocat" },
+              } as never,
+              toolResultPart: null,
+              errorText: undefined,
+            },
+          ]}
+        />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "get me" }));
+    const request = screen.getByText("Request");
+    expect(request).toBeVisible();
+    expect(
+      request.compareDocumentPosition(screen.getByText("Result")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it.each([
+    { turnActive: true, name: "wait then reply (running)", pulses: true },
+    { turnActive: false, name: "wait then reply (cancelled)", pulses: false },
+  ])("reads a call without a result as $name (turn active: $turnActive)", ({
+    turnActive,
+    name,
+    pulses,
+  }) => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CompactToolGroup
+          turnActive={turnActive}
+          tools={[
+            {
+              kind: "tool",
+              key: "slow",
+              toolName: "fixtures__wait_then_reply",
+              part: {
+                type: "tool-fixtures__wait_then_reply",
+                state: "input-available",
+                toolCallId: "call-slow",
+                input: { seconds: 60 },
+              } as never,
+              toolResultPart: null,
+              errorText: undefined,
+            },
+          ]}
+        />
+      </QueryClientProvider>,
+    );
+
+    // Nothing runs once the turn has ended, so the circle must not keep
+    // pulsing as if the call were still on its way.
+    const circle = screen.getByRole("button", { name });
+    const dot = circle.querySelector("span.absolute");
+    expect(dot?.className.includes("animate-pulse")).toBe(pulses);
+    fireEvent.click(circle);
+    expect(
+      screen.getByText(turnActive ? "Running" : "Cancelled"),
+    ).toBeVisible();
+  });
+
+  it("keeps a waiting call queued after it became a background task, until it starts", () => {
+    const entry = {
+      kind: "tool" as const,
+      key: "waits",
+      toolName: "fixtures__waits",
+      part: {
+        type: "tool-fixtures__waits",
+        state: "input-available",
+        toolCallId: "waits",
+        input: { seconds: 30 },
+      } as never,
+      toolResultPart: null,
+      errorText: undefined,
+    };
+    // The task's clock covers the wait for a free place, so the task can be
+    // "working" before the call has reached its server.
+    const task = {
+      taskId: "task-1",
+      toolCallId: "waits",
+      toolName: "fixtures__waits",
+      status: "working" as const,
+      startedAt: Date.now(),
+    };
+    const group = (queued: boolean) => (
+      <QueryClientProvider client={new QueryClient()}>
+        <McpTaskProvider
+          value={{
+            byToolCallId: new Map([["waits", task]]),
+            cancel: () => {},
+            cancelRequestedTaskIds: new Set(),
+            queuedToolCallIds: new Set(queued ? ["waits"] : []),
+          }}
+        >
+          <CompactToolGroup turnActive tools={[entry]} />
+        </McpTaskProvider>
+      </QueryClientProvider>
+    );
+
+    const { rerender } = render(group(true));
+    expect(
+      screen.getByRole("button", { name: "waits (queued)" }),
+    ).toBeInTheDocument();
+
+    rerender(group(false));
+    expect(
+      screen.getByRole("button", {
+        name: "waits (running in the background)",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    [
+      "a result the tool marked as an error",
+      {
+        state: "output-available",
+        output: { content: "Error: disk is full", isError: true },
+      },
+    ],
+    [
+      "a call that threw",
+      { state: "output-error", errorText: "Error: disk is full" },
+    ],
+  ])("shows the error of %s once on its card", (_case, outcome) => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CompactToolGroup
+          tools={[
+            {
+              kind: "tool",
+              key: "failed",
+              toolName: "fixtures__fail_with_error",
+              part: {
+                type: "tool-fixtures__fail_with_error",
+                toolCallId: "call-failed",
+                input: { message: "disk is full" },
+                ...outcome,
+              } as never,
+              toolResultPart: null,
+              errorText: "Error: disk is full",
+            },
+          ]}
+        />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "fail with error (error)" }),
+    );
+    // It used to appear twice: in a red box, and again as the Error section.
+    expect(screen.getAllByText("Error: disk is full")).toHaveLength(1);
+  });
+
+  it("reads a call that waits for its turn on its server as queued, not running", () => {
+    const call = (id: string) => ({
+      kind: "tool" as const,
+      key: id,
+      toolName: `fixtures__${id}`,
+      part: {
+        type: `tool-fixtures__${id}`,
+        state: "input-available",
+        toolCallId: id,
+        input: { seconds: 5 },
+      } as never,
+      toolResultPart: null,
+      errorText: undefined,
+    });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <McpTaskProvider
+          value={{
+            byToolCallId: new Map(),
+            cancel: () => {},
+            cancelRequestedTaskIds: new Set(),
+            queuedToolCallIds: new Set(["waits"]),
+          }}
+        >
+          <CompactToolGroup turnActive tools={[call("runs"), call("waits")]} />
+        </McpTaskProvider>
+      </QueryClientProvider>,
+    );
+
+    const running = screen.getByRole("button", { name: "runs (running)" });
+    const queued = screen.getByRole("button", { name: "waits (queued)" });
+    expect(running.querySelector("span.absolute")?.className).toContain(
+      "animate-pulse",
+    );
+    // A waiting call does not pulse: nothing is happening to it yet.
+    expect(queued.querySelector("span.absolute")?.className).not.toContain(
+      "animate-pulse",
+    );
+    fireEvent.click(queued);
+    expect(screen.getByText("Queued")).toBeVisible();
+  });
+
+  it("orders parallel blocked calls, out-of-order remedies, and retries together while keeping remedy cards plain", () => {
+    mockGetToolShortName.mockImplementation((name: string) =>
+      name.startsWith("archestra__") ? name.slice("archestra__".length) : null,
+    );
+    const blockedEntry = (
+      id: string,
+      tool: string,
+      args: Record<string, unknown>,
+      offerId: string,
+    ) => {
+      const ruling = `[appa] Blocked.\n  - archestra__execute_remedy_plan(offer_id: "${offerId}", plan: "Accept")`;
+      return {
+        kind: "tool" as const,
+        key: id,
+        toolName: "archestra__get_remedy_plans",
+        part: {
+          type: "tool-archestra__get_remedy_plans",
+          state: "output-available",
+          toolCallId: id,
+          input: {
+            tool,
+            arguments: JSON.stringify(args),
+            ruling,
+            notice: { v: 1, call_id: id },
+          },
+          output: ruling,
+        } as never,
+        toolResultPart: null,
+        errorText: undefined,
+      };
+    };
+    const remedyEntry = (id: string, offerId: string, viaRunTool = false) => ({
+      kind: "tool" as const,
+      key: id,
+      toolName: viaRunTool
+        ? "archestra__run_tool"
+        : "archestra__execute_remedy_plan",
+      part: {
+        type: viaRunTool
+          ? "tool-archestra__run_tool"
+          : "tool-archestra__execute_remedy_plan",
+        state: "output-available",
+        toolCallId: id,
+        input: viaRunTool
+          ? {
+              tool_name: "archestra__execute_remedy_plan",
+              tool_args: { offer_id: offerId, plan: "Accept" },
+            }
+          : { offer_id: offerId, plan: "Accept" },
+        output: "[appa] Authorized.",
+      } as never,
+      toolResultPart: null,
+      errorText: undefined,
+    });
+    const regularEntry = (
+      id: string,
+      toolName: string,
+      input: Record<string, unknown>,
+    ) => ({
+      kind: "tool" as const,
+      key: id,
+      toolName,
+      part: {
+        type: `tool-${toolName}`,
+        state: "output-available",
+        toolCallId: id,
+        input,
+        output: "ok",
+      } as never,
+      toolResultPart: null,
+      errorText: undefined,
+    });
+
+    const { container } = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CompactToolGroup
+          tools={[
+            blockedEntry(
+              "blocked-1",
+              "fs__read_file",
+              { path: "/etc/archestra/incidents/inc-482-timeline.md" },
+              "offer_a",
+            ),
+            regularEntry("allowed-1", "fs__list_dir", { path: "/etc" }),
+            blockedEntry(
+              "blocked-2",
+              "fs__read_file",
+              { path: "/etc/archestra/runbooks/eu-west-failover.md" },
+              "offer_b",
+            ),
+            remedyEntry("remedy-2", "offer_b", true),
+            remedyEntry("remedy-1", "offer_a"),
+            regularEntry("retry-2", "fs__read_file", {
+              path: "/etc/archestra/runbooks/eu-west-failover.md",
+            }),
+            regularEntry("retry-1", "fs__read_file", {
+              path: "/etc/archestra/incidents/inc-482-timeline.md",
+            }),
+          ]}
+        />
+      </QueryClientProvider>,
+    );
+
+    const buttons = screen.getAllByRole("button");
+    expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual([
+      "get remedy plans",
+      "execute remedy plan",
+      "read file",
+      "list dir",
+      "get remedy plans",
+      "execute remedy plan",
+      "read file",
+    ]);
+    expect(container.querySelector("fieldset")).toBeNull();
+
+    fireEvent.click(buttons[0]);
+    expect(container).toHaveTextContent(
+      '"path": "/etc/archestra/incidents/inc-482-timeline.md"',
+    );
+    fireEvent.click(buttons[4]);
+    expect(container).toHaveTextContent(
+      '"path": "/etc/archestra/runbooks/eu-west-failover.md"',
+    );
+
+    const remedyButtons = screen.getAllByRole("button", {
+      name: "execute remedy plan",
+    });
+    fireEvent.click(remedyButtons[0]);
+    expect(
+      screen.getByText("archestra__execute_remedy_plan"),
+    ).toBeInTheDocument();
+    expect(container).toHaveTextContent('"offer_id": "offer_a"');
+  });
+
+  it("keeps failed retries and omitted-tool_args run_tool retries ordered right after their remedy", () => {
+    mockGetToolShortName.mockImplementation((name: string) =>
+      name.startsWith("archestra__") ? name.slice("archestra__".length) : null,
+    );
+    const rulingA =
+      '[appa] Blocked.\n  - archestra__execute_remedy_plan(offer_id: "offer_err", plan: "Accept")';
+    const rulingB =
+      '[appa] Blocked.\n  - archestra__execute_remedy_plan(offer_id: "offer_whoami", plan: "Accept")';
+
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CompactToolGroup
+          tools={[
+            {
+              kind: "tool",
+              key: "blocked-err",
+              toolName: "archestra__get_remedy_plans",
+              part: {
+                type: "tool-archestra__get_remedy_plans",
+                state: "output-available",
+                toolCallId: "blocked-err",
+                input: {
+                  tool: "fs__read_file",
+                  arguments: JSON.stringify({ path: "/missing.md" }),
+                  ruling: rulingA,
+                  notice: { v: 1, call_id: "blocked-err" },
+                },
+                output: rulingA,
+              } as never,
+              toolResultPart: null,
+              errorText: undefined,
+            },
+            {
+              kind: "tool",
+              key: "blocked-whoami",
+              toolName: "archestra__get_remedy_plans",
+              part: {
+                type: "tool-archestra__get_remedy_plans",
+                state: "output-available",
+                toolCallId: "blocked-whoami",
+                input: {
+                  tool: "archestra__whoami",
+                  arguments: "{}",
+                  ruling: rulingB,
+                  notice: { v: 1, call_id: "blocked-whoami" },
+                },
+                output: rulingB,
+              } as never,
+              toolResultPart: null,
+              errorText: undefined,
+            },
+            {
+              kind: "tool",
+              key: "clock",
+              toolName: "workspace__clock",
+              part: {
+                type: "tool-workspace__clock",
+                state: "output-available",
+                toolCallId: "clock",
+                input: {},
+                output: "noon",
+              } as never,
+              toolResultPart: null,
+              errorText: undefined,
+            },
+            {
+              kind: "tool",
+              key: "remedy-whoami",
+              toolName: "archestra__execute_remedy_plan",
+              part: {
+                type: "tool-archestra__execute_remedy_plan",
+                state: "output-available",
+                toolCallId: "remedy-whoami",
+                input: { offer_id: "offer_whoami", plan: "Accept" },
+                output: "[appa] Authorized.",
+              } as never,
+              toolResultPart: null,
+              errorText: undefined,
+            },
+            {
+              kind: "tool",
+              key: "remedy-err",
+              toolName: "archestra__execute_remedy_plan",
+              part: {
+                type: "tool-archestra__execute_remedy_plan",
+                state: "output-available",
+                toolCallId: "remedy-err",
+                input: { offer_id: "offer_err", plan: "Accept" },
+                output: "[appa] Authorized.",
+              } as never,
+              toolResultPart: null,
+              errorText: undefined,
+            },
+            {
+              kind: "tool",
+              key: "retry-whoami",
+              toolName: "archestra__run_tool",
+              part: {
+                type: "tool-archestra__run_tool",
+                state: "output-available",
+                toolCallId: "retry-whoami",
+                input: { tool_name: "whoami" },
+                output: "me",
+              } as never,
+              toolResultPart: null,
+              errorText: undefined,
+            },
+            {
+              kind: "tool",
+              key: "retry-err",
+              toolName: "fs__read_file",
+              part: {
+                type: "tool-fs__read_file",
+                state: "output-error",
+                toolCallId: "retry-err",
+                input: { path: "/missing.md" },
+                errorText: "ENOENT",
+              } as never,
+              toolResultPart: null,
+              errorText: "ENOENT",
+            },
+          ]}
+        />
+      </QueryClientProvider>,
+    );
+
+    const buttons = screen.getAllByRole("button");
+    expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual([
+      "get remedy plans",
+      "execute remedy plan",
+      "read file (error)",
+      "get remedy plans",
+      "execute remedy plan",
+      "whoami",
+      "clock",
+    ]);
   });
 });

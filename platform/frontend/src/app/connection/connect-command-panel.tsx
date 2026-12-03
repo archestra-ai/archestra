@@ -2,10 +2,13 @@
 
 import {
   DEFAULT_MODELS,
+  DEFAULT_RESOURCE_ACCESS_RELATIONS,
   DocsPage,
   OPENCODE_PRIMARY_PROVIDERS,
   PROVIDERS_REQUIRING_BASE_URL,
+  personalSubscriptionTurnedOffMessage,
   providerRequiresPerUserCredential,
+  RESOURCE_ACCESS_RELATIONS,
   resolveMcpClientServerName,
   type SupportedProvider,
 } from "@archestra/shared";
@@ -61,7 +64,10 @@ import {
 } from "@/components/ui/select";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { WizardStep } from "@/components/wizard-step";
-import { useHasPermissions } from "@/lib/auth/auth.query";
+import {
+  useHasPermissions,
+  useScopedCapabilities,
+} from "@/lib/auth/auth.query";
 import { useClientConnection } from "@/lib/client-connection.query";
 import {
   clientConnectionQueryKey,
@@ -87,6 +93,10 @@ import {
   type PluginListItem,
   usePlugins,
 } from "@/lib/plugins/plugin.query";
+import {
+  canUseAnyPlugin,
+  canUsePlugin,
+} from "@/lib/plugins/plugin-eligibility";
 import {
   isDocumentSeedFresh,
   useDocumentSeedFresh,
@@ -275,21 +285,49 @@ export function ConnectCommandPanel({
   );
   const includeSkills = skillsEligible && selectedSkills.length > 0;
 
-  const { data: canAdminPlugins, isPending: pluginsPermissionPending } =
-    useHasPermissions({ plugin: ["read", "update"] }, "*");
-  const pluginsQueryEnabled = pluginsEnabled && canAdminPlugins === true;
-  const { data: allPlugins, isPending: pluginsPending } =
-    usePlugins(pluginsQueryEnabled);
-  const plugins = useMemo(
-    () =>
-      (allPlugins ?? []).filter((plugin) =>
-        isDeliverablePlugin(plugin, client.id),
-      ),
-    [allPlugins, client.id],
+  // Plugins are offered by their own `use` grant.
+  const { data: scopedGrants, isPending: pluginsPermissionPending } =
+    useScopedCapabilities();
+  const pluginsQueryEnabled =
+    pluginsEnabled && canUseAnyPlugin(scopedGrants ?? []);
+  // The plugins the Plugins list shows, as on the Connect page itself.
+  const { data: listedPlugins, isPending: pluginsPending } = usePlugins(
+    pluginsQueryEnabled,
+    { access: DEFAULT_RESOURCE_ACCESS_RELATIONS },
   );
+  // Plugins the installer's request (or the page that opened this panel)
+  // names are asked for by name, so they are looked up among every plugin the
+  // viewer may use: one an admin reaches only through admin access is left
+  // out of what is bundled unasked, not out of what was asked for.
+  const { data: connection } = useClientConnection(connectRequest ?? "");
+  const requestedPluginSlugs = connection?.plugins ?? pluginSlugs ?? null;
+  const namesPlugins = pluginsQueryEnabled && !!requestedPluginSlugs?.length;
+  const { data: everyUsablePlugin, isPending: requestedPluginsPending } =
+    usePlugins(namesPlugins, { access: RESOURCE_ACCESS_RELATIONS });
+  const requestedPluginsKey = requestedPluginSlugs?.join(",");
+  const plugins = useMemo(() => {
+    const listed = listedPlugins ?? [];
+    const listedIds = new Set(listed.map((plugin) => plugin.id));
+    const requested = new Set(requestedPluginsKey?.split(",") ?? []);
+    const named = (everyUsablePlugin ?? []).filter(
+      (plugin) => requested.has(plugin.pluginSlug) && !listedIds.has(plugin.id),
+    );
+    return [...listed, ...named].filter(
+      (plugin) =>
+        isDeliverablePlugin(plugin, client.id) &&
+        canUsePlugin(scopedGrants ?? [], plugin.id),
+    );
+  }, [
+    listedPlugins,
+    everyUsablePlugin,
+    requestedPluginsKey,
+    client.id,
+    scopedGrants,
+  ]);
   const pluginsLoading =
     (pluginsEnabled && pluginsPermissionPending) ||
-    (pluginsQueryEnabled && pluginsPending);
+    (pluginsQueryEnabled && pluginsPending) ||
+    (namesPlugins && requestedPluginsPending);
 
   // Toggle one skill, snapshotting the current selection into an explicit set
   // on first interaction (null → all ids, then add/remove the toggled one).
@@ -347,7 +385,6 @@ export function ConnectCommandPanel({
   }, [requestedPlatform]);
   // Exclusions seed the optional choices; they do not restrict customization.
   // Legacy tools exclusions cannot remove the required gateway.
-  const { data: connection } = useClientConnection(connectRequest ?? "");
   const excludeKey = (connection?.exclude ?? exclude ?? []).join(",");
   const excluded = useMemo(
     () => new Set(excludeKey.split(",").filter(Boolean)),
@@ -366,9 +403,7 @@ export function ConnectCommandPanel({
   // A gateway and plugins picked on the Connect page start selected, once
   // each list has loaded; after that the selection is the user's.
   const presetGateway = connection?.gateway ?? null;
-  const presetPluginsKey = (connection?.plugins ?? pluginSlugs ?? null)?.join(
-    ",",
-  );
+  const presetPluginsKey = requestedPluginsKey;
   const appliedPresets = useRef({ gateway: false, plugins: false });
   useEffect(() => {
     // An empty list is one still loading on the approval page.
@@ -412,8 +447,15 @@ export function ConnectCommandPanel({
 
   // Providers that have an API key the current user can resolve. Virtual-key
   // setups can only be provisioned for these — passthrough doesn't need them.
-  const { data: availableKeys, isPending: availableKeysPending } =
+  // An account whose plan the admins turned off (API keys or a personal
+  // subscription) is never offered, so a setup can't bind it: each plan's own
+  // switch decides, as the server's check does.
+  const { data: allAvailableKeys, isPending: availableKeysPending } =
     useAvailableLlmProviderApiKeys();
+  const availableKeys = useMemo(
+    () => allAvailableKeys?.filter((key) => !providerCatalog.isKeyHidden(key)),
+    [allAvailableKeys, providerCatalog],
+  );
   const usableOpenCodeKeys = useMemo(
     () =>
       (availableKeys ?? []).filter(
@@ -458,6 +500,11 @@ export function ConnectCommandPanel({
     proxyAuth,
   ]);
 
+  const claudeDesktopSubscriptionHidden =
+    client.id === "claude-desktop" &&
+    proxyAuth === "provider-key" &&
+    providerCatalog.isPersonalSubscriptionHidden("anthropic");
+
   // A virtual key can only be minted against a configured key, so virtual-key
   // mode never offers a provider the command would fail on. Passthrough needs
   // no key (the user brings their own at runtime).
@@ -473,6 +520,7 @@ export function ConnectCommandPanel({
             );
       return supportedProviders.filter((provider) => backing.has(provider));
     }
+    if (claudeDesktopSubscriptionHidden) return [];
     if (proxyAuth !== "virtual-key") return supportedProviders;
     // Virtual-key mode means an admin mapped keys for this client, so its
     // providers are the mapped ones. Per-user providers (GitHub Copilot) stay:
@@ -487,6 +535,7 @@ export function ConnectCommandPanel({
     proxyAuth,
     configuredProviders,
     allPrimaryProviders,
+    claudeDesktopSubscriptionHidden,
     usableOpenCodeKeys,
     adminMappedProviders,
   ]);
@@ -975,10 +1024,18 @@ export function ConnectCommandPanel({
               </span>
             ) : effectiveProxyAuth === "provider-key" ? (
               client.id === "claude-desktop" ? (
-                <span>
-                  The installer opens Claude subscription sign-in and configures
-                  Desktop. Your token stays on your computer.
-                </span>
+                claudeDesktopSubscriptionHidden ? (
+                  <span>
+                    {personalSubscriptionTurnedOffMessage(
+                      providerCatalog.overrides,
+                      "anthropic",
+                    )}
+                  </span>
+                ) : (
+                  <span>
+                    {`The installer opens ${providerCatalog.personalSubscriptionLabel("anthropic", "Claude")} subscription sign-in and configures Desktop. Your token stays on your computer.`}
+                  </span>
+                )
               ) : passthroughAttributes ? (
                 <span>
                   Only the base URL changes: requests keep using your own API
@@ -1135,8 +1192,12 @@ export function ConnectCommandPanel({
       </div>
     ) : null;
 
-  const noVirtualKeyMessage =
-    client.id === "cursor"
+  const noVirtualKeyMessage = claudeDesktopSubscriptionHidden
+    ? personalSubscriptionTurnedOffMessage(
+        providerCatalog.overrides,
+        "anthropic",
+      )
+    : client.id === "cursor"
       ? CURSOR_NO_KEYS_MESSAGE
       : allPrimaryProviders
         ? `No usable primary model providers are available, so ${client.label} connects without model routing. Mark a compatible provider key as primary to route its models.`
@@ -1317,7 +1378,7 @@ export function ConnectCommandPanel({
                     using{" "}
                     <span className="font-medium text-foreground">
                       {client.id === "claude-desktop"
-                        ? "your Claude subscription"
+                        ? `your ${providerCatalog.personalSubscriptionLabel("anthropic", "Claude")} subscription`
                         : "your provider key"}
                     </span>
                   </span>
@@ -1610,6 +1671,10 @@ export function ConnectCommandPanel({
                 <InlineNoticeText>
                   {`Routing ${client.label}'s models needs permission to create virtual keys, so it connects without model routing.`}
                 </InlineNoticeText>
+              </InlineNotice>
+            ) : claudeDesktopSubscriptionHidden && hasProxy && includeProxy ? (
+              <InlineNotice variant="info">
+                <InlineNoticeText>{noVirtualKeyMessage}</InlineNoticeText>
               </InlineNotice>
             ) : virtualKeyUnbacked && allPrimaryProviders ? (
               <InlineNotice variant="info">

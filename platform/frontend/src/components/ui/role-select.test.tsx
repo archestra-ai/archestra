@@ -138,22 +138,14 @@ it("adds multiple roles without replacing earlier choices and removes an individ
   } as unknown as ReturnType<typeof useAllPermissions>);
   const user = userEvent.setup();
   render(<Picker />);
-  expect(
-    screen.getAllByRole("button", { name: "Remove selected item" })[0],
-  ).toBeDisabled();
+  expect(screen.getAllByRole("button", { name: /^Remove / })[0]).toBeDisabled();
   await user.click(screen.getByRole("combobox"));
   await user.type(screen.getByPlaceholderText("Search roles..."), "squad 29");
   await user.click(screen.getByRole("option", { name: /Squad 29/ }));
-  expect(
-    screen.getAllByRole("button", { name: "Remove selected item" })[0],
-  ).toBeEnabled();
-  await user.click(
-    screen.getAllByRole("button", { name: "Remove selected item" })[0],
-  );
+  expect(screen.getAllByRole("button", { name: /^Remove / })[0]).toBeEnabled();
+  await user.click(screen.getAllByRole("button", { name: /^Remove / })[0]);
   expect(screen.queryByText("Member", { selector: "span" })).toBeNull();
-  expect(
-    screen.getByRole("button", { name: "Remove selected item" }),
-  ).toBeDisabled();
+  expect(screen.getByRole("button", { name: /^Remove / })).toBeDisabled();
 });
 
 it.each([

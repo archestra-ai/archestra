@@ -10,6 +10,7 @@ import {
   getDbResourceExhaustionErrorCode,
   getNonDatabaseConnectionTarget,
   isDbStatementTimeoutError,
+  isDbUnstorableTextError,
 } from "@/database/retry";
 import { ApiError } from "@/types";
 import { FAILED_QUERY_CLIENT_MESSAGE, hasFailedQueryText } from "@/utils/db";
@@ -19,6 +20,7 @@ import {
   isFetchConnectivityError,
 } from "@/utils/network-errors";
 import { captureServerException } from "./exception-capture";
+import { describeRequestValidationIssues } from "./validation-error-message";
 
 export function handleServerError(
   this: FastifyInstance,
@@ -97,9 +99,16 @@ export function handleServerError(
 
   // Handle Zod validation errors (from fastify-type-provider-zod)
   if (hasZodFastifySchemaValidationErrors(error)) {
-    const message = error.message || "Validation error";
+    const pathMessage = error.message || "Validation error";
+    // The product shows what `/api/` answers to the person who filled the
+    // form, so those routes get sentences. Proxy and gateway routes mirror
+    // vendor APIs for SDK clients, where the path to the bad value
+    // (`body/tools/0/type`) is the useful part.
+    const message = request.url.startsWith("/api/")
+      ? describeRequestValidationIssues(error.validation)
+      : pathMessage;
     this.log.info(
-      { ...requestContext, error: message, statusCode: 400 },
+      { ...requestContext, error: pathMessage, statusCode: 400 },
       "HTTP 400 validation error occurred",
     );
 
@@ -169,6 +178,20 @@ export function handleServerError(
     );
     return reply.status(coerced.statusCode).send({
       error: { message: coerced.message, type: coerced.type },
+    });
+  }
+
+  // PostgreSQL cannot store a NUL character in text or jsonb. The value came
+  // from the request, so every route that saves text answers 400, not 500.
+  if (isDbUnstorableTextError(error)) {
+    const message =
+      "This request has a character that can't be saved (a null character, \\u0000). Remove it and try again.";
+    this.log.info(
+      { ...requestContext, error: error.message, statusCode: 400 },
+      "HTTP 400 request text the database cannot store",
+    );
+    return reply.status(400).send({
+      error: { message, type: "api_validation_error" },
     });
   }
 

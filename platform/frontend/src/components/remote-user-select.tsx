@@ -118,10 +118,10 @@ export function RemoteUserSelect({
         </Button>
       </PopoverTrigger>
       <PopoverContent
-        className="w-[var(--radix-popover-trigger-width)] min-w-[min(20rem,calc(100vw-2rem))] p-0"
+        className="flex max-h-[calc(var(--radix-popover-content-available-height)-0.5rem)] w-[var(--radix-popover-trigger-width)] min-w-[min(20rem,calc(100vw-2rem))] flex-col overflow-hidden p-0"
         align="start"
       >
-        <Command shouldFilter={false}>
+        <Command shouldFilter={false} className="h-auto min-h-0 flex-1">
           <CommandInput
             placeholder="Search users"
             value={search}
@@ -130,7 +130,7 @@ export function RemoteUserSelect({
               setPageIndex(0);
             }}
           />
-          <CommandList>
+          <CommandList className="min-h-0 flex-1">
             {pinnedOption && (
               <CommandGroup>
                 <CommandItem

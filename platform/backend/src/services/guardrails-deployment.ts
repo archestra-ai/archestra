@@ -514,6 +514,55 @@ export async function turnOnForFirstPolicy(params: {
 // ===
 
 /**
+ * Saves the deprecated ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_PROVIDER/_MODEL pair
+ * as the Guardrails review summary model, so it shows in settings and outlives
+ * the variables. Runs at startup, after keys are seeded from the environment:
+ * when the pair is set, no model is picked yet, and an organization-wide key
+ * of the default organization serves the model. Until the variables are
+ * removed, summaries keep falling back to them.
+ */
+export async function migrateReviewSummaryEnvSelection(): Promise<void> {
+  const legacy = config.openappa.reviewSummary;
+  if (!legacy) return;
+  const deprecation =
+    "ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_PROVIDER and ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_MODEL are deprecated and will be removed in 1.6.0.";
+  const row = await GuardrailsDeploymentModel.get();
+  if (row.reviewSummaryModelId || row.reviewSummaryLlmApiKeyId) {
+    logger.warn(
+      `${deprecation} The review summary model is picked in Guardrails settings; remove these variables.`,
+    );
+    return;
+  }
+  const organization = await OrganizationModel.getOrCreateDefaultOrganization();
+  const keys = await LlmProviderApiKeyModel.findOrganizationWideKeys(
+    organization.id,
+    legacy.provider,
+  );
+  const links = await LlmProviderApiKeyModelLinkModel.getModelsForApiKeyIds(
+    keys.map((key) => key.id),
+  );
+  const link = links.find(({ model }) => model.modelId === legacy.model);
+  if (!link) {
+    logger.warn(
+      { provider: legacy.provider, model: legacy.model },
+      `${deprecation} No organization-wide ${legacy.provider} key serves this model, so it could not be saved as the Guardrails review summary model. Pick one in Guardrails settings, then remove these variables.`,
+    );
+    return;
+  }
+  // The first key, in the order the organization's keys resolve, that serves it.
+  const keyId = keys.find((key) => link.apiKeyIds.includes(key.id))?.id;
+  if (!keyId) return;
+  await GuardrailsDeploymentModel.set({
+    reviewSummaryModelId: link.model.id,
+    reviewSummaryLlmApiKeyId: keyId,
+  });
+  logger.warn(
+    { provider: legacy.provider, model: legacy.model },
+    `${deprecation} Saved them as the Guardrails review summary model; remove these variables.`,
+  );
+}
+
+/**
  * A model setting's model and key are a pair: both set, the key the
  * organization's and the model one it serves, or both null (the annotator
  * then uses the organization's default model; review summaries are off).

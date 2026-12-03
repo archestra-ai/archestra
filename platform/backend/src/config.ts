@@ -2476,7 +2476,9 @@ function parseOpenAppaPostgresMaxConnections(envValue?: string): number {
 
 /**
  * @deprecated Removed in 1.6.0; the review summary model is picked in
- * Guardrails settings, which wins over these variables when set.
+ * Guardrails settings, which wins over these variables. At startup the pair is
+ * saved there when an organization key serves the model
+ * (migrateReviewSummaryEnvSelection).
  *
  * Explicit opt-in model for OpenAPPA review summaries. Both variables must be
  * set together; both blank keeps summaries disabled. The provider must be a

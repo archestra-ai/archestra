@@ -182,6 +182,8 @@ export const AuditEventNameSchema = z.enum([
   "project.restored",
   "project.purged",
   "project.bulk_deleted",
+  "room.created",
+  "room.updated",
   "role.created",
   "role.updated",
   "role.deleted",

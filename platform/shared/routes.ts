@@ -159,6 +159,18 @@ export const RouteId = {
   CreateDevFeedbackReply: "createDevFeedbackReply",
   ResolveDevFeedbackComment: "resolveDevFeedbackComment",
 
+  // Room Routes
+  CreateRoom: "createRoom",
+  GetRooms: "getRooms",
+  UpdateRoom: "updateRoom",
+  GetRoomsWaiting: "getRoomsWaiting",
+  JoinRoom: "joinRoom",
+  PostRoomMessage: "postRoomMessage",
+  GetRoomMessages: "getRoomMessages",
+  CloseRoomMessageAsk: "closeRoomMessageAsk",
+  UploadRoomFile: "uploadRoomFile",
+  GetRoomFile: "getRoomFile",
+
   // Config Routes
   GetConfig: "getConfig",
   GetBootstrap: "getBootstrap",

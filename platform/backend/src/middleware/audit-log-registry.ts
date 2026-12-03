@@ -46,6 +46,7 @@ import OrganizationRoleModel from "@/models/organization-role";
 import PluginModel from "@/models/plugin";
 import ProjectModel from "@/models/project";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
+import RoomModel from "@/models/room";
 import RuntimeCredentialDefinitionModel from "@/models/runtime-credential-definition";
 import ScheduleTriggerModel from "@/models/schedule-trigger";
 import ServiceAccountModel from "@/models/service-account";
@@ -1377,6 +1378,23 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     resourceIdSource: "organizationContext",
     fetchById: (_id, orgId) =>
       ChatOpsChannelBindingModel.findBindingsFingerprintForOrganization(orgId),
+  },
+  // Rooms: creating one, changing it and joining one. Messages and files
+  // are not audited (AUDIT_DENYLIST in audit-log-hook.ts).
+  "/api/rooms": {
+    resourceType: "room",
+    fetchById: (id, orgId) => RoomModel.findByIdForAudit(id, orgId),
+  },
+  "/api/rooms/:roomId": {
+    resourceType: "room",
+    resourceIdParam: "roomId",
+    fetchById: (id, orgId) => RoomModel.findByIdForAudit(id, orgId),
+  },
+  // The room joined is known only from the answer, so there is no before.
+  "/api/rooms/join": {
+    resourceType: "room",
+    action: "room.updated",
+    fetchById: (id, orgId) => RoomModel.findByIdForAudit(id, orgId),
   },
   // Which chatops Slack bot and channel the UI feedback overlay posts to.
   "/api/dev-feedback/setup": {

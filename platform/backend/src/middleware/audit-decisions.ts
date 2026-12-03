@@ -39,6 +39,7 @@ import OrganizationRoleModel from "@/models/organization-role";
 import PluginModel from "@/models/plugin";
 import ProjectModel from "@/models/project";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
+import RoomModel from "@/models/room";
 import RuntimeCredentialDefinitionModel from "@/models/runtime-credential-definition";
 import ScheduleTriggerModel from "@/models/schedule-trigger";
 import ServiceAccountModel from "@/models/service-account";
@@ -150,6 +151,21 @@ export const AUDIT_DECISIONS = {
   resourcePermissionPoliciesTable: {
     audited: true,
     model: ResourcePermissionPolicyModel,
+  },
+  roomsTable: { audited: true, model: RoomModel },
+  roomMembersTable: {
+    audited: false,
+    reason: "join: room × user; joining a room is audited via the room",
+  },
+  roomMessagesTable: {
+    audited: false,
+    reason:
+      "room feed messages posted by coding sessions; high-volume content, not configuration",
+  },
+  roomFilesTable: {
+    audited: false,
+    reason:
+      "files attached to room messages; high-volume content, read only by the room's members",
   },
   runtimeCredentialDefinitionsTable: {
     audited: true,

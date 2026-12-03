@@ -8,7 +8,7 @@
   "llm-proxy/auto-routing": ["Auto Routing"],
   "organization": ["Organization", "Teams", "Members", "Member", "User", "Roles", "Permissions", "Service Accounts", "API Keys", "Auth", "OAuth", "OAuth Clients", "Identity Providers", "SCIM", "Agent Identity", "User Tokens", "Config", "Site Notification", "Invitation", "Secrets", "Blob Providers", "Ownership"],
   "apps": ["Apps", "Connectors", "Connection Setups", "Credentials", "Git Credentials", "GitHub App Configs", "GitHub PATs"],
-  "projects-chat": ["Projects", "Chat", "ChatOps", "ChatOps Webhooks", "Incoming Email", "Sessions", "Webhooks"],
+  "projects-chat": ["Projects", "Chat", "ChatOps", "ChatOps Webhooks", "Incoming Email", "Sessions", "Webhooks", "Rooms"],
   "knowledge": ["Knowledge Bases", "Knowledge Files"],
   "operations": ["Logs", "Audit Log", "Statistics", "Cost Exports", "RUM", "Dev Feedback", "Onboarding", "Health", "GitHub Actions"]
 }

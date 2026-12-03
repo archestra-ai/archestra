@@ -2172,6 +2172,17 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetDevFeedbackReplies]: {},
   [RouteId.CreateDevFeedbackReply]: {},
   [RouteId.ResolveDevFeedbackComment]: {},
+  // Rooms: any signed-in user; the service checks room membership.
+  [RouteId.CreateRoom]: {},
+  [RouteId.GetRooms]: {},
+  [RouteId.UpdateRoom]: {},
+  [RouteId.GetRoomsWaiting]: {},
+  [RouteId.JoinRoom]: {},
+  [RouteId.PostRoomMessage]: {},
+  [RouteId.GetRoomMessages]: {},
+  [RouteId.CloseRoomMessageAsk]: {},
+  [RouteId.UploadRoomFile]: {},
+  [RouteId.GetRoomFile]: {},
   // Config endpoint - any authenticated user can access
   [RouteId.GetConfig]: {},
   // Bundles the signed-in user's own startup reads; each part is self-scoped.

@@ -5196,10 +5196,10 @@ class AgentModel {
     const agent = await AgentModel.create(
       {
         organizationId,
-        name: "My Assistant",
+        name: PERSONAL_CHAT_AGENT_NAME,
         agentType: "agent",
         scope: "personal",
-        description: "Your personal chat assistant",
+        description: PERSONAL_CHAT_AGENT_DESCRIPTION,
         // Apply the organization default only on creation. Existing assistants
         // returned above keep their saved mode and assignments.
         accessAllTools,
@@ -6987,6 +6987,14 @@ class AgentModel {
 
 const PERSONAL_MCP_GATEWAY_DESCRIPTION =
   "All MCP servers you install are automatically connected to this gateway.";
+
+/**
+ * Name and description of the personal chat agent seeded for every member.
+ * The row has no seed marker column, so this pair is how seeded assistants are
+ * recognised elsewhere (e.g. the analytics heartbeat's user-created counts).
+ */
+export const PERSONAL_CHAT_AGENT_NAME = "My Assistant";
+export const PERSONAL_CHAT_AGENT_DESCRIPTION = "Your personal chat assistant";
 
 type AgentRecordStatus = "active" | "deleted";
 

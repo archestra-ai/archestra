@@ -1,7 +1,36 @@
-import { and, count, eq, sql } from "drizzle-orm";
+import { BUILT_IN_CATALOG_IDS } from "@archestra/shared";
+import {
+  and,
+  count,
+  eq,
+  isNull,
+  ne,
+  notInArray,
+  notLike,
+  or,
+  sql,
+} from "drizzle-orm";
 import db, { schema } from "@/database";
 import { notDeleted } from "@/database/schemas/soft-deletable-table";
+import { DEFAULT_APP_TEMPLATE_ID_PREFIX } from "@/services/apps/default-apps";
+import {
+  ARCHESTRA_DOCS_CATALOG_ID,
+  OPENAPPA_DOCS_CATALOG_ID,
+} from "@/services/docs-mcp-tool-names";
+import { SRE_CATALOG_ID } from "@/services/sre-agent/definition";
 import type { AgentType, InstanceEntityCounts } from "@/types";
+import {
+  PERSONAL_CHAT_AGENT_DESCRIPTION,
+  PERSONAL_CHAT_AGENT_NAME,
+} from "./agent";
+
+/** Built-in catalog entries and those the platform installs on its own. */
+const SEEDED_MCP_CATALOG_IDS = [
+  ...BUILT_IN_CATALOG_IDS,
+  ARCHESTRA_DOCS_CATALOG_ID,
+  OPENAPPA_DOCS_CATALOG_ID,
+  SRE_CATALOG_ID,
+];
 
 class InstanceUsageModel {
   /**
@@ -67,6 +96,69 @@ class InstanceUsageModel {
             identityProviders: db.$count(schema.identityProvidersTable),
             limits: db.$count(schema.limitsTable),
             hooks: db.$count(schema.hookFilesTable),
+            // User-created counts: the same entities minus what the platform
+            // seeds by itself, so dashboards are not inflated by defaults.
+            userCreatedAgents: db.$count(
+              schema.agentsTable,
+              and(
+                eq(schema.agentsTable.agentType, "agent"),
+                notDeleted(schema.agentsTable),
+                // Built-in agents (OpenAPPA config, compaction, titles, app
+                // runtime, SRE).
+                eq(schema.agentsTable.builtIn, false),
+                // Each member's seeded "My Assistant", which has no marker
+                // column. A renamed or re-described one counts as the user's.
+                or(
+                  ne(schema.agentsTable.name, PERSONAL_CHAT_AGENT_NAME),
+                  isNull(schema.agentsTable.description),
+                  ne(
+                    schema.agentsTable.description,
+                    PERSONAL_CHAT_AGENT_DESCRIPTION,
+                  ),
+                ),
+              ),
+            ),
+            userCreatedMcpGateways: db.$count(
+              schema.agentsTable,
+              and(
+                eq(schema.agentsTable.agentType, "mcp_gateway"),
+                eq(schema.agentsTable.isPersonalGateway, false),
+                notDeleted(schema.agentsTable),
+              ),
+            ),
+            userCreatedMcpServers: db.$count(
+              schema.mcpServersTable,
+              and(
+                // Every app (demo apps included) gets a backing install of its
+                // own; apps are counted separately.
+                ne(schema.mcpServersTable.serverType, "app"),
+                notInArray(
+                  schema.mcpServersTable.catalogId,
+                  SEEDED_MCP_CATALOG_IDS,
+                ),
+                notDeleted(schema.mcpServersTable),
+              ),
+            ),
+            userCreatedSkills: db.$count(
+              schema.skillsTable,
+              and(
+                ne(schema.skillsTable.sourceType, "built_in"),
+                notDeleted(schema.skillsTable),
+              ),
+            ),
+            userCreatedApps: db.$count(
+              schema.appsTable,
+              and(
+                or(
+                  isNull(schema.appsTable.templateId),
+                  notLike(
+                    schema.appsTable.templateId,
+                    `${DEFAULT_APP_TEMPLATE_ID_PREFIX}%`,
+                  ),
+                ),
+                notDeleted(schema.appsTable),
+              ),
+            ),
           })
           // One row to hang the subqueries on.
           .from(sql`(select 1) as one_row`),

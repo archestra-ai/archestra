@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertCircle, XIcon } from "lucide-react";
+import { XIcon } from "lucide-react";
 import { createContext, type ReactNode, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -21,7 +21,6 @@ import {
 import {
   DialogDismissProvider,
   UnsavedChangesDialog,
-  useDialogDirtyState,
   useUnsavedChangesGuard,
 } from "@/components/unsaved-changes-guard";
 import { useIsMobile } from "@/lib/hooks/use-mobile";
@@ -34,12 +33,6 @@ export interface TabbedDialogNavItem<TSection extends string> {
   disabled?: boolean;
   /** A short state line under the label, e.g. "2 providers". */
   status?: string;
-  /**
-   * The section holds a value that stops the dialog from saving. Its `status`
-   * line, which says what to fix, is drawn as an error, so a disabled or
-   * refused Save can be traced to a section that is not on screen.
-   */
-  invalid?: boolean;
   /** Compact context beside the tab label, such as a status tooltip. */
   indicator?: ReactNode;
 }
@@ -98,17 +91,12 @@ export function TabbedDialogShell<TSection extends string>({
   sidebarClassName,
   wrapForm,
   getNavItemTestId,
-  isDirty,
+  isDirty = false,
 }: TabbedDialogShellProps<TSection>) {
   const isMobile = useIsMobile();
   const activeNavItem = navItems.find((item) => item.id === activeSection);
   const [footerSlot, setFooterSlot] = useState<HTMLDivElement | null>(null);
-  const dirtyState = useDialogDirtyState({ open, isDirty });
-  const guard = useUnsavedChangesGuard({
-    open,
-    isDirty: dirtyState.isDirty,
-    onOpenChange,
-  });
+  const guard = useUnsavedChangesGuard({ isDirty, onOpenChange });
   const formContent = (
     <DialogForm className="contents" onSubmit={onSubmit}>
       {showSidebar && (
@@ -162,14 +150,8 @@ export function TabbedDialogShell<TSection extends string>({
                 {navItem.status && (
                   <span
                     aria-hidden
-                    className={cn(
-                      "max-w-full truncate text-xs font-normal",
-                      navItem.invalid
-                        ? "flex items-center gap-1 text-destructive"
-                        : "text-muted-foreground",
-                    )}
+                    className="max-w-full truncate text-xs font-normal text-muted-foreground"
                   >
-                    {navItem.invalid && <AlertCircle className="size-3" />}
                     {navItem.status}
                   </span>
                 )}
@@ -188,7 +170,7 @@ export function TabbedDialogShell<TSection extends string>({
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         <div className="grid min-h-[72px] shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 border-b px-4 py-4 md:flex md:gap-4">
           <div className="min-w-0 flex-1">
-            <DialogTitle className="text-balance break-words md:truncate">
+            <DialogTitle className="break-words md:truncate">
               {title}
             </DialogTitle>
             {headerDescription && (
@@ -229,15 +211,6 @@ export function TabbedDialogShell<TSection extends string>({
                       <span className="flex items-center gap-2">
                         {activeNavItem.label}
                         {activeNavItem.indicator}
-                        {/* The other sections are folded into this select on
-                            a phone, so an error in one of them is flagged on
-                            the closed select too. */}
-                        {navItems.some((item) => item.invalid) && (
-                          <AlertCircle
-                            aria-label="A section has something to fix"
-                            className="size-3.5 text-destructive"
-                          />
-                        )}
                       </span>
                     ) : undefined}
                   </SelectValue>
@@ -255,14 +228,7 @@ export function TabbedDialogShell<TSection extends string>({
                           {item.indicator}
                         </span>
                         {item.status && (
-                          <span
-                            className={cn(
-                              "text-xs",
-                              item.invalid
-                                ? "text-destructive"
-                                : "text-muted-foreground",
-                            )}
-                          >
+                          <span className="text-xs text-muted-foreground">
                             {item.status}
                           </span>
                         )}
@@ -320,7 +286,6 @@ export function TabbedDialogShell<TSection extends string>({
     <>
       <Dialog open={open} onOpenChange={guard.handleOpenChange}>
         <DialogContent
-          ref={dirtyState.ref}
           className={cn(
             "max-w-6xl h-[85vh] flex flex-row p-0 gap-0 overflow-hidden",
             className,
@@ -334,7 +299,6 @@ export function TabbedDialogShell<TSection extends string>({
         open={guard.confirmOpen}
         onKeepEditing={guard.keepEditing}
         onDiscard={guard.discardChanges}
-        routerRef={guard.routerRef}
       />
     </>
   );

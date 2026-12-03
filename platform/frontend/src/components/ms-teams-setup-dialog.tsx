@@ -1,6 +1,5 @@
 "use client";
 
-import { MESSAGING_CHANNEL_LABELS } from "@archestra/shared";
 import JSZip from "jszip";
 import {
   Check,
@@ -24,7 +23,6 @@ import { SecretInput } from "@/components/ui/secret-input";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { WebhookAddressWarning } from "@/components/webhook-address-warning";
 import {
   useMsTeamsChatOpsConfig,
   useUpdateChatOpsConfigInQuickstart,
@@ -64,16 +62,10 @@ export function MsTeamsSetupDialog({
 
   const [saving, setSaving] = useState(false);
 
-  // Shared credential and wizard state across steps (in-memory only)
+  // Shared credential state across steps (in-memory only)
   const [sharedAppId, setSharedAppId] = useState("");
   const [sharedAppSecret, setSharedAppSecret] = useState("");
   const [sharedTenantId, setSharedTenantId] = useState("");
-  const [sitesInput, setSitesInput] = useState("");
-  const [manifestNameShort, setManifestNameShort] = useState<string | null>(
-    null,
-  );
-  const [manifestNameFull, setManifestNameFull] = useState<string | null>(null);
-  const [manifestVersion, setManifestVersion] = useState("1.0.0");
   // Saved the moment it flips; show the requested value while that runs.
   const groupChatFileSignInValue = groupChatMutation.isPending
     ? (groupChatMutation.variables ?? false)
@@ -89,9 +81,8 @@ export function MsTeamsSetupDialog({
     }
   }, [open, savedAppId]);
 
-  // White space is not a credential: a field holding only spaces is empty.
-  const hasAppId = Boolean(sharedAppId.trim() || creds?.appId);
-  const hasAppSecret = Boolean(sharedAppSecret.trim() || creds?.appSecret);
+  const hasAppId = Boolean(sharedAppId || creds?.appId);
+  const hasAppSecret = Boolean(sharedAppSecret || creds?.appSecret);
   const canSave = hasAppId && hasAppSecret;
 
   const handleOpenChange = (value: boolean) => {
@@ -100,15 +91,8 @@ export function MsTeamsSetupDialog({
       setSharedAppId("");
       setSharedAppSecret("");
       setSharedTenantId("");
-      setSitesInput("");
-      setManifestNameShort(null);
-      setManifestNameFull(null);
-      setManifestVersion("1.0.0");
     }
   };
-
-  const effectiveNameShort = manifestNameShort ?? configuredAppName;
-  const effectiveNameFull = manifestNameFull ?? `${configuredAppName} Bot`;
 
   const stepContents = React.useMemo(() => {
     const slides = buildSteps(configuredAppName);
@@ -138,8 +122,6 @@ export function MsTeamsSetupDialog({
             appId={sharedAppId || savedAppId}
             appName={configuredAppName}
             redirectUri={msTeamsConfig?.signInRedirectUri ?? ""}
-            sitesInput={sitesInput}
-            onSitesInputChange={setSitesInput}
             groupChatEnabled={groupChatFileSignInValue}
             groupChatSaving={groupChatMutation.isPending}
             onGroupChatEnabledChange={groupChatMutation.mutate}
@@ -151,14 +133,7 @@ export function MsTeamsSetupDialog({
           <StepManifest
             key={step.title}
             stepNumber={index + 1}
-            appId={sharedAppId}
-            onAppIdChange={setSharedAppId}
-            nameShort={effectiveNameShort}
-            onNameShortChange={setManifestNameShort}
-            nameFull={effectiveNameFull}
-            onNameFullChange={setManifestNameFull}
-            version={manifestVersion}
-            onVersionChange={setManifestVersion}
+            prefillAppId={sharedAppId}
           />
         );
       }
@@ -185,10 +160,6 @@ export function MsTeamsSetupDialog({
     sharedAppId,
     sharedAppSecret,
     sharedTenantId,
-    sitesInput,
-    effectiveNameShort,
-    effectiveNameFull,
-    manifestVersion,
     configuredAppName,
     creds?.appSecret,
     creds?.tenantId,
@@ -202,16 +173,6 @@ export function MsTeamsSetupDialog({
   const lastStepAction = {
     label: saving ? "Connecting..." : "Connect",
     disabled: saving || !canSave,
-    // The fields are four steps back; say which of them is still empty.
-    disabledReason: canSave
-      ? undefined
-      : `Enter ${
-          hasAppId
-            ? "the client secret"
-            : hasAppSecret
-              ? "the Microsoft App ID"
-              : "the Microsoft App ID and the client secret"
-        } in Step ${CREDENTIALS_STEP} to connect.`,
     loading: saving,
     onClick: async () => {
       setSaving(true);
@@ -219,9 +180,9 @@ export function MsTeamsSetupDialog({
         const body: Parameters<typeof mutation.mutateAsync>[0] = {
           enabled: true,
         };
-        if (sharedAppId.trim()) body.appId = sharedAppId.trim();
-        if (sharedAppSecret.trim()) body.appSecret = sharedAppSecret.trim();
-        if (sharedTenantId.trim()) body.tenantId = sharedTenantId.trim();
+        if (sharedAppId) body.appId = sharedAppId;
+        if (sharedAppSecret) body.appSecret = sharedAppSecret;
+        if (sharedTenantId) body.tenantId = sharedTenantId;
         const updateResult = await mutation.mutateAsync(body);
         if (updateResult?.success) {
           handleOpenChange(false);
@@ -236,7 +197,7 @@ export function MsTeamsSetupDialog({
     <SetupDialog
       open={open}
       onOpenChange={handleOpenChange}
-      title={`Set up ${MESSAGING_CHANNEL_LABELS["ms-teams"]}`}
+      title="Setup Microsoft Teams"
       description={
         <>
           Follow these steps to connect your {configuredAppName} agents to
@@ -258,18 +219,6 @@ export function MsTeamsSetupDialog({
       }
       steps={stepContents}
       lastStepAction={lastStepAction}
-      // Something typed that closing would lose; the prefilled App ID is not.
-      isDirty={
-        (sharedAppId !== "" && sharedAppId !== savedAppId) ||
-        sharedAppSecret !== "" ||
-        sharedTenantId !== "" ||
-        sitesInput !== "" ||
-        (manifestNameShort !== null &&
-          manifestNameShort !== configuredAppName) ||
-        (manifestNameFull !== null &&
-          manifestNameFull !== `${configuredAppName} Bot`) ||
-        manifestVersion !== "1.0.0"
-      }
     />
   );
 }
@@ -334,7 +283,7 @@ function buildSteps(appName: string) {
       component: "manifest" as const,
     },
     {
-      title: `Install in MS Teams and Connect ${appName}`,
+      title: `Install in MS Teams and connect ${appName}`,
       component: "install-and-connect" as const,
       video: setupVideoUrl("ms-teams/ms-teams-upload-app.mp4"),
     },
@@ -434,18 +383,17 @@ function StepBotSettings({
               1
             </span>
             <span className="pt-0.5">
-              After creation, go to the newly created <strong>resource</strong>{" "}
-              and then to <strong>Settings</strong> →{" "}
-              <strong>Configuration</strong>
+              After creation, go to newly created <strong>resource</strong> and
+              then to <strong>Settings</strong> → <strong>Configuration</strong>
             </span>
           </li>
           <li className="flex gap-3 text-sm leading-relaxed">
             <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-medium">
               2
             </span>
-            <div className="min-w-0 flex-1 pt-0.5">
+            <span className="pt-0.5">
               <WebhookUrlInstruction />
-            </div>
+            </span>
           </li>
           <li className="flex gap-3 text-sm leading-relaxed">
             <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-medium">
@@ -499,7 +447,10 @@ function StepBotSettings({
               Click <strong>Manage Password</strong> →{" "}
               <strong>New client secret</strong> → copy the secret value
               <SecretInput
-                aria-label="Client secret"
+                // masked={false}: the value swap below already renders the
+                // saved-secret mask, and a newly typed secret stays visible
+                // (this dialog's pre-SecretInput behavior)
+                masked={false}
                 value={showSecretMask ? savedAppSecretMask : appSecret}
                 onChange={(e) => onAppSecretChange(e.target.value)}
                 onFocus={() => setSecretFocused(true)}
@@ -546,7 +497,7 @@ function StepInstallAndConnect({
     >
       <StepCard
         stepNumber={stepNumber}
-        title={`Install in MS Teams and Connect ${configuredAppName}`}
+        title={`Install in MS Teams and connect ${configuredAppName}`}
       >
         <ol className="space-y-3">
           <li className="flex gap-3 text-sm leading-relaxed">
@@ -604,29 +555,19 @@ function StepInstallAndConnect({
 
 function StepManifest({
   stepNumber,
-  appId,
-  onAppIdChange,
-  nameShort,
-  onNameShortChange,
-  nameFull,
-  onNameFullChange,
-  version,
-  onVersionChange,
+  prefillAppId,
 }: {
   stepNumber: number;
-  appId: string;
-  onAppIdChange: (value: string) => void;
-  nameShort: string;
-  onNameShortChange: (value: string) => void;
-  nameFull: string;
-  onNameFullChange: (value: string) => void;
-  version: string;
-  onVersionChange: (value: string) => void;
+  prefillAppId?: string;
 }) {
   const configuredAppName = useAppName();
+  const [botAppId, setBotAppId] = useState("");
+  const [nameShort, setNameShort] = useState(configuredAppName);
+  const [nameFull, setNameFull] = useState(`${configuredAppName} Bot`);
+  const [version, setVersion] = useState("1.0.0");
   const [downloading, setDownloading] = useState(false);
 
-  const effectiveAppId = appId.trim();
+  const effectiveAppId = botAppId || prefillAppId || "";
   const manifest = buildTeamsManifest({
     botAppId: effectiveAppId,
     nameShort,
@@ -675,9 +616,13 @@ function StepManifest({
           </FieldDescription>
           <Input
             id="manifest-bot-id"
-            value={appId}
-            onChange={(e) => onAppIdChange(e.target.value)}
-            placeholder="Paste your Microsoft App ID"
+            value={effectiveAppId}
+            onChange={(e) => setBotAppId(e.target.value)}
+            placeholder={
+              prefillAppId
+                ? `From Step 2: ${prefillAppId}`
+                : "Paste your Microsoft App ID"
+            }
           />
         </div>
 
@@ -687,7 +632,7 @@ function StepManifest({
             <Input
               id="manifest-name-short"
               value={nameShort}
-              onChange={(e) => onNameShortChange(e.target.value)}
+              onChange={(e) => setNameShort(e.target.value)}
               placeholder={configuredAppName}
             />
           </div>
@@ -696,7 +641,7 @@ function StepManifest({
             <Input
               id="manifest-name-full"
               value={nameFull}
-              onChange={(e) => onNameFullChange(e.target.value)}
+              onChange={(e) => setNameFull(e.target.value)}
               placeholder={`${configuredAppName} Bot`}
             />
           </div>
@@ -707,7 +652,7 @@ function StepManifest({
           <Input
             id="manifest-version"
             value={version}
-            onChange={(e) => onVersionChange(e.target.value)}
+            onChange={(e) => setVersion(e.target.value)}
             placeholder="1.0.0"
           />
         </div>
@@ -763,8 +708,6 @@ function StepReadFiles({
   appId,
   appName,
   redirectUri,
-  sitesInput,
-  onSitesInputChange,
   groupChatEnabled,
   groupChatSaving,
   onGroupChatEnabledChange,
@@ -773,13 +716,12 @@ function StepReadFiles({
   appId: string;
   appName: string;
   redirectUri: string;
-  sitesInput: string;
-  onSitesInputChange: (value: string) => void;
   groupChatEnabled: boolean;
   groupChatSaving: boolean;
   onGroupChatEnabledChange: (enabled: boolean) => void;
 }) {
   const [tab, setTab] = useState<ReadFilesTab>("channels");
+  const [sitesInput, setSitesInput] = useState("");
   const [copied, setCopied] = useState(false);
   const sites = parseSharePointSites(sitesInput);
   const request = buildChannelFilesRequest({
@@ -841,7 +783,7 @@ function StepReadFiles({
               <Textarea
                 aria-label="Team SharePoint sites"
                 value={sitesInput}
-                onChange={(e) => onSitesInputChange(e.target.value)}
+                onChange={(e) => setSitesInput(e.target.value)}
                 placeholder={
                   "https://contoso.sharepoint.com/sites/Engineering\nhttps://contoso.sharepoint.com/sites/Support"
                 }
@@ -975,9 +917,6 @@ function StepReadFiles({
 
 type ReadFilesTab = "channels" | "sign-in";
 
-/** The step that collects the App ID and the client secret, as people count it. */
-const CREDENTIALS_STEP = 2;
-
 function NumberedItem({
   n,
   children,
@@ -1010,11 +949,6 @@ function WebhookUrlInstruction() {
           <CopyButton text={webhookUrl} />
         </span>
       </span>
-      <WebhookAddressWarning
-        address={webhookUrl}
-        vendor={MESSAGING_CHANNEL_LABELS["ms-teams"]}
-        className="mt-1.5"
-      />
     </>
   );
 }

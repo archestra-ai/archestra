@@ -449435,7 +449435,7 @@
             "in": "query",
             "name": "name",
             "required": false,
-            "description": "Search by user name or email. Case and accents are ignored (\"zoe\" finds \"Zoë\"): every whitespace-separated word must appear in the name or the email, in any order, so \"Ada Lovelace\" also matches \"Lovelace, Ada M.\""
+            "description": "Search by user name or email. Case-insensitive: every whitespace-separated word must appear in the name or the email, in any order, so \"Ada Lovelace\" also matches \"Lovelace, Ada M.\""
           },
           {
             "schema": {
@@ -449445,32 +449445,6 @@
             "name": "role",
             "required": false,
             "description": "Filter by exact role name"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "enum": [
-                "name",
-                "email",
-                "createdAt"
-              ]
-            },
-            "in": "query",
-            "name": "sortBy",
-            "required": false
-          },
-          {
-            "schema": {
-              "default": "desc",
-              "type": "string",
-              "enum": [
-                "asc",
-                "desc"
-              ]
-            },
-            "in": "query",
-            "name": "sortDirection",
-            "required": false
           }
         ],
         "responses": {
@@ -449872,9 +449846,6 @@
                           "name": {
                             "type": "string"
                           },
-                          "ownerId": {
-                            "type": "string"
-                          },
                           "sharedWith": {
                             "type": "object",
                             "properties": {
@@ -449890,21 +449861,13 @@
                               "people": {
                                 "type": "integer",
                                 "minimum": -9007199254740991,
-                                "maximum": 9007199254740991,
-                                "description": "People other than the owner who use it and stay in the organization"
-                              },
-                              "leavingPeople": {
-                                "type": "integer",
-                                "minimum": -9007199254740991,
-                                "maximum": 9007199254740991,
-                                "description": "People who use it and are among the members described, so they leave with its owner"
+                                "maximum": 9007199254740991
                               }
                             },
                             "required": [
                               "organization",
                               "teams",
-                              "people",
-                              "leavingPeople"
+                              "people"
                             ],
                             "additionalProperties": false
                           }
@@ -449913,7 +449876,6 @@
                           "id",
                           "kind",
                           "name",
-                          "ownerId",
                           "sharedWith"
                         ],
                         "additionalProperties": false
@@ -449941,457 +449903,15 @@
                             "type": "integer",
                             "minimum": -9007199254740991,
                             "maximum": 9007199254740991
-                          },
-                          "items": {
-                            "type": "array",
-                            "items": {
-                              "type": "object",
-                              "properties": {
-                                "id": {
-                                  "type": "string"
-                                },
-                                "name": {
-                                  "type": "string"
-                                },
-                                "ownerId": {
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "id",
-                                "name",
-                                "ownerId"
-                              ],
-                              "additionalProperties": false
-                            },
-                            "description": "Up to 100 personal items of this kind so the admin can inspect what will be deleted"
                           }
                         },
                         "required": [
                           "kind",
-                          "count",
-                          "items"
+                          "count"
                         ],
                         "additionalProperties": false
                       },
-                      "description": "Resources only this member can reach, by kind, with named preview items. They are deleted with the member."
-                    }
-                  },
-                  "required": [
-                    "shared",
-                    "personal"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_validation_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_authentication_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_authorization_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": {}
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_not_found_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_conflict_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_internal_server_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          }
-        },
-        "x-required-permissions": {
-          "kind": "static",
-          "permissions": [
-            "member:delete"
-          ]
-        }
-      }
-    },
-    "/api/members/owned-resources": {
-      "post": {
-        "operationId": "getMembersOwnedResources",
-        "tags": [
-          "Member"
-        ],
-        "description": "What several members own, taken together: the resources others use, which move to a new owner when the members are removed, and counts of the personal resources deleted with them. A read sent as POST because the list of users can be long. Users who are not members of the organization are ignored.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`member:delete`](/docs/reference/permissions#member:delete): Remove members from the organization",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "userIds": {
-                    "minItems": 1,
-                    "maxItems": 500,
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    },
-                    "description": "User ids of the members to describe"
-                  }
-                },
-                "required": [
-                  "userIds"
-                ]
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "shared": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "id": {
-                            "type": "string"
-                          },
-                          "kind": {
-                            "type": "string",
-                            "enum": [
-                              "agent",
-                              "mcpGateway",
-                              "skill",
-                              "plugin",
-                              "catalog",
-                              "app",
-                              "remoteAgent"
-                            ]
-                          },
-                          "name": {
-                            "type": "string"
-                          },
-                          "ownerId": {
-                            "type": "string"
-                          },
-                          "sharedWith": {
-                            "type": "object",
-                            "properties": {
-                              "organization": {
-                                "type": "boolean"
-                              },
-                              "teams": {
-                                "type": "array",
-                                "items": {
-                                  "type": "string"
-                                }
-                              },
-                              "people": {
-                                "type": "integer",
-                                "minimum": -9007199254740991,
-                                "maximum": 9007199254740991,
-                                "description": "People other than the owner who use it and stay in the organization"
-                              },
-                              "leavingPeople": {
-                                "type": "integer",
-                                "minimum": -9007199254740991,
-                                "maximum": 9007199254740991,
-                                "description": "People who use it and are among the members described, so they leave with its owner"
-                              }
-                            },
-                            "required": [
-                              "organization",
-                              "teams",
-                              "people",
-                              "leavingPeople"
-                            ],
-                            "additionalProperties": false
-                          }
-                        },
-                        "required": [
-                          "id",
-                          "kind",
-                          "name",
-                          "ownerId",
-                          "sharedWith"
-                        ],
-                        "additionalProperties": false
-                      },
-                      "description": "Resources others use. They move to the new owner."
-                    },
-                    "personal": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "kind": {
-                            "type": "string",
-                            "enum": [
-                              "agent",
-                              "mcpGateway",
-                              "skill",
-                              "plugin",
-                              "catalog",
-                              "app",
-                              "remoteAgent"
-                            ]
-                          },
-                          "count": {
-                            "type": "integer",
-                            "minimum": -9007199254740991,
-                            "maximum": 9007199254740991
-                          },
-                          "items": {
-                            "type": "array",
-                            "items": {
-                              "type": "object",
-                              "properties": {
-                                "id": {
-                                  "type": "string"
-                                },
-                                "name": {
-                                  "type": "string"
-                                },
-                                "ownerId": {
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "id",
-                                "name",
-                                "ownerId"
-                              ],
-                              "additionalProperties": false
-                            },
-                            "description": "Up to 100 personal items of this kind so the admin can inspect what will be deleted"
-                          }
-                        },
-                        "required": [
-                          "kind",
-                          "count",
-                          "items"
-                        ],
-                        "additionalProperties": false
-                      },
-                      "description": "Resources only this member can reach, by kind, with named preview items. They are deleted with the member."
+                      "description": "Resources only this member can reach, by kind. They are deleted with the member."
                     }
                   },
                   "required": [
@@ -473170,7 +472690,7 @@
                     "type": "array",
                     "items": {
                       "type": "string",
-                      "minLength": 1
+                      "format": "uri"
                     }
                   },
                   "labels": {
@@ -474529,7 +474049,8 @@
                 "properties": {
                   "name": {
                     "type": "string",
-                    "description": "The client's name: trimmed, required, at most 256 characters. The stored name sent back keeps it as it is."
+                    "minLength": 1,
+                    "maxLength": 256
                   },
                   "icon": {
                     "description": "An emoji, a logo id or an image data URL shown beside the name. Omit on update to keep it; null clears it.",
@@ -474647,7 +474168,7 @@
                     "type": "array",
                     "items": {
                       "type": "string",
-                      "minLength": 1
+                      "format": "uri"
                     }
                   },
                   "labels": {
@@ -511677,15 +511198,6 @@
             "name": "kind",
             "required": false,
             "description": "Limit the list to one kind of role. `custom` leaves out the built-in roles, which cannot be edited."
-          },
-          {
-            "schema": {
-              "type": "boolean"
-            },
-            "in": "query",
-            "name": "withUsage",
-            "required": false,
-            "description": "Include `usage`: how many users, pending invitations, teams and service accounts hold each role. Off by default: it costs four extra counts."
           }
         ],
         "responses": {
@@ -511748,43 +511260,6 @@
                           },
                           "predefined": {
                             "type": "boolean"
-                          },
-                          "usage": {
-                            "description": "Who holds the role, by kind. Present when the request asks for it with `withUsage=true`. A custom role can be deleted only when every count is zero.",
-                            "type": "object",
-                            "properties": {
-                              "users": {
-                                "type": "integer",
-                                "minimum": -9007199254740991,
-                                "maximum": 9007199254740991,
-                                "description": "Members the role is assigned to"
-                              },
-                              "invitations": {
-                                "type": "integer",
-                                "minimum": -9007199254740991,
-                                "maximum": 9007199254740991,
-                                "description": "Pending invitations that grant the role"
-                              },
-                              "teams": {
-                                "type": "integer",
-                                "minimum": -9007199254740991,
-                                "maximum": 9007199254740991,
-                                "description": "Teams that pass the role to their members"
-                              },
-                              "serviceAccounts": {
-                                "type": "integer",
-                                "minimum": -9007199254740991,
-                                "maximum": 9007199254740991,
-                                "description": "Service accounts that act with the role"
-                              }
-                            },
-                            "required": [
-                              "users",
-                              "invitations",
-                              "teams",
-                              "serviceAccounts"
-                            ],
-                            "additionalProperties": false
                           }
                         },
                         "required": [
@@ -512197,43 +511672,6 @@
                     },
                     "predefined": {
                       "type": "boolean"
-                    },
-                    "usage": {
-                      "description": "Who holds the role, by kind. Present when the request asks for it with `withUsage=true`. A custom role can be deleted only when every count is zero.",
-                      "type": "object",
-                      "properties": {
-                        "users": {
-                          "type": "integer",
-                          "minimum": -9007199254740991,
-                          "maximum": 9007199254740991,
-                          "description": "Members the role is assigned to"
-                        },
-                        "invitations": {
-                          "type": "integer",
-                          "minimum": -9007199254740991,
-                          "maximum": 9007199254740991,
-                          "description": "Pending invitations that grant the role"
-                        },
-                        "teams": {
-                          "type": "integer",
-                          "minimum": -9007199254740991,
-                          "maximum": 9007199254740991,
-                          "description": "Teams that pass the role to their members"
-                        },
-                        "serviceAccounts": {
-                          "type": "integer",
-                          "minimum": -9007199254740991,
-                          "maximum": 9007199254740991,
-                          "description": "Service accounts that act with the role"
-                        }
-                      },
-                      "required": [
-                        "users",
-                        "invitations",
-                        "teams",
-                        "serviceAccounts"
-                      ],
-                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -512503,15 +511941,6 @@
         "parameters": [
           {
             "schema": {
-              "type": "boolean"
-            },
-            "in": "query",
-            "name": "withUsage",
-            "required": false,
-            "description": "Include `usage`: how many users, pending invitations, teams and service accounts hold each role. Off by default: it costs four extra counts."
-          },
-          {
-            "schema": {
               "anyOf": [
                 {
                   "type": "string",
@@ -512590,43 +512019,6 @@
                     },
                     "predefined": {
                       "type": "boolean"
-                    },
-                    "usage": {
-                      "description": "Who holds the role, by kind. Present when the request asks for it with `withUsage=true`. A custom role can be deleted only when every count is zero.",
-                      "type": "object",
-                      "properties": {
-                        "users": {
-                          "type": "integer",
-                          "minimum": -9007199254740991,
-                          "maximum": 9007199254740991,
-                          "description": "Members the role is assigned to"
-                        },
-                        "invitations": {
-                          "type": "integer",
-                          "minimum": -9007199254740991,
-                          "maximum": 9007199254740991,
-                          "description": "Pending invitations that grant the role"
-                        },
-                        "teams": {
-                          "type": "integer",
-                          "minimum": -9007199254740991,
-                          "maximum": 9007199254740991,
-                          "description": "Teams that pass the role to their members"
-                        },
-                        "serviceAccounts": {
-                          "type": "integer",
-                          "minimum": -9007199254740991,
-                          "maximum": 9007199254740991,
-                          "description": "Service accounts that act with the role"
-                        }
-                      },
-                      "required": [
-                        "users",
-                        "invitations",
-                        "teams",
-                        "serviceAccounts"
-                      ],
-                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -513013,43 +512405,6 @@
                     },
                     "predefined": {
                       "type": "boolean"
-                    },
-                    "usage": {
-                      "description": "Who holds the role, by kind. Present when the request asks for it with `withUsage=true`. A custom role can be deleted only when every count is zero.",
-                      "type": "object",
-                      "properties": {
-                        "users": {
-                          "type": "integer",
-                          "minimum": -9007199254740991,
-                          "maximum": 9007199254740991,
-                          "description": "Members the role is assigned to"
-                        },
-                        "invitations": {
-                          "type": "integer",
-                          "minimum": -9007199254740991,
-                          "maximum": 9007199254740991,
-                          "description": "Pending invitations that grant the role"
-                        },
-                        "teams": {
-                          "type": "integer",
-                          "minimum": -9007199254740991,
-                          "maximum": 9007199254740991,
-                          "description": "Teams that pass the role to their members"
-                        },
-                        "serviceAccounts": {
-                          "type": "integer",
-                          "minimum": -9007199254740991,
-                          "maximum": 9007199254740991,
-                          "description": "Service accounts that act with the role"
-                        }
-                      },
-                      "required": [
-                        "users",
-                        "invitations",
-                        "teams",
-                        "serviceAccounts"
-                      ],
-                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -557806,7 +557161,6 @@
                 "type": "object",
                 "properties": {
                   "key": {
-                    "description": "The identifier resources refer to the credential by. Omit it to have one derived from the name.",
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 128,
@@ -558025,6 +557379,7 @@
                   }
                 },
                 "required": [
+                  "key",
                   "name"
                 ]
               }
@@ -567701,7 +567056,9 @@
         "parameters": [
           {
             "schema": {
-              "type": "string"
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
             },
             "in": "path",
             "name": "id",
@@ -597918,8 +597275,9 @@
                 "type": "object",
                 "properties": {
                   "name": {
-                    "description": "The new team name: trimmed, required, at most 256 characters. Omit it, or send the stored name back, to keep the name.",
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
                   },
                   "description": {
                     "type": "string"
@@ -603227,10 +602585,6 @@
                       "role": {
                         "type": "string"
                       },
-                      "roleName": {
-                        "type": "string",
-                        "description": "The role's name as people read it: a custom role's name as its author typed it"
-                      },
                       "team": {
                         "nullable": true,
                         "type": "object",
@@ -603271,7 +602625,6 @@
                     },
                     "required": [
                       "role",
-                      "roleName",
                       "team",
                       "permissions"
                     ],

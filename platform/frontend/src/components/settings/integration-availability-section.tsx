@@ -141,7 +141,7 @@ export function IntegrationAvailabilitySection({
                   onShownItemIdsChange={setAllowed}
                   onOrderChange={setAllowed}
                   label="Agent Runtimes"
-                  emptyMessage="No Agent Runtimes yet"
+                  emptyMessage="No Agent Runtimes added."
                   inlineAdd
                   inlineAddLabel="Add Agent Runtime"
                   disabled={
@@ -153,9 +153,6 @@ export function IntegrationAvailabilitySection({
                 />
               ) : (
                 <MultiSelectCombobox
-                  // Named after the block: the chips inside say what is
-                  // selected, not what the control is for.
-                  ariaLabel={typeof title === "string" ? title : undefined}
                   options={options}
                   value={allowed}
                   onChange={setAllowed}
@@ -186,12 +183,12 @@ export function IntegrationAvailabilitySection({
 }
 
 function selectionKey(ids: readonly string[]): string {
-  return ids.toSorted().join(",");
+  return [...ids].sort().join(",");
 }
 
 function orderedOptions(options: MultiSelectOption[], allowed: string[]) {
-  return options
-    .toSorted((a, b) => {
+  return [...options]
+    .sort((a, b) => {
       const aIndex = allowed.indexOf(a.value);
       const bIndex = allowed.indexOf(b.value);
       return (

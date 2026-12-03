@@ -47,7 +47,7 @@ describe("POST /api/chat message validation", () => {
       });
 
       expect(response.statusCode).toBe(400);
-      expect(response.json().error.message.toLowerCase()).toContain("messages");
+      expect(response.json().error.message).toContain("messages");
       expect(validatedBody).toBeUndefined();
     },
   );

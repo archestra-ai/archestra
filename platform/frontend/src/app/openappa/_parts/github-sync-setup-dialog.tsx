@@ -287,9 +287,7 @@ export function GithubSyncSetupDialog({
       ? apps.find((app) => app.id === pickedId)?.name
       : installed?.name;
   const repositories = useAppaGithubAppRepositories(
-    (step === "selfService" || step === "repo") && !creatingProject
-      ? appId
-      : null,
+    step === "repo" && !creatingProject ? appId : null,
   );
   // A fresh setup just created the repository; offer it without a search.
   const repo =
@@ -614,35 +612,11 @@ export function GithubSyncSetupDialog({
       title={header.title}
       description={header.description}
       size="medium"
-      className="h-[min(36rem,85dvh)]"
-      headerClassName="min-h-[5.25rem] justify-center"
-      beforeBody={
-        <div className="shrink-0 border-b px-4 py-3">
-          <SetupStepper
-            steps={wizardSteps.map((entry) => entry.label)}
-            current={wizardSteps.findIndex((entry) => entry.id === step)}
-            // Done steps open again; editing a source unlocks every step, the
-            // Finish step included. A connect that just ran ends the setup.
-            onSelect={(index) => {
-              const target = wizardSteps[index];
-              if (target && !saving) goTo(target.id);
-            }}
-            selectable={(index) =>
-              !saving &&
-              (editing
-                ? index < wizardSteps.length
-                : step !== "connect" &&
-                  index < wizardSteps.findIndex((entry) => entry.id === step))
-            }
-          />
-        </div>
-      }
       bodyClassName="space-y-5"
       footer={
         <>
           {step !== "connect" && step !== "provider" ? (
             <Button
-              key="back"
               type="button"
               variant="ghost"
               className="mr-auto"
@@ -653,12 +627,11 @@ export function GithubSyncSetupDialog({
             </Button>
           ) : null}
           {step === "connect" ? (
-            <Button key="done" type="button" disabled={saving} onClick={done}>
+            <Button type="button" disabled={saving} onClick={done}>
               <span>Done</span>
             </Button>
           ) : (
             <Button
-              key="cancel"
               type="button"
               variant="outline"
               onClick={() => onOpenChange(false)}
@@ -667,17 +640,12 @@ export function GithubSyncSetupDialog({
             </Button>
           )}
           {step === "start" && origin === "fresh" ? (
-            <Button
-              key="continue-start"
-              type="button"
-              onClick={() => setStep("app")}
-            >
+            <Button type="button" onClick={() => setStep("app")}>
               <span>Continue</span>
             </Button>
           ) : null}
           {step === "selfService" ? (
             <Button
-              key="continue-self-service"
               type="button"
               disabled={!serversFolderValid}
               onClick={() => setStep("repo")}
@@ -687,7 +655,6 @@ export function GithubSyncSetupDialog({
           ) : null}
           {step === "app" && (gitlab || mode !== "fork") ? (
             <Button
-              key="continue-app"
               type="button"
               disabled={!appId}
               onClick={() => setStep(gitlab ? "repo" : "selfService")}
@@ -697,7 +664,6 @@ export function GithubSyncSetupDialog({
           ) : null}
           {step === "repo" ? (
             <Button
-              key="connect"
               type="button"
               disabled={
                 creatingProject
@@ -722,6 +688,24 @@ export function GithubSyncSetupDialog({
         </>
       }
     >
+      <SetupStepper
+        steps={wizardSteps.map((entry) => entry.label)}
+        current={wizardSteps.findIndex((entry) => entry.id === step)}
+        // Done steps open again; editing a source unlocks every step, the
+        // Finish step included. A connect that just ran ends the setup.
+        onSelect={(index) => {
+          const target = wizardSteps[index];
+          if (target && !saving) goTo(target.id);
+        }}
+        selectable={(index) =>
+          !saving &&
+          (editing
+            ? index < wizardSteps.length
+            : step !== "connect" &&
+              index < wizardSteps.findIndex((entry) => entry.id === step))
+        }
+      />
+
       {step === "provider" ? (
         <GitProviderStep
           onPick={(picked) => {

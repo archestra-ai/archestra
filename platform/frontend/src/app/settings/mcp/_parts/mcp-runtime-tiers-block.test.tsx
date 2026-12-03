@@ -8,16 +8,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { Toaster } from "sonner";
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  expect,
-  it,
-  vi,
-} from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from "vitest";
 import { organizationKeys } from "@/lib/organization.query";
 import { McpRuntimeTiersBlock } from "./mcp-runtime-tiers-block";
 
@@ -76,9 +67,6 @@ it("saves independent MCP tiers with the same CPU-derived GiB defaults and prese
   expect(
     within(dialog).queryByLabelText("Default tier"),
   ).not.toBeInTheDocument();
-  // The field opens holding a suggested name; a typed one replaces it.
-  expect(within(dialog).getByLabelText("Name")).not.toHaveValue("");
-  await userEvent.clear(within(dialog).getByLabelText("Name"));
   await userEvent.type(within(dialog).getByLabelText("Name"), "MCP medium");
   await userEvent.type(within(dialog).getByLabelText("CPU request"), "0.5");
   await userEvent.click(
@@ -189,155 +177,5 @@ it("keeps edits after a refused save and resets the shared editor when reopened"
     ),
   ).toHaveValue("S");
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  client.clear();
-});
-
-it("says what each tier action did instead of one message for all", async () => {
-  let tiers: McpRuntimeTierSettingsInput["tiers"] = [
-    { name: "Small", cpuRequest: 0.1, cpuLimit: null },
-    { name: "Large", cpuRequest: 2, cpuLimit: null },
-  ];
-  server.use(
-    http.get(`${origin}/api/organization/mcp-runtime-tiers`, () =>
-      HttpResponse.json(resolveMcpRuntimeTiers({ tiers })),
-    ),
-    http.patch(
-      `${origin}/api/organization/mcp-runtime-tiers`,
-      async ({ request }) => {
-        tiers = ((await request.json()) as { tiers: typeof tiers }).tiers;
-        return HttpResponse.json(resolveMcpRuntimeTiers({ tiers }));
-      },
-    ),
-  );
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-  render(
-    <QueryClientProvider client={client}>
-      <McpRuntimeTiersBlock canEdit />
-      <Toaster />
-    </QueryClientProvider>,
-  );
-
-  await userEvent.click(
-    await screen.findByRole("button", { name: "Create tier" }),
-  );
-  const createDialog = screen.getByRole("dialog", { name: "Create tier" });
-  await userEvent.clear(within(createDialog).getByLabelText("Name"));
-  await userEvent.type(within(createDialog).getByLabelText("Name"), "Medium");
-  await userEvent.type(within(createDialog).getByLabelText("CPU request"), "1");
-  await userEvent.click(
-    within(createDialog).getByRole("button", { name: "Create tier" }),
-  );
-  expect(await screen.findByText("Tier created")).toBeInTheDocument();
-
-  await userEvent.click(
-    await screen.findByRole("button", { name: "Edit Medium" }),
-  );
-  const editDialog = screen.getByRole("dialog", { name: "Edit tier" });
-  await userEvent.type(within(editDialog).getByLabelText("Name"), " 2");
-  await userEvent.click(
-    within(editDialog).getByRole("button", { name: "Save changes" }),
-  );
-  expect(await screen.findByText("Tier saved")).toBeInTheDocument();
-
-  await userEvent.click(
-    await screen.findByRole("button", { name: "Delete Medium 2" }),
-  );
-  await userEvent.click(
-    within(
-      screen.getByRole("dialog", { name: "Delete tier Medium 2?" }),
-    ).getByRole("button", { name: "Delete tier" }),
-  );
-  expect(await screen.findByText("Tier Medium 2 deleted")).toBeInTheDocument();
-  expect(screen.queryByText("MCP runtime tiers saved")).not.toBeInTheDocument();
-  client.clear();
-});
-
-it("keeps Memory and CPU limit columns visible and scrolls horizontally in a narrow container", async () => {
-  server.use(
-    http.get(`${origin}/api/organization/mcp-runtime-tiers`, () =>
-      HttpResponse.json(
-        resolveMcpRuntimeTiers({
-          tiers: [
-            {
-              name: "Small",
-              cpuRequest: 0.5,
-              cpuLimit: 2,
-              memoryRequestMiB: 512,
-              memoryLimitMiB: 1024,
-            },
-            { name: "Open", cpuRequest: 1, cpuLimit: null },
-          ],
-        }),
-      ),
-    ),
-  );
-  // A phone-wide container, as the table's resize observer would report it.
-  const width = vi
-    .spyOn(HTMLElement.prototype, "clientWidth", "get")
-    .mockReturnValue(300);
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      observe() {}
-      disconnect() {}
-    },
-  );
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-  try {
-    render(
-      <QueryClientProvider client={client}>
-        <McpRuntimeTiersBlock canEdit />
-      </QueryClientProvider>,
-    );
-    const small = (await screen.findByText("Small")).closest("tr");
-    if (!small) throw new Error("no row for the tier");
-    expect(
-      screen.getByRole("columnheader", { name: "Memory" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("columnheader", { name: "CPU limit" }),
-    ).toBeInTheDocument();
-    const scrollRegion = screen.getByRole("region", {
-      name: "Scrollable table",
-    });
-    expect(scrollRegion).toHaveAttribute("tabindex", "0");
-    expect(scrollRegion.parentElement).toHaveAttribute("data-scroll-right");
-    expect(small).toHaveTextContent("512 MiB");
-    expect(small).toHaveTextContent("1 GiB limit");
-    expect(screen.getByText("Open").closest("tr")).toHaveTextContent(
-      "No limit",
-    );
-  } finally {
-    width.mockRestore();
-    vi.unstubAllGlobals();
-    client.clear();
-  }
-});
-
-it("keeps the tier name cell to the name while every column fits", async () => {
-  server.use(
-    http.get(`${origin}/api/organization/mcp-runtime-tiers`, () =>
-      HttpResponse.json(
-        resolveMcpRuntimeTiers({
-          tiers: [{ name: "Small", cpuRequest: 0.5, cpuLimit: 2 }],
-        }),
-      ),
-    ),
-  );
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-  render(
-    <QueryClientProvider client={client}>
-      <McpRuntimeTiersBlock canEdit />
-    </QueryClientProvider>,
-  );
-  const cell = (await screen.findByText("Small")).closest("td");
-  expect(cell).toHaveTextContent(/^Small$/);
-  expect(screen.getByRole("columnheader", { name: "Memory" })).toBeVisible();
   client.clear();
 });

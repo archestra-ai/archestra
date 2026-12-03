@@ -200,7 +200,6 @@ export default function McpSettingsPage() {
           description="Let people add MCP servers from the public online catalog. When disabled, new servers are always configured manually."
           control={
             <ToggleControl
-              label="Online MCP catalog"
               value={catalogEnabled}
               onChange={setCatalogEnabled}
               isSaving={updateMcpSettingsMutation.isPending}
@@ -218,7 +217,6 @@ export default function McpSettingsPage() {
             description="Hibernates self-hosted MCP servers that go unused, scaling them to zero until the next tool call."
             control={
               <ToggleControl
-                label="Idle hibernation"
                 value={hibernationEnabled}
                 onChange={setHibernationEnabled}
                 isSaving={updateMcpSettingsMutation.isPending}
@@ -242,13 +240,10 @@ export default function McpSettingsPage() {
 
 /** Enabled/disabled select shared by every block on this page. */
 function ToggleControl({
-  label,
   value,
   onChange,
   isSaving,
 }: {
-  /** The setting's title: the select's accessible name. */
-  label: string;
   value: boolean;
   onChange: (next: boolean) => void;
   isSaving: boolean;
@@ -264,7 +259,7 @@ function ToggleControl({
           onValueChange={(next) => onChange(next === "enabled")}
           disabled={isSaving || !hasPermission}
         >
-          <SelectTrigger className="w-48" aria-label={label}>
+          <SelectTrigger className="w-48">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>

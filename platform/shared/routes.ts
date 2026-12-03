@@ -240,7 +240,6 @@ export const RouteId = {
   GetMembers: "getMembers",
   BulkDeleteMembers: "bulkDeleteMembers",
   GetMemberOwnedResources: "getMemberOwnedResources",
-  GetMembersOwnedResources: "getMembersOwnedResources",
   GetTeams: "getTeams",
   CreateTeam: "createTeam",
   GetTeam: "getTeam",

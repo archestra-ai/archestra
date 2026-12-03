@@ -529,6 +529,29 @@ export const SHOTS: Shot[] = [
     },
   },
   {
+    asset: "automated_screenshots/agents-runtime_account-settings",
+    route: () => "/settings/agents/runtimes",
+    beforeNavigate: showRuntimeTierSettings,
+    viewport: { width: 1440, height: 1000 },
+    prepare: async (page) => {
+      await page
+        .getByRole("button", { name: "Actions for Claude Code", exact: true })
+        .click();
+      await page
+        .getByRole("menuitem", { name: "Edit runtime", exact: true })
+        .click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByRole("button", { name: /Runtime settings/ }).click();
+      await dialog
+        .getByRole("heading", { name: "Credentials to use", exact: true })
+        .waitFor();
+      await dialog
+        .getByRole("checkbox", { name: /Each person's Claude subscription/ })
+        .waitFor();
+    },
+    target: (page) => page.getByRole("dialog"),
+  },
+  {
     asset: "automated_screenshots/agents-runtime-setup_runtime-tiers",
     route: () => "/settings/agents/runtimes",
     beforeNavigate: showRuntimeTierSettings,
@@ -578,6 +601,41 @@ export const SHOTS: Shot[] = [
       ).toHaveValue("8");
     },
     target: (page) => page.getByRole("dialog", { name: "Create tier" }),
+  },
+  {
+    asset: "automated_screenshots/agents-subagents_runtime-delegation",
+    route: (seed) => `/agents/${seed.agents["Task Router"]}?section=tools`,
+    // Compact height so scrolling to the bottom frames Subagents cleanly below
+    // the sticky header without clipped controls from the Skills section above.
+    viewport: { width: 1440, height: 745 },
+    beforeNavigate: showRuntimeTierSettings,
+    prepare: async (page) => {
+      const subagents = subagentsSection(page);
+      await expect(
+        subagents
+          .locator('[data-slot="popover-trigger"]')
+          .filter({ hasText: "Worker Claude Code" }),
+      ).toHaveAttribute("title", "Weight 60 (60% of runs)");
+      await expect(
+        subagents
+          .locator('[data-slot="popover-trigger"]')
+          .filter({ hasText: "Worker Codex" }),
+      ).toHaveAttribute("title", "Weight 30 (30% of runs)");
+      await expect(
+        subagents
+          .locator('[data-slot="popover-trigger"]')
+          .filter({ hasText: "Worker OpenCode" }),
+      ).toHaveAttribute("title", "Weight 10 (10% of runs)");
+      const delegationSelect = subagents.getByRole("combobox", {
+        name: "Agent Runtime Delegation",
+      });
+      await expect(delegationSelect).toContainText("Weighted round robin");
+      await subagents.scrollIntoViewIfNeeded();
+      await delegationSelect.click();
+      await expect(
+        page.getByRole("option", { name: /Weighted round robin/ }),
+      ).toBeVisible();
+    },
   },
   {
     asset: "automated_screenshots/agents-hooks_hooks-editor",
@@ -636,7 +694,7 @@ export const SHOTS: Shot[] = [
     asset: "automated_screenshots/agents-triggers-and-channels-telegram_setup",
     route: () => "/settings/messaging-channels/telegram",
     prepare: async (page) => {
-      await page.getByRole("button", { name: "Set up Telegram" }).click();
+      await page.getByRole("button", { name: "Setup Telegram" }).click();
     },
     target: (page) => page.getByRole("dialog"),
   },
@@ -856,6 +914,12 @@ function hooksHeading(page: Page) {
   return page.getByRole("heading", { name: /^Hooks\s*Beta$/ });
 }
 
+function subagentsSection(page: Page) {
+  return page.locator("section").filter({
+    has: page.getByRole("heading", { name: "Subagents", exact: true }),
+  });
+}
+
 async function showRuntimeTierSettings(page: Page) {
   await overrideFeatures(page, {
     agentRuntime: true,
@@ -923,7 +987,7 @@ function patchFeatures(
 }
 
 async function prepareThroughputLimit(page: Page) {
-  await page.getByRole("button", { name: "Add limit", exact: true }).click();
+  await page.getByRole("button", { name: "Add Limit", exact: true }).click();
   await page.getByRole("combobox", { name: "Limit kind", exact: true }).click();
   await page.getByRole("option", { name: "Tokens", exact: true }).click();
   await page.getByLabel("Limit value", { exact: true }).fill("100000");

@@ -124,6 +124,15 @@ describe("/v1/bedrock/openai/chat/completions — non-streaming", () => {
     makeMember,
     makeUser,
   }) => {
+    const novaModelId = "us.amazon.nova-2-lite-v1:0";
+    await ModelModel.create({
+      externalId: `bedrock/${novaModelId}`,
+      provider: "bedrock",
+      modelId: novaModelId,
+      inputModalities: ["text"],
+      outputModalities: ["text"],
+    });
+
     const captured: Record<string, unknown>[] = [];
     vi.spyOn(bedrockAdapterFactory, "createClient").mockImplementation(
       () =>
@@ -168,7 +177,7 @@ describe("/v1/bedrock/openai/chat/completions — non-streaming", () => {
       url: `/v1/bedrock/openai/${agent.id}/chat/completions`,
       headers: { ...HEADERS, "x-archestra-virtual-key": passthroughKey },
       payload: {
-        model: "us.amazon.nova-2-lite-v1:0",
+        model: novaModelId,
         reasoning_effort: "medium",
         messages: [
           { role: "system", content: "be brief" },
@@ -182,7 +191,7 @@ describe("/v1/bedrock/openai/chat/completions — non-streaming", () => {
 
     // OpenAI-shape response
     expect(body.object).toBe("chat.completion");
-    expect(body.model).toBe("us.amazon.nova-2-lite-v1:0");
+    expect(body.model).toBe(novaModelId);
     expect(body.choices).toHaveLength(1);
     expect(body.choices[0].finish_reason).toBe("stop");
     expect(body.choices[0].message.role).toBe("assistant");
@@ -196,7 +205,7 @@ describe("/v1/bedrock/openai/chat/completions — non-streaming", () => {
 
     // Bedrock client was called with a Converse-shape body (translation happened)
     expect(captured).toHaveLength(1);
-    expect(captured[0].modelId).toBe("us.amazon.nova-2-lite-v1:0");
+    expect(captured[0].modelId).toBe(novaModelId);
     expect(captured[0].additionalModelRequestFields).toEqual({
       reasoningConfig: { type: "enabled", maxReasoningEffort: "medium" },
     });

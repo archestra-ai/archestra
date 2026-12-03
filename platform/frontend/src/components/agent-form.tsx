@@ -286,7 +286,6 @@ import { useAvailableModelPools } from "@/lib/model-pools.query";
 import { isOrganizationSubscription } from "@/lib/organization-subscription";
 import { useSkillsPaginated } from "@/lib/skills/skill.query";
 import { isReportedApiError } from "@/lib/utils/api";
-import { isImeComposing } from "@/lib/utils/ime";
 import { mergeById } from "@/lib/utils/merge-by-id";
 import { cn } from "@/lib/utils/tailwind";
 import { AccessModeCards, accessModeCountStat } from "./access-mode-cards";
@@ -4017,6 +4016,7 @@ export function AgentForm({
         triggerVariant="button"
         triggerClassName="h-8 max-w-[250px] text-xs"
         popoverClassName="w-96"
+        searchPlaceholder="Search API keys..."
         allowOrganizationDefault={
           !!agent || !isClaudeCodeRuntime || usesClaudeSubscription
         }
@@ -5891,13 +5891,9 @@ export function AgentForm({
                       <Input
                         placeholder="Type header name and press Enter"
                         aria-label="Add passthrough header"
-                        autoCorrect="off"
-                        autoCapitalize="none"
-                        spellCheck={false}
                         onKeyDown={(e) => {
                           if (e.key !== "Enter") return;
                           e.preventDefault();
-                          if (isImeComposing(e)) return;
                           const value = e.currentTarget.value
                             .trim()
                             .toLowerCase();

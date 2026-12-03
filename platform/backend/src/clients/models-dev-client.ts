@@ -381,6 +381,18 @@ export class ModelsDevClient {
   }
 
   /**
+   * Serves `data` as a freshly fetched response and detaches any in-flight
+   * fetch, so the next calls skip the network. The test setup seeds an empty
+   * catalog before every test; a test that stubs models.dev calls
+   * clearFetchCache() first.
+   */
+  seedFetchCache(data: ModelsDevApiResponse): void {
+    this.fetchGeneration++;
+    this.cachedResponse = { data, fetchedAt: Date.now() };
+    this.inflightFetch = null;
+  }
+
+  /**
    * Maps a models.dev provider ID to an Archestra provider.
    * Returns null if the provider is not supported.
    */

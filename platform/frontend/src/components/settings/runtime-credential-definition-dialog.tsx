@@ -1,10 +1,6 @@
 "use client";
 
-import {
-  DEFAULT_CREDENTIAL_GRANTS,
-  getResourceNameFieldProblem,
-  RESOURCE_NAME_RULES,
-} from "@archestra/shared";
+import { DEFAULT_CREDENTIAL_GRANTS } from "@archestra/shared";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ArrowLeft } from "lucide-react";
 import { type ReactNode, useCallback, useRef, useState } from "react";
@@ -39,7 +35,6 @@ import { useHasPermissions } from "@/lib/auth/auth.query";
 import { usePermissionRecipients } from "@/lib/resource-permissions.query";
 import {
   type RuntimeCredentialDefinition,
-  RuntimeCredentialNameTakenError,
   useCreateRuntimeCredential,
   useRuntimeCredentials,
   useUpdateRuntimeCredential,
@@ -75,18 +70,12 @@ export function RuntimeCredentialDefinitionDialog({
   backLabel?: string;
   size?: "small" | "medium";
 }) {
-  const create = useCreateRuntimeCredential({ inlineNameConflict: true });
+  const create = useCreateRuntimeCredential();
   const {
     data: credentials = [],
     isError: credentialsFailed,
     refetch: refetchCredentials,
   } = useRuntimeCredentials();
-  const namedCredentials = credentials
-    .filter((entry) => typeof entry.name === "string")
-    .map((entry) => ({
-      id: entry.id ?? entry.key ?? entry.name,
-      name: entry.name,
-    }));
   const githubApps = credentials.filter(
     (entry) =>
       entry.kind === "github_app" &&
@@ -95,7 +84,7 @@ export function RuntimeCredentialDefinitionDialog({
       entry.githubClientId &&
       entry.organizationConfigured,
   );
-  const update = useUpdateRuntimeCredential({ inlineNameConflict: true });
+  const update = useUpdateRuntimeCredential();
   // Editing is a grant on this one credential, not a role action.
   const { data: canUpdate } = useHasPermissions(
     { credential: ["update"] },
@@ -139,15 +128,7 @@ export function RuntimeCredentialDefinitionDialog({
       ? chosenGrants.filter((grant) => grant.subject.type !== "organization")
       : chosenGrants;
   const form = useForm<DefinitionFormValues>({
-    resolver: zodResolver(
-      definitionFormSchema({
-        storedName: definition?.name,
-        existingCredentials: namedCredentials,
-        editingId: definition
-          ? (definition.id ?? definition.key ?? definition.name)
-          : undefined,
-      }),
-    ),
+    resolver: zodResolver(DefinitionFormSchema),
     defaultValues: {
       name: definition?.name ?? initialValues?.name ?? "",
       kind: definition?.kind ?? initialKind ?? "secret",
@@ -192,26 +173,14 @@ export function RuntimeCredentialDefinitionDialog({
             icon: values.icon,
           },
         },
-        {
-          onSuccess: onClose,
-          onError: (mutationError) => {
-            if (mutationError instanceof RuntimeCredentialNameTakenError) {
-              form.setError(
-                "name",
-                { type: "server", message: mutationError.message },
-                { shouldFocus: true },
-              );
-            }
-          },
-        },
+        { onSuccess: onClose },
       );
       return;
     }
 
     create.mutate(
       {
-        // No key: the server derives it from the name, so two names never
-        // collide on it and a name in any script gets one.
+        key: slugifyCredentialKey(values.name),
         kind: values.kind,
         githubUrl: values.kind === "github_app" ? values.githubUrl : null,
         appId: values.kind === "github_app" ? values.appId : null,
@@ -237,15 +206,6 @@ export function RuntimeCredentialDefinitionDialog({
         onSuccess: (created) => {
           if (created?.id && onCreated) onCreated(created.id);
           else onClose();
-        },
-        onError: (mutationError) => {
-          if (mutationError instanceof RuntimeCredentialNameTakenError) {
-            form.setError(
-              "name",
-              { type: "server", message: mutationError.message },
-              { shouldFocus: true },
-            );
-          }
         },
       },
     );
@@ -281,7 +241,6 @@ export function RuntimeCredentialDefinitionDialog({
                   {...field}
                   autoFocus={!definition}
                   placeholder="GitLab access token"
-                  maxLength={RESOURCE_NAME_RULES.credential.maxLength}
                 />
               </FormControl>
             </div>
@@ -304,7 +263,6 @@ export function RuntimeCredentialDefinitionDialog({
                 {...field}
                 placeholder="Repository access for delegated coding tasks"
                 rows={2}
-                maxLength={DESCRIPTION_MAX_LENGTH}
               />
             </FormControl>
             <FormMessage />
@@ -521,13 +479,13 @@ export function RuntimeCredentialDefinitionDialog({
                       value="personal"
                       description="Each person connects a private value for runs they start."
                     >
-                      {CREDENTIAL_PROVIDED_BY_LABELS.personal}
+                      Each user
                     </SelectItem>
                     <SelectItem
                       value="organization"
                       description="Admins connect one value used by everyone in the organization."
                     >
-                      {CREDENTIAL_PROVIDED_BY_LABELS.organization}
+                      The organization
                     </SelectItem>
                   </SelectContent>
                 </Select>
@@ -616,51 +574,15 @@ export function RuntimeCredentialDefinitionDialog({
   );
 }
 
-/**
- * Who provides a credential's value. The property is called "Provided by"
- * wherever it shows (this dialog, the table's column and its filter), and
- * these are its two values everywhere.
- */
-export const CREDENTIAL_PROVIDED_BY_LABELS = {
-  personal: "Each user",
-  organization: "The organization",
-} as const;
-
-const DESCRIPTION_MAX_LENGTH = 1_000;
-
-/**
- * The form's rules. The name follows the rule the API applies (shared, so the
- * limit and the words are the same on both sides). `storedName` is the name of
- * the credential being edited: the API saves a stored name back as it is, so
- * one from before the rule does not block an edit of another field.
- */
-const definitionFormSchema = (params: {
-  storedName?: string;
-  existingCredentials?: readonly { id: string; name: string }[];
-  editingId?: string;
-}) => definitionFormFields(params).superRefine(refineDefinitionForm);
-
-const definitionFormFields = (params: {
-  storedName?: string;
-  existingCredentials?: readonly { id: string; name: string }[];
-  editingId?: string;
-}) =>
-  z.object({
-    name: z.string().superRefine((value, ctx) => {
-      const problem = getResourceNameFieldProblem(value, {
-        ...RESOURCE_NAME_RULES.credential,
-        storedName: params.storedName,
-        rows: params.existingCredentials,
-        editingId: params.editingId,
-      });
-      if (problem) ctx.addIssue({ code: "custom", message: problem });
-    }),
-    description: z
+const DefinitionFormSchema = z
+  .object({
+    name: z
       .string()
-      .max(
-        DESCRIPTION_MAX_LENGTH,
-        `Description must be at most ${DESCRIPTION_MAX_LENGTH} characters`,
-      ),
+      .trim()
+      .min(1, "Name is required")
+      .max(128)
+      .regex(/[a-z0-9]/i, "Name must include a letter or number"),
+    description: z.string().max(1_000),
     icon: z.string().nullable(),
     scope: z.enum(["personal", "organization"]),
     // A GitLab token is added from a Git setup; here it is only renamed.
@@ -670,38 +592,34 @@ const definitionFormFields = (params: {
     installationId: z.string(),
     githubClientId: z.string(),
     githubAppCredentialKey: z.string(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.kind === "github_app_user" && !value.githubAppCredentialKey)
+      ctx.addIssue({
+        code: "custom",
+        path: ["githubAppCredentialKey"],
+        message: "Select an organization GitHub App",
+      });
+    if (value.kind !== "github_app") return;
+    if (value.scope !== "organization")
+      ctx.addIssue({
+        code: "custom",
+        path: ["scope"],
+        message: "GitHub Apps are provided by the organization",
+      });
+    for (const field of ["appId", "installationId"] as const) {
+      if (!value[field].trim())
+        ctx.addIssue({ code: "custom", path: [field], message: "Required" });
+    }
+    if (!/^https?:\/\//.test(value.githubUrl))
+      ctx.addIssue({
+        code: "custom",
+        path: ["githubUrl"],
+        message: "Enter an HTTP(S) API URL",
+      });
   });
 
-type DefinitionFormValues = z.infer<ReturnType<typeof definitionFormFields>>;
-
-function refineDefinitionForm(
-  value: DefinitionFormValues,
-  ctx: z.RefinementCtx,
-) {
-  if (value.kind === "github_app_user" && !value.githubAppCredentialKey)
-    ctx.addIssue({
-      code: "custom",
-      path: ["githubAppCredentialKey"],
-      message: "Select an organization GitHub App",
-    });
-  if (value.kind !== "github_app") return;
-  if (value.scope !== "organization")
-    ctx.addIssue({
-      code: "custom",
-      path: ["scope"],
-      message: "GitHub Apps are provided by the organization",
-    });
-  for (const field of ["appId", "installationId"] as const) {
-    if (!value[field].trim())
-      ctx.addIssue({ code: "custom", path: [field], message: "Required" });
-  }
-  if (!/^https?:\/\//.test(value.githubUrl))
-    ctx.addIssue({
-      code: "custom",
-      path: ["githubUrl"],
-      message: "Enter an HTTP(S) API URL",
-    });
-}
+type DefinitionFormValues = z.infer<typeof DefinitionFormSchema>;
 
 export function slugifyCredentialKey(value: string): string {
   return (

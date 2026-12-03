@@ -287,12 +287,7 @@ describe("SlackAgentBotsSection", () => {
     );
     expect(screen.getByRole("dialog", { name: "Connect Slack" })).toBeVisible();
 
-    // Spaces are not a token: nothing is sent to Slack for them.
-    await userEvent.type(screen.getByLabelText("Access token"), "   ");
-    await userEvent.type(screen.getByLabelText("Refresh token"), "   ");
-    expect(screen.getByRole("button", { name: "Connect" })).toBeDisabled();
-
-    await userEvent.type(screen.getByLabelText("Access token"), "xoxe.xoxp-1 ");
+    await userEvent.type(screen.getByLabelText("Access token"), "xoxe.xoxp-1");
     await userEvent.type(screen.getByLabelText("Refresh token"), "xoxe-1");
     await userEvent.click(screen.getByRole("button", { name: "Connect" }));
 

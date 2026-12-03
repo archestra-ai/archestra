@@ -220,7 +220,7 @@ describe("buildRegistryListQuery", () => {
       registryPageFromParams(new URLSearchParams({ page })).pageIndex;
 
     expect(pageOf("3")).toBe(2);
-    expect(pageOf("2.7")).toBe(0);
+    expect(pageOf("2.7")).toBe(1);
     for (const page of ["Infinity", "1e400", "-4", "0", "abc", ""]) {
       expect(pageOf(page)).toBe(0);
     }

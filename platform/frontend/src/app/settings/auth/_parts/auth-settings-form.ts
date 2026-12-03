@@ -10,11 +10,9 @@ import {
  */
 export type AuthSettingsFormValues = {
   oauthLifetimePreset: string;
-  /** Null while the custom lifetime box is empty. */
-  oauthCustomLifetimeSeconds: number | null;
+  oauthCustomLifetimeSeconds: number;
   sessionLifetimePreset: string;
-  /** Null while the custom lifetime box is empty. */
-  sessionCustomLifetimeSeconds: number | null;
+  sessionCustomLifetimeSeconds: number;
   requireTwoFactor: boolean;
   defaultMemberRole: string;
   /** A member's user id, or LONGEST_STANDING_ADMIN when none is set. */
@@ -68,13 +66,15 @@ export function getOauthPresetSelectValue(lifetimeSeconds: number): string {
   return preset ? String(preset.value) : CUSTOM_LIFETIME_VALUE;
 }
 
-/** The chosen token lifetime; NaN while a custom lifetime is still empty. */
 export function getSelectedOauthLifetimeSeconds(values: {
   oauthLifetimePreset: string;
-  oauthCustomLifetimeSeconds: number | null;
+  oauthCustomLifetimeSeconds: number;
 }): number {
   if (values.oauthLifetimePreset === CUSTOM_LIFETIME_VALUE) {
-    return values.oauthCustomLifetimeSeconds ?? Number.NaN;
+    return (
+      values.oauthCustomLifetimeSeconds ??
+      DEFAULT_OAUTH_ACCESS_TOKEN_LIFETIME_SECONDS
+    );
   }
 
   return Number(values.oauthLifetimePreset);
@@ -90,47 +90,17 @@ function getSessionPresetSelectValue(lifetimeSeconds: number | null): string {
   return preset ? String(preset.value) : CUSTOM_LIFETIME_VALUE;
 }
 
-/**
- * The chosen session cap: null for "No limit", NaN while a custom lifetime is
- * still empty (an empty box must never be read as "No limit").
- */
 export function getSelectedSessionLifetimeSeconds(values: {
   sessionLifetimePreset: string;
-  sessionCustomLifetimeSeconds: number | null;
+  sessionCustomLifetimeSeconds: number;
 }): number | null {
   if (values.sessionLifetimePreset === NO_SESSION_LIMIT_VALUE) {
     return null;
   }
   if (values.sessionLifetimePreset === CUSTOM_LIFETIME_VALUE) {
-    return values.sessionCustomLifetimeSeconds ?? Number.NaN;
+    return values.sessionCustomLifetimeSeconds;
   }
   return Number(values.sessionLifetimePreset);
-}
-
-export type LifetimeUnit = (typeof LIFETIME_UNITS)[number]["id"];
-
-/** The units a custom lifetime is entered in, smallest first. */
-export const LIFETIME_UNITS = [
-  { id: "seconds", label: "Seconds", singular: "second", seconds: 1 },
-  { id: "minutes", label: "Minutes", singular: "minute", seconds: 60 },
-  { id: "hours", label: "Hours", singular: "hour", seconds: 3_600 },
-  { id: "days", label: "Days", singular: "day", seconds: 86_400 },
-] as const;
-
-/** The largest unit that states `seconds` as a whole number. */
-export function largestWholeUnit(seconds: number) {
-  return (
-    LIFETIME_UNITS.findLast(
-      (unit) => seconds >= unit.seconds && seconds % unit.seconds === 0,
-    ) ?? LIFETIME_UNITS[0]
-  );
-}
-
-/** A lifetime in words, in its largest whole unit: 300 is "5 minutes". */
-export function formatLifetime(seconds: number): string {
-  const unit = largestWholeUnit(seconds);
-  const amount = seconds / unit.seconds;
-  return `${amount.toLocaleString("en-US")} ${unit.singular}${amount === 1 ? "" : "s"}`;
 }
 
 /**

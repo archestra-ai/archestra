@@ -260,6 +260,7 @@ function EndpointRequest({
           <OauthTokenRequest
             {...connection.picked.oauth}
             scope={LLM_PROXY_OAUTH_SCOPE}
+            textClassName="text-[12.5px]"
             renderCode={(code) => <FloatingCodeExample code={code} compact />}
           />
         </div>

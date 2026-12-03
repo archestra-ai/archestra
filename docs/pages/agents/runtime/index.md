@@ -42,10 +42,10 @@ Each change saves as you make it. The Create Agent cards and Configuration runti
 
 ### Set a Runtime's Settings
 
-Decide once how a runtime's agents start, such as whether Claude Code bills each person's Claude subscription or a company API key. This uses [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update).
+Decide once how a runtime's agents start, such as whether Claude Code uses each person's Claude subscription or a provider API key. This requires [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update).
 
 1. Go to **Settings → Agents → Runtimes**, open a runtime's **⋯** menu, and click **Edit runtime**.
-2. Under **Runtime settings**, set its defaults. A built-in runtime has **Claude account** (Claude Code only), run limits, and tiers. A custom runtime also has its image, protocol, and follow-up delivery.
+2. Under **Runtime settings**, set its defaults. A built-in runtime has **Credentials to use**, run limits, and tiers. A custom runtime also has its image, protocol, and follow-up delivery.
 3. Click **Save runtime**.
 
 Saved settings apply to agents created afterwards. To bring existing agents up to date, reopen the runtime: **Existing agents** shows how many still use older settings, and **Update** gives them the saved ones.
@@ -76,17 +76,28 @@ If you change a custom image or the **Privileged mode** setting, which grants ac
 
 Each run gets a temporary virtual key. Provider keys stay in Archestra.
 
-- **Claude Code:** your Claude Pro or Max subscription, or an API key for Anthropic, Amazon Bedrock, or Anthropic on Vertex AI.
-- **Codex:** your ChatGPT subscription, connected under **Model Providers**. An OpenAI API key does not replace it.
-- **Grok Build:** your SuperGrok subscription, connected under **Model Providers**, or an xAI API key. Pick an xAI model, such as `grok-4.7`.
+- **Claude Code:** your Claude Pro or Max subscription, or an API key for Anthropic, Amazon Bedrock, or Anthropic on Vertex AI. A [custom image](/docs/agents/runtime/custom-images) that runs Claude Code can use the subscription too.
+- **Codex:** your ChatGPT subscription, or an OpenAI API key.
+- **Grok Build:** your SuperGrok subscription, or an xAI API key. Pick an xAI model, such as `grok-4.7`.
+- **GitHub Copilot CLI:** your GitHub Copilot subscription, or an enterprise plan your organization connected under **Model Providers**.
 - **Kimi Code:** a Kimi Code membership key, added as a Kimi Code key under **Model Providers**, for yourself or shared with a team. Pick a Kimi Code model, such as `k3.1-pro`.
 - **Other agents:** any [model provider](/docs/llm-proxy/providers) configured in Archestra.
 
 What to know:
 
-- Each person connects their own Claude, ChatGPT or SuperGrok subscription before their first run. Subscription usage, Kimi Code included, shows in the logs, but it does not count toward cost limits.
+- Each person connects their own Claude, ChatGPT, SuperGrok, or GitHub Copilot subscription on the agent's page before their first run. Subscription usage, Kimi Code included, shows in the logs, but it does not count toward cost limits.
 - Claude subscription runs use Opus unless you select another **Model**. **Claude account default** follows Claude Code's choice for your account.
 - Tools run with the permissions of the person who started the run.
+
+### Choose the Account a Run Uses
+
+![Credentials to use in Claude Code runtime settings, showing personal Claude subscriptions and a provider API key](/docs/automated_screenshots/agents-runtime_account-settings.webp)
+
+When a team shares a coding agent, people rarely want the same billing setup: one engineer would rather run tasks on their own Claude or ChatGPT subscription than burn API usage budget, while another needs a shared API key. Archestra resolves who pays in three layers - **runtime → agent → user** - where each layer locks what it sets and passes anything left open to the layer below:
+
+- **Runtime:** in **Settings → Agents → Runtimes**, lock every agent on a runtime to personal subscriptions or API usage, and optionally pin a shared key and model.
+- **Agent:** when the runtime leaves the choice open, the agent editor chooses whether it allows personal subscriptions, a provider API key, or both, and can optionally fix the key and model.
+- **User:** when an agent allows both, each user switches their own runs between their personal subscription and an API key on the agent's page, without changing the agent for anyone else.
 
 ### Clone a Private GitHub Repository
 

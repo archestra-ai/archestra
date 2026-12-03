@@ -20,7 +20,10 @@ on:
 permissions: {}
 
 env:
-  CI_IMAGE_REGISTRY: ghcr.io/archestra-ai/ci
+  # The pull-through cache of ghcr.io/archestra-ai/ci in the cluster's region
+  # (archestra-ai/infra gcp/gke/ghcr-cache.tf): nodes pull over Private Google
+  # Access instead of through the cluster NAT, which bills per GiB.
+  CI_IMAGE_REGISTRY: us-central1-docker.pkg.dev/friendly-path-465518-r6/ghcr/archestra-ai/ci
 
 jobs:
   deploy:

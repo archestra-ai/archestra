@@ -5,7 +5,6 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { chatOpsManager } from "@/agents/chatops/chatops-manager";
 import {
-  findJiraSite,
   getJiraProject,
   JiraApiRequestError,
   jiraChannelId,
@@ -84,26 +83,6 @@ const jiraChatOpsRoutes: FastifyPluginAsyncZod = async (fastify) => {
           400,
           "Use an HTTPS Jira Cloud site URL such as https://example.atlassian.net",
         );
-      }
-      // A new or changed site is looked up before it is stored, so a
-      // mistyped address is reported here and not later, by the bot dialog.
-      // A site that is already saved is not checked again, and a change the
-      // connected bots forbid is refused below without a lookup.
-      const previous = await getConfig(request.organizationId);
-      if (previous?.siteUrl !== siteUrl && !previous?.bots.length) {
-        const site = await findJiraSite(siteUrl);
-        if (site === "unknown") {
-          throw new ApiError(
-            400,
-            `No Jira Cloud site exists at ${siteUrl}. Check the address.`,
-          );
-        }
-        if (site === "unreachable") {
-          throw new ApiError(
-            400,
-            `Could not reach ${siteUrl} to check the site. Try again in a moment.`,
-          );
-        }
       }
       let secretChanged = false;
       const saved = await ChatOpsConfigModel.updateJiraConfig((current) => {

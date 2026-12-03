@@ -121,16 +121,16 @@ export function DeleteApiKeyDescription({
         sign in again.{appSentence}
       </span>
     ) : (
-      <span key="delete">{deleteQuestion(apiKey.name)}</span>
+      <span key="delete">
+        Are you sure you want to delete "{apiKey.name}"? This action cannot be
+        undone.
+      </span>
     );
   }
 
-  // The question first and what goes with the key after it, in the order the
-  // bulk dialog on Model Providers uses: the two describe the same action and
-  // must not read as two different ones.
   const lead = [
-    isSubscription ? "" : deleteQuestion(apiKey.name),
     ...sentences,
+    isSubscription ? "" : "This cannot be undone.",
     appSentence.trim(),
   ]
     .filter((sentence) => sentence !== "")
@@ -230,10 +230,6 @@ function virtualKeyGoesWithProviderKey(key: MappedVirtualKey): boolean {
 
 function oauthClientGoesWithProviderKey(client: MappedOauthClient): boolean {
   return !client.includeFutureProviders && client.providerApiKeys.length <= 1;
-}
-
-function deleteQuestion(name: string): string {
-  return `Delete "${name}"? This cannot be undone.`;
 }
 
 function deletionSentence(params: {

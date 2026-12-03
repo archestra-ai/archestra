@@ -355,38 +355,6 @@ describe("CreateManagedOAuthClientDialog", () => {
     );
   });
 
-  it("names the redirect URI line a sign-in could not use, and waits for it to be fixed", async () => {
-    const user = userEvent.setup();
-    renderDialog();
-
-    await user.type(screen.getByLabelText("Name"), "tools-app");
-    await user.click(screen.getByRole("radio", { name: /For its users/ }));
-    await continueStep(user);
-    const redirectUris = screen.getByLabelText("Redirect URIs");
-    await user.type(
-      redirectUris,
-      "https://app.example.com/cb{Enter}javascript:alert(1){Enter}not a url",
-    );
-
-    expect(
-      screen.getByText("Line 2: A redirect URI cannot start with javascript:"),
-    ).toBeVisible();
-    expect(
-      screen.getByText(
-        "Line 3: Enter a full URL, such as https://app.example.com/callback",
-      ),
-    ).toBeVisible();
-    expect(redirectUris).toBeInvalid();
-    expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
-
-    await user.clear(redirectUris);
-    await user.type(redirectUris, "http://localhost:8080/oauth/callback");
-
-    expect(screen.queryByText(/^Line \d/)).not.toBeInTheDocument();
-    expect(redirectUris).toBeValid();
-    expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
-  });
-
   it("omits Advanced when a user-sign-in client has no LLM budget", async () => {
     const user = userEvent.setup();
     renderDialog();

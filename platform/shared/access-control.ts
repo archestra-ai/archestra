@@ -351,7 +351,8 @@ export const permissionDescriptions: Record<string, string> = {
   "skill:read": "Open Skills",
   "skill:create": "Create new agent skills",
   "skill:delete": "Permanently delete skills from the trash",
-  "plugin:read": "View plugins and their file metadata",
+  "plugin:read":
+    "Open Plugins; viewing an individual plugin requires a grant on that plugin",
   "plugin:create": "Create plugins",
   "plugin:update":
     "No standalone effect; editing a plugin requires a Can edit or Full access grant on that plugin",
@@ -1546,7 +1547,6 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.BulkDeleteMembers]: { member: ["delete"] },
   // Shown in the Remove user dialog, to whoever may remove the member.
   [RouteId.GetMemberOwnedResources]: { member: ["delete"] },
-  [RouteId.GetMembersOwnedResources]: { member: ["delete"] },
   // Visibility is scoped in the handler: member:read sees every member,
   // everyone else only the users they share a team with, so the route itself
   // is open to any authenticated user.

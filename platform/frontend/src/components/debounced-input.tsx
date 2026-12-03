@@ -22,14 +22,6 @@ type DebouncedInputProps = Omit<
   onChange: (value: string) => void;
   debounceMs?: number;
   /**
-   * Called synchronously whenever the displayed input text changes (both user
-   * keystrokes and external resets), so an outer wrapper can toggle an inline
-   * clear button without waiting for the debounce window.
-   */
-  onLiveChange?: (value: string) => void;
-  /** Increment to cancel any pending debounce and clear the input immediately. */
-  resetKey?: number;
-  /**
    * Called when the input starts and stops holding a keystroke the caller has
    * not seen yet. Pass a stable callback (a `useState` setter, or `useCallback`).
    *
@@ -45,8 +37,6 @@ export const DebouncedInput = forwardRef<HTMLInputElement, DebouncedInputProps>(
       initialValue,
       onChange,
       debounceMs = 800,
-      onLiveChange,
-      resetKey = 0,
       onPendingChange,
       ...props
     }: DebouncedInputProps,
@@ -62,41 +52,18 @@ export const DebouncedInput = forwardRef<HTMLInputElement, DebouncedInputProps>(
     // The debounce callback closes over the value committed at the time it was
     // scheduled, which is stale by the time it runs.
     const committedValueRef = useRef(initialValue);
-    const prevResetKeyRef = useRef(resetKey);
 
-    // Immediate clear requested by the wrapper's inline Clear button.
+    // Sync internal state when initialValue changes externally (e.g., browser back/forward)
+    // but not while the user is actively typing to prevent eating characters
     useEffect(() => {
-      if (prevResetKeyRef.current === resetKey) return;
-      prevResetKeyRef.current = resetKey;
-      clearTimeoutRef(timeoutRef);
-      clearTimeoutRef(handoffTimeoutRef);
-      isTypingRef.current = false;
-      committedValueRef.current = "";
-      setValue("");
-      setIsPending(false);
-      onLiveChange?.("");
-    }, [resetKey, onLiveChange]);
-
-    // Sync internal state when initialValue changes externally (e.g., browser
-    // back/forward or a FilterBar "Clear" button). An external reset to ""
-    // overrides an in-flight debounce so a cleared filter never snaps back.
-    useEffect(() => {
-      const externallyCleared =
-        initialValue === "" && committedValueRef.current !== "";
       committedValueRef.current = initialValue;
-      if (externallyCleared) {
-        clearTimeoutRef(timeoutRef);
-        isTypingRef.current = false;
-      } else if (isTypingRef.current) {
-        return;
-      }
+      if (isTypingRef.current) return;
       setValue(initialValue);
-      onLiveChange?.(initialValue);
       // The caller has the new query, so whatever it kicked off owns the
       // feedback from here.
       clearTimeoutRef(handoffTimeoutRef);
       setIsPending(false);
-    }, [initialValue, onLiveChange]);
+    }, [initialValue]);
 
     useEffect(() => {
       onPendingChange?.(isPending);
@@ -112,7 +79,6 @@ export const DebouncedInput = forwardRef<HTMLInputElement, DebouncedInputProps>(
     const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
       const newValue = e.target.value;
       setValue(newValue);
-      onLiveChange?.(newValue);
       isTypingRef.current = true;
       // Typing back to what the caller already has leaves nothing to wait for.
       clearTimeoutRef(handoffTimeoutRef);
@@ -135,17 +101,7 @@ export const DebouncedInput = forwardRef<HTMLInputElement, DebouncedInputProps>(
       }, debounceMs);
     };
 
-    return (
-      <Input
-        ref={ref}
-        value={value}
-        onChange={handleChange}
-        // A box that filters as you type holds no form data: a dialog's
-        // unsaved-text guard (`useTypedText`) leaves it out.
-        data-filter-input=""
-        {...props}
-      />
-    );
+    return <Input ref={ref} value={value} onChange={handleChange} {...props} />;
   },
 );
 DebouncedInput.displayName = "DebouncedInput";

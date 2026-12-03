@@ -186,7 +186,7 @@ export function EditModelDialog({
   const [labels, setLabels] = useState<ProfileLabel[]>(model.labels);
   const labelsRef = useRef<ProfileLabelsRef>(null);
   // The permissions section keeps its edits in its own form. This dialog's
-  // Save changes is the only Save on screen, so it commits them too.
+  // Save Changes is the only Save on screen, so it commits them too.
   const permissionsSave = useRef<(() => Promise<void>) | null>(null);
   const registerPermissionsSave = useCallback(
     (save: (() => Promise<void>) | null) => {
@@ -428,7 +428,7 @@ export function EditModelDialog({
     <TabbedDialogShell
       open={open}
       onOpenChange={onOpenChange}
-      title="Edit model"
+      title="Edit Model"
       description={`Update the catalog entry for "${model.modelId}".`}
       sidebarLabel={model.modelId}
       sidebarDescription={providerConfig?.name ?? model.provider}
@@ -475,7 +475,7 @@ export function EditModelDialog({
             Cancel
           </Button>
           <Button type="submit" disabled={form.formState.isSubmitting}>
-            {form.formState.isSubmitting ? "Saving..." : "Save changes"}
+            {form.formState.isSubmitting ? "Saving..." : "Save Changes"}
           </Button>
         </>
       }
@@ -601,7 +601,7 @@ export function EditModelDialog({
           <div className="space-y-2 pt-2">
             <div className="flex min-h-7 items-center">
               <span className="text-sm font-medium">
-                Long-context pricing ($/M tokens)
+                Long-context Pricing ($/M tokens)
               </span>
               <Button
                 type="button"

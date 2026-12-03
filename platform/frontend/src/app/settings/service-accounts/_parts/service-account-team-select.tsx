@@ -41,20 +41,11 @@ export function ServiceAccountTeamSelect({
   return (
     <div className="space-y-2">
       <Label htmlFor={id}>Team</Label>
-      <FieldDescription id={`${id}-description`}>
-        Optional. The account can use anything shared with this team, including
-        the team&apos;s MCP connections, and gets the roles the team passes
-        down.
-      </FieldDescription>
       <Select
         value={value ?? NO_TEAM}
         onValueChange={(next) => onChange(next === NO_TEAM ? null : next)}
       >
-        <SelectTrigger
-          id={id}
-          aria-describedby={`${id}-description`}
-          className="w-full"
-        >
+        <SelectTrigger id={id} className="w-full">
           <SelectValue placeholder="No team" />
         </SelectTrigger>
         <SelectContent>
@@ -66,6 +57,11 @@ export function ServiceAccountTeamSelect({
           ))}
         </SelectContent>
       </Select>
+      <FieldDescription>
+        Optional. The account can use anything shared with this team, including
+        the team&apos;s MCP connections, and gets the roles the team passes
+        down.
+      </FieldDescription>
     </div>
   );
 }

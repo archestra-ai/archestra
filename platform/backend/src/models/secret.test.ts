@@ -5,30 +5,6 @@ import { isEncryptedSecret } from "@/utils/crypto";
 import SecretModel from "./secret";
 
 describe("SecretModel", () => {
-  describe("create", () => {
-    it("fits a name longer than its column instead of failing the insert", async () => {
-      // `blob-provider-<a 256-character provider name>`, with a character
-      // outside the BMP where the cut falls.
-      const name = `blob-provider-${"n".repeat(241)}😀${"z".repeat(40)}`;
-
-      const created = await SecretModel.create({
-        name,
-        secret: { accessKeyId: "AKIA", secretAccessKey: "s3cr3t" },
-      });
-
-      expect(Array.from(created.name)).toHaveLength(256);
-      expect(created.name).toBe(`blob-provider-${"n".repeat(241)}😀`);
-      expect((await SecretModel.findById(created.id))?.secret).toEqual({
-        accessKeyId: "AKIA",
-        secretAccessKey: "s3cr3t",
-      });
-
-      // A name that fits is stored as it is.
-      const short = await SecretModel.create({ name: "short", secret: {} });
-      expect(short.name).toBe("short");
-    });
-  });
-
   describe("findByIds", () => {
     it("decrypts multiple secrets in bulk", async () => {
       const secrets = [

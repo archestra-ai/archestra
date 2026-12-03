@@ -438,7 +438,7 @@ describe("LimitsPage", () => {
     render(<LimitsPage />);
     const action = mockSetCostsAction.mock.calls.at(-1)?.[0];
     render(action);
-    fireEvent.click(screen.getByRole("button", { name: "Add limit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add Limit" }));
     expect(
       screen.getByRole("combobox", { name: "Limit scope" }),
     ).toHaveTextContent("Team");
@@ -610,7 +610,7 @@ describe("LimitsPage", () => {
       // The same names must remain available when assigning a new child limit,
       // including when the viewer also has global create permission.
       render(mockSetCostsAction.mock.calls.at(-1)?.[0]);
-      fireEvent.click(screen.getByRole("button", { name: "Add limit" }));
+      fireEvent.click(screen.getByRole("button", { name: "Add Limit" }));
       fireEvent.click(screen.getByRole("combobox", { name: "Limit scope" }));
       fireEvent.click(screen.getByRole("option", { name: /^Team/ }));
       fireEvent.click(screen.getByRole("combobox", { name: "" }));

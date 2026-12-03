@@ -1,8 +1,4 @@
-import {
-  APP_NAME_PATTERN,
-  APP_NAME_RULE_MESSAGE,
-  type archestraApiTypes,
-} from "@archestra/shared";
+import type { archestraApiTypes } from "@archestra/shared";
 import type { ChatLinkEditorValue } from "./chat-links-editor.utils";
 import { sanitizeChatLinks } from "./chat-links-editor.utils";
 import type { OnboardingWizardValue } from "./onboarding-wizards-editor.utils";
@@ -62,15 +58,6 @@ export function appearanceDefaults(
     notificationDismissible: notification?.dismissible ?? true,
     notificationDeleted: false,
   };
-}
-
-/**
- * What is wrong with a typed app name, or null. An empty field is fine: it
- * clears the custom name. The API applies the same rule.
- */
-export function getAppNameProblem(value: string): string | null {
-  const name = value.trim();
-  return !name || APP_NAME_PATTERN.test(name) ? null : APP_NAME_RULE_MESSAGE;
 }
 
 export function appearancePatch(

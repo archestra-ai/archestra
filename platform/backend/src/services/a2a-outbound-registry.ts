@@ -587,10 +587,11 @@ function inspectResolvedCard(params: {
   authType?: A2aConnectionAuthType;
   apiKeyHeader?: string;
 }): A2aRemoteAgentInspection {
-  const card = structuredClone(params.card) as unknown as Record<
-    string,
-    unknown
-  >;
+  // The card is whatever JSON the discovery URL answered, `null` included.
+  const card: unknown = structuredClone(params.card);
+  if (!isRecord(card)) {
+    throw new ApiError(400, "The Agent Card must be a JSON object");
+  }
   const name = typeof card.name === "string" ? card.name.trim() : "";
   if (!name) throw new ApiError(400, "Agent Card name is required");
   const description =

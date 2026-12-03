@@ -20,7 +20,6 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
-import { toast } from "sonner";
 import type { ProfileLabel, ProfileLabelsRef } from "@/components/agent-labels";
 import { CreateLlmProviderApiKeyDialog } from "@/components/create-llm-provider-api-key-dialog";
 import { CreatedByCell } from "@/components/created-by-cell";
@@ -255,11 +254,9 @@ export default function ApiKeysPage() {
     useState<LlmProviderApiKeyResponse | null>(null);
 
   const editId = searchParams.get("edit");
-  const {
-    data: editingApiKeyFromUrl,
-    isSuccess: editLookupAnswered,
-    isError: editLookupFailed,
-  } = useLlmProviderApiKey(editId ?? undefined);
+  const { data: editingApiKeyFromUrl } = useLlmProviderApiKey(
+    editId ?? undefined,
+  );
   const {
     entity: editingApiKey,
     open: openEditDialog,
@@ -268,25 +265,6 @@ export default function ApiKeysPage() {
     paramName: "edit",
     entityFromUrl: editingApiKeyFromUrl ?? null,
   });
-  // A link to a key that was deleted since, or was never shared with this
-  // person, used to open the page with nothing on it to say so and the id
-  // still in the address. Say it once and drop the id. Only an answer counts:
-  // a lookup that failed (server error, no network) says nothing about the key.
-  const editIdNotFound =
-    editId !== null && editLookupAnswered && !editingApiKeyFromUrl;
-  useEffect(() => {
-    if (!editIdNotFound) return;
-    toast.error("This API key does not exist or is not shared with you");
-    closeEditDialog();
-  }, [editIdNotFound, closeEditDialog]);
-
-  useEffect(() => {
-    if (editId && editLookupFailed && !editingApiKeyFromUrl) {
-      toast.error(
-        "Could not load this API key. Refresh the page to try again.",
-      );
-    }
-  }, [editId, editLookupFailed, editingApiKeyFromUrl]);
 
   const selectedApiKeyId = selectedApiKey?.id ?? null;
   const { data: blockingVirtualKeys, isPending: isLoadingVirtualKeys } =
@@ -328,7 +306,7 @@ export default function ApiKeysPage() {
   });
   const [editLabels, setEditLabels] = useState<ProfileLabel[]>([]);
   // The permissions section keeps its edits in its own form. This dialog's
-  // Test & save is the only Save on screen, so it commits them too.
+  // Test & Save is the only Save on screen, so it commits them too.
   const permissionsSave = useRef<(() => Promise<void>) | null>(null);
   const registerPermissionsSave = useCallback(
     (save: (() => Promise<void>) | null) => {
@@ -400,15 +378,7 @@ export default function ApiKeysPage() {
       await updateMutation.mutateAsync({
         id: editingApiKey.id,
         data: {
-          // A cleared name falls back to the name the field shows as its
-          // placeholder, as it does when a key is created. Leaving it out
-          // would keep the old name while the toast reports a save.
-          name:
-            values.name.trim() ||
-            (values.authMethod === "subscription" &&
-            editingApiKey.subscriptionKind
-              ? SUBSCRIPTION_CREDENTIALS[editingApiKey.subscriptionKind].label
-              : providerCatalog.label(editingApiKey.provider)),
+          name: values.name.trim() || undefined,
           apiKey:
             !isBedrockSigV4 && apiKeyChanged
               ? (values.apiKey ?? undefined)
@@ -480,7 +450,7 @@ export default function ApiKeysPage() {
         data-testid={E2eTestId.AddChatApiKeyButton}
       >
         <Plus className="h-4 w-4" />
-        <span>Add API key</span>
+        <span>Add API Key</span>
       </Button>
       <ResourceListActions resource="llmProviderApiKey" />
     </div>
@@ -1043,7 +1013,7 @@ export default function ApiKeysPage() {
             if (!open) clearSetupParams(["create", "access"]);
           }}
           defaultValues={linkedCreate}
-          title="Add API key"
+          title="Add API Key"
           description="Add a new LLM provider API key for use in Chat and LLM Proxy"
         />
         {activeSubscription && (
@@ -1093,7 +1063,7 @@ export default function ApiKeysPage() {
           onOpenChange={(open) => {
             if (!open) closeEditDialog();
           }}
-          title="Edit API key"
+          title="Edit API Key"
           description={
             editingApiKey?.isSystem
               ? "Update who can reach this key"
@@ -1110,7 +1080,7 @@ export default function ApiKeysPage() {
                 {updateMutation.isPending && (
                   <Loader2 className="h-4 w-4 mr-2 animate-spin" />
                 )}
-                <span>{editingApiKey?.isSystem ? "Save" : "Test & save"}</span>
+                <span>{editingApiKey?.isSystem ? "Save" : "Test & Save"}</span>
               </Button>
             </>
           }
@@ -1175,7 +1145,7 @@ export default function ApiKeysPage() {
           open={isDeleteDialogOpen}
           onOpenChange={setIsDeleteDialogOpen}
           title={
-            deletingSubscription ? "Disconnect subscription" : "Delete API key"
+            deletingSubscription ? "Disconnect subscription" : "Delete API Key"
           }
           description={
             <DeleteApiKeyDescription
@@ -1201,7 +1171,7 @@ export default function ApiKeysPage() {
           onConfirm={handleDelete}
           confirmDisabled={deleteBlocked}
           confirmDelayMs={PROVIDER_KEY_CONFIRM_DELAY_MS}
-          confirmLabel={deletingSubscription ? "Disconnect" : "Delete API key"}
+          confirmLabel={deletingSubscription ? "Disconnect" : "Delete API Key"}
           pendingLabel={
             deletingSubscription ? "Disconnecting..." : "Deleting..."
           }

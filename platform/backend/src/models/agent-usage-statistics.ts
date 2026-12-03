@@ -1,5 +1,5 @@
 import type { StatisticsTimeFrame } from "@archestra/shared";
-import { and, eq, isNotNull, type SQL, sql } from "drizzle-orm";
+import { and, eq, type SQL, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import db, { schema } from "@/database";
 import { notDeleted } from "@/database/schemas/soft-deletable-table";
@@ -15,10 +15,19 @@ import {
   oauthAgentIdentity,
   UNKNOWN_AGENT,
 } from "./connected-client";
+import LlmUsageRollupModel, { type UsageWindow } from "./llm-usage-rollup";
 import { mcpToolCallBelongsToOrganization } from "./log-organization";
-import StatisticsModel, { llmUsageAggregates, usageFacts } from "./statistics";
+import { llmUsageAggregates } from "./statistics";
 
 type Numbers = AgentUsageResponse["totals"];
+
+/** What every query reads: one window, read once, and whose usage. */
+type Scope = {
+  window: UsageWindow | null;
+  organizationId: string;
+  /** Only this person's usage, for callers who may not see others'. */
+  restrictToUserId?: string;
+};
 
 /** A raw group of either query, before clients are named and merged. */
 type Group = Numbers & {
@@ -48,8 +57,9 @@ const UUID = sql.raw(
 /**
  * How much agents are used, as one set of rows over two kinds of agent:
  * those built in the app, and the clients members connect to it (Claude Code,
- * Cursor and the like). LLM requests come from the usage rollup and tool
- * calls from the tool-call log; a client is told apart and named the way
+ * Cursor and the like). LLM requests, session starts and tool calls come
+ * from the usage rollup ({@link LlmUsageRollupModel}), which reads raw rows
+ * for the hours it has not rolled; a client is told apart and named the way
  * {@link ConnectedClientModel.getAdoption} does it.
  */
 class AgentUsageStatisticsModel {
@@ -61,10 +71,15 @@ class AgentUsageStatisticsModel {
     restrictToUserId?: string;
   }): Promise<AgentUsageResponse> {
     const dimensions = new Set(params.groupBy);
+    const scope: Scope = {
+      window: await LlmUsageRollupModel.window(params.timeframe),
+      organizationId: params.organizationId,
+      restrictToUserId: params.restrictToUserId,
+    };
     const [llm, mcp, sessions] = await Promise.all([
-      llmGroups(params, dimensions),
-      toolCallGroups(params, dimensions),
-      sessionGroups(params, dimensions),
+      llmGroups(scope, dimensions),
+      toolCallGroups(scope, dimensions),
+      sessionGroups(scope, dimensions),
     ]);
 
     const rows = new Map<string, AgentUsageRow>();
@@ -174,14 +189,10 @@ function utcDay(column: SQL): SQL<string> {
 
 /** LLM requests, grouped no finer than the dimensions need. */
 async function llmGroups(
-  params: {
-    timeframe: StatisticsTimeFrame;
-    organizationId: string;
-    restrictToUserId?: string;
-  },
+  params: Scope,
   dimensions: Set<AgentUsageDimension>,
 ): Promise<Group[]> {
-  const i = await usageFacts(params.timeframe);
+  const i = LlmUsageRollupModel.facts(params.window);
   const agents = schema.agentsTable;
   const keys = schema.virtualApiKeysTable;
   const users = schema.usersTable;
@@ -257,59 +268,30 @@ async function llmGroups(
  * longer add up to the total.
  */
 async function sessionGroups(
-  params: {
-    timeframe: StatisticsTimeFrame;
-    organizationId: string;
-    restrictToUserId?: string;
-  },
+  params: Scope,
   dimensions: Set<AgentUsageDimension>,
 ): Promise<Group[]> {
-  const requests = schema.interactionsTable;
   const agents = schema.agentsTable;
   const keys = schema.virtualApiKeysTable;
   const users = schema.usersTable;
-  // When each session started, then that one request per session. A range
-  // holds many requests per session; hash-aggregating the narrow
-  // (session, time) pairs and probing the session index for the first row is
-  // far cheaper than sorting every wide row in the range for DISTINCT ON.
+  // Each session's first request of the range, among its organization's: the
+  // earliest of the hourly first requests (ties broken by request id, as
+  // within an hour).
+  const starts = LlmUsageRollupModel.sessionStarts(params.window);
   const startAgents = alias(agents, "session_start_agent");
-  const started = db
-    .select({
-      sessionId: requests.sessionId,
-      startedAt: sql<Date>`min(${requests.createdAt})`.as("started_at"),
-    })
-    .from(requests)
-    .innerJoin(startAgents, eq(startAgents.id, requests.profileId))
-    .where(
-      and(
-        eq(startAgents.organizationId, params.organizationId),
-        isNotNull(requests.sessionId),
-        ...StatisticsModel.timeframeConditions(params.timeframe),
-      ),
-    )
-    .groupBy(requests.sessionId)
-    .as("session_start");
-  const firstRequests = alias(requests, "first_request_row");
-  const firstAgents = alias(agents, "first_request_agent");
   const first = db
-    .select({
-      createdAt: firstRequests.createdAt,
-      profileId: firstRequests.profileId,
-      source: firstRequests.source,
-      externalAgentId: firstRequests.externalAgentId,
-      userId: firstRequests.userId,
-      passthroughVirtualKeyId: firstRequests.passthroughVirtualKeyId,
+    .selectDistinctOn([starts.sessionId], {
+      startedAt: starts.startedAt,
+      profileId: starts.profileId,
+      source: starts.source,
+      externalAgentId: starts.externalAgentId,
+      userId: starts.userId,
+      passthroughVirtualKeyId: starts.passthroughVirtualKeyId,
     })
-    .from(firstRequests)
-    .innerJoin(firstAgents, eq(firstAgents.id, firstRequests.profileId))
-    .where(
-      and(
-        eq(firstRequests.sessionId, started.sessionId),
-        eq(firstRequests.createdAt, started.startedAt),
-        eq(firstAgents.organizationId, params.organizationId),
-      ),
-    )
-    .limit(1)
+    .from(starts)
+    .innerJoin(startAgents, eq(startAgents.id, starts.profileId))
+    .where(eq(startAgents.organizationId, params.organizationId))
+    .orderBy(starts.sessionId, starts.startedAt, starts.interactionId)
     .as("first_request");
 
   // The same reading of kind, agent and person as `llmGroups`.
@@ -323,7 +305,7 @@ async function sessionGroups(
     string | null
   >`COALESCE(${keys.authorId}, ${first.userId})`;
   const selected: Record<string, SQL> = { kind };
-  if (dimensions.has("day")) selected.day = utcDay(sql`${first.createdAt}`);
+  if (dimensions.has("day")) selected.day = utcDay(sql`${first.startedAt}`);
   if (dimensions.has("source")) selected.source = sql`${first.source}`;
   if (dimensions.has("agent")) {
     selected.agentId = sql`CASE WHEN ${isAgent} THEN ${agents.id}::text END`;
@@ -336,8 +318,7 @@ async function sessionGroups(
   }
   let query = db
     .select({ ...selected, sessions: sql<number>`CAST(COUNT(*) AS INTEGER)` })
-    .from(started)
-    .innerJoinLateral(first, sql`true`)
+    .from(first)
     .innerJoin(agents, eq(agents.id, first.profileId))
     .$dynamic();
   const byUser = dimensions.has("userId");
@@ -365,24 +346,20 @@ async function sessionGroups(
 
 /** MCP tool calls, grouped no finer than the dimensions need. */
 async function toolCallGroups(
-  params: {
-    timeframe: StatisticsTimeFrame;
-    organizationId: string;
-    restrictToUserId?: string;
-  },
+  params: Scope,
   dimensions: Set<AgentUsageDimension>,
 ): Promise<Group[]> {
-  const calls = schema.mcpToolCallsTable;
+  const calls = LlmUsageRollupModel.toolCallFacts(params.window);
   const agents = schema.agentsTable;
   const clients = schema.oauthClientsTable;
   const users = schema.usersTable;
   const isAgent = sql`${agents.agentType} = 'agent'`;
   const kind = sql<string>`CASE
     WHEN ${isAgent} THEN 'agent'
-    WHEN ${agentGatewayTraffic()} THEN 'client'
+    WHEN ${agentGatewayTraffic({ notRun: sql`NOT ${calls.run}`, source: calls.source, authMethod: calls.authMethod })} THEN 'client'
     ELSE 'other' END`;
   const selected: Record<string, SQL> = { kind };
-  if (dimensions.has("day")) selected.day = utcDay(sql`${calls.createdAt}`);
+  if (dimensions.has("day")) selected.day = utcDay(sql`${calls.hour}`);
   if (dimensions.has("source")) selected.source = sql`${calls.source}`;
   if (dimensions.has("agent")) {
     selected.agentId = sql`CASE WHEN ${isAgent} THEN ${agents.id}::text END`;
@@ -398,7 +375,7 @@ async function toolCallGroups(
   let query = db
     .select({
       ...selected,
-      toolCalls: sql<number>`CAST(COUNT(*) AS INTEGER)`,
+      toolCalls: sql<number>`CAST(SUM(${calls.calls}) AS INTEGER)`,
     })
     .from(calls)
     .innerJoin(agents, eq(agents.id, calls.agentId))
@@ -410,16 +387,11 @@ async function toolCallGroups(
   const rows = await query
     .where(
       and(
-        mcpToolCallBelongsToOrganization(params.organizationId),
+        mcpToolCallBelongsToOrganization(params.organizationId, calls),
         eq(agents.organizationId, params.organizationId),
-        eq(calls.method, "tools/call"),
         params.restrictToUserId
           ? eq(calls.userId, params.restrictToUserId)
           : undefined,
-        ...StatisticsModel.timeframeConditions(
-          params.timeframe,
-          calls.createdAt,
-        ),
       ),
     )
     .groupBy(...Object.values(selected));

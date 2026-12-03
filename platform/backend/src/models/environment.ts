@@ -1,6 +1,6 @@
 import type { ResourcePermissionGrant } from "@archestra/shared";
 import { and, asc, count, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
-import db, { schema, type Transaction, withDbTransaction } from "@/database";
+import db, { schema, withDbTransaction } from "@/database";
 import { notDeleted } from "@/database/schemas/soft-deletable-table";
 import type {
   Environment,
@@ -8,14 +8,6 @@ import type {
   NetworkPolicy,
   TrustedImageRegistries,
 } from "@/types";
-import { assertNameUpdateMatched } from "@/utils/name-conflict";
-import {
-  keptNameCondition,
-  type NameClaim,
-  releaseNameClaim,
-  syncNameClaimOnInsert,
-  syncNameClaimOnUpdate,
-} from "./_shared/name-claim";
 import { EnvironmentLabelModel } from "./entity-labels";
 import ResourcePermissionPolicyModel from "./resource-permission-policy";
 
@@ -139,23 +131,6 @@ class EnvironmentModel {
     }));
   }
 
-  /**
-   * The id and name of every environment in the organization, for the name
-   * check. Pass `tx` to read inside the transaction that will write.
-   */
-  static async listNames(
-    organizationId: string,
-    tx?: Transaction,
-  ): Promise<Array<{ id: string; name: string }>> {
-    return (tx ?? db)
-      .select({
-        id: schema.environmentsTable.id,
-        name: schema.environmentsTable.name,
-      })
-      .from(schema.environmentsTable)
-      .where(eq(schema.environmentsTable.organizationId, organizationId));
-  }
-
   static async findById(
     id: string,
   ): Promise<typeof schema.environmentsTable.$inferSelect | null> {
@@ -213,10 +188,6 @@ class EnvironmentModel {
     authorId?: string | null;
     /** Who else may use it; omitted opens it to the whole organization. */
     initialPermissionGrants?: ResourcePermissionGrant[];
-    /** From the name check; the environment then holds its name against a racing save. */
-    nameClaim?: NameClaim;
-    /** Write inside the caller's transaction instead of a new one. */
-    tx?: Transaction;
   }): Promise<typeof schema.environmentsTable.$inferSelect> {
     const {
       organizationId,
@@ -227,11 +198,8 @@ class EnvironmentModel {
       validationRegex,
       trustedImageRegistries,
     } = params;
-    const sortOrder = await EnvironmentModel.nextSortOrder(
-      organizationId,
-      params.tx,
-    );
-    const insert = async (tx: Transaction) => {
+    const sortOrder = await EnvironmentModel.nextSortOrder(organizationId);
+    return withDbTransaction(async (tx) => {
       const [row] = await tx
         .insert(schema.environmentsTable)
         .values({
@@ -246,13 +214,6 @@ class EnvironmentModel {
           sortOrder,
         })
         .returning();
-      await syncNameClaimOnInsert(tx, {
-        kind: "environment",
-        resourceId: row.id,
-        organizationId: row.organizationId,
-        name: row.name,
-        claim: params.nameClaim,
-      });
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -269,8 +230,7 @@ class EnvironmentModel {
       });
       // SPDX-SnippetEnd
       return row;
-    };
-    return params.tx ? insert(params.tx) : withDbTransaction(insert);
+    });
   }
 
   static async update(params: {
@@ -282,10 +242,6 @@ class EnvironmentModel {
     networkPolicy?: NetworkPolicy | null;
     validationRegex?: string | null;
     trustedImageRegistries?: TrustedImageRegistries | null;
-    /** From the name check, when `name` is set. */
-    nameClaim?: NameClaim;
-    /** Write inside the caller's transaction. */
-    tx?: Transaction;
   }): Promise<typeof schema.environmentsTable.$inferSelect | null> {
     const {
       id,
@@ -311,31 +267,17 @@ class EnvironmentModel {
       return EnvironmentModel.findByIdForOrganization(id, organizationId);
     }
 
-    const write = async (tx: Transaction) => {
-      const [row] = await tx
-        .update(schema.environmentsTable)
-        .set(patch)
-        .where(
-          and(
-            keptNameCondition(schema.environmentsTable.name, params.nameClaim),
-            eq(schema.environmentsTable.id, id),
-            eq(schema.environmentsTable.organizationId, organizationId),
-          ),
-        )
-        .returning();
-      assertNameUpdateMatched(row, typeof params.nameClaim === "object");
-      if (row && name !== undefined) {
-        await syncNameClaimOnUpdate(tx, {
-          kind: "environment",
-          resourceId: row.id,
-          organizationId: row.organizationId,
-          name: row.name,
-          claim: params.nameClaim,
-        });
-      }
-      return row ?? null;
-    };
-    return params.tx ? write(params.tx) : withDbTransaction(write);
+    const [row] = await db
+      .update(schema.environmentsTable)
+      .set(patch)
+      .where(
+        and(
+          eq(schema.environmentsTable.id, id),
+          eq(schema.environmentsTable.organizationId, organizationId),
+        ),
+      )
+      .returning();
+    return row ?? null;
   }
 
   static async countAssignedCatalogItems(
@@ -394,9 +336,6 @@ class EnvironmentModel {
           ),
         )
         .returning({ id: schema.environmentsTable.id });
-      if (deleted.length > 0) {
-        await releaseNameClaim(tx, { kind: "environment", resourceId: id });
-      }
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -413,11 +352,8 @@ class EnvironmentModel {
 
   // === Internal helpers ===
 
-  private static async nextSortOrder(
-    organizationId: string,
-    tx?: Transaction,
-  ): Promise<number> {
-    const [row] = await (tx ?? db)
+  private static async nextSortOrder(organizationId: string): Promise<number> {
+    const [row] = await db
       .select({
         max: sql<number | null>`MAX(${schema.environmentsTable.sortOrder})`,
       })

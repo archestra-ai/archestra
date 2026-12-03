@@ -26,7 +26,7 @@ export function UserFilterSelect({
       className={filterControlClass({ active: value !== DEFAULT_FILTER_ALL })}
       searchMode="name"
       source={source}
-      pinnedOption={{ value: DEFAULT_FILTER_ALL, label: "All users" }}
+      pinnedOption={{ value: DEFAULT_FILTER_ALL, label: "All Users" }}
     />
   );
 }

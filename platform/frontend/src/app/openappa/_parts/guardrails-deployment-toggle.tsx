@@ -3,15 +3,12 @@
 import Link from "@/components/link";
 import { OpenAppaAlertIcon } from "@/components/openappa-icon";
 import { SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
-import {
-  useCanEnableGuardrails,
-  useGuardrailsDeployment,
-} from "@/lib/guardrails-deployment.query";
+import { useGuardrailsDeployment } from "@/lib/guardrails-deployment.query";
 
 /**
  * Sidebar warning: the deployment has Guardrails but enforcement is off, so
  * tool calls run unchecked. It links to the Guardrails page, where an
- * administrator turns it on, and only someone who can do that sees it.
+ * administrator turns it on.
  *
  * Nothing renders while enforcement is on. A row that only ever reports that
  * things are fine is a row the reader stops reading, which costs the warning
@@ -20,9 +17,7 @@ import {
  */
 export function GuardrailsDisabledWarning() {
   const query = useGuardrailsDeployment();
-  const canEnable = useCanEnableGuardrails();
-  if (!canEnable || !query.data || query.isError || query.data.enabled)
-    return null;
+  if (!query.data || query.isError || query.data.enabled) return null;
   return (
     <SidebarMenuItem>
       <SidebarMenuButton

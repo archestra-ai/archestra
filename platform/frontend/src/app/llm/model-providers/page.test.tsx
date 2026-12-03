@@ -68,7 +68,6 @@ vi.mock("@/components/page-layout", () => ({
 }));
 
 vi.mock("@/lib/navigation");
-vi.mock("sonner");
 
 vi.mock("@/lib/auth/auth.query");
 
@@ -199,7 +198,6 @@ vi.mock("@/components/llm-provider-api-key-form", () => ({
     return null;
   },
   deserializeExtraHeaders: () => [],
-  serializeExtraHeaders: () => null,
   PROVIDER_CONFIG: {
     anthropic: { icon: "/anthropic.svg", name: "Anthropic" },
     gemini: { icon: "/gemini.svg", name: "Gemini" },
@@ -379,7 +377,6 @@ vi.mock("@/components/ui/select", () => ({
 }));
 vi.mock("@/lib/entity-labels.query");
 
-import { toast } from "sonner";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
@@ -428,80 +425,6 @@ describe("ApiKeysPage", () => {
       error: null,
       refetch: vi.fn(),
     });
-  });
-
-  it("says so and cleans the address when a link names a key that does not exist", async () => {
-    // `?edit=<id>` of a key deleted since the link was made used to open the
-    // page with no dialog, no message, and the id left in the address.
-    const replace = vi.fn();
-    vi.mocked(useRouter).mockReturnValue({
-      replace,
-    } as unknown as ReturnType<typeof useRouter>);
-    const params = new URLSearchParams("edit=deleted-key&provider=openai");
-    useDataTableQueryParamsMock.mockReturnValue({
-      searchParams: params,
-      updateQueryParams: updateQueryParamsMock,
-    });
-    vi.mocked(useSearchParams).mockReturnValue(
-      params as unknown as ReturnType<typeof useSearchParams>,
-    );
-    vi.mocked(useHasPermissions).mockReturnValue({
-      data: true,
-      isPending: false,
-    } as unknown as ReturnType<typeof useHasPermissions>);
-    // The lookup has answered: there is no such key.
-    mockUseLlmProviderApiKey.mockReturnValue({ data: null, isSuccess: true });
-
-    render(<ApiKeysPage />);
-
-    await waitFor(() =>
-      expect(toast.error).toHaveBeenCalledWith(
-        "This API key does not exist or is not shared with you",
-      ),
-    );
-    expect(toast.error).toHaveBeenCalledTimes(1);
-    expect(replace).toHaveBeenCalledWith(
-      "/llm/model-providers?provider=openai",
-      { scroll: false },
-    );
-  });
-
-  it.each([
-    ["is still being looked up", { isFetched: false, isSuccess: false }],
-    // A server error or a lost connection says nothing about the key.
-    [
-      "could not be looked up",
-      { isFetched: true, isSuccess: false, isError: true },
-    ],
-  ])("keeps the edit link while its key %s", (_case, lookup) => {
-    const replace = vi.fn();
-    vi.mocked(useRouter).mockReturnValue({
-      replace,
-    } as unknown as ReturnType<typeof useRouter>);
-    const params = new URLSearchParams("edit=some-key");
-    useDataTableQueryParamsMock.mockReturnValue({
-      searchParams: params,
-      updateQueryParams: updateQueryParamsMock,
-    });
-    vi.mocked(useSearchParams).mockReturnValue(
-      params as unknown as ReturnType<typeof useSearchParams>,
-    );
-    vi.mocked(useHasPermissions).mockReturnValue({
-      data: true,
-      isPending: false,
-    } as unknown as ReturnType<typeof useHasPermissions>);
-    mockUseLlmProviderApiKey.mockReturnValue({ data: undefined, ...lookup });
-
-    render(<ApiKeysPage />);
-
-    if ("isError" in lookup && lookup.isError) {
-      expect(toast.error).toHaveBeenCalledWith(
-        "Could not load this API key. Refresh the page to try again.",
-      );
-    } else {
-      expect(toast.error).not.toHaveBeenCalled();
-    }
-    expect(replace).not.toHaveBeenCalled();
   });
 
   it("opens a subscription sign-in linked from an Agent catalog flow", async () => {
@@ -688,7 +611,7 @@ describe("ApiKeysPage", () => {
     fireEvent.click(screen.getByTestId("add-chat-api-key-button"));
 
     expect(screen.getByTestId("create-dialog")).toHaveTextContent(
-      "Add API key",
+      "Add API Key",
     );
   });
 
@@ -1085,60 +1008,6 @@ describe("ApiKeysPage", () => {
     });
   });
 
-  it("saves the provider's name when the name of a key is cleared, as creating one does", async () => {
-    vi.mocked(useHasPermissions).mockReturnValue({
-      data: true,
-      isPending: false,
-    } as unknown as ReturnType<typeof useHasPermissions>);
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams("edit=lab-key") as unknown as ReturnType<
-        typeof useSearchParams
-      >,
-    );
-    mockUseLlmProviderApiKey.mockReturnValue({
-      data: {
-        id: "lab-key",
-        name: "Lab server",
-        provider: "openai",
-        scope: "org",
-        secretId: "secret-1",
-        subscriptionKind: null,
-        baseUrl: null,
-        inferenceBaseUrl: null,
-        extraHeaders: null,
-        teamId: null,
-        userId: null,
-        isPrimary: false,
-      },
-    });
-    mockUpdateApiKey.mockResolvedValue({});
-
-    render(<ApiKeysPage />);
-
-    await waitFor(() => {
-      expect(mockLlmProviderApiKeyForm).toHaveBeenCalled();
-    });
-    const lastCallArgs = mockLlmProviderApiKeyForm.mock.lastCall?.[0] as
-      | {
-          form: {
-            getValues: (name: string) => unknown;
-            setValue: (name: string, value: string) => void;
-          };
-        }
-      | undefined;
-    expect(lastCallArgs).toBeDefined();
-    const { form } = lastCallArgs!;
-    await waitFor(() => expect(form.getValues("name")).toBe("Lab server"));
-    form.setValue("name", "   ");
-    fireEvent.click(screen.getByRole("button", { name: "Test & save" }));
-
-    await waitFor(() => expect(mockUpdateApiKey).toHaveBeenCalledTimes(1));
-    expect(mockUpdateApiKey.mock.calls[0][0]).toMatchObject({
-      id: "lab-key",
-      data: { name: "OpenAI" },
-    });
-  });
-
   it("edits who can reach a system key without touching its credentials", async () => {
     vi.mocked(useHasPermissions).mockReturnValue({
       data: true,
@@ -1275,7 +1144,7 @@ describe("ApiKeysPage", () => {
     ]);
     const dialog = screen.getByTestId("delete-dialog");
     expect(dialog).toHaveTextContent(
-      'Delete "Shared Anthropic credential"? This cannot be undone. The virtual key and OAuth client below will be deleted too.',
+      "The virtual key and OAuth client below will be deleted too. This cannot be undone.",
     );
     expect(dialog).toHaveTextContent("Payments service");
     expect(dialog).toHaveTextContent("Nimbus Portal");
@@ -1341,7 +1210,7 @@ describe("ApiKeysPage", () => {
 
     const dialog = await screen.findByTestId("delete-dialog");
     expect(dialog).toHaveTextContent(
-      'Delete "Shared Anthropic credential"? This cannot be undone. The 4 virtual keys below will be deleted too.',
+      "The 4 virtual keys below will be deleted too. This cannot be undone.",
     );
     expect(screen.getByText("Service 3")).toBeInTheDocument();
     expect(screen.queryByText("Service 4")).not.toBeInTheDocument();

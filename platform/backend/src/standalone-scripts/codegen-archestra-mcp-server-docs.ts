@@ -573,13 +573,9 @@ export function formatToolPermission(
     return "None";
   }
 
-  // No role holds this action, or (for plugins) individual plugin access comes
-  // solely from per-plugin grants rather than the role action.
+  // No role holds this action: it is granted on the individual item.
   const resource = roleActionResourceFor(permission.resource);
-  if (
-    !allAvailableActions[resource]?.includes(permission.action as never) ||
-    (resource === "plugin" && permission.action !== "create")
-  ) {
+  if (!allAvailableActions[resource]?.includes(permission.action as never)) {
     const item = perItemNoun(resource);
     return `\`${permission.action}\` on the ${item} (granted per item)`;
   }

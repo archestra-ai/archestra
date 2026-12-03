@@ -169,22 +169,16 @@ describe("codegen-archestra-mcp-server-docs", () => {
     );
   });
 
-  test("renders per-plugin grant requirements for plugin tools except create_plugin", () => {
-    expect(formatToolPermission("list_plugins")).toBe(
-      "`read` on the plugin (granted per item)",
-    );
-    expect(formatToolPermission("get_plugin")).toBe(
-      "`read` on the plugin (granted per item)",
-    );
+  test("plugin tools other than create_plugin have no role permission: the per-plugin grant is the check", () => {
+    for (const tool of [
+      "list_plugins",
+      "get_plugin",
+      "update_plugin",
+      "edit_plugin",
+      "delete_plugin",
+    ] as const) {
+      expect(formatToolPermission(tool), tool).toBe("None");
+    }
     expect(formatToolPermission("create_plugin")).toBe("`plugin:create`");
-    expect(formatToolPermission("update_plugin")).toBe(
-      "`update` on the plugin (granted per item)",
-    );
-    expect(formatToolPermission("edit_plugin")).toBe(
-      "`update` on the plugin (granted per item)",
-    );
-    expect(formatToolPermission("delete_plugin")).toBe(
-      "`delete` on the plugin (granted per item)",
-    );
   });
 });

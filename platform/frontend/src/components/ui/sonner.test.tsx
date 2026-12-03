@@ -23,10 +23,16 @@ describe("Toaster", () => {
       }),
     );
   });
-  afterEach(() => {
+  afterEach(async () => {
     act(() => {
       toast.dismiss();
     });
+    // sonner unmounts a dismissed toast on a 200 ms timer. Wait for it, or
+    // the timer fires after this file's jsdom is gone and fails the run with
+    // "window is not defined".
+    await waitFor(() =>
+      expect(document.querySelector("[data-sonner-toast]")).toBeNull(),
+    );
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });

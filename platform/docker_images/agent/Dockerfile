@@ -469,8 +469,7 @@ RUN apt-get update \
 RUN --network=none \
     --mount=type=bind,source=docker_images/agent/patches,target=/tmp/agent-image-patches \
     python3 /tmp/agent-image-patches/kimi-user-mcp-only.py \
- && python3 /tmp/agent-image-patches/kimi-long-tool-call-ids.py \
- && python3 /tmp/agent-image-patches/kimi-late-mcp-tools.py
+ && python3 /tmp/agent-image-patches/kimi-long-tool-call-ids.py
 USER 1000:1000
 
 RUN --network=none \

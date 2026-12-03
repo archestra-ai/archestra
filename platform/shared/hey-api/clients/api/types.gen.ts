@@ -59935,6 +59935,7 @@ export type GetDevFeedbackSetupResponses = {
     200: {
         configured: boolean;
         channelName: string | null;
+        agentName: string | null;
     };
 };
 
@@ -60025,6 +60026,7 @@ export type SaveDevFeedbackSetupResponses = {
     200: {
         configured: boolean;
         channelName: string | null;
+        agentName: string | null;
     };
 };
 
@@ -60327,6 +60329,7 @@ export type CreateDevFeedbackCommentData = {
             mimeType: 'video/mp4' | 'video/webm';
             base64: string;
         };
+        startAgentSession?: boolean;
     };
     path?: never;
     query?: never;

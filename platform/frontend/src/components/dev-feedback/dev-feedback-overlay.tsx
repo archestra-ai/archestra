@@ -243,6 +243,7 @@ export function DevFeedbackOverlay() {
             draft={draft}
             route={route}
             clip={clip}
+            agentName={setup?.agentName ?? null}
             onDone={({ clipAttached }) => {
               setDraft(null);
               if (clipAttached) setClip(null);

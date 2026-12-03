@@ -44,7 +44,7 @@ class DevFeedbackService {
     return config.devFeedback.enabled;
   }
 
-  async getSetupStatus(): Promise<DevFeedbackSetupStatus> {
+  async getSetupStatus(): Promise<DevFeedbackChannelStatus> {
     const target = await this.resolveTarget();
     return {
       configured: target !== null,
@@ -99,7 +99,7 @@ class DevFeedbackService {
   async saveSetup(params: {
     botId: string;
     channelId: string;
-  }): Promise<DevFeedbackSetupStatus> {
+  }): Promise<DevFeedbackChannelStatus> {
     const bot = await findChatOpsSlackBot(params.botId);
     const client = new WebClient(bot.botToken);
     // Slack hides a private channel from a bot that is not in it, so "not
@@ -284,6 +284,34 @@ class DevFeedbackService {
       payload: { ...payload, resolvedBy },
     });
     this.historyCache.delete((await this.getTarget()).channel);
+  }
+
+  /**
+   * The Slack member with this email, so an agent can run in a comment's
+   * thread as the person who wrote it. Null when the workspace has none.
+   */
+  async findSlackUserIdByEmail(email: string): Promise<string | null> {
+    const { client } = await this.getTarget();
+    try {
+      const response = await client.users.lookupByEmail({ email });
+      return response.user?.id ?? null;
+    } catch (error) {
+      if (slackErrorCode(error) === "users_not_found") return null;
+      throw error;
+    }
+  }
+
+  /** A plain bot message in a comment's thread, e.g. why no agent started. */
+  async postThreadNotice(params: {
+    commentId: string;
+    text: string;
+  }): Promise<void> {
+    const { client, channel } = await this.getTarget();
+    await client.chat.postMessage({
+      channel,
+      thread_ts: params.commentId,
+      text: params.text,
+    });
   }
 
   // ===
@@ -497,6 +525,9 @@ const PRIVATE_CHANNEL_HINT =
   "The bot cannot see this channel. For a private channel, invite the bot first.";
 /** Up to 5,000 channels; a workspace with more can still pick by search. */
 const MAX_CHANNEL_PAGES = 5;
+
+/** The setup status as far as Slack knows it; the agent comes from chatops. */
+type DevFeedbackChannelStatus = Omit<DevFeedbackSetupStatus, "agentName">;
 
 type ResolvedTarget = { token: string; channelId: string; channelName: string };
 

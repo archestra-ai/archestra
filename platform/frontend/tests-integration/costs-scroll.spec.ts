@@ -87,6 +87,16 @@ test("range history preserves the mobile main scroller", async ({
   await page.getByRole("button", { name: "Last 7 days", exact: true }).click();
   await expect(page).toHaveURL(/timeframe=7d/);
   await expect(page.getByRole("table")).toBeVisible();
+  // The closing popover hands focus back to its trigger at the top of the
+  // page, which scrolls the trigger into view. Wait for that first, or it can
+  // land after the scroll below and reset it.
+  await expect(
+    page.getByRole("button", {
+      name: "Last 7 days",
+      exact: true,
+      expanded: false,
+    }),
+  ).toBeFocused();
   const scroller = page.getByRole("main");
   await scroller.evaluate((el) => {
     el.scrollTop = 650;

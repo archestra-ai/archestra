@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""Submit the task only after this Kimi Code TUI has loaded its MCP catalog.
+"""Submit the task once this Kimi Code TUI shows its input box.
 
-Kimi starts its MCP servers when the TUI opens and holds the first model
-request until their catalogs are in. A gateway whose initialize or tools/list
-fails is only logged, and the turn runs without the gateway's tools. The
-gateway bridge records the answer Kimi's own catalog request received
-(archestra-kimi-gateway-state); wait for that record and for the input box
-before sending the task. No separate connection or sleep establishes
-readiness. The UserPromptSubmit hook applies the same check to every prompt.
+Kimi opens a new session, and with it the session's MCP servers, only when
+the first prompt is sent, and holds the first model request until their
+catalogs are in. A gateway whose initialize or tools/list fails is only
+logged, and the turn runs without the gateway's tools. The gateway bridge
+records the answer Kimi's own catalog request received
+(archestra-kimi-gateway-state); the UserPromptSubmit hook holds every prompt,
+the task included, until that record shows the catalog loaded. A resumed
+session connects when the TUI opens, so a record that already shows a failed
+catalog fails the run before the task is sent. No separate connection or
+sleep establishes readiness.
 
 Agent Runtime steers a delegated run by typing a message and Enter. While a
 turn runs, Kimi queues that message for the next turn and offers Ctrl-S to send
@@ -24,8 +27,8 @@ import sys
 import threading
 import time
 
-# Longer than Kimi's own 30-second MCP startup timeout.
-DISCOVERY_TIMEOUT_SECONDS = 40
+# How long the TUI may take to show its input box.
+STARTUP_TIMEOUT_SECONDS = 40
 # The hint the TUI shows under a message queued during a turn.
 STEER_HINT = "ctrl-s to steer immediately"
 
@@ -85,21 +88,19 @@ def main() -> int:
             # An interactive restore opens the saved session for input; the
             # prompt hook gates whatever the person types.
             return child.wait()
-        deadline = time.monotonic() + DISCOVERY_TIMEOUT_SECONDS
+        deadline = time.monotonic() + STARTUP_TIMEOUT_SECONDS
         ready = False
         while child.poll() is None and time.monotonic() < deadline:
             state = gateway_state()
             if state == "failed":
                 break
-            if state.startswith("ready "):
-                tools = int(state.split()[1])
-                # OpenAPPA always lists its recovery tools; an empty catalog
-                # is a failure. Without OpenAPPA an Agent may have no tools.
-                if tools == 0 and os.environ.get("ARCHESTRA_AGENT_RUNTIME_OPENAPPA") == "1":
-                    break
-                if "│ >" in screen(pane):
-                    ready = True
-                    break
+            # OpenAPPA always lists its recovery tools; an empty catalog is a
+            # failure. Without OpenAPPA an Agent may have no tools.
+            if state == "ready 0" and os.environ.get("ARCHESTRA_AGENT_RUNTIME_OPENAPPA") == "1":
+                break
+            if "│ >" in screen(pane):
+                ready = True
+                break
             time.sleep(0.2)
         if ready:
             try:

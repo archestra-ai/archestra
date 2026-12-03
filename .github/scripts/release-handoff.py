@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import base64
 from urllib.parse import urlencode
 import urllib.request
@@ -25,14 +26,35 @@ WORKFLOW = ".github/workflows/docker-image-scanning.yml"
 MAX_AGE = dt.timedelta(hours=24)
 MAX_ARCHIVE = 20 * 1024**3
 INDEX_MEDIA_TYPE = "application/vnd.oci.image.index.v1+json"
+GH_ATTEMPTS = 4
+# GitHub's API and artifact storage return brief 5xx/429s; anything else (404,
+# 403, a bad id) is a real answer and must fail on the first attempt.
+GH_TRANSIENT = re.compile(r"HTTP (5\d\d|429)\b|connection reset|timed? ?out|unexpected EOF", re.IGNORECASE)
 
 
 def command(*args):
     return subprocess.check_output(args, text=True).strip()
 
 
+def gh(args, output=None):
+    for attempt in range(1, GH_ATTEMPTS + 1):
+        if output is not None:
+            output.seek(0)
+            output.truncate()
+        result = subprocess.run(["gh", *args], stdout=output if output is not None else subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True)
+        if result.returncode == 0:
+            return result.stdout
+        sys.stderr.write(result.stderr)
+        if attempt == GH_ATTEMPTS or not GH_TRANSIENT.search(result.stderr):
+            raise subprocess.CalledProcessError(result.returncode, result.args, stderr=result.stderr)
+        delay = 5 * 3 ** (attempt - 1)
+        print(f"Retrying gh {args[0]} in {delay}s after a transient GitHub error", file=sys.stderr)
+        time.sleep(delay)
+
+
 def api(path):
-    return json.loads(command("gh", "api", path))
+    return json.loads(gh(["api", path]))
 
 
 def pages(path, key, request=api):
@@ -91,8 +113,7 @@ def download(repository, artifact, destination):
     # Only the existing release-please job uses its existing App token here.
     # The token is never put in outputs, artifacts, reusable jobs, or URLs.
     with destination.open("wb") as output:
-        subprocess.run(["gh", "api", f"repos/{repository}/actions/artifacts/{int(artifact['id'])}/zip"],
-                       stdout=output, check=True)
+        gh(["api", f"repos/{repository}/actions/artifacts/{int(artifact['id'])}/zip"], output)
     if digest(destination) != artifact["digest"]:
         raise ValueError("GitHub artifact archive checksum mismatch")
 

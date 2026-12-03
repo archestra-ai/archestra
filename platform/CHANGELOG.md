@@ -1,5 +1,31 @@
 # Changelog
 
+## [1.4.43](https://github.com/archestra-ai/archestra/compare/platform-v1.4.42...platform-v1.4.43) (2026-12-03)
+
+
+### Bug Fixes
+
+* **backend:** answer client and upstream errors instead of 500 on six request paths (backport release/1.4) ([#11533](https://github.com/archestra-ai/archestra/issues/11533)) ([acff30e](https://github.com/archestra-ai/archestra/commit/acff30ec8c213b32febe535b363056a0d8666723))
+* **chatops:** handle Slack messages an app posts with a person's user token (backport release/1.4) ([#11520](https://github.com/archestra-ai/archestra/issues/11520)) ([527b038](https://github.com/archestra-ai/archestra/commit/527b0383c63a093b91e07d6d1806967c4a4f1b4b))
+* **chatops:** prevent duplicate replies during Slack stream startup (backport release/1.4) ([#11549](https://github.com/archestra-ai/archestra/issues/11549)) ([d5b68b5](https://github.com/archestra-ai/archestra/commit/d5b68b5ba1bafa7d647312042676f030f38e36f5))
+* **kb:** embed Vertex Gemini chunks individually (backport release/1.4) ([#11521](https://github.com/archestra-ai/archestra/issues/11521)) ([1c81b76](https://github.com/archestra-ai/archestra/commit/1c81b76778c81acb42a2c7a2f932b149ba173eb5))
+* **licensing:** hide the free-tier notice when an enterprise license is activated (backport release/1.4) ([#11532](https://github.com/archestra-ai/archestra/issues/11532)) ([0e2828c](https://github.com/archestra-ai/archestra/commit/0e2828c77ff91a026bf21af2087d9f945412281f))
+* **mcp:** attribute tool calls that fail after a token refresh to the caller (backport release/1.4) ([#11519](https://github.com/archestra-ai/archestra/issues/11519)) ([b4ae25d](https://github.com/archestra-ai/archestra/commit/b4ae25dd79ae6a56039865433fa83057523a1c1c))
+* **openappa:** keep a runtime's reply when its return is held only for an open call (backport release/1.4) ([#11512](https://github.com/archestra-ai/archestra/issues/11512)) ([35486af](https://github.com/archestra-ai/archestra/commit/35486af2b098c735c5df0c0f50f43de9a988af3c))
+* restrict agent runtime DNS to known resolvers (backport release/1.4) ([#11550](https://github.com/archestra-ai/archestra/issues/11550)) ([38aa24f](https://github.com/archestra-ai/archestra/commit/38aa24f45baa19c8c3abf4856113897961784570))
+
+
+### Dependencies
+
+* bump node from `dc26ae9` to `873f586` in /platform/docker_images/sandbox_base in the sandbox-base-images group across 1 directory ([#11456](https://github.com/archestra-ai/archestra/issues/11456)) ([4af143d](https://github.com/archestra-ai/archestra/commit/4af143d4229621fc147db296ce89d54d16ca5776))
+* bump the base-images group across 2 directories with 2 updates ([#11494](https://github.com/archestra-ai/archestra/issues/11494)) ([e6d41f5](https://github.com/archestra-ai/archestra/commit/e6d41f5aa06ba9595e38386dbafc375d87252fa3))
+
+
+### Miscellaneous Chores
+
+* update client versions (release/1.4) ([#11498](https://github.com/archestra-ai/archestra/issues/11498)) ([6fdfa21](https://github.com/archestra-ai/archestra/commit/6fdfa21bbb7eefa15a609c6f5620b70a39ab34f9))
+* update client versions (release/1.4) ([#11559](https://github.com/archestra-ai/archestra/issues/11559)) ([2d679e4](https://github.com/archestra-ai/archestra/commit/2d679e4727f6d51f449d5217bd41581d07bc6b4b))
+
 ## [1.4.42](https://github.com/archestra-ai/archestra/compare/platform-v1.4.41...platform-v1.4.42) (2026-12-02)
 
 

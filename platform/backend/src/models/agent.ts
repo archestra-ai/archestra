@@ -10,6 +10,8 @@ import {
   MCP_SERVER_TOOL_NAME_SEPARATOR,
   normalizeSubagentLoadBalancingConfig,
   type PaginationQuery,
+  PERSONAL_CHAT_AGENT_DESCRIPTION,
+  PERSONAL_CHAT_AGENT_NAME,
   PERSONAL_MCP_GATEWAY_NAME,
   type PermissionSubject,
   PLAYWRIGHT_MCP_CATALOG_ID,
@@ -6987,14 +6989,6 @@ class AgentModel {
 
 const PERSONAL_MCP_GATEWAY_DESCRIPTION =
   "All MCP servers you install are automatically connected to this gateway.";
-
-/**
- * Name and description of the personal chat agent seeded for every member.
- * The row has no seed marker column, so this pair is how seeded assistants are
- * recognised elsewhere (e.g. the analytics heartbeat's user-created counts).
- */
-export const PERSONAL_CHAT_AGENT_NAME = "My Assistant";
-export const PERSONAL_CHAT_AGENT_DESCRIPTION = "Your personal chat assistant";
 
 type AgentRecordStatus = "active" | "deleted";
 

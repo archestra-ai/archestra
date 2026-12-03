@@ -24,9 +24,6 @@ interface DefaultAppDefinition {
   htmlFile: string;
 }
 
-/** Every `templateId` below starts with this prefix. */
-export const DEFAULT_APP_TEMPLATE_ID_PREFIX = "default-app:";
-
 export const DEFAULT_APPS: readonly DefaultAppDefinition[] = [
   {
     templateId: "default-app:demo-task-tracker",

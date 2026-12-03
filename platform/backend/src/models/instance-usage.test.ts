@@ -1,5 +1,7 @@
-import { BUILT_IN_AGENT_IDS } from "@archestra/shared";
-import { ARCHESTRA_DOCS_CATALOG_ID } from "@/services/docs-mcp-tool-names";
+import {
+  ARCHESTRA_DOCS_MCP_CATALOG_ID,
+  BUILT_IN_AGENT_IDS,
+} from "@archestra/shared";
 import { expect, test } from "@/test";
 import AgentModel from "./agent";
 import InstanceUsageModel from "./instance-usage";
@@ -144,7 +146,7 @@ test("user-created counts leave out what the platform seeds", async ({
     templateId: "default-app:demo-task-tracker",
   });
   const docsCatalog = await makeInternalMcpCatalog({
-    id: ARCHESTRA_DOCS_CATALOG_ID,
+    id: ARCHESTRA_DOCS_MCP_CATALOG_ID,
   });
   await makeMcpServer({ catalogId: docsCatalog.id });
 

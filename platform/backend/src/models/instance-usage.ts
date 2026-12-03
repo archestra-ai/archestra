@@ -1,4 +1,11 @@
-import { BUILT_IN_CATALOG_IDS } from "@archestra/shared";
+import {
+  ARCHESTRA_DOCS_MCP_CATALOG_ID,
+  BUILT_IN_CATALOG_IDS,
+  DEFAULT_APP_TEMPLATE_ID_PREFIX,
+  OPENAPPA_DOCS_MCP_CATALOG_ID,
+  PERSONAL_CHAT_AGENT_DESCRIPTION,
+  PERSONAL_CHAT_AGENT_NAME,
+} from "@archestra/shared";
 import {
   and,
   count,
@@ -12,23 +19,14 @@ import {
 } from "drizzle-orm";
 import db, { schema } from "@/database";
 import { notDeleted } from "@/database/schemas/soft-deletable-table";
-import { DEFAULT_APP_TEMPLATE_ID_PREFIX } from "@/services/apps/default-apps";
-import {
-  ARCHESTRA_DOCS_CATALOG_ID,
-  OPENAPPA_DOCS_CATALOG_ID,
-} from "@/services/docs-mcp-tool-names";
 import { SRE_CATALOG_ID } from "@/services/sre-agent/definition";
 import type { AgentType, InstanceEntityCounts } from "@/types";
-import {
-  PERSONAL_CHAT_AGENT_DESCRIPTION,
-  PERSONAL_CHAT_AGENT_NAME,
-} from "./agent";
 
 /** Built-in catalog entries and those the platform installs on its own. */
 const SEEDED_MCP_CATALOG_IDS = [
   ...BUILT_IN_CATALOG_IDS,
-  ARCHESTRA_DOCS_CATALOG_ID,
-  OPENAPPA_DOCS_CATALOG_ID,
+  ARCHESTRA_DOCS_MCP_CATALOG_ID,
+  OPENAPPA_DOCS_MCP_CATALOG_ID,
   SRE_CATALOG_ID,
 ];
 

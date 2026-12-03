@@ -1,4 +1,5 @@
 import { getAppVersion } from "@/app-version";
+import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import logger from "@/logging";
 import AgentModel from "@/models/agent";
 import ChatOpsChannelBindingModel from "@/models/chatops-channel-binding";
@@ -165,15 +166,16 @@ function buildRequest(
   params: Parameters<typeof startDevFeedbackSession>[0],
 ): string {
   const { body, permalink } = params;
+  const appName = archestraMcpBranding.appName;
   return [
-    "Start a coding session to fix this UI feedback. I left it on this Archestra deployment's own web UI with the in-app feedback overlay; the message this thread starts with is the comment, and the attached screenshot shows the page with the element outlined.",
+    `Start a coding session to fix this UI feedback. I left it on this ${appName} deployment's own web UI with the in-app feedback overlay; the message this thread starts with is the comment, and the attached screenshot shows the page with the element outlined.`,
     "",
     `Feedback: ${body.text}`,
     `Page: ${body.url} (route ${body.route})`,
     `Element: ${body.label}`,
     `Selector: \`${body.selector}\``,
     `Viewport: ${body.viewport}`,
-    `Archestra version: ${getAppVersion()}`,
+    `${appName} version: ${getAppVersion()}`,
     ...(permalink ? [`Slack thread: ${permalink}`] : []),
   ].join("\n");
 }

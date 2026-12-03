@@ -383,5 +383,42 @@ class PushIndexTests(unittest.TestCase):
                                opener=lambda *args, **kwargs: self.fail("no request"))
 
 
+class GhRetryTests(unittest.TestCase):
+    def attempts(self, *results):
+        calls = []
+
+        def run(args, stdout, stderr, text):
+            code, out, err = results[len(calls)]
+            calls.append(args)
+            if stdout is subprocess.PIPE:
+                return subprocess.CompletedProcess(args, code, out, err)
+            stdout.write(out)
+            return subprocess.CompletedProcess(args, code, None, err)
+        return calls, run
+
+    def test_transient_github_errors_are_retried_and_a_download_keeps_only_the_final_bytes(self):
+        calls, run = self.attempts((1, b"partial", "gh: HTTP 503"), (1, b"", "gh: HTTP 429"), (0, b"bytes", ""))
+        with tempfile.TemporaryDirectory() as temp, patch.object(HANDOFF.subprocess, "run", side_effect=run), \
+                patch.object(HANDOFF.time, "sleep") as sleep:
+            archive = Path(temp) / "a.zip"
+            artifact = {"id": 7, "digest": "sha256:" + hashlib.sha256(b"bytes").hexdigest()}
+            HANDOFF.download(REPO, artifact, archive)
+            self.assertEqual(archive.read_bytes(), b"bytes")
+        self.assertEqual(len(calls), 3)
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [5, 15])
+
+    def test_real_errors_fail_without_retry_and_persistent_5xx_gives_up(self):
+        calls, run = self.attempts((1, "", "gh: Not Found (HTTP 404)"))
+        with patch.object(HANDOFF.subprocess, "run", side_effect=run), patch.object(HANDOFF.time, "sleep") as sleep, \
+                self.assertRaises(subprocess.CalledProcessError):
+            HANDOFF.api("repos/x/y")
+        self.assertEqual((len(calls), sleep.call_count), (1, 0))
+        calls, run = self.attempts(*[(1, "", "gh: HTTP 502")] * HANDOFF.GH_ATTEMPTS)
+        with patch.object(HANDOFF.subprocess, "run", side_effect=run), patch.object(HANDOFF.time, "sleep"), \
+                self.assertRaises(subprocess.CalledProcessError):
+            HANDOFF.api("repos/x/y")
+        self.assertEqual(len(calls), HANDOFF.GH_ATTEMPTS)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -18,9 +18,13 @@ vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/organization.query");
 vi.mock("sonner");
+const layout = vi.hoisted(() => ({
+  setActionButton: vi.fn(),
+  setPageHeader: vi.fn(),
+}));
 vi.mock("@/app/settings/layout", () => ({
-  useSetSettingsAction: () => () => undefined,
-  useSetSettingsPageHeader: () => () => undefined,
+  useSetSettingsAction: () => layout.setActionButton,
+  useSetSettingsPageHeader: () => layout.setPageHeader,
 }));
 
 import {
@@ -100,8 +104,7 @@ beforeEach(() => {
   } as unknown as ReturnType<typeof useOrganization>);
 });
 
-test("moving between steps never creates the client; only Create does", async () => {
-  const user = userEvent.setup();
+function renderPage() {
   render(
     <QueryClientProvider
       client={
@@ -111,25 +114,39 @@ test("moving between steps never creates the client; only Create does", async ()
       <OAuthClientCreatePage />
     </QueryClientProvider>,
   );
+}
+
+test("the whole form is one page, and Create sends it", async () => {
+  const user = userEvent.setup();
+  renderPage();
+
+  // No steps: every section is on the page from the start, as on the edit
+  // page, and the header holds no stepper.
+  expect(screen.getByRole("heading", { name: "General" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Access" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Access" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Details" })).toBeNull();
+  expect(layout.setActionButton).toHaveBeenLastCalledWith(null);
+  expect(layout.setPageHeader.mock.lastCall?.[0]).toMatchObject({
+    breadcrumb: [{ label: "New OAuth client" }],
+  });
+
+  const create = screen.getByRole("button", { name: "Create OAuth client" });
+  expect(create).toBeDisabled();
 
   await user.type(screen.getByRole("textbox", { name: "Name" }), "Web app");
+  // How it signs in decides what Access asks for, in place.
+  expect(screen.queryByRole("textbox", { name: "Redirect URIs" })).toBeNull();
   await user.click(screen.getByRole("radio", { name: /For its users/ }));
-  await user.click(screen.getByRole("button", { name: "Access" }));
+  expect(create).toBeDisabled();
   await user.type(
     await screen.findByRole("textbox", { name: "Redirect URIs" }),
     "https://app.example.com/callback",
   );
-
-  // Back and forward again with every field filled: the Access click must
-  // not land on the Create button that takes its place.
-  await user.click(screen.getByRole("button", { name: "Details" }));
-  await user.click(screen.getByRole("button", { name: "Access" }));
-  expect(
-    await screen.findByRole("button", { name: "Create OAuth client" }),
-  ).toBeEnabled();
+  expect(create).toBeEnabled();
   expect(created).toHaveLength(0);
 
-  await user.click(screen.getByRole("button", { name: "Create OAuth client" }));
+  await user.click(create);
   await waitFor(() => expect(created).toHaveLength(1));
   expect(created[0]).toMatchObject({
     name: "Web app",
@@ -139,4 +156,13 @@ test("moving between steps never creates the client; only Create does", async ()
   expect(
     await screen.findByRole("dialog", { name: "OAuth Client Created" }),
   ).toBeVisible();
+});
+
+test("LLM Proxy access brings its Budget section, as on the edit page", async () => {
+  const user = userEvent.setup();
+  renderPage();
+
+  expect(screen.queryByRole("heading", { name: "Budget" })).toBeNull();
+  await user.click(screen.getByRole("checkbox", { name: /LLM Proxy/ }));
+  expect(await screen.findByRole("heading", { name: "Budget" })).toBeVisible();
 });

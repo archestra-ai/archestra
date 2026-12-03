@@ -219,9 +219,10 @@ Kimi Code differs from the other clients in these ways:
   whose initialize or tools/list fails is only logged, and the turn runs
   without the gateway's tools. `archestra-kimi-mcp` connects Kimi to the
   gateway over stdio, relays every message unchanged, and records the answer
-  Kimi's own catalog request received. The task is sent, and each prompt runs
-  (a `UserPromptSubmit` hook), only when that record shows the catalog loaded;
-  otherwise the run fails with `mcp_startup`.
+  Kimi's own catalog request received. Kimi opens a new session's MCP servers
+  only when the first prompt is sent, so the task is sent once the input box
+  shows, and each prompt runs (a `UserPromptSubmit` hook) only when that record
+  shows the catalog loaded; otherwise the run fails with `mcp_startup`.
 - Kimi shows the model a gateway tool as `mcp__archestra__<tool>`, with each
   run of underscores in a name part shortened to one (`archestra_yell`), and
   shortens names longer than 64 characters with a hash. Descriptions reach the

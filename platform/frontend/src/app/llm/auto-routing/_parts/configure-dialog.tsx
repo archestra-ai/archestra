@@ -25,13 +25,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { DialogCancelButton } from "@/components/unsaved-changes-guard";
 import {
@@ -63,7 +56,7 @@ import { TIER_COLOR, TIER_LABELS, TIER_NAMES, type TierName } from "./tiers";
 
 type TierValue = { providerApiKeyId: string; modelId: string };
 type BudgetMode = BudgetPreset | "custom";
-type DecisionValue = { provider: string; apiKeyId: string; model: string };
+type DecisionValue = { apiKeyId: string; model: string };
 type FormValues = {
   /** What follows `auto:`; empty for the router named `auto`. */
   nameSuffix: string;
@@ -393,8 +386,9 @@ function NameSection({
 }
 
 /**
- * The model that reads each session and judges how hard it is: a provider that
- * offers decision models, one of its keys and one of its models.
+ * The model that reads each session and judges how hard it is: one of an
+ * organization-wide key's synced models with the `decisions` output, picked
+ * like the tiers (key, then model), or Jev on the organization's default key.
  */
 function DecisionSection({
   form,
@@ -408,15 +402,23 @@ function DecisionSection({
   /** The saved router's decision model; null while creating one. */
   savedModel: string | null;
 }) {
+  const [keyOpen, setKeyOpen] = useState(false);
   const decision = form.watch("decision");
-  const provider = state.decisionProviders.find(
-    (candidate) => candidate.provider === decision.provider,
-  );
+  const { keys, modelsByKey } = useDecisionOptions(state, decision.apiKeyId);
+  const onDefault = decision.apiKeyId === DEFAULT_DECISION_KEY;
+  const defaultOption: LlmModelSelectOption = {
+    value: state.defaultDecisionModel,
+    model: state.defaultDecisionModel,
+    modelId: state.defaultDecisionModel,
+    provider: "jev",
+  };
+  const options = onDefault
+    ? [defaultOption]
+    : (modelsByKey.get(decision.apiKeyId) ?? []);
   const set = (next: DecisionValue) =>
     form.setValue("decision", next, { shouldDirty: true });
-  const pickProvider = state.decisionProviders.length > 1;
   return (
-    <section className="space-y-3">
+    <section className="space-y-3" aria-label="Decision model">
       <div className="space-y-1">
         <h3 className="text-sm font-medium">Decision model</h3>
         <p className="text-xs text-muted-foreground">
@@ -424,82 +426,50 @@ function DecisionSection({
           router learning again from its own sessions.
         </p>
       </div>
-      <div
-        className={
-          pickProvider
-            ? "grid gap-3 sm:grid-cols-[9rem_minmax(0,1fr)_minmax(0,1.25fr)]"
-            : "grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]"
-        }
-      >
-        {pickProvider && (
-          <Select
-            value={decision.provider}
-            disabled={disabled}
-            onValueChange={(value) => {
-              const next = state.decisionProviders.find(
-                (candidate) => candidate.provider === value,
-              );
-              set({
-                provider: value,
-                apiKeyId: DEFAULT_DECISION_KEY,
-                model: next?.models[0]?.id ?? "",
-              });
-            }}
-          >
-            <SelectTrigger className="w-full" aria-label="Decision provider">
-              <SelectValue placeholder="Provider" />
-            </SelectTrigger>
-            <SelectContent>
-              {state.decisionProviders.map((candidate) => (
-                <SelectItem key={candidate.provider} value={candidate.provider}>
-                  {DECISION_PROVIDER_LABELS[candidate.provider] ??
-                    candidate.provider}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
-        <Select
-          value={decision.apiKeyId}
+      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
+        <LlmProviderApiKeyDropdown
+          availableKeys={keys}
+          selectedApiKeyId={onDefault ? null : decision.apiKeyId}
+          open={keyOpen}
+          onOpenChange={setKeyOpen}
           disabled={disabled}
-          onValueChange={(value) => set({ ...decision, apiKeyId: value })}
-        >
-          <SelectTrigger className="w-full" aria-label="Decision provider key">
-            <SelectValue placeholder="Provider key" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={DEFAULT_DECISION_KEY}>
-              Organization default key
-            </SelectItem>
-            {(provider?.apiKeys ?? []).map((key) => (
-              <SelectItem key={key.id} value={key.id}>
-                {key.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select
+          allowOrganizationDefault
+          organizationDefaultSelected={onDefault}
+          organizationDefaultDescription="Jev, on the organization's primary Jev key"
+          onSelectOrganizationDefault={() => {
+            set({
+              apiKeyId: DEFAULT_DECISION_KEY,
+              model: state.defaultDecisionModel,
+            });
+            setKeyOpen(false);
+          }}
+          onSelectKey={(apiKeyId) => {
+            set({
+              apiKeyId,
+              model: modelsByKey.get(apiKeyId)?.[0]?.value ?? "",
+            });
+            setKeyOpen(false);
+          }}
+          triggerVariant="select"
+          triggerClassName="w-full"
+          triggerAriaLabel="Decision model provider key"
+          emptyTriggerLabel="Organization default key"
+        />
+        <LlmModelSearchableSelect
+          options={options}
           value={decision.model}
+          onValueChange={(model) => set({ ...decision, model })}
           disabled={disabled}
-          onValueChange={(value) => set({ ...decision, model: value })}
-        >
-          <SelectTrigger className="w-full" aria-label="Decision model">
-            <SelectValue placeholder="Model" />
-          </SelectTrigger>
-          <SelectContent>
-            {(provider?.models ?? []).map((model) => (
-              <SelectItem key={model.id} value={model.id}>
-                {model.displayName}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+          placeholder="Select decision model..."
+          emptyMessage="This key serves no decision model."
+          className="w-full"
+          popoverContentClassName="w-[400px]"
+          popoverAlign="start"
+        />
       </div>
-      {provider && provider.apiKeys.length === 0 && (
+      {keys.length === 0 && (
         <p className="text-xs text-muted-foreground">
-          <span>
-            No key for this provider is shared with the organization.{" "}
-          </span>
+          <span>No organization-wide key serves a decision model yet. </span>
           <AddJevKeyLink />
         </p>
       )}
@@ -517,7 +487,64 @@ function DecisionSection({
   );
 }
 
-const DECISION_PROVIDER_LABELS: Record<string, string> = { jev: "Jev" };
+/**
+ * The organization-wide keys of decision providers that serve a decision
+ * model (plus the saved key, so the dialog can name it), and each key's
+ * decision models by provider model id, the name a router stores.
+ */
+function useDecisionOptions(state: AutoRoutingState, savedKeyId: string) {
+  const { data: allKeys = [] } = useLlmProviderApiKeys();
+  const { data: models = [] } = useModelsWithApiKeys({
+    includeAssignments: false,
+  });
+  const modelsByKey = useMemo(() => {
+    const byKey = new Map<string, LlmModelSelectOption[]>();
+    for (const model of models) {
+      if (model.ignored || !model.outputModalities?.includes("decisions")) {
+        continue;
+      }
+      for (const key of model.apiKeys) {
+        byKey.set(key.id, [
+          ...(byKey.get(key.id) ?? []),
+          {
+            value: model.modelId,
+            model: model.description || model.modelId,
+            modelId: model.modelId,
+            provider: model.provider,
+          },
+        ]);
+      }
+    }
+    // Jev's catalog is fixed, so a Jev key offers its default model before
+    // its first sync, as the backend accepts.
+    for (const key of allKeys) {
+      if (key.provider === "jev" && !byKey.has(key.id)) {
+        byKey.set(key.id, [
+          {
+            value: state.defaultDecisionModel,
+            model: state.defaultDecisionModel,
+            modelId: state.defaultDecisionModel,
+            provider: "jev",
+          },
+        ]);
+      }
+    }
+    return byKey;
+  }, [models, allKeys, state.defaultDecisionModel]);
+  const keys = useMemo(() => {
+    const offered = new Set(
+      state.decisionProviders.flatMap((provider) =>
+        provider.apiKeys.map((key) => key.id),
+      ),
+    );
+    return allKeys.filter(
+      (key) =>
+        key.id === savedKeyId ||
+        (offered.has(key.id) && modelsByKey.has(key.id)),
+    );
+  }, [allKeys, state.decisionProviders, modelsByKey, savedKeyId]);
+  return { keys, modelsByKey };
+}
 
 /**
  * A preset the router re-derives from usage on every plan, or a custom daily budget:
@@ -973,7 +1000,14 @@ function useTierOptions(router: AutoRouter | null, state: AutoRoutingState) {
   const modelsByKey = useMemo(() => {
     const byKey = new Map<string, LlmModelSelectOption[]>();
     for (const model of models) {
-      if (model.ignored || model.embeddingDimensions) continue;
+      // Decision-only models answer no chat: they are decision models.
+      if (
+        model.ignored ||
+        model.embeddingDimensions ||
+        (model.outputModalities && !model.outputModalities.includes("text"))
+      ) {
+        continue;
+      }
       for (const key of model.apiKeys) {
         byKey.set(key.id, [
           ...(byKey.get(key.id) ?? []),
@@ -1054,23 +1088,15 @@ function toFormValues(
   };
 }
 
-/** The provider is the one holding the saved key, or offering the saved model. */
+/** A router without a key of its own asks Jev on the organization's default key. */
 function toDecisionValue(
   router: AutoRouter | null,
   state: AutoRoutingState,
 ): DecisionValue {
   const saved = router?.decisionModel;
-  const provider =
-    state.decisionProviders.find(
-      (candidate) =>
-        saved &&
-        (candidate.apiKeys.some((key) => key.id === saved.apiKeyId) ||
-          candidate.models.some((model) => model.id === saved.model)),
-    ) ?? state.decisionProviders[0];
   return {
-    provider: provider?.provider ?? "",
     apiKeyId: saved?.apiKeyId ?? DEFAULT_DECISION_KEY,
-    model: saved?.model ?? provider?.models[0]?.id ?? "",
+    model: saved?.model ?? state.defaultDecisionModel,
   };
 }
 

@@ -14,7 +14,7 @@ run-name: "Triage issue #${{ github.event.issue.number || inputs.issue_number }}
 # planned, without a comment, and the agent is not started for it: Archestra
 # does not take catalog submissions through issues. Only its title is matched
 # (.github/scripts/issue-catalog-request.py); a request the match misses still
-# reaches the agent, which reports it in #approvals.
+# reaches the agent, which posts nothing for it.
 #
 # Anyone can open an issue, so nothing an issue says reaches this job or the
 # agent's instructions: the job passes the issue's number, and the agent reads

@@ -21,6 +21,34 @@ export async function fetchAzureModels(
   baseUrlOverride?: string | null,
   extraHeaders?: Record<string, string> | null,
 ): Promise<ModelInfo[]> {
+  const models = await listAzureModels(apiKey, baseUrlOverride, extraHeaders);
+  return models.map(markAzureDecisionModel);
+}
+
+/**
+ * Microsoft's decision models (`Microsoft-Decision-*`) answer Foundry's
+ * decisions endpoint only: a `decisions` output and no text keeps them out of
+ * chat pickers and offers them to the auto-routing decision-model picker.
+ */
+function markAzureDecisionModel(model: ModelInfo): ModelInfo {
+  if (!/^microsoft-decision-/i.test(model.underlyingModelName ?? model.id)) {
+    return model;
+  }
+  return {
+    ...model,
+    capabilities: {
+      ...model.capabilities,
+      outputModalities: ["decisions"],
+      authoritative: true,
+    },
+  };
+}
+
+async function listAzureModels(
+  apiKey: string,
+  baseUrlOverride?: string | null,
+  extraHeaders?: Record<string, string> | null,
+): Promise<ModelInfo[]> {
   const baseUrl = baseUrlOverride || config.llm.azure.baseUrl;
   if (!baseUrl) {
     return [];

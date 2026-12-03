@@ -131104,25 +131104,6 @@
                               "jev"
                             ]
                           },
-                          "models": {
-                            "type": "array",
-                            "items": {
-                              "type": "object",
-                              "properties": {
-                                "id": {
-                                  "type": "string"
-                                },
-                                "displayName": {
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "id",
-                                "displayName"
-                              ],
-                              "additionalProperties": false
-                            }
-                          },
                           "apiKeys": {
                             "type": "array",
                             "items": {
@@ -131147,7 +131128,6 @@
                         },
                         "required": [
                           "provider",
-                          "models",
                           "apiKeys"
                         ],
                         "additionalProperties": false
@@ -131487,25 +131467,6 @@
                               "jev"
                             ]
                           },
-                          "models": {
-                            "type": "array",
-                            "items": {
-                              "type": "object",
-                              "properties": {
-                                "id": {
-                                  "type": "string"
-                                },
-                                "displayName": {
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "id",
-                                "displayName"
-                              ],
-                              "additionalProperties": false
-                            }
-                          },
                           "apiKeys": {
                             "type": "array",
                             "items": {
@@ -131530,7 +131491,6 @@
                         },
                         "required": [
                           "provider",
-                          "models",
                           "apiKeys"
                         ],
                         "additionalProperties": false
@@ -174474,7 +174434,8 @@
                                   "enum": [
                                     "text",
                                     "image",
-                                    "audio"
+                                    "audio",
+                                    "decisions"
                                   ]
                                 }
                               },
@@ -175930,7 +175891,8 @@
                                       "enum": [
                                         "text",
                                         "image",
-                                        "audio"
+                                        "audio",
+                                        "decisions"
                                       ]
                                     }
                                   },
@@ -177956,7 +177918,8 @@
                                       "enum": [
                                         "text",
                                         "image",
-                                        "audio"
+                                        "audio",
+                                        "decisions"
                                       ]
                                     }
                                   },
@@ -179412,7 +179375,8 @@
                                           "enum": [
                                             "text",
                                             "image",
-                                            "audio"
+                                            "audio",
+                                            "decisions"
                                           ]
                                         }
                                       },
@@ -427310,7 +427274,8 @@
                               "enum": [
                                 "text",
                                 "image",
-                                "audio"
+                                "audio",
+                                "decisions"
                               ]
                             }
                           },
@@ -428270,7 +428235,8 @@
                           "enum": [
                             "text",
                             "image",
-                            "audio"
+                            "audio",
+                            "decisions"
                           ]
                         }
                       },
@@ -430381,7 +430347,8 @@
                       "enum": [
                         "text",
                         "image",
-                        "audio"
+                        "audio",
+                        "decisions"
                       ]
                     }
                   },
@@ -430590,7 +430557,8 @@
                         "enum": [
                           "text",
                           "image",
-                          "audio"
+                          "audio",
+                          "decisions"
                         ]
                       }
                     },
@@ -464011,7 +463979,8 @@
                                   "enum": [
                                     "text",
                                     "image",
-                                    "audio"
+                                    "audio",
+                                    "decisions"
                                   ]
                                 }
                               },
@@ -464413,7 +464382,8 @@
                                   "enum": [
                                     "text",
                                     "image",
-                                    "audio"
+                                    "audio",
+                                    "decisions"
                                   ]
                                 }
                               },

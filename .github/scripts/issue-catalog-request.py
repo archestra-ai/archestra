@@ -8,7 +8,7 @@ started for it.
 
 Only the title is matched, against a few narrow patterns, so a bug report or a
 feature request about MCP servers or the catalog stays open. A request the
-patterns miss still reaches the agent, which reports it in #approvals.
+patterns miss still reaches the agent, which posts nothing for it.
 
 The title is data: it reaches this script through the environment, is matched
 and never run or written into a command line.

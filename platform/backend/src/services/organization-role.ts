@@ -1,6 +1,5 @@
 import { PredefinedRoleNameSchema } from "@archestra/shared";
 import { z } from "zod";
-import { userHasPermission } from "@/auth/utils";
 import OrganizationRoleModel from "@/models/organization-role";
 import { ApiError, type OrganizationRole } from "@/types";
 
@@ -18,8 +17,9 @@ export const PredefinedRoleNameOrCustomRoleIdSchema = z
   .describe("Predefined role name or custom role ID");
 
 /**
- * A page of the organization's roles. A caller who cannot create roles sees
- * the built-in ones only: the custom roles are an administrator's view.
+ * A page of the organization's roles, built-in and custom. Both callers, the
+ * route and the list_roles tool, require `ac: read`, which is what viewing
+ * custom roles takes; reading one by ID needs no more.
  */
 export async function listRoles(params: {
   caller: { userId: string; organizationId: string };
@@ -28,14 +28,12 @@ export async function listRoles(params: {
   name?: string;
   customOnly?: boolean;
 }): Promise<{ data: OrganizationRole[]; total: number }> {
-  const { organizationId, userId } = params.caller;
   const result = await OrganizationRoleModel.getAllPaginated({
-    organizationId,
+    organizationId: params.caller.organizationId,
     limit: params.limit,
     offset: params.offset,
     name: params.name,
     customOnly: params.customOnly,
-    isAdmin: await userHasPermission(userId, organizationId, "ac", "create"),
   });
   return { data: result.data, total: result.total };
 }

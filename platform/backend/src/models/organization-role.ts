@@ -605,9 +605,8 @@ class OrganizationRoleModel {
     name?: string;
     /** Leave out the built-in roles: only what the organization authored. */
     customOnly?: boolean;
-    isAdmin: boolean;
   }): Promise<{ data: OrganizationRole[]; total: number }> {
-    const { organizationId, limit, offset, name, customOnly, isAdmin } = params;
+    const { organizationId, limit, offset, name, customOnly } = params;
 
     const normalizedSearch = name?.trim().toLowerCase();
     const predefinedRoles = customOnly
@@ -618,14 +617,6 @@ class OrganizationRoleModel {
             return role.name.toLowerCase().includes(normalizedSearch);
           },
         );
-
-    if (!isAdmin) {
-      const pagedPredefined = predefinedRoles.slice(offset, offset + limit);
-      return {
-        data: pagedPredefined,
-        total: predefinedRoles.length,
-      };
-    }
 
     const customFilters = [
       eq(schema.organizationRolesTable.organizationId, organizationId),

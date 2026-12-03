@@ -106,7 +106,7 @@ const registry = defineArchestraTools([
     shortName: TOOL_LIST_ROLES_SHORT_NAME,
     title: "List Roles",
     description:
-      "List the organization's roles: the built-in ones and, for a caller who can create roles, the custom ones. Each role carries the permissions it grants.",
+      "List the organization's roles, built-in and custom. Each role carries the permissions it grants.",
     schema: ListRolesToolArgsSchema,
     outputSchema: z.object({
       roles: z.array(RoleOutputSchema),

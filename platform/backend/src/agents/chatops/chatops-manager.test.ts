@@ -952,6 +952,58 @@ describe("ChatOpsManager security validation", () => {
       );
     });
 
+    test.for([
+      ["a transient provider failure", () => transientProviderError()],
+      [
+        "an unreachable MCP Gateway",
+        () =>
+          new Error("MCP tools unavailable: could not connect to MCP Gateway"),
+      ],
+    ] as const)("asks to resend, without retrying, when the pod shuts down mid-turn (%s)", async ([
+      ,
+      failure,
+    ], {
+      makeUser,
+      makeOrganization,
+      makeTeam,
+      makeTeamMember,
+      makeInternalAgent,
+    }) => {
+      const { manager, mockProvider, sendReplySpy } = await setupBoundAgent({
+        makeUser,
+        makeOrganization,
+        makeTeam,
+        makeTeamMember,
+        makeInternalAgent,
+      });
+      // The pod receives SIGTERM while the turn runs; once its drain window
+      // ends, its own loopback calls are refused and the turn fails.
+      const executeSpy = vi
+        .spyOn(a2aExecutor, "executeA2AMessage")
+        .mockImplementation(async () => {
+          await manager.beginShutdown();
+          throw failure();
+        });
+
+      const result = await manager.processMessage({
+        message: createMockMessage(),
+        provider: mockProvider,
+      });
+
+      expect(result.success).toBe(false);
+      expect(executeSpy).toHaveBeenCalledTimes(1);
+      expect(sendReplySpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          text: "I was restarted before I could finish replying. Please send your message again.",
+        }),
+      );
+      expect(sendReplySpy).not.toHaveBeenCalledWith(
+        expect.objectContaining({
+          text: expect.stringContaining("Sorry, I encountered an error"),
+        }),
+      );
+    });
+
     test("does not retry a non-retryable provider failure", async ({
       makeUser,
       makeOrganization,

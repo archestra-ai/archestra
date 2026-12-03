@@ -113,9 +113,8 @@ export function SmallTeamTierBanner({
   );
 }
 
-// The tier is "free for teams under <threshold> users" (strict comparison on
-// the backend), so the copy phrases it the way the pricing model does instead
-// of naming a max user count.
+// The tier is "free for teams of up to <threshold> users" (inclusive comparison
+// on the backend), the way the pricing page phrases it.
 function bannerCopy({
   tier,
   featureName,
@@ -127,7 +126,7 @@ function bannerCopy({
   enabled: boolean;
   userWord: string;
 }): string {
-  const freeTier = `the free tier for teams under ${tier.threshold} users`;
+  const freeTier = `the free tier for teams of up to ${tier.threshold} users`;
   if (featureName) {
     return enabled
       ? `${featureName} is an enterprise feature, enabled for this instance because you have ${tier.userCount} ${userWord} (within ${freeTier}).`

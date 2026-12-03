@@ -43,7 +43,7 @@ export function OpenAppaLicenceRequired({
         </EmptyHeader>
         <EmptyContent>
           <p className="text-sm text-muted-foreground">
-            Free for teams under {tier.threshold} users. This instance has{" "}
+            Free for teams of up to {tier.threshold} users. This instance has{" "}
             {tier.userCount}.
           </p>
           <Button asChild>

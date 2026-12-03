@@ -324,10 +324,11 @@ export function usePinProject() {
       }
       return true;
     },
-    onSuccess: (ok, { id }) => {
+    onSuccess: (ok, { id, pinned }) => {
       if (!ok) return;
       queryClient.invalidateQueries({ queryKey: ["projects", "list"] });
       queryClient.invalidateQueries({ queryKey: ["projects", id] });
+      toast.success(pinned ? "Project pinned" : "Project unpinned");
     },
   });
 }

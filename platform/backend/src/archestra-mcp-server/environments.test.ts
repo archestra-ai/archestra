@@ -1,0 +1,109 @@
+import {
+  ARCHESTRA_MCP_SERVER_NAME,
+  MCP_SERVER_TOOL_NAME_SEPARATOR,
+} from "@archestra/shared";
+import EnvironmentModel from "@/models/environment";
+import { createEnvironment } from "@/services/environments/environment";
+import { beforeEach, describe, expect, test } from "@/test";
+import { type ArchestraContext, executeArchestraTool } from ".";
+
+const toolName = (shortName: string) =>
+  `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}${shortName}`;
+
+const text = (result: { content: unknown[] }) =>
+  (result.content[0] as { text: string }).text;
+
+describe("environment tools", () => {
+  let organizationId: string;
+  let adminContext: ArchestraContext;
+  let memberContext: ArchestraContext;
+
+  beforeEach(async ({ makeAgent, makeUser, makeOrganization, makeMember }) => {
+    const org = await makeOrganization();
+    organizationId = org.id;
+    const admin = await makeUser();
+    const member = await makeUser();
+    await makeMember(admin.id, org.id, { role: "admin" });
+    await makeMember(member.id, org.id, { role: "member" });
+    const agent = await makeAgent({ organizationId: org.id });
+    const base = {
+      agent: { id: agent.id, name: agent.name },
+      organizationId: org.id,
+    };
+    adminContext = { ...base, userId: admin.id };
+    memberContext = { ...base, userId: member.id };
+  });
+
+  const call = (
+    tool: string,
+    args: Record<string, unknown>,
+    context: ArchestraContext = adminContext,
+  ) => executeArchestraTool(toolName(tool), args, context);
+
+  test("an admin creates, reads, changes and deletes an environment", async () => {
+    const created = await call("create_environment", {
+      name: "Staging",
+      description: "Pre-production",
+    });
+    expect(created.isError, text(created)).toBe(false);
+    const id = (created.structuredContent as { id: string }).id;
+
+    expect(
+      (await call("get_environment", { id })).structuredContent,
+    ).toMatchObject({ id, name: "Staging", labels: [] });
+    expect(
+      (await call("list_environments", {})).structuredContent,
+    ).toMatchObject({ environments: [{ id, assignedCatalogCount: 0 }] });
+
+    const updated = await call("update_environment", {
+      id,
+      description: null,
+    });
+    expect(updated.structuredContent).toMatchObject({
+      name: "Staging",
+      description: null,
+    });
+
+    expect((await call("delete_environment", { id })).isError).toBe(false);
+    expect(
+      await EnvironmentModel.findByIdForOrganization(id, organizationId),
+    ).toBeNull();
+  });
+
+  test("a taken name and an environment of another organization are refused", async ({
+    makeOrganization,
+  }) => {
+    await call("create_environment", { name: "Staging" });
+    const foreign = await createEnvironment({
+      organizationId: (await makeOrganization()).id,
+      data: { name: "Foreign" },
+    });
+
+    const duplicate = await call("create_environment", { name: "Staging" });
+    const read = await call("get_environment", { id: foreign.id });
+    const removed = await call("delete_environment", { id: foreign.id });
+
+    expect(duplicate.isError).toBe(true);
+    expect(text(read)).toContain("Environment not found");
+    expect(text(removed)).toContain("Environment not found");
+  });
+
+  test("a member changes no environment", async () => {
+    const id = (
+      (await call("create_environment", { name: "Staging" }))
+        .structuredContent as { id: string }
+    ).id;
+
+    for (const [tool, args] of [
+      ["create_environment", { name: "Mine" }],
+      ["update_environment", { id, name: "Renamed" }],
+      ["delete_environment", { id }],
+    ] as const) {
+      expect((await call(tool, args, memberContext)).isError, tool).toBe(true);
+    }
+    expect(
+      (await EnvironmentModel.findByIdForOrganization(id, organizationId))
+        ?.name,
+    ).toBe("Staging");
+  });
+});

@@ -9,6 +9,17 @@ import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import type { User } from "@/types";
 
 vi.mock("@/auth");
+// The team service reads the caller's permissions by user. Route that read
+// through the hasPermission mock, so each test sets the caller's permissions
+// in one place.
+vi.mock("@/auth/utils", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/auth/utils")>()),
+  userHasPermission: vi.fn(
+    async (_userId: string, _organizationId: string, resource, action) =>
+      (await vi.mocked(hasPermission)({ [resource]: [action] }, {}, undefined))
+        .success,
+  ),
+}));
 
 import { hasPermission } from "@/auth";
 

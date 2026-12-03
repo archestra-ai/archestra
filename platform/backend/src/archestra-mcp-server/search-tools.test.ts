@@ -1018,9 +1018,8 @@ describe("search_tools", () => {
       userId: user.id,
     };
 
-    // "guardrails" matches only the guardrails tools, all of
-    // which require permissions this agent:read role lacks, so RBAC filters
-    // them all out before ranking.
+    // The guardrails tools all require permissions this agent:read role lacks,
+    // so RBAC filters them out before ranking.
     const result = await executeArchestraTool(
       TOOL_SEARCH_TOOLS_FULL_NAME,
       { query: "guardrails", limit: 10 },
@@ -1028,14 +1027,10 @@ describe("search_tools", () => {
     );
 
     expect(result.isError).toBe(false);
-    expect(result.structuredContent).toEqual({
-      total: 0,
-      matchCount: 0,
-      truncated: false,
-      nextOffset: null,
-      hint: "No tools matched. Try broader or different keywords, or switch mode. No tool text matches these query terms: guardrails.",
-      tools: [],
-    });
+    const found = (
+      result.structuredContent as { tools: { toolName: string }[] }
+    ).tools.map((tool) => tool.toolName);
+    expect(found.filter((name) => name.includes("guardrails"))).toEqual([]);
   });
 
   test("on zero matches, hints the sandbox fallback when the sandbox is usable", async ({

@@ -56,6 +56,7 @@ import { projectService } from "@/services/project";
 import { fileStore } from "@/skills-sandbox/file-store";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
+import { createRestrictedEnvironment } from "@/test/environments";
 import type { CommonToolResult } from "@/types";
 import { APP_HTML_MAX_BYTES } from "@/types/app";
 import {
@@ -4874,6 +4875,34 @@ describe("scaffold_app environment binding", () => {
     expect(created.isError).toBe(false);
     const app = await AppModel.findById(structured(created).id as string);
     expect(app?.environmentId).toBe(authoring.id);
+  });
+
+  test("an agent's environment the caller may not deploy to falls back to the default, as on POST /api/apps", async ({
+    makeAgent,
+    makeUser,
+    makeMember,
+  }) => {
+    const restricted = await createRestrictedEnvironment({
+      organizationId,
+      data: { name: "Restricted" },
+    });
+    const agent = await makeAgent({
+      name: "Restricted Agent",
+      organizationId,
+      environmentId: restricted.id,
+    });
+    const member = await makeUser();
+    await makeMember(member.id, organizationId, { role: "member" });
+    context = {
+      agent: { id: agent.id, name: agent.name },
+      organizationId,
+      userId: member.id,
+    };
+
+    const created = await scaffold("Fallback");
+    expect(created.isError).toBe(false);
+    const app = await AppModel.findById(structured(created).id as string);
+    expect(app?.environmentId).toBeNull();
   });
 
   test("an authoring agent with no environment falls back to the configured default for apps", async () => {

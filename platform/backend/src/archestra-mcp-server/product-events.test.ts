@@ -2,10 +2,14 @@ import {
   ARCHESTRA_MCP_SERVER_NAME,
   MCP_SERVER_TOOL_NAME_SEPARATOR,
 } from "@archestra/shared";
-import { beforeEach, describe, expect, test, vi } from "@/test";
+import { vi } from "vitest";
+import { beforeEach, describe, expect, test } from "@/test";
 import { recordProductEvents } from "@/test/product-analytics";
 import type { Agent } from "@/types";
 import { type ArchestraContext, executeArchestraTool } from ".";
+
+// Metric registration needs the server's OpenMetrics registry.
+vi.mock("@/observability");
 
 const toolName = (shortName: string) =>
   `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}${shortName}`;
@@ -102,7 +106,7 @@ describe("product events for objects created through Archestra tools", () => {
     await eventsNamed("mcp_server_installed", 1);
   });
 
-  test("create_hook, which writes no audit row, reports the hook itself", async () => {
+  test("create_hook reports the hook once, through its audit row", async () => {
     const result = await executeArchestraTool(
       toolName("create_hook"),
       {

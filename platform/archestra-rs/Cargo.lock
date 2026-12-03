@@ -105,7 +105,7 @@ dependencies = [
 [[package]]
 name = "appa"
 version = "0.48.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=f7c7f1bd9781ff5eb416b99022db4d54f9619b3c#f7c7f1bd9781ff5eb416b99022db4d54f9619b3c"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=e8c9a7e752acff413c4209ece6a47da70bcf32aa#e8c9a7e752acff413c4209ece6a47da70bcf32aa"
 dependencies = [
  "appa-adapter-amp",
  "appa-adapter-claude-code",
@@ -163,7 +163,7 @@ dependencies = [
 [[package]]
 name = "appa-adapter-amp"
 version = "0.48.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=f7c7f1bd9781ff5eb416b99022db4d54f9619b3c#f7c7f1bd9781ff5eb416b99022db4d54f9619b3c"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=e8c9a7e752acff413c4209ece6a47da70bcf32aa#e8c9a7e752acff413c4209ece6a47da70bcf32aa"
 dependencies = [
  "appa-runtime-api",
  "serde_json",
@@ -174,7 +174,7 @@ dependencies = [
 [[package]]
 name = "appa-adapter-claude-code"
 version = "0.48.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=f7c7f1bd9781ff5eb416b99022db4d54f9619b3c#f7c7f1bd9781ff5eb416b99022db4d54f9619b3c"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=e8c9a7e752acff413c4209ece6a47da70bcf32aa#e8c9a7e752acff413c4209ece6a47da70bcf32aa"
 dependencies = [
  "appa-runtime-api",
  "serde",
@@ -185,7 +185,7 @@ dependencies = [
 [[package]]
 name = "appa-adapter-kagent"
 version = "0.48.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=f7c7f1bd9781ff5eb416b99022db4d54f9619b3c#f7c7f1bd9781ff5eb416b99022db4d54f9619b3c"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=e8c9a7e752acff413c4209ece6a47da70bcf32aa#e8c9a7e752acff413c4209ece6a47da70bcf32aa"
 dependencies = [
  "appa-runtime-api",
 ]
@@ -193,7 +193,7 @@ dependencies = [
 [[package]]
 name = "appa-adapter-opencode"
 version = "0.48.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=f7c7f1bd9781ff5eb416b99022db4d54f9619b3c#f7c7f1bd9781ff5eb416b99022db4d54f9619b3c"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=e8c9a7e752acff413c4209ece6a47da70bcf32aa#e8c9a7e752acff413c4209ece6a47da70bcf32aa"
 dependencies = [
  "appa-runtime-api",
 ]
@@ -201,7 +201,7 @@ dependencies = [
 [[package]]
 name = "appa-builtin"
 version = "0.48.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=f7c7f1bd9781ff5eb416b99022db4d54f9619b3c#f7c7f1bd9781ff5eb416b99022db4d54f9619b3c"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=e8c9a7e752acff413c4209ece6a47da70bcf32aa#e8c9a7e752acff413c4209ece6a47da70bcf32aa"
 dependencies = [
  "serde",
  "serde_json",
@@ -211,7 +211,7 @@ dependencies = [
 [[package]]
 name = "appa-engine"
 version = "0.48.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=f7c7f1bd9781ff5eb416b99022db4d54f9619b3c#f7c7f1bd9781ff5eb416b99022db4d54f9619b3c"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=e8c9a7e752acff413c4209ece6a47da70bcf32aa#e8c9a7e752acff413c4209ece6a47da70bcf32aa"
 dependencies = [
  "appa-runtime-api",
  "imbl",
@@ -226,7 +226,7 @@ dependencies = [
 [[package]]
 name = "appa-eventlog"
 version = "0.48.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=f7c7f1bd9781ff5eb416b99022db4d54f9619b3c#f7c7f1bd9781ff5eb416b99022db4d54f9619b3c"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=e8c9a7e752acff413c4209ece6a47da70bcf32aa#e8c9a7e752acff413c4209ece6a47da70bcf32aa"
 dependencies = [
  "appa-engine",
  "appa-runtime-api",
@@ -249,7 +249,7 @@ dependencies = [
 [[package]]
 name = "appa-file-tracker"
 version = "0.48.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=f7c7f1bd9781ff5eb416b99022db4d54f9619b3c#f7c7f1bd9781ff5eb416b99022db4d54f9619b3c"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=e8c9a7e752acff413c4209ece6a47da70bcf32aa#e8c9a7e752acff413c4209ece6a47da70bcf32aa"
 dependencies = [
  "serde",
  "serde_json",
@@ -260,7 +260,7 @@ dependencies = [
 [[package]]
 name = "appa-package"
 version = "0.48.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=f7c7f1bd9781ff5eb416b99022db4d54f9619b3c#f7c7f1bd9781ff5eb416b99022db4d54f9619b3c"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=e8c9a7e752acff413c4209ece6a47da70bcf32aa#e8c9a7e752acff413c4209ece6a47da70bcf32aa"
 dependencies = [
  "appa-runtime-api",
  "libc",
@@ -274,7 +274,7 @@ dependencies = [
 [[package]]
 name = "appa-policy"
 version = "0.48.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=f7c7f1bd9781ff5eb416b99022db4d54f9619b3c#f7c7f1bd9781ff5eb416b99022db4d54f9619b3c"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=e8c9a7e752acff413c4209ece6a47da70bcf32aa#e8c9a7e752acff413c4209ece6a47da70bcf32aa"
 dependencies = [
  "appa-engine",
  "appa-runtime-api",
@@ -288,7 +288,7 @@ dependencies = [
 [[package]]
 name = "appa-runtime-api"
 version = "0.48.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=f7c7f1bd9781ff5eb416b99022db4d54f9619b3c#f7c7f1bd9781ff5eb416b99022db4d54f9619b3c"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=e8c9a7e752acff413c4209ece6a47da70bcf32aa#e8c9a7e752acff413c4209ece6a47da70bcf32aa"
 dependencies = [
  "serde",
  "serde_json",
@@ -984,7 +984,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2111,7 +2111,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -2946,9 +2946,9 @@ dependencies = [
 
 [[package]]
 name = "rig-agent"
-version = "0.46.0"
+version = "0.47.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0175c1087b491593f47de7639fb349665b4a6caceb4f65e549e9dc42dc02b7ae"
+checksum = "e6ee4a0b71d70a127ee16d53330f3990579de37fb32aaf6c27a5c349f45e3a40"
 dependencies = [
  "async-stream",
  "futures",
@@ -2966,12 +2966,12 @@ dependencies = [
 
 [[package]]
 name = "rig-core"
-version = "0.46.0"
+version = "0.47.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c46316e31b3e80a050ad35790f1b612b4dfdb46982293cc78641caf4271f1b05"
+checksum = "8ea12b6d2a5d2591192636d30af2981ce180b45204e19b7f14ce1347215603c8"
 dependencies = [
  "async-stream",
- "base64 0.22.1",
+ "base64 0.23.1",
  "bytes",
  "fastrand",
  "futures",
@@ -2988,7 +2988,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_path_to_error",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "thiserror 2.0.21",
  "tracing",
  "url",
@@ -2998,9 +2998,9 @@ dependencies = [
 
 [[package]]
 name = "rig-http"
-version = "0.46.0"
+version = "0.47.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ac927db714f03f383330e16ef360d4ab288fdf42eecab6156982fab90786d5bd"
+checksum = "06e3c63862bb7f08460f95815ee82dc883a59409883c4e60aa19ade0556864a8"
 dependencies = [
  "bytes",
  "futures",
@@ -3014,24 +3014,23 @@ dependencies = [
 
 [[package]]
 name = "rig-memory"
-version = "0.46.0"
+version = "0.47.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6d4423dfa0337714345615cdfefee141605f166be1c174211139bdcbbe25403c"
+checksum = "0a29509f0a89f4f865ecaee6296c8ff48fc39ff23ad0769515f95ea65ca0bb7e"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "memchr",
  "rig-core",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "rig-reqwest"
-version = "0.46.0"
+version = "0.47.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a203e5c50e5460024594cc4ccf6cfc99c7ff22aee57cbacef0fb52ea0c7abd10"
+checksum = "aac938aaebb4c0ab051444da7846c128fec2648c82826dd938ee2af02fbc1963"
 dependencies = [
  "bytes",
  "futures",
@@ -3154,7 +3153,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3212,7 +3211,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3725,7 +3724,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -4428,7 +4427,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.48.0",
 ]
 
 [[package]]

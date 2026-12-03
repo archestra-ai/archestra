@@ -6,7 +6,9 @@ import {
   redactLocalConfigSecrets,
   TOOL_CREATE_AGENT_SHORT_NAME,
   TOOL_CREATE_MCP_SERVER_SHORT_NAME,
+  TOOL_DELETE_MCP_REGISTRY_ENTRY_SHORT_NAME,
   TOOL_DEPLOY_MCP_SERVER_SHORT_NAME,
+  TOOL_UNINSTALL_MCP_SERVER_SHORT_NAME,
   TOOL_EDIT_AGENT_SHORT_NAME,
   TOOL_EDIT_MCP_CONFIG_SHORT_NAME,
   TOOL_EDIT_MCP_DESCRIPTION_SHORT_NAME,
@@ -31,6 +33,7 @@ import {
   AgentToolModel,
   InternalMcpCatalogModel,
   McpServerModel,
+  PlaywrightRuntimeModel,
   TeamModel,
   ToolModel,
 } from "@/models";
@@ -38,45 +41,53 @@ import { catalogNameAudienceFromGrants } from "@/models/internal-mcp-catalog";
 import McpCatalogTeamModel from "@/models/mcp-catalog-team";
 import { openappaBatteriesService } from "@/openappa/batteries";
 import { isPredefinedAdmin } from "@/services/agent-tool-assignment";
+import { requireModifiableAgentIds } from "@/services/agent-tool-bulk-assignment";
 import {
   assertCanAssignEnvironment,
+  assertRemoteServerUrlAllowedByNetworkPolicy,
+  assertValuesMatchEnvironmentRegex,
+  collectStaticEnvValues,
+  collectStaticUserConfigValues,
   resolveDefaultEnvironmentForNewResource,
 } from "@/services/environments/environment";
 import { catalogVisibleInEnvironment } from "@/services/environments/environment-isolation";
-import {
-  assertCanChangeMcpRuntimeConfig,
-  assertCanWriteMcpDeploymentYaml,
-} from "@/services/mcp-advanced-settings";
+import { assertCanWriteMcpDeploymentYaml } from "@/services/mcp-advanced-settings";
+import { deleteMcpCatalogItem } from "@/services/mcp-catalog-deletion";
 import {
   assertCatalogCredentialRecovery,
-  enterpriseManagedOverrideRecoveryKeys,
   enterpriseManagedOverrideSecretValues,
   extractLocalConfigSecrets,
   moveEnterpriseManagedOverrideSecrets,
   upsertCatalogClientSecretValue,
 } from "@/services/mcp-catalog-secrets";
+import {
+  UpdateMcpCatalogItemBodySchema,
+  updateMcpCatalogItem,
+} from "@/services/mcp-catalog-update";
 import { assertInstallAllowedOrBlock } from "@/services/mcp-install-policy";
 import { recordInstallToolDescriptions } from "@/services/mcp-install-tool-descriptions";
+import { assertScopedLifecycleAuthorization } from "@/services/mcp-installation-access";
 import { reloadToolsForServer } from "@/services/mcp-reinstall";
+import { uninstallMcpServer } from "@/services/mcp-server-uninstall";
 import { mintCatalogToolNames } from "@/services/mcp-tool-names";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { refreshMcpSkillMetadata } from "@/skills/mcp-external";
 import {
   ApiError,
   agentOwner,
-  awsIamConfigConflict,
   InsertInternalMcpCatalogSchema,
   type InternalMcpCatalog,
   type LocalConfig,
-  mergedAwsIamSettings,
-  PartialUpdateInternalMcpCatalogSchema,
   type ResourceVisibilityScope,
   ResourceVisibilityScopeSchema,
   UuidIdSchema,
 } from "@/types";
 import type { EnterpriseManagedCredentialConfig } from "@/types/enterprise-managed-credentials";
 import { trackBackgroundWork } from "@/utils/background-work";
-import { broadcastMcpInstallationStatus } from "@/websocket";
+import {
+  broadcastMcpInstallationStatus,
+  broadcastMcpServersChanged,
+} from "@/websocket";
 import { archestraMcpBranding } from "./branding";
 import { resolveCallerScope } from "./caller-scope";
 import { EmptyToolArgsSchema } from "./empty-tool-args-schema";
@@ -95,6 +106,7 @@ import {
   resourceSharedWithToolArg,
   toolAccessSelection,
 } from "./resource-access-tool-arg";
+import { callService, NO_CALLER_MESSAGE, toolCaller } from "./service-call";
 import type { ArchestraContext } from "./types";
 
 // === Constants ===
@@ -527,6 +539,46 @@ const registry = defineArchestraTools([
     handler: ({ args, context }) => handleCreateMcpServer(args, context),
   }),
   defineArchestraTool({
+    shortName: TOOL_UNINSTALL_MCP_SERVER_SHORT_NAME,
+    title: "Uninstall MCP Server",
+    description:
+      "Uninstall an installed MCP server (a connection to a registry entry) by its ID. It moves to the trash with its stored credentials, where it can be restored; a local server's deployment stops. You may uninstall your own personal connections, and team or organization connections when your role allows. Built-in and app servers cannot be uninstalled here.",
+    schema: z.object({ id: z.string().uuid() }).strict(),
+    async handler({ args, context }) {
+      const caller = toolCaller(context);
+      if (!caller) return errorResult(NO_CALLER_MESSAGE);
+      return callService("uninstalling the MCP server", async () => {
+        const success = await uninstallMcpServer({ id: args.id, ...caller });
+        if (success) {
+          broadcastMcpServersChanged({
+            organizationId: caller.organizationId,
+            serverIds: [args.id],
+          });
+        }
+        return structuredSuccessResult({ success, id: args.id });
+      });
+    },
+  }),
+  defineArchestraTool({
+    shortName: TOOL_DELETE_MCP_REGISTRY_ENTRY_SHORT_NAME,
+    title: "Delete MCP Registry Entry",
+    description:
+      "Delete a private MCP registry entry by its ID. Every installation of it, and the credentials they store, go with it. Built-in and app-backed entries cannot be deleted. Requires delete access to the entry.",
+    schema: z.object({ id: z.string().uuid() }).strict(),
+    async handler({ args, context }) {
+      const caller = toolCaller(context);
+      if (!caller) return errorResult(NO_CALLER_MESSAGE);
+      return callService("deleting the registry entry", async () => {
+        const change = await deleteMcpCatalogItem({ id: args.id, ...caller });
+        if (change) broadcastMcpServersChanged(change);
+        return structuredSuccessResult({
+          success: change !== null,
+          id: args.id,
+        });
+      });
+    },
+  }),
+  defineArchestraTool({
     shortName: TOOL_DEPLOY_MCP_SERVER_SHORT_NAME,
     title: "Deploy MCP Server",
     description: `Deploy (install) an MCP server from the catalog. Creates a running instance. Only works for servers that do not require authentication — if auth is needed, tells the user to install via the UI. Use ${TOOL_GET_MCP_SERVERS_SHORT_NAME} to find the catalog ID. Optionally assign the server's tools to agents.`,
@@ -851,24 +903,6 @@ async function handleEditMcpDescription(
       return errorResult("MCP server not found.");
     }
 
-    try {
-      // SPDX-SnippetBegin
-      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-      await ResourcePermissions.require({
-        organizationId: organizationId,
-        userId: context.userId,
-        resource: "mcpRegistry",
-        scope: existing.id,
-        action: "update",
-      });
-      // SPDX-SnippetEnd
-    } catch (error) {
-      return errorResult(
-        error instanceof Error ? error.message : "Failed to update MCP server.",
-      );
-    }
-
     const descriptionFields = [
       "icon",
       "description",
@@ -892,15 +926,18 @@ async function handleEditMcpDescription(
       );
     }
 
-    const validatedUpdate =
-      PartialUpdateInternalMcpCatalogSchema.parse(updateData);
-    const updated = await InternalMcpCatalogModel.update(
-      existing.id,
-      validatedUpdate,
-    );
-
-    if (!updated) {
-      return errorResult("failed to update MCP server.");
+    let updated: Awaited<ReturnType<typeof updateMcpCatalogItem>>;
+    try {
+      updated = await updateMcpCatalogItem({
+        id: existing.id,
+        body: UpdateMcpCatalogItemBodySchema.parse(updateData),
+        userId: context.userId,
+        organizationId,
+        reportStatus: broadcastMcpInstallationStatus,
+      });
+    } catch (error) {
+      if (error instanceof ApiError) return errorResult(error.message);
+      throw error;
     }
 
     const lines = [
@@ -981,45 +1018,6 @@ async function handleEditMcpConfig(
       );
     }
 
-    try {
-      // SPDX-SnippetBegin
-      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-      await ResourcePermissions.require({
-        organizationId: organizationId,
-        userId: context.userId,
-        resource: "mcpRegistry",
-        scope: existing.id,
-        action: "update",
-      });
-      // SPDX-SnippetEnd
-    } catch (error) {
-      return errorResult(
-        error instanceof Error
-          ? error.message
-          : "You are not allowed to edit this MCP server.",
-      );
-    }
-
-    try {
-      await assertCanWriteMcpDeploymentYaml({
-        userId: context.userId,
-        organizationId,
-        catalogId: existing.id,
-        requested: args.deploymentSpecYaml,
-        requestedLocalConfig: {
-          envFrom: args.envFrom ?? existing.localConfig?.envFrom,
-          runtimeTier: existing.localConfig?.runtimeTier,
-          serviceAccount:
-            args.serviceAccount ?? existing.localConfig?.serviceAccount,
-        },
-        current: existing.deploymentSpecYaml,
-        currentLocalConfig: existing.localConfig,
-      });
-    } catch (error) {
-      return errorResult((error as Error).message);
-    }
-
     const updateData: Record<string, unknown> = {};
     if (args.serverType !== undefined) updateData.serverType = args.serverType;
     if (args.serverUrl !== undefined) updateData.serverUrl = args.serverUrl;
@@ -1081,50 +1079,21 @@ async function handleEditMcpConfig(
         "No fields to update. Provide at least one configuration field.",
       );
     }
+    // The update route's own path: the update grant, deployment YAML and
+    // runtime gates, the environment's value regex and egress policy, secret
+    // moves, the image hold and the reinstall cascade.
+    let updated: Awaited<ReturnType<typeof updateMcpCatalogItem>>;
     try {
-      await assertCanChangeMcpRuntimeConfig({
+      updated = await updateMcpCatalogItem({
+        id: existing.id,
+        body: UpdateMcpCatalogItemBodySchema.parse(updateData),
         userId: context.userId,
         organizationId,
-        catalogId: existing.id,
-        requested: updateData,
-        current: existing,
+        reportStatus: broadcastMcpInstallationStatus,
       });
     } catch (error) {
-      return errorResult((error as Error).message);
-    }
-
-    // Validate before touching the secret bag: rotating a live credential and
-    // then rejecting the edit would leave the bag ahead of the catalog row.
-    const validatedUpdate =
-      PartialUpdateInternalMcpCatalogSchema.parse(updateData);
-    const awsIamConflict = awsIamConfigConflict(
-      mergedAwsIamSettings({ update: validatedUpdate, current: existing }),
-    );
-    if (awsIamConflict) return errorResult(awsIamConflict);
-    await moveCatalogSecretsToBag({
-      updateData: validatedUpdate as Record<string, unknown>,
-      catalogName: existing.name,
-      existingLocalConfigSecretId: existing.localConfigSecretId,
-      existingClientSecretId: existing.clientSecretId,
-      existingLocalConfig: existing.localConfig,
-      existingClientSecretKeys: [
-        ...(existing.oauthConfig ? ["client_secret"] : []),
-        // SPDX-SnippetBegin
-        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-        ...enterpriseManagedOverrideRecoveryKeys(
-          existing.enterpriseManagedConfig,
-        ),
-        // SPDX-SnippetEnd
-      ],
-    });
-    const updated = await InternalMcpCatalogModel.update(
-      existing.id,
-      validatedUpdate,
-    );
-
-    if (!updated) {
-      return errorResult("failed to update MCP server config.");
+      if (error instanceof ApiError) return errorResult(error.message);
+      throw error;
     }
 
     const lines = [
@@ -1329,6 +1298,27 @@ async function handleCreateMcpServer(
         return errorResult(error.message);
       throw error;
     }
+    // As on POST /api/internal_mcp_catalog: the environment's allowlist regex
+    // governs the static values stored, and its egress policy the remote URL.
+    try {
+      await assertValuesMatchEnvironmentRegex({
+        environmentId: targetEnvironmentId,
+        organizationId,
+        valueSets: [
+          collectStaticEnvValues(validatedParams.localConfig?.environment),
+          collectStaticUserConfigValues(validatedParams.userConfig),
+        ],
+      });
+      await assertRemoteServerUrlAllowedByNetworkPolicy({
+        serverType: validatedParams.serverType,
+        serverUrl: validatedParams.serverUrl ?? null,
+        environmentId: targetEnvironmentId,
+        organizationId,
+      });
+    } catch (error) {
+      if (error instanceof ApiError) return errorResult(error.message);
+      throw error;
+    }
     await moveCatalogSecretsToBag({
       updateData: validatedParams as Record<string, unknown>,
       catalogName: name,
@@ -1387,6 +1377,19 @@ async function handleDeployMcpServer(
       return errorResult("user/organization context not available.");
     }
 
+    // As on POST /api/mcp_server: the tools go to these agents, so each must
+    // be one the caller may update, in their organization.
+    try {
+      await requireModifiableAgentIds({
+        userId: context.userId,
+        organizationId,
+        agentIds: args.agentIds ?? [],
+      });
+    } catch (error) {
+      if (error instanceof ApiError) return errorResult(error.message);
+      throw error;
+    }
+
     const isAdmin = await isMcpInstallationAdmin({
       userId: context.userId,
       organizationId: organizationId,
@@ -1419,6 +1422,19 @@ async function handleDeployMcpServer(
         action: "use",
       });
       // SPDX-SnippetEnd
+    }
+
+    // As on the install route: app backings belong to the Apps API, and the
+    // Playwright browser runtime is managed by the platform.
+    if (catalogItem.serverType === "app") {
+      return errorResult(
+        "App servers are managed via the Apps API and cannot be installed here.",
+      );
+    }
+    if (await PlaywrightRuntimeModel.isManagedCatalog(catalogItem.id)) {
+      return errorResult(
+        "The Playwright browser runtime is managed automatically.",
+      );
     }
 
     // A desktop MCP server runs on a user's own computer. The user adds it
@@ -1646,6 +1662,8 @@ async function handleListMcpServerDeployments(
       organizationId,
       environmentId,
       userIsPredefinedAdmin,
+      // As on the route: app backings are listed on the Apps surface.
+      { excludeServerTypes: ["app"] },
     );
 
     const lines = [
@@ -1783,6 +1801,14 @@ async function handleReloadMcpServerTools(
         "This server manages its tools in-process; there is nothing to reload.",
       );
     }
+    // As on the reload route: reloading changes the tools of everyone using
+    // the server, so it takes the same scope check as reinstalling it.
+    await assertScopedLifecycleAuthorization({
+      mcpServer: server,
+      userId: context.userId,
+      organizationId,
+      action: "reload tools for",
+    });
 
     const result = await reloadToolsForServer(server);
 
@@ -1791,6 +1817,7 @@ async function handleReloadMcpServerTools(
       `Reloaded tools for ${server.name}: ${result.created} added, ${result.updated} updated, ${result.deleted} removed, ${result.unchanged} unchanged.`,
     );
   } catch (error) {
+    if (error instanceof ApiError) return errorResult(error.message);
     return catchError(error, "reloading MCP server tools");
   }
 }
@@ -1861,6 +1888,7 @@ async function discoverLocalMcpServerTools(params: {
         agentIds: args.agentIds ?? [],
         toolIds: createdTools.map((tool) => tool.id),
         mcpServerId: mcpServer.id,
+        enterpriseManaged: catalogItem.enterpriseManagedConfig != null,
       });
     }
 
@@ -1934,6 +1962,7 @@ async function discoverRemoteMcpServerTools(params: {
         agentIds: args.agentIds ?? [],
         toolIds: createdTools.map((tool) => tool.id),
         mcpServerId: mcpServer.id,
+        enterpriseManaged: catalogItem.enterpriseManagedConfig != null,
       });
     }
     await refreshMcpSkillMetadata({
@@ -1957,6 +1986,7 @@ async function assignDiscoveredToolsToAgents(params: {
   agentIds: string[];
   toolIds: string[];
   mcpServerId: string;
+  enterpriseManaged: boolean;
 }): Promise<void> {
   const { agentIds, toolIds, mcpServerId } = params;
 
@@ -1964,8 +1994,13 @@ async function assignDiscoveredToolsToAgents(params: {
     return;
   }
 
+  // As on the install route: an enterprise-managed catalog's tools resolve
+  // their credentials through the identity provider.
   await AgentToolModel.bulkCreateForAgentsAndTools(agentIds, toolIds, {
     mcpServerId,
+    credentialResolutionMode: params.enterpriseManaged
+      ? "enterprise_managed"
+      : "static",
   });
 }
 

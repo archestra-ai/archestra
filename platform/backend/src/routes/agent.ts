@@ -53,7 +53,6 @@ import {
   KnowledgeBaseModel,
   MemberModel,
   OrganizationModel,
-  ProjectModel,
 } from "@/models";
 import AgentSuggestedPromptModel from "@/models/agent-suggested-prompt";
 import { resourceAccessSelection } from "@/models/resource-permission-subject";
@@ -66,6 +65,12 @@ import {
   projectPolicyIndependentAvailableAgentSkills,
 } from "@/services/agent-activation-skills";
 import { getAgentCredentialReadiness } from "@/services/agent-credential-readiness";
+import {
+  applyAgentDelete,
+  authorizeAgentDelete,
+  deleteAgent,
+  LLM_PROXY_MANAGED_MESSAGE,
+} from "@/services/agent-deletion";
 import { serializeAgentForExport } from "@/services/agent-export";
 import { importAgentFromPayload } from "@/services/agent-import";
 import { agentKnowledgeSourceExclusionsService } from "@/services/agent-knowledge-source-exclusions";
@@ -2467,42 +2472,13 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
             ).map((agent) => [agent.id, agent]),
           ),
         describe: (agent) => agent.name,
-        authorize: (agent) => {
-          if (agent.agentType === "llm_proxy") {
-            throw new ApiError(400, LLM_PROXY_MANAGED_MESSAGE);
-          }
-          try {
-            checker.require(agent.agentType, {
-              action: "delete",
-              scope: agent.id,
-            });
-          } catch {
-            throw new ApiError(404, "Agent not found");
-          }
-          requireAgentModifyPermission({
-            agentId: agent.id,
-            action: "delete",
+        authorize: (agent) =>
+          authorizeAgentDelete({
+            agent,
+            isBuiltIn: agent.isBuiltIn,
             checker,
-            agentType: agent.agentType,
-          });
-          if (agent.isBuiltIn) {
-            throw new ApiError(403, "Built-in agents cannot be deleted");
-          }
-          if (agent.isPersonalGateway) {
-            throw new ApiError(403, "Personal MCP gateways cannot be deleted.");
-          }
-        },
-        applyEach: async (_agent, id) => {
-          const deleted = await AgentModel.delete(id);
-          if (!deleted) {
-            throw new ApiError(404, "Agent not found");
-          }
-          if (_agent.networkPolicy) {
-            syncAgentNetworkRuntimes({ agentId: id, organizationId });
-          }
-          await MemberModel.clearDefaultAgent(id);
-          await ProjectModel.clearDefaultAgent(id);
-        },
+          }),
+        applyEach: (agent) => applyAgentDelete({ agent, organizationId }),
         audit: {
           target: request,
           snapshot: async (ids) => ({
@@ -2532,66 +2508,7 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ params: { id }, user, organizationId }, reply) => {
-      // Fetch agent to determine its type for permission check. The
-      // organization fence comes first so a foreign row — the LLM Proxy
-      // included — reads as plain 404 rather than classifying itself.
-      const agent = await AgentModel.findById(id, user.id, true);
-      if (!agent || agent.organizationId !== organizationId) {
-        throw new ApiError(404, "Agent not found");
-      }
-
-      if (agent.agentType === "llm_proxy") {
-        throw new ApiError(400, LLM_PROXY_MANAGED_MESSAGE);
-      }
-
-      // Check delete permission for this agent's type (return 404 to avoid leaking existence)
-      const checker = await getAgentTypePermissionChecker({
-        userId: user.id,
-        organizationId,
-      });
-      try {
-        checker.require(agent.agentType, { action: "delete", scope: agent.id });
-      } catch {
-        throw new ApiError(404, "Agent not found");
-      }
-
-      // Requires a delete grant on this agent
-      requireAgentModifyPermission({
-        agentId: agent.id,
-        action: "delete",
-        checker,
-        agentType: agent.agentType,
-      });
-
-      // Prevent deletion of built-in agents
-      if (agent.builtInAgentConfig) {
-        throw new ApiError(403, "Built-in agents cannot be deleted");
-      }
-
-      // Prevent deletion of a user's personal MCP gateway
-      if (agent.isPersonalGateway) {
-        throw new ApiError(403, "Personal MCP gateways cannot be deleted.");
-      }
-
-      const success = await AgentModel.delete(id);
-
-      if (!success) {
-        throw new ApiError(404, "Agent not found");
-      }
-      if (agent.networkPolicy) {
-        syncAgentNetworkRuntimes({ agentId: id, organizationId });
-      }
-
-      // Members who chose this agent as their personal default, and projects
-      // pinning it, are shown "no default" from here on, so clear both sets of
-      // rows to match. Left set, restoring the agent would silently re-pin
-      // owners who were last told the pin was gone. Neither blocks the delete:
-      // every chat still resolves (organization default, then the member's own
-      // personal chat agent), which is what made the old "Cannot delete a
-      // default agent" refusal a dead end.
-      await MemberModel.clearDefaultAgent(id);
-      await ProjectModel.clearDefaultAgent(id);
-
+      await deleteAgent({ id, organizationId, userId: user.id });
       return reply.send({ success: true });
     },
   );
@@ -3237,13 +3154,6 @@ async function requireAgentSkillWriteAccess(params: {
  */
 const AGENT_READ_FORBIDDEN_MESSAGE =
   "You don't have permission to view agents. This requires read access to at least one agent type (agents or MCP gateways).";
-
-/**
- * 400 copy for generic agent CRUD aimed at an `llm_proxy` row. The LLM Proxy
- * has its own management surface, so these routes never touch it.
- */
-const LLM_PROXY_MANAGED_MESSAGE =
-  "The LLM Proxy is managed on the LLM Proxy page.";
 
 const AgentRosterQuerySchema = z.object({
   agentType: z

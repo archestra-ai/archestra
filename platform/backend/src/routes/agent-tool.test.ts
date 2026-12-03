@@ -1008,6 +1008,28 @@ describe("POST /api/agents/tools/bulk-assign", () => {
       [],
     );
   });
+
+  test("does not unassign a tool from an agent belonging to another organization", async ({
+    makeAgent,
+    makeAgentTool,
+    makeOrganization,
+    makeTool,
+  }) => {
+    const otherOrg = await makeOrganization();
+    const foreignAgent = await makeAgent({ organizationId: otherOrg.id });
+    const tool = await makeTool();
+    await makeAgentTool(foreignAgent.id, tool.id);
+
+    const response = await app.inject({
+      method: "DELETE",
+      url: `/api/agents/${foreignAgent.id}/tools/${tool.id}`,
+    });
+
+    expect(response.statusCode).toBe(404);
+    expect(await AgentToolModel.findToolIdsByAgent(foreignAgent.id)).toEqual([
+      tool.id,
+    ]);
+  });
 });
 
 describe("POST /api/agents/tools/bulk-update", () => {

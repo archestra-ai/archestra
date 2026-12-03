@@ -277,14 +277,20 @@ export type K8sCapabilities = z.infer<typeof K8sCapabilitiesSchema>;
 
 // === Internal helpers ===
 
+/** A host name, optionally behind `*.` for every subdomain. */
+const NETWORK_POLICY_DOMAIN_PATTERN =
+  /^(\*\.)?[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/i;
+
+// A refine rather than a regex: the pattern repeats a group, which OpenAI
+// refuses in a tool schema, and the environment tools take this schema.
 function createNetworkPolicyDomainSchema() {
   return z
     .string()
     .trim()
     .min(1)
     .max(253)
-    .regex(
-      /^(\*\.)?[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/i,
+    .refine(
+      (domain) => NETWORK_POLICY_DOMAIN_PATTERN.test(domain),
       "Must be a domain such as api.example.com or *.example.com",
     )
     .transform((domain) => domain.toLowerCase());

@@ -21,7 +21,6 @@ import {
 import { userHasPermission } from "@/auth/utils";
 import logger from "@/logging";
 import {
-  AgentModel,
   AppAccessModel,
   AppLabelModel,
   AppModel,
@@ -55,6 +54,10 @@ import {
   resolveDefaultChatAgentId,
 } from "@/services/apps/app-chat-conversation";
 import {
+  assertEnvironmentAssignable,
+  resolveNewAppEnvironmentId,
+} from "@/services/apps/app-environment";
+import {
   assertAppToolPrefixFreeIn,
   createAppBacking,
   deleteAppBacking,
@@ -63,10 +66,6 @@ import {
 import { buildValidatedVersionPayload } from "@/services/apps/app-ui-policy";
 import { restoreAppVersion } from "@/services/apps/app-version-restore";
 import { resolveNewAppLifecycleDefaults } from "@/services/apps/new-app-defaults";
-import {
-  assertCanAssignEnvironment,
-  resolveDefaultEnvironmentForNewResource,
-} from "@/services/environments/environment";
 import { transferResourceOwnership } from "@/services/resource-ownership";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import {
@@ -1858,92 +1857,6 @@ function isCanonicalBase64(value: string): boolean {
 
   const canonical = Buffer.from(value, "base64").toString("base64");
   return value === canonical || value === canonical.replace(/=+$/, "");
-}
-
-/**
- * Authorize binding an app to `environmentId` (null = org default). Mirrors the
- * agent/knowledge-base/MCP-catalog path: org membership of the environment plus
- * a `use` grant on it are enforced by `assertCanAssignEnvironment`, which also
- * gates a restricted *default* environment.
- */
-async function assertEnvironmentAssignable(params: {
-  userId: string;
-  organizationId: string;
-  environmentId: string | null;
-}): Promise<void> {
-  const { userId, organizationId, environmentId } = params;
-  await assertCanAssignEnvironment({
-    environmentId,
-    organizationId,
-    userId,
-    resource: "app",
-  });
-}
-
-/**
- * The environment a new app binds to. An explicit value in the body wins
- * (including a deliberate null, which means the default environment). Otherwise
- * the app follows the agent that will build it — the chat agent an
- * `openInChat` create hands it to — because that is the environment the agent
- * discovers tools in, so what `search_tools` just found is assignable to the
- * app it is building (the same binding `scaffold_app` makes for an app created
- * from chat). Only when there is no such agent, or its environment is one this
- * caller may not deploy to, does the org's configured landing environment for
- * new apps decide, and then the Default one.
- */
-async function resolveNewAppEnvironmentId(params: {
-  userId: string;
-  organizationId: string;
-  requested: string | null | undefined;
-  /** The chat agent that will build the app, when the create opens it in chat. */
-  builderAgentId: string | null;
-}): Promise<string | null> {
-  const { userId, organizationId, requested, builderAgentId } = params;
-  if (requested !== undefined) return requested;
-
-  if (builderAgentId) {
-    const agentEnvironmentId =
-      await AgentModel.findEnvironmentId(builderAgentId);
-    // A restricted environment the caller may not deploy to falls through to
-    // the configured default rather than failing the create — inferring an
-    // environment must never turn "New app" into a 403 (choosing that
-    // environment explicitly is still refused by assertEnvironmentAssignable).
-    if (
-      agentEnvironmentId &&
-      (await environmentIsAssignable({
-        environmentId: agentEnvironmentId,
-        organizationId,
-        userId,
-      }))
-    ) {
-      return agentEnvironmentId;
-    }
-  }
-
-  return resolveDefaultEnvironmentForNewResource({
-    organizationId,
-    resource: "app",
-    userId,
-  });
-}
-
-/**
- * The boolean form of {@link assertEnvironmentAssignable}, for an environment
- * this route *inferred* rather than was handed: it falls back instead of
- * failing the request.
- */
-async function environmentIsAssignable(params: {
-  environmentId: string;
-  organizationId: string;
-  userId: string;
-}): Promise<boolean> {
-  try {
-    await assertCanAssignEnvironment({ ...params, resource: "app" });
-    return true;
-  } catch (error) {
-    if (error instanceof ApiError) return false;
-    throw error;
-  }
 }
 
 export default appRoutes;

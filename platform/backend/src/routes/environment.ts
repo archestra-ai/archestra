@@ -1,29 +1,23 @@
 import { parseLabelsParam, RouteId } from "@archestra/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
-import mcpServerRuntimeManager from "@/k8s/mcp-server-runtime/manager";
+import { EnvironmentLabelModel, EnvironmentModel } from "@/models";
 import {
-  EnvironmentLabelModel,
-  EnvironmentModel,
-  InternalMcpCatalogModel,
-  McpServerModel,
-} from "@/models";
-import { reconcileCatalogDeployments } from "@/services/environments/deployment-reconciliation";
-import {
-  createEnvironment,
   deleteEnvironment,
   listEnvironments,
-  updateEnvironment,
   updateEnvironmentResourceDefaults,
 } from "@/services/environments/environment";
 import {
-  ApiError,
+  createEnvironmentForUser,
+  getEnvironment,
+  updateEnvironmentAndReconcile,
+} from "@/services/environments/environment-api";
+import {
   CreateEnvironmentSchema,
   constructResponseSchema,
   DeleteObjectResponseSchema,
   EnvironmentListSchema,
   EnvironmentResourceDefaultsSchema,
-  type NetworkPolicy,
   ReadEnvironmentSchema,
   SelectEnvironmentSchema,
   UpdateEnvironmentResourceDefaultsSchema,
@@ -87,20 +81,9 @@ const environmentRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ organizationId, params }, reply) => {
-      const environment = await EnvironmentModel.findByIdForOrganization(
-        params.id,
-        organizationId,
+      return reply.send(
+        await getEnvironment({ id: params.id, organizationId }),
       );
-      if (!environment) {
-        throw new ApiError(404, "Environment not found");
-      }
-      const labels = await EnvironmentLabelModel.getLabelsForMany([
-        environment.id,
-      ]);
-      return reply.send({
-        ...environment,
-        labels: labels.get(environment.id) ?? [],
-      });
     },
   );
 
@@ -135,18 +118,8 @@ const environmentRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ organizationId, body, user }, reply) => {
-      if (body.namespace != null && mcpServerRuntimeManager.isEnabled) {
-        try {
-          await mcpServerRuntimeManager.validateNamespace(body.namespace);
-        } catch (err) {
-          throw new ApiError(
-            400,
-            err instanceof Error ? err.message : "Namespace validation failed",
-          );
-        }
-      }
       return reply.send(
-        await createEnvironment({
+        await createEnvironmentForUser({
           organizationId,
           userId: user.id,
           data: body,
@@ -169,94 +142,13 @@ const environmentRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ organizationId, params, body }, reply) => {
-      const namespaceChanging = body.namespace !== undefined;
-      const networkPolicyChanging = body.networkPolicy !== undefined;
-
-      // Validate that the new namespace actually exists in the cluster before
-      // touching the DB — avoids a state where DB says "staging" but no such
-      // namespace exists and pods can never start.
-      if (
-        namespaceChanging &&
-        body.namespace !== null &&
-        body.namespace !== undefined &&
-        mcpServerRuntimeManager.isEnabled
-      ) {
-        try {
-          await mcpServerRuntimeManager.validateNamespace(body.namespace);
-        } catch (err) {
-          throw new ApiError(
-            400,
-            err instanceof Error ? err.message : "Namespace validation failed",
-          );
-        }
-      }
-
-      // Capture old namespace before the update.
-      const currentEnv =
-        namespaceChanging || networkPolicyChanging
-          ? await EnvironmentModel.findByIdForOrganization(
-              params.id,
-              organizationId,
-            )
-          : null;
-
-      const namespaceActuallyChanging =
-        namespaceChanging &&
-        currentEnv !== null &&
-        body.namespace !== (currentEnv?.namespace ?? null);
-      const networkPolicyActuallyChanging =
-        networkPolicyChanging &&
-        currentEnv !== null &&
-        !sameNetworkPolicy(
-          body.networkPolicy ?? null,
-          currentEnv.networkPolicy,
-        );
-
-      // Pre-load deployments while the OLD namespace is still in the DB.
-      // getOrLoadDeployment reads environmentId → namespace from the DB;
-      // if we pre-load before the update, those in-memory K8sDeployment objects
-      // still point at the old namespace so teardown targets the right place.
-      let catalogsToRestart: { id: string; multitenant: boolean }[] = [];
-      if (namespaceActuallyChanging && mcpServerRuntimeManager.isEnabled) {
-        catalogsToRestart = await InternalMcpCatalogModel.findByEnvironmentId(
-          params.id,
-        );
-        const servers = await McpServerModel.findByCatalogIds(
-          catalogsToRestart.map((c) => c.id),
-        );
-        await Promise.all(
-          servers.map((s) => mcpServerRuntimeManager.getOrLoadDeployment(s.id)),
-        );
-      }
-      if (
-        networkPolicyActuallyChanging &&
-        !namespaceActuallyChanging &&
-        mcpServerRuntimeManager.isEnabled
-      ) {
-        catalogsToRestart = await InternalMcpCatalogModel.findByEnvironmentId(
-          params.id,
-        );
-      }
-
-      const updated = await updateEnvironment({
-        id: params.id,
-        organizationId,
-        data: body,
-      });
-
-      if (
-        (namespaceActuallyChanging || networkPolicyActuallyChanging) &&
-        mcpServerRuntimeManager.isEnabled
-      ) {
-        await reconcileCatalogDeployments({
-          catalogs: catalogsToRestart,
-          reason: namespaceActuallyChanging
-            ? "environment namespace change"
-            : "environment network policy change",
-        });
-      }
-
-      return reply.send(updated);
+      return reply.send(
+        await updateEnvironmentAndReconcile({
+          id: params.id,
+          organizationId,
+          data: body,
+        }),
+      );
     },
   );
 
@@ -338,12 +230,3 @@ const environmentRoutes: FastifyPluginAsyncZod = async (fastify) => {
 };
 
 export default environmentRoutes;
-
-// === Internal helpers ===
-
-function sameNetworkPolicy(
-  a: NetworkPolicy | null,
-  b: NetworkPolicy | null,
-): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
-}

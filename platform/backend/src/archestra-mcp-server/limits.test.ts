@@ -12,6 +12,7 @@ import { type ArchestraContext, executeArchestraTool } from ".";
 
 describe("limit tool execution", () => {
   let testAgent: Agent;
+  let organizationId: string;
   let mockContext: ArchestraContext & {
     virtualApiKeyId: string;
   };
@@ -25,6 +26,7 @@ describe("limit tool execution", () => {
       makeMember,
     }) => {
       const org = await makeOrganization();
+      organizationId = org.id;
       const user = await makeUser();
       const virtualApiKey = await makeVirtualApiKey(org.id);
       await makeMember(user.id, org.id, { role: "admin" });
@@ -362,6 +364,64 @@ describe("limit tool execution", () => {
     expect((result.content[0] as any).text).toContain("Total Input Tokens");
   });
 
+  test("get_agent_token_usage returns usage for another agent the caller can read", async ({
+    makeAgent,
+  }) => {
+    const other = await makeAgent({
+      organizationId: mockContext.organizationId,
+    });
+
+    const result = await executeArchestraTool(
+      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}get_agent_token_usage`,
+      { id: other.id },
+      mockContext,
+    );
+
+    expect(result.isError).toBe(false);
+    expect(result.structuredContent).toMatchObject({ id: other.id });
+  });
+
+  test("get_agent_token_usage treats an agent of another organization as not found", async ({
+    makeAgent,
+    makeOrganization,
+  }) => {
+    const otherOrg = await makeOrganization();
+    const foreignAgent = await makeAgent({ organizationId: otherOrg.id });
+
+    const result = await executeArchestraTool(
+      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}get_agent_token_usage`,
+      { id: foreignAgent.id },
+      mockContext,
+    );
+
+    expect(result.isError).toBe(true);
+    expect((result.content[0] as any).text).toContain("Agent not found");
+  });
+
+  test("get_agent_token_usage refuses an agent the caller cannot read", async ({
+    makeAgent,
+    makeUser,
+    makeMember,
+    makeCustomRole,
+  }) => {
+    const organizationId = mockContext.organizationId as string;
+    const user = await makeUser();
+    const role = await makeCustomRole(organizationId, {
+      permission: { llmLimit: ["read"] },
+    });
+    await makeMember(user.id, organizationId, { role: role.role });
+    const other = await makeAgent({ organizationId, access: "personal" });
+
+    const result = await executeArchestraTool(
+      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}get_agent_token_usage`,
+      { id: other.id },
+      { ...mockContext, userId: user.id },
+    );
+
+    expect(result.isError).toBe(true);
+    expect((result.content[0] as any).text).toContain("permission");
+  });
+
   test("full limit CRUD lifecycle", async () => {
     // Create a token_cost limit
     const createResult = await executeArchestraTool(
@@ -536,6 +596,49 @@ describe("limit tool execution", () => {
       `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}delete_limit`,
       { id: crypto.randomUUID() },
       mockContext,
+    );
+    expect(result.isError).toBe(true);
+  });
+
+  test("a team admin without the llmLimit permission is refused, as with an API key on the routes", async ({
+    makeUser,
+    makeMember,
+    makeTeam,
+    makeTeamMember,
+  }) => {
+    const lead = await makeUser();
+    await makeMember(lead.id, organizationId, { role: "member" });
+    const team = await makeTeam(organizationId, lead.id);
+    await makeTeamMember(team.id, lead.id, { role: "admin" });
+    const leadContext = { ...mockContext, userId: lead.id };
+
+    const read = await executeArchestraTool(
+      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}get_limits`,
+      {},
+      leadContext,
+    );
+    const create = await executeArchestraTool(
+      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}create_limit`,
+      {
+        entity_type: "team",
+        entity_id: team.id,
+        limit_type: "requests",
+        limit_value: 5,
+      },
+      leadContext,
+    );
+
+    expect(read.isError).toBe(true);
+    expect(JSON.stringify(read.content)).toContain("signed-in team admin");
+    expect(create.isError).toBe(true);
+    expect(await LimitModel.findAll("team", team.id)).toHaveLength(0);
+  });
+
+  test("a credential with no user is refused", async () => {
+    const result = await executeArchestraTool(
+      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}get_limits`,
+      {},
+      { ...mockContext, userId: undefined },
     );
     expect(result.isError).toBe(true);
   });

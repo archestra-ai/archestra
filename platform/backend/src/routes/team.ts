@@ -1,29 +1,28 @@
 import {
-  calculatePaginationMeta,
   createPaginatedResponseSchema,
   PaginationQuerySchema,
   parseLabelsParam,
   RouteId,
 } from "@archestra/shared";
-import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { hasPermission } from "@/auth";
-import { enterpriseTier } from "@/enterprise-tier";
-import { MemberModel, TeamLabelModel, TeamModel } from "@/models";
+import { TeamLabelModel, TeamModel } from "@/models";
 import {
-  validateInheritedTeamRoles,
-  validateNewTeamMembership,
-  validateTeamRoles,
-} from "@/services/role-assignment";
-import {
-  canManageTeamMembers,
-  canReadTeam,
-  checkLastAdminInvariant,
-  cleanupCredentialSourcesAfterMemberRemoval,
-  getTeamForOrg,
-  validateTeamParent,
-} from "@/services/team-authorization";
+  addTeamExternalGroup,
+  addTeamMember,
+  createTeam,
+  deleteTeam,
+  getTeam,
+  listTeamExternalGroups,
+  listTeamMembers,
+  listTeamMembersPage,
+  listTeams,
+  removeTeamExternalGroup,
+  removeTeamMember,
+  updateTeam,
+  updateTeamMemberRole,
+} from "@/services/team";
 import {
   AddTeamExternalGroupBodySchema,
   AddTeamMemberBodySchema,
@@ -40,7 +39,6 @@ import {
   UpdateTeamBodySchema,
   UpdateTeamMemberBodySchema,
 } from "@/types";
-import { isUniqueConstraintError } from "@/utils/db";
 import { BulkDeleteBodySchema, BulkOutcomeSchema, runBulk } from "./bulk-route";
 
 /** A query string "true" or "false" read as a boolean. */
@@ -82,46 +80,15 @@ const teamRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async (request, reply) => {
-      const { limit, offset, name, mine, includeRelations, includeMembers } =
-        request.query;
-      const labels = parseLabelsParam(request.query.labels);
-      const { success: canManageAllTeams } = await hasPermission(
-        { team: ["update"] },
-        request.headers,
-        request.serviceAccount,
-        { userId: request.user.id, organizationId: request.organizationId },
-      );
-
-      // Members (and anyone passing ?mine) only see teams they belong to.
-      if (!canManageAllTeams || mine) {
-        const result = await TeamModel.getUserTeamsPaginated({
+      const { labels, ...query } = request.query;
+      return reply.send(
+        await listTeams({
           userId: request.user.id,
-          limit,
-          offset,
-          name,
-          labels,
-          includeRelations,
-          includeMembers,
-        });
-        return reply.send({
-          data: result.data,
-          pagination: calculatePaginationMeta(result.total, { limit, offset }),
-        });
-      }
-      // Organization-level team managers see all teams in the organization
-      const result = await TeamModel.findByOrganizationPaginated({
-        organizationId: request.organizationId,
-        limit,
-        offset,
-        name,
-        labels,
-        includeRelations,
-        includeMembers,
-      });
-      return reply.send({
-        data: result.data,
-        pagination: calculatePaginationMeta(result.total, { limit, offset }),
-      });
+          organizationId: request.organizationId,
+          ...query,
+          labels: parseLabelsParam(labels),
+        }),
+      );
     },
   );
 
@@ -136,50 +103,9 @@ const teamRoutes: FastifyPluginAsyncZod = async (fastify) => {
         response: constructResponseSchema(SelectTeamSchema),
       },
     },
-    async (
-      {
-        body: { name, description, parentId, labels, roles },
-        user,
-        organizationId,
-        headers,
-      },
-      reply,
-    ) => {
-      await validateTeamRoles({ roles, organizationId, userId: user.id });
-      await assertValidTeamParent({
-        parentId: parentId ?? null,
-        organizationId,
-      });
-      await validateInheritedTeamRoles({
-        teamId: parentId,
-        organizationId,
-        userId: user.id,
-      });
-      if (parentId) {
-        const { success: canManageAllTeams } = await hasPermission(
-          { team: ["update"] },
-          headers,
-        );
-        if (
-          !canManageAllTeams &&
-          !(await TeamModel.isUserTeamAdmin(parentId, user.id))
-        ) {
-          throw new ApiError(
-            403,
-            "You can only create a child under a team you can manage",
-          );
-        }
-      }
+    async ({ body, user, organizationId }, reply) => {
       return reply.send(
-        await TeamModel.create({
-          name,
-          description,
-          organizationId,
-          createdBy: user.id,
-          parentId,
-          labels,
-          roles,
-        }),
+        await createTeam({ userId: user.id, organizationId, body }),
       );
     },
   );
@@ -204,30 +130,12 @@ const teamRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async (
-      {
-        params: { id },
-        query: { includeMembers },
-        organizationId,
-        user,
-        headers,
-        serviceAccount,
-      },
+      { params: { id }, query: { includeMembers }, organizationId, user },
       reply,
     ) => {
-      const team = await findReadableTeam({
-        teamId: id,
-        organizationId,
-        userId: user.id,
-        serviceAccount,
-        headers,
-        includeMembers: includeMembers ?? true,
-      });
-
-      const [labels, myRole] = await Promise.all([
-        TeamLabelModel.getLabelsForTeam(id),
-        TeamModel.getMemberRole(id, user.id),
-      ]);
-      return reply.send({ ...team, labels, ...(myRole && { myRole }) });
+      return reply.send(
+        await getTeam({ userId: user.id, organizationId, id, includeMembers }),
+      );
     },
   );
 
@@ -245,61 +153,10 @@ const teamRoutes: FastifyPluginAsyncZod = async (fastify) => {
         response: constructResponseSchema(SelectTeamSchema),
       },
     },
-    async ({ params: { id }, body, organizationId, headers, user }, reply) => {
-      // Verify the team exists and belongs to the user's organization
-      const existingTeam = await TeamModel.findById(id, {
-        includeMembers: false,
-      });
-      if (!existingTeam || existingTeam.organizationId !== organizationId) {
-        throw new ApiError(404, "Team not found");
-      }
-
-      const { success: canUpdateTeams } = await hasPermission(
-        { team: ["update"] },
-        headers,
+    async ({ params: { id }, body, organizationId, user }, reply) => {
+      return reply.send(
+        await updateTeam({ userId: user.id, organizationId, id, body }),
       );
-
-      if (
-        !(await canManageTeamMembers({
-          isOrgTeamManager: canUpdateTeams,
-          userId: user.id,
-          teamId: id,
-        }))
-      ) {
-        throw new ApiError(403, "You are not authorized to update this team");
-      }
-
-      if (body.parentId !== undefined) {
-        if (body.parentId !== existingTeam.parentId && !canUpdateTeams) {
-          throw new ApiError(
-            403,
-            "Changing a team's parent requires organization team management permission.",
-          );
-        }
-        await assertValidTeamParent({
-          teamId: id,
-          parentId: body.parentId,
-          organizationId,
-        });
-      }
-
-      await validateTeamRoles({
-        roles: body.roles,
-        organizationId,
-        userId: user.id,
-      });
-      await validateInheritedTeamRoles({
-        teamId: body.parentId,
-        organizationId,
-        userId: user.id,
-      });
-      const team = await TeamModel.update(id, body);
-
-      if (!team) {
-        throw new ApiError(404, "Team not found");
-      }
-
-      return reply.send(team);
     },
   );
 
@@ -378,30 +235,8 @@ const teamRoutes: FastifyPluginAsyncZod = async (fastify) => {
         response: constructResponseSchema(DeleteObjectResponseSchema),
       },
     },
-    async ({ params: { id }, organizationId, headers }, reply) => {
-      // Verify the team exists and belongs to the user's organization
-      const existingTeam = await TeamModel.findById(id, {
-        includeMembers: false,
-      });
-      if (!existingTeam || existingTeam.organizationId !== organizationId) {
-        throw new ApiError(404, "Team not found");
-      }
-
-      const { success: canDeleteTeams } = await hasPermission(
-        { team: ["delete"] },
-        headers,
-      );
-
-      if (!canDeleteTeams) {
-        throw new ApiError(403, "You are not authorized to delete this team");
-      }
-
-      const success = await TeamModel.delete(id);
-
-      if (!success) {
-        throw new ApiError(404, "Team not found");
-      }
-
+    async ({ params: { id }, organizationId, user }, reply) => {
+      await deleteTeam({ userId: user.id, organizationId, id });
       return reply.send({ success: true });
     },
   );
@@ -421,19 +256,10 @@ const teamRoutes: FastifyPluginAsyncZod = async (fastify) => {
         ),
       },
     },
-    async (
-      { params: { id }, organizationId, user, headers, serviceAccount },
-      reply,
-    ) => {
-      await findReadableTeam({
-        teamId: id,
-        organizationId,
-        userId: user.id,
-        serviceAccount,
-        headers,
-        includeMembers: false,
-      });
-      return reply.send(await TeamModel.getTeamMembersWithUsers(id));
+    async ({ params: { id }, organizationId, user }, reply) => {
+      return reply.send(
+        await listTeamMembers({ userId: user.id, organizationId, id }),
+      );
     },
   );
 
@@ -480,31 +306,21 @@ const teamRoutes: FastifyPluginAsyncZod = async (fastify) => {
         query: { limit, offset, search, userIds, role },
         organizationId,
         user,
-        headers,
-        serviceAccount,
       },
       reply,
     ) => {
-      await findReadableTeam({
-        teamId: id,
-        organizationId,
-        userId: user.id,
-        serviceAccount,
-        headers,
-        includeMembers: false,
-      });
-      const result = await TeamModel.getTeamMembersWithUsersPaginated({
-        teamId: id,
-        limit,
-        offset,
-        search: search || undefined,
-        userIds,
-        role,
-      });
-      return reply.send({
-        data: result.data,
-        pagination: calculatePaginationMeta(result.total, { limit, offset }),
-      });
+      return reply.send(
+        await listTeamMembersPage({
+          userId: user.id,
+          organizationId,
+          teamId: id,
+          limit,
+          offset,
+          search: search || undefined,
+          userIds,
+          role,
+        }),
+      );
     },
   );
 
@@ -523,60 +339,16 @@ const teamRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async (
-      {
-        params: { id },
-        body: { userId, role },
-        organizationId,
-        user,
-        headers,
-        serviceAccount,
-      },
+      { params: { id }, body: { userId, role }, organizationId, user },
       reply,
     ) => {
-      const team = await getTeamForOrg({ teamId: id, organizationId });
-      if (!team) {
-        throw new ApiError(404, "Team not found");
-      }
-
-      await assertCanManageTeam({
-        teamId: id,
+      const { member } = await addTeamMember({
         userId: user.id,
-        serviceAccount,
-        headers,
-        action: "manage team members",
-      });
-
-      const orgMember = await MemberModel.getByUserId(userId, organizationId);
-      if (!orgMember) {
-        throw new ApiError(404, "User not found in this organization");
-      }
-
-      const isMember = await TeamModel.isUserInTeam(id, userId);
-      if (isMember) {
-        throw new ApiError(409, "User is already a member of this team");
-      }
-
-      await validateNewTeamMembership({
-        teamId: id,
         organizationId,
-        userId: user.id,
+        id,
+        member: { userId },
+        role,
       });
-      let member: Awaited<ReturnType<typeof TeamModel.addMember>>;
-      try {
-        member = await TeamModel.addMember(id, userId, role);
-      } catch (error) {
-        // Another request added the same member after the check above.
-        if (
-          isUniqueConstraintError(
-            error,
-            "team_member_team_id_user_id_unique_idx",
-          )
-        ) {
-          throw new ApiError(409, "User is already a member of this team");
-        }
-        throw error;
-      }
-
       return reply.send(member);
     },
   );
@@ -597,45 +369,16 @@ const teamRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async (
-      {
-        params: { id, userId },
-        body: { role },
-        organizationId,
-        user,
-        headers,
-        serviceAccount,
-      },
+      { params: { id, userId }, body: { role }, organizationId, user },
       reply,
     ) => {
-      const team = await getTeamForOrg({ teamId: id, organizationId });
-      if (!team) {
-        throw new ApiError(404, "Team not found");
-      }
-
-      await assertCanManageTeam({
-        teamId: id,
+      const { member } = await updateTeamMemberRole({
         userId: user.id,
-        serviceAccount,
-        headers,
-        action: "manage team member roles",
-      });
-
-      await assertNotRemovingLastTeamAdmin({
-        teamId: id,
-        userId,
-        nextRole: role,
-      });
-
-      const member = await TeamModel.updateMemberRole({
-        teamId: id,
-        userId,
+        organizationId,
+        id,
+        memberUserId: userId,
         role,
       });
-
-      if (!member) {
-        throw new ApiError(404, "Team member not found");
-      }
-
       return reply.send(member);
     },
   );
@@ -654,54 +397,13 @@ const teamRoutes: FastifyPluginAsyncZod = async (fastify) => {
         response: constructResponseSchema(DeleteObjectResponseSchema),
       },
     },
-    async (
-      { params: { id, userId }, organizationId, user, headers, serviceAccount },
-      reply,
-    ) => {
-      const team = await getTeamForOrg({ teamId: id, organizationId });
-      if (!team) {
-        throw new ApiError(404, "Team not found");
-      }
-
-      await assertCanManageTeam({
-        teamId: id,
+    async ({ params: { id, userId }, organizationId, user }, reply) => {
+      await removeTeamMember({
         userId: user.id,
-        serviceAccount,
-        headers,
-        action: "manage team members",
+        organizationId,
+        id,
+        memberUserId: userId,
       });
-
-      await assertNotRemovingLastTeamAdmin({
-        teamId: id,
-        userId,
-        nextRole: null,
-      });
-
-      const success = await TeamModel.removeMember(id, userId);
-
-      if (!success) {
-        throw new ApiError(404, "Team member not found");
-      }
-
-      // Clean up invalid credential sources (personal tokens) for this user
-      // if they no longer have access to agents through other teams
-      try {
-        const cleanedCount = await cleanupCredentialSourcesAfterMemberRemoval({
-          removedUserId: userId,
-          teamId: id,
-          organizationId,
-        });
-
-        if (cleanedCount > 0) {
-          fastify.log.info(
-            `Cleaned up ${cleanedCount} invalid credential sources for user ${userId}`,
-          );
-        }
-      } catch (cleanupError) {
-        // Log the error but don't fail the request
-        fastify.log.error(cleanupError, "Error cleaning up credential sources");
-      }
-
       return reply.send({ success: true });
     },
   );
@@ -759,42 +461,10 @@ const teamRoutes: FastifyPluginAsyncZod = async (fastify) => {
         ),
       },
     },
-    async ({ params: { id }, organizationId, user, headers }, reply) => {
-      // Verify enterprise license
-      if (!enterpriseTier.isCoreActive()) {
-        throw new ApiError(
-          403,
-          "Team Sync is an enterprise feature. Please contact sales@archestra.ai to enable it.",
-        );
-      }
-
-      // Verify the team exists and belongs to the user's organization
-      const team = await TeamModel.findById(id, { includeMembers: false });
-      if (!team || team.organizationId !== organizationId) {
-        throw new ApiError(404, "Team not found");
-      }
-
-      const { success: canManageAllTeams } = await hasPermission(
-        { team: ["update"] },
-        headers,
+    async ({ params: { id }, organizationId, user }, reply) => {
+      return reply.send(
+        await listTeamExternalGroups({ userId: user.id, organizationId, id }),
       );
-      if (!canManageAllTeams) {
-        // Group-sync mappings are identity-provider configuration, so a role
-        // that can read identity providers may view them without being on the
-        // team (mutations stay team-admin-gated below).
-        const { success: canReadIdentityProviders } = await hasPermission(
-          { identityProvider: ["read"] },
-          headers,
-        );
-        if (!canReadIdentityProviders) {
-          const isMember = await TeamModel.isUserInTeam(id, user.id);
-          if (!isMember) {
-            throw new ApiError(404, "Team not found");
-          }
-        }
-      }
-
-      return reply.send(await TeamModel.getExternalGroups(id));
     },
   );
 
@@ -812,86 +482,13 @@ const teamRoutes: FastifyPluginAsyncZod = async (fastify) => {
         response: constructResponseSchema(SelectTeamExternalGroupSchema),
       },
     },
-    async (
-      {
-        params: { id },
-        body: { groupIdentifier, identityProviderId, role },
-        organizationId,
-        user,
-        headers,
-        serviceAccount,
-      },
-      reply,
-    ) => {
-      // Verify enterprise license
-      if (!enterpriseTier.isCoreActive()) {
-        throw new ApiError(
-          403,
-          "Team Sync is an enterprise feature. Please contact sales@archestra.ai to enable it.",
-        );
-      }
-
-      // Verify the team exists and belongs to the user's organization
-      const team = await TeamModel.findById(id, { includeMembers: false });
-      if (!team || team.organizationId !== organizationId) {
-        throw new ApiError(404, "Team not found");
-      }
-
-      await assertCanManageTeam({
-        teamId: id,
+    async ({ params: { id }, body, organizationId, user }, reply) => {
+      const { externalGroup } = await addTeamExternalGroup({
         userId: user.id,
-        serviceAccount,
-        headers,
-        action: "manage Team Sync for this team",
+        organizationId,
+        id,
+        body,
       });
-
-      if (identityProviderId) {
-        if (
-          !(await TeamModel.isIdentityProviderInOrganization({
-            identityProviderId,
-            organizationId: organizationId,
-          }))
-        ) {
-          throw new ApiError(400, "Identity provider not found");
-        }
-      }
-
-      // Normalize group identifier to lowercase for case-insensitive matching
-      const normalizedGroupIdentifier = groupIdentifier.toLowerCase();
-
-      // Check if the mapping already exists for this provider
-      const existingGroups = await TeamModel.getExternalGroups(id);
-      if (
-        existingGroups.some(
-          (g) =>
-            g.groupIdentifier.toLowerCase() === normalizedGroupIdentifier &&
-            (g.identityProviderId ?? null) === (identityProviderId ?? null),
-        )
-      ) {
-        throw new ApiError(409, "This group is already linked to this team");
-      }
-
-      let externalGroup: Awaited<ReturnType<typeof TeamModel.addExternalGroup>>;
-      try {
-        externalGroup = await TeamModel.addExternalGroup({
-          teamId: id,
-          groupIdentifier: normalizedGroupIdentifier,
-          identityProviderId,
-          role,
-        });
-      } catch (error) {
-        // Another request linked the same group after the check above.
-        if (
-          isUniqueConstraintError(
-            error,
-            "team_external_group_team_provider_group_unique",
-          )
-        ) {
-          throw new ApiError(409, "This group is already linked to this team");
-        }
-        throw error;
-      }
-
       return reply.send(externalGroup);
     },
   );
@@ -911,150 +508,16 @@ const teamRoutes: FastifyPluginAsyncZod = async (fastify) => {
         response: constructResponseSchema(DeleteObjectResponseSchema),
       },
     },
-    async (
-      {
-        params: { id, groupId },
-        organizationId,
-        user,
-        headers,
-        serviceAccount,
-      },
-      reply,
-    ) => {
-      // Verify enterprise license
-      if (!enterpriseTier.isCoreActive()) {
-        throw new ApiError(
-          403,
-          "Team Sync is an enterprise feature. Please contact sales@archestra.ai to enable it.",
-        );
-      }
-
-      // Verify the team exists and belongs to the user's organization
-      const team = await TeamModel.findById(id, { includeMembers: false });
-      if (!team || team.organizationId !== organizationId) {
-        throw new ApiError(404, "Team not found");
-      }
-
-      await assertCanManageTeam({
-        teamId: id,
+    async ({ params: { id, groupId }, organizationId, user }, reply) => {
+      await removeTeamExternalGroup({
         userId: user.id,
-        serviceAccount,
-        headers,
-        action: "manage Team Sync for this team",
+        organizationId,
+        id,
+        group: { groupId },
       });
-
-      const success = await TeamModel.removeExternalGroupById(id, groupId);
-
-      if (!success) {
-        throw new ApiError(404, "Team Sync group link not found");
-      }
-
       return reply.send({ success: true });
     },
   );
 };
 
 export default teamRoutes;
-
-async function assertCanManageTeam(params: {
-  teamId: string;
-  userId: string;
-  serviceAccount: FastifyRequest["serviceAccount"];
-  headers: Parameters<typeof hasPermission>[1];
-  action: string;
-}) {
-  // Resolve the org-level "team manager" flag from the request session/API key
-  // (honoring API-key scoping), then defer the shared rule to the service.
-  //
-  // This is deliberately NOT team:create. Creating a team says nothing about
-  // the teams the caller does not belong to, so reading it as blanket
-  // administration let a role holding only team:read + team:create manage
-  // membership on — and reach the tokens of — every other team. Callers who
-  // legitimately administer their own team still pass via the team-admin
-  // branch inside canManageTeamMembers.
-  const { success: isOrgTeamManager } = await hasPermission(
-    { team: ["update"] },
-    params.headers,
-    params.serviceAccount,
-  );
-
-  const allowed = await canManageTeamMembers({
-    isOrgTeamManager,
-    userId: params.userId,
-    teamId: params.teamId,
-  });
-
-  if (!allowed) {
-    throw new ApiError(403, `You must be a team admin to ${params.action}`);
-  }
-}
-
-/**
- * The team, when it is in the caller's organization and the caller may read
- * it. Answers 404 otherwise, so a team the caller cannot read looks the same
- * as one that does not exist.
- */
-async function findReadableTeam(params: {
-  teamId: string;
-  organizationId: string;
-  userId: string;
-  serviceAccount: FastifyRequest["serviceAccount"];
-  headers: Parameters<typeof hasPermission>[1];
-  includeMembers?: boolean;
-}) {
-  const team = await getTeamForOrg({
-    teamId: params.teamId,
-    organizationId: params.organizationId,
-    includeMembers: params.includeMembers,
-  });
-  if (!team) {
-    throw new ApiError(404, "Team not found");
-  }
-
-  const { success: isOrgTeamManager } = await hasPermission(
-    { team: ["update"] },
-    params.headers,
-    params.serviceAccount,
-  );
-  const canRead = await canReadTeam({
-    isOrgTeamManager,
-    userId: params.userId,
-    teamId: params.teamId,
-  });
-  if (!canRead) {
-    throw new ApiError(404, "Team not found");
-  }
-  return team;
-}
-
-async function assertValidTeamParent(params: {
-  teamId?: string;
-  parentId: string | null;
-  organizationId: string;
-}) {
-  const result = await validateTeamParent(params);
-  if (result.ok) {
-    return;
-  }
-  const messages = {
-    parent_not_found: "Parent team not found",
-    self_parent: "A team cannot be its own parent",
-    cycle: "A team cannot be moved under one of its descendants",
-  } as const;
-  throw new ApiError(400, messages[result.reason]);
-}
-
-async function assertNotRemovingLastTeamAdmin(params: {
-  teamId: string;
-  userId: string;
-  nextRole: "admin" | "member" | null;
-}) {
-  const check = await checkLastAdminInvariant(params);
-  if (check.ok) {
-    return;
-  }
-  if (check.reason === "member_not_found") {
-    throw new ApiError(404, "Team member not found");
-  }
-  throw new ApiError(400, "Cannot remove the last admin from a team");
-}

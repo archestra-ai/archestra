@@ -460,6 +460,27 @@ describe("custom role routes", () => {
     expect(found.predefined).toBe(false);
   });
 
+  test("GET /api/roles shows a caller who cannot create roles the built-in ones only", async ({
+    makeCustomRole,
+    makeMember,
+    makeUser,
+  }) => {
+    await makeCustomRole(organizationId, { permission: { agent: ["read"] } });
+    const reader = await makeUser();
+    const readerRole = await makeCustomRole(organizationId, {
+      permission: { ac: ["read"] },
+    });
+    await makeMember(reader.id, organizationId, { role: readerRole.role });
+    authenticatedUser = reader;
+
+    const response = await app.inject({ method: "GET", url: "/api/roles" });
+
+    expect(response.statusCode).toBe(200);
+    const roles = response.json().data as { predefined: boolean }[];
+    expect(roles.length).toBeGreaterThan(0);
+    expect(roles.every((role) => role.predefined)).toBe(true);
+  });
+
   // === GET /api/roles/:roleId - Get by ID ===
 
   test("GET /api/roles/:roleId returns a predefined role by name", async () => {

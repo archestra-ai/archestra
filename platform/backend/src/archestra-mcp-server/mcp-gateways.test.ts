@@ -3,10 +3,14 @@ import {
   ARCHESTRA_MCP_SERVER_NAME,
   MCP_SERVER_TOOL_NAME_SEPARATOR,
 } from "@archestra/shared";
+import { vi } from "vitest";
 import { AgentModel } from "@/models";
 import { beforeEach, describe, expect, test } from "@/test";
 import type { Agent } from "@/types";
 import { type ArchestraContext, executeArchestraTool } from ".";
+
+// Metric registration needs the server's OpenMetrics registry.
+vi.mock("@/observability");
 
 describe("mcp gateway tool execution", () => {
   let testAgent: Agent;

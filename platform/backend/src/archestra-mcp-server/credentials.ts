@@ -16,19 +16,16 @@ import {
 import { ephemeralCredentialGrantManager } from "@/services/agent-runtime/ephemeral-credential-grants";
 import { resolveAgentRuntime } from "@/services/agent-runtime/pod-run";
 import {
-  createRuntimeCredentialDefinition,
+  CreateRuntimeCredentialBodySchema,
+  createRuntimeCredentialForCaller,
   deleteRuntimeCredentialDefinition,
-  getRuntimeCredentialUsage,
+  getRuntimeCredential,
   listRuntimeCredentialDefinitions,
   updateRuntimeCredentialDefinition,
 } from "@/services/agent-runtime/runtime-credentials";
 import { CredentialAccess } from "@/services/credential-access";
 import { ResourcePermissions } from "@/services/resource-permissions";
-import {
-  ApiError,
-  InsertRuntimeCredentialDefinitionSchema,
-  UpdateRuntimeCredentialDefinitionSchema,
-} from "@/types";
+import { ApiError, UpdateRuntimeCredentialDefinitionSchema } from "@/types";
 import { archestraMcpBranding } from "./branding";
 import {
   agentCredentialSetupUrl,
@@ -154,36 +151,34 @@ const registry = defineArchestraTools([
     schema: z.strictObject({ key: z.string() }),
     async handler({ args, context }) {
       const actor = requireActor(context);
-      const definition = (
-        await listRuntimeCredentialDefinitions({
+      try {
+        const { definition, usage } = await getRuntimeCredential({
           organizationId: actor.organizationId,
           userId: actorPrincipalUserId(actor),
-        })
-      ).find((item) => item.key === args.key);
-      if (!definition) return errorResult("Credential not found");
-      const usage = await getRuntimeCredentialUsage({
-        organizationId: actor.organizationId,
-        key: args.key,
-      });
-      return structuredSuccessResult({
-        ...credentialSummary(definition),
-        usage,
-      });
+          key: args.key,
+        });
+        return structuredSuccessResult({
+          ...credentialSummary(definition),
+          usage,
+        });
+      } catch (error) {
+        return credentialError(error, "reading the credential");
+      }
     },
   }),
   defineArchestraTool({
     shortName: "create_runtime_credential",
     title: "Create credential definition",
     description:
-      "Create credential metadata. Never request a secret in tool arguments. After creating a GitHub App definition, direct the person to connect its private key in the native credential dialog.",
-    schema: InsertRuntimeCredentialDefinitionSchema,
+      "Create credential metadata. Never request a secret in tool arguments. A credential only for you (allowPersonal true, allowOrganization false, no initialGrants) needs no permission; organization and shared credentials need credential:create.. After creating a GitHub App definition, direct the person to connect its private key in the native credential dialog.",
+    schema: CreateRuntimeCredentialBodySchema,
     async handler({ args, context }) {
       const actor = requireActor(context);
       try {
-        const created = await createRuntimeCredentialDefinition({
+        const created = await createRuntimeCredentialForCaller({
           organizationId: actor.organizationId,
           userId: actorPrincipalUserId(actor),
-          definition: args,
+          body: args,
         });
         return structuredSuccessResult({
           key: created.key,
@@ -191,7 +186,7 @@ const registry = defineArchestraTools([
           name: created.name,
         });
       } catch (error) {
-        return catchError(error, "creating the credential");
+        return credentialError(error, "creating the credential");
       }
     },
   }),

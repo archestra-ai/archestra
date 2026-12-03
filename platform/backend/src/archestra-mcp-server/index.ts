@@ -64,6 +64,10 @@ import {
 } from "./app-llm";
 import { toolEntries as appToolEntries, tools as appTools } from "./apps";
 import { captureToolAuditBefore, recordToolAudit } from "./audit";
+import {
+  toolEntries as auditLogToolEntries,
+  tools as auditLogTools,
+} from "./audit-logs";
 import { archestraMcpBranding } from "./branding";
 import { toolEntries as chatToolEntries, tools as chatTools } from "./chat";
 import {
@@ -77,6 +81,10 @@ import {
 } from "./delegation";
 import { isArchestraToolAvailableToAgent } from "./dynamic-tools";
 import {
+  toolEntries as environmentToolEntries,
+  tools as environmentTools,
+} from "./environments";
+import {
   type ArchestraRuntimeToolEntry,
   errorResult,
   formatZodError,
@@ -89,10 +97,22 @@ import {
   tools as identityTools,
 } from "./identity";
 import {
+  toolEntries as identityProviderToolEntries,
+  tools as identityProviderTools,
+} from "./identity-providers";
+import {
   toolEntries as knowledgeManagementToolEntries,
   tools as knowledgeManagementTools,
 } from "./knowledge-management";
 import { toolEntries as limitToolEntries, tools as limitTools } from "./limits";
+import {
+  toolEntries as llmModelToolEntries,
+  tools as llmModelTools,
+} from "./llm-models";
+import {
+  toolEntries as providerKeyToolEntries,
+  tools as providerKeyTools,
+} from "./llm-provider-keys";
 import { toolEntries as logToolEntries, tools as logTools } from "./logs";
 import {
   toolEntries as mcpGatewayToolEntries,
@@ -103,10 +123,30 @@ import {
   tools as mcpServerTools,
 } from "./mcp-servers";
 import {
+  toolEntries as memberToolEntries,
+  tools as memberTools,
+} from "./members";
+import {
+  toolEntries as modelPoolToolEntries,
+  tools as modelPoolTools,
+} from "./model-pools";
+import {
+  toolEntries as oauthClientToolEntries,
+  tools as oauthClientTools,
+} from "./oauth-clients";
+import {
   isOpenappaTool,
   toolEntries as openappaToolEntries,
   tools as openappaTools,
 } from "./openappa";
+import {
+  toolEntries as organizationSettingsToolEntries,
+  tools as organizationSettingsTools,
+} from "./organization-settings";
+import {
+  toolEntries as ownershipToolEntries,
+  tools as ownershipTools,
+} from "./ownership";
 import {
   toolEntries as pluginToolEntries,
   tools as pluginTools,
@@ -120,6 +160,7 @@ import {
   toolEntries as resourcePermissionToolEntries,
   tools as resourcePermissionTools,
 } from "./resource-permissions";
+import { toolEntries as roleToolEntries, tools as roleTools } from "./roles";
 import {
   repairEnvelopedToolArgs,
   toolEntries as runToolEntries,
@@ -137,6 +178,10 @@ import {
   toolEntries as searchToolEntries,
   tools as searchToolTools,
 } from "./search-tools";
+import {
+  toolEntries as serviceAccountToolEntries,
+  tools as serviceAccountTools,
+} from "./service-accounts";
 import { handleSkillDelegation } from "./skill-delegation";
 import { toolEntries as skillToolEntries, tools as skillTools } from "./skills";
 import { toolEntries as taskToolEntries, tools as taskTools } from "./tasks";
@@ -149,6 +194,10 @@ import {
 } from "./tool-assignment";
 import { toolDiscoverySteer } from "./tool-recovery-messages";
 import type { ArchestraContext } from "./types";
+import {
+  toolEntries as virtualKeyToolEntries,
+  tools as virtualKeyTools,
+} from "./virtual-keys";
 
 export { archestraMcpBranding } from "./branding";
 export {
@@ -209,8 +258,21 @@ function getToolEntries(): Partial<
       ...mcpServerToolEntries,
       ...teamToolEntries,
       ...resourcePermissionToolEntries,
+      ...ownershipToolEntries,
+      ...organizationSettingsToolEntries,
+      ...identityProviderToolEntries,
+      ...oauthClientToolEntries,
+      ...memberToolEntries,
+      ...roleToolEntries,
+      ...serviceAccountToolEntries,
       ...limitToolEntries,
+      ...auditLogToolEntries,
+      ...environmentToolEntries,
       ...logToolEntries,
+      ...llmModelToolEntries,
+      ...providerKeyToolEntries,
+      ...virtualKeyToolEntries,
+      ...modelPoolToolEntries,
       ...toolAssignmentToolEntries,
       ...knowledgeManagementToolEntries,
       ...chatToolEntries,
@@ -249,8 +311,21 @@ function getAllTools(): (typeof identityTools)[number][] {
       ...mcpServerTools,
       ...teamTools,
       ...resourcePermissionTools,
+      ...ownershipTools,
+      ...organizationSettingsTools,
+      ...identityProviderTools,
+      ...oauthClientTools,
+      ...memberTools,
+      ...roleTools,
+      ...serviceAccountTools,
       ...limitTools,
+      ...auditLogTools,
+      ...environmentTools,
       ...logTools,
+      ...llmModelTools,
+      ...providerKeyTools,
+      ...virtualKeyTools,
+      ...modelPoolTools,
       ...toolAssignmentTools,
       ...knowledgeManagementTools,
       ...chatTools,

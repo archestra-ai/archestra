@@ -28,7 +28,6 @@ import {
   ProjectAccessModel,
   ProjectModel,
 } from "@/models";
-import ResourcePermissionAccessModel from "@/models/resource-permission-access";
 import {
   BulkDeleteBodySchema,
   BulkIdsSchema,
@@ -62,6 +61,7 @@ import { agentRunReconciler } from "@/services/agent-runtime/reconciler";
 import {
   createAgentRunAccessChecker,
   mayAttachAgentRun,
+  mayReadAgentRunOutput,
 } from "@/services/agent-runtime/run-access";
 import {
   organizationAgentRuntimeTiers,
@@ -1160,24 +1160,13 @@ const agentRuntimeRoutes: FastifyPluginAsyncZod = async (fastify) => {
               organizationId: request.organizationId,
             })) ?? shared;
         }
-        // SPDX-SnippetBegin
-        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-        const explicitlyShared = await ResourcePermissionAccessModel.canRead({
-          organizationId: request.organizationId,
-          userId: request.user.id,
-          resource: "agentRun",
-          scope: request.params.taskId,
-        });
-        // SPDX-SnippetEnd
-        const sharedThroughProject = shared.projectId
-          ? await mayReadProjectSession({
-              projectId: shared.projectId,
-              organizationId: request.organizationId,
-              userId: request.user.id,
-            })
-          : false;
-        if (explicitlyShared || sharedThroughProject || canAttach) {
+        const readable =
+          canAttach ||
+          (await mayReadAgentRunOutput(
+            { taskId: request.params.taskId, projectId: shared.projectId },
+            { userId: request.user.id, organizationId: request.organizationId },
+          ));
+        if (readable) {
           return reply.send({
             ...shared,
             terminalRetained: agentRunReconciler.hasRetainedTerminal(
@@ -1854,32 +1843,6 @@ async function requireReadableProject(params: {
     throw new ApiError(404, "Project not found");
   }
   return project;
-}
-
-async function mayReadProjectSession(params: {
-  projectId: string;
-  organizationId: string;
-  userId: string;
-}): Promise<boolean> {
-  const project = await ProjectModel.findById(params.projectId);
-  if (
-    !project ||
-    !(await ProjectAccessModel.userCanAccessProject({
-      sessionAccess: true,
-      project,
-      userId: params.userId,
-      organizationId: params.organizationId,
-    }))
-  ) {
-    return false;
-  }
-  return ResourcePermissions.allows({
-    userId: params.userId,
-    organizationId: params.organizationId,
-    resource: "conversation",
-    scope: "*",
-    action: "read",
-  });
 }
 
 async function requireReadableAgentRuntime(

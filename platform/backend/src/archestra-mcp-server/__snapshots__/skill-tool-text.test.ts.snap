@@ -346,6 +346,29 @@ exports[`skill and sandbox tool text > archestra__delete_file 1`] = `
 }
 `;
 
+exports[`skill and sandbox tool text > archestra__delete_skill 1`] = `
+{
+  "description": "Delete a skill by its ID. It moves to the trash with its versions and files, where it can be restored. Requires delete access to the skill.",
+  "inputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "id": {
+        "format": "uuid",
+        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+        "type": "string",
+      },
+    },
+    "required": [
+      "id",
+    ],
+    "type": "object",
+  },
+  "name": "archestra__delete_skill",
+  "title": "Delete Skill",
+}
+`;
+
 exports[`skill and sandbox tool text > archestra__download_file 1`] = `
 {
   "description": "Copy a file that already exists at a path in the conversation's sandbox into the conversation's persistent files. Use this for anything on the sandbox's disk — a file run_command wrote (text or binary) or a staged attachment under /home/sandbox/attachments/ — its bytes are not returned to you, so you never read them back or re-type them. Pass \`overwrite: true\` to replace an existing same-named persistent file in place.",

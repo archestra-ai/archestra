@@ -404,8 +404,8 @@
     "searchText": "read OpenAPPA policy test files, .appa validation tests, guardrails policy tests version, configured directory, Git commit, git sync repository, review policy tests before proposing changes, list validation test suite"
   },
   "get_openappa_yell": {
-    "definitionHash": "0d6ea43017b0650b066c4539e21a3acd13f8bf9e43a4da58e486f6f21898272b",
-    "searchText": "get OpenAPPA yell report by id, read saved report details, view diagnostic message, originating user or service account, organization reports, inspect agent complaint feedback issue, lookup report author"
+    "definitionHash": "7ad04e7c26fea52b0cb041ccb4190a73660827f9024f52de41fde61933f3c472",
+    "searchText": "get OpenAPPA yell report by id, read saved report in full, view diagnostic message, originating user or service account, own session reports, organization reports, inspect agent complaint feedback issue, lookup report author"
   },
   "get_organization_settings": {
     "definitionHash": "f6cde5cf4272b6b6841fd7b83471d4c7e2d96edb512bf5af3b6efac2bb293c78",
@@ -540,8 +540,8 @@
     "searchText": "list external consults per session, OpenAPPA helper call log, debug failed annotator, refused call reason, outcome status filter timeout unreachable non_success, HTTP status, diagnostics raw response, role authority sanitizer context provider audience source, external name, pagination cursor, troubleshoot policy denial"
   },
   "list_openappa_yells": {
-    "definitionHash": "2d6825c33ba76db55405f7197e05735a40476b706a22be19b02ce816b53eb4ee",
-    "searchText": "list OpenAPPA yells alerts agent diagnostic reports, approval waived, block waived, break the glass policy override, filter resolved unresolved status, chat session, message text search, paginate cursor, review flagged tool calls, audit agent issues"
+    "definitionHash": "ce398de4f8a3dbf268d01305d478f70fc9e10cac38a1346c9a8c493b08ecd1a8",
+    "searchText": "list OpenAPPA yells agent diagnostic reports newest first, approval waived, block waived, break the glass policy override, repeated call count, filter resolved unresolved status, chat session, message text search, paginate cursor, review flagged tool calls, audit agent issues"
   },
   "list_peer_messages": {
     "definitionHash": "c9f4e5673f912a709ebeb1f74a349fa7c54c6490e56ea68b2fd198a87fdbd6f0",
@@ -556,7 +556,7 @@
     "searchText": "list projects search browse find project id by name or description, my projects, shared with me or team, organization-wide projects, filter by owner user, shared with role team user service account, admin access, discover accessible workspaces"
   },
   "list_roles": {
-    "definitionHash": "5e6d2d1d082c56e50bc573ce2f302328422f4056b5d8ffa0805bd06e76d298d0",
+    "definitionHash": "d1aedf792e18b9231b5911cca2d25b85ec475c02bf7653e2fe91e6b5af022346",
     "searchText": "list roles, predefined and custom roles, permissions per role, RBAC access control"
   },
   "list_runtime_credentials": {
@@ -852,8 +852,8 @@
     "searchText": "update edit existing usage limit quota, change limit value, rate limit requests tokens token cost budget, MCP server calls, tool calls, per model, reset cleanup interval hourly daily weekly monthly, hard block or soft enforcement, reason note, per-user spending cap"
   },
   "update_llm_model": {
-    "definitionHash": "9b284be5a9c28dc77102869db6b0c39ebf248148ebcf8899ed27719a3df909cf",
-    "searchText": "edit LLM model, custom prices per million tokens, context length, output length, modalities, embedding dimensions, Ollama parameters, hide model, labels, pricing"
+    "definitionHash": "adf043bd861ff833cc7fb5d6510a5ff9dae4c81a1cbea40d8f428d6b18aa1230",
+    "searchText": "edit LLM model settings, custom prices per million tokens, cache read write pricing, long context pricing, context length, output length, input output modalities, embedding dimensions, Ollama generation parameters temperature top_p top_k seed stop reasoning effort, hide model, labels"
   },
   "update_llm_provider_key": {
     "definitionHash": "c4dfa63b253bbf0fcaa3af88b2a937c1058b99ada24785870fbdc8323116d50d",

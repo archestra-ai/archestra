@@ -334,6 +334,8 @@ export function useChatSetupOptions(params: {
       modelId: activeModel.id,
       supportsReasoningEffort:
         activeModel.capabilities?.supportsReasoningEffort,
+      supportedReasoningEfforts:
+        activeModel.capabilities?.supportedReasoningEfforts,
     });
 
   // ---- actions

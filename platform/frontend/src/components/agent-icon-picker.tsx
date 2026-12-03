@@ -21,6 +21,7 @@ import {
   isAgentImageIcon,
   isBuiltInServiceIcon,
 } from "@/components/agent-icon.utils";
+import { FileDropZone } from "@/components/files/file-drop-zone";
 import Image from "@/components/image";
 import { Button } from "@/components/ui/button";
 import {
@@ -96,10 +97,7 @@ export function AgentIconPicker({
   );
 
   const handleFileUpload = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      const file = e.target.files?.[0];
-      // Reset input so same file can be selected again
-      e.target.value = "";
+    (file: File | undefined) => {
       if (!file) return;
 
       if (!file.type.startsWith("image/")) {
@@ -257,55 +255,65 @@ export function AgentIconPicker({
           >
             {open && <AgentEmojiPicker onEmojiSelect={handleEmojiSelect} />}
           </TabsContent>
-          <TabsContent value="upload" className="m-0 p-4">
-            <div className="flex flex-col items-center gap-3 py-6">
-              <div
-                className={cn(
-                  "flex h-16 w-16 items-center justify-center rounded-lg border-2 border-dashed",
-                  uploadError && "border-destructive",
-                )}
-              >
-                {value && isImage ? (
-                  <Image
-                    src={value}
-                    alt="Preview"
-                    width={48}
-                    height={48}
-                    className="rounded-md object-contain"
-                  />
-                ) : (
-                  <Upload className="h-6 w-6 text-muted-foreground" />
-                )}
-              </div>
-              {/* A refused file takes the hint's place, so nothing moves. */}
-              {uploadError ? (
-                <p
-                  role="alert"
-                  className="text-center text-sm font-medium text-destructive"
+          <TabsContent value="upload" className="m-0">
+            <FileDropZone
+              className="p-4"
+              onDropFiles={(files) => handleFileUpload(files[0])}
+            >
+              <div className="flex flex-col items-center gap-3 py-6">
+                <div
+                  className={cn(
+                    "flex h-16 w-16 items-center justify-center rounded-lg border-2 border-dashed",
+                    uploadError && "border-destructive",
+                  )}
                 >
-                  {uploadError}
-                </p>
-              ) : (
-                <p className="text-sm text-muted-foreground text-center">
-                  PNG, JPG, SVG or GIF. Max 512 KB.
-                </p>
-              )}
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => fileInputRef.current?.click()}
-              >
-                Choose image
-              </Button>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={handleFileUpload}
-              />
-            </div>
+                  {value && isImage ? (
+                    <Image
+                      src={value}
+                      alt="Preview"
+                      width={48}
+                      height={48}
+                      className="rounded-md object-contain"
+                    />
+                  ) : (
+                    <Upload className="h-6 w-6 text-muted-foreground" />
+                  )}
+                </div>
+                {/* A refused file takes the hint's place, so nothing moves. */}
+                {uploadError ? (
+                  <p
+                    role="alert"
+                    className="text-center text-sm font-medium text-destructive"
+                  >
+                    {uploadError}
+                  </p>
+                ) : (
+                  <p className="text-sm text-muted-foreground text-center">
+                    PNG, JPG, SVG or GIF. Max 512 KB.
+                  </p>
+                )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  Choose image
+                </Button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    // Reset input so same file can be selected again
+                    event.target.value = "";
+                    handleFileUpload(file);
+                  }}
+                />
+              </div>
+            </FileDropZone>
           </TabsContent>
         </Tabs>
       </PopoverContent>

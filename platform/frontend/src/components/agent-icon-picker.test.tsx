@@ -100,6 +100,49 @@ describe("AgentIconPicker", () => {
     );
   });
 
+  it("accepts dropped images through the same validation with a visible drag-over state", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(<AgentIconPicker value={null} onChange={onChange} />);
+    await user.click(screen.getByRole("button", { name: "Choose icon" }));
+    await user.click(await screen.findByRole("tab", { name: /upload/i }));
+    const dropArea = screen.getByText(
+      "PNG, JPG, SVG or GIF. Max 512 KB.",
+    ).parentElement;
+    if (!dropArea) throw new Error("The upload tab has no drop area");
+
+    fireEvent.dragEnter(dropArea, { dataTransfer: { types: ["Files"] } });
+    expect(screen.getByText("Drop files to upload")).toBeInTheDocument();
+    fireEvent.dragLeave(dropArea, { dataTransfer: { types: ["Files"] } });
+    expect(screen.queryByText("Drop files to upload")).not.toBeInTheDocument();
+
+    fireEvent.drop(dropArea, {
+      dataTransfer: {
+        types: ["Files"],
+        files: [new File(["not an image"], "icon.txt", { type: "text/plain" })],
+      },
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Not an image file.",
+    );
+    expect(onChange).not.toHaveBeenCalled();
+
+    fireEvent.drop(dropArea, {
+      dataTransfer: {
+        types: ["Files"],
+        files: [new File(["icon"], "icon.png", { type: "image/png" })],
+      },
+    });
+    await waitFor(() =>
+      expect(onChange).toHaveBeenCalledWith("data:image/png;base64,aWNvbg=="),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "Choose image" }),
+      ).not.toBeInTheDocument(),
+    );
+  });
+
   it("renders a built-in service logo value as its icon, not the raw token text", () => {
     render(
       <AgentIconPicker value="logo:github" onChange={vi.fn()} showLogos />,

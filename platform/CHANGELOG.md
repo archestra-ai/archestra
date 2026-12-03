@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.5.0-rc.49](https://github.com/archestra-ai/archestra/compare/platform-v1.5.0-rc.48...platform-v1.5.0-rc.49) (2026-12-03)
+
+
+### Features
+
+* **auto-routing:** decision models from Azure, Gemini, OpenAI and OpenRouter, synced as a decisions modality ([#11524](https://github.com/archestra-ai/archestra/issues/11524)) ([669853d](https://github.com/archestra-ai/archestra/commit/669853dc9c97bbf8abf57a4a794e601fce952922))
+* **chat:** reasoning effort for Azure AI Foundry and GitHub Copilot ([#11579](https://github.com/archestra-ai/archestra/issues/11579)) ([9638a70](https://github.com/archestra-ai/archestra/commit/9638a70189e7c434706dd6b6a7665333692621a2))
+* **guardrails:** pick the review summary model in Guardrails settings ([#11576](https://github.com/archestra-ai/archestra/issues/11576)) ([218f9af](https://github.com/archestra-ai/archestra/commit/218f9afbf95fd68df4ad5dbac145ab7383d1d1cf))
+* **mcp:** share each REST route's checks with its built-in tool, and add the missing admin tools ([#11518](https://github.com/archestra-ai/archestra/issues/11518)) ([9387634](https://github.com/archestra-ai/archestra/commit/93876347b7a06764c256f17474305e2149e7e58b))
+* **settings:** breadcrumbs on record pages, one-page New OAuth client and New role forms ([#11567](https://github.com/archestra-ai/archestra/issues/11567)) ([fdc17c5](https://github.com/archestra-ai/archestra/commit/fdc17c5fb19eeca18a4ac788b61bde11e47593e4))
+
+
+### Bug Fixes
+
+* **analytics:** report heartbeat entity counts without seeded defaults ([#11578](https://github.com/archestra-ai/archestra/issues/11578)) ([48e194d](https://github.com/archestra-ai/archestra/commit/48e194d1ced6273f5af2ba25d567768b61bcfb3d))
+* **backend:** answer conflicts and invalid clients instead of 500 on five request paths ([#11564](https://github.com/archestra-ai/archestra/issues/11564)) ([0c1eb97](https://github.com/archestra-ai/archestra/commit/0c1eb97664cbee16c3043955943c3c3936adb076))
+
+
+### Miscellaneous Chores
+
+* update agent runtime CLIs ([#11566](https://github.com/archestra-ai/archestra/issues/11566)) ([efb9ee3](https://github.com/archestra-ai/archestra/commit/efb9ee3fc992ce4e0924a87b121cca72d944b4b0))
+
 ## [1.5.0-rc.48](https://github.com/archestra-ai/archestra/compare/platform-v1.5.0-rc.47...platform-v1.5.0-rc.48) (2026-12-03)
 
 

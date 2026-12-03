@@ -5508,7 +5508,7 @@ export const listDevFeedbackChannels = <ThrowOnError extends boolean = false>(op
 export const getDevFeedbackComments = <ThrowOnError extends boolean = false>(options: Options<GetDevFeedbackCommentsData, ThrowOnError>) => (options.client ?? client).get<GetDevFeedbackCommentsResponses, GetDevFeedbackCommentsErrors, ThrowOnError>({ url: '/api/dev-feedback/comments', ...options });
 
 /**
- * Post a UI feedback comment, with a screenshot and optional clip, to the feedback Slack channel
+ * Post a UI feedback comment, with a screenshot and optional clip, to the feedback Slack channel, optionally handing it to the channel's agent
  *
  * Authentication:
  *

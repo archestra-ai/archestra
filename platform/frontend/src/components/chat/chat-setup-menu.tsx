@@ -1534,6 +1534,7 @@ function modelCapabilities(model: LlmModel) {
       provider: model.provider,
       modelId: model.id,
       supportsReasoningEffort: caps?.supportsReasoningEffort,
+      supportedReasoningEfforts: caps?.supportedReasoningEfforts,
     })
   )
     list.push({

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { Readable as NodeReadable } from "node:stream";
-import { followAgentCatalogImage } from "@archestra/shared";
+import { workspaceFollowsImage } from "@archestra/shared";
 import type * as k8s from "@kubernetes/client-node";
 import { PatchStrategy, setHeaderOptions } from "@kubernetes/client-node";
 import type WebSocket from "ws";
@@ -520,15 +520,17 @@ class AgentRuntimeManager {
     });
     let container = findAgentRuntimeContainer(sandbox);
     // A platform upgrade moves the maintained image tag under a retained
-    // workspace. Its old wrapper may no longer speak to this backend, so the
-    // next turn starts on the current image rather than refusing the workspace.
+    // workspace, and a release of an Agent's own image moves its tag or digest.
+    // The old wrapper may no longer speak to this backend, so the next turn
+    // starts on the current image rather than refusing the workspace.
     if (
       container &&
       container.image !== params.spec.image &&
-      followAgentCatalogImage({
-        image: container.image ?? "",
+      workspaceFollowsImage({
+        saved: container.image ?? "",
+        next: params.spec.image,
         catalogImages: config.agentRuntime.catalogImages,
-      }) === params.spec.image &&
+      }) &&
       Boolean(container.securityContext?.privileged) === params.spec.privileged
     ) {
       sandbox = await this.moveWorkspaceToImage({

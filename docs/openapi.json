@@ -224166,11 +224166,16 @@
                     "channelName": {
                       "nullable": true,
                       "type": "string"
+                    },
+                    "agentName": {
+                      "nullable": true,
+                      "type": "string"
                     }
                   },
                   "required": [
                     "configured",
-                    "channelName"
+                    "channelName",
+                    "agentName"
                   ],
                   "additionalProperties": false
                 }
@@ -224461,11 +224466,16 @@
                     "channelName": {
                       "nullable": true,
                       "type": "string"
+                    },
+                    "agentName": {
+                      "nullable": true,
+                      "type": "string"
                     }
                   },
                   "required": [
                     "configured",
-                    "channelName"
+                    "channelName",
+                    "agentName"
                   ],
                   "additionalProperties": false
                 }
@@ -225625,7 +225635,7 @@
         "tags": [
           "Dev Feedback"
         ],
-        "description": "Post a UI feedback comment, with a screenshot and optional clip, to the feedback Slack channel\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "description": "Post a UI feedback comment, with a screenshot and optional clip, to the feedback Slack channel, optionally handing it to the channel's agent\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
         "requestBody": {
           "required": true,
           "content": {
@@ -225718,6 +225728,9 @@
                       "mimeType",
                       "base64"
                     ]
+                  },
+                  "startAgentSession": {
+                    "type": "boolean"
                   }
                 },
                 "required": [

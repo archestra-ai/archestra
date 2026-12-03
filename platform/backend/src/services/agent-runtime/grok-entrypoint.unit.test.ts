@@ -930,6 +930,129 @@ describe("Grok Build LLM wire adapter", () => {
     }
   });
 
+  const quotaRefusal = (oversized = false) => ({
+    status: 429,
+    contentType: "application/json; charset=utf-8",
+    body: JSON.stringify({
+      error: {
+        message: "The gateway's usage allowance is exhausted.",
+        type: "archestra_throughput_error",
+        code: "archestra_quota_exceeded",
+        quota: {
+          entityType: "organization",
+          limitType: "tokens",
+          oversized,
+          retryAfter: oversized ? null : 1,
+        },
+      },
+    }),
+    headers: (oversized ? {} : { "retry-after": "1" }) as Record<
+      string,
+      string
+    >,
+  });
+  const completion = {
+    contentType: "application/json",
+    body: JSON.stringify({
+      id: "chatcmpl-1",
+      object: "chat.completion",
+      choices: [
+        {
+          index: 0,
+          message: { role: "assistant", content: "Done." },
+          finish_reason: "stop",
+        },
+      ],
+    }),
+  };
+  const ask = (port: number) =>
+    fetch(`http://127.0.0.1:${port}/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "grok-4.7",
+        messages: [{ role: "user", content: "Hi" }],
+      }),
+    });
+
+  test("waits out a quota the proxy refills and resends the request", async () => {
+    let calls = 0;
+    const upstream = await fakeUpstream(() =>
+      ++calls === 1 ? quotaRefusal() : completion,
+    );
+    const adapter = await startAdapter(upstream.url, GATEWAY_TOOLS);
+    try {
+      const response = await ask(adapter.port);
+      expect(response.status).toBe(200);
+      expect(
+        ((await response.json()) as { choices: { message: unknown }[] })
+          .choices[0].message,
+      ).toEqual({ role: "assistant", content: "Done." });
+      expect(upstream.requests).toHaveLength(2);
+      expect(upstream.requests[1].body).toEqual(upstream.requests[0].body);
+    } finally {
+      await adapter.stop();
+      upstream.close();
+    }
+  });
+
+  test("resends a request a draining replica turned away", async () => {
+    let calls = 0;
+    const upstream = await fakeUpstream(() =>
+      ++calls === 1
+        ? {
+            status: 503,
+            contentType: "application/json",
+            body: JSON.stringify({
+              error: { message: "Server is shutting down" },
+            }),
+            headers: { "retry-after": "1", connection: "close" },
+          }
+        : completion,
+    );
+    const adapter = await startAdapter(upstream.url, GATEWAY_TOOLS);
+    try {
+      const response = await ask(adapter.port);
+      expect(response.status).toBe(200);
+      expect(upstream.requests).toHaveLength(2);
+    } finally {
+      await adapter.stop();
+      upstream.close();
+    }
+  });
+
+  test("relays a request too large for any quota window at once", async () => {
+    const upstream = await fakeUpstream(() => quotaRefusal(true));
+    const adapter = await startAdapter(upstream.url, GATEWAY_TOOLS);
+    try {
+      const response = await ask(adapter.port);
+      expect(response.status).toBe(429);
+      expect(upstream.requests).toHaveLength(1);
+      expect(
+        ((await response.json()) as { error: { code: string } }).error.code,
+      ).toBe("archestra_quota_exceeded");
+    } finally {
+      await adapter.stop();
+      upstream.close();
+    }
+  });
+
+  test("relays the refusal once its retry budget is spent", async () => {
+    const upstream = await fakeUpstream(() => quotaRefusal());
+    const adapter = await startAdapter(upstream.url, GATEWAY_TOOLS, {
+      ARCHESTRA_GROK_LLM_RETRY_BUDGET_SECONDS: "0.5",
+    });
+    try {
+      const response = await ask(adapter.port);
+      expect(response.status).toBe(429);
+      expect(response.headers.get("retry-after")).toBe("1");
+      expect(upstream.requests).toHaveLength(1);
+    } finally {
+      await adapter.stop();
+      upstream.close();
+    }
+  });
+
   test("exits with the launcher that started it", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "archestra-grok-"));
     try {
@@ -1015,6 +1138,7 @@ async function fakeUpstream(
 async function startAdapter(
   upstreamUrl: string,
   tools: Record<string, unknown>[] | undefined,
+  env: Record<string, string> = {},
 ) {
   const root = await mkdtemp(path.join(tmpdir(), "archestra-grok-"));
   const catalog = path.join(root, "grok-gateway-tools.json");
@@ -1043,6 +1167,7 @@ async function startAdapter(
         ARCHESTRA_GROK_UPSTREAM_URL: upstreamUrl,
         ARCHESTRA_GROK_LLM_PORT_FILE: portFile,
         ARCHESTRA_GROK_GATEWAY_CATALOG: catalog,
+        ...env,
       },
       stdio: ["ignore", "ignore", "inherit"],
     },

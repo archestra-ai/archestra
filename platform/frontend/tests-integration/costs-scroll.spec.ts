@@ -1,4 +1,4 @@
-import { costStatisticsFor } from "../src/mocks/data/statistics";
+import { agentUsageFor, costStatisticsFor } from "../src/mocks/data/statistics";
 import { expect, test } from "./fixtures";
 
 test.use({ viewport: { width: 1400, height: 700 } });
@@ -76,11 +76,24 @@ test("range history preserves the mobile main scroller", async ({
   mswControl,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await mswControl.use({
-    method: "get",
-    url: "/api/statistics/costs",
-    body: costStatisticsFor(new URLSearchParams({ timeframe: "30d" })),
-  });
+  // Both history entries render the same data, so they lay out to the same
+  // height. The default mocks vary by range and by the clock: a tile whose
+  // figures wrap on one range but not the other moves the content above the
+  // scrolled-to point, and the browser's scroll anchoring then shifts
+  // scrollTop by that much (650 -> 661) on back or forward.
+  const thirtyDays = new URLSearchParams({ timeframe: "30d" });
+  await mswControl.registerMany([
+    {
+      method: "get",
+      url: "/api/statistics/costs",
+      body: costStatisticsFor(thirtyDays),
+    },
+    {
+      method: "get",
+      url: "/api/statistics/agent-usage",
+      body: agentUsageFor(thirtyDays),
+    },
+  ]);
   await page.goto("/llm/costs?timeframe=30d");
   await expect(page.getByRole("table")).toBeVisible();
   await page.getByRole("button", { name: "Last 30 days", exact: true }).click();

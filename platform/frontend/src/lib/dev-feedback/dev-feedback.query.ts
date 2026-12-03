@@ -16,7 +16,7 @@ export function useDevFeedbackSetup() {
     queryFn: async () => {
       const { data, error } = await archestraApiSdk.getDevFeedbackSetup();
       throwOnApiError(error, { toastOnError: false });
-      return data ?? { configured: false, channelName: null };
+      return data ?? { configured: false, channelName: null, agentName: null };
     },
   });
 }

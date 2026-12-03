@@ -24,6 +24,7 @@ import {
   isAgentImageIcon,
   isBuiltInServiceIcon,
 } from "@/components/agent-icon.utils";
+import { FileDropZone } from "@/components/files/file-drop-zone";
 import { Button } from "@/components/ui/button";
 import {
   Popover,
@@ -95,8 +96,7 @@ export function AgentIconPicker({
   );
 
   const handleFileUpload = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      const file = e.target.files?.[0];
+    (file: File | undefined) => {
       if (!file) return;
 
       if (!file.type.startsWith("image/")) {
@@ -116,9 +116,6 @@ export function AgentIconPicker({
         setOpen(false);
       };
       reader.readAsDataURL(file);
-
-      // Reset input so same file can be selected again
-      e.target.value = "";
     },
     [onChange],
   );
@@ -252,40 +249,50 @@ export function AgentIconPicker({
           >
             {open && <AgentEmojiPicker onEmojiSelect={handleEmojiSelect} />}
           </TabsContent>
-          <TabsContent value="upload" className="m-0 p-4">
-            <div className="flex flex-col items-center gap-3 py-6">
-              <div className="flex h-16 w-16 items-center justify-center rounded-lg border-2 border-dashed">
-                {value && isImage ? (
-                  <Image
-                    src={value}
-                    alt="Preview"
-                    width={48}
-                    height={48}
-                    className="rounded-md object-contain"
-                  />
-                ) : (
-                  <Upload className="h-6 w-6 text-muted-foreground" />
-                )}
+          <TabsContent value="upload" className="m-0">
+            <FileDropZone
+              className="p-4"
+              onDropFiles={(files) => handleFileUpload(files[0])}
+            >
+              <div className="flex flex-col items-center gap-3 py-6">
+                <div className="flex h-16 w-16 items-center justify-center rounded-lg border-2 border-dashed">
+                  {value && isImage ? (
+                    <Image
+                      src={value}
+                      alt="Preview"
+                      width={48}
+                      height={48}
+                      className="rounded-md object-contain"
+                    />
+                  ) : (
+                    <Upload className="h-6 w-6 text-muted-foreground" />
+                  )}
+                </div>
+                <p className="text-sm text-muted-foreground text-center">
+                  PNG, JPG, SVG or GIF. Max 512 KB.
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  Choose image
+                </Button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    // Reset input so same file can be selected again
+                    event.target.value = "";
+                    handleFileUpload(file);
+                  }}
+                />
               </div>
-              <p className="text-sm text-muted-foreground text-center">
-                PNG, JPG, SVG or GIF. Max 512 KB.
-              </p>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => fileInputRef.current?.click()}
-              >
-                Choose image
-              </Button>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={handleFileUpload}
-              />
-            </div>
+            </FileDropZone>
           </TabsContent>
         </Tabs>
       </PopoverContent>

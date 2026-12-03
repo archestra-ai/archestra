@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.4.44](https://github.com/archestra-ai/archestra/compare/platform-v1.4.43...platform-v1.4.44) (2026-12-03)
+
+
+### Bug Fixes
+
+* **backend:** answer conflicts and invalid clients instead of 500 on five request paths (backport re ([#11571](https://github.com/archestra-ai/archestra/issues/11571)) ([19867d5](https://github.com/archestra-ai/archestra/commit/19867d5a8b96f10c964d3c5b9e6956a826e5f202))
+* **proxy:** stop defaulting medium reasoning effort for Azure DeepSeek (backport release/1.4) ([#11577](https://github.com/archestra-ai/archestra/issues/11577)) ([8874f28](https://github.com/archestra-ai/archestra/commit/8874f2885e401771bfbba499e4bcf72ee2264e30))
+
 ## [1.4.43](https://github.com/archestra-ai/archestra/compare/platform-v1.4.42...platform-v1.4.43) (2026-12-03)
 
 

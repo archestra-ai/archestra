@@ -907,6 +907,35 @@ describe("team routes", () => {
       expect(response.json().error.message).toContain("already a member");
     });
 
+    test("answers 409, not 500, when the member is added by another request after the check", async ({
+      makeTeam,
+      makeUser,
+      makeMember,
+    }) => {
+      const team = await makeTeam(organizationId, adminUser.id);
+      const newMember = await makeUser({ email: "double-add@test.com" });
+      await makeMember(newMember.id, organizationId);
+
+      // A second request for the same member commits after this request's
+      // membership check, right before its insert.
+      const addMember = TeamModel.addMember.bind(TeamModel);
+      vi.spyOn(TeamModel, "addMember").mockImplementationOnce(
+        async (teamId, userId, role) => {
+          await addMember(teamId, userId, role);
+          return addMember(teamId, userId, role);
+        },
+      );
+
+      const response = await app.inject({
+        method: "POST",
+        url: `/api/teams/${team.id}/members`,
+        payload: { userId: newMember.id, role: "member" },
+      });
+
+      expect(response.statusCode).toBe(409);
+      expect(response.json().error.message).toContain("already a member");
+    });
+
     test("team admin member can add a member without organization-level team management", async ({
       makeTeam,
       makeUser,
@@ -1421,6 +1450,31 @@ describe("team routes", () => {
       expect(duplicateResponse.json().error.message).toContain(
         "already linked",
       );
+    });
+
+    test("answers 409, not 500, when the group is linked by another request after the check", async ({
+      makeTeam,
+    }) => {
+      const team = await makeTeam(organizationId, adminUser.id);
+
+      // A second request for the same link commits after this request's
+      // duplicate check, right before its insert.
+      const addExternalGroup = TeamModel.addExternalGroup.bind(TeamModel);
+      vi.spyOn(TeamModel, "addExternalGroup").mockImplementationOnce(
+        async (params) => {
+          await addExternalGroup(params);
+          return addExternalGroup(params);
+        },
+      );
+
+      const response = await app.inject({
+        method: "POST",
+        url: `/api/teams/${team.id}/external-groups`,
+        payload: { groupIdentifier: "platform-oncall" },
+      });
+
+      expect(response.statusCode).toBe(409);
+      expect(response.json().error.message).toContain("already linked");
     });
 
     test("normalizes group identifiers to lowercase", async ({ makeTeam }) => {

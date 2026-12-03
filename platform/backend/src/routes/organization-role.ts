@@ -7,7 +7,6 @@ import {
 } from "@archestra/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
-import { hasPermission } from "@/auth";
 import { OrganizationRoleModel } from "@/models";
 import {
   ApiError,
@@ -39,11 +38,7 @@ const organizationRoleRoutes: FastifyPluginAsyncZod = async (fastify) => {
         ),
       },
     },
-    async ({ organizationId, headers, query }, reply) => {
-      const { success: canManageRoles } = await hasPermission(
-        { ac: ["create"] },
-        headers,
-      );
+    async ({ organizationId, query }, reply) => {
       const { limit, offset, name } = query;
 
       const result = await OrganizationRoleModel.getAllPaginated({
@@ -51,7 +46,6 @@ const organizationRoleRoutes: FastifyPluginAsyncZod = async (fastify) => {
         limit,
         offset,
         name,
-        isAdmin: canManageRoles,
       });
 
       return reply.send({

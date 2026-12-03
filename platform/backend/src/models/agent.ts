@@ -10,6 +10,8 @@ import {
   MCP_SERVER_TOOL_NAME_SEPARATOR,
   normalizeSubagentLoadBalancingConfig,
   type PaginationQuery,
+  PERSONAL_CHAT_AGENT_DESCRIPTION,
+  PERSONAL_CHAT_AGENT_NAME,
   PERSONAL_MCP_GATEWAY_NAME,
   type PermissionSubject,
   PLAYWRIGHT_MCP_CATALOG_ID,
@@ -5196,10 +5198,10 @@ class AgentModel {
     const agent = await AgentModel.create(
       {
         organizationId,
-        name: "My Assistant",
+        name: PERSONAL_CHAT_AGENT_NAME,
         agentType: "agent",
         scope: "personal",
-        description: "Your personal chat assistant",
+        description: PERSONAL_CHAT_AGENT_DESCRIPTION,
         // Apply the organization default only on creation. Existing assistants
         // returned above keep their saved mode and assignments.
         accessAllTools,

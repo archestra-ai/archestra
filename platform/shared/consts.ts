@@ -69,6 +69,23 @@ export function isDefaultBrandedAppName(appName: string): boolean {
 export const PERSONAL_MCP_GATEWAY_NAME = "My Gateway";
 
 /**
+ * Name and description of the personal chat agent seeded for every member.
+ * The row has no seed marker column, so this pair is how seeded assistants are
+ * recognised elsewhere (e.g. the analytics heartbeat's user-created counts).
+ */
+export const PERSONAL_CHAT_AGENT_NAME = "My Assistant";
+export const PERSONAL_CHAT_AGENT_DESCRIPTION = "Your personal chat assistant";
+
+/** Catalog rows of the docs MCP servers a fresh community instance installs. */
+export const ARCHESTRA_DOCS_MCP_CATALOG_ID =
+  "00000000-0000-4000-8000-000000000003";
+export const OPENAPPA_DOCS_MCP_CATALOG_ID =
+  "00000000-0000-4000-8000-000000000004";
+
+/** Prefix of every demo app's `templateId` (see backend `DEFAULT_APPS`). */
+export const DEFAULT_APP_TEMPLATE_ID_PREFIX = "default-app:";
+
+/**
  * Prefix used for newly generated platform-managed tokens (team tokens, user
  * tokens, virtual API keys, API keys). Keep this branding-neutral.
  */

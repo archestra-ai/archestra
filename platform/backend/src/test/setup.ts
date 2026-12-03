@@ -227,6 +227,20 @@ beforeEach(async ({ task }) => {
   agentSandboxApi.reset();
   vi.spyOn(agentSandboxApi, "isInstalled", "get").mockReturnValue(false);
 
+  // The LLM proxy fetches the models.dev catalog the first time it sees a
+  // model, with a 30-second timeout, the same as a test's. A slow models.dev
+  // then fails whichever test in the worker first proxies a new model. Serve
+  // an empty catalog instead; a test that stubs models.dev with MSW clears the
+  // cache first. A file that mocks the client module may not export it.
+  const modelsDev = await import("../clients/models-dev-client.js").catch(
+    () => null,
+  );
+  try {
+    modelsDev?.modelsDevClient?.seedFetchCache?.({});
+  } catch {
+    // vi.mock factory without modelsDevClient
+  }
+
   if (
     pgliteClient &&
     databaseTouched &&

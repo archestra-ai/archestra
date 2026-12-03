@@ -41,3 +41,12 @@ Usage and client activity:
 - The **Adoption** page and its `/api/connected-clients/adoption` and `/adoption/usage` endpoints are removed. Use [`GET /api/statistics/agent-usage`](/docs/insights/usage#agents-sources-and-external-clients).
 - The **Client connections** log and its `/api/connected-clients/log` endpoint are removed. Connects and disconnects are in the audit log.
 - The `llmCost` permission is now [`usage`](/docs/reference/permissions#usage:read). Custom roles are updated for you; update automation that names `llmCost`.
+
+## Guardrails
+
+If you use Guardrails on v1.4.18 or later with Break the glass settings:
+
+- **If you used [`ARCHESTRA_OPENAPPA_SOFT_BLOCK_MODE=allow`](/docs/admin/deployment/configuration#ARCHESTRA_OPENAPPA_SOFT_BLOCK_MODE) (or Waive the block):** v1.5 no longer waives blocked calls. Switch **Guardrails mode** to **Observe** under **Settings → Guardrails** once the upgrade finishes.
+- **If you sent `X-Archestra-Unattended`:** this header is removed. Only [Agent Runtime](/docs/agents/runtime) runs count as unattended.
+- **Rolling upgrade:** wait until all replicas run v1.5 before changing Guardrails settings. If [`ARCHESTRA_OPENAPPA_HUMAN_APPROVAL_MODE`](/docs/admin/deployment/configuration#ARCHESTRA_OPENAPPA_HUMAN_APPROVAL_MODE) is `unattended` or `everywhere`, upgrade all replicas at once (for example `archestra.deploymentStrategy.type: Recreate`).
+- **Rolling back to v1.4:** switch **Guardrails mode** off **Observe** first, because v1.4 treats `observe` as waiving every block. Start new sessions after rolling back.

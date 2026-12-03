@@ -435,9 +435,14 @@ async function assertValidDecisionModel(
       `The decision model's key "${key.name}" is not shared with the whole organization.`,
     );
   }
-  const offered = await LlmProviderApiKeyModelLinkModel.findDecisionModelIds(
+  const synced = await LlmProviderApiKeyModelLinkModel.findDecisionModelIds(
     key.id,
   );
+  // Jev's catalog is fixed, so a Jev key offers it before its first sync.
+  const offered =
+    key.provider === "jev"
+      ? [...new Set([...JEV_MODELS.map((jev) => jev.id), ...synced])]
+      : synced;
   if (offered.length === 0) {
     throw new ApiError(
       400,

@@ -24,7 +24,7 @@ describe("POST /api/rooms/join", () => {
       })
     ).json().rooms;
 
-  test("the invite code makes its holder a member, and the join is audited", async () => {
+  test("the invite code makes its holder a member, and nothing is audited", async () => {
     const room = await createRoom();
     expect((await ctx.post(ctx.bob, room.id, { body: "hi" })).statusCode).toBe(
       404,
@@ -46,26 +46,14 @@ describe("POST /api/rooms/join", () => {
     );
     expect(await rooms(ctx.bob)).toEqual([joined.json()]);
 
+    // Rooms are not audited.
     await drainBackgroundWork();
     const audit = await AuditLogModel.findPaginated({
       organizationId: ctx.organizationId,
-      resourceId: room.id,
       limit: 10,
       offset: 0,
     });
-    expect(audit.data).toContainEqual(
-      expect.objectContaining({
-        action: "room.updated",
-        outcome: "success",
-        resourceType: "room",
-        actorId: ctx.bob.id,
-        after: expect.objectContaining({
-          members: [ctx.alice.email, ctx.bob.email].sort(),
-        }),
-      }),
-    );
-    // The log is read by people who are not members: it never holds the code.
-    expect(JSON.stringify(audit.data)).not.toContain(room.inviteCode);
+    expect(audit.data).toEqual([]);
   });
 
   test("joining again changes nothing", async () => {

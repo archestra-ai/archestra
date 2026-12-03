@@ -197,9 +197,6 @@ export const ACTION_LABEL: Record<AuditEventName, string> & {
   "project.bulk_deleted": "Projects bulk deleted",
   "project.restored": "Project restored",
   "project.purged": "Project permanently deleted",
-  // Room
-  "room.created": "Room created",
-  "room.updated": "Room updated",
   // Role
   "role.created": "Role created",
   "role.updated": "Role updated",

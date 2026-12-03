@@ -114,46 +114,6 @@ class RoomModel {
       )
       .orderBy(asc(schema.roomsTable.name));
   }
-
-  /**
-   * The room and who is in it, so a new member shows as a diff. Without the
-   * invite code: the audit log is read by people who are not members.
-   */
-  static async findByIdForAudit(
-    id: string,
-    organizationId: string,
-  ): Promise<Record<string, unknown> | null> {
-    const [room] = await db
-      .select({
-        id: schema.roomsTable.id,
-        name: schema.roomsTable.name,
-        topic: schema.roomsTable.topic,
-        intro: schema.roomsTable.intro,
-        remindEvery: schema.roomsTable.remindEvery,
-        organizationId: schema.roomsTable.organizationId,
-        createdBy: schema.roomsTable.createdBy,
-      })
-      .from(schema.roomsTable)
-      .where(
-        and(
-          eq(schema.roomsTable.id, id),
-          eq(schema.roomsTable.organizationId, organizationId),
-        ),
-      )
-      .limit(1);
-    if (!room) return null;
-
-    const members = await db
-      .select({ email: schema.usersTable.email })
-      .from(schema.roomMembersTable)
-      .innerJoin(
-        schema.usersTable,
-        eq(schema.usersTable.id, schema.roomMembersTable.userId),
-      )
-      .where(eq(schema.roomMembersTable.roomId, id))
-      .orderBy(asc(schema.usersTable.email));
-    return { ...room, members: members.map((member) => member.email) };
-  }
 }
 
 export default RoomModel;

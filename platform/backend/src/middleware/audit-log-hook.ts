@@ -398,9 +398,10 @@ const AUDIT_DENYLIST: readonly AuditDenylistEntry[] = [
   // project.deleted by walk-up and log an empty diff.
   { kind: "route", value: "/api/projects/:id/pin" },
   { kind: "route", value: "/api/projects/:id/instructions" },
-  // Room feed traffic: messages, their asks and files are high-volume
-  // content (audited:false in AUDIT_DECISIONS). Without these the file PUT
-  // would inherit room.updated from /api/rooms/:roomId by walk-up.
+  // Rooms are not audited (audited:false in AUDIT_DECISIONS).
+  { kind: "route", value: "/api/rooms" },
+  { kind: "route", value: "/api/rooms/join" },
+  { kind: "route", value: "/api/rooms/:roomId" },
   { kind: "route", value: "/api/rooms/:roomId/messages" },
   { kind: "route", value: "/api/rooms/:roomId/messages/:seq/close" },
   { kind: "route", value: "/api/rooms/:roomId/files" },

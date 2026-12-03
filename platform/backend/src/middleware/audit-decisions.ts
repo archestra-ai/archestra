@@ -39,7 +39,6 @@ import OrganizationRoleModel from "@/models/organization-role";
 import PluginModel from "@/models/plugin";
 import ProjectModel from "@/models/project";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
-import RoomModel from "@/models/room";
 import RuntimeCredentialDefinitionModel from "@/models/runtime-credential-definition";
 import ScheduleTriggerModel from "@/models/schedule-trigger";
 import ServiceAccountModel from "@/models/service-account";
@@ -152,10 +151,14 @@ export const AUDIT_DECISIONS = {
     audited: true,
     model: ResourcePermissionPolicyModel,
   },
-  roomsTable: { audited: true, model: RoomModel },
+  roomsTable: {
+    audited: false,
+    reason:
+      "internal rooms, off unless the deployment turns them on; not configuration",
+  },
   roomMembersTable: {
     audited: false,
-    reason: "join: room × user; joining a room is audited via the room",
+    reason: "join: room × user; rooms are not audited",
   },
   roomMessagesTable: {
     audited: false,

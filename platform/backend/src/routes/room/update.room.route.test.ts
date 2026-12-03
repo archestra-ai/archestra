@@ -23,7 +23,7 @@ describe("PATCH /api/rooms/:roomId", () => {
       })
     ).json().rooms;
 
-  test("any member changes the topic, intro and reminder interval, and it is audited", async () => {
+  test("any member changes the topic, intro and reminder interval, and nothing is audited", async () => {
     const roomId = await ctx.makeRoom({ withBob: true });
 
     const first = await update(ctx.bob, roomId, {
@@ -45,27 +45,14 @@ describe("PATCH /api/rooms/:roomId", () => {
     expect(second.json()).toEqual({ ...first.json(), remindEvery: 20 });
     expect(await rooms(ctx.alice)).toEqual([second.json()]);
 
+    // Rooms are not audited.
     await drainBackgroundWork();
     const audit = await AuditLogModel.findPaginated({
       organizationId: ctx.organizationId,
-      resourceId: roomId,
-      actorId: ctx.bob.id,
       limit: 10,
       offset: 0,
     });
-    // Bob's join is in the log too; this is about his change.
-    expect(audit.data.filter((row) => row.httpMethod === "PATCH")).toEqual([
-      expect.objectContaining({
-        action: "room.updated",
-        outcome: "success",
-        resourceType: "room",
-        before: expect.objectContaining({ topic: "", intro: "" }),
-        after: expect.objectContaining({
-          topic: "Checkout redesign",
-          intro: "Read docs/checkout.md first.",
-        }),
-      }),
-    ]);
+    expect(audit.data).toEqual([]);
   });
 
   test("refuses values out of bounds and changes nothing", async () => {

@@ -82,7 +82,7 @@ const AREAS: (AuditEventArea & { entries: EntrySpec[] })[] = [
     key: "projects",
     label: "Projects & apps",
     icon: FolderKanban,
-    entries: [["project", "scheduleTrigger"], "app", "room"],
+    entries: [["project", "scheduleTrigger"], "app"],
   },
   {
     key: "agents",
@@ -318,7 +318,6 @@ const RESOURCE_ICONS: Record<string, LucideIcon> = {
   project: FolderKanban,
   resourcePermissions: LockKeyhole,
   role: Shield,
-  room: MessageSquare,
   scheduleTrigger: CalendarClock,
   serviceAccount: Bot,
   serviceAccountFederatedCredential: Fingerprint,

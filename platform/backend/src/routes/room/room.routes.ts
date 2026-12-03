@@ -20,6 +20,8 @@ import {
 } from "@/types/room";
 
 const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
+  // Internal: every route is hidden from the API reference (`hide`), so the
+  // generated client has no functions for them.
   // Every handler 404s unless the deployment turns rooms on, so the routes
   // are inert in the shipped product. onRequest, so a disabled deployment
   // answers before authentication and never parses an upload body.
@@ -48,6 +50,7 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
     {
       schema: {
         operationId: RouteId.CreateRoom,
+        hide: true,
         description:
           "Create a room. The caller becomes its first member. Fails with 409 when the organization already has a room of that name.",
         tags: ["Rooms"],
@@ -69,6 +72,7 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
     {
       schema: {
         operationId: RouteId.GetRooms,
+        hide: true,
         description:
           "List the rooms the caller is a member of, and who the caller is",
         tags: ["Rooms"],
@@ -91,6 +95,7 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
     {
       schema: {
         operationId: RouteId.JoinRoom,
+        hide: true,
         description:
           "Become a member of the room an invite code opens. Joining again changes nothing. Fails with 404 when the organization has no room with that code.",
         tags: ["Rooms"],
@@ -112,6 +117,7 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
     {
       schema: {
         operationId: RouteId.GetRoomsWaiting,
+        hide: true,
         description:
           "List the messages still waiting for the caller, across the rooms the caller is a member of",
         tags: ["Rooms"],
@@ -127,6 +133,7 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
     {
       schema: {
         operationId: RouteId.UpdateRoom,
+        hide: true,
         description:
           "Change a room's topic, intro or reminder interval. Any member of the room may.",
         tags: ["Rooms"],
@@ -150,6 +157,7 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
     {
       schema: {
         operationId: RouteId.PostRoomMessage,
+        hide: true,
         description:
           "Post a message to a room. A retry with the same clientRequestId and the same content returns the first message; the same id with other content fails with 409.",
         tags: ["Rooms"],
@@ -173,6 +181,7 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
     {
       schema: {
         operationId: RouteId.GetRoomMessages,
+        hide: true,
         description:
           "Read a room's messages after a sequence number, oldest first, with the sequence number of its last message",
         tags: ["Rooms"],
@@ -196,6 +205,7 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
     {
       schema: {
         operationId: RouteId.CloseRoomMessageAsk,
+        hide: true,
         description:
           "Close the ask of a message. Only the member the message waits for may.",
         tags: ["Rooms"],
@@ -221,6 +231,7 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
       bodyLimit: config.rooms.maxFileBytes,
       schema: {
         operationId: RouteId.UploadRoomFile,
+        hide: true,
         description:
           "Upload a file to a room as raw bytes (Content-Type: application/octet-stream), for a message to attach. A retry with the same clientRequestId returns the first file.",
         tags: ["Rooms"],
@@ -253,6 +264,7 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
     {
       schema: {
         operationId: RouteId.GetRoomFile,
+        hide: true,
         description:
           "Download a room file. Until a message attaches it, only its uploader can.",
         tags: ["Rooms"],

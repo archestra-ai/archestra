@@ -38,18 +38,14 @@ describe("POST /api/rooms/:roomId/messages", () => {
     });
     expect(second.json()).toMatchObject({ seq: 2, userName: "Bob" });
 
-    // Messages are feed content, not configuration: the audit log holds the
-    // room's creation and its new member, and nothing for the two posts.
+    // Rooms are not audited.
     await drainBackgroundWork();
     const audit = await AuditLogModel.findPaginated({
       organizationId: ctx.organizationId,
       limit: 10,
       offset: 0,
     });
-    expect(audit.data.map((row) => row.action).sort()).toEqual([
-      "room.created",
-      "room.updated",
-    ]);
+    expect(audit.data).toEqual([]);
   });
 
   test("a non-member, a missing room and another organization's user get the same 404", async ({

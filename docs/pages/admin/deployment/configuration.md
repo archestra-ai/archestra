@@ -1334,18 +1334,6 @@ A change of [`ARCHESTRA_FILE_STORAGE_PROVIDER`](/docs/admin/deployment/configura
   - Example: `archestra-prod/`
   - To share one bucket between instances, give each its own prefix.
 
-## Rooms
-
-A room is a feed of messages and files that coding sessions of several people share. A client on each person's machine reads and posts through `/api/rooms` with that person's API key. Only members of a room can read it, post to it, or fetch its files. There is no page for rooms in the app.
-
-- **`ARCHESTRA_ROOMS_ENABLED`** - Turns on the rooms API.
-  - Default: `false`
-  - While it is off, every `/api/rooms` route answers 404.
-
-- **`ARCHESTRA_ROOMS_MAX_FILE_BYTES`** - Largest single file you can upload to a room.
-  - Default: `26214400` (25 MiB)
-  - Room files are stored in PostgreSQL.
-
 ## Skills Marketplace
 
 - **`ARCHESTRA_GIT_BINARY_PATH`** - Path to the `git` binary that serves marketplace clones.

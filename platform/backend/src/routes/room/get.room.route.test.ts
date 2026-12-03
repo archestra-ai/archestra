@@ -118,21 +118,13 @@ describe("GET /api/rooms", () => {
     });
     expect(stranger.statusCode).toBe(401);
 
-    // Of all that, the audit log holds the room, its new topic and the
-    // join, by the key's owner; the message, its ask, the close and the
-    // file are feed traffic.
+    // Rooms are not audited.
     await drainBackgroundWork();
     const audit = await AuditLogModel.findPaginated({
       organizationId: ctx.organizationId,
-      limit: 20,
+      limit: 10,
       offset: 0,
     });
-    expect(
-      audit.data.map((row) => [row.action, row.actorType, row.actorId]).sort(),
-    ).toEqual([
-      ["room.created", "api_key", ctx.bob.id],
-      ["room.updated", "api_key", ctx.bob.id],
-      ["room.updated", "api_key", ctx.bob.id],
-    ]);
+    expect(audit.data).toEqual([]);
   });
 });

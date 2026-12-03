@@ -14,7 +14,7 @@ describe("POST /api/rooms", () => {
       payload: { name },
     });
 
-  test("creates a room whose creator is a member, and audits it", async () => {
+  test("creates a room whose creator is a member, and nothing is audited", async () => {
     const response = await create(ctx.alice, "design");
 
     expect(response.statusCode, response.body).toBe(200);
@@ -36,26 +36,14 @@ describe("POST /api/rooms", () => {
       (await ctx.post(ctx.bob, room.id, { body: "hello" })).statusCode,
     ).toBe(404);
 
+    // Rooms are not audited.
     await drainBackgroundWork();
     const audit = await AuditLogModel.findPaginated({
       organizationId: ctx.organizationId,
-      resourceId: room.id,
       limit: 10,
       offset: 0,
     });
-    expect(audit.data).toEqual([
-      expect.objectContaining({
-        action: "room.created",
-        outcome: "success",
-        resourceType: "room",
-        actorId: ctx.alice.id,
-        before: null,
-        after: expect.objectContaining({
-          name: "design",
-          members: [ctx.alice.email],
-        }),
-      }),
-    ]);
+    expect(audit.data).toEqual([]);
   });
 
   test("takes a topic, an intro and a reminder interval, within bounds", async () => {

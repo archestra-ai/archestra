@@ -88,29 +88,22 @@ On every startup Archestra verifies the configured key against previously encryp
 
 Configure an organization escrow public key so designated key holders can recover [encrypted chats](/docs/chat#encrypted-chats) if local browser storage is lost.
 
-Setting [`ARCHESTRA_ENCRYPTED_CHAT_ESCROW_PUBLIC_KEY`](/docs/admin/deployment/configuration#ARCHESTRA_ENCRYPTED_CHAT_ESCROW_PUBLIC_KEY) enables encrypted chats across your organization. When enabled, the browser generates an AES key per chat, and Archestra encrypts that key with your escrow public key before storing the conversation.
+Setting [`ARCHESTRA_ENCRYPTED_CHAT_ESCROW_PUBLIC_KEY`](/docs/admin/deployment/configuration#ARCHESTRA_ENCRYPTED_CHAT_ESCROW_PUBLIC_KEY) enables encrypted chats across your organization. The browser generates an AES key per chat, and Archestra encrypts that key with your escrow public key before storing the conversation.
 
-Use an **ML-KEM-1024** key. The wrapped chat keys sit in your database, and anyone who copies it today could open RSA-wrapped keys once quantum computers are large enough. ML-KEM-1024 is the quantum-resistant key exchange from NIST FIPS 203, and the one the NSA's CNSA 2.0 suite requires. With OpenSSL 3.5 or later:
+Use an ML-KEM-1024 key. It is quantum-resistant, so a copy of your database taken today stays closed later. RSA keys of at least 2048 bits still work. With OpenSSL 3.5 or later:
 
 ```bash
 openssl genpkey -algorithm ML-KEM-1024 -out escrow-private.pem
 openssl pkey -in escrow-private.pem -pubout | base64
 ```
 
-Set the base64 output as the variable, and give `escrow-private.pem` to your recovery operators. RSA public keys of at least 2048 bits still work, so existing deployments keep running unchanged.
-
-To move from RSA to ML-KEM-1024, set the new public key. Only chats created afterwards use it, and older chats still need the RSA private key, as [rotating the escrow key](/docs/admin/deployment/secret-rotation#encrypted-chat-escrow-key) describes.
+A new key applies only to chats created after the change. See [rotating the escrow key](/docs/admin/deployment/secret-rotation#encrypted-chat-escrow-key).
 
 ## Recovering an Encrypted Chat
 
 Recovery requires the escrow **private key** and direct database access, outside Archestra. Keep that key with designated recovery operators and test your organization's recovery process before enabling encrypted chats. Archestra has no in-app recovery workflow. Content that was redacted before storage cannot be recovered.
 
-Each conversation stores its wrapped key in `encrypted_chat_escrow`. Its `alg` field tells you how to open it, and `escrowKeyFingerprint` tells you which private key to use:
+Each conversation's `encrypted_chat_escrow` column names the key it used (`escrowKeyFingerprint`) and how its chat key is wrapped (`alg`):
 
-- `RSA-OAEP-256` (`v: 1`): decrypt `wrappedDek` with RSA-OAEP and SHA-256.
-- `ML-KEM-1024+HKDF-SHA384+A256GCM` (`v: 2`):
-  1. Decapsulate `kemCiphertext` with the ML-KEM-1024 private key to get a shared secret.
-  2. Derive a 32-byte key from it with HKDF-SHA-384, using an empty salt and the info string `archestra encrypted-chat escrow v2 ` followed by `escrowKeyFingerprint`.
-  3. Decrypt `wrappedDek` with AES-256-GCM, using that key, `iv` and `tag`.
-
-All binary fields are base64. The result is the chat's AES key.
+- `RSA-OAEP-256`: decrypt `wrappedDek` with RSA-OAEP and SHA-256.
+- `ML-KEM-1024+HKDF-SHA384+A256GCM`: decapsulate `kemCiphertext`, derive a 32-byte key with HKDF-SHA-384 (empty salt, info `archestra encrypted-chat escrow v2 <escrowKeyFingerprint>`), then decrypt `wrappedDek` with AES-256-GCM using `iv` and `tag`.

@@ -3,8 +3,8 @@
   "@id": "https://github.com/archestra-ai/archestra/blob/main/vex/openvex.json",
   "author": "Archestra (https://archestra.ai)",
   "role": "Document Creator",
-  "timestamp": "2026-12-02T15:04:31Z",
-  "version": 297,
+  "timestamp": "2026-12-03T03:20:19Z",
+  "version": 310,
   "statements": [
     {
       "vulnerability": {
@@ -7393,6 +7393,25 @@
       },
       "products": [
         {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.21"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-03T03:20:19Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.21 only as a dependency of OpenClaw 2026.7.1-2, which loads it for three jobs: extracting an archive it is about to install and run (a plugin package, a download named in a skill's install spec, or an fd or ripgrep release from GitHub), listing a backup archive in openclaw backup verify, and writing a backup from its own state files. OpenClaw's extraction calls tar.x() with strict: true and checks each entry's path, type and size in onReadEntry, aborting at the first Link or SymbolicLink entry or at a path that is absolute or leaves the destination; it never restores a backup. tar cuts a name at its first NUL with a regular expression that stops at a line terminator, so a name such as a\\0\\n\\0b keeps a NUL, Node.js refuses the path, and the extracting process ends on an uncaught exception. A gzip archive with that name as a GNU long name or a PAX path ends plain tar.x() and OpenClaw's extraction alike, with exit code 1, before anything is written for that entry. The process that ends is the OpenClaw process installing that archive's content. Whoever can supply the archive already supplies code OpenClaw is about to run, so ending the install gives them nothing. backup verify only lists entries and lists this archive without error."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140234"
+      },
+      "products": [
+        {
           "@id": "pkg:oci/agent-opencode",
           "subcomponents": [
             {
@@ -7576,6 +7595,25 @@
       "timestamp": "2026-12-02T12:47:39Z",
       "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
       "impact_statement": "The image ships tar 7.5.22 inside npm 11.21.1, inside the npm 12.2.1 that OpenClaw depends on, inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it, and as a dependency that OpenClaw declares and never loads. tar splits PAX records on newlines, so a value with a newline can forge the path or size of an entry. With this npm a forged path is applied and stays inside the package's own directory: `..` is rejected (TAR_ENTRY_ERROR), an absolute path is made relative, and pacote strips the first component. The package's author already controls every file in that directory, and nothing in the image inspects a tarball's entries with another tar implementation before npm extracts it, so this gives an attacker nothing they could not put in the tarball directly."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140235"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.21"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-03T03:20:19Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.21 only as a dependency of OpenClaw 2026.7.1-2, which loads it for three jobs: extracting an archive it is about to install and run (a plugin package, a download named in a skill's install spec, or an fd or ripgrep release from GitHub), listing a backup archive in openclaw backup verify, and writing a backup from its own state files. OpenClaw's extraction calls tar.x() with strict: true and checks each entry's path, type and size in onReadEntry, aborting at the first Link or SymbolicLink entry or at a path that is absolute or leaves the destination; it never restores a backup. tar splits PAX records on newlines, so a value with a newline can forge the path or size of an entry. OpenClaw's onReadEntry check sees the same forged path that tar writes: a forged ../../escaped or /tmp/escaped-abs aborts the extraction with nothing written, and any other forged path lands inside the destination, where the archive's author already controls every file. Nothing in the image inspects an archive with another tar implementation before OpenClaw extracts it, so a forged record gives an attacker nothing they could not put in the archive directly."
     },
     {
       "vulnerability": {
@@ -7773,6 +7811,25 @@
       },
       "products": [
         {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.21"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-03T03:20:19Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.21 only as a dependency of OpenClaw 2026.7.1-2, which loads it for three jobs: extracting an archive it is about to install and run (a plugin package, a download named in a skill's install spec, or an fd or ripgrep release from GitHub), listing a backup archive in openclaw backup verify, and writing a backup from its own state files. OpenClaw's extraction calls tar.x() with strict: true and checks each entry's path, type and size in onReadEntry, aborting at the first Link or SymbolicLink entry or at a path that is absolute or leaves the destination; it never restores a backup. tar applies a PAX size to GNU and PAX meta entries, so it can frame an archive differently from other tar tools and buffer a meta entry larger than its limit. OpenClaw's checks run on tar's own parse, so there is no second view of the archive to differ from. Buffering costs time that grows with the square of the meta entry's size: GNU long names of 16, 32 and 64 MiB took 0.6, 2.3 and 8.6 seconds, and OpenClaw refuses archives over 256 MiB, which bounds the stall at about two minutes. Only the install of the archive's own content is delayed or fails. The re-packing route needs tar.c() with an @archive argument or Pack.add() of read entries; OpenClaw's backup create passes only absolute paths of its own state files."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140236"
+      },
+      "products": [
+        {
           "@id": "pkg:oci/agent-opencode",
           "subcomponents": [
             {
@@ -7956,6 +8013,25 @@
       "timestamp": "2026-12-02T12:47:39Z",
       "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
       "impact_statement": "The image ships tar 7.5.22 inside npm 11.21.1, inside the npm 12.2.1 that OpenClaw depends on, inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it, and as a dependency that OpenClaw declares and never loads. tar splits PAX records on newlines, so a value with a newline can forge the path of an entry. The reported route to code execution needs Windows, where tar turns the backslash of a forged `x\\package.json` into a separator; the image is Linux, where a package tarball with that record installs with its own package.json unchanged. Any other forged path stays inside the package's own directory: `..` is rejected and an absolute path is made relative. The package's author already controls every file in that directory, and nothing in the image inspects a tarball's entries with another tar implementation before npm extracts it, so this gives an attacker nothing they could not put in the tarball directly."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140238"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.21"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-03T03:20:19Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.21 only as a dependency of OpenClaw 2026.7.1-2, which loads it for three jobs: extracting an archive it is about to install and run (a plugin package, a download named in a skill's install spec, or an fd or ripgrep release from GitHub), listing a backup archive in openclaw backup verify, and writing a backup from its own state files. OpenClaw's extraction calls tar.x() with strict: true and checks each entry's path, type and size in onReadEntry, aborting at the first Link or SymbolicLink entry or at a path that is absolute or leaves the destination; it never restores a backup. tar splits PAX records on newlines, so a value with a newline can forge the path of an entry. The reported route to code execution needs Windows, where tar turns the backslash of a forged x\\package.json into a separator; the image is Linux, where OpenClaw's extraction writes that entry as one file named x\\package.json inside the destination. A forged .. or absolute path aborts the extraction. The archive's author already controls every file in the destination, so this gives an attacker nothing they could not put in the archive directly."
     },
     {
       "vulnerability": {
@@ -8153,6 +8229,25 @@
       },
       "products": [
         {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.21"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-03T03:20:19Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.21 only as a dependency of OpenClaw 2026.7.1-2, which loads it for three jobs: extracting an archive it is about to install and run (a plugin package, a download named in a skill's install spec, or an fd or ripgrep release from GitHub), listing a backup archive in openclaw backup verify, and writing a backup from its own state files. OpenClaw's extraction calls tar.x() with strict: true and checks each entry's path, type and size in onReadEntry, aborting at the first Link or SymbolicLink entry or at a path that is absolute or leaves the destination; it never restores a backup. The advisory affects code that takes entry.linkpath from tar.Parser or tar.list() and acts on it; tar's own extraction rejects the injected value. OpenClaw's extraction reads only path, type and size: an archive whose global PAX header sets linkpath to ../../../etc/passwd aborts with TAR_ENTRY_ERROR (linkpath escapes extraction directory) and writes nothing. The one reader of linkpath is openclaw backup verify, which lists the user's own backup archive and checks that hard link targets stay inside it; it writes nothing, and OpenClaw has no command that restores a backup."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140239"
+      },
+      "products": [
+        {
           "@id": "pkg:oci/agent-opencode",
           "subcomponents": [
             {
@@ -8336,6 +8431,25 @@
       "timestamp": "2026-12-02T12:47:40Z",
       "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
       "impact_statement": "The image ships tar 7.5.22 inside npm 11.21.1, inside the npm 12.2.1 that OpenClaw depends on, inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it, and as a dependency that OpenClaw declares and never loads. tar's path reservation uses memory that grows with the square of an entry's linkpath length. npm install of a small package tarball with a very long PAX linkpath aborts, out of memory, after about two seconds and installs nothing. No long-running process in the image extracts archives with this tar, and node-gyp's only archive is the Node.js headers from nodejs.org or the mirror the operator configures, so an attacker can only make the install of their own package fail."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140240"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.21"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-03T03:20:19Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.21 only as a dependency of OpenClaw 2026.7.1-2, which loads it for three jobs: extracting an archive it is about to install and run (a plugin package, a download named in a skill's install spec, or an fd or ripgrep release from GitHub), listing a backup archive in openclaw backup verify, and writing a backup from its own state files. OpenClaw's extraction calls tar.x() with strict: true and checks each entry's path, type and size in onReadEntry, aborting at the first Link or SymbolicLink entry or at a path that is absolute or leaves the destination; it never restores a backup. tar's path reservation uses memory that grows with the square of an entry's linkpath length. A 675-byte gzip archive whose file entry carries a PAX linkpath of 200,000 components aborts the Node.js process out of memory under plain tar.x() and under OpenClaw's extraction alike. The process that ends is the OpenClaw process installing that archive's content. Whoever can supply the archive already supplies code OpenClaw is about to run, so ending the install gives them nothing. backup verify only lists entries and lists this archive without error."
     },
     {
       "vulnerability": {
@@ -8723,6 +8837,25 @@
       },
       "products": [
         {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.21"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-03T03:20:19Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.21 only as a dependency of OpenClaw 2026.7.1-2, which loads it for three jobs: extracting an archive it is about to install and run (a plugin package, a download named in a skill's install spec, or an fd or ripgrep release from GitHub), listing a backup archive in openclaw backup verify, and writing a backup from its own state files. OpenClaw's extraction calls tar.x() with strict: true and checks each entry's path, type and size in onReadEntry, aborting at the first Link or SymbolicLink entry or at a path that is absolute or leaves the destination; it never restores a backup. A PAX size of Infinity passes tar's check, so tar treats the rest of the archive as that entry's body, and re-packing such an entry throws outside any handler. OpenClaw's extraction of such an archive rejects with TAR_BAD_ARCHIVE (needed Infinity more bytes) and writes nothing; backup verify lists it without error. OpenClaw never re-packs entries it read: backup create calls tar.c() over absolute paths of its own state files, and nothing calls tar.r(), tar.u() or Pack.add() with read entries."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140242"
+      },
+      "products": [
+        {
           "@id": "pkg:oci/agent-opencode",
           "subcomponents": [
             {
@@ -8906,6 +9039,25 @@
       "timestamp": "2026-12-02T12:14:36Z",
       "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
       "impact_statement": "The image ships tar 7.5.22 inside npm 11.21.1, inside the npm 12.2.1 that OpenClaw depends on, inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it, and as a dependency that OpenClaw declares and never loads. The vulnerable code creates a SymbolicLink whose target passes through an earlier symlink of the same archive and then `..` (s1 -> ., s2 -> s1/../x), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140244"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.21"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-03T03:20:19Z",
+      "justification": "inline_mitigations_already_exist",
+      "impact_statement": "The image ships tar 7.5.21 only as a dependency of OpenClaw 2026.7.1-2, which loads it for three jobs: extracting an archive it is about to install and run (a plugin package, a download named in a skill's install spec, or an fd or ripgrep release from GitHub), listing a backup archive in openclaw backup verify, and writing a backup from its own state files. OpenClaw's extraction calls tar.x() with strict: true and checks each entry's path, type and size in onReadEntry, aborting at the first Link or SymbolicLink entry or at a path that is absolute or leaves the destination; it never restores a backup. The vulnerable code creates a SymbolicLink whose target passes through an earlier symlink of the same archive and then .. (s1 -> ., s2 -> s1/../../x). OpenClaw's onReadEntry check aborts at the first link entry, before tar creates it. With tar 7.5.21 on Node.js 24 (Linux), an archive with these entries creates the escaping link under tar.x() with default options; through OpenClaw's extraction it stops with \"tar entry is a link\" and writes nothing inside or outside the destination. backup verify only lists the entries."
     },
     {
       "vulnerability": {
@@ -9103,6 +9255,25 @@
       },
       "products": [
         {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.21"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-03T03:20:19Z",
+      "justification": "inline_mitigations_already_exist",
+      "impact_statement": "The image ships tar 7.5.21 only as a dependency of OpenClaw 2026.7.1-2, which loads it for three jobs: extracting an archive it is about to install and run (a plugin package, a download named in a skill's install spec, or an fd or ripgrep release from GitHub), listing a backup archive in openclaw backup verify, and writing a backup from its own state files. OpenClaw's extraction calls tar.x() with strict: true and checks each entry's path, type and size in onReadEntry, aborting at the first Link or SymbolicLink entry or at a path that is absolute or leaves the destination; it never restores a backup. The vulnerable code creates a SymbolicLink for an entry whose path ends in /. (sub/. -> ../../x), where the check and the link use different base directories. OpenClaw's onReadEntry check aborts at the first link entry, before tar creates it. With tar 7.5.21 on Node.js 24 (Linux), an archive with these entries creates the escaping link under tar.x() with default options; through OpenClaw's extraction it stops with \"tar entry is a link\" and writes nothing inside or outside the destination. backup verify only lists the entries."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140245"
+      },
+      "products": [
+        {
           "@id": "pkg:oci/agent-opencode",
           "subcomponents": [
             {
@@ -9293,6 +9464,25 @@
       },
       "products": [
         {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.21"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-03T03:20:19Z",
+      "justification": "inline_mitigations_already_exist",
+      "impact_statement": "The image ships tar 7.5.21 only as a dependency of OpenClaw 2026.7.1-2, which loads it for three jobs: extracting an archive it is about to install and run (a plugin package, a download named in a skill's install spec, or an fd or ripgrep release from GitHub), listing a backup archive in openclaw backup verify, and writing a backup from its own state files. OpenClaw's extraction calls tar.x() with strict: true and checks each entry's path, type and size in onReadEntry, aborting at the first Link or SymbolicLink entry or at a path that is absolute or leaves the destination; it never restores a backup. The vulnerable code creates a SymbolicLink whose target contains a backslash, which the check counts as a path separator and Linux does not (esc -> A\\B/../../../x). OpenClaw's onReadEntry check aborts at the first link entry, before tar creates it. With tar 7.5.21 on Node.js 24 (Linux), an archive with these entries creates the escaping link under tar.x() with default options; through OpenClaw's extraction it stops with \"tar entry is a link\" and writes nothing inside or outside the destination. backup verify only lists the entries."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140246"
+      },
+      "products": [
+        {
           "@id": "pkg:oci/agent-opencode",
           "subcomponents": [
             {
@@ -9476,6 +9666,25 @@
       "timestamp": "2026-12-02T12:14:37Z",
       "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
       "impact_statement": "The image ships tar 7.5.22 inside npm 11.21.1, inside the npm 12.2.1 that OpenClaw depends on, inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it, and as a dependency that OpenClaw declares and never loads. The vulnerable code creates a SymbolicLink whose target has `..` after a symlink the same archive created (l1 -> ., esc -> l1/../x), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140247"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.21"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-03T03:20:19Z",
+      "justification": "inline_mitigations_already_exist",
+      "impact_statement": "The image ships tar 7.5.21 only as a dependency of OpenClaw 2026.7.1-2, which loads it for three jobs: extracting an archive it is about to install and run (a plugin package, a download named in a skill's install spec, or an fd or ripgrep release from GitHub), listing a backup archive in openclaw backup verify, and writing a backup from its own state files. OpenClaw's extraction calls tar.x() with strict: true and checks each entry's path, type and size in onReadEntry, aborting at the first Link or SymbolicLink entry or at a path that is absolute or leaves the destination; it never restores a backup. The vulnerable code creates a SymbolicLink whose target has .. after a symlink the same archive created (l1 -> ., esc -> l1/../../x). OpenClaw's onReadEntry check aborts at the first link entry, before tar creates it. With tar 7.5.21 on Node.js 24 (Linux), an archive with these entries creates the escaping link under tar.x() with default options; through OpenClaw's extraction it stops with \"tar entry is a link\" and writes nothing inside or outside the destination. backup verify only lists the entries."
     },
     {
       "vulnerability": {
@@ -9863,6 +10072,25 @@
       },
       "products": [
         {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.21"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-03T03:20:19Z",
+      "justification": "inline_mitigations_already_exist",
+      "impact_statement": "The image ships tar 7.5.21 only as a dependency of OpenClaw 2026.7.1-2, which loads it for three jobs: extracting an archive it is about to install and run (a plugin package, a download named in a skill's install spec, or an fd or ripgrep release from GitHub), listing a backup archive in openclaw backup verify, and writing a backup from its own state files. OpenClaw's extraction calls tar.x() with strict: true and checks each entry's path, type and size in onReadEntry, aborting at the first Link or SymbolicLink entry or at a path that is absolute or leaves the destination; it never restores a backup. The vulnerable code creates a SymbolicLink whose target goes through a chain of symlinks of the same archive (x/y -> .., l -> x/y/../../x). OpenClaw's onReadEntry check aborts at the first link entry, before tar creates it. With tar 7.5.21 on Node.js 24 (Linux), an archive with these entries creates the escaping link under tar.x() with default options; through OpenClaw's extraction it stops with \"tar entry is a link\" and writes nothing inside or outside the destination. backup verify only lists the entries."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140249"
+      },
+      "products": [
+        {
           "@id": "pkg:oci/agent-opencode",
           "subcomponents": [
             {
@@ -10046,6 +10274,25 @@
       "timestamp": "2026-12-02T12:14:38Z",
       "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
       "impact_statement": "The image ships tar 7.5.22 inside npm 11.21.1, inside the npm 12.2.1 that OpenClaw depends on, inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it, and as a dependency that OpenClaw declares and never loads. The vulnerable code creates a SymbolicLink whose target goes through chained symlinks of the same archive (sub/up -> .., esc -> sub/up/..), which both symlink checks accept. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140250"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.21"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-03T03:20:19Z",
+      "justification": "inline_mitigations_already_exist",
+      "impact_statement": "The image ships tar 7.5.21 only as a dependency of OpenClaw 2026.7.1-2, which loads it for three jobs: extracting an archive it is about to install and run (a plugin package, a download named in a skill's install spec, or an fd or ripgrep release from GitHub), listing a backup archive in openclaw backup verify, and writing a backup from its own state files. OpenClaw's extraction calls tar.x() with strict: true and checks each entry's path, type and size in onReadEntry, aborting at the first Link or SymbolicLink entry or at a path that is absolute or leaves the destination; it never restores a backup. The vulnerable code creates a SymbolicLink whose target goes through chained symlinks of the same archive (sub/up -> .., esc -> sub/up/../..). OpenClaw's onReadEntry check aborts at the first link entry, before tar creates it. With tar 7.5.21 on Node.js 24 (Linux), an archive with these entries creates the escaping link under tar.x() with default options; through OpenClaw's extraction it stops with \"tar entry is a link\" and writes nothing inside or outside the destination. backup verify only lists the entries."
     },
     {
       "vulnerability": {

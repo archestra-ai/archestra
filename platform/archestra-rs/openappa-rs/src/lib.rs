@@ -423,9 +423,14 @@ impl State {
         };
         let child_return = input.event == HookEventKind::ChildReturn;
         let observation = self.label_observation(&input, &root);
-        let result = recording.dispatch_in_family(input, root, key).await;
+        // The label is read from the root's log, so it can only have moved if
+        // this dispatch appended to it. Reading it means replaying the whole
+        // log, which a long session cannot afford on every re-sent result or
+        // session start a receipt answers.
+        let began = lease::log_end(&sql, &root).ok();
+        let result = recording.dispatch_in_family(input, root.clone(), key).await;
         consults::store(&sql, attribution, &consults);
-        if result.is_ok() {
+        if result.is_ok() && labels::log_moved(began, lease::log_end(&sql, &root).ok()) {
             self.record_label(&sql, observation);
         }
         if child_return {

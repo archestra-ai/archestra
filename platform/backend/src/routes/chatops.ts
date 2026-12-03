@@ -1995,11 +1995,9 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
         tags: ["ChatOps"],
         body: z.object({
           enabled: z.boolean().optional(),
-          // Trimmed: white space is never part of a credential, and a blank
-          // one must not reach Microsoft as if it were a value.
-          appId: z.string().trim().min(1).max(256).optional(),
-          appSecret: z.string().trim().min(1).max(512).optional(),
-          tenantId: z.string().trim().min(1).max(256).optional(),
+          appId: z.string().min(1).max(256).optional(),
+          appSecret: z.string().min(1).max(512).optional(),
+          tenantId: z.string().min(1).max(256).optional(),
           groupChatFileSignIn: z.boolean().optional(),
         }),
         response: constructResponseSchema(z.object({ success: z.boolean() })),
@@ -2027,7 +2025,7 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
           groupChatFileSignIn ?? existing?.groupChatFileSignIn ?? false,
       };
 
-      // Validate credentials by requesting an OAuth token from Microsoft Entra
+      // Validate credentials by requesting an OAuth token from Azure AD
       if (merged.enabled && merged.appId && merged.appSecret) {
         try {
           const creds = new ClientSecretCredential(
@@ -2039,7 +2037,7 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
         } catch {
           throw new ApiError(
             400,
-            "Invalid MS Teams credentials — could not authenticate with Microsoft Entra. Please check your App ID, App Secret, and Tenant ID.",
+            "Invalid MS Teams credentials — could not authenticate with Azure AD. Please check your App ID, App Secret, and Tenant ID.",
           );
         }
       }
@@ -2177,12 +2175,11 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
         tags: ["ChatOps"],
         body: z.object({
           enabled: z.boolean().optional(),
-          // Trimmed, so a value of only white space reads as empty.
-          botToken: z.string().trim().max(512).optional(),
-          signingSecret: z.string().trim().max(256).optional(),
-          appId: z.string().trim().max(256).optional(),
+          botToken: z.string().max(512).optional(),
+          signingSecret: z.string().max(256).optional(),
+          appId: z.string().max(256).optional(),
           connectionMode: ChatOpsConnectionModeSchema.optional(),
-          appLevelToken: z.string().trim().max(512).optional(),
+          appLevelToken: z.string().max(512).optional(),
         }),
         response: constructResponseSchema(z.object({ success: z.boolean() })),
       },
@@ -2501,12 +2498,11 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
         params: z.object({ agentId: z.string().uuid() }),
         body: z.object({
           enabled: z.boolean().optional(),
-          // Trimmed, so a value of only white space reads as empty.
-          botToken: z.string().trim().max(512).optional(),
-          signingSecret: z.string().trim().max(256).optional(),
-          appId: z.string().trim().max(256).optional(),
+          botToken: z.string().max(512).optional(),
+          signingSecret: z.string().max(256).optional(),
+          appId: z.string().max(256).optional(),
           connectionMode: ChatOpsConnectionModeSchema.optional(),
-          appLevelToken: z.string().trim().max(512).optional(),
+          appLevelToken: z.string().max(512).optional(),
         }),
         response: constructResponseSchema(z.object({ success: z.boolean() })),
       },
@@ -2543,22 +2539,6 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
           SLACK_DEFAULT_CONNECTION_MODE,
         appLevelToken: body.appLevelToken ?? existing?.appLevelToken ?? "",
       };
-      if (merged.enabled) {
-        const missing = [
-          !merged.botToken && "Bot token is required.",
-          body.appId !== undefined && !merged.appId && "App ID is required.",
-          merged.connectionMode === "socket"
-            ? body.appLevelToken !== undefined &&
-              !merged.appLevelToken &&
-              "App-level token is required."
-            : body.signingSecret !== undefined &&
-              !merged.signingSecret &&
-              "Signing secret is required.",
-        ].filter(Boolean);
-        if (missing.length > 0) {
-          throw new ApiError(400, missing.join(" "));
-        }
-      }
       await validateSlackCredentials(merged);
 
       // One Slack app answers as one agent: the same app connected twice would
@@ -2597,9 +2577,8 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
           "Save your Slack app configuration token, used to create and update Slack apps for you",
         tags: ["ChatOps"],
         body: z.object({
-          // Trimmed: a blank token must not be sent to Slack.
-          accessToken: z.string().trim().min(1).max(512),
-          refreshToken: z.string().trim().min(1).max(512),
+          accessToken: z.string().min(1).max(512),
+          refreshToken: z.string().min(1).max(512),
         }),
         response: constructResponseSchema(
           z.object({

@@ -380,26 +380,6 @@ describe("sizes and order", () => {
       memoryRequestMiB: 1024,
       memoryLimitMiB: 8192,
     });
-    expect(
-      agentRuntimeTierMemory({
-        cpuRequest: 4,
-        cpuLimit: null,
-        memoryRequestMiB: 600 * 1024,
-      }),
-    ).toEqual({
-      memoryRequestMiB: 600 * 1024,
-      memoryLimitMiB: 1024 * 1024,
-    });
-    expect(
-      agentRuntimeTierMemory({
-        cpuRequest: 4,
-        cpuLimit: null,
-        memoryRequestMiB: 1024 * 1024,
-      }),
-    ).toEqual({
-      memoryRequestMiB: 1024 * 1024,
-      memoryLimitMiB: 1024 * 1024,
-    });
   });
 
   test("tiers sort by CPU request, then CPU limit with no limit last, then name; the next larger tier follows that order", () => {

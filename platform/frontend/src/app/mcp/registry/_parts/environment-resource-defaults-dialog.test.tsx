@@ -97,28 +97,7 @@ describe("EnvironmentResourceDefaultsDialog", () => {
     await userEvent.click(screen.getByLabelText("MCP Apps"));
     await userEvent.click(screen.getByRole("option", { name: "Launch" }));
 
-    expect(mutate).toHaveBeenCalledWith({
-      defaults: { app: "env-launch" },
-      successMessage: "New MCP Apps land in Launch",
-    });
-  });
-
-  test("the answer names the kind and where it lands now, also when it goes back to the default environment", async () => {
-    vi.mocked(useDefaultEnvironment).mockReturnValue({
-      name: "Shared",
-    } as unknown as ReturnType<typeof useDefaultEnvironment>);
-    setEnvironments([{ id: "env-launch", name: "Launch" }], {
-      agent: "env-launch",
-    });
-    renderDialog();
-
-    await userEvent.click(screen.getByLabelText("Agents"));
-    await userEvent.click(screen.getByRole("option", { name: /Shared/ }));
-
-    expect(mutate).toHaveBeenCalledWith({
-      defaults: { agent: null },
-      successMessage: "New agents land in Shared",
-    });
+    expect(mutate).toHaveBeenCalledWith({ app: "env-launch" });
   });
 
   test("warns that creators who may not deploy into the target fall back", () => {

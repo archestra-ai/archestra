@@ -2,11 +2,10 @@ import {
   credentialRequiresPerUserScope,
   isChatCompletionsOnlyRouterProvider,
   isModelRouterSupportedProvider,
-  lacksOpenAiChatCompletions,
+  modelLacksChatCompletions,
+  modelRequiresResponsesApi,
   perUserCredentialLabel,
   type ResourceVisibilityScope,
-  requiresOpenAiResponsesApi,
-  requiresResponsesApi,
   type SupportedProvider,
 } from "@archestra/shared";
 import { z } from "zod";
@@ -269,11 +268,7 @@ export function modelRequiresResponses(
     "provider" | "modelId" | "supportedEndpoints"
   >,
 ): boolean {
-  return (
-    requiresResponsesApi(resolution.supportedEndpoints) ||
-    (resolution.provider === "openai" &&
-      requiresOpenAiResponsesApi(resolution.modelId))
-  );
+  return modelRequiresResponsesApi(resolution);
 }
 
 /**
@@ -287,13 +282,7 @@ export function modelServesChatCompletions(
     "provider" | "modelId" | "supportedEndpoints"
   >,
 ): boolean {
-  return (
-    !requiresResponsesApi(resolution.supportedEndpoints) &&
-    !(
-      resolution.provider === "openai" &&
-      lacksOpenAiChatCompletions(resolution.modelId)
-    )
-  );
+  return !modelLacksChatCompletions(resolution);
 }
 
 /**

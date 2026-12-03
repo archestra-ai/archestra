@@ -23,10 +23,6 @@ export function useJiraRouteTest() {
     organizationId: string;
   };
   const server = useMswServer(
-    // The site exists: saving it looks its tenant record up.
-    http.get(`${JIRA_TEST_SITE}/_edge/tenant_info`, () =>
-      HttpResponse.json({ cloudId: "e32a7d40-b40b-4ca6-a901-74e08e3243e9" }),
-    ),
     http.get(`${JIRA_TEST_SITE}/rest/api/3/myself`, () =>
       HttpResponse.json({
         accountId: "jira-bot-account",

@@ -57,19 +57,13 @@ export default function EnvironmentsPageClient() {
             <Settings2 className="h-4 w-4" />
           </PermissionButton>
         ) : null}
-        {/* On a phone the three actions and the page title do not fit on one
-            row, and the header would give the actions a row of their own.
-            The button's label shortens there so that they share the row. */}
         <PermissionButton
           permissions={{ environment: ["create"] }}
           size="sm"
-          aria-label="Add environment"
           onClick={openCreate}
         >
           <Plus className="h-4 w-4" />
-          <span>
-            Add<span className="hidden sm:inline"> environment</span>
-          </span>
+          Add environment
         </PermissionButton>
         <ResourceListActions resource="environment" />
       </div>,

@@ -4,29 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { DeleteConfirmDialog } from "./delete-confirm-dialog";
 
 describe("DeleteConfirmDialog", () => {
-  it("lets Enter activate the focused Cancel button", async () => {
-    const user = userEvent.setup();
-    const onConfirm = vi.fn();
-    const onOpenChange = vi.fn();
-    render(
-      <DeleteConfirmDialog
-        open
-        onOpenChange={onOpenChange}
-        title="Confirm change?"
-        description="This change affects everyone."
-        isPending={false}
-        onConfirm={onConfirm}
-      />,
-    );
-    const cancel = screen.getByRole("button", { name: "Cancel" });
-    expect(cancel).toHaveFocus();
-    await user.keyboard("{Enter}");
-    expect(onOpenChange).toHaveBeenCalledWith(false);
-    expect(onConfirm).not.toHaveBeenCalled();
-  });
-
-  it("requires a complete phrase and explicit activation of the confirm button", async () => {
-    const user = userEvent.setup();
+  it("confirms only once the confirmation phrase is typed", () => {
     const onConfirm = vi.fn();
     render(
       <DeleteConfirmDialog
@@ -52,14 +30,7 @@ describe("DeleteConfirmDialog", () => {
 
     fireEvent.change(input, { target: { value: "my_assistant" } });
     expect(remove).toBeEnabled();
-    input.focus();
-    await user.keyboard("{Enter}");
-    expect(onConfirm).not.toHaveBeenCalled();
-    remove.focus();
-    expect(fireEvent.keyDown(remove, { key: "Enter", repeat: true })).toBe(
-      false,
-    );
-    await user.keyboard("{Enter}");
+    fireEvent.click(remove);
     expect(onConfirm).toHaveBeenCalledTimes(1);
   });
 
@@ -123,121 +94,5 @@ describe("DeleteConfirmDialog", () => {
     // at once: nothing waits on a timer.
     await user.click(remove);
     expect(onConfirm).toHaveBeenCalledTimes(2);
-  });
-
-  it("cancels immediately on Escape without a discard prompt after typing into confirmationPhrase", async () => {
-    const user = userEvent.setup();
-    const onOpenChange = vi.fn();
-    render(
-      <DeleteConfirmDialog
-        open
-        onOpenChange={onOpenChange}
-        title="Remove Slack bot"
-        description="It stops answering."
-        isPending={false}
-        onConfirm={vi.fn()}
-        confirmLabel="Remove"
-        confirmationPhrase="my_assistant"
-      />,
-    );
-
-    const input = screen.getByRole("textbox");
-    await user.type(input, "my_assist");
-    await user.keyboard("{Escape}");
-
-    expect(onOpenChange).toHaveBeenCalledWith(false);
-    expect(
-      screen.queryByText("Discard unsaved changes?"),
-    ).not.toBeInTheDocument();
-  });
-
-  it("suppresses Safari IME confirmation Enter (keyCode 229) inside the dialog form", () => {
-    render(
-      <DeleteConfirmDialog
-        open
-        onOpenChange={vi.fn()}
-        title="Delete role"
-        description="Removes the custom role."
-        isPending={false}
-        onConfirm={vi.fn()}
-        confirmationPhrase="角色"
-      />,
-    );
-
-    const input = screen.getByRole("textbox");
-    expect(
-      fireEvent.keyDown(input, {
-        key: "Enter",
-        isComposing: false,
-        keyCode: 229,
-      }),
-    ).toBe(false);
-  });
-
-  it("blocks Cancel and Escape while the confirmation is pending", async () => {
-    const user = userEvent.setup();
-    const onOpenChange = vi.fn();
-    render(
-      <DeleteConfirmDialog
-        open
-        onOpenChange={onOpenChange}
-        title="View the app as Member 01?"
-        description="Permissions reflect their role."
-        isPending={true}
-        onConfirm={vi.fn()}
-        confirmLabel="View as user"
-        pendingLabel="Switching..."
-      />,
-    );
-
-    const cancel = screen.getByRole("button", { name: "Cancel" });
-    expect(cancel).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Switching..." })).toBeDisabled();
-
-    fireEvent.click(cancel);
-    await user.keyboard("{Escape}");
-    expect(onOpenChange).not.toHaveBeenCalled();
-  });
-
-  it("latches description and pending button state when closing so exit transitions do not flicker", () => {
-    const { rerender } = render(
-      <DeleteConfirmDialog
-        open
-        onOpenChange={vi.fn()}
-        title="Delete role"
-        description='Delete "Reviewer"? This cannot be undone.'
-        isPending={true}
-        onConfirm={vi.fn()}
-      />,
-    );
-    expect(screen.getByRole("button", { name: "Deleting..." })).toBeDisabled();
-
-    // Simulate the mutation settling and target clearing in the same commit
-    // while reopening on a new target later resets cleanly.
-    rerender(
-      <DeleteConfirmDialog
-        open={false}
-        onOpenChange={vi.fn()}
-        title="Delete role"
-        description='Delete ""? This cannot be undone.'
-        isPending={false}
-        onConfirm={vi.fn()}
-      />,
-    );
-
-    rerender(
-      <DeleteConfirmDialog
-        open
-        onOpenChange={vi.fn()}
-        title="Delete role"
-        description='Delete "Auditor"? This cannot be undone.'
-        isPending={false}
-        onConfirm={vi.fn()}
-      />,
-    );
-    expect(
-      screen.getByText('Delete "Auditor"? This cannot be undone.'),
-    ).toBeVisible();
-    expect(screen.getByRole("button", { name: "Delete" })).toBeEnabled();
   });
 });

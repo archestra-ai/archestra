@@ -11,9 +11,6 @@ import {
 import { cn } from "@/lib/utils/tailwind";
 
 export type StandardDialogProps = FormDialogProps & {
-  /** Pinned between the dialog header and the scrollable body (e.g. a wizard stepper). */
-  beforeBody?: React.ReactNode;
-  bodyRef?: React.Ref<HTMLDivElement>;
   bodyClassName?: string;
   footer?: React.ReactNode;
   footerClassName?: string;
@@ -26,8 +23,6 @@ export type StandardFormDialogProps = Omit<StandardDialogProps, "children"> & {
 };
 
 export function StandardDialog({
-  beforeBody,
-  bodyRef,
   children,
   bodyClassName,
   footer,
@@ -36,16 +31,7 @@ export function StandardDialog({
 }: StandardDialogProps) {
   return (
     <FormDialog {...props}>
-      {beforeBody}
-      <DialogBody
-        ref={bodyRef}
-        className={cn(
-          beforeBody !== undefined && "[scrollbar-gutter:stable]",
-          bodyClassName,
-        )}
-      >
-        {children}
-      </DialogBody>
+      <DialogBody className={bodyClassName}>{children}</DialogBody>
       {footer ? (
         <DialogStickyFooter className={cn("mt-0", footerClassName)}>
           {footer}
@@ -56,8 +42,6 @@ export function StandardDialog({
 }
 
 export function StandardFormDialog({
-  beforeBody,
-  bodyRef,
   children,
   bodyClassName,
   footer,
@@ -72,16 +56,7 @@ export function StandardFormDialog({
         className={cn("flex min-h-0 flex-1 flex-col", formClassName)}
         onSubmit={onSubmit}
       >
-        {beforeBody}
-        <DialogBody
-          ref={bodyRef}
-          className={cn(
-            beforeBody !== undefined && "[scrollbar-gutter:stable]",
-            bodyClassName,
-          )}
-        >
-          {children}
-        </DialogBody>
+        <DialogBody className={bodyClassName}>{children}</DialogBody>
         {footer ? (
           <DialogStickyFooter className={cn("mt-0", footerClassName)}>
             {footer}

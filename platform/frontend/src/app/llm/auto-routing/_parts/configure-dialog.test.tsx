@@ -205,6 +205,14 @@ async function chooseTier(
   );
 }
 
+/** The decision section's model select, after its key's models load. */
+async function decisionModelSelect() {
+  const section = await screen.findByRole("region", {
+    name: "Decision model",
+  });
+  return within(section).getByRole("combobox");
+}
+
 describe("ConfigureAutoRoutingDialog", () => {
   it("creates a router with its name, tiers, budget preset and decision model", async () => {
     const user = userEvent.setup();
@@ -249,11 +257,12 @@ describe("ConfigureAutoRoutingDialog", () => {
     const user = userEvent.setup();
     renderDialog(null, ["auto", "auto:support"]);
 
-    await user.type(await screen.findByLabelText("Name"), "support");
+    const name = await screen.findByLabelText("Name");
+    await user.type(name, "support");
 
-    expect(
-      await screen.findByText("Another router is already named auto:support."),
-    ).toBeInTheDocument();
+    expect(name).toHaveAccessibleDescription(
+      "Another router is already named auto:support.",
+    );
     expect(screen.getByRole("button", { name: "Create" })).toBeDisabled();
     expect(created).toEqual([]);
   });
@@ -268,9 +277,7 @@ describe("ConfigureAutoRoutingDialog", () => {
       [],
     );
 
-    await user.click(
-      await screen.findByRole("combobox", { name: "Decision model" }),
-    );
+    await user.click(await decisionModelSelect());
 
     for (const modelId of DECISION_MODELS) {
       expect(
@@ -280,6 +287,79 @@ describe("ConfigureAutoRoutingDialog", () => {
     expect(
       screen.queryByRole("option", { name: new RegExp(MODELS.fast) }),
     ).not.toBeInTheDocument();
+  });
+
+  it("says under the name field what is wrong with the name", async () => {
+    const user = userEvent.setup();
+    renderDialog(null, []);
+
+    const name = await screen.findByLabelText("Name");
+    expect(name).toBeValid();
+    await user.type(name, "My Router");
+
+    expect(name).toBeInvalid();
+    expect(name).toHaveAccessibleDescription(
+      "Use lowercase letters, numbers, dots, dashes and underscores in the name.",
+    );
+  });
+
+  it("warns when a tier's model is served only on the Responses API", async () => {
+    server.use(
+      http.get(`${API_ORIGIN}/api/llm-models`, () =>
+        HttpResponse.json(
+          Object.values(MODELS).map((modelId) => ({
+            id: dbId(modelId),
+            provider: "anthropic",
+            modelId,
+            description: modelId,
+            ignored: false,
+            embeddingDimensions: null,
+            supportedEndpoints:
+              modelId === MODELS.smart ? ["/responses"] : null,
+            apiKeys: [{ ...KEY, provider: "anthropic", scope: "org" }],
+          })),
+        ),
+      ),
+    );
+    renderDialog(autoRouter, []);
+
+    expect(
+      await screen.findByText(
+        `${MODELS.smart} is served only on the Responses API`,
+      ),
+    ).toBeInTheDocument();
+    // The picker marks the model itself, on the tier that holds it.
+    expect(screen.getAllByText("Responses only")).toHaveLength(1);
+  });
+
+  it("warns when a tier's model takes chats and agents off the router", async () => {
+    server.use(
+      http.get(`${API_ORIGIN}/api/llm-models`, () =>
+        HttpResponse.json([
+          {
+            id: dbId(MODELS.smart),
+            provider: "openai",
+            modelId: "gpt-6.1-sol",
+            description: "GPT-6.1 Sol",
+            ignored: false,
+            embeddingDimensions: null,
+            supportedEndpoints: null,
+            apiKeys: [{ ...KEY, provider: "openai", scope: "org" }],
+          },
+        ]),
+      ),
+    );
+    renderDialog(autoRouter, []);
+
+    expect(
+      await screen.findByText(
+        "GPT-6.1 Sol takes tools only on the Responses API",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/chats and agents on the router are not routed/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/requests are refused/)).not.toBeInTheDocument();
   });
 
   it("warns that routing starts over before the decision model changes", async () => {
@@ -292,9 +372,7 @@ describe("ConfigureAutoRoutingDialog", () => {
       [],
     );
 
-    const model = await screen.findByRole("combobox", {
-      name: "Decision model",
-    });
+    const model = await decisionModelSelect();
     expect(
       screen.queryByTestId("auto-routing-decision-model-change"),
     ).not.toBeInTheDocument();

@@ -96,7 +96,7 @@ export function OidcConfigForm({
 
   const attributeMappingContent = (
     <div className="space-y-4">
-      <IdentityProviderSectionHeader title="Attribute mapping">
+      <IdentityProviderSectionHeader title="Attribute Mapping">
         Choose which sign-in claims supply each user’s profile.
       </IdentityProviderSectionHeader>
       <FormField
@@ -127,7 +127,7 @@ export function OidcConfigForm({
           name="oidcConfig.mapping.id"
           render={({ field }) => (
             <FormItem>
-              <FormLabel>User ID claim</FormLabel>
+              <FormLabel>User ID Claim</FormLabel>
               <FormDescription>
                 The claim that contains the unique user identifier.
               </FormDescription>
@@ -144,7 +144,7 @@ export function OidcConfigForm({
           name="oidcConfig.mapping.email"
           render={({ field }) => (
             <FormItem>
-              <FormLabel>Email claim</FormLabel>
+              <FormLabel>Email Claim</FormLabel>
               <FormDescription>
                 The claim that contains the user&apos;s email address.
               </FormDescription>
@@ -161,7 +161,7 @@ export function OidcConfigForm({
           name="oidcConfig.mapping.name"
           render={({ field }) => (
             <FormItem>
-              <FormLabel>Name claim</FormLabel>
+              <FormLabel>Name Claim</FormLabel>
               <FormDescription>
                 The claim that contains the user&apos;s display name.
               </FormDescription>
@@ -178,7 +178,7 @@ export function OidcConfigForm({
           name="oidcConfig.mapping.emailVerified"
           render={({ field }) => (
             <FormItem>
-              <FormLabel>Email verified claim (optional)</FormLabel>
+              <FormLabel>Email Verified Claim (Optional)</FormLabel>
               <FormDescription>
                 The claim that indicates if the email is verified.
               </FormDescription>
@@ -195,7 +195,7 @@ export function OidcConfigForm({
           name="oidcConfig.mapping.image"
           render={({ field }) => (
             <FormItem>
-              <FormLabel>Avatar image claim (optional)</FormLabel>
+              <FormLabel>Avatar Image Claim (Optional)</FormLabel>
               <FormDescription>
                 The claim that contains the user&apos;s profile picture URL.
               </FormDescription>
@@ -215,7 +215,7 @@ export function OidcConfigForm({
       {(!activeSection || activeSection === "general") && (
         <div className="grid items-start gap-4 md:grid-cols-2">
           <div className="md:col-span-2">
-            <IdentityProviderSectionHeader title="Provider details">
+            <IdentityProviderSectionHeader title="Provider Details">
               Identify this provider and choose who can sign in.
             </IdentityProviderSectionHeader>
           </div>
@@ -243,9 +243,7 @@ export function OidcConfigForm({
             control={form.control}
             name="issuer"
             render={({ field }) => (
-              <FormItem
-                className={hideProviderId ? "md:col-span-2" : undefined}
-              >
+              <FormItem>
                 <FormLabel>Issuer</FormLabel>
                 <FormDescription>
                   The issuer URL of your identity provider.
@@ -268,7 +266,7 @@ export function OidcConfigForm({
           <Separator className="md:col-span-2" />
 
           <div className="md:col-span-2">
-            <IdentityProviderSectionHeader title="OIDC settings">
+            <IdentityProviderSectionHeader title="OIDC Settings">
               Connect using your provider&apos;s client credentials and sign-in
               endpoints.
             </IdentityProviderSectionHeader>
@@ -295,7 +293,7 @@ export function OidcConfigForm({
             name="oidcConfig.clientSecret"
             render={({ field }) => (
               <FormItem>
-                <FormLabel>Client secret</FormLabel>
+                <FormLabel>Client Secret</FormLabel>
                 <FormDescription>
                   The client secret provided by your OIDC provider.
                 </FormDescription>
@@ -323,12 +321,12 @@ export function OidcConfigForm({
               name="oidcConfig.hd"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Hosted domain hint (optional)</FormLabel>
+                  <FormLabel>Hosted Domain Hint (Optional)</FormLabel>
                   <FormDescription>
                     Passes Google&apos;s `hd` parameter to prefer account
                     selection for a Workspace domain. This is a Google hint, not
-                    the security boundary; sign-in is enforced by the allowed
-                    email domains.
+                    the security boundary; sign-in is enforced by Allowed Email
+                    Domains.
                   </FormDescription>
                   <FormControl>
                     <Input placeholder="example.com" {...field} />
@@ -344,13 +342,12 @@ export function OidcConfigForm({
             name="oidcConfig.discoveryEndpoint"
             render={({ field }) => (
               <FormItem className="md:col-span-2">
-                <FormLabel>Discovery endpoint (optional)</FormLabel>
+                <FormLabel>Discovery Endpoint (Optional)</FormLabel>
                 <FormDescription>
                   The OIDC discovery endpoint URL
-                  (/.well-known/openid-configuration). Leave blank to use the
-                  issuer&apos;s well-known URL. For a provider that publishes no
-                  discovery document, leave it blank and set the authorization
-                  and token endpoints below: discovery is then skipped.
+                  (/.well-known/openid-configuration). Defaults to the issuer's
+                  well-known URL. Leave blank for providers that publish no
+                  discovery document, and set the endpoints below instead.
                 </FormDescription>
                 <FormControl>
                   <Input
@@ -368,7 +365,7 @@ export function OidcConfigForm({
             name="oidcConfig.authorizationEndpoint"
             render={({ field }) => (
               <FormItem>
-                <FormLabel>Authorization endpoint (optional)</FormLabel>
+                <FormLabel>Authorization Endpoint (Optional)</FormLabel>
                 <FormDescription>
                   Override the authorization endpoint if not using discovery.
                 </FormDescription>
@@ -388,7 +385,7 @@ export function OidcConfigForm({
             name="oidcConfig.tokenEndpoint"
             render={({ field }) => (
               <FormItem>
-                <FormLabel>Token endpoint (optional)</FormLabel>
+                <FormLabel>Token Endpoint (Optional)</FormLabel>
                 <FormDescription>
                   Override the token endpoint if not using discovery.
                 </FormDescription>
@@ -408,7 +405,7 @@ export function OidcConfigForm({
             name="oidcConfig.userInfoEndpoint"
             render={({ field }) => (
               <FormItem>
-                <FormLabel>UserInfo endpoint (optional)</FormLabel>
+                <FormLabel>UserInfo Endpoint (Optional)</FormLabel>
                 <FormDescription>
                   Override the userinfo endpoint if not using discovery.
                 </FormDescription>
@@ -428,7 +425,7 @@ export function OidcConfigForm({
             name="oidcConfig.jwksEndpoint"
             render={({ field }) => (
               <FormItem>
-                <FormLabel>JWKS endpoint (optional)</FormLabel>
+                <FormLabel>JWKS Endpoint (Optional)</FormLabel>
                 <FormDescription>
                   Override the JWKS endpoint if not using discovery.
                 </FormDescription>
@@ -516,7 +513,7 @@ export function OidcConfigForm({
                       />
                     </FormControl>
                     <div className="space-y-1">
-                      <FormLabel>Enable RP-initiated logout</FormLabel>
+                      <FormLabel>Enable RP-Initiated Logout</FormLabel>
                       <FormDescription className="text-xs">
                         Send the <code>post_logout_redirect_uri</code> parameter
                         during sign-out.{" "}
@@ -594,18 +591,10 @@ function EnterpriseManagedCredentialsForm(props: {
     exchangeType,
   } = props;
   const appName = useAppName();
-  // Only the fields of the chosen way to authenticate are shown: a private
-  // key next to "Client secret POST" read as one more thing to fill in. The
-  // form keeps what a hidden field holds, so changing the choice back shows
-  // it; a hidden secret is not saved (`withoutUnshownExchangeSecret`).
-  const usesPrivateKey =
-    (form.watch(
-      "oidcConfig.enterpriseManagedCredentials.tokenEndpointAuthentication",
-    ) ?? authenticationDefault) === "private_key_jwt";
 
   const content = (
     <>
-      <IdentityProviderSectionHeader title="Token exchange">
+      <IdentityProviderSectionHeader title="Token Exchange">
         Let MCP tools act as the signed-in user through{" "}
         <ExternalDocsLink
           href="https://modelcontextprotocol.io/extensions/auth/enterprise-managed-authorization"
@@ -624,9 +613,9 @@ function EnterpriseManagedCredentialsForm(props: {
           name="oidcConfig.enterpriseManagedCredentials.clientId"
           render={({ field }) => (
             <FormItem>
-              <FormLabel>Exchange client ID</FormLabel>
+              <FormLabel>Exchange Client ID</FormLabel>
               <FormDescription>
-                Defaults to the OIDC client ID used for sign-in.
+                Defaults to the OIDC Client ID used for sign-in.
               </FormDescription>
               <FormControl>
                 <Input
@@ -639,38 +628,36 @@ function EnterpriseManagedCredentialsForm(props: {
           )}
         />
 
-        {!usesPrivateKey && (
-          <FormField
-            control={form.control}
-            name="oidcConfig.enterpriseManagedCredentials.clientSecret"
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>Exchange client secret</FormLabel>
-                <FormDescription>
-                  The secret of the client used for token exchange.
-                </FormDescription>
-                <FormControl>
-                  <SecretInput
-                    placeholder={
-                      isSecretStored(
-                        "oidcConfig.enterpriseManagedCredentials.clientSecret",
-                      )
-                        ? STORED_SECRET_PLACEHOLDER
-                        : "Optional"
-                    }
-                    {...field}
-                  />
-                </FormControl>
-                <StoredSecretNote
-                  stored={isSecretStored(
-                    "oidcConfig.enterpriseManagedCredentials.clientSecret",
-                  )}
+        <FormField
+          control={form.control}
+          name="oidcConfig.enterpriseManagedCredentials.clientSecret"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Exchange Client Secret</FormLabel>
+              <FormDescription>
+                Required when using client secret authentication.
+              </FormDescription>
+              <FormControl>
+                <SecretInput
+                  placeholder={
+                    isSecretStored(
+                      "oidcConfig.enterpriseManagedCredentials.clientSecret",
+                    )
+                      ? STORED_SECRET_PLACEHOLDER
+                      : "Optional"
+                  }
+                  {...field}
                 />
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-        )}
+              </FormControl>
+              <StoredSecretNote
+                stored={isSecretStored(
+                  "oidcConfig.enterpriseManagedCredentials.clientSecret",
+                )}
+              />
+              <FormMessage />
+            </FormItem>
+          )}
+        />
       </div>
 
       <FormField
@@ -678,7 +665,7 @@ function EnterpriseManagedCredentialsForm(props: {
         name="oidcConfig.enterpriseManagedCredentials.tokenEndpoint"
         render={({ field }) => (
           <FormItem>
-            <FormLabel>Exchange token endpoint</FormLabel>
+            <FormLabel>Exchange Token Endpoint</FormLabel>
             <FormDescription>
               Endpoint used to request access for tools. Leave empty to use your
               provider&apos;s default.
@@ -700,7 +687,7 @@ function EnterpriseManagedCredentialsForm(props: {
           name="oidcConfig.enterpriseManagedCredentials.tokenEndpointAuthentication"
           render={({ field }) => (
             <FormItem>
-              <FormLabel>Exchange client authentication</FormLabel>
+              <FormLabel>Exchange Client Authentication</FormLabel>
               <FormDescription>
                 How {appName} authenticates to the token endpoint.
               </FormDescription>
@@ -734,7 +721,7 @@ function EnterpriseManagedCredentialsForm(props: {
           name="oidcConfig.enterpriseManagedCredentials.subjectTokenType"
           render={({ field }) => (
             <FormItem>
-              <FormLabel>User&apos;s token to exchange</FormLabel>
+              <FormLabel>User&apos;s Token to Exchange</FormLabel>
               <FormDescription>
                 The sign-in token used to request access for tools.
               </FormDescription>
@@ -763,80 +750,75 @@ function EnterpriseManagedCredentialsForm(props: {
         />
       </div>
 
-      {usesPrivateKey && (
-        <>
-          <div className="grid items-start gap-4 md:grid-cols-2">
-            <FormField
-              control={form.control}
-              name="oidcConfig.enterpriseManagedCredentials.privateKeyId"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Signing key ID</FormLabel>
-                  <FormDescription>
-                    The key identifier registered with your identity provider.
-                  </FormDescription>
-                  <FormControl>
-                    <Input placeholder="kid" {...field} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="oidcConfig.enterpriseManagedCredentials.clientAssertionAudience"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Client assertion audience (optional)</FormLabel>
-                  <FormDescription>
-                    Audience for the signed request. Defaults to the token
-                    endpoint.
-                  </FormDescription>
-                  <FormControl>
-                    <Input
-                      placeholder="Defaults to the exchange token endpoint"
-                      {...field}
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          </div>
-
-          <FormField
-            control={form.control}
-            name="oidcConfig.enterpriseManagedCredentials.privateKeyPem"
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>Private key PEM</FormLabel>
-                <FormDescription>
-                  The key that signs the request to the token endpoint.
-                </FormDescription>
-                <FormControl>
-                  <SecretTextarea
-                    placeholder={
-                      isSecretStored(
-                        "oidcConfig.enterpriseManagedCredentials.privateKeyPem",
-                      )
-                        ? STORED_SECRET_PLACEHOLDER
-                        : "-----BEGIN PRIVATE KEY-----"
-                    }
-                    className="min-h-32 font-mono text-xs"
-                    {...field}
-                  />
-                </FormControl>
-                <StoredSecretNote
-                  stored={isSecretStored(
-                    "oidcConfig.enterpriseManagedCredentials.privateKeyPem",
-                  )}
+      <div className="grid items-start gap-4 md:grid-cols-2">
+        <FormField
+          control={form.control}
+          name="oidcConfig.enterpriseManagedCredentials.privateKeyId"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Signing Key ID</FormLabel>
+              <FormDescription>
+                The key identifier registered with your identity provider.
+              </FormDescription>
+              <FormControl>
+                <Input placeholder="kid" {...field} />
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+        <FormField
+          control={form.control}
+          name="oidcConfig.enterpriseManagedCredentials.clientAssertionAudience"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Client Assertion Audience (Optional)</FormLabel>
+              <FormDescription>
+                Audience for the signed request. Defaults to the token endpoint.
+              </FormDescription>
+              <FormControl>
+                <Input
+                  placeholder="Defaults to the exchange token endpoint"
+                  {...field}
                 />
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-        </>
-      )}
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+      </div>
+
+      <FormField
+        control={form.control}
+        name="oidcConfig.enterpriseManagedCredentials.privateKeyPem"
+        render={({ field }) => (
+          <FormItem>
+            <FormLabel>Private Key PEM</FormLabel>
+            <FormDescription>
+              Only used for <code>private_key_jwt</code> authentication.
+            </FormDescription>
+            <FormControl>
+              <SecretTextarea
+                placeholder={
+                  isSecretStored(
+                    "oidcConfig.enterpriseManagedCredentials.privateKeyPem",
+                  )
+                    ? STORED_SECRET_PLACEHOLDER
+                    : "-----BEGIN PRIVATE KEY-----"
+                }
+                className="min-h-32 font-mono text-xs"
+                {...field}
+              />
+            </FormControl>
+            <StoredSecretNote
+              stored={isSecretStored(
+                "oidcConfig.enterpriseManagedCredentials.privateKeyPem",
+              )}
+            />
+            <FormMessage />
+          </FormItem>
+        )}
+      />
 
       <Separator />
 

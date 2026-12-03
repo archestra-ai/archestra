@@ -135,9 +135,7 @@ export function LlmProviderApiKeyDropdown({
   triggerAriaLabel,
   popoverClassName,
   popoverPortal = true,
-  // One name for the thing this picker picks, in the trigger ("Select provider
-  // key..."), the search box and the group heading alike.
-  searchPlaceholder = "Search provider keys...",
+  searchPlaceholder = "Search API Keys...",
   emptyTriggerLabel,
   triggerTestId,
   showChatTestIds = false,
@@ -153,22 +151,16 @@ export function LlmProviderApiKeyDropdown({
   onSelectPool,
   autoRouters = [],
 }: LlmProviderApiKeyDropdownProps) {
-  const { enterprisePlanName, isKeyHidden } = useModelProviderCatalog();
-  // A filter bar (it offers "All …") lists every key that exists: its rows
-  // may come from a provider that was turned off since. A picker chooses what
-  // runs next, and a provider the organization turned off "leaves every
-  // picker" (Settings → LLM → Model providers). The current selection stays
-  // listed either way, so it can be seen and changed.
-  const isFilter = Boolean(allOptionLabel && onSelectAllOption);
+  const { enterprisePlanName } = useModelProviderCatalog();
   const selectableKeys = useMemo(
     () =>
       availableKeys.filter(
         (key) =>
-          key.id === selectedApiKeyId ||
-          ((!providerFilter || providerFilter(key.provider)) &&
-            (isFilter || !isKeyHidden(key))),
+          !providerFilter ||
+          providerFilter(key.provider) ||
+          key.id === selectedApiKeyId,
       ),
-    [availableKeys, providerFilter, selectedApiKeyId, isFilter, isKeyHidden],
+    [availableKeys, providerFilter, selectedApiKeyId],
   );
   const subscriptionKeys = useMemo(
     () => selectableKeys.filter(isPersonalSubscription),
@@ -326,7 +318,7 @@ export function LlmProviderApiKeyDropdown({
             }
           />
           <CommandList onWheelCapture={(event) => event.stopPropagation()}>
-            <CommandEmpty>No provider keys found.</CommandEmpty>
+            <CommandEmpty>No credentials found.</CommandEmpty>
             {allOptionLabel && onSelectAllOption && (
               <CommandGroup>
                 <CommandItem onSelect={onSelectAllOption}>
@@ -516,9 +508,9 @@ export function LlmProviderApiKeyDropdown({
             )}
             {(availableProviders.length > 0 || onAddApiKey) && (
               <div className="border-t px-3 pb-1 pt-2 text-xs">
-                <div className="font-medium text-foreground">Provider keys</div>
+                <div className="font-medium text-foreground">API keys</div>
                 <div className="text-muted-foreground">
-                  Stored keys shared through permissions
+                  Stored credentials shared through permissions
                 </div>
               </div>
             )}

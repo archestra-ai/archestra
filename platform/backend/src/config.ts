@@ -25,7 +25,6 @@ import {
   DEFAULT_VAULT_TOKEN,
   getAgentCatalogImages,
   gibFromMiB,
-  isValidCidr,
   isValidK8sCpuQuantity,
   isValidK8sMemoryQuantity,
   type LogContentMode,
@@ -56,6 +55,7 @@ import {
   type EmailProviderType,
   EmailProviderTypeSchema,
 } from "@/types/email-provider-type";
+import { isValidCidr } from "@/utils/network";
 
 type ProcessType = "web" | "worker" | "all";
 type FileStorageProviderType = "db" | "filesystem" | "s3";
@@ -3108,7 +3108,7 @@ const config = {
   },
   // Cost/billing behavior for LLM interactions. Kept separate from `llm` (which
   // is a per-provider config map iterated as provider descriptors).
-  llmCost: {
+  usage: {
     // When on (default), traffic robustly attributed to a Claude client AND
     // forwarding an OAuth Bearer token (Claude Code/Desktop on a Max/Pro
     // subscription) is classified `subscription` and reported as $0 billed spend
@@ -3119,7 +3119,7 @@ const config = {
       process.env.ARCHESTRA_LLM_COST_SUBSCRIPTION_AUTODETECT !== "false",
   },
   // The automatic keys of keyless providers (Vertex AI, Entra ID, IAM). Kept
-  // out of `llm` for the same reason as `llmCost`.
+  // out of `llm` for the same reason as `usage`.
   llmSystemKeys: {
     // On (default): this deployment deletes a provider's system key once the
     // provider is no longer enabled in its environment. Off: it never deletes

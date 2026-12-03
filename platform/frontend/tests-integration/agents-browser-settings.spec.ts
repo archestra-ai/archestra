@@ -16,11 +16,11 @@ test("upload and browser switches save and cancel, with the upload warning above
   });
   await page.goto("/settings/agents");
   const uploads = page.getByRole("switch", {
-    name: "Chat file uploads",
+    name: "Chat File Uploads",
     exact: true,
   });
   const browser = page.getByRole("switch", {
-    name: "Built-in browser (Playwright MCP)",
+    name: "Built-in Browser (Playwright MCP)",
     exact: true,
   });
   await expect(uploads).toBeChecked();
@@ -30,7 +30,7 @@ test("upload and browser switches save and cancel, with the upload warning above
     await page.setViewportSize({ width, height: 1000 });
     await uploads.scrollIntoViewIfNeeded();
     const title = await page
-      .getByRole("heading", { name: "Chat file uploads", exact: true })
+      .getByRole("heading", { name: "Chat File Uploads", exact: true })
       .boundingBox();
     const notice = await page
       .getByRole("alert")
@@ -120,11 +120,11 @@ test("a settings editor without an administrator role can change uploads but can
   });
   await page.goto("/settings/agents");
   await expect(
-    page.getByRole("switch", { name: "Chat file uploads", exact: true }),
+    page.getByRole("switch", { name: "Chat File Uploads", exact: true }),
   ).toBeEnabled();
   await expect(
     page.getByRole("switch", {
-      name: "Built-in browser (Playwright MCP)",
+      name: "Built-in Browser (Playwright MCP)",
       exact: true,
     }),
   ).toBeDisabled();

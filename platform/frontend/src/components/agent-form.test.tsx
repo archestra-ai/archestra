@@ -3874,7 +3874,7 @@ describe("AgentForm save payload and failure handling", () => {
 
     await user.click(screen.getByRole("button", { name: "Add provider key" }));
 
-    expect(screen.getByText("Add API key")).toBeInTheDocument();
+    expect(screen.getByText("Add API Key")).toBeInTheDocument();
     expect(
       screen.getByText("Add an LLM provider API key."),
     ).toBeInTheDocument();

@@ -233,7 +233,7 @@ describe("McpGatewayLogsPage filters", () => {
 
     render(<McpGatewayLogsPage />);
 
-    expect(screen.queryByText("All users")).toBeNull();
+    expect(screen.queryByText("All Users")).toBeNull();
   });
 
   it("distinguishes MCP server installations by owner instead of installation id", async () => {

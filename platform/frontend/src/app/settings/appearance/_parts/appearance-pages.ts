@@ -8,13 +8,13 @@ export const APPEARANCE_PAGES = [
   {
     id: "chat",
     label: "Chat",
-    description: "Input placeholders, helpful links, and support messages.",
+    description: "Input prompts, helpful links, and support messages.",
     sections: ["placeholders", "links", "support"],
   },
   {
     id: "other",
-    label: "Onboarding and notifications",
-    description: "A guided introduction and a notification across the app.",
+    label: "Other",
+    description: "A guided introduction and announcements across the app.",
     sections: ["onboarding", "notification"],
   },
 ] as const;

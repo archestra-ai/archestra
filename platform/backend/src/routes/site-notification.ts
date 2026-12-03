@@ -103,7 +103,6 @@ const routes: FastifyPluginAsyncZod = async (app) => {
     },
     async (request, reply) => {
       const organizationId = request.organizationId;
-      assertExpiryIsAhead(request.body.expiresAt);
 
       const notification = await SiteNotificationModel.replaceCurrent({
         organizationId,
@@ -153,16 +152,6 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       const existing = await SiteNotificationModel.getById(id);
       if (!existing || existing.organizationId !== request.organizationId) {
         throw new ApiError(404, "Notification not found");
-      }
-
-      // A notification that has already expired can still be edited with its
-      // expiry left as it is; only a new expiry has to be ahead.
-      if (
-        request.body.expiresAt &&
-        new Date(request.body.expiresAt).getTime() !==
-          existing.expiresAt?.getTime()
-      ) {
-        assertExpiryIsAhead(request.body.expiresAt);
       }
 
       if (request.body.isActive === true) {
@@ -216,13 +205,6 @@ const routes: FastifyPluginAsyncZod = async (app) => {
 };
 
 export default routes;
-
-/** A notification that expires in the past would never be shown. */
-function assertExpiryIsAhead(expiresAt: string | null | undefined): void {
-  if (expiresAt && new Date(expiresAt).getTime() <= Date.now()) {
-    throw new ApiError(400, "Choose an expiry time in the future");
-  }
-}
 
 function serializeNotification(notification: {
   id: string;

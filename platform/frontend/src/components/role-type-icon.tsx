@@ -16,10 +16,6 @@ type RoleTypeIconProps = {
 
 type RoleOptionLabelProps = {
   predefined: boolean;
-  /**
-   * The role's name as it should read. It is shown as given: a custom role
-   * keeps the capitalisation its author typed ("iOS devs").
-   */
   label: string;
   className?: string;
   iconClassName?: string;
@@ -69,7 +65,7 @@ export function RoleOptionLabel({
         className={iconClassName}
         withTooltip={withTooltip}
       />
-      <span className="min-w-0 truncate">{label}</span>
+      <span className="min-w-0 truncate capitalize">{label}</span>
     </span>
   );
 }

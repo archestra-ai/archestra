@@ -3,7 +3,6 @@
 import {
   type AnyRoleName,
   E2eTestId,
-  getEmailLengthProblem,
   MEMBER_ROLE_NAME,
 } from "@archestra/shared";
 import { QueryErrorResetBoundary } from "@tanstack/react-query";
@@ -20,13 +19,8 @@ import { Label } from "@/components/ui/label";
 import { PermissionButton } from "@/components/ui/permission-button";
 import { RoleSelect } from "@/components/ui/role-select";
 import { copyToClipboard } from "@/lib/clipboard";
-import { useRoleNames } from "@/lib/hooks/use-role-names";
-import { useSubmitLock } from "@/lib/hooks/use-submit-lock";
-import {
-  InvitationEmailTakenError,
-  useCreateInvitation,
-} from "@/lib/organization.query";
-import { buildInvitationLink } from "@/lib/utils/invitation-link";
+import { useCreateInvitation } from "@/lib/organization.query";
+import { formatRoleName } from "@/lib/utils/role";
 
 interface InviteByLinkCardProps {
   organizationId?: string;
@@ -39,49 +33,31 @@ function InviteByLinkCardContent({
 }: InviteByLinkCardProps) {
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<AnyRoleName>(MEMBER_ROLE_NAME);
-  const roleNames = useRoleNames();
-  // The invitation as the server stored it: its email is the one the link and
-  // the Invitations tab carry (lower case, whatever was typed).
-  const [invitation, setInvitation] = useState<{
-    id: string;
-    email: string;
-  } | null>(null);
+  const [invitationLink, setInvitationLink] = useState("");
   const [isCopied, setIsCopied] = useState(false);
 
   const createMutation = useCreateInvitation(organizationId);
-  const submitOnce = useSubmitLock(createMutation.isPending);
-  const invitationLink = invitation
-    ? buildInvitationLink({
-        invitationId: invitation.id,
-        email: invitation.email,
-      })
-    : "";
 
-  // Validate email format, and the lengths the server applies to an invitation.
-  const emailLengthProblem = getEmailLengthProblem(email);
-  const isValidEmail =
-    email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && !emailLengthProblem;
-  // An email that is already a member or already invited: said at the field.
-  const emailTaken =
-    createMutation.error instanceof InvitationEmailTakenError
-      ? createMutation.error.message
-      : null;
+  // Validate email format
+  const isValidEmail = email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 
-  const handleGenerateLink = useCallback(
-    () =>
-      submitOnce(async () => {
-        // A refusal is shown in the form (a role notice, or a line under the
-        // email) or was toasted by the mutation.
-        const data = await createMutation
-          .mutateAsync({ email, role })
-          .catch(() => null);
-        if (data) {
-          setInvitation({ id: data.id, email: data.email });
-          onInvitationCreated?.();
-        }
-      }),
-    [submitOnce, email, role, createMutation, onInvitationCreated],
-  );
+  const handleGenerateLink = useCallback(async () => {
+    // A refused role shows as a notice under the Roles field.
+    const data = await createMutation
+      .mutateAsync({ email, role })
+      .catch(() => null);
+    const initialName = email
+      .split("@")[0]
+      .split(".")
+      .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+      .join(" ");
+
+    if (data) {
+      const link = `${window.location.origin}/auth/sign-up-with-invitation?invitationId=${data.id}&email=${encodeURIComponent(email)}&name=${encodeURIComponent(initialName)}`;
+      setInvitationLink(link);
+      onInvitationCreated?.();
+    }
+  }, [email, role, createMutation, onInvitationCreated]);
 
   const handleCopyLink = useCallback(async () => {
     if (!invitationLink) return;
@@ -98,19 +74,18 @@ function InviteByLinkCardContent({
   const handleReset = useCallback(() => {
     setEmail("");
     setRole(MEMBER_ROLE_NAME);
-    setInvitation(null);
+    setInvitationLink("");
     setIsCopied(false);
-    createMutation.reset();
-  }, [createMutation]);
+  }, []);
 
   return (
     <DialogForm className="flex min-h-0 flex-1 flex-col" onSubmit={() => {}}>
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 space-y-4">
-        {!invitation ? (
+        {!invitationLink ? (
           <>
             <div className="space-y-2">
-              <Label htmlFor="email">Email address</Label>
-              <FieldDescription id="email-description">
+              <Label htmlFor="email">Email Address</Label>
+              <FieldDescription>
                 The email of the person you want to invite
               </FieldDescription>
               <Input
@@ -118,45 +93,22 @@ function InviteByLinkCardContent({
                 type="email"
                 placeholder="user@example.com"
                 value={email}
-                onChange={(e) => {
-                  setEmail(e.target.value);
-                  // The refusal was about the email as it stood.
-                  if (createMutation.isError) createMutation.reset();
-                }}
+                onChange={(e) => setEmail(e.target.value)}
                 disabled={createMutation.isPending}
-                aria-invalid={emailTaken ? true : undefined}
-                aria-describedby={
-                  emailTaken
-                    ? "email-description email-problem"
-                    : "email-description"
-                }
                 data-testid={E2eTestId.InviteEmailInput}
               />
               {email && !isValidEmail && (
                 <p className="text-xs text-destructive">
-                  {emailLengthProblem ?? "Please enter a valid email address"}
-                </p>
-              )}
-              {emailTaken && (
-                <p
-                  id="email-problem"
-                  role="alert"
-                  className="text-xs text-destructive"
-                >
-                  {emailTaken}
+                  Please enter a valid email address
                 </p>
               )}
             </div>
 
             <div className="space-y-2">
               <Label htmlFor="role">Roles</Label>
-              <FieldDescription id="role-description">
-                The roles this person will have in your organization
-              </FieldDescription>
               <RoleSelect
                 multiple
                 id="role"
-                aria-describedby="role-description"
                 value={role}
                 onValueChange={(value) => {
                   setRole(value as AnyRoleName);
@@ -167,25 +119,21 @@ function InviteByLinkCardContent({
                 data-testid={E2eTestId.InviteRoleSelect}
                 className="w-full"
               />
+              <FieldDescription>
+                The roles this person will have in your organization
+              </FieldDescription>
             </div>
             <RoleAssignmentBlockedNotice
               error={createMutation.error}
-              name={roleNames(role).join(", ")}
+              name={formatRoleName(role)}
             />
           </>
         ) : (
           <div className="space-y-2">
-            <Label htmlFor="invitation-link">Invitation link</Label>
-            <FieldDescription id="invitation-link-description">
-              Send this link to{" "}
-              <span className="font-medium">{invitation.email}</span>. They join
-              with these roles:{" "}
-              <span className="font-medium">{roleNames(role).join(", ")}</span>
-            </FieldDescription>
+            <Label>Invitation Link</Label>
             <div className="flex items-center gap-2">
               <Input
-                id="invitation-link"
-                aria-describedby="invitation-link-description"
+                aria-label="Invitation link"
                 value={invitationLink}
                 readOnly
                 className="flex-1"
@@ -206,14 +154,19 @@ function InviteByLinkCardContent({
                 )}
               </Button>
             </div>
+            <FieldDescription>
+              Share this link with <span className="font-medium">{email}</span>{" "}
+              with these roles:{" "}
+              <span className="font-medium">{formatRoleName(role)}</span>
+            </FieldDescription>
           </div>
         )}
       </div>
       <DialogStickyFooter>
-        {invitation ? (
+        {invitationLink ? (
           <>
             <Button onClick={handleReset} type="button" variant="outline">
-              Create another
+              Create Another
             </Button>
             <Button type="button" onClick={handleCopyLink}>
               {isCopied ? (
@@ -221,7 +174,7 @@ function InviteByLinkCardContent({
               ) : (
                 <Copy className="h-4 w-4" />
               )}
-              <span>Copy link</span>
+              <span>Copy Link</span>
             </Button>
           </>
         ) : (
@@ -230,16 +183,13 @@ function InviteByLinkCardContent({
             <PermissionButton
               permissions={{ invitation: ["create"] }}
               onClick={handleGenerateLink}
-              // An email the server refused stays refused until it changes.
-              disabled={
-                createMutation.isPending || !isValidEmail || !!emailTaken
-              }
+              disabled={createMutation.isPending || !isValidEmail}
               data-testid={E2eTestId.GenerateInvitationButton}
             >
               {createMutation.isPending && (
                 <Loader2 className="h-4 w-4 animate-spin" />
               )}
-              <span>Generate invitation link</span>
+              <span>Generate Invitation Link</span>
             </PermissionButton>
           </>
         )}

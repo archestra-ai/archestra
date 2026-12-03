@@ -154,9 +154,9 @@ export function ConnectPage() {
   // the switches below.
   const [picks, setPicks] = useState<ConnectPicks>(DEFAULT_PICKS);
   const connected = useConnectedAgents();
-  // Same access as the Agent connections log it links to.
+  // Same access as the Usage page it links to.
   const { data: canSeeStatistics } = useHasPermissions(
-    requiredPagePermissionsMap["/connections/logs"] ?? {},
+    requiredPagePermissionsMap["/usage"] ?? {},
   );
   // Links (connect.md, docs) can open the page on an app. Picks are written
   // back.
@@ -242,7 +242,7 @@ export function ConnectPage() {
                 size="sm"
                 className="shadow-xs dark:bg-background"
               >
-                <Link href="/connections/logs">
+                <Link href="/usage?timeframe=30d&metric=sessions&group=agent&split=person&chart=bars&view=summary&columns=split&sort=total&direction=desc&rows=15">
                   <ChartColumn />
                   Statistics
                 </Link>

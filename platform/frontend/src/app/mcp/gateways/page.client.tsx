@@ -731,7 +731,6 @@ function McpGateways() {
         pageFullySelected:
           unpinnedAgents.length > 0 &&
           pageSelection.length === unpinnedAgents.length,
-        pageCount: pageSelection.length,
         active: allMatchingSelected,
         onSelectAll: () => setEscalatedFor(filterSignature),
         matchDescription: nameFilter

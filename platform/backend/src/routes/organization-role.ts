@@ -12,7 +12,6 @@ import { OrganizationRoleModel } from "@/models";
 import {
   ApiError,
   constructResponseSchema,
-  type OrganizationRole,
   SelectOrganizationRoleSchema,
 } from "@/types";
 
@@ -23,21 +22,6 @@ const CustomRoleIdSchema = z
 const PredefinedRoleNameOrCustomRoleIdSchema = z
   .union([PredefinedRoleNameSchema, CustomRoleIdSchema])
   .describe("Predefined role name or custom role ID");
-
-const WithUsageQuerySchema = z.object({
-  // A query string "true" or "false" read as a boolean, as the teams list
-  // reads its switches; the generated client then takes a boolean.
-  withUsage: z
-    .preprocess(
-      (value) => (value === "false" ? false : value === "true" ? true : value),
-      z.boolean(),
-    )
-    .optional()
-    .default(false)
-    .describe(
-      "Include `usage`: how many users, pending invitations, teams and service accounts hold each role. Off by default: it costs four extra counts.",
-    ),
-});
 
 const organizationRoleRoutes: FastifyPluginAsyncZod = async (fastify) => {
   fastify.get(
@@ -55,7 +39,7 @@ const organizationRoleRoutes: FastifyPluginAsyncZod = async (fastify) => {
             .describe(
               "Limit the list to one kind of role. `custom` leaves out the built-in roles, which cannot be edited.",
             ),
-        }).extend(WithUsageQuerySchema.shape),
+        }),
         response: constructResponseSchema(
           createPaginatedResponseSchema(SelectOrganizationRoleSchema),
         ),
@@ -66,7 +50,7 @@ const organizationRoleRoutes: FastifyPluginAsyncZod = async (fastify) => {
         { ac: ["create"] },
         headers,
       );
-      const { limit, offset, name, kind, withUsage } = query;
+      const { limit, offset, name, kind } = query;
 
       const result = await OrganizationRoleModel.getAllPaginated({
         organizationId,
@@ -78,9 +62,7 @@ const organizationRoleRoutes: FastifyPluginAsyncZod = async (fastify) => {
       });
 
       return reply.send({
-        data: withUsage
-          ? await attachUsage(result.data, organizationId)
-          : result.data,
+        data: result.data,
         pagination: calculatePaginationMeta(result.total, { limit, offset }),
       });
     },
@@ -96,11 +78,10 @@ const organizationRoleRoutes: FastifyPluginAsyncZod = async (fastify) => {
         params: z.object({
           roleId: PredefinedRoleNameOrCustomRoleIdSchema,
         }),
-        querystring: WithUsageQuerySchema,
         response: constructResponseSchema(SelectOrganizationRoleSchema),
       },
     },
-    async ({ params: { roleId }, query, organizationId }, reply) => {
+    async ({ params: { roleId }, organizationId }, reply) => {
       const result = await OrganizationRoleModel.getById(
         roleId,
         organizationId,
@@ -110,29 +91,9 @@ const organizationRoleRoutes: FastifyPluginAsyncZod = async (fastify) => {
         throw new ApiError(404, "Role not found");
       }
 
-      return reply.send(
-        query.withUsage
-          ? (await attachUsage([result], organizationId))[0]
-          : result,
-      );
+      return reply.send(result);
     },
   );
 };
 
 export default organizationRoleRoutes;
-
-// ===================================================================
-// Internal helpers
-// ===================================================================
-
-/** The roles with who holds each, counted in one pass for the whole list. */
-async function attachUsage(
-  roles: OrganizationRole[],
-  organizationId: string,
-): Promise<OrganizationRole[]> {
-  const usage = await OrganizationRoleModel.getUsage({
-    organizationId,
-    roles: roles.map((role) => role.role),
-  });
-  return roles.map((role) => ({ ...role, usage: usage.get(role.role) }));
-}

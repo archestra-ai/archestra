@@ -136,31 +136,4 @@ describe("PermissionList", () => {
     render(<PermissionList permissions={{}} />);
     expect(screen.getByText("This role grants no permissions.")).toBeVisible();
   });
-
-  it("clears search and area filters from the search box, filter bar, and empty state", () => {
-    render(
-      <PermissionList
-        permissions={{}}
-        onChange={vi.fn()}
-        grantable={everything}
-      />,
-    );
-    const searchBox = screen.getByRole("textbox", {
-      name: "Search permissions",
-    });
-
-    fireEvent.change(searchBox, { target: { value: "impersonate" } });
-    expect(screen.queryByRole("region", { name: "Agents" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
-    expect(searchBox).toHaveValue("");
-    expect(resource("Agents")).toBeVisible();
-
-    fireEvent.click(screen.getByRole("button", { name: "MCP" }));
-    fireEvent.change(searchBox, { target: { value: "nonexistent-perm" } });
-    expect(screen.getByText("No permissions match.")).toBeVisible();
-
-    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
-    expect(searchBox).toHaveValue("");
-    expect(resource("Agents")).toBeVisible();
-  });
 });

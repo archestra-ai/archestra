@@ -583,20 +583,121 @@ Required RBAC permission: [`team:read`](/docs/reference/permissions#team:read)
 | `success` | `true` | Yes |  |
 | `teamId` | `string` | Yes |  |
 
+## Permissions
+
+| Tool | Description | Permission |
+|------|-------------|--------------------------|
+| [`get_resource_permissions`](#get_resource_permissions) | Read who may reach one object, or every object of a type: the direct grants, the grants inherited from the organization default, the caller's own actions, and the revision update_resource_permissio... | None † |
+| [`update_resource_permissions`](#update_resource_permissions) | Replace the direct grants on one object, or on every object of a type with scope "*" (the organization default). | None † |
+
+† This tool enforces an additional access requirement beyond its RBAC permission — see its details below.
+
+### get_resource_permissions
+
+Required RBAC permission: None
+
+Additional access requirement: Requires a user or service account token. Reading the grants for every object of a type requires [`accessPolicies:read`](/docs/reference/permissions#accessPolicies:read). Reading one object's grants requires read or manage access to that object.
+
+#### Input
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `resource` | `"agent" \| "mcpGateway" \| "mcpRegistry" \| "skill" \| "app" \| "llmModel" \| "project" \| "conversation" \| "agentRun" \| "plugin" \| "knowledgeBase" \| "knowledgeConnector" \| "knowledgeFile" \| "llmVirtualKey" \| "llmProviderApiKey" \| "externalAgent" \| "oauthClient" \| "environment" \| "agentRuntime" \| "serviceAccount" \| "credential"` | Yes | The type of object the grants are for, for example agent, skill or project. |
+| `scope` | `"*" \| string` | No | One object's ID, or "*" for the grants that reach every object of this type (the organization default). |
+
+#### Output
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `resource` | `"agent" \| "mcpGateway" \| "mcpRegistry" \| "skill" \| "app" \| "llmModel" \| "project" \| "conversation" \| "agentRun" \| "plugin" \| "knowledgeBase" \| "knowledgeConnector" \| "knowledgeFile" \| "llmVirtualKey" \| "llmProviderApiKey" \| "externalAgent" \| "oauthClient" \| "environment" \| "agentRuntime" \| "serviceAccount" \| "credential"` | Yes |  |
+| `scope` | `"*" \| string` | Yes |  |
+| `name` | `string` | Yes |  |
+| `ownerId` | `string \| null` | Yes |  |
+| `revision` | `integer` | Yes |  |
+| `grants` | `object[]` | Yes |  |
+| `grants[].subject` | `object` | Yes |  |
+| `grants[].subject.type` | `"user" \| "team" \| "serviceAccount" \| "oauthClient" \| "role" \| "organization"` | Yes |  |
+| `grants[].subject.id` | `string \| "*"` | Yes |  |
+| `grants[].actions` | `string[]` | Yes |  |
+| `grants[].name` | `string` | Yes |  |
+| `inheritedGrants` | `object[]` | Yes |  |
+| `inheritedGrants[].subject` | `object` | Yes |  |
+| `inheritedGrants[].subject.type` | `"user" \| "team" \| "serviceAccount" \| "oauthClient" \| "role" \| "organization"` | Yes |  |
+| `inheritedGrants[].subject.id` | `string \| "*"` | Yes |  |
+| `inheritedGrants[].actions` | `string[]` | Yes |  |
+| `inheritedGrants[].name` | `string` | Yes |  |
+| `inheritedGrants[].sourceScope` | `"*" \| string` | No |  |
+| `effectiveActions` | `string[]` | Yes |  |
+| `canShareOrganizationWide` | `boolean` | Yes |  |
+| `actorSubjects` | `object[]` | Yes |  |
+| `actorSubjects[].type` | `"user" \| "team" \| "serviceAccount" \| "oauthClient" \| "role" \| "organization"` | Yes |  |
+| `actorSubjects[].id` | `string \| "*"` | Yes |  |
+
+### update_resource_permissions
+
+Required RBAC permission: None
+
+Additional access requirement: Requires a user or service account token. Changing the grants for every object of a type requires [`accessPolicies:update`](/docs/reference/permissions#accessPolicies:update). Changing one object's grants requires manage access to that object.
+
+#### Input
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `resource` | `"agent" \| "mcpGateway" \| "mcpRegistry" \| "skill" \| "app" \| "llmModel" \| "project" \| "conversation" \| "agentRun" \| "plugin" \| "knowledgeBase" \| "knowledgeConnector" \| "knowledgeFile" \| "llmVirtualKey" \| "llmProviderApiKey" \| "externalAgent" \| "oauthClient" \| "environment" \| "agentRuntime" \| "serviceAccount" \| "credential"` | Yes | The type of object the grants are for, for example agent, skill or project. |
+| `scope` | `"*" \| string` | Yes | One object's ID, or "*" for the grants that reach every object of this type (the organization default). |
+| `revision` | `integer` | Yes | The revision get_resource_permissions returned. The update is refused when the grants changed since. |
+| `grants` | `object[]` | Yes | The complete list of direct grants. It replaces the current list: a recipient left out loses its direct grant. Each grant names one subject (a user, team, service account or role by ID, or the whole organization as { type: "organization", id: "*" }) and its actions. |
+| `grants[].subject` | `object` | Yes |  |
+| `grants[].subject.type` | `"user" \| "team" \| "serviceAccount" \| "oauthClient" \| "role" \| "organization"` | Yes |  |
+| `grants[].subject.id` | `string \| "*"` | Yes |  |
+| `grants[].actions` | `string[]` | Yes |  |
+
+#### Output
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `resource` | `"agent" \| "mcpGateway" \| "mcpRegistry" \| "skill" \| "app" \| "llmModel" \| "project" \| "conversation" \| "agentRun" \| "plugin" \| "knowledgeBase" \| "knowledgeConnector" \| "knowledgeFile" \| "llmVirtualKey" \| "llmProviderApiKey" \| "externalAgent" \| "oauthClient" \| "environment" \| "agentRuntime" \| "serviceAccount" \| "credential"` | Yes |  |
+| `scope` | `"*" \| string` | Yes |  |
+| `name` | `string` | Yes |  |
+| `ownerId` | `string \| null` | Yes |  |
+| `revision` | `integer` | Yes |  |
+| `grants` | `object[]` | Yes |  |
+| `grants[].subject` | `object` | Yes |  |
+| `grants[].subject.type` | `"user" \| "team" \| "serviceAccount" \| "oauthClient" \| "role" \| "organization"` | Yes |  |
+| `grants[].subject.id` | `string \| "*"` | Yes |  |
+| `grants[].actions` | `string[]` | Yes |  |
+| `grants[].name` | `string` | Yes |  |
+| `inheritedGrants` | `object[]` | Yes |  |
+| `inheritedGrants[].subject` | `object` | Yes |  |
+| `inheritedGrants[].subject.type` | `"user" \| "team" \| "serviceAccount" \| "oauthClient" \| "role" \| "organization"` | Yes |  |
+| `inheritedGrants[].subject.id` | `string \| "*"` | Yes |  |
+| `inheritedGrants[].actions` | `string[]` | Yes |  |
+| `inheritedGrants[].name` | `string` | Yes |  |
+| `inheritedGrants[].sourceScope` | `"*" \| string` | No |  |
+| `effectiveActions` | `string[]` | Yes |  |
+| `canShareOrganizationWide` | `boolean` | Yes |  |
+| `actorSubjects` | `object[]` | Yes |  |
+| `actorSubjects[].type` | `"user" \| "team" \| "serviceAccount" \| "oauthClient" \| "role" \| "organization"` | Yes |  |
+| `actorSubjects[].id` | `string \| "*"` | Yes |  |
+
 ## Plugins
 
 | Tool | Description | Permission |
 |------|-------------|--------------------------|
-| [`list_plugins`](#list_plugins) | List the plugins available to you in this organization — one line per plugin with its id, client, platforms, visibility, and file count. | [`plugin:read`](/docs/reference/permissions#plugin:read) |
-| [`get_plugin`](#get_plugin) | Read one plugin, including every file's exact bytes and the plugin's current contentHash. | [`plugin:read`](/docs/reference/permissions#plugin:read) |
+| [`list_plugins`](#list_plugins) | List the plugins available to you in this organization — one line per plugin with its id, client, platforms, visibility, and file count. | `read` on the plugin (granted per item) † |
+| [`get_plugin`](#get_plugin) | Read one plugin, including every file's exact bytes and the plugin's current contentHash. | `read` on the plugin (granted per item) † |
 | [`create_plugin`](#create_plugin) | Create a plugin from an explicit file set. | [`plugin:create`](/docs/reference/permissions#plugin:create) |
-| [`update_plugin`](#update_plugin) | Update a plugin's metadata, visibility, or entire file set. | [`plugin:update`](/docs/reference/permissions#plugin:update) |
-| [`edit_plugin`](#edit_plugin) | Make a targeted edit to one file of a plugin without resending the whole file set. | [`plugin:update`](/docs/reference/permissions#plugin:update) |
-| [`delete_plugin`](#delete_plugin) | Delete a plugin. | [`plugin:delete`](/docs/reference/permissions#plugin:delete) |
+| [`update_plugin`](#update_plugin) | Update a plugin's metadata, visibility, or entire file set. | `update` on the plugin (granted per item) † |
+| [`edit_plugin`](#edit_plugin) | Make a targeted edit to one file of a plugin without resending the whole file set. | `update` on the plugin (granted per item) † |
+| [`delete_plugin`](#delete_plugin) | Delete a plugin. | `delete` on the plugin (granted per item) † |
+
+† This tool enforces an additional access requirement beyond its RBAC permission — see its details below.
 
 ### list_plugins
 
-Required RBAC permission: [`plugin:read`](/docs/reference/permissions#plugin:read)
+Required RBAC permission: `read` on the plugin (granted per item)
+
+Additional access requirement: Returns only plugins the caller holds a `read` grant on. Callers with [`plugin:read`](/docs/reference/permissions#plugin:read) or [`plugin:create`](/docs/reference/permissions#plugin:create) but no grants receive an empty list.
 
 #### Input
 
@@ -609,7 +710,9 @@ Required RBAC permission: [`plugin:read`](/docs/reference/permissions#plugin:rea
 
 ### get_plugin
 
-Required RBAC permission: [`plugin:read`](/docs/reference/permissions#plugin:read)
+Required RBAC permission: `read` on the plugin (granted per item)
+
+Additional access requirement: Requires a `read` grant on the target plugin; unreadable plugins return not found.
 
 #### Input
 
@@ -644,7 +747,9 @@ Required RBAC permission: [`plugin:create`](/docs/reference/permissions#plugin:c
 
 ### update_plugin
 
-Required RBAC permission: [`plugin:update`](/docs/reference/permissions#plugin:update)
+Required RBAC permission: `update` on the plugin (granted per item)
+
+Additional access requirement: Requires an `update` grant (**Can edit** or **Full access**) on the target plugin.
 
 #### Input
 
@@ -665,7 +770,9 @@ Required RBAC permission: [`plugin:update`](/docs/reference/permissions#plugin:u
 
 ### edit_plugin
 
-Required RBAC permission: [`plugin:update`](/docs/reference/permissions#plugin:update)
+Required RBAC permission: `update` on the plugin (granted per item)
+
+Additional access requirement: Requires an `update` grant (**Can edit** or **Full access**) on the target plugin.
 
 #### Input
 
@@ -682,7 +789,9 @@ Required RBAC permission: [`plugin:update`](/docs/reference/permissions#plugin:u
 
 ### delete_plugin
 
-Required RBAC permission: [`plugin:delete`](/docs/reference/permissions#plugin:delete)
+Required RBAC permission: `delete` on the plugin (granted per item)
+
+Additional access requirement: Requires a `delete` grant (**Full access**) on the target plugin.
 
 #### Input
 

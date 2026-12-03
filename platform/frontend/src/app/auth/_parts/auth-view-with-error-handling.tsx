@@ -605,7 +605,7 @@ function SignInView({ callbackURL }: { callbackURL?: string }) {
         <CardHeader>
           <CardTitle className="text-xl">Sign In</CardTitle>
           <CardDescription>
-            Enter your email below to sign in to your account
+            Enter your email below to login to your account
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -623,11 +623,7 @@ function SignInView({ callbackURL }: { callbackURL?: string }) {
                     <FormControl>
                       <Input
                         type="email"
-                        inputMode="email"
                         autoComplete="email"
-                        autoCorrect="off"
-                        autoCapitalize="none"
-                        spellCheck={false}
                         disabled={signIn.isPending}
                         {...field}
                       />
@@ -688,7 +684,7 @@ function SignInCardShell() {
       <CardHeader>
         <CardTitle className="text-xl">Sign In</CardTitle>
         <CardDescription>
-          Enter your email below to sign in to your account
+          Enter your email below to login to your account
         </CardDescription>
       </CardHeader>
       <CardContent>

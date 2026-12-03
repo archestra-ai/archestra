@@ -24,6 +24,8 @@ import {
   isSelfHostedProvider,
   isSmallModel,
   lacksOpenAiChatCompletions,
+  modelLacksChatCompletions,
+  modelRequiresResponsesApi,
   providerDisplayNames,
   providerSearchTerms,
   requiresOpenAiResponsesApi,
@@ -149,6 +151,35 @@ describe("requiresOpenAiResponsesApi", () => {
     expect(requiresOpenAiResponsesApi("gpt-5.61")).toBe(false);
     expect(requiresOpenAiResponsesApi("gpt-60")).toBe(false);
     expect(requiresOpenAiResponsesApi("gpt-5.3-codexical")).toBe(false);
+  });
+});
+
+describe("modelLacksChatCompletions and modelRequiresResponsesApi", () => {
+  const model = (
+    provider: string,
+    modelId: string,
+    supportedEndpoints: string[] | null = null,
+  ) => ({ provider, modelId, supportedEndpoints });
+
+  test.each([
+    // No chat-completions endpoint at all.
+    [model("openai", "gpt-5.5-codex"), true, true],
+    [model("openai", "gpt-5.5-pro"), true, true],
+    [model("github-copilot", "any-model", ["/responses"]), true, true],
+    // Chat completions answers, but rejects tools.
+    [model("openai", "gpt-6.1-sol"), false, true],
+    [model("openai", "gpt-5.6-terra"), false, true],
+    // The OpenAI id rules do not apply to another provider's model.
+    [model("azure", "gpt-5.5-codex"), false, false],
+    [model("openai", "gpt-5.5"), false, false],
+    [
+      model("openai", "gpt-5.5", ["/chat/completions", "/responses"]),
+      false,
+      false,
+    ],
+  ])("%o", (described, lacksChat, requiresResponses) => {
+    expect(modelLacksChatCompletions(described)).toBe(lacksChat);
+    expect(modelRequiresResponsesApi(described)).toBe(requiresResponses);
   });
 });
 

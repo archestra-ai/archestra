@@ -15,13 +15,10 @@ import {
   vi,
 } from "vitest";
 
-Element.prototype.scrollIntoView = vi.fn();
-
 const API_ORIGIN = "http://localhost:9000";
 
 vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
-vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/organization.query");
 vi.mock("sonner");
 vi.mock("@/app/settings/layout", () => ({
@@ -29,17 +26,12 @@ vi.mock("@/app/settings/layout", () => ({
 }));
 
 import {
-  useAllPermissions,
   useHasPermissions,
   useScopedCapabilities,
   useSession,
 } from "@/lib/auth/auth.query";
-import { useEnterpriseFeature } from "@/lib/config/config.query";
-import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
-import {
-  useAppearanceSettings,
-  useOrganization,
-} from "@/lib/organization.query";
+import { useRouter, useSearchParams } from "@/lib/navigation";
+import { useOrganization } from "@/lib/organization.query";
 import OauthClientsPage from "./page";
 
 const page = (data: unknown[], limit = 20, total = data.length) => ({
@@ -69,8 +61,6 @@ const client = {
     },
   ],
   includeFutureProviders: false,
-  modelPoolIds: [],
-  autoRouterIds: [],
   redirectUris: [],
   disabled: false,
   labels: [],
@@ -81,7 +71,6 @@ const client = {
     limitValue: 200,
     cleanupInterval: "calendar_month",
     currentUsage: 34,
-    estimatedUsage: false,
   },
   createdAt: "2026-09-01T00:00:00.000Z",
 };
@@ -89,9 +78,6 @@ const requested: string[] = [];
 const server = setupServer(
   http.get(`${API_ORIGIN}/api/oauth-clients`, () =>
     HttpResponse.json(page([])),
-  ),
-  http.get(`${API_ORIGIN}/api/oauth-clients/:id/federated-credentials`, () =>
-    HttpResponse.json([]),
   ),
   http.get(`${API_ORIGIN}/api/agents/options`, ({ request }) => {
     expect(new URL(request.url).searchParams.get("ids")).toBe("agent-1");
@@ -113,16 +99,6 @@ const server = setupServer(
   http.get(`${API_ORIGIN}/api/limits`, () => HttpResponse.json([])),
   http.get(`${API_ORIGIN}/api/llm-provider-api-keys`, () =>
     HttpResponse.json([]),
-  ),
-  http.get(
-    `${API_ORIGIN}/api/resource-permissions/:resource/:scope/subjects`,
-    () =>
-      HttpResponse.json([
-        {
-          subject: { kind: "team", teamId: "team-1" },
-          name: "Platform",
-        },
-      ]),
   ),
   http.get(
     `${API_ORIGIN}/api/resource-permissions/:resource/:scope`,
@@ -152,13 +128,11 @@ afterAll(() => server.close());
 describe("OauthClientsPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(usePathname).mockReturnValue("/settings/oauth-clients");
     vi.mocked(useSearchParams).mockReturnValue(
       new URLSearchParams() as unknown as ReturnType<typeof useSearchParams>,
     );
     vi.mocked(useRouter).mockReturnValue({
       push: vi.fn(),
-      replace: vi.fn(),
     } as unknown as ReturnType<typeof useRouter>);
     vi.mocked(useSession).mockReturnValue({
       data: { user: { id: "user-1" } },
@@ -167,9 +141,6 @@ describe("OauthClientsPage", () => {
       data: true,
       isPending: false,
     } as unknown as ReturnType<typeof useHasPermissions>);
-    vi.mocked(useAllPermissions).mockReturnValue({
-      data: {},
-    } as unknown as ReturnType<typeof useAllPermissions>);
     vi.mocked(useScopedCapabilities).mockReturnValue({
       data: [
         { resource: "oauthClient", scope: "*", action: "read" },
@@ -179,10 +150,6 @@ describe("OauthClientsPage", () => {
     vi.mocked(useOrganization).mockReturnValue({
       data: null,
     } as unknown as ReturnType<typeof useOrganization>);
-    vi.mocked(useAppearanceSettings).mockReturnValue({
-      data: undefined,
-    } as unknown as ReturnType<typeof useAppearanceSettings>);
-    vi.mocked(useEnterpriseFeature).mockReturnValue(true);
   });
 
   it("loads one paginated endpoint and removes the Types filter", async () => {
@@ -202,33 +169,15 @@ describe("OauthClientsPage", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("renders Edit, Rotate secret, and Delete inline without opening the dialog on row click", async () => {
-    const iconClient = { ...client, icon: "🧪" };
+  it("lists each client's APIs, opens its page on a row click, and its edit page from Edit", async () => {
     server.use(
       http.get(`${API_ORIGIN}/api/oauth-clients`, () =>
-        HttpResponse.json(page([iconClient])),
-      ),
-      http.get(`${API_ORIGIN}/api/oauth-clients/client-1`, () =>
-        HttpResponse.json(iconClient),
-      ),
-      http.get(`${API_ORIGIN}/api/service-accounts`, () =>
-        HttpResponse.json([]),
-      ),
-      http.get(`${API_ORIGIN}/api/model-pools`, () => HttpResponse.json([])),
-      http.get(`${API_ORIGIN}/api/auto-routing/routers/available`, () =>
-        HttpResponse.json([]),
-      ),
-      http.get(`${API_ORIGIN}/api/auto-routing/routers`, () =>
-        HttpResponse.json([]),
-      ),
-      http.get(`${API_ORIGIN}/api/llm-models/key-model-ids`, () =>
-        HttpResponse.json([]),
+        HttpResponse.json(page([{ ...client, icon: "🧪" }])),
       ),
     );
     const push = vi.fn();
     vi.mocked(useRouter).mockReturnValue({
       push,
-      replace: vi.fn(),
     } as unknown as ReturnType<typeof useRouter>);
     const user = userEvent.setup();
     renderPage();
@@ -239,52 +188,14 @@ describe("OauthClientsPage", () => {
     // The client's own icon replaces the sign-in mark.
     expect(within(row).getByText("🧪")).toBeVisible();
 
-    // All three row actions are shown directly inline without a '...' menu.
-    expect(
-      within(row).getByRole("button", { name: "Edit Combined bot" }),
-    ).toBeVisible();
-    expect(
-      within(row).getByRole("button", { name: "Rotate secret Combined bot" }),
-    ).toBeVisible();
-    expect(
-      within(row).getByRole("button", { name: "Delete Combined bot" }),
-    ).toBeVisible();
-    expect(
-      within(row).queryByRole("button", { name: /More actions/i }),
-    ).not.toBeInTheDocument();
-
-    // Clicking the table row itself does not open the edit dialog or navigate.
     await user.click(within(row).getByText("A2A"));
-    await user.click(within(row).getByText("Combined bot"));
-    expect(
-      screen.queryByRole("dialog", { name: "Edit Combined bot" }),
-    ).not.toBeInTheDocument();
-    expect(push).not.toHaveBeenCalled();
+    expect(push).toHaveBeenLastCalledWith("/settings/oauth-clients/client-1");
 
-    // Clicking Edit opens the wizard dialog.
-    await user.click(
-      within(row).getByRole("button", { name: "Edit Combined bot" }),
+    await user.click(within(row).getByRole("button", { name: /Edit/ }));
+    // From the list, the edit page's back link returns to the list.
+    expect(push).toHaveBeenLastCalledWith(
+      "/settings/oauth-clients/client-1/edit?from=list",
     );
-    const dialog = await screen.findByRole("dialog", {
-      name: "Edit Combined bot",
-    });
-    expect(within(dialog).getByRole("textbox", { name: "Name" })).toHaveValue(
-      "Combined bot",
-    );
-    expect(within(dialog).getByText("oauth_example")).toBeVisible();
-    expect(
-      within(dialog).getByRole("button", { name: "Details" }),
-    ).toBeVisible();
-    expect(
-      within(dialog).getByRole("button", { name: "Access" }),
-    ).toBeVisible();
-    expect(
-      within(dialog).getByRole("button", { name: "Federated credentials" }),
-    ).toBeVisible();
-    expect(
-      within(dialog).getByRole("button", { name: "Permissions" }),
-    ).toBeVisible();
-    expect(push).not.toHaveBeenCalled();
   });
 
   it("loads a capability filter from the URL and keeps combined clients visible", async () => {
@@ -308,7 +219,7 @@ describe("OauthClientsPage", () => {
     ).toHaveTextContent("MCP Gateway");
   });
 
-  it("offers single canonical header actions without repeating Create in the empty table", async () => {
+  it("offers a single canonical permissions control", async () => {
     let headerAction: React.ReactNode = null;
     const { useSetSettingsAction } = await import("@/app/settings/layout");
     vi.mocked(useSetSettingsAction).mockReturnValue((node) => {
@@ -326,9 +237,6 @@ describe("OauthClientsPage", () => {
     );
     const user = userEvent.setup();
     expect(
-      screen.getAllByRole("button", { name: "Create OAuth client" }),
-    ).toHaveLength(1);
-    expect(
       screen.queryByRole("button", { name: "LLM client permissions" }),
     ).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Permissions" }));
@@ -337,7 +245,6 @@ describe("OauthClientsPage", () => {
     ).toBeVisible();
   });
 });
-
 function renderPage() {
   return render(
     <QueryClientProvider

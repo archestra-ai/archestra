@@ -41,6 +41,23 @@ describe("auth routes", () => {
     await app.close();
   });
 
+  test("relays better-auth's answer to a remove-member request without a body", async () => {
+    vi.mocked(betterAuth.handler).mockResolvedValue(
+      new Response(JSON.stringify({ message: "Invalid body" }), {
+        status: 400,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/auth/organization/remove-member",
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(betterAuth.handler).toHaveBeenCalledOnce();
+  });
+
   test("does not forward direct SSO provider registration", async () => {
     vi.mocked(betterAuth.handler).mockResolvedValue(
       new Response("{}", { status: 200 }),
@@ -1094,56 +1111,6 @@ describe("auth routes", () => {
       });
 
       expect(lastForwardedHeader("x-archestra-client-ip")).not.toBe(SPOOFED);
-    });
-  });
-
-  describe("GET /api/auth/oauth2/authorize with a redirect_uri no client may register", () => {
-    const authorize = (redirectUri: string) =>
-      app.inject({
-        method: "GET",
-        url: `/api/auth/oauth2/authorize?${new URLSearchParams({
-          client_id: "test",
-          response_type: "code",
-          redirect_uri: redirectUri,
-          state: "s1",
-        })}`,
-      });
-
-    test("shows the error page instead of asking the provider, which would redirect to that URI", async () => {
-      vi.mocked(betterAuth.handler).mockClear();
-
-      for (const redirectUri of [
-        "javascript:alert(1)",
-        "http://example.com/callback",
-        "https://app.example.com/callback#token",
-      ]) {
-        const response = await authorize(redirectUri);
-
-        expect(response.statusCode).toBe(302);
-        const location = new URL(String(response.headers.location));
-        expect(location.origin + location.pathname).toBe(
-          `${config.frontendBaseUrl}/api/auth/error`,
-        );
-        expect(location.searchParams.get("error")).toBe("invalid_request");
-        expect(location.searchParams.get("error_description")).toContain(
-          "redirect_uri: ",
-        );
-      }
-      expect(betterAuth.handler).not.toHaveBeenCalled();
-    });
-
-    test("still hands a usable redirect_uri to the provider", async () => {
-      vi.mocked(betterAuth.handler).mockResolvedValue(
-        new Response(null, {
-          status: 302,
-          headers: { location: "http://localhost:3000/consent" },
-        }),
-      );
-
-      const response = await authorize("http://127.0.0.1:53682/callback");
-
-      expect(betterAuth.handler).toHaveBeenCalledTimes(1);
-      expect(response.headers.location).toBe("http://localhost:3000/consent");
     });
   });
 

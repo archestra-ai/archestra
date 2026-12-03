@@ -66,7 +66,8 @@ const docsGroupOrder: Record<ArchestraToolGroupId, number> = {
   limits: 15,
   logs: 16,
   teams: 17,
-  plugins: 18,
+  permissions: 18,
+  plugins: 19,
 };
 const docsGroupLabelOverrides: Partial<Record<ArchestraToolGroupId, string>> = {
   meta: "Tool Discovery",
@@ -88,6 +89,10 @@ const groupLabel = new Map<ArchestraToolGroupId, string>(
  * with no entry has no requirement beyond its RBAC permission.
  */
 const toolAccessNotes: Partial<Record<ArchestraToolShortName, string>> = {
+  get_resource_permissions:
+    "Requires a user or service account token. Reading the grants for every object of a type requires [`accessPolicies:read`](/docs/reference/permissions#accessPolicies:read). Reading one object's grants requires read or manage access to that object.",
+  update_resource_permissions:
+    "Requires a user or service account token. Changing the grants for every object of a type requires [`accessPolicies:update`](/docs/reference/permissions#accessPolicies:update). Changing one object's grants requires manage access to that object.",
   get_agent_skill_policy:
     "Also requires [`skill:read`](/docs/reference/permissions#skill:read). Returns an internal agent's skill activation policy.",
   patch_agent_skill_policy:
@@ -134,6 +139,18 @@ const toolAccessNotes: Partial<Record<ArchestraToolShortName, string>> = {
     "Returns only projects the caller owns or that are shared with them. Oversight of every project (a `*` grant) does **not** extend to this tool.",
   get_project:
     "Readable only for projects the caller owns or that are shared with them. Oversight of every project (a `*` grant) does **not** extend to this tool.",
+  // Plugins are authorized by per-plugin grants; `plugin:read`, `plugin:update`,
+  // and `plugin:delete` role actions do not grant access to individual plugins.
+  list_plugins:
+    "Returns only plugins the caller holds a `read` grant on. Callers with `plugin:read` or `plugin:create` but no grants receive an empty list.",
+  get_plugin:
+    "Requires a `read` grant on the target plugin; unreadable plugins return not found.",
+  update_plugin:
+    "Requires an `update` grant (**Can edit** or **Full access**) on the target plugin.",
+  edit_plugin:
+    "Requires an `update` grant (**Can edit** or **Full access**) on the target plugin.",
+  delete_plugin:
+    "Requires a `delete` grant (**Full access**) on the target plugin.",
 };
 
 /**
@@ -396,6 +413,7 @@ const toolPageGroups: Record<string, { slug: string; title: string }> = {
   Limits: { slug: "organization", title: "Organization" },
   Logs: { slug: "organization", title: "Organization" },
   Teams: { slug: "organization", title: "Organization" },
+  Permissions: { slug: "organization", title: "Organization" },
   Plugins: { slug: "organization", title: "Organization" },
 };
 
@@ -551,9 +569,13 @@ export function formatToolPermission(
     return "None";
   }
 
-  // No role holds this action: it is granted on the individual item.
+  // No role holds this action, or (for plugins) individual plugin access comes
+  // solely from per-plugin grants rather than the role action.
   const resource = roleActionResourceFor(permission.resource);
-  if (!allAvailableActions[resource]?.includes(permission.action as never)) {
+  if (
+    !allAvailableActions[resource]?.includes(permission.action as never) ||
+    (resource === "plugin" && permission.action !== "create")
+  ) {
     const item = perItemNoun(resource);
     return `\`${permission.action}\` on the ${item} (granted per item)`;
   }

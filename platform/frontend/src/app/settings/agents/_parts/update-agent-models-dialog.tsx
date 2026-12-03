@@ -1,6 +1,6 @@
 "use client";
 
-import { Loader2, Search, X } from "lucide-react";
+import { Loader2, Search } from "lucide-react";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { StandardFormDialog } from "@/components/standard-dialog";
@@ -208,51 +208,24 @@ export function UpdateAgentModelsDialog({
                 </span>
               </h3>
               {count > SEARCH_THRESHOLD && (
-                <search className="relative w-44">
+                <div className="relative w-44">
                   <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
                   <Input
                     value={query}
                     onChange={(event) => setQuery(event.target.value)}
                     placeholder="Filter agents"
                     aria-label="Filter agents"
-                    autoCorrect="off"
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    data-filter-input=""
-                    className={cn(
-                      "h-8 pl-8 text-xs",
-                      query.length > 0 && "pr-7",
-                    )}
+                    className="h-8 pl-8 text-xs"
                   />
-                  {query.length > 0 && (
-                    <Button
-                      type="button"
-                      size="icon-xs"
-                      variant="ghost"
-                      aria-label="Clear search"
-                      onClick={() => setQuery("")}
-                      className="absolute top-1/2 right-1 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                    >
-                      <X />
-                    </Button>
-                  )}
-                </search>
+                </div>
               )}
             </div>
 
             <div className="max-h-[min(19rem,42vh)] overflow-y-auto rounded-md border">
               {visible.length === 0 ? (
-                <div className="flex flex-col items-center gap-2 px-3 py-6 text-center text-xs text-muted-foreground">
-                  <p>No agents match “{query.trim()}”</p>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="xs"
-                    onClick={() => setQuery("")}
-                  >
-                    <span>Clear search</span>
-                  </Button>
-                </div>
+                <p className="px-3 py-6 text-center text-xs text-muted-foreground">
+                  No agents match “{query.trim()}”
+                </p>
               ) : (
                 <ul className="divide-y">
                   {visible.map((agent) => (

@@ -135,11 +135,10 @@ describe("SearchableMultiSelect", () => {
       />,
     );
 
-    await user.click(
-      screen.getByRole("button", {
-        name: "Remove Item One",
-      }),
-    );
+    const badges = screen.getAllByRole("button", {
+      name: "Remove selected item",
+    });
+    await user.click(badges[0]);
 
     expect(onValueChange).toHaveBeenCalledWith(["item-2"]);
   });
@@ -485,7 +484,9 @@ it("keeps a disabled selection unchanged through mouse and keyboard interactions
       disabled
     />,
   );
-  await user.click(screen.getByRole("button", { name: "Remove Item One" }));
+  await user.click(
+    screen.getByRole("button", { name: "Remove selected item" }),
+  );
   await user.click(screen.getByRole("combobox"));
   expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
   expect(onValueChange).not.toHaveBeenCalled();

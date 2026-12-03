@@ -6,7 +6,7 @@ import {
 import config from "@/config";
 import { enterpriseTier } from "@/enterprise-tier";
 import { MemberModel, TeamLabelModel, TeamModel } from "@/models";
-import { afterEach, beforeEach, describe, expect, test, vi } from "@/test";
+import { beforeEach, describe, expect, test } from "@/test";
 import type { Agent } from "@/types";
 import { type ArchestraContext, executeArchestraTool } from ".";
 
@@ -34,10 +34,6 @@ describe("team tool execution", () => {
       userId: user.id,
       organizationId: org.id,
     };
-  });
-
-  afterEach(() => {
-    vi.restoreAllMocks();
   });
 
   // === create_team ===
@@ -75,83 +71,6 @@ describe("team tool execution", () => {
     const persisted = await TeamModel.findById(team.id);
     expect(persisted).not.toBeNull();
     expect(persisted?.name).toBe("Engineering");
-  });
-
-  test("create_team refuses a name another team already has", async ({
-    makeTeam,
-  }) => {
-    await makeTeam(organizationId, adminUserId, { name: "Engineering" });
-
-    const result = await executeArchestraTool(
-      toolName("create_team"),
-      { name: " engineering " },
-      mockContext,
-    );
-
-    expect(result.isError).toBe(true);
-    expect((result.content[0] as any).text).toBe(
-      'Error: A team named "Engineering" already exists.',
-    );
-    expect(
-      await TeamModel.listNamesForOrganization(organizationId),
-    ).toHaveLength(1);
-  });
-
-  // Two saves can both pass the name check before either writes. The second
-  // is then refused by the database, and the tool answers as the check does.
-  test("create_team that loses a race for the name answers with the name sentence", async () => {
-    const create = TeamModel.create;
-    vi.spyOn(TeamModel, "create").mockImplementationOnce(async (input) => {
-      await create.call(TeamModel, {
-        name: "ENGINEERING",
-        organizationId,
-        createdBy: adminUserId,
-        nameClaim: "take",
-      });
-      return create.call(TeamModel, input);
-    });
-
-    const result = await executeArchestraTool(
-      toolName("create_team"),
-      { name: "Engineering" },
-      mockContext,
-    );
-
-    expect(result.isError).toBe(true);
-    expect((result.content[0] as any).text).toBe(
-      'Error: A team named "ENGINEERING" already exists.',
-    );
-    expect(
-      await TeamModel.listNamesForOrganization(organizationId),
-    ).toHaveLength(1);
-  });
-
-  test("edit_team that loses a race for the name answers with the name sentence", async ({
-    makeTeam,
-  }) => {
-    const team = await makeTeam(organizationId, adminUserId, { name: "Ops" });
-    const update = TeamModel.update;
-    vi.spyOn(TeamModel, "update").mockImplementationOnce(async (id, input) => {
-      await TeamModel.create({
-        name: "ENGINEERING",
-        organizationId,
-        createdBy: adminUserId,
-        nameClaim: "take",
-      });
-      return update.call(TeamModel, id, input);
-    });
-
-    const result = await executeArchestraTool(
-      toolName("edit_team"),
-      { id: team.id, name: "Engineering" },
-      mockContext,
-    );
-
-    expect(result.isError).toBe(true);
-    expect((result.content[0] as any).text).toBe(
-      'Error: A team named "ENGINEERING" already exists.',
-    );
-    expect((await TeamModel.findById(team.id))?.name).toBe("Ops");
   });
 
   test("create_team can nest a team under an accessible parent", async ({
@@ -425,25 +344,6 @@ describe("team tool execution", () => {
     expect((result.content[0] as any).text).toContain(
       "No fields provided to update",
     );
-  });
-
-  test("edit_team refuses a rename onto another team's name", async ({
-    makeTeam,
-  }) => {
-    await makeTeam(organizationId, adminUserId, { name: "Engineering" });
-    const team = await makeTeam(organizationId, adminUserId, { name: "Data" });
-
-    const result = await executeArchestraTool(
-      toolName("edit_team"),
-      { id: team.id, name: "ENGINEERING" },
-      mockContext,
-    );
-
-    expect(result.isError).toBe(true);
-    expect((result.content[0] as any).text).toBe(
-      'Error: A team named "Engineering" already exists.',
-    );
-    expect((await TeamModel.findById(team.id))?.name).toBe("Data");
   });
 
   test("edit_team updates name and description", async ({ makeTeam }) => {

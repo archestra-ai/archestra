@@ -23,11 +23,7 @@ import {
   DialogForm,
   DialogStickyFooter,
 } from "@/components/ui/dialog";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SearchableSelect } from "@/components/ui/searchable-select";
@@ -90,8 +86,8 @@ export function JiraBotsSection({
       <CardContent className="flex flex-col gap-4">
         {config.bots.length === 0 && (
           <p className="text-sm text-muted-foreground">
-            No Jira bots yet. Save the site, then connect the Jira identity
-            people will mention.
+            No Jira bots connected. Save the site, then connect the Jira
+            identity people will mention.
           </p>
         )}
         {config.bots.map((bot) => (
@@ -228,9 +224,6 @@ function ConnectJiraBot({
       isDirty={form.formState.isDirty}
     >
       <DialogForm
-        // The dialog reports every field itself, under the field. Without
-        // this the browser stops a malformed email with its own bubble.
-        noValidate
         onSubmit={form.handleSubmit((values) =>
           create.mutate(
             { ...values, email: values.email.trim() },
@@ -260,7 +253,6 @@ function ConnectJiraBot({
                   }}
                   placeholder="Choose an agent…"
                   className="w-full"
-                  invalid={!!form.formState.errors.agentId}
                 />
               )}
             />
@@ -279,9 +271,6 @@ function ConnectJiraBot({
               aria-invalid={!!form.formState.errors.email}
               {...form.register("email", {
                 required: "Enter the Jira account email",
-                validate: (value) =>
-                  EMAIL_PATTERN.test(value.trim()) ||
-                  "Enter a valid email address",
               })}
             />
             {form.formState.errors.email && (
@@ -329,18 +318,14 @@ function ConnectJiraBot({
               </p>
             )}
           </div>
-          {/* Title over text: side by side, a dialog this narrow leaves the
-              explanation a column half its width. */}
           <InlineNotice variant="info">
             <Info />
-            <InlineNoticeBody>
-              <span className="font-medium">Use the bot's account</span>
-              <InlineNoticeText>
-                Replies are posted as this Jira identity. The account must be
-                able to read the connected projects and add comments. Its
-                display name and account ID are verified with Jira.
-              </InlineNoticeText>
-            </InlineNoticeBody>
+            <span className="font-medium">Use the bot's account</span>
+            <InlineNoticeText>
+              Replies are posted as this Jira identity. The account must be able
+              to read the connected projects and add comments. Its display name
+              and account ID are verified with Jira.
+            </InlineNoticeText>
           </InlineNotice>
         </DialogBody>
         <DialogStickyFooter>
@@ -462,15 +447,13 @@ function JiraFallbackSettings({
           </div>
           <InlineNotice variant="info">
             <Info />
-            <InlineNoticeBody>
-              <span className="font-medium">Restricted service identity</span>
-              <InlineNoticeText>
-                Both identities must have access to this agent. The service
-                account's permissions and configured shared connections apply;
-                the requester does not borrow another person's credentials. Only
-                the selected reviewer can approve gated actions.
-              </InlineNoticeText>
-            </InlineNoticeBody>
+            <span className="font-medium">Restricted service identity</span>
+            <InlineNoticeText>
+              Both identities must have access to this agent. The service
+              account's permissions and configured shared connections apply; the
+              requester does not borrow another person's credentials. Only the
+              selected reviewer can approve gated actions.
+            </InlineNoticeText>
           </InlineNotice>
           {!paired && (
             <p className="text-xs text-destructive">
@@ -493,6 +476,3 @@ function JiraFallbackSettings({
     </FormDialog>
   );
 }
-
-/** The shape the invitation form checks too; the server has the last word. */
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;

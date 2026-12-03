@@ -9,7 +9,6 @@ import {
   DEFAULT_APP_NAME,
   emailMatchesAllowedIdentityProviderDomains,
   getEmailDomain,
-  getEmailLengthProblem,
   OAUTH_PAGES,
   OAUTH_SCOPES,
 } from "@archestra/shared";
@@ -1614,13 +1613,6 @@ export async function handleBeforeHook(ctx: HookEndpointContext) {
       throw new APIError("BAD_REQUEST", {
         message: "Invalid email format",
       });
-    }
-
-    // An address no mail server accepts would sit in the list as an
-    // invitation nobody can receive.
-    const emailLengthProblem = getEmailLengthProblem(body.email);
-    if (emailLengthProblem) {
-      throw new APIError("BAD_REQUEST", { message: emailLengthProblem });
     }
 
     // Same no-escalation subset rule as update-member: the invited role is

@@ -305,34 +305,6 @@ describe("handleBeforeHook", () => {
       });
     });
 
-    test("refuses an address longer than a mail server accepts, and accepts one at the limits", async () => {
-      const domain = "@example.com";
-      const invite = (email: string) =>
-        handleBeforeHook(
-          createMockContext({
-            path: "/organization/invite-member",
-            method: "POST",
-            body: { email },
-          }),
-        );
-
-      await expect(invite(`${"a".repeat(65)}${domain}`)).rejects.toMatchObject({
-        body: {
-          message: "The part before the @ must be at most 64 characters",
-        },
-      });
-      // 64 before the @, but 255 in all.
-      const longDomain = `@${"d".repeat(186)}.com`;
-      await expect(
-        invite(`${"a".repeat(64)}${longDomain}`),
-      ).rejects.toMatchObject({
-        body: { message: "Email address must be at most 254 characters" },
-      });
-      await expect(
-        invite(`${"a".repeat(64)}@${"d".repeat(63)}.${"e".repeat(63)}.com`),
-      ).resolves.toBeDefined();
-    });
-
     test("should pass through for valid email format", async () => {
       const ctx = createMockContext({
         path: "/organization/invite-member",
@@ -1303,7 +1275,7 @@ describe("handleBeforeHook", () => {
       await expect(assignment).rejects.toMatchObject({
         body: {
           message: expect.stringContaining(
-            "log:admin, guardrailsLog:admin, clientConnection:admin, auditLog:admin",
+            "log:admin, guardrailsLog:admin, auditLog:admin",
           ),
         },
       });

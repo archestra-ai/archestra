@@ -123,6 +123,21 @@ describe("followAgentCatalogImage", () => {
     ).toBe(current.codex);
   });
 
+  test("moves CI registry images to a mirror of it", () => {
+    const mirror =
+      "us-central1-docker.pkg.dev/friendly-path-465518-r6/ghcr/archestra-ai/ci";
+    const catalogImages = getAgentCatalogImages({
+      registry: mirror,
+      tag: "def456",
+    });
+    expect(
+      followAgentCatalogImage({
+        image: "ghcr.io/archestra-ai/ci/agent-codex:abc123",
+        catalogImages,
+      }),
+    ).toBe(`${mirror}/agent-codex:def456`);
+  });
+
   test("moves maintained legacy registry tags to this release while preserving digest pins", () => {
     const legacy =
       "europe-west1-docker.pkg.dev/friendly-path-465518-r6/archestra-public/agent-codex";

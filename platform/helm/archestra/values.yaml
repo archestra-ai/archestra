@@ -1289,9 +1289,12 @@ archestra:
       # If not set, uses GKE default (30 seconds)
       timeoutSec: null
 
-      # Connection draining configuration
-      # connectionDraining:
-      #   drainingTimeoutSec: 60
+      # Connection draining: while a pod shuts down, the load balancer sends
+      # it no new requests and lets in-flight ones finish for up to this long.
+      # null follows archestra.shutdown.requestDrainSeconds (60 by default);
+      # 0 turns draining off.
+      connectionDraining:
+        drainingTimeoutSec: null
 
       # Health check configuration for the backend service
       healthCheck:
@@ -1309,9 +1312,12 @@ archestra:
       # If not set, uses GKE default (30 seconds)
       timeoutSec: null
 
-      # Connection draining configuration
-      # connectionDraining:
-      #   drainingTimeoutSec: 60
+      # Connection draining: while a pod shuts down, the load balancer sends
+      # it no new requests and lets in-flight ones finish for up to this long.
+      # null follows archestra.shutdown.requestDrainSeconds (60 by default);
+      # 0 turns draining off.
+      connectionDraining:
+        drainingTimeoutSec: null
 
       # Health check configuration for the frontend service
       healthCheck:

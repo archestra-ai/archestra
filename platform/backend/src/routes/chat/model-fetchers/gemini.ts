@@ -59,7 +59,7 @@ export async function fetchGeminiModels(
     seenPageTokens.add(pageToken);
   }
 
-  return catalog
+  const chatAndEmbedding = catalog
     .filter(
       (model) =>
         model.supportedGenerationMethods?.includes("generateContent") ||
@@ -76,6 +76,25 @@ export async function fetchGeminiModels(
       };
     })
     .filter((model) => isUsableGeminiCatalogModel(model.id));
+  // Decision models (`createDecision`, e.g. gemini-decision-1) answer the
+  // Decisions API only: no text, so chat pickers skip them while the
+  // auto-routing decision-model picker offers them.
+  const decisions: ModelInfo[] = catalog
+    .filter(
+      (model) =>
+        model.supportedGenerationMethods?.includes("createDecision") &&
+        !model.supportedGenerationMethods.includes("generateContent"),
+    )
+    .map((model) => {
+      const modelId = model.name.replace("models/", "");
+      return {
+        id: modelId,
+        displayName: model.displayName ?? modelId,
+        provider: "gemini" as const,
+        capabilities: { outputModalities: ["decisions"], authoritative: true },
+      };
+    });
+  return [...chatAndEmbedding, ...decisions];
 }
 
 export async function fetchGeminiModelsViaVertexAi(): Promise<ModelInfo[]> {

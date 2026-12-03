@@ -35620,18 +35620,9 @@ export type GetAutoRoutingStateResponses = {
         eligibleApiKeyIds: Array<string>;
         decisionProviders: Array<{
             provider: 'openai' | 'gemini' | 'anthropic' | 'bedrock' | 'cohere' | 'cerebras' | 'mistral' | 'perplexity' | 'groq' | 'xai' | 'openrouter' | 'vllm' | 'ollama' | 'ollama-native' | 'zhipuai' | 'deepseek' | 'minimax' | 'kimi' | 'kimi-code' | 'azure' | 'github-copilot' | 'microsoft-365-copilot' | 'archestra' | 'voyage' | 'jev';
-            models: Array<{
-                id: string;
-                displayName: string;
-            }>;
-            requiresKey: boolean;
             apiKeys: Array<{
                 id: string;
                 name: string;
-                models?: Array<{
-                    id: string;
-                    displayName: string;
-                }>;
             }>;
         }>;
         defaultDecisionModel: string;
@@ -35726,18 +35717,9 @@ export type UpdateAutoRoutingStateResponses = {
         eligibleApiKeyIds: Array<string>;
         decisionProviders: Array<{
             provider: 'openai' | 'gemini' | 'anthropic' | 'bedrock' | 'cohere' | 'cerebras' | 'mistral' | 'perplexity' | 'groq' | 'xai' | 'openrouter' | 'vllm' | 'ollama' | 'ollama-native' | 'zhipuai' | 'deepseek' | 'minimax' | 'kimi' | 'kimi-code' | 'azure' | 'github-copilot' | 'microsoft-365-copilot' | 'archestra' | 'voyage' | 'jev';
-            models: Array<{
-                id: string;
-                displayName: string;
-            }>;
-            requiresKey: boolean;
             apiKeys: Array<{
                 id: string;
                 name: string;
-                models?: Array<{
-                    id: string;
-                    displayName: string;
-                }>;
             }>;
         }>;
         defaultDecisionModel: string;
@@ -46517,7 +46499,7 @@ export type GetNewChatBootstrapResponses = {
             capabilities?: {
                 contextLength: number | null;
                 inputModalities: Array<'text' | 'image' | 'audio' | 'video' | 'pdf'> | null;
-                outputModalities: Array<'text' | 'image' | 'audio'> | null;
+                outputModalities: Array<'text' | 'image' | 'audio' | 'decisions'> | null;
                 supportsToolCalling: boolean | null;
                 supportsReasoningEffort: boolean | null;
                 outputLength: number | null;
@@ -46767,7 +46749,7 @@ export type GetNewChatBootstrapResponses = {
                 capabilities?: {
                     contextLength: number | null;
                     inputModalities: Array<'text' | 'image' | 'audio' | 'video' | 'pdf'> | null;
-                    outputModalities: Array<'text' | 'image' | 'audio'> | null;
+                    outputModalities: Array<'text' | 'image' | 'audio' | 'decisions'> | null;
                     supportsToolCalling: boolean | null;
                     supportsReasoningEffort: boolean | null;
                     outputLength: number | null;
@@ -47135,7 +47117,7 @@ export type GetConversationBootstrapResponses = {
                 capabilities?: {
                     contextLength: number | null;
                     inputModalities: Array<'text' | 'image' | 'audio' | 'video' | 'pdf'> | null;
-                    outputModalities: Array<'text' | 'image' | 'audio'> | null;
+                    outputModalities: Array<'text' | 'image' | 'audio' | 'decisions'> | null;
                     supportsToolCalling: boolean | null;
                     supportsReasoningEffort: boolean | null;
                     outputLength: number | null;
@@ -47385,7 +47367,7 @@ export type GetConversationBootstrapResponses = {
                     capabilities?: {
                         contextLength: number | null;
                         inputModalities: Array<'text' | 'image' | 'audio' | 'video' | 'pdf'> | null;
-                        outputModalities: Array<'text' | 'image' | 'audio'> | null;
+                        outputModalities: Array<'text' | 'image' | 'audio' | 'decisions'> | null;
                         supportsToolCalling: boolean | null;
                         supportsReasoningEffort: boolean | null;
                         outputLength: number | null;
@@ -109335,7 +109317,7 @@ export type GetLlmModelsResponses = {
         capabilities?: {
             contextLength: number | null;
             inputModalities: Array<'text' | 'image' | 'audio' | 'video' | 'pdf'> | null;
-            outputModalities: Array<'text' | 'image' | 'audio'> | null;
+            outputModalities: Array<'text' | 'image' | 'audio' | 'decisions'> | null;
             supportsToolCalling: boolean | null;
             supportsReasoningEffort: boolean | null;
             outputLength: number | null;
@@ -109575,7 +109557,7 @@ export type GetModelsWithApiKeysResponses = {
         customContextLength: number | null;
         customOutputLength: number | null;
         inputModalities: Array<'text' | 'image' | 'audio' | 'video' | 'pdf'> | null;
-        outputModalities: Array<'text' | 'image' | 'audio'> | null;
+        outputModalities: Array<'text' | 'image' | 'audio' | 'decisions'> | null;
         supportsToolCalling: boolean | null;
         supportsReasoningEffort: boolean | null;
         supportedEndpoints: string | number | boolean | null | {
@@ -110059,7 +110041,7 @@ export type UpdateModelData = {
         ignored?: boolean;
         embeddingDimensions?: EmbeddingDimensionsInput | null;
         inputModalities?: Array<'text' | 'image' | 'audio' | 'video' | 'pdf'> | null;
-        outputModalities?: Array<'text' | 'image' | 'audio'> | null;
+        outputModalities?: Array<'text' | 'image' | 'audio' | 'decisions'> | null;
         configuredParameters?: {
             temperature?: number;
             top_p?: number;
@@ -110169,7 +110151,7 @@ export type UpdateModelResponses = {
         customContextLength: number | null;
         customOutputLength: number | null;
         inputModalities: Array<'text' | 'image' | 'audio' | 'video' | 'pdf'> | null;
-        outputModalities: Array<'text' | 'image' | 'audio'> | null;
+        outputModalities: Array<'text' | 'image' | 'audio' | 'decisions'> | null;
         supportsToolCalling: boolean | null;
         supportsReasoningEffort: boolean | null;
         supportedEndpoints: string | number | boolean | null | {
@@ -119426,7 +119408,7 @@ export type ModelRouterListModelsWithDefaultAgentResponses = {
                 context_length: number | null;
                 max_output_tokens: number | null;
                 input_modalities: Array<'text' | 'image' | 'audio' | 'video' | 'pdf'> | null;
-                output_modalities: Array<'text' | 'image' | 'audio'> | null;
+                output_modalities: Array<'text' | 'image' | 'audio' | 'decisions'> | null;
                 supports_tools: boolean | null;
                 supports_vision: boolean | null;
                 supports_reasoning_effort: boolean | null;
@@ -119531,7 +119513,7 @@ export type ModelRouterListModelsWithAgentResponses = {
                 context_length: number | null;
                 max_output_tokens: number | null;
                 input_modalities: Array<'text' | 'image' | 'audio' | 'video' | 'pdf'> | null;
-                output_modalities: Array<'text' | 'image' | 'audio'> | null;
+                output_modalities: Array<'text' | 'image' | 'audio' | 'decisions'> | null;
                 supports_tools: boolean | null;
                 supports_vision: boolean | null;
                 supports_reasoning_effort: boolean | null;

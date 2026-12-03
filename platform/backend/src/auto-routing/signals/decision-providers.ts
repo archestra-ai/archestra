@@ -17,10 +17,6 @@
 import type { SupportedProvider } from "@archestra/shared";
 import { normalizeAzureApiKey } from "@/clients/azure-url";
 import config from "@/config";
-import logger from "@/logging";
-import { fetchAzureModels } from "@/routes/chat/model-fetchers/azure";
-import { JEV_MODELS } from "@/routes/chat/model-fetchers/jev";
-import { resolveProviderApiKey } from "@/utils/llm-api-key-resolution";
 import type { ScorerSpec } from "./spec";
 
 export const DECISION_PROVIDERS = [
@@ -39,32 +35,6 @@ export function isDecisionProvider(
   provider: string,
 ): provider is DecisionProvider {
   return (DECISION_PROVIDERS as readonly string[]).includes(provider);
-}
-
-export interface DecisionModelOption {
-  id: string;
-  displayName: string;
-}
-
-/**
- * The decision models each provider offers. Azure has none of its own: a
- * key's Microsoft-Decision deployments are its models, listed per key.
- */
-export const DECISION_MODELS: Record<DecisionProvider, DecisionModelOption[]> =
-  {
-    jev: JEV_MODELS,
-    openrouter: [
-      { id: "typesafe/jev-1.13", displayName: "Jev 1.13" },
-      { id: "typesafe/jev-1.14", displayName: "Jev 1.14" },
-    ],
-    azure: [],
-    openai: [{ id: "gpt-6-luna", displayName: "GPT-6 Luna" }],
-    gemini: [{ id: "gemini-decision-1", displayName: "Gemini Decision 1" }],
-  };
-
-/** Whether an Azure deployment's backing model is a decision model. */
-function isAzureDecisionModel(underlyingModel: string | null): boolean {
-  return /^microsoft-decision-/i.test(underlyingModel ?? "");
 }
 
 type DecisionWire = "system-one" | "gemini" | "openai";
@@ -222,7 +192,6 @@ export function normalizeDecisionResponse(
 // === Internal ===
 
 const TYPESAFE_ENDPOINT = "https://api.typesafe.ai/v1/systemone";
-const AZURE_LISTING_TIMEOUT_MS = 5_000;
 const OPENAI_API = "https://api.openai.com/v1";
 const GEMINI_API = "https://generativelanguage.googleapis.com/";
 
@@ -248,47 +217,4 @@ function trimSlash(url: string): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/**
- * The Microsoft-Decision deployments an Azure key's resource serves, as that
- * key's decision models. Empty when the key resolves to no credential or the
- * listing fails: the picker then offers nothing rather than a guess.
- */
-export async function azureDecisionDeployments(
-  organizationId: string,
-  apiKeyId: string,
-): Promise<DecisionModelOption[]> {
-  try {
-    const { apiKey, baseUrl, chatApiKeyId } = await resolveProviderApiKey({
-      organizationId,
-      provider: "azure",
-      agentLlmApiKeyId: apiKeyId,
-    });
-    if (chatApiKeyId !== apiKeyId) return [];
-    // The settings page waits on this listing; a slow resource offers nothing.
-    const deployments = await Promise.race([
-      fetchAzureModels(apiKey ?? "", baseUrl),
-      new Promise<never>((_, reject) =>
-        setTimeout(
-          () => reject(new Error("Azure deployment listing timed out")),
-          AZURE_LISTING_TIMEOUT_MS,
-        ).unref(),
-      ),
-    ]);
-    return deployments
-      .filter((deployment) =>
-        isAzureDecisionModel(deployment.underlyingModelName ?? null),
-      )
-      .map((deployment) => ({
-        id: deployment.id,
-        displayName: `${deployment.id} (${deployment.underlyingModelName})`,
-      }));
-  } catch (error) {
-    logger.warn(
-      { error, apiKeyId },
-      "Could not list the Azure key's decision deployments",
-    );
-    return [];
-  }
 }

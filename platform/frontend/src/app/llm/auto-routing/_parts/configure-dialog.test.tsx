@@ -36,6 +36,11 @@ Element.prototype.releasePointerCapture = vi.fn();
 
 const API_ORIGIN = "http://localhost:9000";
 const KEY = { id: "00000000-0000-4000-8000-000000000501", name: "Org key" };
+const GEMINI_KEY = {
+  id: "00000000-0000-4000-8000-000000000502",
+  name: "Gemini key",
+};
+const DECISION_MODELS = ["gemini-decision-1", "gemini-decision-2"];
 const ROUTER_ID = "00000000-0000-4000-8000-0000000000a1";
 const MODELS = {
   fast: "claude-haiku",
@@ -48,15 +53,8 @@ const state: AutoRoutingState = {
   enabled: true,
   eligibleApiKeyIds: [KEY.id],
   decisionProviders: [
-    {
-      provider: "jev",
-      models: [
-        { id: "jev-1.13.0", displayName: "Jev 1.13" },
-        { id: "jev-1.14.0", displayName: "Jev 1.14" },
-      ],
-      requiresKey: false,
-      apiKeys: [],
-    },
+    { provider: "jev", apiKeys: [] },
+    { provider: "gemini", apiKeys: [GEMINI_KEY] },
   ],
   defaultDecisionModel: "jev-1.13.0",
 };
@@ -109,20 +107,35 @@ const server = setupServer(
     HttpResponse.json(state),
   ),
   http.get(`${API_ORIGIN}/api/llm-provider-api-keys`, () =>
-    HttpResponse.json([{ ...KEY, provider: "anthropic", scope: "org" }]),
+    HttpResponse.json([
+      { ...KEY, provider: "anthropic", scope: "org" },
+      { ...GEMINI_KEY, provider: "gemini", scope: "org" },
+    ]),
   ),
   http.get(`${API_ORIGIN}/api/llm-models`, () =>
-    HttpResponse.json(
-      Object.values(MODELS).map((modelId) => ({
+    HttpResponse.json([
+      ...Object.values(MODELS).map((modelId) => ({
         id: dbId(modelId),
         provider: "anthropic",
         modelId,
         description: modelId,
         ignored: false,
         embeddingDimensions: null,
+        outputModalities: ["text"],
         apiKeys: [{ ...KEY, provider: "anthropic", scope: "org" }],
       })),
-    ),
+      // Decision-only models: offered to the decision model, never a tier.
+      ...DECISION_MODELS.map((modelId) => ({
+        id: dbId(modelId),
+        provider: "gemini",
+        modelId,
+        description: modelId,
+        ignored: false,
+        embeddingDimensions: null,
+        outputModalities: ["decisions"],
+        apiKeys: [{ ...GEMINI_KEY, provider: "gemini", scope: "org" }],
+      })),
+    ]),
   ),
   http.post(`${API_ORIGIN}/api/auto-routing/routers`, async ({ request }) => {
     created.push((await request.json()) as AutoRouterCreate);
@@ -245,9 +258,39 @@ describe("ConfigureAutoRoutingDialog", () => {
     expect(created).toEqual([]);
   });
 
+  it("offers only the decision models of the decision key", async () => {
+    const user = userEvent.setup();
+    renderDialog(
+      {
+        ...autoRouter,
+        decisionModel: { apiKeyId: GEMINI_KEY.id, model: DECISION_MODELS[0] },
+      },
+      [],
+    );
+
+    await user.click(
+      await screen.findByRole("combobox", { name: "Decision model" }),
+    );
+
+    for (const modelId of DECISION_MODELS) {
+      expect(
+        await screen.findByRole("option", { name: new RegExp(modelId) }),
+      ).toBeInTheDocument();
+    }
+    expect(
+      screen.queryByRole("option", { name: new RegExp(MODELS.fast) }),
+    ).not.toBeInTheDocument();
+  });
+
   it("warns that routing starts over before the decision model changes", async () => {
     const user = userEvent.setup();
-    renderDialog(autoRouter, []);
+    renderDialog(
+      {
+        ...autoRouter,
+        decisionModel: { apiKeyId: GEMINI_KEY.id, model: DECISION_MODELS[0] },
+      },
+      [],
+    );
 
     const model = await screen.findByRole("combobox", {
       name: "Decision model",
@@ -256,7 +299,11 @@ describe("ConfigureAutoRoutingDialog", () => {
       screen.queryByTestId("auto-routing-decision-model-change"),
     ).not.toBeInTheDocument();
     await user.click(model);
-    await user.click(await screen.findByRole("option", { name: "Jev 1.14" }));
+    await user.click(
+      await screen.findByRole("option", {
+        name: new RegExp(DECISION_MODELS[1]),
+      }),
+    );
 
     expect(
       screen.getByTestId("auto-routing-decision-model-change"),

@@ -73,8 +73,6 @@ function makeState(
     decisionProviders: [
       {
         provider: "jev",
-        models: [{ id: "jev-1.13.0", displayName: "Jev 1.13" }],
-        requiresKey: false,
         apiKeys: [],
       },
     ],

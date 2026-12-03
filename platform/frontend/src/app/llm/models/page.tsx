@@ -15,6 +15,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  Scale,
   Trash2,
   UserRoundCheck,
   Users,
@@ -164,7 +165,9 @@ export default function ModelsPage() {
   const search = searchParams.get("search") ?? "";
   const modelTypeParam = searchParams.get("modelType");
   const modelTypeFilter: ModelsPageModelTypeFilter =
-    modelTypeParam === "chat" || modelTypeParam === "embedding"
+    modelTypeParam === "chat" ||
+    modelTypeParam === "embedding" ||
+    modelTypeParam === "decisions"
       ? modelTypeParam
       : "all";
   const freeOnly = searchParams.get("freeOnly") === "true";
@@ -801,6 +804,22 @@ export default function ModelsPage() {
                       <span className="flex items-center gap-2">
                         <Fingerprint className="h-4 w-4 text-muted-foreground" />
                         <span>Embedding</span>
+                      </span>
+                    ),
+                  },
+                  {
+                    value: "decisions",
+                    label: "Decision",
+                    content: (
+                      <span className="flex items-center gap-2">
+                        <Scale className="h-4 w-4 text-muted-foreground" />
+                        <span>Decision</span>
+                      </span>
+                    ),
+                    selectedContent: (
+                      <span className="flex items-center gap-2">
+                        <Scale className="h-4 w-4 text-muted-foreground" />
+                        <span>Decision</span>
                       </span>
                     ),
                   },

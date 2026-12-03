@@ -1536,6 +1536,19 @@ Usage: include "archestra-platform.pinnedImage" (dict "image" ... "registry" ...
 {{- $unknown -}}
 {{- end -}}
 
+{{/*
+A GKE BackendConfig's connection draining timeout: an explicit
+drainingTimeoutSec (0 turns draining off), else the pods' request drain.
+*/}}
+{{- define "archestra-platform.gkeDrainingTimeoutSec" -}}
+{{- $draining := (.config.connectionDraining | default dict) -}}
+{{- if and (hasKey $draining "drainingTimeoutSec") (ne (toString $draining.drainingTimeoutSec) "<nil>") -}}
+{{- int $draining.drainingTimeoutSec -}}
+{{- else -}}
+{{- int (include "archestra-platform.shutdownDrain" .root) -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "archestra-platform.shutdownPodGrace" -}}
 {{- $minimum := add (max (int (include "archestra-platform.shutdownDrain" .)) (int (include "archestra-platform.shutdownWorker" .))) (int (include "archestra-platform.shutdownCleanup" .)) 40 -}}
 {{- $provided := .Values.archestra.terminationGracePeriodSeconds -}}

@@ -333,6 +333,15 @@ class ManagedOauthClientModel {
     if (!client?.clientSecret || client.disabled) {
       return null;
     }
+    // An authorization_code client's secret is stored as a lookup digest that
+    // better-auth checks, not as a password hash, and such a client never
+    // authenticates as itself here.
+    if (
+      ManagedOauthClientMetadataSchema.safeParse(client.metadata).data
+        ?.grantType !== "client_credentials"
+    ) {
+      return null;
+    }
     if (
       !(await compareClientSecret(params.clientSecret, client.clientSecret))
     ) {

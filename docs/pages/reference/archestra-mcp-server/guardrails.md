@@ -453,7 +453,7 @@ Required RBAC permission: None
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `key` | `string` | No | The identifier resources refer to the credential by. Omit it to have one derived from the name. |
+| `key` | `string` | Yes |  |
 | `name` | `string` | Yes |  |
 | `kind` | `"secret" \| "github_app" \| "github_app_user" \| "gitlab_token"` | No |  |
 | `githubUrl` | `string \| null` | No |  |

@@ -16,7 +16,6 @@ import {
   listIdentityProviders,
 } from "@/services/identity-provider-read.ee";
 import { resolveSessionExternalIdpToken } from "@/services/identity-providers/session-token";
-import { isParseableTemplate } from "@/templating";
 import {
   ApiError,
   constructResponseSchema,
@@ -25,10 +24,8 @@ import {
   PublicIdentityProviderSchema,
   RedactedIdentityProviderSchema,
   TeamSyncIdentityProviderOptionSchema,
-  type UpdateIdentityProvider,
   UpdateIdentityProviderSchema,
 } from "@/types";
-import type { IdentityProvider } from "@/types/identity-provider";
 
 const identityProviderRoutes: FastifyPluginAsyncZod = async (fastify) => {
   /**
@@ -262,7 +259,6 @@ const identityProviderRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ body, organizationId, user, headers }, reply) => {
-      assertTemplatesParse({ incoming: body, stored: null });
       const provider = await IdentityProviderModel.create(
         {
           ...body,
@@ -291,15 +287,6 @@ const identityProviderRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ params: { id }, body, organizationId }, reply) => {
-      if (body.roleMapping || body.teamSyncConfig) {
-        const stored = await IdentityProviderModel.findById(id, organizationId);
-        // A provider that does not exist is the first thing wrong with the
-        // request; its templates are not judged.
-        if (!stored) {
-          throw new ApiError(404, "Identity provider not found");
-        }
-        assertTemplatesParse({ incoming: body, stored });
-      }
       const provider = await IdentityProviderModel.update(
         id,
         body,
@@ -341,46 +328,6 @@ const identityProviderRoutes: FastifyPluginAsyncZod = async (fastify) => {
 export default identityProviderRoutes;
 
 // === Internal helpers ===
-
-/**
- * Refuses a role-mapping rule or a groups template that Handlebars cannot
- * parse: saved, it would silently never match. A template the provider
- * already stores may be sent back unchanged, so a provider saved before this
- * check stays editable; only a new or changed template has to parse.
- */
-function assertTemplatesParse(params: {
-  incoming: Pick<UpdateIdentityProvider, "roleMapping" | "teamSyncConfig">;
-  stored: Pick<IdentityProvider, "roleMapping" | "teamSyncConfig"> | null;
-}): void {
-  const storedRules = new Set(
-    (params.stored?.roleMapping?.rules ?? []).map((rule) => rule.expression),
-  );
-  for (const [index, rule] of (
-    params.incoming.roleMapping?.rules ?? []
-  ).entries()) {
-    if (
-      !storedRules.has(rule.expression) &&
-      !isParseableTemplate(rule.expression)
-    ) {
-      throw new ApiError(
-        400,
-        `Role mapping rule ${index + 1} is not a valid Handlebars template.`,
-      );
-    }
-  }
-
-  const groupsExpression = params.incoming.teamSyncConfig?.groupsExpression;
-  if (
-    groupsExpression &&
-    groupsExpression !== params.stored?.teamSyncConfig?.groupsExpression &&
-    !isParseableTemplate(groupsExpression)
-  ) {
-    throw new ApiError(
-      400,
-      "The team sync groups template is not a valid Handlebars template.",
-    );
-  }
-}
 
 export async function getIdpLogoutUrl(userId: string): Promise<string | null> {
   // Find the user's SSO account (non-credential provider)

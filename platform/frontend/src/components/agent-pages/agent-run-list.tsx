@@ -136,7 +136,7 @@ export function AgentRunList({
     getId: (run) => run.sessionId,
     canSelect: isOwn,
     filterSignature: JSON.stringify({ query, starter, status }),
-    matchDescription: hasActiveFilters ? "match the filters" : null,
+    matchDescription: hasActiveFilters ? "match the filters" : "exist",
   });
   const active = selected.filter(isLive);
   const ended = selected.filter((run) => !isLive(run));
@@ -464,7 +464,6 @@ export function AgentRunList({
         {confirming && confirmCopy && (
           <DeleteConfirmDialog
             open
-            allowCancelWhilePending
             onOpenChange={(open) => !open && setConfirming(null)}
             title={confirmCopy.title}
             description={confirmCopy.description}

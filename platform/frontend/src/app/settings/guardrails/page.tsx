@@ -10,7 +10,7 @@ import {
 
 export default function OpenAppaSettingsPage() {
   return (
-    <SettingsSectionStack>
+    <SettingsSectionStack className="max-w-4xl">
       <OpenAppaEnforcementSetting />
       <OpenAppaPersonApprovalSetting />
       <OpenAppaEnforcedMarksSetting />

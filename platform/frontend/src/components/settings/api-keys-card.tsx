@@ -389,9 +389,6 @@ function ApiKeysCardContent() {
         }
         size={createdApiKeyValue ? "small" : "medium"}
         className={createdApiKeyValue ? undefined : "sm:max-w-lg"}
-        // The key is shown once: a stray Escape or outside click must not
-        // lose it.
-        requireExplicitClose={Boolean(createdApiKeyValue)}
       >
         <DialogForm
           className="flex min-h-0 flex-1 flex-col"

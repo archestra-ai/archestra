@@ -1,10 +1,6 @@
 import {
-  checkNameOnSave,
-  deriveResourceIdentifier,
-  RESOURCE_NAME_RULES,
   type ResourcePermissionGrant,
   ResourcePermissionGrantSchema,
-  resourceNameSchema,
 } from "@archestra/shared";
 import { z } from "zod";
 import { userHasPermission } from "@/auth/utils";
@@ -12,10 +8,6 @@ import {
   RuntimeCredentialConnectionModel,
   RuntimeCredentialDefinitionModel,
 } from "@/models";
-import {
-  type NameClaim,
-  nameClaimAfterCheck,
-} from "@/models/_shared/name-claim";
 import type { ResourceAccessFilter } from "@/models/resource-permission-subject";
 import { openappaBatteriesService } from "@/openappa/batteries";
 import { CredentialAccess } from "@/services/credential-access";
@@ -28,12 +20,7 @@ import type {
   RuntimeCredentialDefinitionView,
   UpdateRuntimeCredentialDefinition,
 } from "@/types";
-import { ApiError, CreateRuntimeCredentialDefinitionBodySchema } from "@/types";
-import {
-  isResourceNameClaimViolation,
-  saveWithNameCheck,
-  violatesAny,
-} from "@/utils/name-conflict";
+import { ApiError, InsertRuntimeCredentialDefinitionSchema } from "@/types";
 
 export async function listRuntimeCredentialDefinitions(params: {
   organizationId: string;
@@ -90,80 +77,12 @@ export async function listRuntimeCredentialDefinitions(params: {
     );
 }
 
-/**
- * A credential's name is what people pick it by, so a name a person types is
- * unique in the organization as it reads: case and spacing do not tell two
- * names apart. The storage key plays no part in this. A credential saved
- * before this rule keeps its name until it is renamed (`editingKey`).
- *
- * Setup flows that name a credential after an external app do not call this:
- * they may create the same app's credential again.
- */
-async function assertRuntimeCredentialNameIsFree(params: {
-  organizationId: string;
-  name: string;
-  /** The key of the credential being renamed. */
-  editingKey?: string;
-}): Promise<NameClaim> {
-  const definitions = await RuntimeCredentialDefinitionModel.list(
-    params.organizationId,
-  );
-  const check = checkNameOnSave({
-    rows: definitions,
-    name: params.name,
-    editingId: definitions.find(({ key }) => key === params.editingKey)?.id,
-  });
-  if (check.conflict) throw credentialNameTaken(params.name.trim());
-  return nameClaimAfterCheck(check);
-}
-
-/**
- * The storage key for a credential created without one. Resources refer to a
- * credential by this key, so it is ASCII and never changes; two names that
- * reduce to one key (`Deploy key` and `Deploy key!`) get different keys, and
- * a name without Latin letters or digits gets `credential-credential`.
- */
-async function deriveRuntimeCredentialKey(params: {
-  organizationId: string;
-  name: string;
-}): Promise<string> {
-  return deriveResourceIdentifier({
-    name: params.name,
-    separator: "-",
-    fallback: "credential",
-    prefix: "credential-",
-    maxLength: CREDENTIAL_KEY_MAX_LENGTH,
-    isTaken: async (key) =>
-      (await RuntimeCredentialDefinitionModel.find({
-        organizationId: params.organizationId,
-        key,
-      })) !== null,
-  });
-}
-
-const CREDENTIAL_KEY_MAX_LENGTH = 128;
-const MAX_CREDENTIAL_CREATE_ATTEMPTS = 16;
-
 export async function createRuntimeCredentialDefinition(params: {
   organizationId: string;
   userId: string;
   definition: InsertRuntimeCredentialDefinition;
   /** Who else may reach it from the start; its creator always may. */
   initialGrants?: ResourcePermissionGrant[];
-  /**
-   * What {@link assertRuntimeCredentialNameIsFree} returned, for a name a
-   * person typed: the credential then holds its name against another save
-   * made at the same moment. Setup flows pass none and may repeat a name.
-   */
-  nameClaim?: NameClaim;
-  /**
-   * Set when `definition.key` was derived from the name
-   * ({@link deriveRuntimeCredentialKey}) and not typed. Two saves made at the
-   * same moment derive the same key. The one that finds it taken is then
-   * answered for its name: refused when the name is held, saved under the
-   * next free key when only the key was.
-   */
-  deriveKey?: () => Promise<string>;
 }) {
   if (params.definition.key === "claude-code") {
     throw new ApiError(
@@ -177,6 +96,14 @@ export async function createRuntimeCredentialDefinition(params: {
     allowPersonal: params.definition.allowPersonal ?? true,
     allowOrganization: params.definition.allowOrganization ?? false,
   });
+  if (
+    await findRuntimeCredentialDefinition({
+      organizationId: params.organizationId,
+      key: params.definition.key,
+    })
+  ) {
+    throw new ApiError(409, "A credential with this name already exists");
+  }
   if (params.initialGrants?.length)
     await ResourcePermissions.validateInitialGrants({
       organizationId: params.organizationId,
@@ -189,62 +116,14 @@ export async function createRuntimeCredentialDefinition(params: {
         authorId: params.userId,
       },
     });
-  const initialPermissionGrants =
-    params.initialGrants ??
-    (await ResourcePermissions.defaultCredentialGrants(params));
-  const baseDefinition = params.definition;
-  let { key } = baseDefinition;
-  const { deriveKey } = params;
-  const create = async (nameClaim: NameClaim | undefined) => {
-    const currentKey = key;
-    if (
-      await findRuntimeCredentialDefinition({
-        organizationId: params.organizationId,
-        key: currentKey,
-      })
-    ) {
-      throw new CredentialKeyTakenError(currentKey);
-    }
-    return RuntimeCredentialDefinitionModel.create({
-      organizationId: params.organizationId,
-      createdBy: params.userId,
-      definition:
-        currentKey === baseDefinition.key
-          ? baseDefinition
-          : { ...baseDefinition, key: currentKey },
-      initialPermissionGrants,
-      nameClaim,
-    }).catch((error) => {
-      // Another save stored the key after the lookup above.
-      if (isCredentialKeyViolation(error)) {
-        throw new CredentialKeyTakenError(currentKey);
-      }
-      throw error;
-    });
-  };
-  if (!params.nameClaim) return create(undefined);
-  let claim = params.nameClaim;
-  for (let attempt = 1; ; attempt++) {
-    try {
-      return await create(claim);
-    } catch (error) {
-      if (
-        !isCredentialNameViolation(error) &&
-        !(error instanceof CredentialKeyTakenError && deriveKey)
-      )
-        throw error;
-      claim = await assertRuntimeCredentialNameIsFree({
-        organizationId: params.organizationId,
-        name: baseDefinition.name,
-      });
-      if (attempt === MAX_CREDENTIAL_CREATE_ATTEMPTS)
-        throw new ApiError(
-          409,
-          "Several credentials were saved at the same time. Try saving this credential again.",
-        );
-      if (deriveKey) key = await deriveKey();
-    }
-  }
+  return RuntimeCredentialDefinitionModel.create({
+    organizationId: params.organizationId,
+    createdBy: params.userId,
+    definition: params.definition,
+    initialPermissionGrants:
+      params.initialGrants ??
+      (await ResourcePermissions.defaultCredentialGrants(params)),
+  });
 }
 
 export async function getRuntimeCredentialUsage(params: {
@@ -271,53 +150,12 @@ export async function updateRuntimeCredentialDefinition(params: {
 }) {
   const current = await RuntimeCredentialDefinitionModel.find(params);
   if (!current) throw new ApiError(404, "Credential not found");
-  // The name rules apply to a name that changes. One stored before them (a
-  // duplicate, or longer than the limit) is saved back as it is.
-  let checkName: (() => Promise<NameClaim>) | undefined;
-  if (
-    params.definition.name !== undefined &&
-    params.definition.name !== current.name
-  ) {
-    const name = resourceNameSchema(RESOURCE_NAME_RULES.credential).safeParse(
-      params.definition.name,
-    );
-    if (!name.success) {
-      throw new ApiError(
-        400,
-        name.error.issues[0]?.message ?? "Name is not valid",
-      );
-    }
-    checkName = () =>
-      assertRuntimeCredentialNameIsFree({
-        organizationId: params.organizationId,
-        name: name.data,
-        editingKey: params.key,
-      });
-    params = {
-      ...params,
-      definition: { ...params.definition, name: name.data },
-    };
-  }
-  if (params.definition.name === current.name) {
-    params = {
-      ...params,
-      definition: { ...params.definition, name: undefined },
-    };
-  }
-  const nameClaim = await checkName?.();
   assertProviderConfiguration({ ...current, ...params.definition });
   await assertGitHubAppReference(params.organizationId, {
     ...current,
     ...params.definition,
   });
-  const updated = await saveWithNameCheck({
-    checked: nameClaim,
-    recheck: async () => checkName?.(),
-    write: (nameClaim) =>
-      RuntimeCredentialDefinitionModel.update({ ...params, nameClaim }),
-    isNameViolation: isCredentialNameViolation,
-    taken: () => credentialNameTaken(params.definition.name ?? current.name),
-  });
+  const updated = await RuntimeCredentialDefinitionModel.update(params);
   if (!updated) throw new ApiError(404, "Credential not found");
   // Which GitHub a definition answers for decides who the member roster knows.
   if (
@@ -558,25 +396,6 @@ async function assertGitHubAppReference(
     );
 }
 
-/** The answer of the name check, also given when a save loses a race for a name. */
-function credentialNameTaken(name: string): ApiError {
-  return new ApiError(409, `A credential named "${name}" already exists`);
-}
-
-/** A save that lost a race for a credential name at the database. */
-const isCredentialNameViolation = isResourceNameClaimViolation;
-
-/** A create whose storage key another credential of the organization has. */
-class CredentialKeyTakenError extends ApiError {
-  constructor(key: string) {
-    super(409, `A credential with the key "${key}" already exists`);
-  }
-}
-
-const isCredentialKeyViolation = violatesAny(
-  "credential_definitions_org_key_uidx",
-);
-
 /**
  * GitHub Copilot enterprise plans that reference this GitHub App credential.
  * They stop working without it, so they block deleting it like other uses.
@@ -598,7 +417,7 @@ async function copilotUsage(params: { organizationId: string; key: string }) {
 // === Credentials as a caller adds and reads them ===
 
 export const CreateRuntimeCredentialBodySchema =
-  CreateRuntimeCredentialDefinitionBodySchema.extend({
+  InsertRuntimeCredentialDefinitionSchema.extend({
     initialGrants: z.array(ResourcePermissionGrantSchema).max(200).optional(),
   });
 
@@ -635,22 +454,11 @@ export async function createRuntimeCredentialForCaller(params: {
         "Adding organization or shared credentials needs the credential:create permission.",
       );
   }
-  const nameClaim = await assertRuntimeCredentialNameIsFree({
-    organizationId,
-    name: definitionInput.name,
-  });
-  const deriveKey = () =>
-    deriveRuntimeCredentialKey({ organizationId, name: definitionInput.name });
   return createRuntimeCredentialDefinition({
     organizationId,
     userId,
-    definition: {
-      ...definitionInput,
-      key: definitionInput.key ?? (await deriveKey()),
-    },
+    definition: definitionInput,
     initialGrants: canCreateShared ? initialGrants : [],
-    nameClaim,
-    deriveKey: definitionInput.key === undefined ? deriveKey : undefined,
   });
 }
 

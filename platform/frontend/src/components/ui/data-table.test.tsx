@@ -1,11 +1,5 @@
 import type { ColumnDef } from "@tanstack/react-table";
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { Checkbox } from "./checkbox";
 import { DataTable } from "./data-table";
@@ -120,13 +114,11 @@ describe("DataTable page index clamping", () => {
       />,
     );
 
-    // Reported as a correction: a handler that keeps the page in the URL
-    // replaces the history entry, so Back does not return to the dead page.
     await waitFor(() => {
-      expect(onPaginationChange).toHaveBeenCalledWith(
-        { pageIndex: 0, pageSize: 10 },
-        { reason: "correction" },
-      );
+      expect(onPaginationChange).toHaveBeenCalledWith({
+        pageIndex: 0,
+        pageSize: 10,
+      });
     });
   });
 
@@ -208,38 +200,6 @@ describe("DataTable page index clamping", () => {
     expect(screen.getByText("row-0")).toBeVisible();
     expect(screen.queryByRole("progressbar")).toBeNull();
   });
-
-  it("preserves the settled total while the next server page is loading", () => {
-    const { rerender } = render(
-      <DataTable
-        columns={columns}
-        data={makeRows(10)}
-        manualPagination
-        hidePaginationWhenSinglePage
-        pagination={{ pageIndex: 0, pageSize: 10, total: 18 }}
-        onPaginationChange={vi.fn()}
-      />,
-    );
-
-    expect(screen.getAllByText("Page 1 of 2").length).toBeGreaterThan(0);
-
-    // Even if a caller drops `total` to 0 while loading page 2, the footer
-    // stays mounted and never flashes "Page 2 of 1".
-    rerender(
-      <DataTable
-        columns={columns}
-        data={makeRows(10)}
-        isLoading
-        manualPagination
-        hidePaginationWhenSinglePage
-        pagination={{ pageIndex: 1, pageSize: 10, total: 0 }}
-        onPaginationChange={vi.fn()}
-      />,
-    );
-
-    expect(screen.getAllByText("Page 2 of 2").length).toBeGreaterThan(0);
-    expect(screen.queryByText("Page 2 of 1")).toBeNull();
-  });
 });
 
 // The table renders with table-fixed layout, where absolute pixel column
@@ -247,31 +207,6 @@ describe("DataTable page index clamping", () => {
 // behind the horizontal scroll. Sized columns must therefore get percentage
 // widths (their share of the summed sizes) so they shrink to fit, while the
 // actions column keeps its pixel width because its icon buttons cannot shrink.
-describe("DataTable rows per page", () => {
-  // `?pageSize=7` drew seven rows under a selector that showed nothing.
-  it("shows a page size from the URL that is not one of the usual choices", () => {
-    const columns: ColumnDef<{ id: number }>[] = [
-      { accessorKey: "id", header: "ID" },
-    ];
-    render(
-      <DataTable
-        columns={columns}
-        data={Array.from({ length: 7 }, (_, id) => ({ id }))}
-        manualPagination
-        pagination={{ pageIndex: 0, pageSize: 7, total: 14 }}
-        onPaginationChange={vi.fn()}
-      />,
-    );
-
-    // One selector per footer layout (wide and narrow).
-    for (const selector of screen.getAllByRole("combobox", {
-      name: "Rows per page",
-    })) {
-      expect(selector).toHaveTextContent("7");
-    }
-  });
-});
-
 describe("DataTable selection count", () => {
   const columns: ColumnDef<Row>[] = [
     { id: "name", accessorKey: "name", header: "Name" },
@@ -400,35 +335,6 @@ describe("DataTable column widths", () => {
       width: "220px",
     });
   });
-
-  it("honors explicit column minSize floors when computing table minWidth", () => {
-    const compactColumns: ColumnDef<Row>[] = [
-      {
-        id: "name",
-        accessorKey: "name",
-        header: "Name",
-        size: 320,
-        minSize: 128,
-      },
-      { id: "files", accessorKey: "files", header: "Files", size: 108 },
-      { id: "actions", header: "Actions", size: 120, cell: () => null },
-    ];
-    const { container } = render(
-      <DataTable
-        columns={compactColumns}
-        data={data}
-        fixedWidthColumnIds={["files", "actions"]}
-        flexibleColumnIds={["name"]}
-      />,
-    );
-
-    expect(container.querySelector("table")).toHaveStyle({
-      minWidth: `${128 + 108 + 120}px`,
-    });
-    expect(container.querySelector('th[data-column-id="files"]')).toHaveClass(
-      "whitespace-nowrap",
-    );
-  });
 });
 
 describe("DataTable in a narrow container", () => {
@@ -481,87 +387,6 @@ describe("DataTable in a narrow container", () => {
           th.getAttribute("data-column-id"),
         ),
       ).toEqual(["select", "name", "owner", "actions"]);
-    } finally {
-      width.mockRestore();
-      vi.unstubAllGlobals();
-    }
-  });
-
-  it("exposes a keyboard-focusable scroll region and directional edge shadows only when overflowing", () => {
-    let mockedWidth = 360;
-    const width = vi
-      .spyOn(HTMLElement.prototype, "clientWidth", "get")
-      .mockImplementation(() => mockedWidth);
-    let resizeCallback: ResizeObserverCallback | undefined;
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        constructor(cb: ResizeObserverCallback) {
-          resizeCallback = cb;
-        }
-        observe() {}
-        disconnect() {}
-      },
-    );
-    const columns: ColumnDef<Row>[] = [
-      { id: "name", accessorKey: "name", header: "Name", size: 300 },
-      { id: "issue", header: "Issue", size: 220, cell: () => null },
-      { id: "actions", header: "Actions", size: 120, cell: () => null },
-    ];
-    try {
-      const { container } = render(
-        <DataTable
-          columns={columns}
-          data={[{ name: "row", files: 1 }]}
-          fixedWidthColumnIds={["issue", "actions"]}
-          flexibleColumnIds={["name"]}
-        />,
-      );
-
-      // Inner Table container must not trap overflow away from scrollContainerRef.
-      expect(
-        container.querySelector('[data-slot="table-container"]'),
-      ).toHaveClass("overflow-x-visible");
-
-      const region = screen.getByRole("region", { name: "Scrollable table" });
-      expect(region).toHaveAttribute("tabindex", "0");
-      const shadowFrame = region.parentElement as HTMLElement;
-      expect(shadowFrame).toHaveAttribute("data-scroll-right");
-      expect(shadowFrame).not.toHaveAttribute("data-scroll-left");
-
-      // Scroll midway: both directional edge shadows appear.
-      Object.defineProperty(region, "scrollLeft", {
-        configurable: true,
-        writable: true,
-        value: 80,
-      });
-      fireEvent.scroll(region);
-      expect(shadowFrame).toHaveAttribute("data-scroll-left");
-      expect(shadowFrame).toHaveAttribute("data-scroll-right");
-
-      // Scroll to the far right edge (minWidth = 180 + 220 + 120 = 520; max = 160).
-      Object.defineProperty(region, "scrollLeft", {
-        configurable: true,
-        writable: true,
-        value: 160,
-      });
-      fireEvent.scroll(region);
-      expect(shadowFrame).toHaveAttribute("data-scroll-left");
-      expect(shadowFrame).not.toHaveAttribute("data-scroll-right");
-
-      // Widen container so all columns fit: region role, tabIndex, and shadows clear.
-      mockedWidth = 1200;
-      act(() => {
-        resizeCallback?.(
-          [{ contentRect: { width: 1200 } } as ResizeObserverEntry],
-          {} as ResizeObserver,
-        );
-      });
-      expect(
-        screen.queryByRole("region", { name: "Scrollable table" }),
-      ).not.toBeInTheDocument();
-      expect(shadowFrame).not.toHaveAttribute("data-scroll-left");
-      expect(shadowFrame).not.toHaveAttribute("data-scroll-right");
     } finally {
       width.mockRestore();
       vi.unstubAllGlobals();

@@ -79,7 +79,7 @@ describe("environment tools", () => {
       data: { name: "Foreign" },
     });
 
-    const duplicate = await call("create_environment", { name: "staging" });
+    const duplicate = await call("create_environment", { name: "Staging" });
     const read = await call("get_environment", { id: foreign.id });
     const removed = await call("delete_environment", { id: foreign.id });
 

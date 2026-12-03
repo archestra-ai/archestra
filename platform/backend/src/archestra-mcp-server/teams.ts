@@ -36,12 +36,7 @@ import type {
   TeamMember,
   TeamMemberListItem,
 } from "@/types";
-import {
-  ApiError,
-  TeamMemberRoleSchema,
-  TeamNameSchema,
-  UuidIdSchema,
-} from "@/types";
+import { ApiError, TeamMemberRoleSchema, UuidIdSchema } from "@/types";
 import { AgentLabelOutputSchema, LabelInputSchema } from "./agent-resources";
 import {
   catchError,
@@ -109,7 +104,11 @@ const TeamMemberOutputItemSchema = z.object({
 
 const CreateTeamToolArgsSchema = z
   .object({
-    name: TeamNameSchema.describe("The name of the team."),
+    name: z
+      .string()
+      .min(1, "Team name is required")
+      .max(256, "Team name must be at most 256 characters")
+      .describe("The name of the team."),
     description: z
       .string()
       .optional()
@@ -155,7 +154,12 @@ const GetTeamToolArgsSchema = z
 const EditTeamToolArgsSchema = z
   .object({
     id: UuidIdSchema.describe("The ID of the team to update."),
-    name: TeamNameSchema.optional().describe("Optional new team name."),
+    name: z
+      .string()
+      .min(1)
+      .max(256, "Team name must be at most 256 characters")
+      .optional()
+      .describe("Optional new team name."),
     description: z
       .string()
       .nullable()

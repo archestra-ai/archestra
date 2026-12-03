@@ -206,36 +206,6 @@ export const SupportedEmbeddingDimensionsSchema =
   EmbeddingDimensionsSchema as z.ZodType<SupportedEmbeddingDimension>;
 
 /**
- * The size of the vectors a model produces when nothing shortens them, for
- * the models that also accept a smaller output size. Null for every other
- * model: the size it is stored at is the only one it has.
- *
- * Model sync starts some of these below this size (OpenAI's large model at
- * 1536, the size existing indexes were built with) and Gemini's at it, and
- * the knowledge settings name both sizes when they differ. Both read this one
- * table, so they cannot disagree about which models it covers.
- */
-export function nativeEmbeddingDimensions(params: {
-  provider: string;
-  modelId: string;
-}): SupportedEmbeddingDimension | null {
-  const id = params.modelId.toLowerCase();
-  switch (params.provider) {
-    case "openai":
-    case "azure":
-      return id === "text-embedding-3-large" ? 3072 : null;
-    case "openrouter":
-      return id === "openai/text-embedding-3-large" ? 3072 : null;
-    case "gemini":
-      return id === "gemini-embedding-001" || id === "gemini-embedding-2"
-        ? 3072
-        : null;
-    default:
-      return null;
-  }
-}
-
-/**
  * Maps a dimension size to its database column name.
  * - 1536 → "embedding" (original column, kept for backward compatibility)
  * - every other supported size → "embedding_<dimensions>" (e.g. "embedding_768")

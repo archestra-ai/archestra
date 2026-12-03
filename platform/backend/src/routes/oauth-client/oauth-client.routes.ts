@@ -15,7 +15,6 @@ import {
   ManagedOauthClientSchema,
   ManagedOauthClientWithSecretSchema,
 } from "@/types";
-import { saveWithNameCheck } from "@/utils/name-conflict";
 import {
   BulkDeleteBodySchema,
   BulkOutcomeSchema,
@@ -24,15 +23,11 @@ import {
 import { registerEntityLabelRoutes } from "../entity-labels";
 
 import {
-  assertOauthClientNameIsFree,
-  assertRedirectUrisUsable,
   CreateOauthClientBodySchema,
   deleteOauthClient,
   getOauthClient,
-  isOauthClientNameViolation,
   listOauthClients,
   ListOauthClientsQuerySchema,
-  oauthClientNameTaken,
   updateOauthClient,
   UpdateOauthClientBodySchema,
   validateGatewayConfig,
@@ -82,10 +77,6 @@ const oauthClientsRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ body, user, organizationId }, reply) => {
-      const checkName = () =>
-        assertOauthClientNameIsFree({ organizationId, name: body.name });
-      const nameClaim = await checkName();
-      assertRedirectUrisUsable({ redirectUris: body.redirectUris });
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -152,30 +143,22 @@ const oauthClientsRoutes: FastifyPluginAsyncZod = async (fastify) => {
         userId: user.id,
         creating: true,
       });
-      const created = await saveWithNameCheck({
-        checked: nameClaim,
-        recheck: checkName,
-        write: (nameClaim) =>
-          ManagedOauthClientModel.create({
-            organizationId,
-            name: body.name,
-            icon: body.icon,
-            serviceAccountId,
-            grantType: body.grantType,
-            scopes: body.scopes,
-            allowedGatewayIds: body.allowedGatewayIds,
-            providerApiKeys: body.providerApiKeys,
-            includeFutureProviders: body.includeFutureProviders,
-            modelPoolIds: body.modelPoolIds,
-            autoRouterIds: body.autoRouterIds,
-            redirectUris: body.redirectUris,
-            authorId: user.id,
-            initialGrants: body.initialGrants,
-            billingTeamId: body.billingTeamId,
-            nameClaim,
-          }),
-        isNameViolation: isOauthClientNameViolation,
-        taken: () => oauthClientNameTaken(body.name),
+      const created = await ManagedOauthClientModel.create({
+        organizationId,
+        name: body.name,
+        icon: body.icon,
+        serviceAccountId,
+        grantType: body.grantType,
+        scopes: body.scopes,
+        allowedGatewayIds: body.allowedGatewayIds,
+        providerApiKeys: body.providerApiKeys,
+        includeFutureProviders: body.includeFutureProviders,
+        modelPoolIds: body.modelPoolIds,
+        autoRouterIds: body.autoRouterIds,
+        redirectUris: body.redirectUris,
+        authorId: user.id,
+        initialGrants: body.initialGrants,
+        billingTeamId: body.billingTeamId,
       });
       if (body.labels?.length) {
         await OauthClientLabelModel.syncLabels(

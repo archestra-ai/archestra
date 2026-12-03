@@ -7,7 +7,7 @@ import {
 import { z } from "zod";
 import {
   BulkDeleteMembersBodySchema,
-  describeMembersOwnedResources,
+  describeMemberOwnedResources,
   getMember,
   listMembers,
   removeMembers,
@@ -30,7 +30,7 @@ const ListMembersToolArgsSchema = z
       .min(1)
       .optional()
       .describe(
-        "Words that must all appear in the member's name or email, in any order. Case and accents are ignored.",
+        "Words that must all appear in the member's name or email, in any order. Case-insensitive.",
       ),
     role: z.string().optional().describe("Only members with this role name"),
     limit: z.number().int().min(1).max(100).default(50),
@@ -46,13 +46,7 @@ const GetMemberToolArgsSchema = z
 
 const GetMemberOwnedResourcesToolArgsSchema = z
   .object({
-    user_ids: z
-      .array(z.string())
-      .min(1)
-      .max(100)
-      .describe(
-        "User IDs of the members to describe, taken together. Users who are not members are ignored.",
-      ),
+    user_id: z.string().min(1).describe("The member's user ID"),
   })
   .strict();
 
@@ -108,15 +102,15 @@ const registry = defineArchestraTools([
   defineArchestraTool({
     shortName: TOOL_GET_MEMBER_OWNED_RESOURCES_SHORT_NAME,
     title: "Get Member Owned Resources",
-    description: `What members own, before ${TOOL_REMOVE_MEMBERS_SHORT_NAME} removes them: the resources others use, which move to the new owner, and the personal resources deleted with them. Requires the member:delete permission.`,
+    description: `What a member owns, before ${TOOL_REMOVE_MEMBERS_SHORT_NAME} removes them: the resources others use, which move to the new owner, and how many personal resources are deleted with them. Requires the member:delete permission.`,
     schema: GetMemberOwnedResourcesToolArgsSchema,
     async handler({ args, context }) {
       const caller = toolCaller(context);
       if (!caller) return errorResult(NO_CALLER_MESSAGE);
-      return callService("reading what the members own", async () =>
+      return callService("reading what the member owns", async () =>
         structuredSuccessResult(
-          await describeMembersOwnedResources({
-            userIds: args.user_ids,
+          await describeMemberOwnedResources({
+            userId: args.user_id,
             organizationId: caller.organizationId,
           }),
         ),

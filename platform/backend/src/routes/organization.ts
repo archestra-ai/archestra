@@ -5,16 +5,13 @@ import {
   CursorQuerySchema,
   createCursorPaginatedResponseSchema,
   getArchestraMcpServerName,
-  MAX_LOGO_PIXELS,
   McpRuntimeTierSettingsSchema,
-  PNG_DATA_URI_PREFIX,
   ResolvedMcpRuntimeTiersSchema,
   RouteId,
   resolveMcpRuntimeTiers,
 } from "@archestra/shared";
 import { and, desc, eq, inArray, like, notExists, sql } from "drizzle-orm";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
-import sharp from "sharp";
 import { z } from "zod";
 import { updateAgentSettings } from "@/agents/organization-agent-settings";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
@@ -147,34 +144,6 @@ const organizationRoutes: FastifyPluginAsyncZod = async (fastify) => {
         await OrganizationModel.getById(organizationId);
       if (!currentOrganization) {
         throw new ApiError(404, "Organization not found");
-      }
-
-      // The schema checks size and file type. Decode submitted PNGs as well so
-      // a truncated image never replaces a working logo. Keep the original bytes.
-      for (const field of [
-        "logo",
-        "logoDark",
-        "iconLogo",
-        "iconLogoDark",
-        "favicon",
-      ] as const) {
-        const dataUri = body[field];
-        if (!dataUri?.startsWith(PNG_DATA_URI_PREFIX)) continue;
-        try {
-          const bytes = Buffer.from(
-            dataUri.slice(PNG_DATA_URI_PREFIX.length),
-            "base64",
-          );
-          await sharp(bytes, { limitInputPixels: MAX_LOGO_PIXELS })
-            .resize(1, 1)
-            .raw()
-            .toBuffer();
-        } catch {
-          throw new ApiError(
-            400,
-            `The selected ${field === "favicon" ? "favicon" : "logo"} must be a valid PNG image with at most 16 megapixels.`,
-          );
-        }
       }
 
       // SPDX-SnippetBegin

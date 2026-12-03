@@ -51,7 +51,6 @@ import {
   type SelectSecret,
 } from "@/types";
 import { isUniqueConstraintError } from "@/utils/db";
-import { saveWithNameCheck } from "@/utils/name-conflict";
 import { BulkOutcomeSchema, runBulk } from "./bulk-route";
 import { registerEntityLabelRoutes } from "./entity-labels";
 
@@ -59,7 +58,6 @@ import {
   assertApiKeyIsNotSystem,
   assertNoGithubAppReference,
   assertPerUserCredentialOwnership,
-  assertProviderKeyNameIsFree,
   authorizeApiKeyAccess,
   buildBulkApiKeyAuditSnapshot,
   cleanupOrphanedModels,
@@ -70,8 +68,6 @@ import {
   getChatApiKeySecretName,
   getLlmProviderApiKey,
   getVisibleLlmProviderApiKeys,
-  isProviderKeyNameViolation,
-  providerKeyNameTaken,
   resolveRuntimeTestBaseUrl,
   testApiKeyOrThrow,
   testKeylessAzureEntraOrThrow,
@@ -312,17 +308,6 @@ const llmProviderApiKeyRoutes: FastifyPluginAsyncZod = async (fastify) => {
         }
       }
 
-      const checkName = () =>
-        assertProviderKeyNameIsFree({
-          organizationId,
-          provider: body.provider,
-          scope,
-          ownerId,
-          name: body.name,
-          baseUrl: body.baseUrl ?? null,
-        });
-      const nameClaim = await checkName();
-
       if (body.initialGrants?.length) {
         // SPDX-SnippetBegin
         // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -469,49 +454,34 @@ const llmProviderApiKeyRoutes: FastifyPluginAsyncZod = async (fastify) => {
         ReturnType<typeof LlmProviderApiKeyModel.create>
       >;
       try {
-        // The name is settled inside, so the secret is deleted only when the
-        // key is not saved, and the catch below sees no name violation.
         createdApiKey = await writeKeyWithStoredSecret(secret?.id, () =>
-          saveWithNameCheck({
-            checked: nameClaim,
-            recheck: checkName,
-            write: (nameClaim) =>
-              LlmProviderApiKeyModel.create(
-                {
-                  organizationId,
-                  createdBy: user.id,
-                  name: body.name,
-                  provider: body.provider,
-                  secretId: secret?.id ?? null,
-                  baseUrl: body.baseUrl ?? null,
-                  inferenceBaseUrl: body.inferenceBaseUrl ?? null,
-                  extraHeaders: body.extraHeaders ?? null,
-                  scope,
-                  userId: ownerId,
-                  teamId: null,
-                  isPrimary: body.isPrimary ?? false,
-                },
-                {
-                  // SPDX-SnippetBegin
-                  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-                  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-                  initialPermissionGrants: body.initialGrants ?? [],
-                  apiKeyValue: actualApiKeyValue ?? null,
-                  // SPDX-SnippetEnd
-                  nameClaim,
-                },
-              ),
-            isNameViolation: isProviderKeyNameViolation,
-            taken: () =>
-              providerKeyNameTaken({
-                name: body.name,
-                baseUrl: body.baseUrl ?? null,
-              }),
-          }),
+          LlmProviderApiKeyModel.create(
+            {
+              organizationId,
+              createdBy: user.id,
+              name: body.name,
+              provider: body.provider,
+              secretId: secret?.id ?? null,
+              baseUrl: body.baseUrl ?? null,
+              inferenceBaseUrl: body.inferenceBaseUrl ?? null,
+              extraHeaders: body.extraHeaders ?? null,
+              scope,
+              userId: ownerId,
+              teamId: null,
+              isPrimary: body.isPrimary ?? false,
+            },
+            // SPDX-SnippetBegin
+            // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+            // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+            {
+              initialPermissionGrants: body.initialGrants ?? [],
+              apiKeyValue: actualApiKeyValue ?? null,
+            },
+            // SPDX-SnippetEnd
+          ),
         );
       } catch (error) {
         if (isUniqueConstraintError(error)) {
-          await checkName();
           throw new ApiError(
             409,
             "Another primary key for this provider and scope was set concurrently. Please retry.",

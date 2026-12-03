@@ -2,13 +2,11 @@
 
 import {
   builtInProviderLabel,
-  findModelProviderNameClashes,
   GITHUB_COPILOT_ORGANIZATION_LABEL,
   isPersonalSubscriptionProvider,
   MAX_INTEGRATION_DISPLAY_NAME_LENGTH,
   type ModelProviderOverride,
   type ModelProviderOverrides,
-  modelProviderNameClashMessage,
   PERSONAL_SUBSCRIPTION_LABELS,
   type ProviderPlan,
   ProviderPlanSchema,
@@ -32,7 +30,6 @@ import {
   SettingsSaveBar,
 } from "@/components/settings/settings-block";
 import { SubscriptionBrandIcon } from "@/components/subscription-brand-icon";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -108,30 +105,13 @@ export function ModelProvidersSection() {
       [provider]: { ...prev[provider], ...changes },
     }));
 
-  // A name that reads as another provider's name would list it twice in every
-  // picker. The API refuses it; say so at the field before the round trip. A
-  // clash that is already stored stays as it is.
-  const nameClashes = findModelProviderNameClashes(
-    toOverrides(draft),
-    overrides,
-  );
-  const clashFor = (card: ProviderCard) => {
-    const field = cardNameField(card);
-    const clashPlan =
-      field === "enterpriseDisplayName"
-        ? "enterprise"
-        : field === "personalDisplayName"
-          ? "personal"
-          : undefined;
-    return nameClashes.find(
-      (clash) => clash.provider === card.provider && clash.plan === clashPlan,
-    );
-  };
-
   const handleSave = async () => {
-    if (nameClashes.length > 0) return;
+    const next: ModelProviderOverrides = {};
+    for (const provider of SupportedProviders) {
+      next[provider] = toOverride(provider, draft[provider]);
+    }
     await updateMutation.mutateAsync({
-      modelProviderOverrides: pruneIntegrationOverrides(toOverrides(draft)),
+      modelProviderOverrides: pruneIntegrationOverrides(next),
     });
   };
 
@@ -167,17 +147,9 @@ export function ModelProvidersSection() {
                 </CollectionFilters>
 
                 {visible.length === 0 ? (
-                  <div className="flex flex-col items-center gap-2 py-6 text-center text-sm text-muted-foreground">
-                    <p>No providers match “{search}”.</p>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setSearch("")}
-                    >
-                      <span>Clear search</span>
-                    </Button>
-                  </div>
+                  <p className="py-6 text-center text-sm text-muted-foreground">
+                    No providers match “{search}”.
+                  </p>
                 ) : (
                   <div className="grid gap-2 sm:grid-cols-2">
                     {visible.map((card) => {
@@ -193,8 +165,6 @@ export function ModelProvidersSection() {
                       const available = plan
                         ? !entry.hiddenPlans[plan]
                         : !entry.hidden;
-                      const clash = clashFor({ provider, plan });
-                      const nameErrorId = `model-provider-name-error-${id}`;
                       return (
                         <div
                           key={id}
@@ -259,17 +229,7 @@ export function ModelProvidersSection() {
                             maxLength={MAX_INTEGRATION_DISPLAY_NAME_LENGTH}
                             disabled={locked}
                             className="mt-auto text-sm"
-                            aria-invalid={clash ? true : undefined}
-                            aria-describedby={clash ? nameErrorId : undefined}
                           />
-                          {clash && (
-                            <p
-                              id={nameErrorId}
-                              className="mt-1 text-xs text-destructive"
-                            >
-                              {modelProviderNameClashMessage(clash)}
-                            </p>
-                          )}
                         </div>
                       );
                     })}
@@ -286,8 +246,6 @@ export function ModelProvidersSection() {
         permissions={{ organizationSettings: ["update"] }}
         onSave={handleSave}
         onCancel={() => setDraft(savedDraft)}
-        // The field says what is wrong; Save must not look as if it worked.
-        disabledSave={nameClashes.length > 0}
       />
     </>
   );
@@ -396,17 +354,6 @@ const EMPTY_DRAFT_ENTRY: DraftEntry = {
   personalDisplayName: "",
   enterpriseDisplayName: "",
 };
-
-/** The draft as the API takes it, before entries with nothing set are dropped. */
-function toOverrides(
-  draft: Record<SupportedProvider, DraftEntry>,
-): ModelProviderOverrides {
-  const next: ModelProviderOverrides = {};
-  for (const provider of SupportedProviders) {
-    next[provider] = toOverride(provider, draft[provider]);
-  }
-  return next;
-}
 
 function toDraft(
   overrides: ModelProviderOverrides | null,

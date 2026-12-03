@@ -110,7 +110,9 @@ describe("service account tools", () => {
       limitedContext,
     );
     expect(created.isError).toBe(true);
-    expect(await ServiceAccountModel.listNames(organizationId)).toEqual([]);
+    expect(
+      await ServiceAccountModel.isNameTaken(organizationId, "Escalated"),
+    ).toBe(false);
 
     const existing = await makeServiceAccount(organizationId, {
       role: "member",
@@ -170,7 +172,7 @@ describe("service account tools", () => {
     await makeServiceAccount(organizationId, { name: "Deploy bot" });
 
     const duplicate = await call("create_service_account", {
-      name: "deploy  bot",
+      name: "Deploy bot",
       role: "member",
     });
 

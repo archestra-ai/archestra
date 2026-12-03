@@ -30,7 +30,7 @@ order: 7
 | [`delete_oauth_client`](#delete_oauth_client) | Delete an OAuth client. | None |
 | [`list_members`](#list_members) | List the organization's members by name, with their role, email, whether two-factor sign-in is on, and whether the identity provider deactivated them. | [`member:read`](/docs/reference/permissions#member:read) |
 | [`get_member`](#get_member) | Read one member of the organization by user ID or email: name, email and role. | [`member:read`](/docs/reference/permissions#member:read) |
-| [`get_member_owned_resources`](#get_member_owned_resources) | What members own, before remove_members removes them: the resources others use, which move to the new owner, and the personal resources deleted with them. | [`member:delete`](/docs/reference/permissions#member:delete) |
+| [`get_member_owned_resources`](#get_member_owned_resources) | What a member owns, before remove_members removes them: the resources others use, which move to the new owner, and how many personal resources are deleted with them. | [`member:delete`](/docs/reference/permissions#member:delete) |
 | [`remove_members`](#remove_members) | Remove members from the organization, or withdraw pending signups. | [`member:delete`](/docs/reference/permissions#member:delete) |
 | [`list_environments`](#list_environments) | List the organization's deployment environments, where MCP servers and agents run: each one's namespace, network policy, how many catalog items are assigned to it, and whether you may deploy into it. | [`environment:read`](/docs/reference/permissions#environment:read) |
 | [`get_environment`](#get_environment) | Read one deployment environment by ID, with its labels. | [`environment:read`](/docs/reference/permissions#environment:read) |
@@ -290,7 +290,7 @@ Required RBAC permission: None
 |-----------|------|----------|-------------|
 | `id` | `string` | Yes |  |
 | `client` | `object` | Yes |  |
-| `client.name` | `string` | Yes | The client's name: trimmed, required, at most 256 characters. The stored name sent back keeps it as it is. |
+| `client.name` | `string` | Yes |  |
 | `client.icon` | `string \| null` | No | An emoji, a logo id or an image data URL shown beside the name. Omit on update to keep it; null clears it. |
 | `client.serviceAccountId` | `string \| null` | No |  |
 | `client.scopes` | `string[]` | Yes |  |
@@ -333,7 +333,7 @@ Required RBAC permission: [`member:read`](/docs/reference/permissions#member:rea
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `name` | `string` | No | Words that must all appear in the member's name or email, in any order. Case and accents are ignored. |
+| `name` | `string` | No | Words that must all appear in the member's name or email, in any order. Case-insensitive. |
 | `role` | `string` | No | Only members with this role name |
 | `limit` | `integer` | No |  |
 | `offset` | `integer` | No |  |
@@ -358,7 +358,7 @@ Required RBAC permission: [`member:delete`](/docs/reference/permissions#member:d
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `user_ids` | `string[]` | Yes | User IDs of the members to describe, taken together. Users who are not members are ignored. |
+| `user_id` | `string` | Yes | The member's user ID |
 
 
 ### remove_members
@@ -1548,7 +1548,6 @@ Required RBAC permission: [`ac:read`](/docs/reference/permissions#ac:read)
 |-----------|------|----------|-------------|
 | `name` | `string` | No | Keep the roles whose name contains this text. |
 | `kind` | `"custom"` | No | Pass custom to leave out the built-in roles. |
-| `with_usage` | `boolean` | No | Include usage: how many users, pending invitations, teams and service accounts hold the role. |
 | `limit` | `integer` | No |  |
 | `offset` | `integer` | No |  |
 
@@ -1565,11 +1564,6 @@ Required RBAC permission: [`ac:read`](/docs/reference/permissions#ac:read)
 | `roles[].predefined` | `boolean` | Yes | True for a built-in role, which cannot be changed or deleted. |
 | `roles[].createdAt` | `string` | Yes | ISO timestamp when the role was created. |
 | `roles[].updatedAt` | `string \| null` | Yes |  |
-| `roles[].usage` | `object` | No | Who holds the role, by kind. A custom role can be deleted only when every count is zero. |
-| `roles[].usage.users` | `integer` | Yes | Members the role is assigned to |
-| `roles[].usage.invitations` | `integer` | Yes | Pending invitations that grant the role |
-| `roles[].usage.teams` | `integer` | Yes | Teams that pass the role to their members |
-| `roles[].usage.serviceAccounts` | `integer` | Yes | Service accounts that act with the role |
 | `total` | `number` | Yes | How many roles match, across all pages. |
 
 ### get_role
@@ -1581,7 +1575,6 @@ Required RBAC permission: [`ac:read`](/docs/reference/permissions#ac:read)
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `id` | `"admin" \| "platform_admin" \| "editor" \| "member" \| string` | Yes | Predefined role name or custom role ID |
-| `with_usage` | `boolean` | No | Include usage: how many users, pending invitations, teams and service accounts hold the role. |
 
 #### Output
 
@@ -1595,11 +1588,6 @@ Required RBAC permission: [`ac:read`](/docs/reference/permissions#ac:read)
 | `predefined` | `boolean` | Yes | True for a built-in role, which cannot be changed or deleted. |
 | `createdAt` | `string` | Yes | ISO timestamp when the role was created. |
 | `updatedAt` | `string \| null` | Yes |  |
-| `usage` | `object` | No | Who holds the role, by kind. A custom role can be deleted only when every count is zero. |
-| `usage.users` | `integer` | Yes | Members the role is assigned to |
-| `usage.invitations` | `integer` | Yes | Pending invitations that grant the role |
-| `usage.teams` | `integer` | Yes | Teams that pass the role to their members |
-| `usage.serviceAccounts` | `integer` | Yes | Service accounts that act with the role |
 
 ### create_role
 
@@ -1625,11 +1613,6 @@ Required RBAC permission: [`ac:create`](/docs/reference/permissions#ac:create)
 | `predefined` | `boolean` | Yes | True for a built-in role, which cannot be changed or deleted. |
 | `createdAt` | `string` | Yes | ISO timestamp when the role was created. |
 | `updatedAt` | `string \| null` | Yes |  |
-| `usage` | `object` | No | Who holds the role, by kind. A custom role can be deleted only when every count is zero. |
-| `usage.users` | `integer` | Yes | Members the role is assigned to |
-| `usage.invitations` | `integer` | Yes | Pending invitations that grant the role |
-| `usage.teams` | `integer` | Yes | Teams that pass the role to their members |
-| `usage.serviceAccounts` | `integer` | Yes | Service accounts that act with the role |
 
 ### update_role
 
@@ -1656,11 +1639,6 @@ Required RBAC permission: [`ac:update`](/docs/reference/permissions#ac:update)
 | `predefined` | `boolean` | Yes | True for a built-in role, which cannot be changed or deleted. |
 | `createdAt` | `string` | Yes | ISO timestamp when the role was created. |
 | `updatedAt` | `string \| null` | Yes |  |
-| `usage` | `object` | No | Who holds the role, by kind. A custom role can be deleted only when every count is zero. |
-| `usage.users` | `integer` | Yes | Members the role is assigned to |
-| `usage.invitations` | `integer` | Yes | Pending invitations that grant the role |
-| `usage.teams` | `integer` | Yes | Teams that pass the role to their members |
-| `usage.serviceAccounts` | `integer` | Yes | Service accounts that act with the role |
 
 ### delete_role
 
@@ -1827,16 +1805,20 @@ Required RBAC permission: None
 
 | Tool | Description | Permission |
 |------|-------------|--------------------------|
-| [`list_plugins`](#list_plugins) | List the plugins available to you in this organization — one line per plugin with its id, client, platforms, visibility, and file count. | None |
-| [`get_plugin`](#get_plugin) | Read one plugin, including every file's exact bytes and the plugin's current contentHash. | None |
+| [`list_plugins`](#list_plugins) | List the plugins available to you in this organization — one line per plugin with its id, client, platforms, visibility, and file count. | None † |
+| [`get_plugin`](#get_plugin) | Read one plugin, including every file's exact bytes and the plugin's current contentHash. | None † |
 | [`create_plugin`](#create_plugin) | Create a plugin from an explicit file set. | [`plugin:create`](/docs/reference/permissions#plugin:create) |
-| [`update_plugin`](#update_plugin) | Update a plugin's metadata, visibility, or entire file set. | None |
-| [`edit_plugin`](#edit_plugin) | Make a targeted edit to one file of a plugin without resending the whole file set. | None |
-| [`delete_plugin`](#delete_plugin) | Delete a plugin. | None |
+| [`update_plugin`](#update_plugin) | Update a plugin's metadata, visibility, or entire file set. | None † |
+| [`edit_plugin`](#edit_plugin) | Make a targeted edit to one file of a plugin without resending the whole file set. | None † |
+| [`delete_plugin`](#delete_plugin) | Delete a plugin. | None † |
+
+† This tool enforces an additional access requirement beyond its RBAC permission — see its details below.
 
 ### list_plugins
 
 Required RBAC permission: None
+
+Additional access requirement: Returns only plugins the caller holds a `read` grant on. Callers with [`plugin:read`](/docs/reference/permissions#plugin:read) or [`plugin:create`](/docs/reference/permissions#plugin:create) but no grants receive an empty list.
 
 #### Input
 
@@ -1850,6 +1832,8 @@ Required RBAC permission: None
 ### get_plugin
 
 Required RBAC permission: None
+
+Additional access requirement: Requires a `read` grant on the target plugin; unreadable plugins return not found.
 
 #### Input
 
@@ -1886,6 +1870,8 @@ Required RBAC permission: [`plugin:create`](/docs/reference/permissions#plugin:c
 
 Required RBAC permission: None
 
+Additional access requirement: Requires an `update` grant (**Can edit** or **Full access**) on the target plugin.
+
 #### Input
 
 | Parameter | Type | Required | Description |
@@ -1907,6 +1893,8 @@ Required RBAC permission: None
 
 Required RBAC permission: None
 
+Additional access requirement: Requires an `update` grant (**Can edit** or **Full access**) on the target plugin.
+
 #### Input
 
 | Parameter | Type | Required | Description |
@@ -1923,6 +1911,8 @@ Required RBAC permission: None
 ### delete_plugin
 
 Required RBAC permission: None
+
+Additional access requirement: Requires a `delete` grant (**Full access**) on the target plugin.
 
 #### Input
 

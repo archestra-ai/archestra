@@ -833,6 +833,59 @@ describe("POST /api/agents/:agentId/tools/:toolId", () => {
       "dynamic credential resolution",
     );
   });
+
+  test("succeeds once when another request assigns the same tool after the existence check", async ({
+    makeAgent,
+    makeInternalMcpCatalog,
+    makeMcpServer,
+    makeTool,
+  }) => {
+    const agent = await makeAgent({
+      organizationId,
+      authorId: adminUser.id,
+      agentType: "agent",
+    });
+    const catalog = await makeInternalMcpCatalog({ serverType: "remote" });
+    const tool = await makeTool({
+      catalogId: catalog.id,
+      name: "double-assigned-tool",
+    });
+    const mcpServer = await makeMcpServer({
+      scope: "org",
+      catalogId: catalog.id,
+      ownerId: adminUser.id,
+    });
+
+    // A second request for the same assignment commits after this request
+    // found no row, right before its insert.
+    const create = AgentToolModel.create.bind(AgentToolModel);
+    vi.spyOn(AgentToolModel, "create").mockImplementationOnce(
+      async (...args) => {
+        await create(...args);
+        return create(...args);
+      },
+    );
+
+    const response = await app.inject({
+      method: "POST",
+      url: `/api/agents/${agent.id}/tools/${tool.id}`,
+      payload: { mcpServerId: mcpServer.id },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ success: true });
+    const rows = await db
+      .select()
+      .from(schema.agentToolsTable)
+      .where(
+        and(
+          eq(schema.agentToolsTable.agentId, agent.id),
+          eq(schema.agentToolsTable.toolId, tool.id),
+        ),
+      );
+    expect(rows).toHaveLength(1);
+    expect(rows[0].mcpServerId).toBe(mcpServer.id);
+  });
 });
 
 describe("POST /api/agents/tools/bulk-assign", () => {

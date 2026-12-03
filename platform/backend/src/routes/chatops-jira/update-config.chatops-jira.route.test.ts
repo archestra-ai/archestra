@@ -1,4 +1,3 @@
-import { HttpResponse, http } from "msw";
 import AuditLogModel from "@/models/audit-log";
 import ChatOpsConfigModel from "@/models/chatops-config";
 import { describe, expect, test } from "@/test";
@@ -11,7 +10,7 @@ import {
 } from "./chatops-jira.test-helpers";
 
 describe("Jira ChatOps update-config", () => {
-  const { ctx, server } = useJiraRouteTest();
+  const { ctx } = useJiraRouteTest();
   const payload = {
     enabled: true,
     siteUrl: `${JIRA_TEST_SITE}/jira/`,
@@ -95,59 +94,6 @@ describe("Jira ChatOps update-config", () => {
     });
     expect(response.statusCode).toBe(400);
     expect(await ChatOpsConfigModel.getJiraConfig()).toBeNull();
-  });
-
-  test("refuses a site Atlassian does not know, and saves nothing", async () => {
-    const unknown = "https://mistyped-site.atlassian.net";
-    server.use(
-      http.get(`${unknown}/_edge/tenant_info`, () =>
-        HttpResponse.text("Not found", { status: 404 }),
-      ),
-    );
-    const response = await ctx.app.inject({
-      method: "PUT",
-      url: "/api/chatops/jira/config",
-      payload: { ...payload, siteUrl: `${unknown}/jira/` },
-    });
-    expect(response.statusCode).toBe(400);
-    expect(response.json().error.message).toBe(
-      `No Jira Cloud site exists at ${unknown}. Check the address.`,
-    );
-    expect(await ChatOpsConfigModel.getJiraConfig()).toBeNull();
-  });
-
-  test("does not save a site it could not look up", async () => {
-    const site = "https://unreachable-site.atlassian.net";
-    server.use(
-      http.get(`${site}/_edge/tenant_info`, () => HttpResponse.error()),
-    );
-    const response = await ctx.app.inject({
-      method: "PUT",
-      url: "/api/chatops/jira/config",
-      payload: { ...payload, siteUrl: site },
-    });
-    expect(response.statusCode).toBe(400);
-    expect(response.json().error.message).toBe(
-      `Could not reach ${site} to check the site. Try again in a moment.`,
-    );
-    expect(await ChatOpsConfigModel.getJiraConfig()).toBeNull();
-  });
-
-  test("saves other settings of a stored site without looking it up again", async () => {
-    // A site stored before the check existed, which Atlassian does not know.
-    await seedJiraConfig(ctx.organizationId);
-    server.use(
-      http.get(`${JIRA_TEST_SITE}/_edge/tenant_info`, () =>
-        HttpResponse.text("Not found", { status: 404 }),
-      ),
-    );
-    const response = await ctx.app.inject({
-      method: "PUT",
-      url: "/api/chatops/jira/config",
-      payload: { ...payload, enabled: false },
-    });
-    expect(response.statusCode).toBe(200);
-    expect((await ChatOpsConfigModel.getJiraConfig())?.enabled).toBe(false);
   });
 
   test("refuses changing site while a bot is connected", async ({

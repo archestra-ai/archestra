@@ -1,18 +1,9 @@
 import { randomUUID } from "node:crypto";
-import {
-  checkNameOnSave,
-  type ResourcePermissionGrant,
-} from "@archestra/shared";
+import type { ResourcePermissionGrant } from "@archestra/shared";
 import type { z } from "zod";
 import { getPermissionsForUserContext, userHasPermission } from "@/auth/utils";
-import {
-  type NameClaim,
-  nameClaimAfterCheck,
-} from "@/models/_shared/name-claim";
 import OrganizationRoleModel from "@/models/organization-role";
-import ServiceAccountModel, {
-  ServiceAccountNameTakenError,
-} from "@/models/service-account";
+import ServiceAccountModel from "@/models/service-account";
 import TeamModel from "@/models/team";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { requireServiceAccountAccess } from "@/services/service-account-access";
@@ -20,10 +11,8 @@ import { canManageTeamMembers } from "@/services/team-authorization";
 import {
   ApiError,
   type CreateServiceAccountBodySchema,
-  ServiceAccountIdParamsSchema,
   type UpdateServiceAccountBodySchema,
 } from "@/types";
-import { saveWithNameCheck } from "@/utils/name-conflict";
 
 /**
  * Service account reads and writes, for the REST routes and the built-in
@@ -54,9 +43,6 @@ export async function getServiceAccount(params: {
   id: string;
 }) {
   const { organizationId, userId } = params.caller;
-  if (!ServiceAccountIdParamsSchema.safeParse({ id: params.id }).success) {
-    throw new ApiError(404, "Service account not found");
-  }
   await requireServiceAccountAccess({
     organizationId,
     userId,
@@ -81,9 +67,6 @@ export async function createServiceAccount(params: {
 }) {
   const { organizationId, userId } = params.caller;
   const { input } = params;
-  const checkName = () =>
-    assertServiceAccountNameIsFree({ organizationId, name: input.name });
-  const nameClaim = await checkName();
   await validateRoleOrThrow({ role: input.role, organizationId, userId });
   await validateTeamLinkOrThrow({
     teamId: input.teamId,
@@ -103,28 +86,20 @@ export async function createServiceAccount(params: {
     });
     // SPDX-SnippetEnd
   }
-  return saveWithNameCheck({
-    checked: nameClaim,
-    recheck: checkName,
-    write: (nameClaim) =>
-      ServiceAccountModel.create({
-        organizationId,
-        name: input.name,
-        description: input.description,
-        icon: input.icon,
-        role: input.role,
-        teamId: input.teamId,
-        labels: input.labels,
-        createdBy: userId,
-        // SPDX-SnippetBegin
-        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-        initialPermissionGrants: input.initialGrants,
-        // SPDX-SnippetEnd
-        nameClaim,
-      }),
-    isNameViolation: isLostNameRace,
-    taken: () => new ServiceAccountNameTakenError(input.name),
+  return ServiceAccountModel.create({
+    organizationId,
+    name: input.name,
+    description: input.description,
+    icon: input.icon,
+    role: input.role,
+    teamId: input.teamId,
+    labels: input.labels,
+    createdBy: userId,
+    // SPDX-SnippetBegin
+    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+    initialPermissionGrants: input.initialGrants,
+    // SPDX-SnippetEnd
   });
 }
 
@@ -141,12 +116,6 @@ export async function updateServiceAccount(params: {
     id,
     action: "update",
   });
-  const { name } = input;
-  const checkName = async () =>
-    name === undefined
-      ? undefined
-      : assertServiceAccountNameIsFree({ organizationId, name, editingId: id });
-  const nameClaim = await checkName();
   if (input.role) {
     await validateRoleOrThrow({ role: input.role, organizationId, userId });
   }
@@ -156,14 +125,11 @@ export async function updateServiceAccount(params: {
     userId,
   });
 
-  const serviceAccount = await saveWithNameCheck({
-    checked: nameClaim,
-    recheck: checkName,
-    write: (nameClaim) =>
-      ServiceAccountModel.update(id, organizationId, { ...input, nameClaim }),
-    isNameViolation: isLostNameRace,
-    taken: () => new ServiceAccountNameTakenError(name),
-  });
+  const serviceAccount = await ServiceAccountModel.update(
+    id,
+    organizationId,
+    input,
+  );
   if (!serviceAccount) {
     throw new ApiError(404, "Service account not found");
   }
@@ -187,36 +153,6 @@ export async function deleteServiceAccount(params: {
 }
 
 // === Internal helpers
-
-/**
- * Account names are unique in the organization as a person reads them: case
- * and spacing do not tell two names apart. The database index only refuses an
- * exact repeat, so the wider check runs here. An account saved before this
- * rule keeps its name until it is renamed.
- */
-async function assertServiceAccountNameIsFree(params: {
-  organizationId: string;
-  name: string;
-  editingId?: string;
-}): Promise<NameClaim> {
-  const check = checkNameOnSave({
-    rows: await ServiceAccountModel.listNames(params.organizationId),
-    name: params.name,
-    editingId: params.editingId,
-  });
-  if (check.conflict) {
-    throw new ServiceAccountNameTakenError(check.conflict.name);
-  }
-  return nameClaimAfterCheck(check);
-}
-
-/**
- * The model answers a refused name with this error. Thrown by the write, it
- * means another save took the name after the check passed.
- */
-function isLostNameRace(error: unknown): boolean {
-  return error instanceof ServiceAccountNameTakenError;
-}
 
 /**
  * A service-account token authenticates with the full permission set of the

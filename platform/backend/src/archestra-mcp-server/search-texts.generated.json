@@ -116,12 +116,12 @@
     "searchText": "convert current chat conversation into new project, move chat to project, transfer chat files attachments, name defaults to chat title, project description, key value labels tags, organize conversation workspace, save discussion as project"
   },
   "create_role": {
-    "definitionHash": "9c5feb65dfbf17e6cdf327d341c7eb5e97e48e95feff294efc11f4797a2075b4",
+    "definitionHash": "cbd3440c34cc94ad9f752decd9898d961ea577e5a488136864675e69ea20b621",
     "searchText": "create custom role with permissions, RBAC access control, define new role"
   },
   "create_runtime_credential": {
-    "definitionHash": "6028e61bbdb0bd50c724ff0fc33e9c68e2e9498ac913f69e85212cd0f864ee44",
-    "searchText": "create credential definition metadata, personal credential just for me, organization or shared credential, GitHub App, token, API key placeholder, derive key from name, initial grants"
+    "definitionHash": "0d09655751430fe85a883a49eca910b918a2efb99bd9fbd31a0a805a2fee2418",
+    "searchText": "create credential definition metadata, storage key, personal credential just for me, organization or shared credential, GitHub App, token, API key placeholder, initial grants"
   },
   "create_schedule_trigger": {
     "definitionHash": "bc13a85a8f81502410ff405de6f23bb7b15b34c3a0cc4674caab103580498be1",
@@ -200,7 +200,7 @@
     "searchText": "delete plugin, remove plugin from catalog, uninstall plugin listing, stop Git sync, retire extension, remove from setup commands, plugin id cleanup, plugin management"
   },
   "delete_role": {
-    "definitionHash": "95d7380838cacd44e5c7db5965360c404dab90ecc143aa2d61390f5414d2df52",
+    "definitionHash": "3385f76002d191e7d73c2ab53570d61634378b91b79c7b46c727602eea7b2b14",
     "searchText": "delete custom role, RBAC cleanup"
   },
   "delete_runtime_credential": {
@@ -392,8 +392,8 @@
     "searchText": "look up one organization member by user id or email, name, role"
   },
   "get_member_owned_resources": {
-    "definitionHash": "94bdefb721e3aafbb94ff43c40cddf2585f7308494edbe1ae14a0cd1e83d58dc",
-    "searchText": "what members own before removal, shared resources moving to new owner, personal resources deleted, offboarding preview"
+    "definitionHash": "2bc85e59626ed359e1bb510f54efddbb8cecc690e115e75a309baca7c2f9d13e",
+    "searchText": "what a member owns before removal, shared resources moving to new owner, personal resources deleted, offboarding preview"
   },
   "get_oauth_client": {
     "definitionHash": "f4790b801dda26fa9cf770b8b0eeb3df60b7054df6e6c88810e668ff96baafa5",
@@ -428,7 +428,7 @@
     "searchText": "read view permissions access grants sharing: who can access an agent, skill, project, model, credential or every object of a type; organization default access policy, roles, teams, users, service accounts, inherited grants, effective actions, revision"
   },
   "get_role": {
-    "definitionHash": "a20d1f39c7b4ca5db8017f368448722db9b861ae50cd87e3ba709658ee5a8dd9",
+    "definitionHash": "7ece2dbd587738897c812b4154c49c37fa6f488f8c8cf3f195e7d8d53a9b7db9",
     "searchText": "read one role and its permissions, RBAC custom role details"
   },
   "get_runtime_credential": {
@@ -524,7 +524,7 @@
     "searchText": "list installed MCP servers, deployed server instances, deployment status, server type, catalog info, team owner, organization or agent environment scope, view running integrations, check which tools servers are installed"
   },
   "list_members": {
-    "definitionHash": "2be431ce08ae78f54b724df381bd0314b401dfb70cce81ddb8bbb551bdf3ae1e",
+    "definitionHash": "c3d524c87c4134fcec8d7c6d7ace06e0d9c2115055f93f1a2c6b6bb10f7b7463",
     "searchText": "list organization members users, roles, emails, two-factor status, deactivated users, search by name or email, filter by role, roster directory"
   },
   "list_model_pools": {
@@ -556,7 +556,7 @@
     "searchText": "list projects search browse find project id by name or description, my projects, shared with me or team, organization-wide projects, filter by owner user, shared with role team user service account, admin access, discover accessible workspaces"
   },
   "list_roles": {
-    "definitionHash": "e28cfc449c07f17998b92597a7e6e33b4a5e217385a7e3e577821cb598b3bd11",
+    "definitionHash": "5e6d2d1d082c56e50bc573ce2f302328422f4056b5d8ffa0805bd06e76d298d0",
     "searchText": "list roles, predefined and custom roles, permissions per role, RBAC access control"
   },
   "list_runtime_credentials": {
@@ -868,7 +868,7 @@
     "searchText": "edit model pool, rename, change member models"
   },
   "update_oauth_client": {
-    "definitionHash": "7ee2789620810adb4bdc41fd28329a1325d92661dd82989bdac6a9b27f6bb2e5",
+    "definitionHash": "06300f717918bbbc444e2c203745d891fbda13d606ca27bf0b2a63f20e309d59",
     "searchText": "edit OAuth client, rename, scopes, allowed gateways and agents, provider keys, model pools, auto routers, redirect URIs, billing team, spend cap, labels"
   },
   "update_plugin": {
@@ -880,7 +880,7 @@
     "searchText": "change set replace permissions access grants sharing: share an object or every object of a type with a user, team, role, service account or organization; grant read use update delete manage access, revoke access, organization default access policy"
   },
   "update_role": {
-    "definitionHash": "5a83c7cf92fb34473c30e5719a38f746d9c0183190df346dedfda8f31d14b6b2",
+    "definitionHash": "f08bc28aa928f0422a133e8cdd096d5e779ffb803e438e62536a93dba55bd4b4",
     "searchText": "edit custom role, rename, change permissions, RBAC"
   },
   "update_runtime_credential": {

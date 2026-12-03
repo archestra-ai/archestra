@@ -27,7 +27,6 @@ export async function listRoles(params: {
   offset: number;
   name?: string;
   customOnly?: boolean;
-  withUsage?: boolean;
 }): Promise<{ data: OrganizationRole[]; total: number }> {
   const { organizationId, userId } = params.caller;
   const result = await OrganizationRoleModel.getAllPaginated({
@@ -38,19 +37,13 @@ export async function listRoles(params: {
     customOnly: params.customOnly,
     isAdmin: await userHasPermission(userId, organizationId, "ac", "create"),
   });
-  return {
-    data: params.withUsage
-      ? await attachUsage(result.data, organizationId)
-      : result.data,
-    total: result.total,
-  };
+  return { data: result.data, total: result.total };
 }
 
 /** One role by built-in name or custom role ID, or 404. */
 export async function getRole(params: {
   organizationId: string;
   roleId: string;
-  withUsage?: boolean;
 }): Promise<OrganizationRole> {
   const role = await OrganizationRoleModel.getById(
     params.roleId,
@@ -59,19 +52,5 @@ export async function getRole(params: {
   if (!role) {
     throw new ApiError(404, "Role not found");
   }
-  return params.withUsage
-    ? (await attachUsage([role], params.organizationId))[0]
-    : role;
-}
-
-/** The roles with who holds each, counted in one pass for the whole list. */
-async function attachUsage(
-  roles: OrganizationRole[],
-  organizationId: string,
-): Promise<OrganizationRole[]> {
-  const usage = await OrganizationRoleModel.getUsage({
-    organizationId,
-    roles: roles.map((role) => role.role),
-  });
-  return roles.map((role) => ({ ...role, usage: usage.get(role.role) }));
+  return role;
 }

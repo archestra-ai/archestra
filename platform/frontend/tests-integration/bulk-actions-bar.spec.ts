@@ -89,7 +89,7 @@ test.describe("Bulk actions bar", () => {
     expect(afterSelection.collectionTop).toBe(beforeSelection.collectionTop);
   });
 
-  test("keeps every bulk action visible when the selection crowds a mobile rail", async ({
+  test("scrolls crowded actions inside the fixed mobile rail", async ({
     page,
     mswControl,
   }) => {
@@ -118,18 +118,24 @@ test.describe("Bulk actions bar", () => {
     const metrics = await page
       .locator('[data-slot="bulk-actions-bar"]')
       .evaluate((bar) => {
-        const rect = bar.getBoundingClientRect();
-        return Array.from(bar.querySelectorAll("button"), (button) => {
-          const action = button.getBoundingClientRect();
-          return (
-            action.left >= rect.left &&
-            action.right <= rect.right &&
-            action.bottom <= rect.bottom
-          );
-        });
+        const rail = bar.firstElementChild as HTMLElement;
+        return {
+          height: bar.getBoundingClientRect().height,
+          overflowX: getComputedStyle(rail).overflowX,
+          clientWidth: rail.clientWidth,
+          scrollWidth: rail.scrollWidth,
+          bodyOverflow:
+            document.documentElement.scrollWidth -
+            document.documentElement.clientWidth,
+        };
       });
-    expect(metrics.length).toBeGreaterThan(1);
-    expect(metrics.every(Boolean)).toBe(true);
+
+    expect(metrics).toMatchObject({
+      height: 42,
+      overflowX: "auto",
+      bodyOverflow: 0,
+    });
+    expect(metrics.scrollWidth).toBeGreaterThan(metrics.clientWidth);
   });
 
   test("offers the whole matching set once the page is exhausted", async ({

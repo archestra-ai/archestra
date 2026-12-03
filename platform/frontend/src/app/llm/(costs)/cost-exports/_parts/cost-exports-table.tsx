@@ -187,7 +187,7 @@ export function CostExportsTable(props: {
     rows: filtered,
     getId: (row) => row.costExport.id,
     filterSignature: `${search}|${statusFilter}|${destinationFilter}`,
-    matchDescription: hasActiveFilters ? "match these filters" : null,
+    matchDescription: hasActiveFilters ? "match these filters" : "exist",
   });
   const selected = selectedRows.map((row) => row.costExport);
   const runBulk = async (
@@ -524,7 +524,7 @@ const LINK =
   "whitespace-nowrap rounded-sm font-medium text-foreground underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:text-muted-foreground disabled:no-underline";
 const EDIT: Permissions = {
   costExport: ["update"],
-  llmCost: ["read"],
+  usage: ["read"],
 };
 const DELETE: Permissions = { costExport: ["delete"] };
 const HOUR_MS = 60 * 60 * 1000;

@@ -921,7 +921,6 @@ function Agents() {
         pageFullySelected:
           selectablePageCount > 0 &&
           pageSelection.length === selectablePageCount,
-        pageCount: pageSelection.length,
         active: allMatchingSelected,
         onSelectAll: () => setEscalatedFor(filterSignature),
         matchDescription: nameFilter

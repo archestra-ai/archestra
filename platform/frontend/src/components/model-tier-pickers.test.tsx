@@ -101,44 +101,6 @@ describe("ModelTierPickers", () => {
     });
   });
 
-  it("names each picker after its label", () => {
-    // A combobox is named by its author, not by the model it shows: without
-    // the label tied to it, a screen reader hears two unnamed comboboxes.
-    renderPickers();
-
-    expect(screen.getByRole("combobox", { name: "Fast model" })).toBeVisible();
-    expect(screen.getByRole("combobox", { name: "Smart model" })).toBeVisible();
-  });
-
-  describe("a provider the organization turned off", () => {
-    beforeEach(() => {
-      vi.mocked(useOrganization).mockReturnValue({
-        data: { modelProviderOverrides: { gemini: { hidden: true } } },
-      } as unknown as ReturnType<typeof useOrganization>);
-    });
-
-    it("does not offer its models for a tier", async () => {
-      const user = userEvent.setup();
-      renderPickers();
-
-      await user.click(screen.getByRole("combobox", { name: "Fast model" }));
-      screen.getByRole("option", { name: /Claude Haiku 5.5/ });
-      expect(
-        screen.queryByRole("option", { name: /Gemini 4 Pro/ }),
-      ).not.toBeInTheDocument();
-    });
-
-    it("keeps a tier already saved on it listed and says why it stands out", async () => {
-      const user = userEvent.setup();
-      renderPickers({ fast: "db-gemini-4-pro", smart: null });
-
-      await user.click(screen.getByRole("combobox", { name: "Fast model" }));
-      const saved = screen.getByRole("option", { name: /Gemini 4 Pro/ });
-      expect(saved).toHaveAttribute("aria-selected", "true");
-      expect(saved).toHaveTextContent("Provider turned off");
-    });
-  });
-
   it("keeps a saved model without tool calling selectable to clear it", async () => {
     const user = userEvent.setup();
     renderPickers({ fast: null, smart: "db-text-only" });

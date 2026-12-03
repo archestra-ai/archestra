@@ -1,12 +1,10 @@
 import {
-  checkNameOnSave,
   ENVIRONMENT_DEPLOY_ACTIONS,
   ENVIRONMENT_DEPLOY_KINDS,
   type EnvironmentDefaultableResource,
   type EnvironmentDeployKind,
   hasScopedPermission,
 } from "@archestra/shared";
-import { type Transaction, withDbTransaction } from "@/database";
 import { daggerEnvironmentRuntimeManager } from "@/k8s/dagger-environment-runtime/manager";
 import mcpServerRuntimeManager from "@/k8s/mcp-server-runtime/manager";
 import logger from "@/logging";
@@ -18,10 +16,6 @@ import {
   OrganizationModel,
   PlaywrightRuntimeModel,
 } from "@/models";
-import {
-  type NameClaim,
-  nameClaimAfterCheck,
-} from "@/models/_shared/name-claim";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import {
   ApiError,
@@ -31,17 +25,11 @@ import {
   type EnvironmentResourceDefaults,
   type InternalMcpCatalogServerType,
   type LocalConfig,
-  type Organization,
   type TrustedImageRegistries,
   type UpdateEnvironment,
   type UpdateEnvironmentResourceDefaults,
 } from "@/types";
 import { trackBackgroundWork } from "@/utils/background-work";
-import {
-  RESOURCE_NAME_CLAIMS_UNIQUE_INDEX,
-  saveWithNameCheck,
-  violatesAny,
-} from "@/utils/name-conflict";
 import { validateValuesAgainstRegex } from "@/utils/validate-values-against-regex";
 import { evaluateRemoteServerUrlAgainstNetworkPolicy } from "./remote-server-network-policy";
 
@@ -237,79 +225,6 @@ export async function resolveDefaultEnvironmentForNewResource(params: {
   return environment.id;
 }
 
-/** The name the built-in Default environment shows under until it is renamed. */
-export const DEFAULT_ENVIRONMENT_LABEL = "Default";
-
-/**
- * Environment names are unique as a person reads them, case and spacing
- * aside, and the built-in Default environment counts as one of them: it sits
- * in the same table and the same pickers. `editing` is the environment being
- * renamed, or `"default"` for the built-in one. An environment saved before
- * this rule keeps its name until it is renamed.
- *
- * The built-in environment's name is a column of the organization, so no
- * index can hold it apart from the others. Writers instead run this check a
- * second time inside {@link withEnvironmentNamesLocked}.
- */
-export async function assertEnvironmentNameIsFree(params: {
-  organizationId: string;
-  name: string;
-  editing?: string | "default";
-  /** Read inside the transaction that holds the organization's row lock. */
-  tx?: Transaction;
-}): Promise<NameClaim> {
-  // One after the other: a transaction has a single connection.
-  const environments = await EnvironmentModel.listNames(
-    params.organizationId,
-    params.tx,
-  );
-  const organization = await OrganizationModel.getById(
-    params.organizationId,
-    params.tx,
-  );
-  const check = checkNameOnSave({
-    rows: [
-      {
-        id: BUILT_IN_ENVIRONMENT_ROW_ID,
-        name: organization?.defaultEnvironmentName ?? DEFAULT_ENVIRONMENT_LABEL,
-      },
-      ...environments,
-    ],
-    name: params.name,
-    editingId:
-      params.editing === "default"
-        ? BUILT_IN_ENVIRONMENT_ROW_ID
-        : params.editing,
-  });
-  if (check.conflict) throw environmentNameTaken();
-  return nameClaimAfterCheck(check);
-}
-
-/**
- * Rename the built-in Default environment (and save its other settings in
- * `data`) with the name checked under the same lock environment saves take.
- */
-export async function saveDefaultEnvironmentWithName(params: {
-  organizationId: string;
-  /** The name the built-in environment will show under. */
-  name: string;
-  data: Partial<Organization>;
-}): Promise<Organization | null> {
-  const { organizationId, name } = params;
-  return OrganizationModel.patchAfterLockedCheck({
-    id: organizationId,
-    data: params.data,
-    validate: async (_stored, tx) => {
-      await assertEnvironmentNameIsFree({
-        organizationId,
-        name,
-        editing: "default",
-        tx,
-      });
-    },
-  });
-}
-
 export async function createEnvironment(params: {
   organizationId: string;
   /** The creator, who gets full access. Omitted for a system create. */
@@ -317,33 +232,19 @@ export async function createEnvironment(params: {
   data: CreateEnvironment;
 }): Promise<Environment> {
   const { organizationId, userId, data } = params;
-  const checkName = () =>
-    assertEnvironmentNameIsFree({ organizationId, name: data.name });
-  const created = await saveWithNameCheck({
-    checked: await checkName(),
-    recheck: checkName,
-    write: () =>
-      withEnvironmentNamesLocked(organizationId, async (tx) => {
-        const nameClaim = await assertEnvironmentNameIsFree({
-          organizationId,
-          name: data.name,
-          tx,
-        });
-        return EnvironmentModel.create({
-          organizationId,
-          name: data.name,
-          description: data.description ?? null,
-          namespace: data.namespace ?? null,
-          networkPolicy: data.networkPolicy ?? null,
-          validationRegex: data.validationRegex ?? null,
-          trustedImageRegistries: data.trustedImageRegistries ?? null,
-          authorId: userId ?? null,
-          nameClaim,
-          tx,
-        });
-      }),
-    isNameViolation: isEnvironmentNameViolation,
-    taken: environmentNameTaken,
+  const existing = await EnvironmentModel.listForOrganization(organizationId);
+  if (existing.some((e) => e.name === data.name)) {
+    throw new ApiError(409, "An environment with this name already exists.");
+  }
+  const created = await EnvironmentModel.create({
+    organizationId,
+    name: data.name,
+    description: data.description ?? null,
+    namespace: data.namespace ?? null,
+    networkPolicy: data.networkPolicy ?? null,
+    validationRegex: data.validationRegex ?? null,
+    trustedImageRegistries: data.trustedImageRegistries ?? null,
+    authorId: userId ?? null,
   });
 
   if (data.labels?.length) {
@@ -362,42 +263,21 @@ export async function updateEnvironment(params: {
 }): Promise<Environment> {
   const { id, organizationId, data } = params;
 
-  const { name } = data;
-  const checkName = async () => {
-    if (name !== undefined) {
-      await assertEnvironmentNameIsFree({ organizationId, name, editing: id });
+  if (data.name !== undefined) {
+    const existing = await EnvironmentModel.listForOrganization(organizationId);
+    if (existing.some((e) => e.id !== id && e.name === data.name)) {
+      throw new ApiError(409, "An environment with this name already exists.");
     }
-  };
-  const updated = await saveWithNameCheck({
-    checked: await checkName(),
-    recheck: checkName,
-    write: () => {
-      const update = (claimed?: { nameClaim: NameClaim; tx: Transaction }) =>
-        EnvironmentModel.update({
-          id,
-          organizationId,
-          name,
-          description: data.description,
-          namespace: data.namespace,
-          networkPolicy: data.networkPolicy,
-          validationRegex: data.validationRegex,
-          trustedImageRegistries: data.trustedImageRegistries,
-          ...claimed,
-        });
-      // Only a save that sends a name can clash with one.
-      if (name === undefined) return update();
-      return withEnvironmentNamesLocked(organizationId, async (tx) => {
-        const nameClaim = await assertEnvironmentNameIsFree({
-          organizationId,
-          name,
-          editing: id,
-          tx,
-        });
-        return update({ nameClaim, tx });
-      });
-    },
-    isNameViolation: isEnvironmentNameViolation,
-    taken: environmentNameTaken,
+  }
+  const updated = await EnvironmentModel.update({
+    id,
+    organizationId,
+    name: data.name,
+    description: data.description,
+    namespace: data.namespace,
+    networkPolicy: data.networkPolicy,
+    validationRegex: data.validationRegex,
+    trustedImageRegistries: data.trustedImageRegistries,
   });
   if (!updated) {
     throw new ApiError(404, "Environment not found");
@@ -506,7 +386,7 @@ export async function resolveTrustedImageRegistries(params: {
     return {
       registries:
         organization?.defaultEnvironmentTrustedImageRegistries ?? null,
-      label: organization?.defaultEnvironmentName ?? DEFAULT_ENVIRONMENT_LABEL,
+      label: organization?.defaultEnvironmentName ?? "Default",
     };
   }
 
@@ -516,7 +396,7 @@ export async function resolveTrustedImageRegistries(params: {
   );
   return {
     registries: environment?.trustedImageRegistries ?? null,
-    label: environment?.name ?? DEFAULT_ENVIRONMENT_LABEL,
+    label: environment?.name ?? "Default",
   };
 }
 
@@ -621,7 +501,7 @@ async function resolveEnvironmentValidationRegex(params: {
     const organization = await OrganizationModel.getById(organizationId);
     return {
       regex: organization?.defaultEnvironmentValidationRegex ?? null,
-      label: organization?.defaultEnvironmentName ?? DEFAULT_ENVIRONMENT_LABEL,
+      label: organization?.defaultEnvironmentName ?? "Default",
     };
   }
 
@@ -631,7 +511,7 @@ async function resolveEnvironmentValidationRegex(params: {
   );
   return {
     regex: environment?.validationRegex ?? null,
-    label: environment?.name ?? DEFAULT_ENVIRONMENT_LABEL,
+    label: environment?.name ?? "Default",
   };
 }
 
@@ -662,36 +542,6 @@ async function canDeployToEnvironment(params: {
   });
   return hasScopedPermission({ grants, required });
 }
-
-/** Stands for the built-in environment among the real ones' UUIDs. */
-const BUILT_IN_ENVIRONMENT_ROW_ID = "default";
-
-/**
- * Run a name check and the write that depends on it as one step per
- * organization. The lock is the organization's row, which a rename of the
- * built-in Default environment updates, so whoever comes second sees the
- * other's committed name. Kubernetes work stays outside: it runs after commit.
- */
-function withEnvironmentNamesLocked<T>(
-  organizationId: string,
-  write: (tx: Transaction) => Promise<T>,
-): Promise<T> {
-  return withDbTransaction(async (tx) => {
-    await OrganizationModel.lockRowForUpdate(organizationId, tx);
-    return write(tx);
-  });
-}
-
-/** The answer of the name check, also given when a save loses a race for a name. */
-function environmentNameTaken(): ApiError {
-  return new ApiError(409, "An environment with this name already exists.");
-}
-
-/** A save that lost a race for an environment name at the database. */
-const isEnvironmentNameViolation = violatesAny(
-  "environments_org_name_unique",
-  RESOURCE_NAME_CLAIMS_UNIQUE_INDEX,
-);
 
 /**
  * Collect the admin-set static config values an environment's validation regex

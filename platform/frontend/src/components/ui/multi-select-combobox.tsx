@@ -14,7 +14,6 @@ import {
   PopoverAnchor,
   PopoverContent,
 } from "@/components/ui/popover";
-import { isImeComposing } from "@/lib/utils/ime";
 import { cn } from "@/lib/utils/tailwind";
 
 export interface MultiSelectOption {
@@ -88,13 +87,9 @@ export function MultiSelectCombobox({
   const handleRemove = (optionValue: string, e: React.MouseEvent) => {
     e.stopPropagation();
     onChange(value.filter((v) => v !== optionValue));
-    if (e.detail === 0) {
-      inputRef.current?.focus();
-    }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (isImeComposing(e)) return;
     if (e.key === "Backspace" && search === "" && value.length > 0) {
       onChange(value.slice(0, -1));
     }
@@ -149,12 +144,6 @@ export function MultiSelectCombobox({
           }}
           onKeyDown={(e) => {
             if (disabled) return;
-            if (
-              e.target instanceof Element &&
-              e.target.closest("button") !== null
-            ) {
-              return;
-            }
             if (e.key === "Enter" || e.key === " ") {
               inputRef.current?.focus();
               setOpen(true);
@@ -174,7 +163,7 @@ export function MultiSelectCombobox({
               {option.label}
               <button
                 type="button"
-                aria-label={`Remove ${option.label}`}
+                aria-label="Remove selected option"
                 disabled={disabled}
                 onClick={(e) => handleRemove(option.value, e)}
                 className="hover:bg-muted-foreground/20 rounded-sm"

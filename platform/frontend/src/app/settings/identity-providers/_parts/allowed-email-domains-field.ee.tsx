@@ -26,19 +26,13 @@ export function AllowedEmailDomainsField({
       name="domain"
       render={({ field }) => (
         <FormItem>
-          <FormLabel>Allowed email domains</FormLabel>
+          <FormLabel>Allowed Email Domains</FormLabel>
           <FormDescription>
             Users can sign in with this provider only when their returned email
             matches one of these domains. Separate multiple domains with commas.
           </FormDescription>
           <FormControl>
-            <Input
-              autoCorrect="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              placeholder="company.com, subsidiary.com"
-              {...field}
-            />
+            <Input placeholder="company.com, subsidiary.com" {...field} />
           </FormControl>
           <FormMessage />
         </FormItem>

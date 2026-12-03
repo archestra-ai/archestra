@@ -62,7 +62,7 @@ for (const provider of ["anthropic", "bedrock"]) {
     await page.goto(`/llm/model-providers?create=${provider}`);
     const dialog = page.getByRole("dialog");
     await expect(
-      dialog.getByRole("heading", { name: "Add API key", exact: true }),
+      dialog.getByRole("heading", { name: "Add API Key", exact: true }),
     ).toBeVisible();
     await expect(
       dialog.getByRole("combobox", { name: "Provider", exact: true }),

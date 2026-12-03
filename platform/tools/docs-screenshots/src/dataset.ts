@@ -54,7 +54,96 @@ export const AGENTS = [
     systemPrompt:
       "Build the weekly pipeline report: new opportunities, stage changes, and deals at risk. Flag any deal whose close date slipped more than twice.",
   },
+  {
+    name: "Task Router",
+    icon: "🧭",
+    description: "Distributes coding work across dedicated runtime workers with automatic failover",
+    systemPrompt:
+      "Delegate implementation and debugging tasks to your assigned runtime workers, and summarize what each worker completed.",
+  },
+  {
+    name: "Worker Claude Code",
+    icon: "🛠️",
+    description: "Primary Claude Code worker for feature implementation and pull requests",
+    systemPrompt: "Implement requested repository changes, run tests, and summarize the diff.",
+  },
+  {
+    name: "Worker Codex",
+    icon: "⚙️",
+    description: "Secondary Codex worker for parallel tasks and overflow runs",
+    systemPrompt: "Implement requested repository changes, verify tests pass, and report results.",
+  },
+  {
+    name: "Worker OpenCode",
+    icon: "🧪",
+    description: "Canary OpenCode worker for gradual runtime rollouts",
+    systemPrompt: "Handle delegated repository tasks and report test outcomes clearly.",
+  },
 ] as const;
+
+/**
+ * Dedicated Agent Runtime configurations seeded directly on worker agents
+ * so the Subagents screenshot works whether or not the stack has Kubernetes.
+ */
+export const AGENT_RUNTIMES = [
+  {
+    agent: "Worker Claude Code",
+    runtime: {
+      image: "ghcr.io/archestra-ai/agent-claude-code:latest",
+      command: ["archestra-claude-code"],
+      inferenceProtocol: "anthropic",
+      backend: "kubernetes",
+      steerMode: "tmux_keys",
+      privileged: false,
+      environment: null,
+      credentials: null,
+      ttlHours: null,
+      idleTimeoutMinutes: null,
+    },
+  },
+  {
+    agent: "Worker Codex",
+    runtime: {
+      image: "ghcr.io/archestra-ai/agent-codex:latest",
+      command: ["archestra-codex"],
+      inferenceProtocol: "openai_responses",
+      backend: "kubernetes",
+      steerMode: "tmux_keys",
+      privileged: false,
+      environment: null,
+      credentials: null,
+      ttlHours: null,
+      idleTimeoutMinutes: null,
+    },
+  },
+  {
+    agent: "Worker OpenCode",
+    runtime: {
+      image: "ghcr.io/archestra-ai/agent-opencode:latest",
+      command: ["archestra-opencode"],
+      inferenceProtocol: "openai_chat",
+      backend: "kubernetes",
+      steerMode: "tmux_keys",
+      privileged: false,
+      environment: null,
+      credentials: null,
+      ttlHours: null,
+      idleTimeoutMinutes: null,
+    },
+  },
+] as const;
+
+/** Weighted Agent Runtime Delegation example shown on the Subagents docs page. */
+export const AGENT_RUNTIME_DELEGATION = {
+  agent: "Task Router",
+  algorithm: "weighted" as const,
+  subagents: [
+    { name: "Worker Claude Code", weight: 60 },
+    { name: "Worker Codex", weight: 30 },
+    { name: "Worker OpenCode", weight: 10 },
+    { name: "Incident Responder" },
+  ],
+} as const;
 
 /**
  * Provider keys the persona owns, so key pickers have something to show. The
@@ -552,7 +641,7 @@ export const CHANNEL_BINDINGS = {
   ],
 } as const;
 
-/** Monthly budgets on Cost Controls → Limits, by the kind of record they apply to. */
+/** Monthly budgets on Cost Management → Limits, by the kind of record they apply to. */
 export const LIMITS = [
   { entity: "organization", name: "id", dollars: 2500 },
   { entity: "teams", name: "Platform Engineering", dollars: 800 },
@@ -586,8 +675,7 @@ export const USAGE = [
 ] as const;
 
 /**
- * Coding clients members set up through the Connect page, for Adoption and the
- * Client connections type in Logs. Sofia and Daniel set up nothing, so
+ * Coding clients members set up through the Connect page, for Usage. Sofia and Daniel set up nothing, so
  * Coverage shows who has not connected; Marcus's Cursor makes no calls, so he
  * is connected but inactive. Times count back from the capture, inside the
  * three days the Logs page reads; `disconnectedHoursAgo` adds a disconnect.
@@ -608,6 +696,10 @@ export const AGENT_PLACEMENT = [
   { agent: "Research Assistant", team: "Data Science", environment: "staging" },
   { agent: "Release Notes Writer", team: "Platform Engineering", environment: "staging" },
   { agent: "Sales Ops Analyst", team: "Data Science", environment: "production" },
+  { agent: "Task Router", team: "Platform Engineering", environment: "production" },
+  { agent: "Worker Claude Code", team: "Platform Engineering", environment: "production" },
+  { agent: "Worker Codex", team: "Platform Engineering", environment: "production" },
+  { agent: "Worker OpenCode", team: "Platform Engineering", environment: "production" },
 ] as const;
 
 /** A complete incident investigation, including parallel tools on the timeline. */

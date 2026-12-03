@@ -32,17 +32,3 @@ export const ENVIRONMENT_DEFAULTABLE_RESOURCE_LABELS = {
   mcpGateway: "MCP gateways",
   knowledgeSource: "Knowledge connectors",
 } as const satisfies Record<EnvironmentDefaultableResource, string>;
-
-/**
- * A resource kind for the middle of a sentence ("New agents land in …"): the
- * settings label with its leading capital dropped, unless it starts with an
- * acronym ("MCP servers").
- */
-export function environmentDefaultableResourceNoun(
-  resource: EnvironmentDefaultableResource,
-): string {
-  return ENVIRONMENT_DEFAULTABLE_RESOURCE_LABELS[resource].replace(
-    /^[A-Z](?=[a-z])/,
-    (first) => first.toLowerCase(),
-  );
-}

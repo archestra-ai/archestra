@@ -64,7 +64,7 @@ describe("member tools", () => {
         .structuredContent,
     ).toMatchObject({ id: leaver.userId });
     expect(
-      (await call("get_member_owned_resources", { user_ids: [leaver.userId] }))
+      (await call("get_member_owned_resources", { user_id: leaver.userId }))
         .structuredContent,
     ).toMatchObject({ shared: [], personal: expect.any(Array) });
 
@@ -118,7 +118,7 @@ describe("member tools", () => {
   test("a member with the built-in member role can neither list, read what members own, nor remove them", async () => {
     for (const [tool, args] of [
       ["list_members", {}],
-      ["get_member_owned_resources", { user_ids: [leaver.userId] }],
+      ["get_member_owned_resources", { user_id: leaver.userId }],
       [
         "remove_members",
         { targets: [{ kind: "member", id: leaver.memberId }] },

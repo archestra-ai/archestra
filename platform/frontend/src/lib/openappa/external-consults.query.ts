@@ -1,10 +1,9 @@
 "use client";
 
 import { archestraApiSdk, type archestraApiTypes } from "@archestra/shared";
-import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { DEFAULT_TABLE_LIMIT } from "@/consts";
-import { handleApiError, throwOnApiError, toApiError } from "@/lib/utils/api";
+import { throwOnApiError } from "@/lib/utils/api";
 
 const {
   getOpenappaExternalConsult,
@@ -142,29 +141,6 @@ export function useSessionConsults({
   });
 }
 
-/** Downloads every consult matching `filters` (newest first, server-capped) as JSONL. */
-export function useExportExternalConsults() {
-  return useMutation({
-    mutationFn: async (filters: ExternalConsultFilters) => {
-      const { data, error } = await getOpenappaExternalConsults({
-        query: { ...filters, format: "jsonl" },
-        parseAs: "blob",
-      });
-      if (error) {
-        handleApiError(error);
-        throw toApiError(error);
-      }
-      if (!(data instanceof Blob)) {
-        toast.error("The export did not return a file");
-        throw new Error("The export did not return a file");
-      }
-      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-      saveFile(data, `guardrail-consults-${stamp}.jsonl`);
-    },
-    onSuccess: () => toast.success("Export downloaded"),
-  });
-}
-
 // === Internal helpers ===
 
 const EXTERNAL_CONSULTS_QUERY_KEY = ["openappa-external-consults"] as const;
@@ -174,19 +150,4 @@ const SESSION_CONSULT_PAGES = 10;
 
 function emptyResponse(limit: number): ConsultsResponse {
   return { data: [], pagination: { limit, nextCursor: null, hasNext: false } };
-}
-
-function saveFile(blob: Blob, fileName: string) {
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = fileName;
-  anchor.style.display = "none";
-  document.body.append(anchor);
-  anchor.click();
-  // Revoked on a delay: the browser reads the blob asynchronously after the click.
-  setTimeout(() => {
-    anchor.remove();
-    URL.revokeObjectURL(url);
-  }, 10_000);
 }

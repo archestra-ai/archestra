@@ -7,12 +7,7 @@ import {
   getAgentTypePermissionChecker,
   requireAgentModifyPermission,
 } from "@/auth/agent-type-permissions";
-import {
-  AgentModel,
-  MemberModel,
-  OrganizationModel,
-  ProjectModel,
-} from "@/models";
+import { AgentModel, MemberModel, ProjectModel } from "@/models";
 import { syncAgentNetworkRuntimes } from "@/services/agent-network-policy";
 import { ApiError, type AgentType } from "@/types";
 
@@ -81,11 +76,9 @@ export async function applyAgentDelete(params: {
   // owners who were last told the pin was gone. Neither blocks the delete:
   // every chat still resolves (organization default, then the member's own
   // personal chat agent), which is what made the old "Cannot delete a
-  // default agent" refusal a dead end. The organization's own default is
-  // cleared the same way, or Settings would keep a deleted agent's id.
+  // default agent" refusal a dead end.
   await MemberModel.clearDefaultAgent(agent.id);
   await ProjectModel.clearDefaultAgent(agent.id);
-  await OrganizationModel.clearDefaultAgent(agent.id);
 }
 
 /** Delete one agent or MCP gateway the caller may delete. */

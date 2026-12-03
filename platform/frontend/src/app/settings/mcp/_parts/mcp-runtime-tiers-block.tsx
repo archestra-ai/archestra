@@ -45,16 +45,18 @@ export function McpRuntimeTiersBlock({ canEdit }: { canEdit: boolean }) {
       accessorKey: "name",
       header: "Tier",
       size: 150,
-      minSize: 100,
+      minSize: 120,
       cell: ({ row }) => (
-        <span className="font-medium">{row.original.name}</span>
+        <span className="flex items-center gap-2">
+          <span className="font-medium">{row.original.name}</span>
+        </span>
       ),
     },
     {
       id: "cpuRequest",
       accessorKey: "cpuRequest",
       header: "CPU",
-      size: 64,
+      size: 72,
       cell: ({ row }) => (
         <span className="tabular-nums">{row.original.cpuRequest}</span>
       ),
@@ -63,7 +65,7 @@ export function McpRuntimeTiersBlock({ canEdit }: { canEdit: boolean }) {
       id: "cpuLimit",
       accessorFn: (row) => row.cpuLimit ?? Number.POSITIVE_INFINITY,
       header: "CPU limit",
-      size: 92,
+      size: 96,
       cell: ({ row }) =>
         row.original.cpuLimit === null ? (
           <span className="text-muted-foreground">No limit</span>
@@ -75,7 +77,7 @@ export function McpRuntimeTiersBlock({ canEdit }: { canEdit: boolean }) {
       id: "memory",
       accessorKey: "memoryRequestMiB",
       header: "Memory",
-      size: 104,
+      size: 110,
       cell: ({ row }) => (
         <span className="tabular-nums">
           {formatMemory(row.original.memoryRequestMiB)}
@@ -90,7 +92,7 @@ export function McpRuntimeTiersBlock({ canEdit }: { canEdit: boolean }) {
           {
             id: "actions",
             header: "Actions",
-            size: 88,
+            size: 96,
             enableSorting: false,
             enableHiding: false,
             cell: ({ row }) => {
@@ -132,12 +134,9 @@ export function McpRuntimeTiersBlock({ canEdit }: { canEdit: boolean }) {
     if (!deleting || !resolved) return;
     try {
       await save.mutateAsync({
-        settings: {
-          tiers: tiers
-            .filter((tier) => tier.name !== deleting.name)
-            .map(mcpRuntimeTierInput),
-        },
-        successMessage: `Tier ${deleting.name} deleted`,
+        tiers: tiers
+          .filter((tier) => tier.name !== deleting.name)
+          .map(mcpRuntimeTierInput),
       });
       closeDelete();
     } catch (error) {
@@ -188,9 +187,8 @@ export function McpRuntimeTiersBlock({ canEdit }: { canEdit: boolean }) {
         getRowId={(row) => row.name}
         isLoading={isPending}
         hidePaginationWhenSinglePage
-        emptyMessage="No tiers yet"
-        fixedWidthColumnIds={["cpuRequest", "cpuLimit", "memory", "actions"]}
-        flexibleColumnIds={["name"]}
+        emptyMessage="No tiers"
+        columnDropOrder={["memory", "cpuLimit"]}
       />
       {resolved && (
         <McpRuntimeTierDialog
@@ -201,10 +199,7 @@ export function McpRuntimeTiersBlock({ canEdit }: { canEdit: boolean }) {
           tier={editing?.tier ?? null}
           tiers={resolved}
           onSave={async (settings) => {
-            await save.mutateAsync({
-              settings,
-              successMessage: editing?.tier ? "Tier saved" : "Tier created",
-            });
+            await save.mutateAsync(settings);
             setEditing((current) => current && { ...current, open: false });
           }}
         />

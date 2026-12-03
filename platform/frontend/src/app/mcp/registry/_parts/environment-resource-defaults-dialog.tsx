@@ -4,7 +4,6 @@ import {
   ENVIRONMENT_DEFAULTABLE_RESOURCE_LABELS,
   ENVIRONMENT_DEFAULTABLE_RESOURCES,
   type EnvironmentDefaultableResource,
-  environmentDefaultableResourceNoun,
 } from "@archestra/shared";
 import { EnvironmentSelector } from "@/components/environment-selector";
 import { FormDialog } from "@/components/form-dialog";
@@ -59,16 +58,7 @@ export function EnvironmentResourceDefaultsDialog({
               defaultEnvironmentName={defaultEnvironment.name}
               disabled={!canEdit || updateMutation.isPending}
               onChange={(environmentId) =>
-                updateMutation.mutate({
-                  defaults: { [resource]: environmentId },
-                  successMessage: `New ${environmentDefaultableResourceNoun(
-                    resource,
-                  )} land in ${
-                    environments.find(
-                      (environment) => environment.id === environmentId,
-                    )?.name ?? defaultEnvironment.name
-                  }`,
-                })
+                updateMutation.mutate({ [resource]: environmentId })
               }
             />
           ))}

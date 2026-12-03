@@ -55,7 +55,7 @@ describe("role tools", () => {
 
     const listed = await executeArchestraTool(
       toolName("list_roles"),
-      { kind: "custom", with_usage: true },
+      { kind: "custom" },
       adminContext,
     );
     expect(listed.structuredContent).toMatchObject({
@@ -63,7 +63,6 @@ describe("role tools", () => {
       roles: [
         {
           id: role.id,
-          usage: { users: 0, invitations: 0, teams: 0, serviceAccounts: 0 },
         },
       ],
     });
@@ -189,16 +188,14 @@ describe("role tools", () => {
     ).not.toBeNull();
   });
 
-  test("a taken name and a role that grants nothing are refused", async () => {
+  test("a taken name is refused", async () => {
     await createRole({ name: "Taken", permission: { agent: ["read"] } });
 
     const duplicate = await createRole({
       name: "Taken",
       permission: { agent: ["read"] },
     });
-    const empty = await createRole({ name: "Empty", permission: {} });
 
     expect(text(duplicate)).toContain("That role name is already taken");
-    expect(text(empty)).toContain("Select at least one permission");
   });
 });

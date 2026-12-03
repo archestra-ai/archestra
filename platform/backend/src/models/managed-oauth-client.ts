@@ -12,7 +12,7 @@ import {
   OAuthClientScopeSchema,
 } from "@archestra/shared/oauth";
 import { hashPassword, verifyPassword } from "better-auth/crypto";
-import { and, count, desc, eq, ilike, inArray, sql } from "drizzle-orm";
+import { and, count, eq, ilike, inArray, sql } from "drizzle-orm";
 import { hashOauthClientSecret } from "@/auth/oauth-client-secret";
 import db, { schema, withDbTransaction } from "@/database";
 import { createPaginatedResult } from "@/database/utils/pagination";
@@ -25,15 +25,7 @@ import {
   MANAGED_OAUTH_CLIENT_METADATA_TYPE,
   ManagedOauthClientMetadataSchema,
 } from "@/types/managed-oauth-client";
-import { assertNameUpdateMatched } from "@/utils/name-conflict";
 import { escapeLikePattern } from "@/utils/sql-search";
-import {
-  keptNameCondition,
-  type NameClaim,
-  releaseNameClaim,
-  syncNameClaimOnInsert,
-  syncNameClaimOnUpdate,
-} from "./_shared/name-claim";
 import CreatedByModel, { lookupCreator } from "./created-by";
 import { OauthClientLabelModel } from "./entity-labels";
 import LimitModel from "./limit";
@@ -81,23 +73,6 @@ class ManagedOauthClientModel {
   }
 
   /**
-   * The name of every managed client of an organization, whoever may read it:
-   * for the uniqueness check on names.
-   */
-  static async listNames(
-    organizationId: string,
-  ): Promise<Array<{ id: string; name: string }>> {
-    const rows = await db
-      .select({
-        id: schema.oauthClientsTable.id,
-        name: schema.oauthClientsTable.name,
-      })
-      .from(schema.oauthClientsTable)
-      .where(listWhereClause({ organizationId, viewer: null }));
-    return rows.map((row) => ({ id: row.id, name: row.name ?? "" }));
-  }
-
-  /**
    * Paginated listing for the management table. Internal callers that must
    * see every client (e.g. the provider-API-key delete guard) use
    * {@link ManagedOauthClientModel.findAllByOrganization} instead.
@@ -129,13 +104,7 @@ class ManagedOauthClientModel {
         .select()
         .from(schema.oauthClientsTable)
         .where(whereClause)
-        // Newest first, as the service accounts list is: a client created
-        // just now is on the first page. The id settles clients created in
-        // the same instant, so a page boundary cannot repeat or skip one.
-        .orderBy(
-          desc(schema.oauthClientsTable.createdAt),
-          desc(schema.oauthClientsTable.id),
-        )
+        .orderBy(schema.oauthClientsTable.createdAt)
         .limit(params.pagination.limit)
         .offset(params.pagination.offset),
       db
@@ -215,8 +184,6 @@ class ManagedOauthClientModel {
     billingTeamId?: string | null;
     modelPoolIds?: string[];
     autoRouterIds?: string[];
-    /** From the name check; the client then holds its name against a racing save. */
-    nameClaim?: NameClaim;
   }) {
     const grantType = params.grantType ?? "client_credentials";
     const isAuthorizationCode = grantType === "authorization_code";
@@ -286,13 +253,6 @@ class ManagedOauthClientModel {
           updatedAt: new Date(),
         })
         .returning();
-      await syncNameClaimOnInsert(tx, {
-        kind: "oauthClient",
-        resourceId: row.id,
-        organizationId: params.organizationId,
-        name: params.name,
-        claim: params.nameClaim,
-      });
 
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -380,6 +340,15 @@ class ManagedOauthClientModel {
     if (!client?.clientSecret || client.disabled) {
       return null;
     }
+    // An authorization_code client's secret is stored as a lookup digest that
+    // better-auth checks, not as a password hash, and such a client never
+    // authenticates as itself here.
+    if (
+      ManagedOauthClientMetadataSchema.safeParse(client.metadata).data
+        ?.grantType !== "client_credentials"
+    ) {
+      return null;
+    }
     if (
       !(await compareClientSecret(params.clientSecret, client.clientSecret))
     ) {
@@ -429,7 +398,7 @@ class ManagedOauthClientModel {
   static async update(params: {
     id: string;
     organizationId: string;
-    name?: string;
+    name: string;
     /** Omit to keep the current icon; null clears it. */
     icon?: string | null;
     serviceAccountId?: string | null;
@@ -444,8 +413,6 @@ class ManagedOauthClientModel {
     modelPoolIds?: string[];
     /** Omit to keep the current auto routers. */
     autoRouterIds?: string[];
-    /** From the name check. */
-    nameClaim?: NameClaim;
   }) {
     // The grant type is fixed at creation; reload the client to preserve it and
     // to apply only the fields that grant type actually uses.
@@ -527,23 +494,12 @@ class ManagedOauthClientModel {
         })
         .where(
           and(
-            keptNameCondition(schema.oauthClientsTable.name, params.nameClaim),
             eq(schema.oauthClientsTable.id, params.id),
             managedClientCondition(),
             sql`${schema.oauthClientsTable.metadata}->>'organizationId' = ${params.organizationId}`,
           ),
         )
         .returning();
-      assertNameUpdateMatched(row, typeof params.nameClaim === "object");
-      if (row && params.name !== undefined) {
-        await syncNameClaimOnUpdate(tx, {
-          kind: "oauthClient",
-          resourceId: row.id,
-          organizationId: params.organizationId,
-          name: row.name ?? "",
-          claim: params.nameClaim,
-        });
-      }
       return row;
     });
 
@@ -563,10 +519,6 @@ class ManagedOauthClientModel {
         )
         .returning({ id: schema.oauthClientsTable.id });
       if (result.length === 0) return false;
-      await releaseNameClaim(tx, {
-        kind: "oauthClient",
-        resourceId: params.id,
-      });
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise

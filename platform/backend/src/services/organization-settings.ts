@@ -4,11 +4,9 @@ import {
   providerRequiresPerUserCredential,
 } from "@archestra/shared";
 import {
-  CONNECT_PAGE_GENERIC_CLIENT_ID,
   INSTALLER_CLIENT_KEY_PROVIDERS,
   INSTALLER_CLIENT_LABELS,
   type InstallerClientId,
-  isConnectPageClientId,
 } from "@archestra/shared/connection-setup";
 import type { z } from "zod";
 import {
@@ -35,11 +33,6 @@ import {
   SessionModel,
 } from "@/models";
 import { reconcileCatalogDeployments } from "@/services/environments/deployment-reconciliation";
-import {
-  assertEnvironmentNameIsFree,
-  DEFAULT_ENVIRONMENT_LABEL,
-  saveDefaultEnvironmentWithName,
-} from "@/services/environments/environment";
 import { knowledgeSettingsService } from "@/services/knowledge-settings";
 import { assertEligibleNewOwner } from "@/services/owned-resource-handoff";
 import { reconcileManagedPlaywrightSetting } from "@/services/playwright-runtime";
@@ -67,90 +60,6 @@ import { trackBackgroundWork } from "@/utils/background-work";
  * alike: reading them, and each settings group's update with the checks and
  * side effects it runs. Callers check organizationSettings permissions first.
  */
-/**
- * The clients the Connect page shows and its default must be clients the
- * page has, and the default must be one it shows. Returns the shown list
- * without repeats and the default as it is stored (an empty ID as none). The
- * order list is not checked: an ID it holds that the page does not have
- * changes nothing.
- *
- * A value saved before this rule may be sent back as it is: only an ID that
- * is new to its field, or a default and shown list that changed, is refused.
- */
-async function validateConnectionClientSettings(params: {
-  organizationId: string;
-  body: Pick<
-    z.infer<typeof UpdateConnectionSettingsSchema>,
-    "connectionDefaultClientId" | "connectionShownClientIds"
-  >;
-}): Promise<{
-  connectionShownClientIds?: string[] | null;
-  connectionDefaultClientId?: string | null;
-}> {
-  const { body } = params;
-  const sent = {
-    defaultClient: body.connectionDefaultClientId !== undefined,
-    shown: body.connectionShownClientIds !== undefined,
-  };
-  if (!sent.defaultClient && !sent.shown) return {};
-
-  const current = await OrganizationModel.getById(params.organizationId);
-  const stored = {
-    defaultClient: current?.connectionDefaultClientId ?? null,
-    shown: current?.connectionShownClientIds ?? null,
-  };
-  const assertKnown = (ids: readonly string[], alreadyStored: string[]) => {
-    const unknown = ids.find(
-      (id) => !isConnectPageClientId(id) && !alreadyStored.includes(id),
-    );
-    if (unknown !== undefined) {
-      throw new ApiError(
-        400,
-        `"${unknown}" is not a client of the Connect page`,
-      );
-    }
-  };
-
-  // An empty ID is no client: it is stored as "none chosen", like null.
-  const nextDefault = sent.defaultClient
-    ? body.connectionDefaultClientId?.trim() || null
-    : stored.defaultClient;
-  const nextShown = sent.shown
-    ? body.connectionShownClientIds
-      ? [...new Set(body.connectionShownClientIds)]
-      : null
-    : stored.shown;
-
-  if (nextDefault) {
-    assertKnown(
-      [nextDefault],
-      stored.defaultClient ? [stored.defaultClient] : [],
-    );
-  }
-  if (sent.shown && nextShown) assertKnown(nextShown, stored.shown ?? []);
-
-  // Null shows every client, and the generic tile is always there.
-  const defaultIsShown =
-    !nextDefault ||
-    !nextShown ||
-    nextDefault === CONNECT_PAGE_GENERIC_CLIENT_ID ||
-    nextShown.includes(nextDefault);
-  const pairChanged =
-    nextDefault !== stored.defaultClient ||
-    JSON.stringify(nextShown) !== JSON.stringify(stored.shown);
-  if (!defaultIsShown && pairChanged) {
-    throw new ApiError(
-      400,
-      "The default client must be one of the clients shown on the Connect page",
-    );
-  }
-
-  return {
-    ...(sent.shown ? { connectionShownClientIds: nextShown } : {}),
-    ...(sent.defaultClient ? { connectionDefaultClientId: nextDefault } : {}),
-  };
-}
-
 /**
  * Every mapped key must belong to the organization, match its provider, and
  * be a provider the client can route — one key per provider, except where a
@@ -272,15 +181,7 @@ export async function updateConnectionSettings(params: {
     });
   }
 
-  const clientSettings = await validateConnectionClientSettings({
-    organizationId,
-    body,
-  });
-
-  const organization = await OrganizationModel.patch(organizationId, {
-    ...body,
-    ...clientSettings,
-  });
+  const organization = await OrganizationModel.patch(organizationId, body);
 
   if (!organization) {
     throw new ApiError(404, "Organization not found");
@@ -304,16 +205,10 @@ export async function updateKnowledgeSettings(params: {
     body.embeddingChatApiKeyId !== undefined
       ? body.embeddingChatApiKeyId
       : (currentOrg?.embeddingChatApiKeyId ?? null);
-  // A stored model is a choice only together with a stored key: the
-  // column holds a model name on organizations that never configured
-  // embedding, and a key sent without a model must not be paired with it.
-  const storedEmbeddingModel = currentOrg?.embeddingChatApiKeyId
-    ? (currentOrg.embeddingModel ?? null)
-    : null;
   const effectiveEmbeddingModel =
     body.embeddingModel !== undefined
       ? body.embeddingModel
-      : storedEmbeddingModel;
+      : (currentOrg?.embeddingModel ?? null);
   const effectiveRerankerKeyId =
     body.rerankerChatApiKeyId !== undefined
       ? body.rerankerChatApiKeyId
@@ -534,14 +429,6 @@ export async function updateDefaultEnvironment(params: {
   body: z.infer<typeof UpdateDefaultEnvironmentSchema>;
 }) {
   const { organizationId, body } = params;
-  // Null resets the name to the built-in label, which is a name too.
-  if (body.name !== undefined) {
-    await assertEnvironmentNameIsFree({
-      organizationId,
-      name: body.name ?? DEFAULT_ENVIRONMENT_LABEL,
-      editing: "default",
-    });
-  }
   const namespaceChanging = "namespace" in body;
   const networkPolicyChanging = "networkPolicy" in body;
 
@@ -631,16 +518,7 @@ export async function updateDefaultEnvironment(params: {
       body.trustedImageRegistries ?? null;
   }
 
-  // A name is checked again under the lock environment saves take, so an
-  // environment created meanwhile under the same name is seen.
-  const organization =
-    body.name !== undefined
-      ? await saveDefaultEnvironmentWithName({
-          organizationId,
-          name: body.name ?? DEFAULT_ENVIRONMENT_LABEL,
-          data,
-        })
-      : await OrganizationModel.patch(organizationId, data);
+  const organization = await OrganizationModel.patch(organizationId, data);
 
   if (!organization) {
     throw new ApiError(404, "Organization not found");

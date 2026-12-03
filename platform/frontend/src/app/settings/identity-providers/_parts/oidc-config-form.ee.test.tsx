@@ -15,20 +15,14 @@ import { useAppName } from "@/lib/hooks/use-app-name";
 import { OidcConfigForm } from "./oidc-config-form.ee";
 
 vi.mock("./role-mapping-form.ee", () => ({
-  RoleMappingForm: () => <div>Role mapping</div>,
+  RoleMappingForm: () => <div>Role Mapping</div>,
 }));
 
 vi.mock("./team-sync-config-form.ee", () => ({
-  TeamSyncConfigForm: () => <div>Team sync</div>,
+  TeamSyncConfigForm: () => <div>Team Sync</div>,
 }));
 
 vi.mock("@/lib/hooks/use-app-name");
-
-// Radix Select uses scrollIntoView and pointer capture
-Element.prototype.scrollIntoView = vi.fn();
-Element.prototype.hasPointerCapture = vi.fn().mockReturnValue(false);
-Element.prototype.setPointerCapture = vi.fn();
-Element.prototype.releasePointerCapture = vi.fn();
 
 global.ResizeObserver = class ResizeObserver {
   observe() {}
@@ -94,7 +88,7 @@ describe("OidcConfigForm", () => {
   it("defaults RP-Initiated Logout to enabled", async () => {
     render(<TestWrapper />);
 
-    expect(screen.getByLabelText("Enable RP-initiated logout")).toBeChecked();
+    expect(screen.getByLabelText("Enable RP-Initiated Logout")).toBeChecked();
   });
 
   it("submits the RP-Initiated Logout toggle when disabled", async () => {
@@ -103,7 +97,7 @@ describe("OidcConfigForm", () => {
 
     render(<TestWrapper onSubmit={onSubmit} />);
 
-    await user.click(screen.getByLabelText("Enable RP-initiated logout"));
+    await user.click(screen.getByLabelText("Enable RP-Initiated Logout"));
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     expect(onSubmit).toHaveBeenCalledWith(
@@ -128,7 +122,7 @@ describe("OidcConfigForm", () => {
         />,
       );
 
-      expect(screen.getByLabelText("Client secret")).toHaveValue("");
+      expect(screen.getByLabelText("Client Secret")).toHaveValue("");
       expect(screen.getByText(storedNote)).toBeInTheDocument();
     });
 
@@ -138,8 +132,7 @@ describe("OidcConfigForm", () => {
       expect(screen.queryByText(storedNote)).not.toBeInTheDocument();
     });
 
-    it("marks stored exchange credentials in the enterprise section, showing only the fields of the chosen authentication", async () => {
-      const user = userEvent.setup();
+    it("marks stored exchange credentials in the enterprise section", () => {
       render(
         <TestWrapper
           activeSection="enterprise-managed-credentials"
@@ -150,43 +143,20 @@ describe("OidcConfigForm", () => {
         />,
       );
 
-      // A generic issuer defaults to client secret authentication: the
-      // private key fields would only read as more to fill in.
-      const secret = screen.getByLabelText("Exchange client secret");
-      expect(secret.closest("div")).toHaveTextContent(storedNote);
-      expect(
-        screen.queryByLabelText("Private key PEM"),
-      ).not.toBeInTheDocument();
-      expect(screen.queryByLabelText("Signing key ID")).not.toBeInTheDocument();
-      expect(screen.getAllByText(storedNote)).toHaveLength(1);
-
-      await user.click(
-        screen.getByRole("combobox", {
-          name: "Exchange client authentication",
-        }),
-      );
-      await user.click(screen.getByRole("option", { name: "Private key JWT" }));
-
-      expect(
-        screen.queryByLabelText("Exchange client secret"),
-      ).not.toBeInTheDocument();
-      expect(screen.getByLabelText("Signing key ID")).toBeVisible();
-      expect(
-        screen.getByLabelText("Private key PEM").closest("div"),
-      ).toHaveTextContent(storedNote);
+      expect(screen.getAllByText(storedNote)).toHaveLength(2);
     });
   });
 
   it("shows allowed email domains for non-Google providers", () => {
     render(<TestWrapper />);
 
-    expect(screen.getByLabelText("Allowed email domains")).toBeInTheDocument();
+    expect(screen.getByLabelText("Allowed Email Domains")).toBeInTheDocument();
   });
 
   it("explains that allowed email domains gate SSO sign-in", () => {
     render(<TestWrapper />);
 
-    expect(screen.getByLabelText("Allowed email domains")).toBeInTheDocument();
+    expect(screen.getByLabelText("Allowed Email Domains")).toBeInTheDocument();
     expect(
       screen.getByText(
         /Users can sign in with this provider only when their returned email matches one of these domains/i,
@@ -198,7 +168,7 @@ describe("OidcConfigForm", () => {
     render(<TestWrapper providerId="Google" />);
 
     expect(
-      screen.getByLabelText("Hosted domain hint (optional)"),
+      screen.getByLabelText("Hosted Domain Hint (Optional)"),
     ).toBeInTheDocument();
     expect(
       screen.getByText(/This is a Google hint, not the security boundary/i),
@@ -209,24 +179,24 @@ describe("OidcConfigForm", () => {
     render(<TestWrapper />);
 
     expect(
-      screen.queryByLabelText("Hosted domain hint (optional)"),
+      screen.queryByLabelText("Hosted Domain Hint (Optional)"),
     ).not.toBeInTheDocument();
   });
 
   it("renders only the active dialog section when provided", () => {
     render(<TestWrapper activeSection="role-mapping" />);
 
-    expect(screen.getByText("Role mapping")).toBeInTheDocument();
+    expect(screen.getByText("Role Mapping")).toBeInTheDocument();
     expect(screen.queryByLabelText("Client ID")).not.toBeInTheDocument();
-    expect(screen.queryByText("Team sync")).not.toBeInTheDocument();
+    expect(screen.queryByText("Team Sync")).not.toBeInTheDocument();
   });
 
   it("opens accordion-backed sections when selected from the dialog sidebar", () => {
     render(<TestWrapper activeSection="attribute-mapping" />);
 
-    expect(screen.getByLabelText("User ID claim")).toBeInTheDocument();
+    expect(screen.getByLabelText("User ID Claim")).toBeInTheDocument();
     expect(
-      screen.getByLabelText("Email verified claim (optional)"),
+      screen.getByLabelText("Email Verified Claim (Optional)"),
     ).toBeInTheDocument();
   });
 });

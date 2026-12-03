@@ -84,9 +84,7 @@ export function canAuthenticate(health: AccountHealth): boolean {
 export const ACCOUNT_HEALTH_LABELS: Record<AccountHealth, string> = {
   active: "Active",
   expiring: "Key expiring",
-  // "Active", as a key that works is called everywhere else: the keys table,
-  // and the list's "0 of 2 active" beside this label.
-  "no-usable-keys": "No active key",
+  "no-usable-keys": "No usable key",
   "no-keys": "No keys",
   disabled: "Disabled",
 };

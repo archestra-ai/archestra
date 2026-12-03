@@ -129,8 +129,8 @@ export function JiraProjectBindings({
                 <TableRow>
                   <TableCell colSpan={4}>
                     <span className="text-muted-foreground">
-                      No connected projects yet. Connect a project from a Jira
-                      bot above.
+                      No connected projects. Connect a project from a Jira bot
+                      above.
                     </span>
                   </TableCell>
                 </TableRow>

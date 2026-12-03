@@ -75,6 +75,7 @@ import {
 } from "./data/skills";
 import {
   agentStatisticsFor,
+  agentUsageFor,
   appStatisticsFor,
   appUsageFor,
   costStatisticsFor,
@@ -357,7 +358,6 @@ export const handlers: HttpHandler[] = [
   ...getJson("/api/site-notification", null),
   ...getJson("/api/auth/default-credentials-status", { enabled: false }),
   ...getJson("/api/auth/organization/list", []),
-  ...getJson("/api/auth/organization/list-invitations", []),
   ...getJson("/api/auth/organization/get-full-organization", betterAuthOrgSeed),
   // The role behind `useIsGlobalAdmin` — admin, matching the session identity,
   // so admin-only affordances (permanent delete) render.
@@ -415,7 +415,6 @@ export const handlers: HttpHandler[] = [
   ...getJson("/api/user/permission-sources", [
     {
       role: sessionSeed.user.role,
-      roleName: "Admin",
       team: null,
       permissions: adminPermissionsSeed,
     },
@@ -1130,6 +1129,7 @@ export const handlers: HttpHandler[] = [
   ...statisticsJson("/api/statistics/users", userStatisticsFor),
   ...statisticsJson("/api/statistics/teams", teamStatisticsFor),
   ...statisticsJson("/api/statistics/agents", agentStatisticsFor),
+  ...statisticsJson("/api/statistics/agent-usage", agentUsageFor),
   ...statisticsJson("/api/statistics/app-usage", appUsageFor),
   ...statisticsJson("/api/statistics/skill-usage", skillUsageFor),
   ...statisticsJson("/api/statistics/mcp-tool-calls", toolCallUsageFor),

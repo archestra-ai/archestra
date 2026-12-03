@@ -194,6 +194,8 @@ const layerTable = [
     // tool calls and usage, and the models barrel.
     name: "models-upper",
     files: [
+      // Reads usage facts through the statistics model.
+      "src/models/agent-usage-statistics.ts",
       "src/models/app.ts",
       "src/models/conversation-enabled-tool.ts",
       "src/models/conversation.ts",
@@ -949,7 +951,6 @@ const layerTable = [
           "src/server/llm-proxy-timing.ts",
           "src/server/request-logging.ts",
           "src/server/source-maps.ts",
-          "src/server/validation-error-message.ts",
           "src/server/spa/compress.ts",
           "src/server/spa/dev-server-proxy.ts",
           "src/server/spa/document-boot.ts",

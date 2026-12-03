@@ -6,12 +6,10 @@ import type {
 import {
   builtInProviderLabel,
   credentialRequiresPerUserScope,
-  findResourceNameConflict,
   integrationLabel,
   isAnthropicOAuthToken,
   isGithubAppCredential,
   isProviderApiKeyOptional,
-  isSameResourceName,
   isSubscriptionCredential,
   type ProviderPlan,
   parseLabelsParam,
@@ -44,10 +42,6 @@ import {
   TeamModel,
   VirtualApiKeyModel,
 } from "@/models";
-import {
-  type NameClaim,
-  providerKeyBaseUrlKey,
-} from "@/models/_shared/name-claim";
 import ResourcePermissionSubjectModel from "@/models/resource-permission-subject";
 import { testProviderApiKey } from "@/routes/chat/model-fetchers/registry";
 import {
@@ -64,16 +58,11 @@ import {
   type LlmProviderApiKey,
   type ResourceVisibilityScope,
 } from "@/types";
-import { describeConnectionFailure } from "@/utils/connection-failure";
 import { isUniqueConstraintError } from "@/utils/db";
 import {
   dockerLocalhostConnectionHint,
   isConnectionFailureMessage,
 } from "@/utils/docker-localhost-hint";
-import {
-  isResourceNameClaimViolation,
-  saveWithNameCheck,
-} from "@/utils/name-conflict";
 
 /**
  * LLM provider API keys, for the provider key routes and the built-in tools
@@ -84,7 +73,7 @@ import {
 
 export const UpdateLlmProviderApiKeyBodySchema = z
   .object({
-    name: z.string().trim().min(1, "Name is required").optional(),
+    name: z.string().trim().min(1).optional(),
     apiKey: z.string().min(1).optional(),
     baseUrl: z.string().url().nullable().optional(),
     inferenceBaseUrl: z.string().url().nullable().optional(),
@@ -182,7 +171,7 @@ export async function testApiKeyOrThrow(params: {
       });
       throw new ApiError(
         400,
-        `Could not reach ${providerLabel} to validate the API key: ${describeConnectionFailure(error) ?? message}. Check the server's outbound network connectivity.${hint ? ` ${hint}` : ""}`,
+        `Could not reach ${providerLabel} to validate the API key: ${message}. Check the server's outbound network connectivity.${hint ? ` ${hint}` : ""}`,
       );
     }
     const providerSideSuffix = providerSideErrorSuffix(rawMessage);
@@ -264,12 +253,9 @@ export async function testKeylessConnectivityOrThrow(
       baseUrl: effectiveBaseUrlForHint(provider, baseUrl),
       errorMessage: message,
     });
-    // The cause in plain words and as a sentence of its own: the hint that
-    // may follow is a second sentence, not a continuation of the first.
-    const cause = describeConnectionFailure(error) ?? message;
     throw new ApiError(
       400,
-      `Failed to connect to ${providerDisplayNames[provider]}: ${/[.!?]$/.test(cause) ? cause : `${cause}.`}${hint ? ` ${hint}` : ""}`,
+      `Failed to connect to ${providerDisplayNames[provider]}: ${message}${hint ? ` ${hint}` : ""}`,
     );
   }
 }
@@ -884,78 +870,6 @@ export async function getAvailableLlmProviderApiKeys(params: {
 }
 
 /**
- * Lists and pickers tell the keys of a provider apart by name and Base URL,
- * so two keys of the same owner (or two shared keys) cannot have both in
- * common; case and spacing do not make a new name. A key saved before this
- * rule keeps its name and Base URL until one of them changes.
- */
-export async function assertProviderKeyNameIsFree(
-  params: {
-    organizationId: string;
-    provider: SupportedProvider;
-    scope?: string | null;
-    /** Null for a shared key or an ownerless personal key. */
-    ownerId: string | null;
-    name: string;
-    baseUrl: string | null;
-    editingId?: string;
-  },
-  checkedKeys?: Awaited<
-    ReturnType<typeof LlmProviderApiKeyModel.listNamesForProvider>
-  >,
-): Promise<NameClaim> {
-  const keys =
-    checkedKeys ?? (await LlmProviderApiKeyModel.listNamesForProvider(params));
-  const current = keys.find((key) => key.id === params.editingId);
-  if (
-    current &&
-    isSameResourceName(current.name, params.name) &&
-    sameBaseUrl(current.baseUrl, params.baseUrl)
-  ) {
-    return { keep: current.name };
-  }
-  if (params.ownerId === null && params.scope === "personal") {
-    return "take";
-  }
-  const conflict = findResourceNameConflict(
-    keys.filter(
-      (key) =>
-        key.id !== params.editingId &&
-        key.userId === params.ownerId &&
-        (params.ownerId !== null || key.scope !== "personal") &&
-        sameBaseUrl(key.baseUrl, params.baseUrl),
-    ),
-    params.name,
-  );
-  if (conflict) {
-    throw providerKeyNameTaken({
-      name: conflict.name,
-      baseUrl: params.baseUrl,
-    });
-  }
-  return "take";
-}
-
-/** The answer of the name check, also given when a save loses a race for a name. */
-export function providerKeyNameTaken(params: {
-  name: string;
-  baseUrl: string | null;
-}): ApiError {
-  return new ApiError(
-    409,
-    `A key named "${params.name}" already exists for this provider${params.baseUrl ? " and Base URL" : ""}. Give this key a different name.`,
-  );
-}
-
-/** A save that lost a race for a key name at the database. */
-export const isProviderKeyNameViolation = isResourceNameClaimViolation;
-
-/** Base URLs that differ only by a trailing slash reach the same server. */
-function sameBaseUrl(left: string | null, right: string | null): boolean {
-  return providerKeyBaseUrlKey(left) === providerKeyBaseUrlKey(right);
-}
-
-/**
  * Only the GitHub Copilot plan setup stores a GitHub App reference, after
  * checking the App and its organization. A key value that looks like one is
  * refused here, before anything reads or stores it.
@@ -1062,38 +976,6 @@ export async function updateLlmProviderApiKey(params: {
     provider: apiKeyFromDB.provider,
     plan: targetPlan,
   });
-
-  const checkName = async () => {
-    if (body.name === undefined && body.baseUrl === undefined) return undefined;
-    const keys = await LlmProviderApiKeyModel.listNamesForProvider({
-      organizationId,
-      provider: apiKeyFromDB.provider,
-    });
-    const current = keys.find((key) => key.id === params.id);
-    if (!current) throw new ApiError(404, "LLM provider API key not found");
-    const name = body.name ?? current.name;
-    const baseUrl = body.baseUrl === undefined ? current.baseUrl : body.baseUrl;
-    const claim = await assertProviderKeyNameIsFree(
-      {
-        organizationId,
-        provider: apiKeyFromDB.provider,
-        scope: current.scope,
-        ownerId: current.userId,
-        name,
-        baseUrl,
-        editingId: current.id,
-      },
-      keys,
-    );
-    return {
-      claim,
-      name,
-      baseUrl,
-      expectedName: current.name,
-      expectedBaseUrl: current.baseUrl,
-    };
-  };
-  const nameClaim = await checkName();
 
   // Who can reach the key is not editable here: access lives in the key's
   // permission policy, which the permissions API writes on its own. The
@@ -1342,23 +1224,11 @@ export async function updateLlmProviderApiKey(params: {
 
   if (Object.keys(updateData).length > 0) {
     try {
-      // The name is settled inside, so the secret is deleted only when the
-      // key is not saved, and the catch below sees no name violation.
       await writeKeyWithStoredSecret(newSecretId, () =>
-        saveWithNameCheck({
-          checked: nameClaim,
-          recheck: checkName,
-          write: (nameClaim) =>
-            LlmProviderApiKeyModel.update(params.id, updateData, {
-              nameClaim,
-            }),
-          isNameViolation: isProviderKeyNameViolation,
-          taken: () => providerKeyNameTaken(nameClaim ?? apiKeyFromDB),
-        }),
+        LlmProviderApiKeyModel.update(params.id, updateData),
       );
     } catch (error) {
       if (isUniqueConstraintError(error)) {
-        await checkName();
         throw new ApiError(
           409,
           "Another primary key for this provider and scope was set concurrently. Please retry.",

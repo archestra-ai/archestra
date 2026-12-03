@@ -1,11 +1,12 @@
 import { pgTable, primaryKey, text, uniqueIndex } from "drizzle-orm/pg-core";
 
 /**
- * Active normalized name claims for named resources.
+ * Normalized name claims for named resources: one normalized comparison key
+ * (`name_key`) per organization and resource kind.
  *
- * Each row reserves a normalized comparison key (`name_key`) within an
- * organization and resource kind so concurrent saves that pass the application
- * name check cannot both succeed. Existing resource tables stay untouched.
+ * No code reads or writes this table. Migration 0668 created it and the code
+ * that used it was removed; the definition stays so that the schema matches
+ * the migration history. Rows written while that code ran may still be here.
  */
 const resourceNameClaimsTable = pgTable(
   "resource_name_claims",

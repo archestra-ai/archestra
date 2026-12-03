@@ -2,9 +2,6 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// The shared save bar asks before a link leaves unsaved edits; it reads the
-// router.
-vi.mock("@/lib/navigation");
 vi.mock("@/lib/auto-routing.query");
 vi.mock("@/lib/auth/auth.query");
 

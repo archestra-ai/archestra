@@ -48,7 +48,7 @@ export const TOOL_ROUTE_TWINS: Partial<
   delete_oauth_client: [RouteId.DeleteOauthClient],
   list_members: [RouteId.GetMembers],
   get_member: [RouteId.GetOrganizationMember],
-  get_member_owned_resources: [RouteId.GetMembersOwnedResources],
+  get_member_owned_resources: [RouteId.GetMemberOwnedResources],
   remove_members: [RouteId.BulkDeleteMembers],
   list_roles: [RouteId.GetRoles],
   get_role: [RouteId.GetRole],

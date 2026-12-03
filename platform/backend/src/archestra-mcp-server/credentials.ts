@@ -170,7 +170,7 @@ const registry = defineArchestraTools([
     shortName: "create_runtime_credential",
     title: "Create credential definition",
     description:
-      "Create credential metadata. Never request a secret in tool arguments. A credential only for you (allowPersonal true, allowOrganization false, no initialGrants) needs no permission; organization and shared credentials need credential:create. Omit key to derive it from the name. After creating a GitHub App definition, direct the person to connect its private key in the native credential dialog.",
+      "Create credential metadata. Never request a secret in tool arguments. A credential only for you (allowPersonal true, allowOrganization false, no initialGrants) needs no permission; organization and shared credentials need credential:create.. After creating a GitHub App definition, direct the person to connect its private key in the native credential dialog.",
     schema: CreateRuntimeCredentialBodySchema,
     async handler({ args, context }) {
       const actor = requireActor(context);

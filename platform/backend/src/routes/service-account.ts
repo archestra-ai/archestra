@@ -86,7 +86,7 @@ const serviceAccountRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.GetServiceAccount,
         description: "Get one organization service account",
         tags: ["Service Accounts"],
-        params: z.object({ id: z.string() }),
+        params: ServiceAccountIdParamsSchema,
         response: constructResponseSchema(ServiceAccountDetailResponseSchema),
       },
     },

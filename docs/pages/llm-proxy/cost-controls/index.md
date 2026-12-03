@@ -1,5 +1,5 @@
 ---
-title: Cost Controls
+title: Cost Management
 description: How Archestra prices every model call, and how to cap spend or export costs
 order: 7
 ---
@@ -7,9 +7,9 @@ order: 7
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
 <!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
-Every model call through Archestra—from [Chat](/docs/chat), [Agents](/docs/agents), or an external tool using the [LLM Proxy](/docs/llm-proxy)—is metered as it finishes. Break down spend and token usage across your organization in [Costs](/docs/insights/costs), cap spend, tokens, or requests in [Limits](/docs/llm-proxy/cost-controls/limits) before a runaway loop or shared key drives up your bill, and send the numbers to your FinOps tools with [Export Costs](/docs/llm-proxy/cost-controls/exports).
+Every model call through Archestra—from [Chat](/docs/chat), [Agents](/docs/agents), or an external tool using the [LLM Proxy](/docs/llm-proxy)—is metered as it finishes. Break down spend and token usage across your organization in [Usage](/docs/insights/usage), cap spend, tokens, or requests in [Limits](/docs/llm-proxy/cost-controls/limits) before a runaway loop or shared key drives up your bill, and send the numbers to your FinOps tools with [Export Costs](/docs/llm-proxy/cost-controls/exports).
 
-![Costs showing API spend, subscription usage estimate, requests, tokens, and the cost explorer](/docs/automated_screenshots/llm-proxy_costs.webp)
+![Usage showing API spend, subscription usage estimate, requests, tokens, and the cost explorer](/docs/automated_screenshots/llm-proxy_costs.webp)
 
 <span id="track-spending"></span><span id="statistics"></span><span id="proxy-cost-attribution"></span><span id="per-user-usage"></span><span id="per-app-cost"></span><span id="per-skill-cost"></span><span id="attributing-external-proxy-traffic"></span><span id="my-usage"></span><span id="usage-limits"></span><span id="set-a-budget"></span><span id="limit-spend"></span><span id="default-user-limits"></span><span id="limit-cleanup"></span><span id="limit-requests-and-tokens-per-minute"></span>
 
@@ -17,7 +17,7 @@ Every model call through Archestra—from [Chat](/docs/chat), [Agents](/docs/age
 
 <span id="subscription-vs-metered-cost"></span>
 
-Archestra separates per-token API charges from flat-rate subscription traffic so subscription usage never inflates your reported bill or triggers a dollar spend cap. Both [Costs](/docs/insights/costs) and [Limits](/docs/llm-proxy/cost-controls/limits) use this distinction:
+Archestra separates per-token API charges from flat-rate subscription traffic so subscription usage never inflates your reported bill or triggers a dollar spend cap. Both [Usage](/docs/insights/usage) and [Limits](/docs/llm-proxy/cost-controls/limits) use this distinction:
 
 | Credential | Counted as | Why |
 | --- | --- | --- |
@@ -53,7 +53,7 @@ Audio calls, and Azure image calls and file uploads, have no price. Archestra do
 
 ## Recompute Past Costs After a Price Change
 
-A new price applies to new requests at once. To correct requests already recorded at a wrong or `$0` price, recompute them when you save the price, and [Costs](/docs/insights/costs) and [Limits](/docs/llm-proxy/cost-controls/limits) show what they should have cost.
+A new price applies to new requests at once. To correct requests already recorded at a wrong or `$0` price, recompute them when you save the price, and [Usage](/docs/insights/usage) and [Limits](/docs/llm-proxy/cost-controls/limits) show what they should have cost.
 
 1. Go to **Models**, edit the model, and open **Pricing**.
 2. Set the new prices.

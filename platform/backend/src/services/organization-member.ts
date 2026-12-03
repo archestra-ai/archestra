@@ -49,7 +49,7 @@ export const MemberBulkFailedTargetSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
-/** Members a page at a time, by name unless the caller sorts by a column. */
+/** Members a page at a time, by name. */
 export async function listMembers(params: {
   organizationId: string;
   query: {
@@ -57,20 +57,14 @@ export async function listMembers(params: {
     offset: number;
     name?: string;
     role?: string;
-    sortBy?: "name" | "email" | "createdAt";
-    sortDirection?: "asc" | "desc";
   };
 }) {
-  const { limit, offset, name, role, sortBy, sortDirection } = params.query;
+  const { limit, offset, name, role } = params.query;
   return MemberModel.findAllPaginated({
     organizationId: params.organizationId,
     pagination: { limit, offset },
     name: name || undefined,
     role: role || undefined,
-    // Without a column the list is by name, A to Z; the direction only
-    // applies to a column the caller chose.
-    sortBy,
-    sortDirection: sortBy ? sortDirection : undefined,
   });
 }
 
@@ -97,22 +91,7 @@ export async function describeMemberOwnedResources(params: {
   if (!(await MemberModel.getByUserId(params.userId, params.organizationId)))
     throw new ApiError(404, "Member not found");
   return describeOwnedResources({
-    userIds: [params.userId],
-    organizationId: params.organizationId,
-  });
-}
-
-/** What several members own, taken together; non-members are ignored. */
-export async function describeMembersOwnedResources(params: {
-  userIds: string[];
-  organizationId: string;
-}) {
-  const userIds = await MemberModel.findUserIdsInOrganization({
-    userIds: [...new Set(params.userIds)],
-    organizationId: params.organizationId,
-  });
-  return describeOwnedResources({
-    userIds,
+    userId: params.userId,
     organizationId: params.organizationId,
   });
 }

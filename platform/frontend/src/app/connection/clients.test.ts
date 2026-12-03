@@ -8,8 +8,6 @@ import {
   openCodePassthroughProviders,
 } from "@archestra/shared";
 import {
-  CONNECT_PAGE_CLIENT_IDS,
-  CONNECT_PAGE_GENERIC_CLIENT_ID,
   INSTALLER_CLIENT_IDS,
   OAUTH_AGENTS,
 } from "@archestra/shared/connection-setup";
@@ -24,16 +22,6 @@ import {
   visibleClients,
 } from "./clients";
 import { SKILL_MARKETPLACE_CLIENTS } from "./skills-marketplace-clients";
-
-describe("Connect client catalogue", () => {
-  it("lists exactly the clients the connection settings API accepts", () => {
-    // The API refuses a shown or default client outside the shared list, so a
-    // client added here without it could not be saved in Settings.
-    expect(CONNECT_CLIENTS.map((client) => client.id).sort()).toEqual(
-      [...CONNECT_PAGE_CLIENT_IDS, CONNECT_PAGE_GENERIC_CLIENT_ID].sort(),
-    );
-  });
-});
 
 describe("shared Grok client connection", () => {
   it("configures the native proxy route and session-correlated MCP instead of duplicating the placeholder", () => {

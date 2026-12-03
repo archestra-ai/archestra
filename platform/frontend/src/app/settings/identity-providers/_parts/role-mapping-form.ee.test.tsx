@@ -223,7 +223,7 @@ describe("RoleMappingForm", () => {
     render(<TestWrapper />);
     expect(
       screen.getByText(
-        "No mapping rules yet. All users will be assigned the default roles.",
+        "No mapping rules configured. All users will be assigned the default roles.",
       ),
     ).toBeInTheDocument();
 
@@ -324,7 +324,7 @@ describe("RoleMappingForm", () => {
     ).not.toBeInTheDocument();
     expect(
       screen.getByText(
-        "No mapping rules yet. All users will be assigned the default roles.",
+        "No mapping rules configured. All users will be assigned the default roles.",
       ),
     ).toBeInTheDocument();
   });

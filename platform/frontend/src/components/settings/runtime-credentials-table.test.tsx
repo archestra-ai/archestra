@@ -125,7 +125,7 @@ it("paginates credentials and resets the page when searching across descriptions
   );
   expect(screen.getByText("Credential 11")).toBeVisible();
   const search = screen.getByPlaceholderText(
-    "Search by name, key, or description",
+    "Search credentials by name, key, and description",
   );
   await user.type(search, " REPOSITORY ");
   await waitFor(() => expect(screen.getByText("Credential 0")).toBeVisible());
@@ -148,19 +148,9 @@ it("combines type and ownership filters and clears an empty result", async () =>
   await user.click(screen.getByRole("option", { name: "GitHub App" }));
   expect(screen.getByText("Credential 11")).toBeVisible();
   expect(screen.queryByText("Credential 0")).not.toBeInTheDocument();
-  // The column and its filter name the property and its values alike.
-  expect(
-    screen.getByRole("columnheader", { name: "Provided by" }),
-  ).toBeVisible();
-  expect(screen.getByRole("cell", { name: "The organization" })).toBeVisible();
+  await user.click(screen.getByRole("combobox", { name: "Filter by scope" }));
   await user.click(
-    screen.getByRole("combobox", { name: "Filter by who provides the value" }),
-  );
-  expect(
-    screen.getByRole("option", { name: "Provided by the organization" }),
-  ).toBeVisible();
-  await user.click(
-    screen.getByRole("option", { name: "Provided by each user" }),
+    screen.getByRole("option", { name: "Each user (personal)" }),
   );
   expect(screen.getByText("No credentials match your filters")).toBeVisible();
   await user.click(
@@ -169,42 +159,6 @@ it("combines type and ownership filters and clears an empty result", async () =>
     }),
   );
   expect(screen.getByText("Credential 0")).toBeVisible();
-});
-
-it("keeps every column visible and scrolls horizontally on narrow screens", async () => {
-  // The settings column of a 390px window, as the observer would report it.
-  const width = vi
-    .spyOn(HTMLElement.prototype, "clientWidth", "get")
-    .mockReturnValue(356);
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    },
-  );
-  try {
-    renderTable();
-    await screen.findByText("Credential 0");
-
-    expect(
-      screen.getAllByRole("columnheader").map((header) => header.textContent),
-    ).toEqual(["Credential", "Type", "Provided by", "Actions"]);
-    const scrollRegion = screen.getByRole("region", {
-      name: "Scrollable table",
-    });
-    expect(scrollRegion).toHaveAttribute("tabindex", "0");
-    expect(scrollRegion.parentElement).toHaveAttribute("data-scroll-right");
-    expect(
-      within(screen.getByRole("row", { name: /Credential 0/ })).getAllByRole(
-        "button",
-      ).length,
-    ).toBeGreaterThan(0);
-  } finally {
-    width.mockRestore();
-    vi.unstubAllGlobals();
-  }
 });
 
 it("Personal Settings lists your personal credentials and never other people's", async () => {
@@ -224,7 +178,9 @@ it("Personal Settings lists your personal credentials and never other people's",
 
   // The organization's GitHub App stays in Settings.
   await user.type(
-    screen.getByPlaceholderText("Search by name, key, or description"),
+    screen.getByPlaceholderText(
+      "Search credentials by name, key, and description",
+    ),
     "credential-11",
   );
   expect(
@@ -234,9 +190,7 @@ it("Personal Settings lists your personal credentials and never other people's",
     screen.queryByRole("columnheader", { name: "Provided by" }),
   ).not.toBeInTheDocument();
   expect(
-    screen.queryByRole("combobox", {
-      name: "Filter by who provides the value",
-    }),
+    screen.queryByRole("combobox", { name: "Filter by scope" }),
   ).not.toBeInTheDocument();
   await user.click(screen.getByRole("combobox", { name: "Filter by type" }));
   expect(

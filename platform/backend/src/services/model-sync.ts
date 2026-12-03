@@ -7,7 +7,6 @@ import {
   isSmallModel,
   MODELS_DEV_ENRICHMENT_PROVIDER_MAP,
   MODELS_DEV_PROVIDER_MAP,
-  nativeEmbeddingDimensions,
   OPENROUTER_FREE_MODEL_ID,
   type ReasoningEffortLevel,
   requiresPerplexityAgentApi,
@@ -817,8 +816,7 @@ function inferEmbeddingDimensions(
     id === "text-embedding-3-large"
   ) {
     // Default to 1536 for backwards compatibility with existing OpenAI KB
-    // embeddings; admins can opt into the native size (see
-    // `nativeEmbeddingDimensions`) manually in the model editor.
+    // embeddings; admins can opt into 3072 manually in the model editor.
     return 1536;
   }
   if (
@@ -828,12 +826,13 @@ function inferEmbeddingDimensions(
   ) {
     return 1536;
   }
+  if (provider === "gemini" && id === "gemini-embedding-001") {
+    return 3072;
+  }
+  if (provider === "gemini" && id === "gemini-embedding-2") {
+    return 3072;
+  }
   if (provider === "gemini") {
-    // Gemini's own embedding models start at their native size.
-    const native = nativeEmbeddingDimensions({ provider, modelId: id });
-    if (native) {
-      return native;
-    }
     // Vertex AI publisher embedding models (Vertex mode only) — the table is
     // the only source for their dimension.
     const vertexEmbedding = findVertexMultimodalEmbeddingModel(id);

@@ -4,7 +4,6 @@ import { userHasPermission } from "@/auth/utils";
 import { enterpriseTier } from "@/enterprise-tier";
 import logger from "@/logging";
 import { MemberModel, TeamLabelModel, TeamModel } from "@/models";
-import type { NameClaim } from "@/models/_shared/name-claim";
 import {
   validateInheritedTeamRoles,
   validateNewTeamMembership,
@@ -14,13 +13,8 @@ import {
   canManageTeamMembers,
   canReadTeam,
   checkLastAdminInvariant,
-  checkTeamName,
   cleanupCredentialSourcesAfterMemberRemoval,
   getTeamForOrg,
-  resolveTeamNameUpdate,
-  saveTeamWithCheckedName,
-  TeamNameTakenError,
-  teamNameTakenMessage,
   validateTeamParent,
 } from "@/services/team-authorization";
 import {
@@ -30,6 +24,7 @@ import {
   type TeamMemberRole,
   type UpdateTeamBodySchema,
 } from "@/types";
+import { isUniqueConstraintError } from "@/utils/db";
 
 type TeamCaller = { userId: string; organizationId: string };
 
@@ -84,7 +79,6 @@ export async function createTeam(
 ) {
   const { userId, organizationId } = params;
   const { name, description, parentId, labels, roles } = params.body;
-  const nameClaim = await assertTeamNameIsFree({ name, organizationId });
   await validateTeamRoles({ roles, organizationId, userId });
   await assertValidTeamParent({ parentId: parentId ?? null, organizationId });
   await validateInheritedTeamRoles({
@@ -102,22 +96,15 @@ export async function createTeam(
       "You can only create a child under a team you can manage",
     );
   }
-  return saveTeamWithCheckedName({
+  return TeamModel.create({
     name,
+    description,
     organizationId,
-    nameClaim,
-    write: (nameClaim) =>
-      TeamModel.create({
-        name,
-        description,
-        organizationId,
-        createdBy: userId,
-        parentId,
-        labels,
-        roles,
-        nameClaim,
-      }),
-  }).catch(rethrowTeamNameTaken);
+    createdBy: userId,
+    parentId,
+    labels,
+    roles,
+  });
 }
 
 /** A team the caller may read, with its labels and the caller's role in it. */
@@ -178,29 +165,13 @@ export async function updateTeam(
     });
   }
 
-  // The stored name, sent back or left out, stays as it is.
-  const rename = await resolveTeamNameUpdate({
-    name: body.name,
-    team: existingTeam,
-    organizationId,
-  });
-  if (rename.problem !== null) {
-    throw new ApiError(rename.status, rename.problem);
-  }
   await validateTeamRoles({ roles: body.roles, organizationId, userId });
   await validateInheritedTeamRoles({
     teamId: body.parentId,
     organizationId,
     userId,
   });
-  const team = await saveTeamWithCheckedName({
-    name: rename.name,
-    organizationId,
-    teamId: id,
-    nameClaim: rename.nameClaim,
-    write: (nameClaim) =>
-      TeamModel.update(id, { ...body, name: rename.name, nameClaim }),
-  }).catch(rethrowTeamNameTaken);
+  const team = await TeamModel.update(id, body);
 
   if (!team) {
     throw new ApiError(404, "Team not found");
@@ -287,7 +258,17 @@ export async function addTeamMember(
     throw new ApiError(409, "User is already a member of this team");
   }
   await validateNewTeamMembership({ teamId: id, organizationId, userId });
-  return { team, member: await TeamModel.addMember(id, memberUserId, role) };
+  try {
+    return { team, member: await TeamModel.addMember(id, memberUserId, role) };
+  } catch (error) {
+    // Another request added the same member after the check above.
+    if (
+      isUniqueConstraintError(error, "team_member_team_id_user_id_unique_idx")
+    ) {
+      throw new ApiError(409, "User is already a member of this team");
+    }
+    throw error;
+  }
 }
 
 export async function updateTeamMemberRole(
@@ -424,15 +405,28 @@ export async function addTeamExternalGroup(
     throw new ApiError(409, "This group is already linked to this team");
   }
 
-  return {
-    team,
-    externalGroup: await TeamModel.addExternalGroup({
-      teamId: id,
-      groupIdentifier: normalizedGroupIdentifier,
-      identityProviderId,
-      role,
-    }),
-  };
+  try {
+    return {
+      team,
+      externalGroup: await TeamModel.addExternalGroup({
+        teamId: id,
+        groupIdentifier: normalizedGroupIdentifier,
+        identityProviderId,
+        role,
+      }),
+    };
+  } catch (error) {
+    // Another request linked the same group after the check above.
+    if (
+      isUniqueConstraintError(
+        error,
+        "team_external_group_team_provider_group_unique",
+      )
+    ) {
+      throw new ApiError(409, "This group is already linked to this team");
+    }
+    throw error;
+  }
 }
 
 /** Unlinks a Team Sync group, named by link id or by group identifier. */
@@ -537,25 +531,6 @@ async function assertValidTeamParent(params: {
     cycle: "A team cannot be moved under one of its descendants",
   } as const;
   throw new ApiError(400, messages[result.reason]);
-}
-
-/** The name check of a team save. Returns what the save may claim. */
-async function assertTeamNameIsFree(
-  params: Parameters<typeof checkTeamName>[0],
-): Promise<NameClaim> {
-  const { conflict, nameClaim } = await checkTeamName(params);
-  if (conflict) {
-    throw new ApiError(409, teamNameTakenMessage(conflict.name));
-  }
-  return nameClaim;
-}
-
-/** A save that lost a race for its name gets the name check's own answer. */
-function rethrowTeamNameTaken(error: unknown): never {
-  if (error instanceof TeamNameTakenError) {
-    throw new ApiError(409, error.message);
-  }
-  throw error;
 }
 
 async function assertNotRemovingLastTeamAdmin(params: {

@@ -21,7 +21,6 @@ import {
   PredefinedRoleNameOrCustomRoleIdSchema,
 } from "@/services/organization-role";
 import type { OrganizationRole } from "@/types";
-import { OrganizationRoleUsageSchema } from "@/types/role";
 import {
   defineArchestraTool,
   defineArchestraTools,
@@ -51,17 +50,7 @@ const RoleOutputSchema = z.object({
     .describe("True for a built-in role, which cannot be changed or deleted."),
   createdAt: z.string().describe("ISO timestamp when the role was created."),
   updatedAt: z.string().nullable(),
-  usage: OrganizationRoleUsageSchema.optional().describe(
-    "Who holds the role, by kind. A custom role can be deleted only when every count is zero.",
-  ),
 });
-
-const WithUsageArgSchema = z
-  .boolean()
-  .default(false)
-  .describe(
-    "Include usage: how many users, pending invitations, teams and service accounts hold the role.",
-  );
 
 const ListRolesToolArgsSchema = z
   .object({
@@ -73,7 +62,6 @@ const ListRolesToolArgsSchema = z
       .enum(["custom"])
       .optional()
       .describe("Pass custom to leave out the built-in roles."),
-    with_usage: WithUsageArgSchema,
     limit: z.number().int().min(1).max(100).default(50),
     offset: z.number().int().min(0).default(0),
   })
@@ -82,7 +70,6 @@ const ListRolesToolArgsSchema = z
 const GetRoleToolArgsSchema = z
   .object({
     id: PredefinedRoleNameOrCustomRoleIdSchema,
-    with_usage: WithUsageArgSchema,
   })
   .strict();
 
@@ -135,7 +122,6 @@ const registry = defineArchestraTools([
           offset: args.offset,
           name: args.name,
           customOnly: args.kind === "custom",
-          withUsage: args.with_usage,
         });
         return structuredSuccessResult({
           roles: result.data.map(serializeRole),
@@ -160,7 +146,6 @@ const registry = defineArchestraTools([
             await getRole({
               organizationId: caller.organizationId,
               roleId: args.id,
-              withUsage: args.with_usage,
             }),
           ),
         ),
@@ -171,7 +156,7 @@ const registry = defineArchestraTools([
     shortName: TOOL_CREATE_ROLE_SHORT_NAME,
     title: "Create Role",
     description:
-      "Create a custom role that grants a set of permissions. Custom roles are an enterprise feature. The role is refused when it grants nothing, when its name is taken, or when it grants an action you do not hold.",
+      "Create a custom role that grants a set of permissions. Custom roles are an enterprise feature. The role is refused when its name is taken or when it grants an action you do not hold.",
     schema: CreateRoleToolArgsSchema,
     outputSchema: RoleOutputSchema,
     async handler({ args, context }) {
@@ -204,7 +189,7 @@ const registry = defineArchestraTools([
   defineArchestraTool({
     shortName: TOOL_DELETE_ROLE_SHORT_NAME,
     title: "Delete Role",
-    description: `Delete a custom role. It is refused while a user, pending invitation, team or service account still holds the role; ${TOOL_GET_ROLE_SHORT_NAME} with with_usage shows who does. Built-in roles cannot be deleted.`,
+    description: `Delete a custom role. It is refused while a user, pending invitation, team or service account still holds the role. Built-in roles cannot be deleted.`,
     schema: DeleteRoleToolArgsSchema,
     outputSchema: z.object({ success: z.literal(true), id: z.string() }),
     async handler({ args, context }) {
@@ -236,6 +221,5 @@ function serializeRole(role: OrganizationRole) {
     predefined: role.predefined,
     createdAt: new Date(role.createdAt).toISOString(),
     updatedAt: role.updatedAt ? new Date(role.updatedAt).toISOString() : null,
-    ...(role.usage ? { usage: role.usage } : {}),
   };
 }

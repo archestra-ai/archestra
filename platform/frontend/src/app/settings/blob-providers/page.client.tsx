@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { PermissionButton } from "@/components/ui/permission-button";
@@ -42,24 +42,19 @@ export default function BlobProvidersPageClient() {
     setDialogOpen(true);
   }, []);
 
-  const addButton = useMemo(
-    () => (
+  useEffect(() => {
+    setActionButton(
       <PermissionButton
         permissions={{ organizationSettings: ["update"] }}
         size="sm"
         onClick={() => openDialog(null)}
       >
         <Plus className="h-4 w-4" />
-        <span>Add blob provider</span>
-      </PermissionButton>
-    ),
-    [openDialog],
-  );
-
-  useEffect(() => {
-    setActionButton(addButton);
+        Add blob provider
+      </PermissionButton>,
+    );
     return () => setActionButton(null);
-  }, [setActionButton, addButton]);
+  }, [setActionButton, openDialog]);
 
   const runTests = useCallback(async (targets: readonly BlobProvider[]) => {
     const ids = targets.map((provider) => provider.id);
@@ -151,7 +146,7 @@ export default function BlobProvidersPageClient() {
       <DeleteConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}
-        title="Delete blob provider?"
+        title="Delete blob provider"
         description={`Delete ${deleting?.name ?? "this provider"} and its stored credentials? Files already written stay in place.`}
         isPending={remove.isPending}
         onConfirm={() => {

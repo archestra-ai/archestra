@@ -117,8 +117,7 @@ const customRoleRoutes: FastifyPluginAsyncZod = async (fastify) => {
               .map((role) => [role.id, role] as const),
           );
         },
-        // The name its author typed: the outcome is read by a person.
-        describe: (role) => role.name,
+        describe: (role) => role.role,
         authorize: (role) => assertRoleCanBeDeleted(role, organizationId),
         applyEach: (role) => applyRoleDelete(role, organizationId),
         audit: { target: request, snapshot },

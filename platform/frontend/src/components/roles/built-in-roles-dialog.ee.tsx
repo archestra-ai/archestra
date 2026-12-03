@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 "use client";
 
-import { ChevronLeft, X } from "lucide-react";
+import { ChevronLeft } from "lucide-react";
 import type { KeyboardEvent } from "react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { StandardDialog } from "@/components/standard-dialog";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
@@ -273,24 +272,8 @@ function BuiltInRolesDialogBody({
           value={query}
           onChange={(event) => onQueryChange(event.target.value)}
           onKeyDown={onSearchKeyDown}
-          data-filter-input=""
           className="h-12 min-w-0 flex-1 rounded-none border-0 bg-transparent px-4 text-base shadow-none focus-visible:border-0 focus-visible:ring-0 dark:bg-transparent"
         />
-        {query.length > 0 && (
-          <Button
-            type="button"
-            size="icon-xs"
-            variant="ghost"
-            aria-label="Clear search"
-            onClick={() => {
-              onQueryChange("");
-              inputRef.current?.focus();
-            }}
-            className="mr-1 shrink-0 text-muted-foreground hover:text-foreground"
-          >
-            <X />
-          </Button>
-        )}
         <span className="shrink-0 pr-4 text-xs tabular-nums text-muted-foreground">
           {plural(flat.length, "role")}
         </span>
@@ -316,7 +299,7 @@ function BuiltInRolesDialogBody({
           ref={listRef}
           tabIndex={-1}
           className={cn(
-            "scrollbar-thin min-h-0 w-full overflow-y-auto overscroll-contain outline-none md:block md:w-72 md:shrink-0 md:border-r",
+            "min-h-0 w-full overflow-y-auto overscroll-contain outline-none md:block md:w-72 md:shrink-0 md:border-r",
             view === "detail" && "hidden",
           )}
         >
@@ -403,7 +386,7 @@ function BuiltInRolesDialogBody({
         <div
           key={shown?.value ?? "none"}
           className={cn(
-            "scrollbar-thin min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain md:block",
+            "min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain md:block",
             view === "list" && "hidden",
           )}
         >

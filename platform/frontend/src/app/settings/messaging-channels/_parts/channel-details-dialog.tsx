@@ -5,7 +5,6 @@ import {
   CHANNEL_INSTRUCTIONS_MAX_LENGTH,
   MESSAGING_CHANNEL_LABELS,
 } from "@archestra/shared";
-import { AlertTriangle } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { AgentIcon } from "@/components/agent-icon";
 import { ChannelIcon } from "@/components/channel-icon";
@@ -21,7 +20,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { PermissionButton } from "@/components/ui/permission-button";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -213,13 +211,10 @@ export function ChannelDetailsDialog({
                   />
                 </div>
                 {slackBot?.repliesToAllElsewhere && answerAllMessages && (
-                  <InlineNotice variant="warning">
-                    <AlertTriangle />
-                    <InlineNoticeText>
-                      {slackBot.repliesToAllElsewhere} does this now. Saving
-                      switches it to @{slackBot.handle}.
-                    </InlineNoticeText>
-                  </InlineNotice>
+                  <p className="rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+                    {slackBot.repliesToAllElsewhere} does this now. Saving
+                    switches it to @{slackBot.handle}.
+                  </p>
                 )}
               </div>
             )}

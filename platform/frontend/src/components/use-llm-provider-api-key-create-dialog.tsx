@@ -60,7 +60,7 @@ export function useLlmProviderApiKeyCreateDialog({
       <CreateLlmProviderApiKeyDialog
         open={isOpen}
         onOpenChange={setIsOpen}
-        title="Add API key"
+        title="Add API Key"
         description="Add an LLM provider API key."
         allowedProviders={allowedProviders}
         credentialMode="api-key"

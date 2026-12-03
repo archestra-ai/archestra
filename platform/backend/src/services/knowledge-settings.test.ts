@@ -109,7 +109,7 @@ describe("knowledgeSettingsService.validateRerankerConfig", () => {
     });
     expect(result.ok).toBe(false);
     expect(result.error).toBe(
-      "The reranker model did not pass the test call. The provider answered: model does not exist",
+      "Failed to verify reranker model. Raw error: model does not exist",
     );
   });
 
@@ -137,7 +137,7 @@ describe("knowledgeSettingsService.validateRerankerConfig", () => {
       organizationId: org.id,
     });
     expect(result.ok).toBe(false);
-    expect(result.error).toContain("The provider answered: Not Found");
+    expect(result.error).toContain("Raw error: Not Found");
     expect(result.error).toContain("select a chat model instead");
   });
 
@@ -377,61 +377,5 @@ describe("knowledgeSettingsService.validateOcrConfig", () => {
     });
     expect(result.ok).toBe(false);
     expect(result.error).toContain("file parts are not supported");
-  });
-
-  test("quotes the provider's answer without the retry summary and status the SDKs wrap around it", async ({
-    makeOrganization,
-    makeSecret,
-  }) => {
-    const org = await makeOrganization();
-    const secret = await makeSecret({ secret: { apiKey: "k" } });
-    const key = await LlmProviderApiKeyModel.create({
-      organizationId: org.id,
-      secretId: secret.id,
-      name: "OCR Key",
-      provider: "anthropic",
-      scope: "org",
-      userId: null,
-    });
-    // The AI SDK's retry error: a summary message, the provider's own error
-    // as `lastError`, here with the HTTP status the OpenAI SDK prefixes.
-    mockGenerateText.mockRejectedValue(
-      Object.assign(
-        new Error(
-          "Failed after 2 attempts. Last error: You have no credits remaining.",
-        ),
-        {
-          lastError: Object.assign(
-            new Error("429 You have no credits remaining."),
-            { status: 429 },
-          ),
-        },
-      ),
-    );
-
-    const result = await knowledgeSettingsService.validateOcrConfig({
-      keyId: key.id,
-      model: "claude-sonnet-5",
-      organizationId: org.id,
-    });
-    expect(result.error).toBe(
-      "The OCR model did not pass the test with a PDF page. The provider answered: You have no credits remaining.",
-    );
-
-    // A number the provider's own sentence starts with is not a status.
-    mockGenerateText.mockRejectedValue(
-      Object.assign(new Error("400 512 pages is the most one file can have."), {
-        status: 400,
-      }),
-    );
-
-    const numbered = await knowledgeSettingsService.validateOcrConfig({
-      keyId: key.id,
-      model: "claude-sonnet-5",
-      organizationId: org.id,
-    });
-    expect(numbered.error).toBe(
-      "The OCR model did not pass the test with a PDF page. The provider answered: 512 pages is the most one file can have.",
-    );
   });
 });

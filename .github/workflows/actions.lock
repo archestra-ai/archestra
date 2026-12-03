@@ -6,6 +6,7 @@ workflows:
     '.github/workflows/backport.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/create-github-app-token@v3.4.0'
+        - 'archestra-ai/.github@v1.47.0'
     '.github/workflows/benchmark.yml':
         - 'actions/checkout@v7.0.1'
         - 'archestra-ai/.github@v1.32.0'
@@ -98,9 +99,8 @@ workflows:
     '.github/workflows/issue-triage.yml':
         - 'actions/checkout@v7.0.1'
         - 'archestra-ai/.github@7cf2603035c4049f674ce8b63bbf9a275c3dfde2'
-        - 'archestra-ai/.github@v1.32.0'
+        - 'archestra-ai/.github@v1.47.0'
         - 'google-github-actions/get-secretmanager-secrets@bc9c54b29fdffb8a47776820a7d26e77b379d262'
-        - 'google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db'
     '.github/workflows/llm-proxy-benchmark.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/github-script@v9.0.0'
@@ -187,14 +187,13 @@ workflows:
     '.github/workflows/start-alert-fix-agent.yml':
         - 'actions/checkout@v7.0.1'
         - 'archestra-ai/.github@v1.32.0'
+        - 'archestra-ai/.github@v1.47.0'
         - 'google-github-actions/get-secretmanager-secrets@v3.0.0'
-        - 'google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db'
     '.github/workflows/sync-terraform-provider.yml':
         - 'actions/checkout@v7.0.1'
         - 'archestra-ai/.github@7cf2603035c4049f674ce8b63bbf9a275c3dfde2'
-        - 'archestra-ai/.github@v1.32.0'
+        - 'archestra-ai/.github@v1.47.0'
         - 'google-github-actions/get-secretmanager-secrets@bc9c54b29fdffb8a47776820a7d26e77b379d262'
-        - 'google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db'
     '.github/workflows/toggle-release-freeze.yml':
         - 'actions/checkout@v7.0.1'
         - 'archestra-ai/.github@7cf2603035c4049f674ce8b63bbf9a275c3dfde2'
@@ -215,9 +214,8 @@ workflows:
     '.github/workflows/vex-triage.yml':
         - 'actions/checkout@v7.0.1'
         - 'archestra-ai/.github@7cf2603035c4049f674ce8b63bbf9a275c3dfde2'
-        - 'archestra-ai/.github@v1.32.0'
+        - 'archestra-ai/.github@v1.47.0'
         - 'google-github-actions/get-secretmanager-secrets@bc9c54b29fdffb8a47776820a7d26e77b379d262'
-        - 'google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db'
     '.github/workflows/warm-e2e-image-caches.yml':
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
@@ -343,6 +341,13 @@ dependencies:
         repo_id: 1192166927
         uses:
             - 'actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e'
+    'archestra-ai/.github@v1.47.0':
+        ref: 'v1.47.0'
+        commit: 'sha1-6826d30b2643fbbb0debf2a10ed009ff728c7989'
+        owner_id: 216022683
+        repo_id: 1192166927
+        uses:
+            - 'archestra-ai/.github@7cf2603035c4049f674ce8b63bbf9a275c3dfde2'
     'astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d':
         ref: 'v10.4.0'
         commit: 'sha1-1db35dd8eee11c5894872e0b383ae6c406cf738d'

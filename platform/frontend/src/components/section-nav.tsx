@@ -30,13 +30,6 @@ export type SectionNavItem = {
    * say) loads only on that section's pages.
    */
   subnav?: ReactNode;
-  /**
-   * The names of those pages, by path, for the one-button picker that says
-   * which page is open. A page not listed here is named after its URL
-   * segment, which reads well for a word ("runtimes" → "Runtimes") and badly
-   * for a product name ("ms-teams" → "Ms Teams").
-   */
-  pageLabels?: Readonly<Record<string, string>>;
 };
 
 /**
@@ -115,16 +108,15 @@ export function SectionSubnavLink({
     <Link
       href={href}
       aria-current={active ? "page" : undefined}
-      title={label}
       className={cn(
-        "flex min-w-0 items-center gap-2 whitespace-nowrap rounded-md py-1.5 pr-3 pl-9 text-sm transition-colors [&>svg]:shrink-0",
+        "flex items-center gap-2 whitespace-nowrap rounded-md py-1.5 pr-3 pl-9 text-sm transition-colors",
         active
           ? "bg-accent font-medium text-accent-foreground"
           : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
       )}
     >
       {icon}
-      <span className="min-w-0 flex-1 truncate">{label}</span>
+      <span className="flex-1">{label}</span>
       {badge}
       {status && (
         <span
@@ -166,9 +158,7 @@ function SectionPicker({
   const active = items.find((item) => item.href === activeHref);
   const ActiveIcon = active?.Icon;
   const subPage =
-    pathname && pathname !== activeHref
-      ? (active?.pageLabels?.[pathname] ?? subPageLabel(pathname))
-      : null;
+    pathname && pathname !== activeHref ? subPageLabel(pathname) : null;
 
   const onOpenChange = (next: boolean) => {
     setOpen(next);

@@ -182,11 +182,16 @@ class BackportTests(unittest.TestCase):
         self.assertEqual(self.bot.agent_requests, [{
             "pull_request": 42, "target": "release/1.3", "commit": self.pr["merge_commit_sha"],
             "merge_commit": False, "comment_id": 1}])
+        # The comment says the agent is starting, not to resolve it by hand.
+        self.assertIn("Starting the Backport Fixer agent", self.bot.comments[0]["body"])
+        self.assertNotIn("Resolve it manually", self.bot.comments[0]["body"])
         # backport-fixer.py claims the comment once the run starts; later scans
         # leave the agent's progress alone and request no second run.
         claimed = self.bot.comments[0]["body"].replace("\n", f"\n{backport.AGENT_MARKER}\n", 1)
         self.bot.comments[0]["body"] = claimed
         self.bot.agent_requests = []
+        # Agent-owned requests are skipped before any cherry-pick.
+        self.bot.create_branch = lambda **_: self.fail("cherry-picked a request the agent owns")
         self.bot.poll()
         self.bot.run(42)
         self.assertEqual(self.bot.agent_requests, [])
@@ -208,7 +213,27 @@ class BackportTests(unittest.TestCase):
         self.diverge_stable()
         self.bot.poll()
         self.assertEqual(self.bot.agent_requests, [])
-        self.assertIn("conflicts", self.bot.comments[0]["body"])
+        self.assertIn("Resolve it manually", self.bot.comments[0]["body"])
+
+    def test_conflict_over_the_agent_cap_asks_for_manual_action(self):
+        self.diverge_stable()
+        self.bot.agent_enabled = True
+        self.bot.agent_requests = [{}] * backport.MAX_AGENT_REQUESTS
+        self.bot.run(42)
+        self.assertEqual(len(self.bot.agent_requests), backport.MAX_AGENT_REQUESTS)
+        self.assertIn("Resolve it manually", self.bot.comments[0]["body"])
+
+    def test_pr_merged_after_the_runs_fetch_is_still_backported(self):
+        # The default branch is fetched once per run; a PR merged later in a
+        # long scan is not on the fetched ref yet.
+        stale = self.git("rev-parse", "origin/main")
+        self.bot.default_branch = "main"
+        (self.repo / "other.txt").write_text("fixed\n")
+        self.pr["merge_commit_sha"] = self.commit("fix: correct other feature")
+        self.git("push", "origin", "main")
+        self.git("update-ref", "refs/remotes/origin/main", stale)
+        self.bot.run(42)
+        self.assertEqual(len(self.bot.pulls), 1)
 
     def test_schema_changes_are_not_automatically_backported(self):
         schema = self.repo / "platform/backend/src/database/migrations/0001_change.sql"

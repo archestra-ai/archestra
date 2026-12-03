@@ -134,7 +134,7 @@ jobs:
       id-token: write # Read the #alerts bot token from Secret Manager.
     steps:
       - name: Authenticate to read the bot token
-        uses: archestra-ai/.github/actions/google-auth@v1.32.0
+        uses: archestra-ai/.github/actions/google-auth@v1.45.6
         with:
           service_account: ${{ vars.CI_ALERTS_SECRETS_SERVICE_ACCOUNT }}
           workload_identity_provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}

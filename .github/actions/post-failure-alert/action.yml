@@ -43,7 +43,7 @@ runs:
   using: composite
   steps:
     - name: Authenticate to read the alerting webhook
-      uses: archestra-ai/.github/actions/google-auth@7cf2603035c4049f674ce8b63bbf9a275c3dfde2 # v1.32.0
+      uses: archestra-ai/.github/actions/google-auth@5d582b118a90dd135c286054def7f961a90aadf8 # v1.45.6
       with:
         service_account: ${{ inputs.service-account }}
         workload_identity_provider: ${{ inputs.workload-identity-provider }}

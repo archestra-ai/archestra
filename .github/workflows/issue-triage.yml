@@ -10,12 +10,19 @@ run-name: "Triage issue #${{ github.event.issue.number || inputs.issue_number }}
 # line's backport label when that line has the bug too. Neither agent merges:
 # a person reviews every change.
 #
+# An issue that asks to add an MCP server to the catalog is closed as not
+# planned, without a comment, and the agent is not started for it: Archestra
+# does not take catalog submissions through issues. Only its title is matched
+# (.github/scripts/issue-catalog-request.py); a request the match misses still
+# reaches the agent, which reports it in #approvals.
+#
 # Anyone can open an issue, so nothing an issue says reaches this job or the
 # agent's instructions: the job passes the issue's number, and the agent reads
 # the issue itself, as data. An issues event runs main's copy of this file.
 #
-# The job holds no Archestra API key and no GitHub credential beyond reading
-# this repository and its issues. It trades its GitHub OIDC token for a
+# The start job holds no Archestra API key and no GitHub credential beyond
+# reading this repository and its issues; only the screen job, which starts
+# nothing, may close an issue. The start job trades its GitHub OIDC token for a
 # one-hour token of an Archestra service account that can only run those
 # agents (workload identity federation). The agents' own GitHub App token
 # never leaves Archestra.
@@ -43,13 +50,51 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Closes a request to add an MCP server to the catalog, matched on the
+  # title alone, so nothing starts for it. A dispatch is a person asking for a
+  # triage, so it skips this job. Issues that bots open are not reports.
+  screen:
+    name: Close MCP catalog requests
+    if: >-
+      github.repository == 'archestra-ai/archestra' && github.ref == 'refs/heads/main' &&
+      github.event_name == 'issues' && github.event.issue.user.type != 'Bot'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read # Check out the script.
+      issues: write # Close the issue.
+    outputs:
+      closed: ${{ steps.close.outputs.closed }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      # The title reaches the script through the environment, as data, and is
+      # only matched.
+      - name: Close the issue if it is an MCP catalog request
+        id: close
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+        run: python3 .github/scripts/issue-catalog-request.py
+
   start:
     name: Start the Issue Triage agent
+    needs: [screen]
     # The Archestra service account and the Google account trust this file on
     # main only; any other ref would be refused at sign-in. Issues that bots
     # open (Renovate's dashboard, release tooling) are not reports. Until the
-    # agent's repository variable is set, the job skips quietly.
+    # agent's repository variable is set, the job skips quietly. It runs after
+    # the screen job unless that job closed the issue, and also when the
+    # screen job was skipped (a dispatch) or failed, so a failure there leaves
+    # the issue triaged, not lost.
     if: >-
+      !cancelled() && needs.screen.outputs.closed != 'true' &&
       github.repository == 'archestra-ai/archestra' && github.ref == 'refs/heads/main' &&
       vars.ISSUE_TRIAGE_AGENT_ID != '' && !inputs.test_alert &&
       (github.event_name != 'issues' || github.event.issue.user.type != 'Bot')
@@ -93,10 +138,12 @@ jobs:
 
   # A failure here means no agent run started, so the Grafana runtime alerts
   # (archestra-ai/infra services/runtime-alert-context) never see it.
+  # A failure to close a catalog request still lets the triage start, but is
+  # reported too.
   notify:
     name: Report a failure to start
-    needs: [start]
-    if: ${{ always() && github.repository == 'archestra-ai/archestra' && github.ref == 'refs/heads/main' && (needs.start.result == 'failure' || inputs.test_alert) }}
+    needs: [screen, start]
+    if: ${{ always() && github.repository == 'archestra-ai/archestra' && github.ref == 'refs/heads/main' && (needs.start.result == 'failure' || needs.screen.result == 'failure' || inputs.test_alert) }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
@@ -106,7 +153,7 @@ jobs:
       - name: Post to #alerts
         uses: $/.github/actions/post-failure-alert
         with:
-          summary: "Issue Triage did not start for issue #${{ github.event.issue.number || inputs.issue_number }}, so it was not triaged."
+          summary: "${{ needs.start.result != 'failure' && needs.screen.result == 'failure' && format('Issue Triage could not check whether issue #{0} is an MCP catalog request, so it was triaged instead of closed.', github.event.issue.number) || format('Issue Triage did not start for issue #{0}, so it was not triaged.', github.event.issue.number || inputs.issue_number) }}"
           test: ${{ inputs.test_alert || 'false' }}
           service-account: ${{ vars.CI_ALERTS_SECRETS_SERVICE_ACCOUNT }}
           workload-identity-provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}

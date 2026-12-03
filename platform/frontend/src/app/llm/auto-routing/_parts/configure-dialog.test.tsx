@@ -267,6 +267,41 @@ describe("ConfigureAutoRoutingDialog", () => {
     expect(created).toEqual([]);
   });
 
+  it("offers the default Jev model on a Jev key before its models are synced", async () => {
+    const jevKey = {
+      id: "00000000-0000-4000-8000-000000000503",
+      name: "Jev key",
+    };
+    server.use(
+      http.get(`${API_ORIGIN}/api/auto-routing/state`, () =>
+        HttpResponse.json({
+          ...state,
+          decisionProviders: [{ provider: "jev", apiKeys: [jevKey] }],
+        }),
+      ),
+      http.get(`${API_ORIGIN}/api/llm-provider-api-keys`, () =>
+        HttpResponse.json([
+          { ...KEY, provider: "anthropic", scope: "org" },
+          { ...jevKey, provider: "jev", scope: "org" },
+        ]),
+      ),
+    );
+    const user = userEvent.setup();
+    renderDialog(
+      {
+        ...autoRouter,
+        decisionModel: { apiKeyId: jevKey.id, model: "jev-1.13.0" },
+      },
+      [],
+    );
+
+    await user.click(await decisionModelSelect());
+
+    expect(
+      await screen.findByRole("option", { name: /jev-1\.13\.0/ }),
+    ).toBeInTheDocument();
+  });
+
   it("offers only the decision models of the decision key", async () => {
     const user = userEvent.setup();
     renderDialog(

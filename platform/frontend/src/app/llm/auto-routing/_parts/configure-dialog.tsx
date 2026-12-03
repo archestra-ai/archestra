@@ -515,8 +515,22 @@ function useDecisionOptions(state: AutoRoutingState, savedKeyId: string) {
         ]);
       }
     }
+    // Jev's catalog is fixed, so a Jev key offers its default model before
+    // its first sync, as the backend accepts.
+    for (const key of allKeys) {
+      if (key.provider === "jev" && !byKey.has(key.id)) {
+        byKey.set(key.id, [
+          {
+            value: state.defaultDecisionModel,
+            model: state.defaultDecisionModel,
+            modelId: state.defaultDecisionModel,
+            provider: "jev",
+          },
+        ]);
+      }
+    }
     return byKey;
-  }, [models]);
+  }, [models, allKeys, state.defaultDecisionModel]);
   const keys = useMemo(() => {
     const offered = new Set(
       state.decisionProviders.flatMap((provider) =>

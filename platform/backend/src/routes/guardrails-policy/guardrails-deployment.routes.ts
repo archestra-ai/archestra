@@ -38,6 +38,9 @@ const status = z.object({
   ),
   annotatorModelId: z.string().uuid().nullable(),
   annotatorLlmApiKeyId: z.string().uuid().nullable(),
+  /** Both null: approval cards show no review summary. */
+  reviewSummaryModelId: z.string().uuid().nullable(),
+  reviewSummaryLlmApiKeyId: z.string().uuid().nullable(),
   featureEnabled: z.boolean(),
   active: z.boolean(),
 });
@@ -72,6 +75,8 @@ const routes: FastifyPluginAsyncZod = async (app) => {
             unapprovableBlockMode: UnapprovableBlockModeSchema.optional(),
             annotatorModelId: z.string().uuid().nullable().optional(),
             annotatorLlmApiKeyId: z.string().uuid().nullable().optional(),
+            reviewSummaryModelId: z.string().uuid().nullable().optional(),
+            reviewSummaryLlmApiKeyId: z.string().uuid().nullable().optional(),
           })
           .refine(
             (body) => Object.values(body).some((value) => value !== undefined),

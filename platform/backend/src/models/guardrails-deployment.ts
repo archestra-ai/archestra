@@ -28,6 +28,8 @@ class GuardrailsDeploymentModel {
         unapprovableBlockMode: "refuse" as const,
         annotatorModelId: null,
         annotatorLlmApiKeyId: null,
+        reviewSummaryModelId: null,
+        reviewSummaryLlmApiKeyId: null,
       }
     );
   }

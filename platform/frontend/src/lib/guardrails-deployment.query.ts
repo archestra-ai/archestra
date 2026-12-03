@@ -120,6 +120,24 @@ export function useUpdateAnnotatorModel() {
   );
 }
 
+/** The model and key that write review summaries on approval cards; both null turns summaries off. */
+export function useUpdateReviewSummaryModel() {
+  return useUpdateDeployment(
+    (
+      selection: Pick<
+        Deployment,
+        "reviewSummaryModelId" | "reviewSummaryLlmApiKeyId"
+      >,
+    ) => selection,
+    {
+      successToast: (saved) =>
+        saved.reviewSummaryModelId
+          ? "Review summary model saved"
+          : "Review summaries turned off",
+    },
+  );
+}
+
 // ===
 
 function mutationKeyOf(setting: GatedSetting) {

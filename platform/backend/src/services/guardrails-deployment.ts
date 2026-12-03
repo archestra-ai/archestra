@@ -70,6 +70,8 @@ export async function getGuardrailsDeploymentFromSnapshot(
     environmentOverrides: pinnedSettings(),
     annotatorModelId: row.annotatorModelId,
     annotatorLlmApiKeyId: row.annotatorLlmApiKeyId,
+    reviewSummaryModelId: row.reviewSummaryModelId,
+    reviewSummaryLlmApiKeyId: row.reviewSummaryLlmApiKeyId,
     featureEnabled: enterpriseTier.isOpenappaActive(),
     active: enterpriseTier.isOpenappaActive() && mode !== "off",
   };
@@ -145,10 +147,21 @@ export async function setGuardrailsDeployment(
     update.annotatorModelId !== undefined ||
     update.annotatorLlmApiKeyId !== undefined
   )
-    await assertAnnotatorModelSelection({
+    await assertModelSelection({
+      label: "annotator",
       organizationId: actor?.organizationId,
       modelId: update.annotatorModelId ?? null,
       apiKeyId: update.annotatorLlmApiKeyId ?? null,
+    });
+  if (
+    update.reviewSummaryModelId !== undefined ||
+    update.reviewSummaryLlmApiKeyId !== undefined
+  )
+    await assertModelSelection({
+      label: "review summary",
+      organizationId: actor?.organizationId,
+      modelId: update.reviewSummaryModelId ?? null,
+      apiKeyId: update.reviewSummaryLlmApiKeyId ?? null,
     });
   for (const { setting, variable } of pinnedSettings()) {
     if (update[setting] !== undefined)
@@ -381,6 +394,8 @@ function deploymentSettings(
     unapprovableBlockMode: deployment.unapprovableBlockMode,
     annotatorModelId: deployment.annotatorModelId,
     annotatorLlmApiKeyId: deployment.annotatorLlmApiKeyId,
+    reviewSummaryModelId: deployment.reviewSummaryModelId,
+    reviewSummaryLlmApiKeyId: deployment.reviewSummaryLlmApiKeyId,
   };
 }
 
@@ -499,21 +514,22 @@ export async function turnOnForFirstPolicy(params: {
 // ===
 
 /**
- * The annotator model and its key are a pair: both set, the key the
- * organization's and the model one it serves, or both null for the
- * organization's default model.
+ * A model setting's model and key are a pair: both set, the key the
+ * organization's and the model one it serves, or both null (the annotator
+ * then uses the organization's default model; review summaries are off).
  */
-async function assertAnnotatorModelSelection(params: {
+async function assertModelSelection(params: {
+  label: "annotator" | "review summary";
   organizationId: string | undefined;
   modelId: string | null;
   apiKeyId: string | null;
 }): Promise<void> {
-  const { organizationId, modelId, apiKeyId } = params;
+  const { label, organizationId, modelId, apiKeyId } = params;
   if (!modelId && !apiKeyId) return;
   if (!modelId || !apiKeyId)
     throw new ApiError(
       400,
-      "The annotator model and API key must be set together",
+      `The ${label} model and API key must be set together`,
     );
   const apiKey = await LlmProviderApiKeyModel.findById(apiKeyId);
   if (!apiKey || apiKey.organizationId !== organizationId)
@@ -522,7 +538,7 @@ async function assertAnnotatorModelSelection(params: {
     await LlmProviderApiKeyModelLinkModel.getModelsForApiKeyIds([apiKey.id])
   ).some(({ model }) => model.id === modelId);
   if (!linked)
-    throw new ApiError(400, "The annotator model and API key must be linked");
+    throw new ApiError(400, `The ${label} model and API key must be linked`);
 }
 
 async function assertPoliciesOpen() {

@@ -746,6 +746,29 @@ async function seedTestMcpServer(): Promise<void> {
 }
 
 /**
+ * Logs one warning per deprecated environment variable group that is set.
+ * Both groups are removed in 1.6.0.
+ */
+function warnDeprecatedEnvVars(): void {
+  const chatApiKeyEnvVars = getDeprecatedChatApiKeyEnvVars();
+  if (chatApiKeyEnvVars.length > 0) {
+    logger.warn(
+      { envVars: chatApiKeyEnvVars },
+      "ARCHESTRA_CHAT_<PROVIDER>_API_KEY environment variables are deprecated and will be removed in 1.6.0. " +
+        "Keys already created from them stay on the Model Providers page and keep working. " +
+        "Before upgrading to 1.6.0, check that each provider has a key on the Model Providers page " +
+        "(or in the archestra_model_provider Terraform resource), then remove these variables.",
+    );
+  }
+  if (config.openappa.reviewSummary) {
+    logger.warn(
+      "ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_PROVIDER and ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_MODEL are deprecated and will be removed in 1.6.0. " +
+        "Pick the review summary model in Guardrails settings instead; once picked, it replaces these variables.",
+    );
+  }
+}
+
+/**
  * Seeds chat API keys from environment variables.
  * For each provider with ARCHESTRA_CHAT_<PROVIDER>_API_KEY set, creates an org-wide API key
  * and syncs models from the provider.
@@ -1218,6 +1241,7 @@ export async function seedRequiredStartingData(): Promise<void> {
   await PlaywrightRuntimeModel.reconcileAll();
   await seedTestMcpServer();
   await migrateTeamTokensToServiceAccounts();
+  warnDeprecatedEnvVars();
   await seedChatApiKeysFromEnv();
   // Ensure all existing members have a personal default chat agent
   await ensureExistingUsersHavePersonalChatAgents();

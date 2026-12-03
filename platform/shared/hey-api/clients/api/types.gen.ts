@@ -68097,6 +68097,8 @@ export type GetGuardrailsDeploymentResponses = {
         }>;
         annotatorModelId: string | null;
         annotatorLlmApiKeyId: string | null;
+        reviewSummaryModelId: string | null;
+        reviewSummaryLlmApiKeyId: string | null;
         featureEnabled: boolean;
         active: boolean;
     };
@@ -68116,6 +68118,8 @@ export type UpdateGuardrailsDeploymentData = {
         unapprovableBlockMode?: 'refuse' | 'allow';
         annotatorModelId?: string | null;
         annotatorLlmApiKeyId?: string | null;
+        reviewSummaryModelId?: string | null;
+        reviewSummaryLlmApiKeyId?: string | null;
     };
     path?: never;
     query?: never;
@@ -68209,6 +68213,8 @@ export type UpdateGuardrailsDeploymentResponses = {
         }>;
         annotatorModelId: string | null;
         annotatorLlmApiKeyId: string | null;
+        reviewSummaryModelId: string | null;
+        reviewSummaryLlmApiKeyId: string | null;
         featureEnabled: boolean;
         active: boolean;
         warnings: Array<string>;

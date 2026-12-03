@@ -48,6 +48,7 @@ import type {
   UpdateAgentTool,
 } from "@/types";
 import { ApiError } from "@/types";
+import { isUniqueConstraintError } from "@/utils/db";
 import AgentTeamModel from "./agent-team";
 import AgentVersionModel from "./agent-version";
 import McpServerUserModel from "./mcp-server-user";
@@ -1001,17 +1002,21 @@ class AgentToolModel {
     const normalizedMode = normalizeCredentialResolutionMode({
       credentialResolutionMode,
     });
+    const findExisting = async () => {
+      const [row] = await db
+        .select()
+        .from(schema.agentToolsTable)
+        .where(
+          and(
+            eq(schema.agentToolsTable.agentId, agentId),
+            eq(schema.agentToolsTable.toolId, toolId),
+          ),
+        )
+        .limit(1);
+      return row;
+    };
     // Check if assignment already exists
-    const [existing] = await db
-      .select()
-      .from(schema.agentToolsTable)
-      .where(
-        and(
-          eq(schema.agentToolsTable.agentId, agentId),
-          eq(schema.agentToolsTable.toolId, toolId),
-        ),
-      )
-      .limit(1);
+    let existing = await findExisting();
 
     if (!existing) {
       // Create new assignment
@@ -1025,8 +1030,20 @@ class AgentToolModel {
 
       options.credentialResolutionMode = normalizedMode;
 
-      await AgentToolModel.create(agentId, toolId, options);
-      return { status: "created" };
+      try {
+        await AgentToolModel.create(agentId, toolId, options);
+        return { status: "created" };
+      } catch (error) {
+        // Another request created the same assignment after the read above:
+        // continue with its row, as if it had existed before.
+        if (
+          !isUniqueConstraintError(error, "agent_tools_agent_id_tool_id_unique")
+        ) {
+          throw error;
+        }
+        existing = await findExisting();
+        if (!existing) throw error;
+      }
     }
 
     // Check if credentials need updating

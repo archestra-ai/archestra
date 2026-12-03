@@ -40,6 +40,7 @@ import {
   UpdateTeamBodySchema,
   UpdateTeamMemberBodySchema,
 } from "@/types";
+import { isUniqueConstraintError } from "@/utils/db";
 import { BulkDeleteBodySchema, BulkOutcomeSchema, runBulk } from "./bulk-route";
 
 /** A query string "true" or "false" read as a boolean. */
@@ -560,7 +561,21 @@ const teamRoutes: FastifyPluginAsyncZod = async (fastify) => {
         organizationId,
         userId: user.id,
       });
-      const member = await TeamModel.addMember(id, userId, role);
+      let member: Awaited<ReturnType<typeof TeamModel.addMember>>;
+      try {
+        member = await TeamModel.addMember(id, userId, role);
+      } catch (error) {
+        // Another request added the same member after the check above.
+        if (
+          isUniqueConstraintError(
+            error,
+            "team_member_team_id_user_id_unique_idx",
+          )
+        ) {
+          throw new ApiError(409, "User is already a member of this team");
+        }
+        throw error;
+      }
 
       return reply.send(member);
     },
@@ -856,12 +871,26 @@ const teamRoutes: FastifyPluginAsyncZod = async (fastify) => {
         throw new ApiError(409, "This group is already linked to this team");
       }
 
-      const externalGroup = await TeamModel.addExternalGroup({
-        teamId: id,
-        groupIdentifier: normalizedGroupIdentifier,
-        identityProviderId,
-        role,
-      });
+      let externalGroup: Awaited<ReturnType<typeof TeamModel.addExternalGroup>>;
+      try {
+        externalGroup = await TeamModel.addExternalGroup({
+          teamId: id,
+          groupIdentifier: normalizedGroupIdentifier,
+          identityProviderId,
+          role,
+        });
+      } catch (error) {
+        // Another request linked the same group after the check above.
+        if (
+          isUniqueConstraintError(
+            error,
+            "team_external_group_team_provider_group_unique",
+          )
+        ) {
+          throw new ApiError(409, "This group is already linked to this team");
+        }
+        throw error;
+      }
 
       return reply.send(externalGroup);
     },

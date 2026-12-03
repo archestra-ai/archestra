@@ -1,16 +1,20 @@
 import {
+  createCipheriv,
   createHash,
   createPublicKey,
   constants as cryptoConstants,
+  encapsulate,
+  hkdfSync,
   type KeyObject,
   publicEncrypt,
+  randomBytes,
 } from "node:crypto";
 import config from "@/config";
 import type { EncryptedChatEscrowBlob } from "@/types";
 
 /**
  * Key escrow for encrypted chats: at conversation creation the browser-held
- * DEK is wrapped to an operator-configured RSA public key
+ * DEK is wrapped to an operator-configured public key
  * (ARCHESTRA_ENCRYPTED_CHAT_ESCROW_PUBLIC_KEY) whose private half is held
  * offline by the customer's security team. Recovering content is an explicit
  * break-glass procedure, not something the platform can do alone.
@@ -27,6 +31,17 @@ import type { EncryptedChatEscrowBlob } from "@/types";
  * and opens neither. There is deliberately no choice of where it goes — a
  * second location would guard only against compromise of the offline private
  * key, at the cost of a store the platform cannot read back to verify.
+ *
+ * Two key types are accepted, and the blob version follows the key:
+ * - RSA (>= 2048 bits) → v1, RSA-OAEP-256. A database copied today could be
+ *   opened by a future quantum computer ("harvest now, decrypt later").
+ * - ML-KEM-1024 (CNSA 2.0) → v2, quantum-resistant. Recovery, given the
+ *   offline ML-KEM-1024 private key:
+ *     sharedKey = ML-KEM-1024.Decapsulate(privateKey, kemCiphertext)
+ *     kek = HKDF-SHA-384(ikm = sharedKey, salt = empty,
+ *                        info = ESCROW_V2_HKDF_INFO_PREFIX + escrowKeyFingerprint,
+ *                        length = 32)
+ *     dek = AES-256-GCM.Decrypt(kek, iv, wrappedDek, tag, aad = none)
  */
 
 /**
@@ -40,19 +55,19 @@ export function isEncryptedChatEscrowConfigured(): boolean {
 /**
  * Boot-time validation, mirroring the content-encryption guard's posture: an
  * operator who configured escrow must never silently run with it ignored
- * because of a bad PEM or an undersized key.
+ * because of a bad PEM, an undersized key, or an unsupported key type.
  */
 export function verifyEncryptedChatConfig(): void {
   const pem = config.encryptedChat.escrowPublicKey;
   if (!pem) return;
-  // Throws with the parse/size problem named.
+  // Throws with the parse/size/type problem named.
   loadEscrowKey(pem);
 }
 
 /**
- * Wrap a DEK to the escrow public key. RSA-OAEP with an EXPLICIT sha256 —
- * Node's default OAEP hash is SHA-1. The blob is versioned so the offline
- * recovery procedure is unambiguous.
+ * Wrap a DEK to the escrow public key. The blob is versioned so the offline
+ * recovery procedure is unambiguous; see the module comment for both
+ * contracts.
  * @public — exported so tests can pin the exact offline recovery contract
  */
 export function wrapEncryptedChatDek(dek: Buffer): EncryptedChatEscrowBlob {
@@ -63,6 +78,29 @@ export function wrapEncryptedChatDek(dek: Buffer): EncryptedChatEscrowBlob {
         "enablement gating",
     );
   }
+  const fingerprint = escrowKeyFingerprint(key);
+  if (key.asymmetricKeyType === "ml-kem-1024") {
+    return wrapWithMlKem(key, fingerprint, dek);
+  }
+  return wrapWithRsaOaep(key, fingerprint, dek);
+}
+
+/**
+ * HKDF `info` prefix for v2 blobs; the escrow key fingerprint is appended.
+ * @public — part of the offline recovery contract, pinned by tests
+ */
+export const ESCROW_V2_HKDF_INFO_PREFIX = "archestra encrypted-chat escrow v2 ";
+
+// === Internal ===
+
+const MIN_ESCROW_MODULUS_BITS = 2048;
+
+function wrapWithRsaOaep(
+  key: KeyObject,
+  fingerprint: string,
+  dek: Buffer,
+): EncryptedChatEscrowBlob {
+  // EXPLICIT sha256 — Node's default OAEP hash is SHA-1.
   const wrapped = publicEncrypt(
     {
       key,
@@ -74,14 +112,39 @@ export function wrapEncryptedChatDek(dek: Buffer): EncryptedChatEscrowBlob {
   return {
     v: 1,
     alg: "RSA-OAEP-256",
-    escrowKeyFingerprint: escrowKeyFingerprint(key),
+    escrowKeyFingerprint: fingerprint,
     wrappedDek: wrapped.toString("base64"),
   };
 }
 
-// === Internal ===
-
-const MIN_ESCROW_MODULUS_BITS = 2048;
+function wrapWithMlKem(
+  key: KeyObject,
+  fingerprint: string,
+  dek: Buffer,
+): EncryptedChatEscrowBlob {
+  const { sharedKey, ciphertext } = encapsulate(key);
+  const kek = Buffer.from(
+    hkdfSync(
+      "sha384",
+      sharedKey,
+      Buffer.alloc(0),
+      ESCROW_V2_HKDF_INFO_PREFIX + fingerprint,
+      32,
+    ),
+  );
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", kek, iv);
+  const wrapped = Buffer.concat([cipher.update(dek), cipher.final()]);
+  return {
+    v: 2,
+    alg: "ML-KEM-1024+HKDF-SHA384+A256GCM",
+    escrowKeyFingerprint: fingerprint,
+    kemCiphertext: ciphertext.toString("base64"),
+    iv: iv.toString("base64"),
+    wrappedDek: wrapped.toString("base64"),
+    tag: cipher.getAuthTag().toString("base64"),
+  };
+}
 
 /**
  * Parses the configured PEM once and re-parses only when it changes. Keyed on
@@ -120,10 +183,11 @@ function loadEscrowKey(pem: string): KeyObject {
     ? pem.replace(/\\n/g, "\n")
     : Buffer.from(pem, "base64").toString("utf8");
   const key = createPublicKey(normalized);
+  if (key.asymmetricKeyType === "ml-kem-1024") return key;
   if (key.asymmetricKeyType !== "rsa") {
     throw new Error(
-      "ARCHESTRA_ENCRYPTED_CHAT_ESCROW_PUBLIC_KEY must be an RSA public key " +
-        `(got ${key.asymmetricKeyType})`,
+      "ARCHESTRA_ENCRYPTED_CHAT_ESCROW_PUBLIC_KEY must be an RSA or ML-KEM-1024 " +
+        `public key (got ${key.asymmetricKeyType})`,
     );
   }
   const modulusBits = key.asymmetricKeyDetails?.modulusLength ?? 0;

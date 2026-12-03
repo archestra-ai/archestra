@@ -12,6 +12,7 @@ import {
   ModelModel,
   SecretModel,
 } from "@/models";
+import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import { AppaClaudeCodeAdapter } from "@/proxy/plugins/appa-plugin-archestra/adapters/claude-code";
 import {
   accessGrants,
@@ -57,8 +58,8 @@ function provisionSummaryModel(
   (config.chat.openai as { apiKey?: string }).apiKey = "test-summary-key";
 }
 
-/** A configured organization default, to prove it is never used. */
-async function provisionOrgDefaultModel(organizationId: string) {
+/** An organization-wide OpenAI key with one linked model. */
+async function provisionKeyWithModel(organizationId: string) {
   const secret = await SecretModel.create({
     name: "openai",
     secret: { apiKey: "openai-key" },
@@ -87,9 +88,24 @@ async function provisionOrgDefaultModel(organizationId: string) {
     lastSyncedAt: new Date(),
   });
   await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(key.id, [model.id]);
+  return { keyId: key.id, modelId: model.id };
+}
+
+/** The model and key picked in Guardrails settings. */
+async function pickSummaryModelInSettings(organizationId: string) {
+  const { keyId, modelId } = await provisionKeyWithModel(organizationId);
+  await GuardrailsDeploymentModel.set({
+    reviewSummaryModelId: modelId,
+    reviewSummaryLlmApiKeyId: keyId,
+  });
+}
+
+/** A configured organization default, to prove it is never used. */
+async function provisionOrgDefaultModel(organizationId: string) {
+  const { keyId, modelId } = await provisionKeyWithModel(organizationId);
   await db
     .update(schema.organizationsTable)
-    .set({ defaultModelId: model.id, defaultLlmApiKeyId: key.id })
+    .set({ defaultModelId: modelId, defaultLlmApiKeyId: keyId })
     .where(eq(schema.organizationsTable.id, organizationId));
 }
 
@@ -137,7 +153,11 @@ describe("summarizeHitlReview", () => {
     });
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await GuardrailsDeploymentModel.set({
+      reviewSummaryModelId: null,
+      reviewSummaryLlmApiKeyId: null,
+    });
     // Disabled is an omitted key, not an undefined one; restore that shape.
     if (savedSummaryConfig === undefined) delete config.openappa.reviewSummary;
     else config.openappa.reviewSummary = savedSummaryConfig;
@@ -477,6 +497,37 @@ describe("summarizeHitlReview", () => {
   test("skips the model without explicit summary config, even with an organization default", async () => {
     // The organization default is fully configured and must not be used.
     await provisionOrgDefaultModel(organizationId);
+    answer(SUMMARY);
+    expect(
+      await summarizeHitlReview({ session: session(), review: proseReview() }),
+    ).toBeUndefined();
+    expect(mockGenerateText).not.toHaveBeenCalled();
+  });
+
+  test("uses the model and key picked in Guardrails settings", async () => {
+    await pickSummaryModelInSettings(organizationId);
+    answer(SUMMARY);
+    expect(
+      await summarizeHitlReview({ session: session(), review: proseReview() }),
+    ).toBe(SUMMARY);
+    expect(mockGenerateText).toHaveBeenCalledTimes(1);
+  });
+
+  test("the Guardrails setting replaces the deprecated environment variables", async () => {
+    // The deprecated pair alone would produce no summary: its key is empty.
+    provisionSummaryModel();
+    (config.chat.openai as { apiKey?: string }).apiKey = "";
+    await pickSummaryModelInSettings(organizationId);
+    answer(SUMMARY);
+    expect(
+      await summarizeHitlReview({ session: session(), review: proseReview() }),
+    ).toBe(SUMMARY);
+  });
+
+  test("skips a Guardrails setting whose key belongs to another organization", async ({
+    makeOrganization,
+  }) => {
+    await pickSummaryModelInSettings((await makeOrganization()).id);
     answer(SUMMARY);
     expect(
       await summarizeHitlReview({ session: session(), review: proseReview() }),

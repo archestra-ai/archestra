@@ -1651,11 +1651,13 @@ The backend does not start when a window is set without an Enterprise license. E
   - A step that waits more than 30 seconds for a free connection fails.
 
 - **`ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_PROVIDER`** - Provider of the model that writes a short summary on each Guardrails approval request.
+  - Deprecated, and removed in v1.6.0. Pick the model in **Settings → Guardrails → Review summary model** instead. A model picked there is used over this variable. On startup, the pair is saved there when an organization-wide key for the provider serves the model. Remove both variables once the setting shows your model.
   - Default: unset (no summaries)
   - Values: a chat provider ID, such as `anthropic`, `openai`, or `kimi`. Its key must be set in that provider's `ARCHESTRA_CHAT_<PROVIDER>_API_KEY` variable. A key saved in **Settings** is not used.
   - Set it with [`ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_MODEL`](/docs/admin/deployment/configuration#ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_MODEL). Setting only one stops startup.
   - Summaries are limited to five per user and twenty per organization per minute. Past the limit, the review shows without a summary.
 
 - **`ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_MODEL`** - Model name for review summaries, served by [`ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_PROVIDER`](/docs/admin/deployment/configuration#ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_PROVIDER).
+  - Deprecated, and removed in v1.6.0, with [`ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_PROVIDER`](/docs/admin/deployment/configuration#ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_PROVIDER).
   - Default: unset (summaries disabled)
   - Must be set together with [`ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_PROVIDER`](/docs/admin/deployment/configuration#ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_PROVIDER); a partial value stops startup.

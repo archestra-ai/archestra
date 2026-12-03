@@ -32,6 +32,7 @@ import {
   useUpdateEnforcedMarks,
   useUpdateGuardrailsMode,
   useUpdatePersonApproval,
+  useUpdateReviewSummaryModel,
   useUpdateUnsupportedClientAction,
 } from "@/lib/guardrails-deployment.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
@@ -348,6 +349,142 @@ export function OpenAppaAnnotatorModelSetting() {
                 value={modelId}
                 onValueChange={(value) =>
                   save({ annotatorModelId: value, annotatorLlmApiKeyId: keyId })
+                }
+                options={modelItems}
+                placeholder={
+                  modelsLoading || isPlaceholderData
+                    ? "Loading models..."
+                    : "Select model..."
+                }
+                className="w-full"
+                disabled={disabled || modelsLoading || isPlaceholderData}
+              />
+            ) : null}
+          </div>
+        ) : (
+          <Skeleton className="h-9 w-80" />
+        )
+      }
+    />
+  );
+}
+
+/**
+ * The model and key that write a short summary above the arguments on an
+ * approval card. Off unless both are picked: a summary sends the call's
+ * arguments to the model, so it never falls back to the organization default.
+ */
+export function OpenAppaReviewSummaryModelSetting() {
+  const deployment = useGuardrailsDeployment({ poll: true });
+  const update = useUpdateReviewSummaryModel();
+  const { data: canManage } = useHasPermissions({
+    organizationSettings: ["update"],
+  });
+  const { data: apiKeys } = useAvailableLlmProviderApiKeys({
+    toastOnError: false,
+  });
+  const [keySelectorOpen, setKeySelectorOpen] = useState(false);
+  // A key picked here but not yet saved with a model; undefined follows the
+  // saved setting.
+  const [pendingKeyId, setPendingKeyId] = useState<string | null>();
+  const savedKeyId = deployment.data?.reviewSummaryLlmApiKeyId ?? null;
+  const keyId = pendingKeyId !== undefined ? pendingKeyId : savedKeyId;
+  const modelId =
+    pendingKeyId !== undefined
+      ? ""
+      : (deployment.data?.reviewSummaryModelId ?? "");
+  const {
+    data: models,
+    isPending: modelsLoading,
+    isPlaceholderData,
+  } = useLlmModels({ apiKeyId: keyId ?? undefined });
+  // Summaries are written for whoever reviews the call, so a personal
+  // subscription, which only its owner may use, is never offered.
+  const availableKeys = useMemo(
+    () =>
+      (apiKeys ?? []).filter(
+        (key) =>
+          providerSupportsChat(key.provider) && !isPersonalSubscription(key),
+      ),
+    [apiKeys],
+  );
+  const modelItems = useMemo(
+    () =>
+      !keyId || !models || isPlaceholderData
+        ? []
+        : models.map((model) => ({
+            value: model.dbId,
+            model: model.displayName ?? model.id,
+            modelId: model.id,
+            provider: model.provider,
+            isFree: model.isFree,
+            isBest: model.isBest,
+          })),
+    [keyId, models, isPlaceholderData],
+  );
+  const disabled =
+    !canManage || !deployment.data?.featureEnabled || update.isPending;
+  const save = (selection: {
+    reviewSummaryModelId: string | null;
+    reviewSummaryLlmApiKeyId: string | null;
+  }) =>
+    update.mutate(selection, {
+      onSuccess: () => setPendingKeyId(undefined),
+    });
+  return (
+    <SettingsBlock
+      id="review-summary-model"
+      title="Review summary model"
+      description={
+        <>
+          <span className="block">
+            Writes a short summary above the arguments of a tool call that waits
+            for approval, so the reviewer can see what it does without reading
+            the raw payload. The exact call stays on the card.
+          </span>
+          <span className="mt-2 block">
+            Off unless you pick a key and a model. The call's arguments are sent
+            to this model.
+          </span>
+        </>
+      }
+      control={
+        deployment.data ? (
+          <div className="flex w-full flex-col gap-2 sm:w-80">
+            <LlmProviderApiKeyDropdown
+              availableKeys={availableKeys}
+              selectedApiKeyId={keyId}
+              disabled={disabled}
+              open={keySelectorOpen}
+              onOpenChange={setKeySelectorOpen}
+              onSelectKey={(value) => {
+                setPendingKeyId(value === savedKeyId ? undefined : value);
+                setKeySelectorOpen(false);
+              }}
+              allOptionLabel="Off"
+              allOptionSelected={!keyId}
+              onSelectAllOption={() => {
+                setKeySelectorOpen(false);
+                if (savedKeyId)
+                  save({
+                    reviewSummaryModelId: null,
+                    reviewSummaryLlmApiKeyId: null,
+                  });
+                else setPendingKeyId(undefined);
+              }}
+              triggerVariant="select"
+              triggerAriaLabel="Review summary provider key"
+              triggerClassName="w-full"
+              popoverClassName="w-80"
+            />
+            {keyId ? (
+              <LlmModelSearchableSelect
+                value={modelId}
+                onValueChange={(value) =>
+                  save({
+                    reviewSummaryModelId: value,
+                    reviewSummaryLlmApiKeyId: keyId,
+                  })
                 }
                 options={modelItems}
                 placeholder={

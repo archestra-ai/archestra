@@ -17,6 +17,10 @@ A v1.4 values file renders with the v1.5 chart, but these keys need changes:
 - `archestra.imageVariant`: the chart runs `archestra/platform:<version>-slim`, which has no bundled PostgreSQL or quickstart tooling. If you mirror images, mirror the `-slim` tag. If you pin `archestra.imageTag` to a release before 1.5.0, set this to `""`: those releases have no `-slim` image.
 - `archestra.readOnlyRootFilesystem`: with `archestra.runAsNonRoot`, the platform containers' root filesystem is read-only by default. The chart mounts an `emptyDir` at `/tmp`, `/run/archestra`, `/app/data`, and `/home/archestra`. If you run a custom image or command that writes anywhere else, mount a volume at that path with `archestra.extraVolumes` and `archestra.extraVolumeMounts`, or set this value to `false`.
 
+## Environment Variables
+
+- [`ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_PROVIDER`](/docs/admin/deployment/configuration#ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_PROVIDER) and [`ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_MODEL`](/docs/admin/deployment/configuration#ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_MODEL): deprecated, and removed in v1.6. The review summary model is now picked in **Settings → Guardrails → Review summary model**. On its first start, v1.5 saves your pair there when an organization-wide key for that provider serves the model, and logs a warning either way. After the upgrade, check that the setting shows your model, or pick one, then remove both variables. While they are set, summaries stay on even if the setting is **Off**.
+
 ## Ports
 
 One server now answers the web app, the API, and the gateways on port 3000. v1.4 ran a separate web server on 3000 and served the API on 9000.

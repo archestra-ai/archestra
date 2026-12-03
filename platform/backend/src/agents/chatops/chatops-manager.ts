@@ -2745,8 +2745,11 @@ export class ChatOpsManager {
         // chatops has no interactive affordance, so one automatic retry
         // stands in for it. The retry re-runs the whole agent turn, exactly
         // like a user-clicked retry would.
+        // A pod that is shutting down refuses its own loopback calls once the
+        // drain window ends, so a retry here would fail the same way.
         if (
           provider.providerId === "jira" ||
+          this.stopping ||
           !isTransientProviderError(error)
         ) {
           throw error;
@@ -2825,6 +2828,27 @@ export class ChatOpsManager {
 
       // A half-streamed answer followed by an error reads as two replies.
       await replyStream.current?.abandon({ keepContent: false });
+
+      // The turn was cut short because this pod is shutting down, not because
+      // the request failed: say so, so the sender knows to send it again.
+      if (sendReply && this.stopping) {
+        await provider
+          .sendReply({
+            originalMessage: message,
+            text: CHATOPS_RESTARTED_MID_REPLY_TEXT,
+            conversationReference: message.metadata?.conversationReference,
+          })
+          .catch((replyError) => {
+            logger.warn(
+              {
+                messageId: message.messageId,
+                error: errorMessage(replyError),
+              },
+              "[ChatOps] Failed to post the restarted-mid-reply notice",
+            );
+          });
+        return { success: false, error: errorMessage(error) };
+      }
 
       if (sendReply) {
         await this.sendExecutionErrorReply({
@@ -4796,6 +4820,10 @@ export function matchesAgentName(input: string, agentName: string): boolean {
   const normalizedName = agentName.toLowerCase().replace(/\s+/g, "");
   return normalizedInput === normalizedName;
 }
+
+/** Posted instead of an error when the pod shut down before the turn finished. */
+const CHATOPS_RESTARTED_MID_REPLY_TEXT =
+  "I was restarted before I could finish replying. Please send your message again.";
 
 /** What the agent sees for an @mention with no message. */
 const BARE_MENTION_TEXT =

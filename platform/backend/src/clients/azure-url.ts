@@ -1,3 +1,5 @@
+import { isAzureAnthropicBackingModel } from "@archestra/shared/azure-models";
+
 export function buildAzureDeploymentsUrl(params: {
   baseUrl: string;
 }): string | null {
@@ -305,6 +307,27 @@ export function isAzureOpenAiFirstPartyModelName(
     name.startsWith("o4") ||
     name.startsWith("chatgpt") ||
     name.startsWith("codex")
+  );
+}
+
+/**
+ * Whether chat reaches this Azure deployment over the Responses API rather
+ * than Chat Completions. OpenAI's own models use Responses (Chat Completions
+ * can reject function tools with reasoning on), and Claude deployments serve
+ * Responses but reject Chat Completions. Everything else — Foundry's open
+ * models — stays on Chat Completions.
+ */
+export function azureChatUsesResponsesApi(params: {
+  deploymentName: string;
+  underlyingModelName?: string | null;
+}): boolean {
+  return (
+    isAzureOpenAiFirstPartyModelName(
+      params.underlyingModelName ?? params.deploymentName,
+    ) ||
+    isAzureAnthropicBackingModel({
+      underlyingModelName: params.underlyingModelName,
+    })
   );
 }
 

@@ -12,6 +12,7 @@ import {
   hasPersistableAssistantContent,
   isGeminiImageGenerationModel,
   isModelSelectionComplete,
+  isLevelListAnsweredThinkingEffortProvider,
   isThinkingEffortSelfHostedProvider,
   markTurnStopped,
   PROJECT_INSTRUCTIONS_MAX_LENGTH,
@@ -20,6 +21,7 @@ import {
   RUN_ID_HEADER,
   requiresOpenAiResponsesApi,
   requiresPerplexityAgentApi,
+  requiresResponsesApi,
   settleStoppedToolCalls,
   TimeInMs,
   type TokenUsage,
@@ -65,6 +67,7 @@ import { userModelRouterAuth } from "@/auto-routing/eligibility";
 import { agentAutoRouterId } from "@/auto-routing/organization-default";
 import { chatAutoRouterAvailability } from "@/auto-routing/router";
 import { CacheKey, cacheManager } from "@/cache-manager";
+import { azureChatUsesResponsesApi } from "@/clients/azure-url";
 import {
   fetchToolUiResource,
   getChatMcpTools,
@@ -243,6 +246,7 @@ import {
   injectPluginSkillActivation,
   injectSkillActivation,
 } from "./inject-skill-activation";
+import { buildListedLevelProviderOptions } from "./listed-level-provider-options";
 import {
   applyStepPromptCacheBreakpoint,
   usesStepPromptCache,
@@ -2028,6 +2032,67 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
                   };
                   streamTextConfig.maxOutputTokens =
                     bedrockTurn.maxOutputTokens;
+                }
+
+                // Azure and Copilot: the depth is sent as the closest level
+                // this model accepts. Merged into `openai` because nothing
+                // above writes that key for these providers, and the client's
+                // Responses middleware spreads what is already there.
+                //
+                // An Azure deployment's levels come from its backing model,
+                // which lives on this key's deployment link rather than on the
+                // model row, so it is looked up only when a depth is chosen.
+                let listedLevelOptions: ReturnType<
+                  typeof buildListedLevelProviderOptions
+                >;
+                if (
+                  thinkingEffort !== null &&
+                  isLevelListAnsweredThinkingEffortProvider(provider)
+                ) {
+                  const azureEvidence =
+                    provider === "azure"
+                      ? await resolveAzureModelCapabilities({
+                          providerApiKeyId: chatApiKeyId ?? undefined,
+                          modelId: selectedModel,
+                        })
+                      : undefined;
+                  const azureCapabilities =
+                    azureEvidence?.status === "known"
+                      ? azureEvidence
+                      : undefined;
+                  listedLevelOptions = buildListedLevelProviderOptions({
+                    provider,
+                    thinkingEffort,
+                    supportedReasoningEfforts: ModelModel.toCapabilities(
+                      modelRow && { ...modelRow, azureCapabilities },
+                    ).supportedReasoningEfforts,
+                    usesResponsesApi:
+                      provider === "azure"
+                        ? azureChatUsesResponsesApi({
+                            deploymentName: selectedModel,
+                            underlyingModelName:
+                              azureCapabilities?.underlyingModelName,
+                          })
+                        : requiresResponsesApi(modelRow?.supportedEndpoints),
+                  });
+                }
+                if (listedLevelOptions) {
+                  streamTextConfig.providerOptions = {
+                    ...streamTextConfig.providerOptions,
+                    openai: {
+                      ...streamTextConfig.providerOptions?.openai,
+                      ...listedLevelOptions.openai,
+                    },
+                    ...(listedLevelOptions.openaiCompatible
+                      ? {
+                          openaiCompatible: {
+                            ...streamTextConfig.providerOptions
+                              ?.openaiCompatible,
+                            ...listedLevelOptions.openaiCompatible,
+                          },
+                        }
+                      : {}),
+                  };
                 }
 
                 // vLLM and Ollama's `/v1` speak `reasoning_effort` too, but

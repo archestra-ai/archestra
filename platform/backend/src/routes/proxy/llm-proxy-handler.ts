@@ -262,6 +262,10 @@ import { getAzureProxyIngress } from "./utils/azure-ingress";
 import { isBedrockPromptOverBudget } from "./utils/bedrock-prompt-budget";
 import { withClaudeDesktopSubscriptionPreamble } from "./utils/claude-desktop-subscription";
 import { resolveClientGatewayBindings } from "./utils/client-gateway-bindings";
+import {
+  withClientModelName,
+  withClientModelNameInSse,
+} from "./utils/client-model-name";
 import { consumeClientRuntimeEvidence } from "./utils/client-runtime-evidence";
 import {
   type EncryptedChatAuditDisposition,
@@ -303,6 +307,12 @@ export interface LLMProxyContext<TRequest> {
   getUpstreamUsage?: MemberTransport["getUsage"];
   /** Set when the request's model is a model pool's name. */
   modelPool?: ModelPoolRouting;
+  /**
+   * The model name the client asked for, when it called a pool by that name.
+   * Responses answer with it instead of the member's real model; see
+   * `withClientModelName`.
+   */
+  clientModelName?: string;
   /** Set when a platform call on the organization default was auto routed. */
   autoRoutedTier?: AutoRoutedTier;
   billingAttribution?: BillingAttribution;
@@ -2853,6 +2863,11 @@ async function handleObservedLLMProxy<
       requestedModel,
       upstreamAttempt,
       ...(modelPool ? { modelPool } : {}),
+      // A chat or agent on a pool sends a member's model and the pool's id;
+      // only a caller that named the pool gets the name back.
+      ...(modelPool && !chatModelPoolId
+        ? { clientModelName: requestedModel }
+        : {}),
       ...(autoRoutedTier ? { autoRoutedTier } : {}),
       billingAttribution: {
         organizationId: resolvedAgent.organizationId,
@@ -3240,7 +3255,11 @@ async function handleStreaming<
       }
     }
     ensureStreamHeaders();
-    reply.raw.write(data);
+    reply.raw.write(
+      ctx.clientModelName && typeof data === "string"
+        ? withClientModelNameInSse(data, ctx.clientModelName)
+        : data,
+    );
     keepAlive.touch();
     if (carriesStreamTerminal && !terminalSent)
       terminalSent = carriesStreamTerminal(data);
@@ -4387,7 +4406,11 @@ async function handleNonStreaming<
   const providerName = provider.provider;
   const sendResponse = (response: unknown) => {
     if (ctx.connectionVerification) assertVerificationResponse(response);
-    return reply.send(response);
+    return reply.send(
+      ctx.clientModelName
+        ? withClientModelName(response, ctx.clientModelName)
+        : response,
+    );
   };
   let billingMode = initialBillingMode;
   const requestStartTime = Date.now();

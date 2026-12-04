@@ -44,7 +44,9 @@ describe("POST /api/rooms/join", () => {
     expect((await ctx.post(ctx.bob, room.id, { body: "hi" })).statusCode).toBe(
       200,
     );
-    expect(await rooms(ctx.bob)).toEqual([joined.json()]);
+    expect(await rooms(ctx.bob)).toEqual([
+      { ...joined.json(), members: ["Alice", "Bob"] },
+    ]);
 
     // Rooms are not audited.
     await drainBackgroundWork();
@@ -66,7 +68,9 @@ describe("POST /api/rooms/join", () => {
 
     expect(again.statusCode, again.body).toBe(200);
     expect(byCreator.statusCode, byCreator.body).toBe(200);
-    expect(await rooms(ctx.bob)).toEqual([again.json()]);
+    expect(await rooms(ctx.bob)).toEqual([
+      { ...again.json(), members: ["Alice", "Bob"] },
+    ]);
     expect((await ctx.post(ctx.bob, room.id, { body: "hi" })).statusCode).toBe(
       200,
     );

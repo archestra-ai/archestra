@@ -1,4 +1,4 @@
-import { and, eq, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 
 class RoomMemberModel {
@@ -8,6 +8,23 @@ class RoomMemberModel {
       .insert(schema.roomMembersTable)
       .values(params)
       .onConflictDoNothing();
+  }
+
+  /** The names of the members of each of these rooms, by name. */
+  static async findNamesByRoomIds(roomIds: string[]) {
+    if (roomIds.length === 0) return [];
+    return db
+      .select({
+        roomId: schema.roomMembersTable.roomId,
+        name: schema.usersTable.name,
+      })
+      .from(schema.roomMembersTable)
+      .innerJoin(
+        schema.usersTable,
+        eq(schema.usersTable.id, schema.roomMembersTable.userId),
+      )
+      .where(inArray(schema.roomMembersTable.roomId, roomIds))
+      .orderBy(asc(schema.usersTable.name));
   }
 
   /**

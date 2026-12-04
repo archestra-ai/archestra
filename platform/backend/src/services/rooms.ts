@@ -74,9 +74,18 @@ class RoomsService {
     caller: RoomCaller;
     me: RoomList["me"];
   }): Promise<RoomList> {
+    const rooms = await RoomModel.findAllForMember(params.caller);
+    const members = await RoomMemberModel.findNamesByRoomIds(
+      rooms.map((room) => room.id),
+    );
     return {
       me: params.me,
-      rooms: await RoomModel.findAllForMember(params.caller),
+      rooms: rooms.map((room) => ({
+        ...room,
+        members: members
+          .filter((member) => member.roomId === room.id)
+          .map((member) => member.name),
+      })),
     };
   }
 

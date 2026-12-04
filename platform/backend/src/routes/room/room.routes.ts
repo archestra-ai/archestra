@@ -69,7 +69,7 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.GetRooms,
         hide: true,
         description:
-          "List the rooms the caller is a member of, and who the caller is",
+          "List the rooms the caller is a member of, each with the names of its members, and who the caller is",
         tags: ["Rooms"],
         response: constructResponseSchema(RoomListSchema),
       },

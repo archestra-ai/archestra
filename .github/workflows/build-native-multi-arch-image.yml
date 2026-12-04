@@ -149,10 +149,13 @@ jobs:
     if: ${{ !cancelled() && needs.reuse-image.outputs.reused != 'true' }}
     # Keep both architectures native; compile-bound callers may opt into larger runners.
     # With GCE_RUNNERS on, GitHub's larger-runner labels (the input defaults)
-    # map to the GCE pools of the same size: Spot for pull requests,
-    # standard VMs otherwise.
+    # map to GCE pools. The default arm64 leg gets 8 cores, not 32: the image
+    # builds that keep it (agent catalog, p4-shim, sandbox and MCP server
+    # bases) used 2-12% of 32 cores on 2026-12-04. Releases get 16 standard
+    # cores, the smallest arm64 pool without Spot. The platform image passes
+    # its own arm64 runner.
     # Spot runners except for releases: a reusable workflow sees its caller in github.workflow_ref.
-    runs-on: ${{ startsWith(inputs.checkout_ref, 'platform-v') && 'ubuntu-24.04' || (matrix.os_and_arch == 'linux/arm64' && (vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && inputs.arm64_runner == 'ubuntu-24.04-arm-32core' && format('archestra-gce-32core-arm{0}', (!contains(github.workflow_ref, '/release-please.yml@') && '-spot' || '')) || inputs.arm64_runner) || (vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && inputs.amd64_runner == 'ubuntu-24.04-16core' && format('archestra-gce-16core{0}', (!contains(github.workflow_ref, '/release-please.yml@') && '-spot' || '')) || inputs.amd64_runner)) }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
+    runs-on: ${{ startsWith(inputs.checkout_ref, 'platform-v') && 'ubuntu-24.04' || (matrix.os_and_arch == 'linux/arm64' && (vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && inputs.arm64_runner == 'ubuntu-24.04-arm-32core' && (!contains(github.workflow_ref, '/release-please.yml@') && 'archestra-gce-8core-arm-spot' || 'archestra-gce-16core-arm') || inputs.arm64_runner) || (vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && inputs.amd64_runner == 'ubuntu-24.04-16core' && format('archestra-gce-16core{0}', (!contains(github.workflow_ref, '/release-please.yml@') && '-spot' || '')) || inputs.amd64_runner)) }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
     strategy:
       fail-fast: false
       # Build both arches, or amd64 only when amd64_only is set.

@@ -317,6 +317,14 @@ class AgentRunModel {
           eq(schema.chatopsChannelBindingsTable.channelId, params.channelId),
           sql`${schema.agentRunsTable.completionTarget}->>'type' = 'chatops'`,
           sql`${schema.agentRunsTable.completionTarget}->>'threadId' = ${params.threadId}`,
+          or(
+            sql`${schema.agentRunsTable.completionTarget}->>'originatingTaskId' = ${schema.agentRunsTable.taskId}::text`,
+            eq(
+              schema.agentRunsTable.agentId,
+              params.pinnedAgentId ??
+                schema.chatopsChannelBindingsTable.agentId,
+            ),
+          ),
           params.pinnedAgentId
             ? sql`${schema.agentRunsTable.completionTarget}->>'pinnedAgentId' = ${params.pinnedAgentId}`
             : sql`${schema.agentRunsTable.completionTarget}->>'pinnedAgentId' IS NULL`,

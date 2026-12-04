@@ -91,6 +91,52 @@ describe("assigning a role that objects are shared with", () => {
     ).resolves.toBeUndefined();
   });
 
+  test("a trashed object's grants still count until it is deleted for good", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeCustomRole,
+    makeAgent,
+  }) => {
+    const org = await makeOrganization();
+    const caller = await makeUser();
+    const role = await makeCustomRole(org.id, {
+      permission: { ...adminPermissions, accessPolicies: [] },
+    });
+    await makeMember(caller.id, org.id, { role: role.role });
+    const agent = await makeAgent({
+      organizationId: org.id,
+      agentType: "agent",
+      access: "org",
+    });
+    await AgentModel.delete(agent.id);
+    const assignMember = () =>
+      ResourcePermissions.validateSubjectAssignment({
+        organizationId: org.id,
+        userId: caller.id,
+        subjects: [{ type: "role", id: "member" }],
+      });
+
+    // Restoring the agent would hand Member's holders its grants again.
+    await expect(assignMember()).rejects.toMatchObject({
+      statusCode: 403,
+      internalCode: ROLE_ASSIGNMENT_BLOCKED_CODE,
+      details: {
+        items: [
+          {
+            resource: "agent",
+            scope: agent.id,
+            name: agent.name,
+            trashed: true,
+          },
+        ],
+      },
+    });
+
+    await AgentModel.hardDelete(agent.id);
+    await expect(assignMember()).resolves.toBeUndefined();
+  });
+
   test("a deleted object shared with Member does not stop an administrator assigning Member", async ({
     makeOrganization,
     makeUser,
@@ -218,6 +264,7 @@ describe("assigning a role that objects are shared with", () => {
           resource: "agent",
           scope: agent.id,
           name: agent.name,
+          trashed: false,
           missing: ["manage-permissions"],
         },
       ],

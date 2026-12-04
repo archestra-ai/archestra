@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 import {
+  actionsBeyondCreatorGrant,
   canDelegateScopedPermissions,
   DEFAULT_CREDENTIAL_GRANTS,
   ENVIRONMENT_DEPLOY_ACTIONS,
@@ -65,7 +66,9 @@ export class ResourcePermissions {
    * as the audience, and whoever administers that audience decides who is in
    * it. Without this, one member sharing a chat with the Member role would
    * stop every administrator from assigning Member to anyone. Grants kept on
-   * a deleted object are skipped too: they reach nothing.
+   * an object deleted for good are skipped too: they reach nothing. Those of
+   * an object in the trash still count: they authorize restoring it, and it
+   * comes back with them.
    *
    * A caller who can edit organization-wide policies skips the check: they
    * can already grant themselves Full access on every object at `*`, so
@@ -105,14 +108,18 @@ export class ResourcePermissions {
         resource: policy.resource,
         scope: policy.scope,
       };
-      const target =
+      const find = async (includeDeleted: boolean) =>
         policy.scope === "*"
           ? null
-          : await ResourcePermissionTargetModel.find({
+          : ResourcePermissionTargetModel.find({
               ...context,
               id: policy.scope,
+              includeDeleted,
             });
-      // A deleted object reaches nobody, so its grants hand out nothing.
+      const live = await find(false);
+      const target = live ?? (await find(true));
+      // An object deleted for good reaches nobody, so its grants hand out
+      // nothing.
       if (policy.scope !== "*" && !target) continue;
       if (reservedToAuthor({ ...context, target })) continue;
       const grants = await ResourcePermissions.resolve(context);
@@ -127,6 +134,7 @@ export class ResourcePermissions {
           resource: ManagedResourceSchema.parse(policy.resource),
           scope: policy.scope,
           name: target?.name ?? null,
+          trashed: target !== live,
           missing: ResourcePermissionActionSchema.options.filter(
             (action) =>
               needed.has(action) &&
@@ -177,6 +185,30 @@ export class ResourcePermissions {
       throw new ApiError(
         403,
         "You do not have permission to create this resource",
+      );
+    }
+    // A level above Full access is not among them, so sharing it takes
+    // holding it on every object of the type.
+    const beyond = new Set(
+      params.grants.flatMap((grant) =>
+        actionsBeyondCreatorGrant(grant.actions, params.resource),
+      ),
+    );
+    if (
+      beyond.size &&
+      !canDelegateScopedPermissions({
+        grants: await ResourcePermissions.resolve({ ...params, scope: "*" }),
+        requested: [...beyond].map((action) => ({
+          organizationId: params.organizationId,
+          resource: params.resource,
+          scope: "*",
+          action,
+        })),
+      })
+    ) {
+      throw new ApiError(
+        403,
+        "You can only grant permissions you hold on this resource",
       );
     }
     await ResourcePermissions.assertMayAddRecipients({

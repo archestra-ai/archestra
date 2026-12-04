@@ -11,6 +11,7 @@ import {
   getEmailDomain,
   OAUTH_PAGES,
   OAUTH_SCOPES,
+  OWNER_ROLE_NAME,
 } from "@archestra/shared";
 import {
   allAvailableActions,
@@ -1085,8 +1086,13 @@ async function assertCallerCanUseAdminEndpoints(
  * `invitation:create`) alone would be enough to grant admin, read what a
  * deliberately-restricted role withholds, and switch back.
  *
- * An unauthenticated caller and an unresolvable role are both left for
- * better-auth to reject so error shapes stay consistent.
+ * better-auth also accepts its own default creator role, `owner`, which
+ * means Admin while no custom role has taken the name, so granting it takes
+ * what granting Admin takes. A role that resolves to nothing is refused
+ * here: better-auth validates names against its own list, not ours.
+ *
+ * An unauthenticated caller is left for better-auth to reject so error
+ * shapes stay consistent.
  */
 async function assertCallerCanGrantMemberRole(
   ctx: HookEndpointContext,
@@ -1128,11 +1134,20 @@ async function assertCallerCanGrantMemberRole(
     });
   }
 
-  const targetRole = await OrganizationRoleModel.getByIdentifier(
-    roleName,
-    userRecord.organizationId,
-  );
-  if (!targetRole) return;
+  const targetRole =
+    (await OrganizationRoleModel.getByIdentifier(
+      roleName,
+      userRecord.organizationId,
+    )) ??
+    (roleName === OWNER_ROLE_NAME
+      ? await OrganizationRoleModel.getByIdentifier(
+          ADMIN_ROLE_NAME,
+          userRecord.organizationId,
+        )
+      : null);
+  if (!targetRole) {
+    throw new APIError("BAD_REQUEST", { message: "Role not found" });
+  }
 
   try {
     // SPDX-SnippetBegin

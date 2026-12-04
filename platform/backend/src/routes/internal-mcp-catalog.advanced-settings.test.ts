@@ -147,6 +147,54 @@ describe("internal MCP catalog deployment YAML permission", () => {
     expect(response.statusCode, response.body).toBe(200);
   });
 
+  test("an editor cannot hand their team the deploy level on a server they create", async ({
+    makeTeam,
+    makeTeamMember,
+  }) => {
+    const team = await makeTeam(organizationId, editor.id);
+    await makeTeamMember(team.id, editor.id);
+    const create = (name: string) =>
+      app.inject({
+        method: "POST",
+        url: "/api/internal_mcp_catalog",
+        payload: {
+          name,
+          serverType: "local",
+          localConfig: { command: "node", arguments: ["server.js"] },
+          initialGrants: [
+            {
+              subject: { type: "team", id: team.id },
+              actions: [...DEPLOY_ACTIONS],
+            },
+          ],
+        },
+      });
+
+    currentUser = editor;
+    const refused = await create("Editor Deploy Grant");
+    expect(refused.statusCode, refused.body).toBe(403);
+    expect(
+      await InternalMcpCatalogModel.findRootByNameInOrg({
+        name: "Editor Deploy Grant",
+        organizationId,
+      }),
+    ).toBeFalsy();
+
+    // An admin holds the level on every server, so may share it at creation.
+    currentUser = admin;
+    const created = await create("Admin Deploy Grant");
+    expect(created.statusCode, created.body).toBe(200);
+    const policy = await ResourcePermissionPolicyModel.find({
+      organizationId,
+      resource: "mcpRegistry",
+      scope: created.json().id,
+    });
+    expect(policy?.grants).toContainEqual({
+      subject: { type: "team", id: team.id },
+      actions: expect.arrayContaining(["configure-deployment-spec"]),
+    });
+  });
+
   test("an editor cannot change stored YAML, and the rejected update writes nothing", async ({
     makeInternalMcpCatalog,
   }) => {

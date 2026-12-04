@@ -247,6 +247,8 @@ export const RoleAssignmentBlockedDetailsSchema = z.object({
       scope: ResourcePermissionScopeSchema,
       /** Null for an organization-wide (`*`) policy. */
       name: z.string().nullable(),
+      /** In the trash: nothing to open until someone restores it. */
+      trashed: z.boolean(),
       /** The actions on this object the caller would need but lacks. */
       missing: z.array(ResourcePermissionActionSchema),
     }),
@@ -503,6 +505,24 @@ export function widenToPreset(
       wanted.every((action) => candidate.actions.includes(action)),
     ) ?? presets[presets.length - 1];
   return [...preset.actions];
+}
+
+/**
+ * The actions a grant of `actions` holds beyond what creating an object hands
+ * its creator. A creator receives Full access, so only a level above it has
+ * any; sharing one at creation delegates authority the creation never gave.
+ */
+export function actionsBeyondCreatorGrant(
+  actions: readonly ResourcePermissionAction[],
+  resource: ScopedResource,
+): ResourcePermissionAction[] {
+  const creator = widenToPreset(
+    resourcePermissionPresets.manage.actions,
+    resource,
+  );
+  return widenToPreset([...creator, ...actions], resource).filter(
+    (action) => !creator.includes(action),
+  );
 }
 
 /** Whether `actions` is exactly one preset of `resource`, in any order. */

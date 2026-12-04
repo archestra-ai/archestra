@@ -6,6 +6,11 @@ import OrganizationRoleModel from "@/models/organization-role";
 import ServiceAccountModel from "@/models/service-account";
 import TeamModel from "@/models/team";
 import { ResourcePermissions } from "@/services/resource-permissions";
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+import { validateServiceAccountTeamLink } from "@/services/role-assignment";
+// SPDX-SnippetEnd
 import { requireServiceAccountAccess } from "@/services/service-account-access";
 import { canManageTeamMembers } from "@/services/team-authorization";
 import {
@@ -121,6 +126,9 @@ export async function updateServiceAccount(params: {
   }
   await validateTeamLinkOrThrow({
     teamId: input.teamId,
+    linkedTeamId: input.teamId
+      ? (await ServiceAccountModel.findById(id, organizationId))?.teamId
+      : null,
     organizationId,
     userId,
   });
@@ -216,11 +224,14 @@ async function validateRoleOrThrow(params: {
  * Linking an account to a team hands every holder of its keys the team's
  * grants and the team's MCP connections, so it takes the same standing that
  * managing the team's membership does: an organization-level team manager, or
- * an admin of that team. Unlinking (`null`) takes nothing beyond the update
- * permission already checked.
+ * an admin of that team. A new link also delegates the team's grants, which
+ * takes the authority adding a member to the team does. Unlinking (`null`)
+ * takes nothing beyond the update permission already checked.
  */
 async function validateTeamLinkOrThrow(params: {
   teamId: string | null | undefined;
+  /** The team the account is linked to already; keeping it delegates nothing. */
+  linkedTeamId?: string | null;
   organizationId: string;
   userId: string;
 }) {
@@ -249,4 +260,14 @@ async function validateTeamLinkOrThrow(params: {
       "You must be a team admin to link a service account to this team",
     );
   }
+  if (params.teamId === params.linkedTeamId) return;
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  await validateServiceAccountTeamLink({
+    teamId: params.teamId,
+    organizationId: params.organizationId,
+    userId: params.userId,
+  });
+  // SPDX-SnippetEnd
 }

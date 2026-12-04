@@ -372,13 +372,16 @@ export async function addTeamExternalGroup(
     body: z.infer<typeof AddTeamExternalGroupBodySchema>;
   },
 ) {
-  const { organizationId, id } = params;
+  const { userId, organizationId, id } = params;
   const { groupIdentifier, identityProviderId, role } = params.body;
   assertTeamSyncLicensed();
   const team = await findManageableTeam({
     ...params,
     action: "manage Team Sync for this team",
   });
+  // Everyone in a linked group joins the team at their next sign-in, so the
+  // link delegates what the team carries exactly as adding a member does.
+  await validateNewTeamMembership({ teamId: id, organizationId, userId });
 
   if (
     identityProviderId &&

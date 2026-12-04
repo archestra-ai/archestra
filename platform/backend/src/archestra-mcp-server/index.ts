@@ -13,6 +13,8 @@ import {
   SELF_FORK_TOOL_NAME,
   TOOL_ASK_USER_SHORT_NAME,
   TOOL_CANCEL_AGENT_RUN_SHORT_NAME,
+  TOOL_COPY_FILE_SHORT_NAME,
+  TOOL_DOWNLOAD_FILE_SHORT_NAME,
   TOOL_EXECUTE_REMEDY_PLAN_SHORT_NAME,
   TOOL_GET_AGENT_RUN_SHORT_NAME,
   TOOL_GET_REMEDY_PLANS_SHORT_NAME,
@@ -21,6 +23,7 @@ import {
   TOOL_POST_AGENT_RUN_MESSAGE_SHORT_NAME,
   TOOL_READ_PEER_MESSAGE_SHORT_NAME,
   TOOL_RUN_TOOL_SHORT_NAME,
+  TOOL_SAVE_FILE_SHORT_NAME,
   TOOL_SEARCH_TOOLS_SHORT_NAME,
   TOOL_START_AGENT_RUN_SHORT_NAME,
   TOOL_STEER_AGENT_RUN_SHORT_NAME,
@@ -28,6 +31,8 @@ import {
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { ZodError, type ZodType, z } from "zod";
 import config from "@/config";
+import logger from "@/logging";
+import A2ATaskFileModel from "@/models/a2a/task-file";
 import AgentModel from "@/models/agent";
 import OpenAppaSessionModel from "@/models/openappa-session";
 import OpenAppaSpawnCorrelationModel from "@/models/openappa-spawn-correlation";
@@ -589,6 +594,12 @@ export async function executeArchestraTool(
       }
     }
 
+    await recordA2ATaskFile({
+      toolName: resolvedToolName,
+      result: finalResult,
+      context,
+    });
+
     if (auditCapture) {
       trackBackgroundWork(
         recordToolAudit({
@@ -1108,5 +1119,48 @@ function inputSchemaSkeleton(
     return toolParamsSkeleton(z.toJSONSchema(schema, { io: "input" }));
   } catch {
     return null;
+  }
+}
+
+/** Built-ins whose successful result names a file the run just wrote. */
+const FILE_PRODUCING_SHORT_NAMES: ReadonlySet<string> = new Set([
+  TOOL_SAVE_FILE_SHORT_NAME,
+  TOOL_DOWNLOAD_FILE_SHORT_NAME,
+  TOOL_COPY_FILE_SHORT_NAME,
+]);
+
+/**
+ * Link a file the run just wrote to the A2A task the run belongs to, so the
+ * task's response artifact delivers it as a file part. Only the dispatcher
+ * sees every write — a direct call, a `run_tool` dispatch, a delegated child
+ * sharing the parent's run id — and the result's `fileId` is stripped before
+ * the model's message records it. A copy into an open app's namespace is the
+ * app's, not an output. A failure to record never fails the write.
+ */
+async function recordA2ATaskFile(params: {
+  toolName: string;
+  result: CallToolResult;
+  context: ArchestraContext;
+}): Promise<void> {
+  const { result, context } = params;
+  if (!context.runId || result.isError) return;
+  const shortName = getArchestraToolShortName(params.toolName);
+  if (!shortName || !FILE_PRODUCING_SHORT_NAMES.has(shortName)) return;
+  const output = result.structuredContent as
+    | { fileId?: unknown; destination?: unknown }
+    | undefined;
+  if (typeof output?.fileId !== "string" || output.destination === "app") {
+    return;
+  }
+  try {
+    await A2ATaskFileModel.recordForTask({
+      taskId: context.runId,
+      fileId: output.fileId,
+    });
+  } catch (error) {
+    logger.warn(
+      { error, runId: context.runId, fileId: output.fileId },
+      "[ArchestraMcpServer] Failed to link a produced file to its A2A task",
+    );
   }
 }

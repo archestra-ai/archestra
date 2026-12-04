@@ -20,6 +20,7 @@ To start, open the agent's **A2A** tab. It shows the endpoint, your token, and `
 | `POST` | `/v2/a2a/{agentId}` | Send messages and manage tasks (JSON-RPC) |
 | `GET` | `/v2/a2a/{agentId}/.well-known/agent-card.json` | The agent's AgentCard: name, description, and capabilities |
 | `GET` | `/v2/a2a/agents` | The AgentCards of every agent your token can reach |
+| `GET` | `/v2/a2a/{agentId}/tasks/{taskId}/files/{fileId}` | A file a task produced, linked from its `agent-response` artifact |
 
 Give clients the full AgentCard URL. The card lives under each agent, not at the domain root. A request to `/.well-known/agent-card.json` on the host gets a `401`, which looks like a token problem.
 
@@ -111,6 +112,34 @@ What to know:
 - A link must be a public `https` URL that needs no sign-in, such as a presigned link. Archestra sends no credentials with the download.
 - A message takes up to 20 files. Each one must fit [`ARCHESTRA_CHAT_ATTACHMENT_STORAGE_BYTES_LIMIT`](/docs/admin/deployment/configuration#ARCHESTRA_CHAT_ATTACHMENT_STORAGE_BYTES_LIMIT).
 - Task history names an inline file but does not return its content. Send the file again when a later turn needs it.
+
+## Receiving Files
+
+When the agent saves a file during a task, such as a report it wrote or a chart its sandbox drew, the task's `agent-response` artifact carries it as a file part after the text:
+
+```json
+"parts": [
+  { "text": "The report is ready." },
+  {
+    "url": "https://archestra.example.com/v2/a2a/<agentId>/tasks/<taskId>/files/<fileId>",
+    "filename": "q3-report.pdf",
+    "mediaType": "application/pdf"
+  }
+]
+```
+
+Download it with the same `Authorization: Bearer` header you used for the task:
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" -o q3-report.pdf "<url>"
+```
+
+What to know:
+
+- Only a caller who can read the task can download its files.
+- The file parts arrive when the task completes. When streaming, they are in the last `artifactUpdate`, the one with `lastChunk: true`.
+- Files come back on tasks only. A plain `SendMessage` that answers with a message has no file parts. Set `returnImmediately` or use `SendStreamingMessage` to get a task.
+- The link works until the file is deleted or the task expires (see [`ARCHESTRA_A2A_TASK_RETENTION_DAYS`](/docs/admin/deployment/configuration#ARCHESTRA_A2A_TASK_RETENTION_DAYS)).
 
 ## Continuing a Conversation
 

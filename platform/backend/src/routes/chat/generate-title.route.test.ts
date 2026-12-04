@@ -2,12 +2,14 @@ import type { SupportedProvider } from "@archestra/shared";
 import { generateText } from "ai";
 import { eq } from "drizzle-orm";
 import { vi } from "vitest";
+import { createLLMModel } from "@/clients/llm-client";
 import db, { schema } from "@/database";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
 import ConversationModel from "@/models/conversation";
 import MessageModel from "@/models/message";
 import ModelModel from "@/models/model";
+import ModelPoolModel from "@/models/model-pool";
 import { getSecretValueForLlmProviderApiKey } from "@/secrets-manager";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import type { User } from "@/types";
@@ -15,6 +17,11 @@ import type { User } from "@/types";
 vi.mock("ai", async (importOriginal) => {
   const actual = await importOriginal<typeof import("ai")>();
   return { ...actual, generateText: vi.fn() };
+});
+
+vi.mock("@/clients/llm-client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/clients/llm-client")>();
+  return { ...actual, createLLMModel: vi.fn(actual.createLLMModel) };
 });
 
 vi.mock("@/secrets-manager", async (importOriginal) => {
@@ -27,6 +34,7 @@ vi.mock("@/secrets-manager", async (importOriginal) => {
 
 const mockGenerateText = vi.mocked(generateText);
 const mockGetSecretValue = vi.mocked(getSecretValueForLlmProviderApiKey);
+const mockCreateLLMModel = vi.mocked(createLLMModel);
 
 describe("POST /api/chat/conversations/:id/generate-title", () => {
   let app: FastifyInstanceWithZod;
@@ -874,5 +882,73 @@ describe("POST /api/chat/conversations/:id/generate-title", () => {
     expect(mockGenerateText.mock.calls[0][0].model).toMatchObject({
       modelId: "claude-sonnet-5",
     });
+  });
+
+  test("titles a chat on a model pool through the pool, on its current member", async ({
+    makeAgent,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    // The chat's own turns fail over across the pool's members; its title
+    // must too, or a member that is down leaves every new chat untitled.
+    const agent = await makeAgent({
+      organizationId,
+      authorId: currentUser.id,
+      access: "personal",
+    });
+    const conversation = await makeConversationWithExchange(agent.id);
+
+    const secret = await makeSecret({ secret: { apiKey: "sk-ant-test" } });
+    const memberKey = await makeLlmProviderApiKey(organizationId, secret.id, {
+      provider: "anthropic",
+      userId: currentUser.id,
+      name: "Anthropic",
+    });
+    const pool = await ModelPoolModel.create({
+      organizationId,
+      input: {
+        name: "acme/coder",
+        members: [
+          {
+            providerApiKeyId: memberKey.id,
+            modelId: "claude-sonnet-4-5",
+            priority: 1,
+            weight: 1,
+            enabled: true,
+          },
+        ],
+      },
+    });
+    // The member stored when the chat began has since left the pool.
+    const staleModel = await makeModelRow("anthropic", "claude-retired");
+    await db
+      .update(schema.conversationsTable)
+      .set({
+        modelPoolId: pool.id,
+        modelId: staleModel.id,
+        chatApiKeyId: memberKey.id,
+      })
+      .where(eq(schema.conversationsTable.id, conversation.id));
+
+    mockGenerateText.mockResolvedValue({
+      text: "Friendly greeting",
+    } as Awaited<ReturnType<typeof generateText>>);
+
+    const response = await app.inject({
+      method: "POST",
+      url: `/api/chat/conversations/${conversation.id}/generate-title`,
+      payload: {},
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json().title).toBe("Friendly greeting");
+    expect(mockCreateLLMModel).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: "anthropic",
+        modelName: "claude-sonnet-4-5",
+        modelPoolId: pool.id,
+        source: "chat:title_generation",
+      }),
+    );
   });
 });

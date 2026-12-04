@@ -268,16 +268,15 @@ export class SharePointConnector extends BaseConnector {
     }
     const siteId = siteResolution.siteId;
 
-    // Track the highest lastModifiedDateTime seen across all phases (drives + pages)
-    // so the checkpoint only advances monotonically and a later phase with older
-    // timestamps cannot regress progress from an earlier phase.
-    // safeLastSyncedAt is the original checkpoint value and never changes — it is
-    // emitted on intermediate batches (hasMore=true) so a resumed run always
-    // re-visits any not-yet-processed folders/drives rather than skipping them
-    // because the checkpoint advanced past their file timestamps.
+    // Every run walks all drives and pages, so once it finishes, everything
+    // modified before it began has been read: the final batch commits that
+    // time. Committing the newest modification seen instead would lose a file
+    // edited mid-run after its folder was read, once a later file's newer time
+    // moved the cursor past it. Intermediate batches keep the previous value,
+    // so an interrupted run's continuation re-walks from it.
     const progress = {
-      maxLastModified: checkpoint.lastSyncedAt as string | undefined,
-      safeLastSyncedAt: checkpoint.lastSyncedAt as string | undefined,
+      passStartedAt: new Date().toISOString(),
+      lastSyncedAt: checkpoint.lastSyncedAt as string | undefined,
     };
 
     const recursive = parsed.recursive ?? true;
@@ -764,8 +763,8 @@ export class SharePointConnector extends BaseConnector {
     recursive: boolean;
     maxDepth: number | undefined;
     progress: {
-      maxLastModified: string | undefined;
-      safeLastSyncedAt: string | undefined;
+      passStartedAt: string;
+      lastSyncedAt: string | undefined;
     };
     syncFrom: string | undefined;
     batchSize: number;
@@ -834,8 +833,8 @@ export class SharePointConnector extends BaseConnector {
     recursive: boolean;
     maxDepth: number | undefined;
     progress: {
-      maxLastModified: string | undefined;
-      safeLastSyncedAt: string | undefined;
+      passStartedAt: string;
+      lastSyncedAt: string | undefined;
     };
     syncFrom: string | undefined;
     batchSize: number;
@@ -897,8 +896,8 @@ export class SharePointConnector extends BaseConnector {
     folderId: string;
     rootFolderPath: string | undefined;
     progress: {
-      maxLastModified: string | undefined;
-      safeLastSyncedAt: string | undefined;
+      passStartedAt: string;
+      lastSyncedAt: string | undefined;
     };
     syncFrom: string | undefined;
     batchSize: number;
@@ -994,27 +993,14 @@ export class SharePointConnector extends BaseConnector {
       hasMorePages = !!nextLink;
       if (nextLink) url = nextLink;
 
-      // Use unfiltered results for checkpoint so it advances past non-text
-      // files that were skipped by the client-side filter.
-      const lastResult = result.value[result.value.length - 1];
-      const lastModified = lastResult?.lastModifiedDateTime;
-
-      // Advance the monotonic high-water mark
-      if (
-        lastModified &&
-        (!progress.maxLastModified || lastModified > progress.maxLastModified)
-      ) {
-        progress.maxLastModified = lastModified;
-      }
-
       const hasMore = hasMorePages || hasMoreFolders;
 
       // Only advance the checkpoint on the final batch. Intermediate batches
       // (hasMore=true) keep the original checkpoint so a resumed run re-visits
       // not-yet-processed folders whose files may have older timestamps.
       const checkpointAt = hasMore
-        ? progress.safeLastSyncedAt
-        : progress.maxLastModified;
+        ? progress.lastSyncedAt
+        : progress.passStartedAt;
 
       batchIndex++;
       this.log.debug(
@@ -1168,8 +1154,8 @@ export class SharePointConnector extends BaseConnector {
     client: Client;
     siteId: string;
     progress: {
-      maxLastModified: string | undefined;
-      safeLastSyncedAt: string | undefined;
+      passStartedAt: string;
+      lastSyncedAt: string | undefined;
     };
     syncFrom: string | undefined;
     batchSize: number;
@@ -1268,20 +1254,9 @@ export class SharePointConnector extends BaseConnector {
       hasMore = !!nextLink;
       if (nextLink) url = nextLink;
 
-      const lastPage = result.value[result.value.length - 1];
-      const lastModified = lastPage?.lastModifiedDateTime;
-
-      // Advance the monotonic high-water mark
-      if (
-        lastModified &&
-        (!progress.maxLastModified || lastModified > progress.maxLastModified)
-      ) {
-        progress.maxLastModified = lastModified;
-      }
-
       const checkpointAt = hasMore
-        ? progress.safeLastSyncedAt
-        : progress.maxLastModified;
+        ? progress.lastSyncedAt
+        : progress.passStartedAt;
 
       batchIndex++;
       this.log.debug(

@@ -164,21 +164,36 @@ export class DropboxConnector extends BaseConnector {
     );
 
     if (checkpoint.cursor) {
-      yield* this.syncFromCursor(
-        dbx,
-        checkpoint.cursor,
-        checkpoint,
-        batchSize,
-        fileTypes,
-        imageMimeTypes,
-      );
-      return;
+      try {
+        yield* this.syncFromCursor(
+          dbx,
+          checkpoint.cursor,
+          checkpoint,
+          batchSize,
+          fileTypes,
+          imageMimeTypes,
+        );
+        return;
+      } catch (error) {
+        if (!isCursorReset(error)) throw error;
+        // Dropbox expires or resets change cursors (long inactivity, a
+        // namespace change). Retrying it would fail every run from now on;
+        // walk the tree instead. The walk reads every file modified since
+        // the committed time, which covers the changes the cursor would
+        // have returned, and it commits a fresh cursor when it finishes.
+        this.log.warn(
+          { error: extractErrorMessage(error) },
+          "Dropbox change cursor was reset; falling back to a full walk",
+        );
+      }
     }
 
     yield* this.syncFolderTree(
       dbx,
       rootPath,
-      checkpoint,
+      checkpoint.cursor
+        ? { type: "dropbox", lastSyncedAt: checkpoint.lastSyncedAt }
+        : checkpoint,
       batchSize,
       fileTypes,
       recursive,
@@ -1632,4 +1647,21 @@ function fileToDocument(params: {
     ...(mediaContent ? { mediaContent } : {}),
     contentTruncation,
   };
+}
+
+/**
+ * Whether Dropbox rejected a change cursor as reset or expired
+ * (`files/list_folder/continue` returns 409 with the `reset` error tag).
+ */
+function isCursorReset(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const { status, error: body } = error as {
+    status?: number;
+    error?: { error_summary?: string; error?: { ".tag"?: string } };
+  };
+  if (status !== 409) return false;
+  return (
+    body?.error?.[".tag"] === "reset" ||
+    (body?.error_summary ?? "").startsWith("reset")
+  );
 }

@@ -805,7 +805,11 @@ describe("GitlabConnector", () => {
      * lower bound on `updated_at`, results ascend by `updated_at`, paged by
      * `per_page`.
      */
-    function serveProjects(projectIds: number[], items: Item[]) {
+    function serveProjects(
+      projectIds: number[],
+      items: Item[],
+      afterRequest?: (requestIndex: number) => void,
+    ) {
       listRequests.length = 0;
       server.use(
         http.get(`${GL}/api/v4/projects/:id`, ({ params }) =>
@@ -853,7 +857,9 @@ describe("GitlabConnector", () => {
                   updated_at: i.updatedAt,
                 }));
               const start = (page - 1) * perPage;
-              return HttpResponse.json(matching.slice(start, start + perPage));
+              const response = matching.slice(start, start + perPage);
+              afterRequest?.(listRequests.length - 1);
+              return HttpResponse.json(response);
             },
           ),
         ]),
@@ -961,6 +967,31 @@ describe("GitlabConnector", () => {
       expect(
         listRequests.map(({ projectId, kind }) => `${projectId}:${kind}`),
       ).toEqual(["42:merge_requests", "43:issues", "43:merge_requests"]);
+    });
+
+    test("an issue edited mid-sync does not make the next page skip one", async () => {
+      const items: Item[] = Array.from({ length: 60 }, (_, i) => ({
+        projectId: 42,
+        iid: i + 1,
+        kind: "issues" as const,
+        updatedAt: new Date(
+          Date.UTC(2026, 1, 1) + i * 60 * 60 * 1000,
+        ).toISOString(),
+      }));
+      const config = serveProjects([42], items, (requestIndex) => {
+        // After the first page, issue 5 is edited: it moves to the end of the
+        // updated-ascending listing and every later issue shifts left.
+        if (requestIndex === 0) {
+          items[4] = { ...items[4], updatedAt: "2026-06-01T00:00:00.000Z" };
+        }
+      });
+
+      const { documentIds } = await run({
+        config: { ...config, includeMergeRequests: false },
+        checkpoint: null,
+      });
+
+      expect(new Set(documentIds).size).toBe(60);
     });
 
     test("a finished pass commits the time it started, and the next pass looks back from it", async () => {

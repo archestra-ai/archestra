@@ -775,7 +775,54 @@ describe("DropboxConnector", () => {
       expect(cp.cursor).toBe("cursor-latest");
     });
 
-    it("throws when list_folder/continue returns error", async () => {
+    it("a reset change cursor falls back to a full walk instead of failing every run", async () => {
+      // Dropbox's 409 for an expired or reset cursor.
+      mockFilesListFolderContinue.mockRejectedValueOnce(
+        Object.assign(new Error("Response failed with a 409 code"), {
+          status: 409,
+          error: {
+            error_summary: "reset/..",
+            error: { ".tag": "reset" },
+          },
+        }),
+      );
+      stubFlatListing([
+        makeFile("id:old", "old.md", {
+          serverModified: "2024-01-10T00:00:00Z",
+        }),
+        makeFile("id:changed", "changed.md", {
+          serverModified: "2024-02-01T00:00:00Z",
+        }),
+      ]);
+      mockFilesDownload.mockResolvedValueOnce(
+        makeDownloadResult("Changed while the cursor was dead"),
+      );
+
+      const connector = new DropboxConnector(0);
+      const batches: ConnectorSyncBatch[] = [];
+      for await (const batch of connector.sync({
+        config: {},
+        credentials,
+        checkpoint: {
+          type: "dropbox",
+          cursor: "expired-cursor",
+          lastSyncedAt: "2024-01-15T00:00:00Z",
+        },
+      })) {
+        batches.push(batch);
+      }
+
+      expect(batches.flatMap((b) => b.documents.map((d) => d.id))).toEqual([
+        "id:changed",
+      ]);
+      // The finished walk commits a fresh change cursor.
+      expect(batches.at(-1)?.hasMore).toBe(false);
+      expect(batches.at(-1)?.checkpoint).toMatchObject({
+        cursor: "root-cursor",
+      });
+    });
+
+    it("throws when list_folder/continue fails for another reason", async () => {
       mockFilesListFolderContinue.mockRejectedValueOnce(
         new Error("Reset required"),
       );

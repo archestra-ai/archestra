@@ -18,6 +18,7 @@
     "src/knowledge-base/connectors/gdrive/gdrive-oauth.ts",
     "src/knowledge-base/connectors/github/github-repository-settings.ts",
     "src/knowledge-base/connectors/grouped-pass.ts",
+    "src/knowledge-base/connectors/overlapping-pages.ts",
     "src/knowledge-base/connectors/identity-cache.ts",
     "src/knowledge-base/connectors/perforce/p4-endpoint.ts",
     "src/knowledge-base/connectors/perforce/p4-protections.ts",

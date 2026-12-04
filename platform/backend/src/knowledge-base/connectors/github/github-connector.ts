@@ -26,6 +26,7 @@ import {
 } from "../base-connector";
 import { type GroupedPassBatch, runGroupedPass } from "../grouped-pass";
 import { ConnectorIdentityCache } from "../identity-cache";
+import { nextUpdatedSincePage } from "../overlapping-pages";
 import {
   describePdfEmptyText,
   describePdfExtractionWarning,
@@ -295,8 +296,12 @@ export class GithubConnector extends BaseConnector {
     updatedAfter: string | undefined;
   }): AsyncGenerator<GroupedPassBatch> {
     const { octokit, config, repo, kind, updatedAfter } = params;
+    // See nextUpdatedSincePage: re-query from the last item read rather than
+    // advancing page numbers, and skip items already read at that time.
+    let since = updatedAfter;
     let page = 1;
     let pageHasMore = true;
+    const seen = new Set<string>();
 
     this.log.debug(
       { repo: `${repo.owner}/${repo.name}`, kind },
@@ -321,7 +326,7 @@ export class GithubConnector extends BaseConnector {
           page,
           sort: "updated",
           direction: "asc",
-          ...(updatedAfter ? { since: updatedAfter } : {}),
+          ...(since ? { since } : {}),
         });
       } catch (err) {
         if (
@@ -348,6 +353,9 @@ export class GithubConnector extends BaseConnector {
       }
 
       const items = response.data.filter((item) => {
+        const version = `${item.number}@${item.updated_at}`;
+        if (seen.has(version)) return false;
+        seen.add(version);
         const isPr = !!item.pull_request;
         if (kind === "issue" && isPr) return false;
         if (kind === "pr" && !isPr) return false;
@@ -367,7 +375,14 @@ export class GithubConnector extends BaseConnector {
       }
 
       pageHasMore = response.data.length >= BATCH_SIZE;
-      page++;
+      const lastUpdatedAt = response.data.at(-1)?.updated_at;
+      if (pageHasMore && lastUpdatedAt) {
+        ({ since, page } = nextUpdatedSincePage({
+          since,
+          page,
+          lastUpdatedAt,
+        }));
+      }
 
       this.log.debug(
         {

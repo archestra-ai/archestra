@@ -206,6 +206,27 @@ describe("ServiceNowConnector", () => {
       };
     }
 
+    /**
+     * The Table API over live listings, one per table: honours
+     * sysparm_offset/sysparm_limit. `afterRequest` may change a listing
+     * between requests, as users editing records mid-sync do.
+     */
+    function serveTables(
+      listings: Record<string, ReturnType<typeof makeIncident>[]>,
+      afterRequest?: (requestIndex: number) => void,
+    ) {
+      let requestIndex = 0;
+      mockFetch.mockImplementation(async (input: unknown) => {
+        const url = new URL(String(input));
+        const table = url.pathname.split("/").at(-1) ?? "";
+        const offset = Number(url.searchParams.get("sysparm_offset") ?? 0);
+        const limit = Number(url.searchParams.get("sysparm_limit") ?? 50);
+        const result = (listings[table] ?? []).slice(offset, offset + limit);
+        afterRequest?.(requestIndex++);
+        return new Response(JSON.stringify({ result }), { status: 200 });
+      });
+    }
+
     test("yields batch of documents from API results", async () => {
       const incidents = [
         makeIncident("001", "Server Down"),
@@ -248,13 +269,7 @@ describe("ServiceNowConnector", () => {
           value: "2026-06-01 00:00:00",
         },
       }));
-      mockFetch
-        .mockResolvedValueOnce(
-          new Response(JSON.stringify({ result: page }), { status: 200 }),
-        )
-        .mockResolvedValue(
-          new Response(JSON.stringify({ result: [] }), { status: 200 }),
-        );
+      serveTables({ incident: page });
 
       const config = { ...validConfig, includeProblems: true };
       // Run 1 stops after the first incident page (time budget or crash).
@@ -287,7 +302,7 @@ describe("ServiceNowConnector", () => {
       const problemUrl = urls.find((url) => url.includes("/table/problem"));
       // Problems are still read from the committed cursor (minus overlap).
       expect(problemUrl).toContain(
-        encodeURIComponent("sys_created_on>2025-12-31 23:55:00"),
+        encodeURIComponent("sys_updated_on>2025-12-31 23:55:00"),
       );
       // Incidents resume from their own position, from offset 0 of that query.
       const incidentUrl = urls.find((url) => url.includes("/table/incident"));
@@ -299,14 +314,7 @@ describe("ServiceNowConnector", () => {
         makeIncident(`${i + 1}`, `Incident ${i + 1}`),
       );
       const page2 = [makeIncident("51", "Incident 51")];
-
-      mockFetch
-        .mockResolvedValueOnce(
-          new Response(JSON.stringify({ result: page1 }), { status: 200 }),
-        )
-        .mockResolvedValueOnce(
-          new Response(JSON.stringify({ result: page2 }), { status: 200 }),
-        );
+      serveTables({ incident: [...page1, ...page2] });
 
       const batches: ConnectorSyncBatch[] = [];
       for await (const batch of connector.sync({
@@ -326,6 +334,77 @@ describe("ServiceNowConnector", () => {
       expect(batches[2].hasMore).toBe(false);
     });
 
+    test("a record edited mid-sync is re-read, and the shift does not skip another", async () => {
+      // ORDER BY sys_updated_on: editing a record already read moves it to
+      // the end, and every later record shifts one place left.
+      const at = (i: number) =>
+        new Date(Date.UTC(2024, 0, 1) + i * 60 * 60 * 1000)
+          .toISOString()
+          .replace("T", " ")
+          .slice(0, 19);
+      const listing = Array.from({ length: 60 }, (_, i) => ({
+        ...makeIncident(`${i + 1}`, `Incident ${i + 1}`),
+        sys_updated_on: { display_value: at(i), value: at(i) },
+      }));
+      serveTables({ incident: listing }, (requestIndex) => {
+        if (requestIndex !== 0) return;
+        const [edited] = listing.splice(4, 1);
+        listing.push({
+          ...edited,
+          short_description: { display_value: "Edited", value: "Edited" },
+          sys_updated_on: { display_value: at(100), value: at(100) },
+        });
+      });
+
+      const documents: ConnectorSyncBatch["documents"] = [];
+      for await (const batch of connector.sync({
+        config: validConfig,
+        credentials,
+        checkpoint: null,
+      })) {
+        documents.push(...batch.documents);
+      }
+
+      expect(new Set(documents.map((d) => d.id)).size).toBe(60);
+      // The edit is ingested too.
+      expect(documents.filter((d) => d.id === "5").at(-1)?.title).toBe(
+        "Edited",
+      );
+    });
+
+    test("an edit to an older record is picked up by the next incremental sync", async () => {
+      serveTables({
+        incident: [
+          {
+            ...makeIncident("old", "Created long ago, edited since"),
+            sys_created_on: {
+              display_value: "2023-01-01 00:00:00",
+              value: "2023-01-01 00:00:00",
+            },
+          },
+        ],
+      });
+
+      for await (const _ of connector.sync({
+        config: validConfig,
+        credentials,
+        checkpoint: {
+          type: "servicenow",
+          lastSyncedAt: "2024-01-10T00:00:00.000Z",
+        },
+      })) {
+        // drain
+      }
+
+      const query = decodeURIComponent(
+        new URL(String(mockFetch.mock.calls[0][0])).searchParams.get(
+          "sysparm_query",
+        ) ?? "",
+      );
+      expect(query).toContain("sys_updated_on>2024-01-09 23:55:00");
+      expect(query).not.toContain("sys_created_on>");
+    });
+
     test("incremental sync uses checkpoint lastSyncedAt", async () => {
       mockFetch.mockResolvedValueOnce(
         new Response(JSON.stringify({ result: [] }), { status: 200 }),
@@ -341,7 +420,7 @@ describe("ServiceNowConnector", () => {
       }
 
       const url = mockFetch.mock.calls[0][0] as string;
-      expect(url).toContain("sys_created_on");
+      expect(url).toContain("sys_updated_on");
       // The committed cursor, minus the safety overlap.
       expect(url).toContain(encodeURIComponent("2024-01-09 23:55:00"));
     });
@@ -591,9 +670,9 @@ describe("ServiceNowConnector", () => {
       }
 
       const url = decodeURIComponent(mockFetch.mock.calls[0][0] as string);
-      expect(url).toContain("sys_created_on>");
+      expect(url).toContain("sys_updated_on>");
       // Should contain a date roughly 6 months ago
-      const match = url.match(/sys_created_on>(\d{4}-\d{2}-\d{2})/);
+      const match = url.match(/sys_updated_on>(\d{4}-\d{2}-\d{2})/);
       expect(match).toBeTruthy();
       const syncDate = new Date(match?.[1] as string);
       const sixMonthsAgo = new Date();
@@ -619,7 +698,7 @@ describe("ServiceNowConnector", () => {
       }
 
       const url = decodeURIComponent(mockFetch.mock.calls[0][0] as string);
-      const match = url.match(/sys_created_on>(\d{4}-\d{2}-\d{2})/);
+      const match = url.match(/sys_updated_on>(\d{4}-\d{2}-\d{2})/);
       expect(match).toBeTruthy();
       const syncDate = new Date(match?.[1] as string);
       const threeMonthsAgo = new Date();

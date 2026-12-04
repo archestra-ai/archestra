@@ -5633,7 +5633,7 @@ export const createEnvironment = <ThrowOnError extends boolean = false>(options:
 });
 
 /**
- * Delete an org-level environment. Fails with 409 if any catalog items are still assigned to it.
+ * Delete an environment. Supply targetEnvironmentId (or default) to move its catalog items first, with the caller's catalog update and deployment permissions. Without a target, in-use environments return 409.
  *
  * Authentication:
  *
@@ -5646,7 +5646,7 @@ export const createEnvironment = <ThrowOnError extends boolean = false>(options:
 export const deleteEnvironment = <ThrowOnError extends boolean = false>(options: Options<DeleteEnvironmentData, ThrowOnError>) => (options.client ?? client).delete<DeleteEnvironmentResponses, DeleteEnvironmentErrors, ThrowOnError>({ url: '/api/environments/{id}', ...options });
 
 /**
- * Read an org-level deployment environment by ID.
+ * Read a deployment environment and its active catalog dependents. Names are shown only for catalog items the caller may read; canReassign includes update and deployment permissions.
  *
  * Authentication:
  *

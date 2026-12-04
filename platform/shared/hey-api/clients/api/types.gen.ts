@@ -61122,7 +61122,9 @@ export type DeleteEnvironmentData = {
     path: {
         id: string;
     };
-    query?: never;
+    query?: {
+        targetEnvironmentId?: string | 'default';
+    };
     url: '/api/environments/{id}';
 };
 
@@ -61308,6 +61310,11 @@ export type GetEnvironmentResponses = {
             value: string;
             keyId?: string;
             valueId?: string;
+        }>;
+        dependents: Array<{
+            id: string | null;
+            name: string;
+            canReassign: boolean;
         }>;
     };
 };

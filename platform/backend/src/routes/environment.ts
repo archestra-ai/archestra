@@ -9,6 +9,7 @@ import {
 } from "@/services/environments/environment";
 import {
   createEnvironmentForUser,
+  deleteEnvironmentAndReassign,
   getEnvironment,
   updateEnvironmentAndReconcile,
 } from "@/services/environments/environment-api";
@@ -16,6 +17,7 @@ import {
   CreateEnvironmentSchema,
   constructResponseSchema,
   DeleteObjectResponseSchema,
+  DeleteEnvironmentQuerySchema,
   EnvironmentListSchema,
   EnvironmentResourceDefaultsSchema,
   ReadEnvironmentSchema,
@@ -74,15 +76,20 @@ const environmentRoutes: FastifyPluginAsyncZod = async (fastify) => {
     {
       schema: {
         operationId: RouteId.GetEnvironment,
-        description: "Read an org-level deployment environment by ID.",
+        description:
+          "Read a deployment environment and its active catalog dependents. Names are shown only for catalog items the caller may read; canReassign includes update and deployment permissions.",
         tags: ["Organization"],
         params: z.object({ id: UuidIdSchema }),
         response: constructResponseSchema(ReadEnvironmentSchema),
       },
     },
-    async ({ organizationId, params }, reply) => {
+    async ({ organizationId, params, user }, reply) => {
       return reply.send(
-        await getEnvironment({ id: params.id, organizationId }),
+        await getEnvironment({
+          id: params.id,
+          organizationId,
+          userId: user.id,
+        }),
       );
     },
   );
@@ -216,14 +223,23 @@ const environmentRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.DeleteEnvironment,
         description:
-          "Delete an org-level environment. Fails with 409 if any catalog items are still assigned to it.",
+          "Delete an environment. Supply targetEnvironmentId (or default) to move its catalog items first, with the caller's catalog update and deployment permissions. Without a target, in-use environments return 409.",
         tags: ["Organization"],
         params: z.object({ id: UuidIdSchema }),
+        querystring: DeleteEnvironmentQuerySchema,
         response: constructResponseSchema(DeleteObjectResponseSchema),
       },
     },
-    async ({ organizationId, params }, reply) => {
-      await deleteEnvironment({ id: params.id, organizationId });
+    async ({ organizationId, params, query, user }, reply) => {
+      await deleteEnvironmentAndReassign({
+        id: params.id,
+        organizationId,
+        userId: user.id,
+        targetEnvironmentId:
+          query.targetEnvironmentId === "default"
+            ? null
+            : query.targetEnvironmentId,
+      });
       return reply.send({ success: true });
     },
   );

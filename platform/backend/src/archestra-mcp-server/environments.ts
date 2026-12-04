@@ -6,17 +6,16 @@ import {
   TOOL_UPDATE_ENVIRONMENT_SHORT_NAME,
 } from "@archestra/shared";
 import { z } from "zod";
-import {
-  deleteEnvironment,
-  listEnvironments,
-} from "@/services/environments/environment";
+import { listEnvironments } from "@/services/environments/environment";
 import {
   createEnvironmentForUser,
+  deleteEnvironmentAndReassign,
   getEnvironment,
   updateEnvironmentAndReconcile,
 } from "@/services/environments/environment-api";
 import {
   CreateEnvironmentSchema,
+  DeleteEnvironmentQuerySchema,
   UpdateEnvironmentSchema,
   UuidIdSchema,
 } from "@/types";
@@ -63,7 +62,8 @@ const registry = defineArchestraTools([
   defineArchestraTool({
     shortName: TOOL_GET_ENVIRONMENT_SHORT_NAME,
     title: "Get Environment",
-    description: "Read one deployment environment by ID, with its labels.",
+    description:
+      "Read a deployment environment with its labels and catalog dependents. Each dependent shows whether you may move it; names you cannot read are hidden.",
     schema: IdArgsSchema,
     async handler({ args, context }) {
       const caller = toolCaller(context);
@@ -74,6 +74,7 @@ const registry = defineArchestraTools([
             await getEnvironment({
               id: args.id,
               organizationId: caller.organizationId,
+              userId: caller.userId,
             }),
           ),
         ),
@@ -122,15 +123,21 @@ const registry = defineArchestraTools([
   defineArchestraTool({
     shortName: TOOL_DELETE_ENVIRONMENT_SHORT_NAME,
     title: "Delete Environment",
-    description: `Delete a deployment environment. It is refused while catalog items are assigned to it; ${TOOL_LIST_ENVIRONMENTS_SHORT_NAME} shows the count.`,
-    schema: IdArgsSchema,
+    description:
+      "Delete a deployment environment. Get Environment lists its dependents. Supply targetEnvironmentId (or default) to move them first; catalog update and deployment permissions are required. Without a target, an in-use environment cannot be deleted.",
+    schema: DeleteEnvironmentQuerySchema.extend({ id: UuidIdSchema }).strict(),
     async handler({ args, context }) {
       const caller = toolCaller(context);
       if (!caller) return errorResult(NO_CALLER_MESSAGE);
       return callService("deleting the environment", async () => {
-        await deleteEnvironment({
+        await deleteEnvironmentAndReassign({
           id: args.id,
           organizationId: caller.organizationId,
+          userId: caller.userId,
+          targetEnvironmentId:
+            args.targetEnvironmentId === "default"
+              ? null
+              : args.targetEnvironmentId,
         });
         return structuredSuccessResult({ success: true, id: args.id });
       });

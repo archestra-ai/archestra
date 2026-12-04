@@ -296,6 +296,23 @@ class EnvironmentModel {
     return row?.count ?? 0;
   }
 
+  static async listAssignedCatalogItems(environmentId: string) {
+    return db
+      .select({
+        id: schema.internalMcpCatalogTable.id,
+        name: schema.internalMcpCatalogTable.name,
+      })
+      .from(schema.internalMcpCatalogTable)
+      .where(
+        and(
+          eq(schema.internalMcpCatalogTable.environmentId, environmentId),
+          notDeleted(schema.internalMcpCatalogTable),
+          isNull(schema.internalMcpCatalogTable.parentCatalogItemId),
+        ),
+      )
+      .orderBy(asc(schema.internalMcpCatalogTable.name));
+  }
+
   /**
    * Count top-level catalog items with no environment assigned — these
    * implicitly belong to the org's default environment. Mirrors what's counted

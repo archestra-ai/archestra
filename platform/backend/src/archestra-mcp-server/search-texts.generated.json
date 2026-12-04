@@ -152,8 +152,8 @@
     "searchText": "delete app, soft delete, remove app, unpublish app, stop serving app, remove MCP server backing, archive owned app, take down HTML app by app id"
   },
   "delete_environment": {
-    "definitionHash": "3b08380755733a1d02f6a3a747822272c25defae47c2726be4db70584d024891",
-    "searchText": "delete deployment environment"
+    "definitionHash": "5cbbd4e83aac665a59ee7a33fe40448e42486d7078e273cf88f205eaad6f53f1",
+    "searchText": "Delete a deployment environment. Optionally move dependent catalog items to a target environment ID or Default first. Requires catalog update and deployment rights; refuses deletion while catalog items remain without a target."
   },
   "delete_file": {
     "definitionHash": "afebd00071980284aec287cfd493175f5967f59f4b6b63bc36a6c32042846028",
@@ -312,8 +312,8 @@
     "searchText": "read one audit log event, before and after snapshot, actor, change details"
   },
   "get_environment": {
-    "definitionHash": "2cb609180ff30a184295c967e16f0d370e28668135ce8fa558c9b22baa16387c",
-    "searchText": "read one deployment environment, namespace, network policy, image rules"
+    "definitionHash": "cdf3df4391d372187ce5c15d79158b807221adb87502ac9013c48a73f053c012",
+    "searchText": "Read a deployment environment by ID, including labels, catalog items that use it, and whether each can be reassigned. View environment dependencies before deletion; unreadable catalog names are hidden."
   },
   "get_guardrails_policy": {
     "definitionHash": "18eb7a5d967d21ea22ad5a16946145a45d3990d34b3168b4c81e72a6a99d814f",

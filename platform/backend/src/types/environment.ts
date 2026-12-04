@@ -151,6 +151,19 @@ export const SelectEnvironmentSchema = createSelectSchema(
 
 export const ReadEnvironmentSchema = SelectEnvironmentSchema.extend({
   labels: z.array(LabelWithDetailsSchema),
+  dependents: z.array(
+    z.object({
+      id: z.string().uuid().nullable(),
+      name: z.string(),
+      canReassign: z.boolean(),
+    }),
+  ),
+});
+
+export const DeleteEnvironmentQuerySchema = z.object({
+  targetEnvironmentId: z
+    .union([z.string().uuid(), z.literal("default")])
+    .optional(),
 });
 
 /**

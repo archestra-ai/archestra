@@ -8,6 +8,7 @@ import {
 import { reconcileCatalogDeployments } from "@/services/environments/deployment-reconciliation";
 import {
   createEnvironment,
+  deleteEnvironment,
   updateEnvironment,
 } from "@/services/environments/environment";
 import {
@@ -17,6 +18,10 @@ import {
   type NetworkPolicy,
   type UpdateEnvironment,
 } from "@/types";
+import {
+  listEnvironmentDependents,
+  reassignEnvironmentDependents,
+} from "./environment-dependents";
 
 /**
  * What a person or an agent asks of environments, for the REST routes and the
@@ -29,6 +34,7 @@ import {
 export async function getEnvironment(params: {
   id: string;
   organizationId: string;
+  userId: string;
 }) {
   const environment = await EnvironmentModel.findByIdForOrganization(
     params.id,
@@ -38,7 +44,11 @@ export async function getEnvironment(params: {
     throw new ApiError(404, "Environment not found");
   }
   const labels = await EnvironmentLabelModel.getLabelsForMany([environment.id]);
-  return { ...environment, labels: labels.get(environment.id) ?? [] };
+  return {
+    ...environment,
+    labels: labels.get(environment.id) ?? [],
+    dependents: await listEnvironmentDependents(params),
+  };
 }
 
 /** Creates an environment for its creator, once its namespace is known to exist. */
@@ -51,6 +61,26 @@ export async function createEnvironmentForUser(params: {
     await assertNamespaceExists(params.data.namespace);
   }
   return createEnvironment(params);
+}
+
+export async function deleteEnvironmentAndReassign(params: {
+  id: string;
+  organizationId: string;
+  userId: string;
+  targetEnvironmentId?: string | null;
+}): Promise<void> {
+  const environment = await EnvironmentModel.findByIdForOrganization(
+    params.id,
+    params.organizationId,
+  );
+  if (!environment) throw new ApiError(404, "Environment not found");
+  if (params.targetEnvironmentId !== undefined) {
+    await reassignEnvironmentDependents({
+      ...params,
+      targetEnvironmentId: params.targetEnvironmentId,
+    });
+  }
+  await deleteEnvironment(params);
 }
 
 /**

@@ -244,7 +244,7 @@ describe("EnvironmentsSection filters", () => {
   });
 
   test("searches the visible name and namespace fields", () => {
-    render(<EnvironmentsSection canEdit />);
+    render(<EnvironmentsSection canEdit canDelete />);
 
     fireEvent.change(
       screen.getByRole("textbox", {
@@ -260,7 +260,7 @@ describe("EnvironmentsSection filters", () => {
   });
 
   test("filters inherited policies by their effective egress mode", () => {
-    render(<EnvironmentsSection canEdit />);
+    render(<EnvironmentsSection canEdit canDelete />);
 
     fireEvent.change(
       screen.getByRole("combobox", { name: "Filter by network egress" }),
@@ -286,7 +286,7 @@ describe("EnvironmentsSection filters", () => {
       >,
     );
 
-    render(<EnvironmentsSection canEdit />);
+    render(<EnvironmentsSection canEdit canDelete />);
 
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(replace).toHaveBeenCalledWith("/settings/environments", {
@@ -306,7 +306,7 @@ describe("EnvironmentsSection filters", () => {
       return false;
     });
 
-    render(<EnvironmentsSection canEdit />);
+    render(<EnvironmentsSection canEdit canDelete />);
 
     expect(
       screen.getByRole("link", { name: /Learn more/ }),

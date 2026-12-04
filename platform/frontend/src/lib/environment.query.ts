@@ -68,6 +68,21 @@ export function useK8sCapabilities(enabled = true) {
   });
 }
 
+export function useEnvironmentDependents(id: string | undefined) {
+  return useQuery({
+    queryKey: [...environmentKeys.all, "dependents", id],
+    queryFn: async () => {
+      const { data, error } = await archestraApiSdk.getEnvironment({
+        path: { id: id ?? "" },
+      });
+      throwOnApiError(error);
+      return data?.dependents ?? [];
+    },
+    enabled: !!id,
+    staleTime: 0,
+  });
+}
+
 export function useCreateEnvironment() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -173,13 +188,20 @@ export function useDefaultEnvironmentIdForResource(
 export function useDeleteEnvironment() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (id: string) => {
+    mutationFn: async (
+      params: string | { id: string; targetEnvironmentId?: string },
+    ) => {
+      const { id, targetEnvironmentId } =
+        typeof params === "string"
+          ? { id: params, targetEnvironmentId: undefined }
+          : params;
       const { data, error } = await archestraApiSdk.deleteEnvironment({
         path: { id },
+        query: { targetEnvironmentId },
       });
       if (error) {
         handleApiError(error);
-        return null;
+        throwOnApiError(error);
       }
       return data;
     },
@@ -193,6 +215,11 @@ export function useDeleteEnvironment() {
       // environment by the same FK.
       queryClient.invalidateQueries({ queryKey: ["agents"] });
       toast.success("Environment deleted");
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: environmentKeys.all });
+      queryClient.invalidateQueries({ queryKey: ["mcp-catalog"] });
+      queryClient.invalidateQueries({ queryKey: ["internal-mcp-catalog"] });
     },
   });
 }

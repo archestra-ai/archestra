@@ -35,7 +35,13 @@ archestra:
     # continued in its workspace instead of left failed.
     ARCHESTRA_AGENT_RUNTIME_AUTO_CONTINUE_INTERRUPTED_TURNS: "true"
     ARCHESTRA_AGENT_RUNTIME_ALLOW_PRIVILEGED: "true"
-    ARCHESTRA_AGENT_RUNTIME_NODE_SELECTOR: "archestra-agent-runtime=true"
+    # Each pair is a nodeSelector and a toleration. The compute class (infra:
+    # gcp/gke/agent-runtime-compute-class.tf) puts runs on spot nodes first,
+    # on-demand only when GKE has no spot capacity, and moves them back to
+    # spot when it returns. Unprivileged runs use the gVisor pools; privileged
+    # runs, which gVisor can't host, their own pair.
+    ARCHESTRA_AGENT_RUNTIME_NODE_SELECTOR: "archestra-agent-runtime=true,cloud.google.com/compute-class=agent-runtime-gvisor"
+    ARCHESTRA_AGENT_RUNTIME_PRIVILEGED_NODE_SELECTOR: "archestra-agent-runtime=true,cloud.google.com/compute-class=agent-runtime-privileged"
     # Unprivileged runs use the GKE Sandbox (gVisor) runtime pool
     # (infra: gcp/gke agent-runtime-pool-gvisor). Privileged runs are unaffected.
     ARCHESTRA_AGENT_RUNTIME_RUNTIME_CLASS_NAME: "gvisor"

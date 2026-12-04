@@ -315,7 +315,9 @@ export type ServiceNowConfig = z.infer<typeof ServiceNowConfigSchema>;
 export const ServiceNowCheckpointSchema = z.object({
   type: SERVICENOW,
   lastSyncedAt: z.string().optional(),
+  /** No longer written; offsets are only meaningful inside one listing. */
   lastOffset: z.number().optional(),
+  ...GroupedPassCheckpointFields,
 });
 export type ServiceNowCheckpoint = z.infer<typeof ServiceNowCheckpointSchema>;
 
@@ -333,6 +335,7 @@ export const NotionCheckpointSchema = z.object({
   type: NOTION,
   lastSyncedAt: z.string().optional(),
   lastEditedAt: z.string().optional(),
+  ...GroupedPassCheckpointFields,
 });
 export type NotionCheckpoint = z.infer<typeof NotionCheckpointSchema>;
 
@@ -444,6 +447,7 @@ export const GoogleDriveCheckpointSchema = z.object({
    * look at it again.
    */
   domainFullCrawlTargets: z.array(z.string()).optional(),
+  ...GroupedPassCheckpointFields,
 });
 export type GoogleDriveCheckpoint = z.infer<typeof GoogleDriveCheckpointSchema>;
 
@@ -630,6 +634,9 @@ export const DropboxCheckpointSchema = z.object({
   type: DROPBOX,
   lastSyncedAt: z.string().optional(),
   cursor: z.string().optional(),
+  /** Root cursor of an unfinished full walk; becomes `cursor` once it finishes. */
+  pendingCursor: z.string().optional(),
+  ...GroupedPassCheckpointFields,
 });
 export type DropboxCheckpoint = z.infer<typeof DropboxCheckpointSchema>;
 

@@ -19,7 +19,6 @@ import type {
 import { SalesforceConfigSchema } from "@/types";
 import {
   BaseConnector,
-  buildCheckpoint,
   extractErrorMessage,
   isoCursorWithSkewBuffer,
   truncateConnectorContent,
@@ -844,6 +843,7 @@ export class SalesforceConnector extends BaseConnector {
         checkpoint: buildSalesforceCheckpoint({
           previous: checkpoint,
           progress,
+          passHasMore: hasRemainingObjects,
         }),
         hasMore: hasRemainingObjects,
       };
@@ -902,6 +902,7 @@ export class SalesforceConnector extends BaseConnector {
       const nextCheckpoint = buildSalesforceCheckpoint({
         previous: checkpoint,
         progress,
+        passHasMore: hasMoreWithinObject || hasRemainingObjects,
       });
       const batchFailures = [...failures, ...this.flushFailures()];
       failures.length = 0;
@@ -1816,18 +1817,42 @@ function advanceProgress(params: {
   }
 }
 
+/**
+ * Each object resumes from its own `objectCursorMap` entry; `lastSyncedAt` is
+ * the fallback for objects without one (first sync, a query that failed, an
+ * object added to the config). It therefore moves only when the run's final
+ * batch is persisted: advancing it with every batch let a continuation of an
+ * interrupted run read the newest record of an earlier object as the lower
+ * bound for objects it had not reached, skipping their older records.
+ */
 function buildSalesforceCheckpoint(params: {
   previous: SalesforceCheckpoint;
   progress: SyncProgress;
+  passHasMore: boolean;
 }): SalesforceCheckpoint {
-  return buildCheckpoint({
+  const { previous, progress } = params;
+  return {
     type: "salesforce",
-    itemUpdatedAt: params.progress.maxLastSyncedAt,
-    previousLastSyncedAt: params.previous.lastSyncedAt,
-    extra: {
-      objectCursorMap: params.progress.objectCursorMap,
-    },
-  });
+    lastSyncedAt: params.passHasMore
+      ? previous.lastSyncedAt
+      : latestIso([
+          previous.lastSyncedAt,
+          progress.maxLastSyncedAt,
+          ...Object.values(progress.objectCursorMap),
+        ]),
+    objectCursorMap: progress.objectCursorMap,
+  };
+}
+
+function latestIso(values: (string | undefined)[]): string | undefined {
+  let latest: string | undefined;
+  for (const value of values) {
+    if (!value) continue;
+    if (!latest || new Date(value).getTime() > new Date(latest).getTime()) {
+      latest = value;
+    }
+  }
+  return latest ? new Date(latest).toISOString() : undefined;
 }
 
 function resolveObjectSyncLowerBound(params: {

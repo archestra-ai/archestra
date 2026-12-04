@@ -13,11 +13,8 @@ import type {
 } from "@/types";
 import { ServiceNowConfigSchema } from "@/types";
 import { stripHtmlTags } from "@/utils/strip-html";
-import {
-  BaseConnector,
-  buildCheckpoint,
-  extractErrorMessage,
-} from "../base-connector";
+import { BaseConnector, extractErrorMessage } from "../base-connector";
+import { type GroupedPassBatch, runGroupedPass } from "../grouped-pass";
 
 const DEFAULT_BATCH_SIZE = 50;
 const DEFAULT_INITIAL_SYNC_MONTHS = 6;
@@ -187,99 +184,116 @@ export class ServiceNowConnector extends BaseConnector {
       "Starting sync",
     );
 
-    for (let entityIdx = 0; entityIdx < entities.length; entityIdx++) {
-      const entity = entities[entityIdx];
-      const isLastEntity = entityIdx === entities.length - 1;
-      const query = buildQuery({
-        config: parsed,
-        checkpoint,
-        startTime: params.startTime,
-        useStatesAndGroups: entity.useStatesAndGroups,
-        extraQuery: entity.extraQuery,
-      });
+    // Each table is its own listing under one cursor, which moves only once
+    // every table is ingested; see runGroupedPass. A table lists ascending by
+    // sys_created_on, so a resumed pass continues it from its last record.
+    yield* runGroupedPass({
+      type: "servicenow",
+      checkpoint,
+      groups: entities.map((entity) => ({ key: entity.table, entity })),
+      syncGroup: ({ entity }, { updatedAfter }) =>
+        this.syncTable({
+          config: parsed,
+          entity,
+          createdAfter: updatedAfter,
+          startTime: params.startTime,
+          batchSize,
+          headers,
+        }),
+      flush: () => ({
+        failures: this.flushFailures(),
+        skipped: this.flushSkipped(),
+      }),
+    });
+  }
 
-      let offset = entityIdx === 0 ? (checkpoint.lastOffset ?? 0) : 0;
-      let pageHasMore = true;
-      let batchIndex = 0;
+  /** One table's records created after the lower bound, oldest first. */
+  private async *syncTable(params: {
+    config: ServiceNowConfig;
+    entity: EntityDef;
+    createdAfter: string | undefined;
+    startTime: Date | undefined;
+    batchSize: number;
+    headers: HeadersInit;
+  }): AsyncGenerator<GroupedPassBatch> {
+    const { config, entity, batchSize, headers } = params;
+    // The lower bound is fixed for the whole listing, so offsets stay stable
+    // while it is paged through.
+    const query = buildQuery({
+      config,
+      checkpoint: { type: "servicenow", lastSyncedAt: params.createdAfter },
+      startTime: params.startTime,
+      useStatesAndGroups: entity.useStatesAndGroups,
+      extraQuery: entity.extraQuery,
+    });
 
-      while (pageHasMore) {
-        await this.rateLimit();
+    let offset = 0;
+    let pageHasMore = true;
+    let batchIndex = 0;
 
-        try {
-          this.log.debug(
-            { table: entity.table, batchIndex, offset },
-            "Fetching batch",
+    while (pageHasMore) {
+      await this.rateLimit();
+
+      try {
+        this.log.debug(
+          { table: entity.table, batchIndex, offset },
+          "Fetching batch",
+        );
+
+        const url = this.joinUrl(
+          config.instanceUrl,
+          `/api/now/table/${entity.table}?sysparm_query=${encodeURIComponent(query)}&sysparm_fields=${entity.fields}&sysparm_limit=${batchSize}&sysparm_offset=${offset}&sysparm_display_value=all`,
+        );
+
+        const response = await this.fetchWithRetry(url, { headers });
+
+        if (!response.ok) {
+          const body = await response.text();
+          throw new Error(
+            `ServiceNow API error: HTTP ${response.status} - ${body.slice(0, 500)}`,
           );
-
-          const url = this.joinUrl(
-            parsed.instanceUrl,
-            `/api/now/table/${entity.table}?sysparm_query=${encodeURIComponent(query)}&sysparm_fields=${entity.fields}&sysparm_limit=${batchSize}&sysparm_offset=${offset}&sysparm_display_value=all`,
-          );
-
-          const response = await this.fetchWithRetry(url, { headers });
-
-          if (!response.ok) {
-            const body = await response.text();
-            throw new Error(
-              `ServiceNow API error: HTTP ${response.status} - ${body.slice(0, 500)}`,
-            );
-          }
-
-          const data = (await response.json()) as {
-            result: ServiceNowRecord[];
-          };
-          const records = data.result ?? [];
-          const documents: ConnectorDocument[] = [];
-
-          for (const record of records) {
-            documents.push(
-              recordToDocument(record, parsed.instanceUrl, entity.table),
-            );
-          }
-
-          offset += records.length;
-          pageHasMore = records.length >= batchSize;
-
-          const lastRecord = records[records.length - 1];
-          const lastUpdatedAt = lastRecord?.sys_updated_on?.value;
-          const hasMore = pageHasMore || !isLastEntity;
-
-          this.log.debug(
-            {
-              table: entity.table,
-              batchIndex,
-              recordCount: records.length,
-              documentCount: documents.length,
-              hasMore,
-            },
-            "Batch fetched",
-          );
-
-          batchIndex++;
-          yield {
-            documents,
-            failures: this.flushFailures(),
-            checkpoint: buildCheckpoint({
-              type: "servicenow",
-              itemUpdatedAt: lastUpdatedAt,
-              previousLastSyncedAt: checkpoint.lastSyncedAt,
-              extra: {
-                lastOffset: hasMore ? offset : undefined,
-              },
-            }),
-            hasMore,
-          };
-        } catch (error) {
-          this.log.error(
-            {
-              table: entity.table,
-              batchIndex,
-              error: extractErrorMessage(error),
-            },
-            "Batch fetch failed",
-          );
-          throw error;
         }
+
+        const data = (await response.json()) as {
+          result: ServiceNowRecord[];
+        };
+        const records = data.result ?? [];
+        const documents: ConnectorDocument[] = records.map((record) =>
+          recordToDocument(record, config.instanceUrl, entity.table),
+        );
+
+        offset += records.length;
+        pageHasMore = records.length >= batchSize;
+
+        this.log.debug(
+          {
+            table: entity.table,
+            batchIndex,
+            recordCount: records.length,
+            documentCount: documents.length,
+            hasMore: pageHasMore,
+          },
+          "Batch fetched",
+        );
+
+        batchIndex++;
+        yield {
+          documents,
+          failures: this.flushFailures(),
+          lastItemUpdatedAt: parseServiceNowDate(
+            records.at(-1)?.sys_created_on?.value,
+          ),
+        };
+      } catch (error) {
+        this.log.error(
+          {
+            table: entity.table,
+            batchIndex,
+            error: extractErrorMessage(error),
+          },
+          "Batch fetch failed",
+        );
+        throw error;
       }
     }
   }
@@ -1665,6 +1679,13 @@ function buildQuery(params: {
   clauses.push("ORDERBYsys_created_on");
 
   return clauses.join("^");
+}
+
+/** ServiceNow's `YYYY-MM-DD HH:mm:ss` field value (UTC) as an ISO string. */
+function parseServiceNowDate(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  const parsed = new Date(`${value.replace(" ", "T")}Z`);
+  return Number.isNaN(parsed.getTime()) ? undefined : parsed.toISOString();
 }
 
 function formatServiceNowDate(isoDate: string): string {

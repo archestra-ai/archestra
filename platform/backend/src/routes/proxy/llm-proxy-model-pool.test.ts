@@ -1370,7 +1370,10 @@ describe("Model pools - LLM Proxy", () => {
     }
   });
 
-  for (const affinityHeader of ["x-session-id", "x-session-affinity"] as const) {
+  for (const affinityHeader of [
+    "x-session-id",
+    "x-session-affinity",
+  ] as const) {
     test(`keeps an unknown client sticky via ${affinityHeader} without changing log provenance`, async ({
       makeSecret,
       makeLlmProviderApiKey,

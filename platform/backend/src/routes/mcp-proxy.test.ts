@@ -103,8 +103,49 @@ describe("mcpProxyRoutes POST /api/mcp/:agentId", () => {
     );
   });
 
+  test("needs use, not just read, on the agent to reach its tools", async ({
+    makeUser,
+    makeMember,
+    makeOrganization,
+    makeAgent,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    const owner = await makeUser();
+    await makeMember(user.id, org.id, { role: "member" });
+    const sharedAs = (
+      agentType: "agent" | "mcp_gateway",
+      preset: "view" | "use",
+    ) =>
+      makeAgent({
+        organizationId: org.id,
+        authorId: owner.id,
+        agentType,
+        access: { users: [user.id], preset },
+      });
+    app = await buildApp(user.id, org.id);
+    const listTools = (agentId: string) =>
+      app.inject({
+        method: "POST",
+        url: `/api/mcp/${agentId}`,
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        payload: { jsonrpc: "2.0", method: "tools/list", id: 1 },
+      });
+
+    for (const agentType of ["agent", "mcp_gateway"] as const) {
+      const readOnly = await sharedAs(agentType, "view");
+      expect((await listTools(readOnly.id)).statusCode).toBe(403);
+      const usable = await sharedAs(agentType, "use");
+      expect((await listTools(usable.id)).statusCode).toBe(200);
+    }
+  });
+
   test("rejects tools/call for a tool whose visibility excludes 'app'", async ({
     makeUser,
+    makeMember,
     makeAgent,
     makeTool,
     makeAgentTool,
@@ -112,6 +153,8 @@ describe("mcpProxyRoutes POST /api/mcp/:agentId", () => {
   }) => {
     const user = await makeUser();
     const agent = await makeAgent({ authorId: user.id });
+    // Shared with the organization; a member may use it.
+    await makeMember(user.id, agent.organizationId);
     vi.spyOn(auth, "hasAnyAgentTypeAdminPermission").mockResolvedValue(true);
 
     const catalog = await makeInternalMcpCatalog({
@@ -152,10 +195,13 @@ describe("mcpProxyRoutes POST /api/mcp/:agentId", () => {
 
   test("steers an unknown tools/call name at tools/list", async ({
     makeUser,
+    makeMember,
     makeAgent,
   }) => {
     const user = await makeUser();
     const agent = await makeAgent({ authorId: user.id });
+    // Shared with the organization; a member may use it.
+    await makeMember(user.id, agent.organizationId);
     vi.spyOn(auth, "hasAnyAgentTypeAdminPermission").mockResolvedValue(true);
 
     app = await buildApp(user.id, agent.organizationId);
@@ -182,6 +228,7 @@ describe("mcpProxyRoutes POST /api/mcp/:agentId", () => {
 
   test("allows tools/call for a tool with visibility including 'app'", async ({
     makeUser,
+    makeMember,
     makeAgent,
     makeTool,
     makeAgentTool,
@@ -189,6 +236,8 @@ describe("mcpProxyRoutes POST /api/mcp/:agentId", () => {
   }) => {
     const user = await makeUser();
     const agent = await makeAgent({ authorId: user.id });
+    // Shared with the organization; a member may use it.
+    await makeMember(user.id, agent.organizationId);
     vi.spyOn(auth, "hasAnyAgentTypeAdminPermission").mockResolvedValue(true);
 
     const catalog = await makeInternalMcpCatalog({
@@ -233,10 +282,13 @@ describe("mcpProxyRoutes POST /api/mcp/:agentId", () => {
 
   test("rejects tools/call with missing name param", async ({
     makeUser,
+    makeMember,
     makeAgent,
   }) => {
     const user = await makeUser();
     const agent = await makeAgent({ authorId: user.id });
+    // Shared with the organization; a member may use it.
+    await makeMember(user.id, agent.organizationId);
     vi.spyOn(auth, "hasAnyAgentTypeAdminPermission").mockResolvedValue(true);
 
     app = await buildApp(user.id, agent.organizationId);

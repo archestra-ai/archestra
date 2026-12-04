@@ -87,9 +87,13 @@ class CachePolicyTests(unittest.TestCase):
                 values = dict(row.split("=", 1) for row in output.read_text().splitlines())
                 self.assertEqual((values["ref"], values["mode"]), expected)
         # Every platform build reads the resolved cache, and one build writes it.
+        # The write ignores errors: the registry token can expire before a
+        # long build exports.
         self.assertEqual(workflow.count("type=registry,ref=${{ steps.platform-cache.outputs.ref }}\n"), 3)
         self.assertEqual(workflow.count(
-            "cache-to: type=registry,ref=${{ steps.platform-cache.outputs.ref }},mode=${{ steps.platform-cache.outputs.mode }}\n"), 1)
+            "cache-to: type=registry,ref=${{ steps.platform-cache.outputs.ref }},mode=${{ steps.platform-cache.outputs.mode }},ignore-error=true\n"), 1)
+        # The cache lives under the ci-build-cache action's prefix.
+        self.assertIn("IMAGE_REPO: ${{ steps.build-cache.outputs.prefix }}/${{ env.PLATFORM_IMAGE_NAME }}\n", step)
         self.assertNotIn("env.PLATFORM_IMAGE_NAME }}:buildcache\n", workflow)
 
     def test_reused_builder_skips_the_registry_cache_import(self):

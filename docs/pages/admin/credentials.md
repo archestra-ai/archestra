@@ -45,7 +45,7 @@ For a GitHub App, supply its API URL, app ID, installation ID, and private key. 
 
 Open **Edit → Permissions** on its row. **Can use** lets someone connect their personal value and bind the credential; **Can edit** also lets them change an organization value. **Full access** includes deletion and sharing. See [Access Control](/docs/admin/access-control#share-a-resource).
 
-Adding a shared or organization credential requires [`credential:create`](/docs/reference/permissions#credential:create). A credential each user connects starts available to everyone at **Can use**, which reaches only their own value. An organization credential starts with its creator alone: **Can use** on it lets someone bind the organization's value to what they run, so share it with the people and teams who should.
+Adding a shared or organization credential requires [`credential:create`](/docs/reference/permissions#credential:create). Review its permissions after creation: shared credentials can start available to everyone at **Can use**.
 
 <span id="using-credentials"></span>
 

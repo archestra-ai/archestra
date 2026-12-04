@@ -188,15 +188,6 @@ export default function NewMcpCatalogItemPage() {
 
             {catalogEnabled && step === "source" && browsingCatalog && (
               <div className="space-y-3">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setBrowsingCatalog(false)}
-                >
-                  <ArrowLeft className="h-4 w-4" />
-                  Back
-                </Button>
                 <ArchestraCatalogTab onSelectServer={handleSelectFromCatalog} />
               </div>
             )}

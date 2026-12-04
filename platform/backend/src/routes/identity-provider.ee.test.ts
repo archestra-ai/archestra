@@ -3,6 +3,7 @@ import {
   BUILT_IN_IDENTITY_PROVIDER_IDS,
   PLATFORM_ADMIN_ROLE_NAME,
 } from "@archestra/shared";
+import { predefinedPermissionsMap } from "@archestra/shared/access-control";
 import { getCookies } from "better-auth/cookies";
 import { makeSignature } from "better-auth/crypto";
 import { vi } from "vitest";
@@ -485,6 +486,30 @@ describe("identity provider routes", () => {
       });
     }
 
+    test("a custom role holding every Admin permission may edit a provider", async ({
+      makeCustomRole,
+      makeMember,
+      makeIdentityProvider,
+    }) => {
+      const { role } = await makeCustomRole(organizationId, {
+        permission: predefinedPermissionsMap[ADMIN_ROLE_NAME],
+      });
+      await makeMember(user.id, organizationId, { role });
+      const idp = await makeIdentityProvider(organizationId, {
+        providerId: "company-sso",
+        domain: "example.com",
+      });
+
+      const response = await app.inject({
+        method: "PUT",
+        url: `/api/identity-providers/${idp.id}`,
+        payload: { domain: "renamed.example.com" },
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(response.json().domain).toBe("renamed.example.com");
+    });
+
     test("a service account creates a provider only with the Admin role", async ({
       makeServiceAccount,
     }) => {
@@ -712,10 +737,6 @@ describe("identity provider routes", () => {
       },
     };
 
-    beforeEach(async ({ makeMember }) => {
-      await makeMember(user.id, organizationId, { role: ADMIN_ROLE_NAME });
-    });
-
     test("GET /:id omits stored credentials and reports which are set", async ({
       makeIdentityProvider,
     }) => {
@@ -815,7 +836,9 @@ describe("identity provider routes", () => {
 
     test("PUT re-submitting the redacted config keeps the stored credentials", async ({
       makeIdentityProvider,
+      makeMember,
     }) => {
+      await makeMember(user.id, organizationId, { role: ADMIN_ROLE_NAME });
       const idp = await makeIdentityProvider(organizationId, {
         providerId: "redaction-put-provider",
         oidcConfig: OIDC_WITH_SECRETS,
@@ -859,7 +882,9 @@ describe("identity provider routes", () => {
 
     test("PUT with a new client secret rotates it", async ({
       makeIdentityProvider,
+      makeMember,
     }) => {
+      await makeMember(user.id, organizationId, { role: ADMIN_ROLE_NAME });
       const idp = await makeIdentityProvider(organizationId, {
         providerId: "rotation-provider",
         oidcConfig: OIDC_WITH_SECRETS,
@@ -894,7 +919,9 @@ describe("identity provider routes", () => {
 
     test("PUT dropping a credential block clears the secrets it held", async ({
       makeIdentityProvider,
+      makeMember,
     }) => {
+      await makeMember(user.id, organizationId, { role: ADMIN_ROLE_NAME });
       const idp = await makeIdentityProvider(organizationId, {
         providerId: "clearing-provider",
         oidcConfig: OIDC_WITH_SECRETS,

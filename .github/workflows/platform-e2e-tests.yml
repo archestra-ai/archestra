@@ -190,8 +190,9 @@ jobs:
       # the MCP Server Base's) live in Artifact Registry on the GCE runners:
       # exporting them to GHCR was most of the runners' internet egress. On
       # any other runner, and for untrusted PRs, they stay on GHCR. The
-      # `buildcache-amd64` the staging builds fill stays on GHCR (release
-      # builds read it, so only main and release branches may write it).
+      # `buildcache-amd64` the staging builds fill is read from
+      # ci-build-cache-trusted there (release builds read it, so only main
+      # and release branches may write it).
       - name: Choose build cache registry
         id: build-cache
         uses: archestra-ai/.github/actions/ci-build-cache@v1.48.0
@@ -249,7 +250,7 @@ jobs:
           # Read-only caches: untrusted PRs have no registry credentials to export back.
           cache-from: |
             type=registry,ref=${{ steps.platform-cache.outputs.ref }}
-            type=registry,ref=${{ env.PLATFORM_IMAGE_REGISTRY }}/${{ env.PLATFORM_IMAGE_NAME }}:buildcache-amd64
+            type=registry,ref=${{ steps.build-cache.outputs.backend == 'artifact-registry' && 'us-docker.pkg.dev/friendly-path-465518-r6/ci-build-cache-trusted' || env.PLATFORM_IMAGE_REGISTRY }}/${{ env.PLATFORM_IMAGE_NAME }}:buildcache-amd64
 
       - name: Log in to GHCR
         if: ${{ matrix.use-build-action && env.UNTRUSTED_PR != 'true' }}
@@ -351,7 +352,7 @@ jobs:
           # to avoid last-writer-wins cache-manifest clobbering.
           cache-from: |
             type=registry,ref=${{ steps.platform-cache.outputs.ref }}
-            type=registry,ref=${{ env.PLATFORM_IMAGE_REGISTRY }}/${{ env.PLATFORM_IMAGE_NAME }}:buildcache-amd64
+            type=registry,ref=${{ steps.build-cache.outputs.backend == 'artifact-registry' && 'us-docker.pkg.dev/friendly-path-465518-r6/ci-build-cache-trusted' || env.PLATFORM_IMAGE_REGISTRY }}/${{ env.PLATFORM_IMAGE_NAME }}:buildcache-amd64
           # Exact input-hash tags handle whole-image reuse; publisher mode=max caches
           # supply intermediate layers, so E2E only needs to export final layers.
           # A release line exports its intermediate layers too (see "Resolve
@@ -388,7 +389,7 @@ jobs:
           # The registry refs only backstop a same-run builder loss.
           cache-from: |
             type=registry,ref=${{ steps.platform-cache.outputs.ref }}
-            type=registry,ref=${{ env.PLATFORM_IMAGE_REGISTRY }}/${{ env.PLATFORM_IMAGE_NAME }}:buildcache-amd64
+            type=registry,ref=${{ steps.build-cache.outputs.backend == 'artifact-registry' && 'us-docker.pkg.dev/friendly-path-465518-r6/ci-build-cache-trusted' || env.PLATFORM_IMAGE_REGISTRY }}/${{ env.PLATFORM_IMAGE_NAME }}:buildcache-amd64
 
       # Preserve the exact image pair even when later browser tests fail. The
       # nightly scanner consumes these immutable refs, not overall E2E success.

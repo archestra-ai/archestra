@@ -10,6 +10,9 @@ inputs:
   token:
     description: Existing release job App token; never passed to publisher jobs
     required: true
+  store_token:
+    description: Access token that reads scanned archives from the candidate store; never passed to publisher jobs
+    required: true
 runs:
   using: composite
   steps:
@@ -17,6 +20,7 @@ runs:
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.token }}
+        CANDIDATE_STORE_TOKEN: ${{ inputs.store_token }}
         IMAGE_NAME: ${{ inputs.image_name }}
         IMAGE_ARCH: amd64
         SELECTION_FILE: ${{ inputs.selection }}
@@ -40,6 +44,7 @@ runs:
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.token }}
+        CANDIDATE_STORE_TOKEN: ${{ inputs.store_token }}
         IMAGE_NAME: ${{ inputs.image_name }}
         IMAGE_ARCH: arm64
         SELECTION_FILE: ${{ inputs.selection }}

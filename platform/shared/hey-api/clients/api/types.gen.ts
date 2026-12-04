@@ -127369,6 +127369,14 @@ export type GetOpenappaGuardrailEventsData = {
     path?: never;
     query?: {
         /**
+         * Only yells raised by this agent; leaves consults out
+         */
+        agentId?: string;
+        /**
+         * Only yells raised in this user's sessions; leaves consults out
+         */
+        userId?: string;
+        /**
          * Which records: consults, yells, or both in one timeline
          */
         type?: 'all' | 'consult' | 'yell';
@@ -127503,6 +127511,7 @@ export type GetOpenappaGuardrailEventsResponses = {
                 id: string;
                 organizationId: string;
                 callerId: string;
+                agentId: string | null;
                 sessionId: string;
                 toolCallId: string;
                 message: string;
@@ -127521,6 +127530,10 @@ export type GetOpenappaGuardrailEventsResponses = {
                     type?: 'user' | 'service_account';
                     name: string | null;
                     email: string | null;
+                } | null;
+                agent: {
+                    id: string;
+                    name: string;
                 } | null;
                 callerApp: {
                     id: string;
@@ -130896,6 +130909,8 @@ export type GetOpenAppaYellsData = {
     query?: {
         limit?: number;
         cursor?: string;
+        agentId?: string;
+        userId?: string;
         search?: string;
         status?: 'unresolved' | 'resolved' | 'all';
         llmSessionId?: string;
@@ -130980,6 +130995,7 @@ export type GetOpenAppaYellsResponses = {
             id: string;
             organizationId: string;
             callerId: string;
+            agentId: string | null;
             sessionId: string;
             toolCallId: string;
             message: string;
@@ -130998,6 +131014,10 @@ export type GetOpenAppaYellsResponses = {
                 type?: 'user' | 'service_account';
                 name: string | null;
                 email: string | null;
+            } | null;
+            agent: {
+                id: string;
+                name: string;
             } | null;
             callerApp: {
                 id: string;
@@ -131195,6 +131215,7 @@ export type GetOpenAppaYellResponses = {
         id: string;
         organizationId: string;
         callerId: string;
+        agentId: string | null;
         sessionId: string;
         toolCallId: string;
         message: string;
@@ -131213,6 +131234,10 @@ export type GetOpenAppaYellResponses = {
             type?: 'user' | 'service_account';
             name: string | null;
             email: string | null;
+        } | null;
+        agent: {
+            id: string;
+            name: string;
         } | null;
         callerApp: {
             id: string;
@@ -131319,6 +131344,7 @@ export type UpdateOpenAppaYellResponses = {
         id: string;
         organizationId: string;
         callerId: string;
+        agentId: string | null;
         sessionId: string;
         toolCallId: string;
         message: string;
@@ -131337,6 +131363,10 @@ export type UpdateOpenAppaYellResponses = {
             type?: 'user' | 'service_account';
             name: string | null;
             email: string | null;
+        } | null;
+        agent: {
+            id: string;
+            name: string;
         } | null;
         callerApp: {
             id: string;

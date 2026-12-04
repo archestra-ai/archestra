@@ -58,6 +58,29 @@ describe("list_openappa_yells", () => {
     config.openappa.enabled = originalEnabled;
   });
 
+  test("filters by agent and user while retaining the caller's access scope", async () => {
+    const own = await seedYell({
+      sessionId: "chat",
+      toolCallId: "own-agent",
+      agentId: context.agent.id,
+    });
+    await seedYell({ sessionId: "chat", toolCallId: "legacy" });
+    await seedYell({
+      sessionId: "chat",
+      toolCallId: "other-user",
+      agentId: context.agent.id,
+      callerId: "user:someone-else",
+    });
+    expect(
+      (await list({ agentId: context.agent.id, userId: context.userId })).yells,
+    ).toEqual([
+      expect.objectContaining({ id: own, agentId: context.agent.id }),
+    ]);
+    expect(
+      (await list({ agentId: context.agent.id, userId: "someone-else" })).yells,
+    ).toEqual([]);
+  });
+
   test("lists the caller's own yells newest first and filters by status and session", async () => {
     const oldest = await seedYell({
       sessionId: "chat-a",
@@ -178,6 +201,7 @@ describe("list_openappa_yells", () => {
 
   async function seedYell(params: {
     sessionId: string;
+    agentId?: string;
     toolCallId: string;
     callerId?: string;
     message?: string;
@@ -185,6 +209,7 @@ describe("list_openappa_yells", () => {
   }) {
     const row = await OpenAppaYellModel.record({
       organizationId,
+      agentId: params.agentId,
       callerId: params.callerId ?? `user:${context.userId}`,
       sessionId: params.sessionId,
       toolCallId: params.toolCallId,

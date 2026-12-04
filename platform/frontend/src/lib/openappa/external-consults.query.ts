@@ -56,7 +56,14 @@ export type GuardrailEvent =
   archestraApiTypes.GetOpenappaGuardrailEventsResponses["200"]["data"][number];
 export type GuardrailEventFilters = Pick<
   GuardrailEventsQuery,
-  "type" | "search" | "outcome" | "yellStatus" | "from" | "to"
+  | "type"
+  | "search"
+  | "outcome"
+  | "yellStatus"
+  | "from"
+  | "to"
+  | "agentId"
+  | "userId"
 >;
 
 /**

@@ -88,7 +88,7 @@ describe("GET /api/openappa/guardrail-events", () => {
     expect(ids(byAgent)).toEqual([`yell:${first}`, `yell:${second}`]);
     expect(byAgent.data[0].yell).toMatchObject({
       agentId: agent.id,
-      agent: { id: agent.id, name: agent.name },
+      agent: { id: agent.id, name: agent.name, agentType: agent.agentType },
     });
     expect(ids(await list(`?type=yell&userId=${caller.id}`))).toEqual([
       `yell:${first}`,

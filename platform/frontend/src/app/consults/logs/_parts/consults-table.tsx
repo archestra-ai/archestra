@@ -4,7 +4,6 @@ import { ArrowLeftRight, Layers, Megaphone } from "lucide-react";
 import { useCallback, useMemo } from "react";
 import { z } from "zod";
 import { useLogsHeaderAction } from "@/app/_parts/logs-section-layout";
-import { type AgentKind, agentKindOf } from "@/app/llm/logs/_parts/agent-cell";
 import { yellHref } from "@/app/openappa/_parts/yell-row";
 import { AgentSelector } from "@/components/agent-selector";
 import {
@@ -19,7 +18,6 @@ import { TimeRangePicker } from "@/components/time-range-picker/time-range-picke
 import { DataTable } from "@/components/ui/data-table";
 import { UserFilterSelect } from "@/components/user-client-filter-selects";
 import { DEFAULT_TABLE_LIMIT } from "@/consts";
-import { useAgentOptionsByIds } from "@/lib/agent-options.query";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useCursorPagination } from "@/lib/hooks/use-cursor-pagination";
@@ -147,29 +145,12 @@ export function ConsultsTable() {
     [response],
   );
   const { mutate: resolveYell, isPending: resolving } = resolve;
-  // Only yells name an agent, so a consults-only list has no agent column.
-  const { data: yellAgents } = useAgentOptionsByIds({
-    ids: rows.flatMap((row) =>
-      row.kind === "yell" && row.yell.agent ? [row.yell.agent.id] : [],
-    ),
-  });
-  // A source or an outcome leaves yells out too, so only consults are listed.
-  const consultsOnly =
-    type === "consult" ||
-    filters.externalName !== undefined ||
-    filters.outcome !== undefined;
-  const agentKinds = useMemo(
-    () =>
-      consultsOnly
-        ? undefined
-        : new Map<string, AgentKind>(
-            (yellAgents ?? []).map((agent) => [
-              agent.id,
-              agentKindOf(agent.agentType),
-            ]),
-          ),
-    [consultsOnly, yellAgents],
-  );
+  // Only yells name an agent, and a source or an outcome leaves yells out,
+  // so a consults-only list has no agent column.
+  const showAgent =
+    type !== "consult" &&
+    filters.externalName === undefined &&
+    filters.outcome === undefined;
   const columns = useMemo(
     () =>
       buildGuardrailLogColumns({
@@ -183,9 +164,9 @@ export function ConsultsTable() {
         resolving,
         onResolve: (yell) =>
           resolveYell({ id: yell.id, resolved: !yell.resolvedAt }),
-        agentKinds,
+        showAgent,
       }),
-    [rows, canResolve, resolving, resolveYell, agentKinds],
+    [rows, canResolve, resolving, resolveYell, showAgent],
   );
   const paginationMeta = response?.pagination;
 

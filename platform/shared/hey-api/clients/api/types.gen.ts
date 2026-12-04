@@ -127614,6 +127614,7 @@ export type GetOpenappaGuardrailEventsResponses = {
                 agent: {
                     id: string;
                     name: string;
+                    agentType: 'profile' | 'mcp_gateway' | 'llm_proxy' | 'agent';
                 } | null;
                 callerApp: {
                     id: string;
@@ -131188,6 +131189,7 @@ export type GetOpenAppaYellsResponses = {
             agent: {
                 id: string;
                 name: string;
+                agentType: 'profile' | 'mcp_gateway' | 'llm_proxy' | 'agent';
             } | null;
             callerApp: {
                 id: string;
@@ -131408,6 +131410,7 @@ export type GetOpenAppaYellResponses = {
         agent: {
             id: string;
             name: string;
+            agentType: 'profile' | 'mcp_gateway' | 'llm_proxy' | 'agent';
         } | null;
         callerApp: {
             id: string;
@@ -131537,6 +131540,7 @@ export type UpdateOpenAppaYellResponses = {
         agent: {
             id: string;
             name: string;
+            agentType: 'profile' | 'mcp_gateway' | 'llm_proxy' | 'agent';
         } | null;
         callerApp: {
             id: string;

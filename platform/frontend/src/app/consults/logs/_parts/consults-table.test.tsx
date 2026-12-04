@@ -329,24 +329,14 @@ it("shows the agent that raised a yell and still renders older yells", async () 
         {
           ...YELL,
           agentId: CONSULT.id,
-          agent: { id: CONSULT.id, name: "Review Assistant" },
-        },
-        YELL,
-      ),
-    ),
-  );
-  server.use(
-    http.get(`${origin}/api/agents/options`, () =>
-      HttpResponse.json({
-        data: [
-          {
+          agent: {
             id: CONSULT.id,
             name: "Review Assistant",
             agentType: "mcp_gateway",
           },
-        ],
-        pagination: { hasNext: false, nextCursor: null },
-      }),
+        },
+        YELL,
+      ),
     ),
   );
   renderTable();

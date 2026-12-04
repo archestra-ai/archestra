@@ -496252,11 +496252,21 @@
                                       },
                                       "name": {
                                         "type": "string"
+                                      },
+                                      "agentType": {
+                                        "type": "string",
+                                        "enum": [
+                                          "profile",
+                                          "mcp_gateway",
+                                          "llm_proxy",
+                                          "agent"
+                                        ]
                                       }
                                     },
                                     "required": [
                                       "id",
-                                      "name"
+                                      "name",
+                                      "agentType"
                                     ],
                                     "additionalProperties": false
                                   },
@@ -509472,11 +509482,21 @@
                               },
                               "name": {
                                 "type": "string"
+                              },
+                              "agentType": {
+                                "type": "string",
+                                "enum": [
+                                  "profile",
+                                  "mcp_gateway",
+                                  "llm_proxy",
+                                  "agent"
+                                ]
                               }
                             },
                             "required": [
                               "id",
-                              "name"
+                              "name",
+                              "agentType"
                             ],
                             "additionalProperties": false
                           },
@@ -510255,11 +510275,21 @@
                         },
                         "name": {
                           "type": "string"
+                        },
+                        "agentType": {
+                          "type": "string",
+                          "enum": [
+                            "profile",
+                            "mcp_gateway",
+                            "llm_proxy",
+                            "agent"
+                          ]
                         }
                       },
                       "required": [
                         "id",
-                        "name"
+                        "name",
+                        "agentType"
                       ],
                       "additionalProperties": false
                     },
@@ -510750,11 +510780,21 @@
                         },
                         "name": {
                           "type": "string"
+                        },
+                        "agentType": {
+                          "type": "string",
+                          "enum": [
+                            "profile",
+                            "mcp_gateway",
+                            "llm_proxy",
+                            "agent"
+                          ]
                         }
                       },
                       "required": [
                         "id",
-                        "name"
+                        "name",
+                        "agentType"
                       ],
                       "additionalProperties": false
                     },

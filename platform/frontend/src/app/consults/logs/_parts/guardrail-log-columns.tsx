@@ -3,10 +3,7 @@
 import type { ColumnDef } from "@tanstack/react-table";
 import { Megaphone } from "lucide-react";
 import type { ReactNode } from "react";
-import {
-  AgentIdentity,
-  type AgentKind,
-} from "@/app/llm/logs/_parts/agent-cell";
+import { AgentIdentity, agentKindOf } from "@/app/llm/logs/_parts/agent-cell";
 import {
   YellCaller,
   YellFaded,
@@ -41,10 +38,10 @@ export function buildGuardrailLogColumns(params: {
   resolving: boolean;
   onResolve: (yell: OpenAppaYell) => void;
   /**
-   * The agent column, as the LLM logs show it, with each agent's kind by id;
-   * absent when only consults are listed, since a consult records no agent.
+   * The agent column, as the LLM logs show it; off when only consults are
+   * listed, since a consult records no agent.
    */
-  agentKinds?: ReadonlyMap<string, AgentKind>;
+  showAgent: boolean;
 }): ColumnDef<GuardrailLogRow>[] {
   const consultColumns = buildConsultColumns(params.maxMs);
   const columns = consultColumns.map((column) => {
@@ -66,8 +63,7 @@ export function buildGuardrailLogColumns(params: {
     };
     return definition;
   });
-  if (params.agentKinds) {
-    const agentKinds = params.agentKinds;
+  if (params.showAgent) {
     columns.splice(1, 0, {
       id: "agent",
       header: "Agent",
@@ -94,9 +90,7 @@ export function buildGuardrailLogColumns(params: {
             <AgentIdentity
               seed={agent.id}
               name={agent.name}
-              // A yell comes from an agent's or a gateway's tool call; until
-              // its kind loads it reads as an agent.
-              kind={agentKinds.get(agent.id) ?? "agent"}
+              kind={agentKindOf(agent.agentType)}
             />
           </YellFaded>
         );

@@ -28,7 +28,7 @@ import { classifyAgentRunFailure } from "./run-failure";
  */
 
 /** Failures that mean the pod went away under a turn, not that the turn failed. */
-export const INTERRUPTION_FAILURE_CODES = [
+const INTERRUPTION_FAILURE_CODES = [
   "turn.interrupted",
   "pod.evicted",
 ] as const;

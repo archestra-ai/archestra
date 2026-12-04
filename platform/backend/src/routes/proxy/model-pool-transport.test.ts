@@ -5,7 +5,11 @@ import { HttpResponse, http } from "msw";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { BedrockClient } from "@/clients/bedrock-client";
 import { useMswServer } from "@/test/msw";
-import { githubCopilotAdapterFactory } from "./adapters";
+import {
+  githubCopilotAdapterFactory,
+  kimiAdapterFactory,
+  kimiCodeAdapterFactory,
+} from "./adapters";
 import { githubCopilotMessagesAdapterFactory } from "./adapters/github-copilot-messages";
 import {
   canReachMember,
@@ -65,6 +69,14 @@ describe("which members a client's wire reaches", () => {
     expect(canReachMember("gemini", "gemini")).toBe(true);
     expect(canReachMember("gemini", "openai")).toBe(true);
     expect(canReachMember("gemini", "anthropic")).toBe(true);
+    expect(canReachMember("openai-chat", "kimi")).toBe(true);
+    expect(canReachMember("openai-chat", "kimi-code")).toBe(true);
+    expect(canReachMember("anthropic", "kimi")).toBe(true);
+    expect(canReachMember("anthropic", "kimi-code")).toBe(true);
+    expect(canReachMember("openai-responses", "kimi")).toBe(false);
+    expect(canReachMember("openai-responses", "kimi-code")).toBe(false);
+    expect(memberAdapter("kimi")).toBe(kimiAdapterFactory);
+    expect(memberAdapter("kimi-code")).toBe(kimiCodeAdapterFactory);
   });
 });
 

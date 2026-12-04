@@ -28,16 +28,16 @@ import { classifyAgentRunFailure } from "./run-failure";
  */
 
 /** Failures that mean the pod went away under a turn, not that the turn failed. */
-export const INTERRUPTION_FAILURE_CODES = [
-  "turn.interrupted",
-  "pod.evicted",
-] as const;
+const INTERRUPTION_FAILURE_CODES = ["turn.interrupted", "pod.evicted"] as const;
 
+/** @internal exported for tests */
 export const MAX_INTERRUPTED_TURNS = 3;
+/** @internal exported for tests */
 export const INTERRUPTION_WINDOW_MS = 60 * 60 * 1000;
 /** A turn that would start this close to the workspace's deadline is not worth it. */
 const MIN_REMAINING_RETENTION_MS = 10 * 60 * 1000;
 
+/** @internal exported for tests */
 export const AUTO_CONTINUE_MESSAGE = [
   "Archestra: your previous turn was interrupted because the machine running this session went away (for example, a cloud node was reclaimed). Neither you nor the user stopped it.",
   "Your files and this conversation are intact, but the command or tool call that was running when it stopped may or may not have finished.",

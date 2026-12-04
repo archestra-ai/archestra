@@ -1899,6 +1899,24 @@ describe("knowledge base routes", () => {
       );
     });
 
+    test("answers 400 for a web crawler origin that is not a URL", async () => {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/connectors",
+        payload: {
+          name: "Web Crawler",
+          connectorType: "web_crawler",
+          config: {
+            type: "web_crawler",
+            startUrl: "https://example.com",
+            allowedOrigins: ["not a url"],
+          },
+        },
+      });
+
+      expect(response.statusCode).toBe(400);
+    });
+
     test("allows connector creators to enable permission sync", async () => {
       // The member's ordinary connector create permission is sufficient.
       await MemberModel.updateRole(user.id, organizationId, "member");

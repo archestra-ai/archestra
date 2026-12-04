@@ -10,6 +10,7 @@ import {
   exportExternalConsults,
   externalConsultAccess,
   findExternalConsult,
+  listExternalConsultSources,
   listExternalConsults,
 } from "@/services/openappa-external-consults";
 import { listGuardrailEvents } from "@/services/openappa-guardrail-events";
@@ -20,6 +21,7 @@ import {
   ExternalConsultOutcomeSchema,
   ExternalConsultRoleSchema,
   ExternalConsultSchema,
+  ExternalConsultSourceSchema,
 } from "@/types/openappa-external-consults";
 import { OpenAppaYellSchema } from "@/types/openappa-yell";
 
@@ -98,6 +100,11 @@ const EventsQuerySchema = z
     outcome: ExternalConsultOutcomeSchema.optional().describe(
       "Only consults with this outcome; leaves yells out",
     ),
+    externalName: z
+      .string()
+      .min(1)
+      .optional()
+      .describe("Only consults of this external; leaves yells out"),
     yellStatus: z
       .enum(["all", "unresolved", "resolved"])
       .default("all")
@@ -145,6 +152,29 @@ const routes: FastifyPluginAsyncZod = async (app) => {
             : event,
         ),
         pagination: page.pagination,
+      });
+    },
+  );
+  app.get(
+    "/api/openappa/external-consult-sources",
+    {
+      schema: {
+        operationId: RouteId.GetOpenappaExternalConsultSources,
+        description:
+          "The externals Guardrails consulted in the active organization, by name, each with the role and backend it was asked in: the choices of the Guardrails log's source filter. `guardrailsLog:read` returns those of the caller's own sessions; `guardrailsLog:admin` those of every session.",
+        tags: ["OpenAPPA"],
+        response: constructResponseSchema(
+          z.object({ data: z.array(ExternalConsultSourceSchema) }),
+        ),
+      },
+    },
+    async ({ user, organizationId }, reply) => {
+      const access = await externalConsultAccess({
+        userId: user.id,
+        organizationId,
+      });
+      return reply.send({
+        data: await listExternalConsultSources({ organizationId, access }),
       });
     },
   );

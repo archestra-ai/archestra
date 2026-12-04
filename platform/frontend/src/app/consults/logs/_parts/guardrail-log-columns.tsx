@@ -4,6 +4,10 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { Megaphone } from "lucide-react";
 import type { ReactNode } from "react";
 import {
+  AgentIdentity,
+  type AgentKind,
+} from "@/app/llm/logs/_parts/agent-cell";
+import {
   YellCaller,
   YellFaded,
   YellGuardrailsMark,
@@ -36,6 +40,11 @@ export function buildGuardrailLogColumns(params: {
   canResolve: boolean;
   resolving: boolean;
   onResolve: (yell: OpenAppaYell) => void;
+  /**
+   * The agent column, as the LLM logs show it, with each agent's kind by id;
+   * absent when only consults are listed, since a consult records no agent.
+   */
+  agentKinds?: ReadonlyMap<string, AgentKind>;
 }): ColumnDef<GuardrailLogRow>[] {
   const consultColumns = buildConsultColumns(params.maxMs);
   const columns = consultColumns.map((column) => {
@@ -57,6 +66,43 @@ export function buildGuardrailLogColumns(params: {
     };
     return definition;
   });
+  if (params.agentKinds) {
+    const agentKinds = params.agentKinds;
+    columns.splice(1, 0, {
+      id: "agent",
+      header: "Agent",
+      size: 200,
+      minSize: 168,
+      cell: ({ row }) => {
+        const entry = row.original;
+        const agent = entry.kind === "yell" ? entry.yell.agent : null;
+        if (!agent || entry.kind !== "yell")
+          return (
+            <span
+              className="text-sm text-muted-foreground"
+              title={
+                entry.kind === "consult"
+                  ? "A consult records no agent"
+                  : "No agent was recorded for this report"
+              }
+            >
+              —
+            </span>
+          );
+        return (
+          <YellFaded yell={entry.yell}>
+            <AgentIdentity
+              seed={agent.id}
+              name={agent.name}
+              // A yell comes from an agent's or a gateway's tool call; until
+              // its kind loads it reads as an agent.
+              kind={agentKinds.get(agent.id) ?? "agent"}
+            />
+          </YellFaded>
+        );
+      },
+    });
+  }
   return [
     ...columns,
     {
@@ -154,14 +200,6 @@ function YellSourceCell({ yell }: { yell: OpenAppaYell }) {
       <YellFaded yell={yell} className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5 text-sm leading-5 font-medium">
           <span className="truncate">{YELL_TITLE[yell.kind]}</span>
-          {yell.agent && (
-            <span
-              className="truncate text-muted-foreground"
-              title={yell.agent.name}
-            >
-              · {yell.agent.name}
-            </span>
-          )}
           <YellGuardrailsMark yell={yell} />
         </div>
         <div className="flex h-4 min-w-0 items-center text-xs leading-4 text-muted-foreground [&_*]:text-xs">

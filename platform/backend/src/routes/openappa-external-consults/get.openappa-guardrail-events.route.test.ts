@@ -185,6 +185,13 @@ describe("GET /api/openappa/guardrail-events", () => {
     expect(ids(await list("?yellStatus=resolved"))).toEqual([
       `yell:${resolved}`,
     ]);
+    // A source picks that external's consults; yells name none.
+    expect(ids(await list("?externalName=labeler"))).toEqual([
+      `consult:${timedOut}`,
+    ]);
+    expect(ids(await list("?externalName=labeler&outcome=answered"))).toEqual(
+      [],
+    );
     // One search reads a consult's service and a yell's report.
     expect(ids(await list("?search=labeler"))).toEqual([
       `consult:${timedOut}`,

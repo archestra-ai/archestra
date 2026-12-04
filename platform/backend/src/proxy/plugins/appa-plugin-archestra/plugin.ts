@@ -2230,6 +2230,7 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
               session,
               toolCallId: call.id,
               ruling: decision.feedback,
+              agentId: binding.profileId,
             });
           }
         } catch (error) {

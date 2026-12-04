@@ -1983,6 +1983,7 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetOpenappaExternalConsults]: { guardrailsLog: ["read"] },
   // Consults and yells in one timeline, each scoped as its own list is.
   [RouteId.GetOpenappaGuardrailEvents]: { guardrailsLog: ["read"] },
+  [RouteId.GetOpenappaExternalConsultSources]: { guardrailsLog: ["read"] },
   [RouteId.GetOpenappaExternalConsult]: { guardrailsLog: ["read"] },
   [RouteId.GetOpenappaLabelChanges]: { guardrailsLog: ["read"] },
   // Read-only views of what the policy covers; nothing here changes state.

@@ -4,6 +4,7 @@ import { ArrowLeftRight, Layers, Megaphone } from "lucide-react";
 import { useCallback, useMemo } from "react";
 import { z } from "zod";
 import { useLogsHeaderAction } from "@/app/_parts/logs-section-layout";
+import { type AgentKind, agentKindOf } from "@/app/llm/logs/_parts/agent-cell";
 import { yellHref } from "@/app/openappa/_parts/yell-row";
 import { AgentSelector } from "@/components/agent-selector";
 import {
@@ -18,7 +19,9 @@ import { TimeRangePicker } from "@/components/time-range-picker/time-range-picke
 import { DataTable } from "@/components/ui/data-table";
 import { UserFilterSelect } from "@/components/user-client-filter-selects";
 import { DEFAULT_TABLE_LIMIT } from "@/consts";
+import { useAgentOptionsByIds } from "@/lib/agent-options.query";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import { useAppName } from "@/lib/hooks/use-app-name";
 import { useCursorPagination } from "@/lib/hooks/use-cursor-pagination";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import { useDateTimeRangePicker } from "@/lib/hooks/use-date-time-range-picker";
@@ -26,9 +29,12 @@ import { useRouter } from "@/lib/navigation";
 import { useResolveOpenAppaYell } from "@/lib/openappa-yells.query";
 import {
   type ExternalConsultOutcome,
+  type ExternalConsultSource,
   type GuardrailEventFilters,
+  useExternalConsultSources,
   useGuardrailEvents,
 } from "@/lib/openappa/external-consults.query";
+import { backendLabel } from "./consult-columns";
 import { toConsultView } from "./consult-details";
 import { ALL_OUTCOMES, OUTCOME_LABEL } from "./consult-outcome-badge";
 import {
@@ -76,18 +82,26 @@ export function ConsultsTable() {
   const userFilter = searchParams.get("userId") || ALL_VALUE;
   const filters: GuardrailEventFilters = {
     type: type === ALL_VALUE ? undefined : type,
+    // A yell's agent, user and state, and a consult's outcome, apply only
+    // once the list holds that one kind; the source applies unless it holds
+    // only yells. Each filter shows exactly when it applies.
     agentId:
-      type !== "consult" && agentFilter !== ALL_VALUE ? agentFilter : undefined,
+      type === "yell" && agentFilter !== ALL_VALUE ? agentFilter : undefined,
     userId:
-      type !== "consult" && userFilter !== ALL_VALUE ? userFilter : undefined,
+      type === "yell" && userFilter !== ALL_VALUE ? userFilter : undefined,
     search: searchParams.get("search") || undefined,
-    // Each narrows the timeline to the kind it describes.
-    outcome:
-      type === "yell" ? undefined : parseOutcome(searchParams.get("outcome")),
-    yellStatus:
-      type === "consult"
+    externalName:
+      type === "yell"
         ? undefined
-        : parseYellStatus(searchParams.get("yellStatus")),
+        : searchParams.get("externalName") || undefined,
+    outcome:
+      type === "consult"
+        ? parseOutcome(searchParams.get("outcome"))
+        : undefined,
+    yellStatus:
+      type === "yell"
+        ? parseYellStatus(searchParams.get("yellStatus"))
+        : undefined,
     from: dateTimePicker.startDateParam,
     to: dateTimePicker.endDateParam,
   };
@@ -95,6 +109,17 @@ export function ConsultsTable() {
   const { data: canSeeAllLogs } = useHasPermissions({
     guardrailsLog: ["admin"],
   });
+  const { data: sources } = useExternalConsultSources();
+  const appName = useAppName();
+  const sourceOptions = useMemo(
+    () =>
+      buildSourceOptions({
+        sources: sources ?? [],
+        selected: filters.externalName,
+        appName,
+      }),
+    [sources, filters.externalName, appName],
+  );
   const resolve = useResolveOpenAppaYell();
 
   const {
@@ -122,6 +147,29 @@ export function ConsultsTable() {
     [response],
   );
   const { mutate: resolveYell, isPending: resolving } = resolve;
+  // Only yells name an agent, so a consults-only list has no agent column.
+  const { data: yellAgents } = useAgentOptionsByIds({
+    ids: rows.flatMap((row) =>
+      row.kind === "yell" && row.yell.agent ? [row.yell.agent.id] : [],
+    ),
+  });
+  // A source or an outcome leaves yells out too, so only consults are listed.
+  const consultsOnly =
+    type === "consult" ||
+    filters.externalName !== undefined ||
+    filters.outcome !== undefined;
+  const agentKinds = useMemo(
+    () =>
+      consultsOnly
+        ? undefined
+        : new Map<string, AgentKind>(
+            (yellAgents ?? []).map((agent) => [
+              agent.id,
+              agentKindOf(agent.agentType),
+            ]),
+          ),
+    [consultsOnly, yellAgents],
+  );
   const columns = useMemo(
     () =>
       buildGuardrailLogColumns({
@@ -135,8 +183,9 @@ export function ConsultsTable() {
         resolving,
         onResolve: (yell) =>
           resolveYell({ id: yell.id, resolved: !yell.resolvedAt }),
+        agentKinds,
       }),
-    [rows, canResolve, resolving, resolveYell],
+    [rows, canResolve, resolving, resolveYell, agentKinds],
   );
   const paginationMeta = response?.pagination;
 
@@ -149,6 +198,7 @@ export function ConsultsTable() {
     updateUrlParams({
       type: null,
       search: null,
+      externalName: null,
       outcome: null,
       yellStatus: null,
       agentId: null,
@@ -187,9 +237,10 @@ export function ConsultsTable() {
             onValueChange={(value) => {
               updateUrlParams({
                 type: value === ALL_VALUE ? null : value,
-                // A filter of the other kind would empty the list.
-                ...(value === "yell" ? { outcome: null } : {}),
-                ...(value === "consult"
+                // A filter that the new type hides is dropped with it.
+                ...(value !== "consult" ? { outcome: null } : {}),
+                ...(value === "yell" ? { externalName: null } : {}),
+                ...(value !== "yell"
                   ? { yellStatus: null, agentId: null, userId: null }
                   : {}),
               });
@@ -201,6 +252,30 @@ export function ConsultsTable() {
             inactiveValue={ALL_VALUE}
           />
           {type !== "yell" && (
+            <FilterSelect
+              value={
+                filters.externalName === undefined
+                  ? ALL_VALUE
+                  : sourceValue(filters.externalName)
+              }
+              onValueChange={(value) => {
+                updateUrlParams({
+                  externalName: value.startsWith(SOURCE_PREFIX)
+                    ? value.slice(SOURCE_PREFIX.length)
+                    : null,
+                  yellStatus: null,
+                  agentId: null,
+                  userId: null,
+                });
+              }}
+              ariaLabel="Source"
+              placeholder="Filter by source"
+              searchPlaceholder="Search sources..."
+              items={sourceOptions}
+              inactiveValue={ALL_VALUE}
+            />
+          )}
+          {type === "consult" && (
             <FilterSelect
               value={filters.outcome ?? ALL_VALUE}
               onValueChange={(value) => {
@@ -216,7 +291,7 @@ export function ConsultsTable() {
               inactiveValue={ALL_VALUE}
             />
           )}
-          {type !== "consult" && (
+          {type === "yell" && (
             <AgentSelector
               mode="single"
               flat
@@ -227,6 +302,7 @@ export function ConsultsTable() {
                 updateUrlParams({
                   agentId: value === ALL_VALUE ? null : value,
                   outcome: null,
+                  externalName: null,
                 })
               }
               sentinelOption={{ value: ALL_VALUE, label: "All Agents" }}
@@ -238,25 +314,27 @@ export function ConsultsTable() {
               })}
             />
           )}
-          {type !== "consult" && canSeeAllLogs && (
+          {type === "yell" && canSeeAllLogs && (
             <UserFilterSelect
               value={userFilter}
               onValueChange={(value) =>
                 updateUrlParams({
                   userId: value === ALL_VALUE ? null : value,
                   outcome: null,
+                  externalName: null,
                 })
               }
               source="members"
             />
           )}
-          {type !== "consult" && (
+          {type === "yell" && (
             <FilterSelect
               value={filters.yellStatus ?? ALL_VALUE}
               onValueChange={(value) => {
                 updateUrlParams({
                   yellStatus: value === ALL_VALUE ? null : value,
                   outcome: null,
+                  externalName: null,
                 });
               }}
               ariaLabel="Yell status"
@@ -314,6 +392,62 @@ const OUTCOME_OPTIONS = [
     label: OUTCOME_LABEL[outcome],
   })),
 ];
+
+/**
+ * "All sources", then each external consults asked, by name, with how it
+ * was asked as the Source column shows it. A source picked in the URL that
+ * the list lacks still shows as picked.
+ */
+function buildSourceOptions(params: {
+  sources: ExternalConsultSource[];
+  selected: string | undefined;
+  appName: string;
+}) {
+  const kinds = new Map<string, string[]>();
+  for (const source of params.sources) {
+    // Title case, as the Source column's capitalized role reads.
+    const role = source.role
+      .split("_")
+      .map((word) => `${word.charAt(0).toUpperCase()}${word.slice(1)}`)
+      .join(" ");
+    const kind = `${role} via ${backendLabel(source.backend, params.appName)}`;
+    const known = kinds.get(source.externalName) ?? [];
+    if (!known.includes(kind)) known.push(kind);
+    kinds.set(source.externalName, known);
+  }
+  if (params.selected && !kinds.has(params.selected))
+    kinds.set(params.selected, []);
+  return [
+    { value: ALL_VALUE, label: "All sources" },
+    ...[...kinds].map(([name, kind]) => {
+      const hint = kind.join(", ");
+      return {
+        value: sourceValue(name),
+        label: name,
+        searchText: `${name} ${hint}`,
+        content: (
+          <span className="min-w-0">
+            <span className="block truncate">{name}</span>
+            {hint ? (
+              <span className="block truncate text-xs text-muted-foreground">
+                {hint}
+              </span>
+            ) : null}
+          </span>
+        ),
+        selectedContent: <span className="truncate">{name}</span>,
+      };
+    }),
+  ];
+}
+
+// A source's option value, which "All sources" cannot collide with even for
+// a service named `all`.
+const SOURCE_PREFIX = "source:";
+
+function sourceValue(externalName: string) {
+  return `${SOURCE_PREFIX}${externalName}`;
+}
 
 const TYPE_OPTIONS = [
   {

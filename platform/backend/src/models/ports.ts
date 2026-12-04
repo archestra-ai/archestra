@@ -144,6 +144,16 @@ export interface OwnedResourceHandoffPort {
   }) => Promise<unknown>;
 }
 
+/**
+ * Answers a Slack message whose turn a platform shutdown cut short
+ * (agents/chatops/chatops-message-replay), for its task-queue handler.
+ */
+export interface ChatOpsMessageReplayPort {
+  handleChatOpsMessageReplay: (
+    payload: Record<string, unknown>,
+  ) => Promise<void>;
+}
+
 /** Every port, by name. */
 export interface Ports {
   mcpServerRuntime: McpServerRuntimePort;
@@ -159,6 +169,7 @@ export interface Ports {
   scopedPermissions: ScopedPermissionsPort;
   selfServiceInclude: SelfServiceIncludePort;
   ownedResourceHandoff: OwnedResourceHandoffPort;
+  chatOpsMessageReplay: ChatOpsMessageReplayPort;
 }
 
 /** A binding for each port: loads the implementation when the port is first used. */
@@ -219,6 +230,7 @@ const PORT_NAMES = [
   "embeddingFinalization",
   "selfServiceInclude",
   "ownedResourceHandoff",
+  "chatOpsMessageReplay",
 ] as const satisfies readonly (keyof Ports)[];
 
 /** Fails to compile when a port is missing from PORT_NAMES. */

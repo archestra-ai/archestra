@@ -47,6 +47,7 @@ const BINDINGS: PortBindings = {
   },
   selfServiceInclude: () => import("@/services/openappa-server-rules"),
   ownedResourceHandoff: () => import("@/services/owned-resource-handoff"),
+  chatOpsMessageReplay: () => import("@/agents/chatops/chatops-message-replay"),
 };
 
 bindPorts(BINDINGS);

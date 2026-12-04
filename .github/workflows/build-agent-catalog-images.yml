@@ -103,6 +103,7 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read # Required to checkout the repository and build the image.
+      id-token: write # Read build caches from Artifact Registry; fork PRs get no token and use GHCR.
     strategy:
       fail-fast: false
       matrix:
@@ -120,6 +121,17 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
 
+      # Main's image builds keep these caches in Artifact Registry
+      # (build-native-multi-arch-image.yml); this job only reads them.
+      - name: Choose build cache registry
+        id: build-cache
+        uses: archestra-ai/.github/actions/ci-build-cache@v1.48.0
+        with:
+          registry: us-docker.pkg.dev/friendly-path-465518-r6/ci-build-cache-trusted
+          fallback: ghcr.io/archestra-ai/ci
+          service_account: ci-build-cache@friendly-path-465518-r6.iam.gserviceaccount.com
+          workload_identity_provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
+          project: friendly-path-465518-r6
       - name: Build agent catalog image
         uses: $/.github/actions/build-docker-image
         with:
@@ -131,4 +143,4 @@ jobs:
           load: "true"
           tags: ${{ matrix.image }}:${{ github.sha }}
           # Read-only: the publish paths own cache export for this image.
-          cache-from: type=registry,ref=ghcr.io/archestra-ai/ci/${{ matrix.image }}:buildcache-${{ matrix.arch }}
+          cache-from: type=registry,ref=${{ steps.build-cache.outputs.prefix }}/${{ matrix.image }}:buildcache-${{ matrix.arch }}

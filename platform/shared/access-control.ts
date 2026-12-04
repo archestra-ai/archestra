@@ -261,7 +261,8 @@ export const adminPermissions: Record<Resource, Action[]> = {
 
 /**
  * Platform Admin: runs the deployment — full user, role, and settings
- * management — while org-wide log and yell visibility and impersonation stay
+ * management — while org-wide log and yell visibility, impersonation, and
+ * identity provider setup (which decides who signs in as each member) stay
  * withheld. They keep log:read / auditLog:read / guardrailsLog:read, so their
  * OWN activity stays visible to them. Combined with the no-escalation rule (a role can only be granted by
  * someone holding every permission it carries), holders cannot hand
@@ -273,6 +274,9 @@ export const platformAdminPermissions: Record<Resource, Action[]> = {
   auditLog: ["read"],
   guardrailsLog: ["read"],
   member: allAvailableActions.member.filter((a) => a !== "impersonate"),
+  identityProvider: allAvailableActions.identityProvider.filter(
+    (a) => a !== "create" && a !== "update",
+  ),
 };
 
 /**
@@ -438,8 +442,10 @@ export const permissionDescriptions: Record<string, string> = {
   "team:update": "Modify team settings",
   "team:delete": "Delete teams",
   "identityProvider:read": "View identity provider configurations (SSO)",
-  "identityProvider:create": "Set up new identity providers",
-  "identityProvider:update": "Modify identity provider settings",
+  "identityProvider:create":
+    "Set up new identity providers, which decide who signs in as each member",
+  "identityProvider:update":
+    "Modify identity provider settings, including who signs in as each member and with what role",
   "identityProvider:delete": "Remove identity providers",
   "apiKey:read": "View API keys",
   "apiKey:create": "Create API keys",

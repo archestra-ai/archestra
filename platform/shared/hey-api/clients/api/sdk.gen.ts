@@ -15041,7 +15041,7 @@ export const getIdentityProviders = <ThrowOnError extends boolean = false>(optio
  *
  * Authorization:
  *
- * [`identityProvider:create`](/docs/reference/permissions#identityProvider:create): Set up new identity providers
+ * [`identityProvider:create`](/docs/reference/permissions#identityProvider:create): Set up new identity providers, which decide who signs in as each member
  */
 export const createIdentityProvider = <ThrowOnError extends boolean = false>(options: Options<CreateIdentityProviderData, ThrowOnError>) => (options.client ?? client).post<CreateIdentityProviderResponses, CreateIdentityProviderErrors, ThrowOnError>({
     url: '/api/identity-providers',
@@ -15139,7 +15139,7 @@ export const getIdentityProvider = <ThrowOnError extends boolean = false>(option
  *
  * Authorization:
  *
- * [`identityProvider:update`](/docs/reference/permissions#identityProvider:update): Modify identity provider settings
+ * [`identityProvider:update`](/docs/reference/permissions#identityProvider:update): Modify identity provider settings, including who signs in as each member and with what role
  */
 export const updateIdentityProvider = <ThrowOnError extends boolean = false>(options: Options<UpdateIdentityProviderData, ThrowOnError>) => (options.client ?? client).put<UpdateIdentityProviderResponses, UpdateIdentityProviderErrors, ThrowOnError>({
     url: '/api/identity-providers/{id}',

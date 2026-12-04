@@ -2,6 +2,7 @@ import {
   ARCHESTRA_MCP_SERVER_NAME,
   MCP_SERVER_TOOL_NAME_SEPARATOR,
 } from "@archestra/shared";
+import AuditLogModel from "@/models/audit-log";
 import EnvironmentModel from "@/models/environment";
 import { createEnvironment } from "@/services/environments/environment";
 import { beforeEach, describe, expect, test } from "@/test";
@@ -105,5 +106,64 @@ describe("environment tools", () => {
       (await EnvironmentModel.findByIdForOrganization(id, organizationId))
         ?.name,
     ).toBe("Staging");
+  });
+
+  test("lists dependents and moves them before deleting through the tool", async ({
+    makeInternalMcpCatalog,
+  }) => {
+    const source = await EnvironmentModel.create({
+      organizationId,
+      name: "Retiring",
+    });
+    const target = await EnvironmentModel.create({
+      organizationId,
+      name: "Keep",
+    });
+    const item = await makeInternalMcpCatalog({
+      organizationId,
+      environmentId: source.id,
+      name: "Example tools",
+    });
+    const listed = await call("get_environment", { id: source.id });
+    expect(listed.structuredContent).toMatchObject({
+      dependents: [{ id: item.id, name: "Example tools", canReassign: true }],
+    });
+    expect(
+      (
+        await call("delete_environment", {
+          id: source.id,
+          targetEnvironmentId: source.id,
+        })
+      ).isError,
+    ).toBe(true);
+    const deleted = await call("delete_environment", {
+      id: source.id,
+      targetEnvironmentId: target.id,
+    });
+    expect(deleted.isError, text(deleted)).toBe(false);
+    expect(await EnvironmentModel.findById(source.id)).toBeNull();
+    expect(
+      await EnvironmentModel.listAssignedCatalogItems(target.id),
+    ).toMatchObject([{ id: item.id, name: "Example tools" }]);
+    const { data: audits } = await AuditLogModel.findPaginated({
+      organizationId,
+      limit: 50,
+      offset: 0,
+    });
+    expect(audits).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          action: "environment.deleted",
+          resourceId: source.id,
+          outcome: "success",
+        }),
+        expect.objectContaining({
+          action: "internalMcpCatalog.updated",
+          resourceId: item.id,
+          before: { environmentId: source.id },
+          after: { environmentId: target.id },
+        }),
+      ]),
+    );
   });
 });

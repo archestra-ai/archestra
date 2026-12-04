@@ -13,6 +13,7 @@ import {
   EnvironmentModel,
   EnvironmentResourceDefaultModel,
   InternalMcpCatalogModel,
+  LimitModel,
   OrganizationModel,
   PlaywrightRuntimeModel,
 } from "@/models";
@@ -460,6 +461,9 @@ export async function deleteEnvironment(params: {
   if (!deleted) {
     throw new ApiError(404, "Environment not found");
   }
+
+  // Limits on the environment itself have no foreign key; drop them with it.
+  await LimitModel.deleteForEntity({ entityType: "environment", entityId: id });
 
   teardownEnvironmentEngine(environment);
   // Its agents are now unbound, so their own engines move to the

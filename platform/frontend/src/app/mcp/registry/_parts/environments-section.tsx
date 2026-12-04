@@ -66,7 +66,6 @@ import {
   type EnvironmentWithAssignedCount,
   useBulkDeleteEnvironments,
   useCreateEnvironment,
-  useDeleteEnvironment,
   useEnvironments,
   useK8sCapabilities,
   useUpdateEnvironment,
@@ -78,6 +77,7 @@ import {
   useOrganization,
   useUpdateDefaultEnvironment,
 } from "@/lib/organization.query";
+import { DeleteEnvironmentDialog } from "./delete-environment-dialog";
 import {
   clearEnvironmentDialogParams,
   ENVIRONMENT_CREATE_PARAM,
@@ -121,7 +121,13 @@ type EnvironmentTableRow =
     }
   | (EnvironmentWithAssignedCount & { kind: "environment" });
 
-export function EnvironmentsSection({ canEdit }: { canEdit: boolean }) {
+export function EnvironmentsSection({
+  canEdit,
+  canDelete,
+}: {
+  canEdit: boolean;
+  canDelete: boolean;
+}) {
   const { data: environmentList, isFetching: isLoading } = useEnvironments();
   const environments = useMemo(
     () => environmentList?.environments ?? [],
@@ -357,11 +363,7 @@ export function EnvironmentsSection({ canEdit }: { canEdit: boolean }) {
                         icon: <Trash2 className="h-4 w-4" />,
                         label: `Delete ${item.name}`,
                         variant: "destructive" as const,
-                        disabled: !canEdit || item.assignedCatalogCount > 0,
-                        disabledTooltip:
-                          item.assignedCatalogCount > 0
-                            ? "Reassign or remove the catalog items in this environment before deleting it."
-                            : undefined,
+                        disabled: !canDelete,
                         onClick: () => setDeleteTarget(item),
                       },
                     ]
@@ -372,7 +374,7 @@ export function EnvironmentsSection({ canEdit }: { canEdit: boolean }) {
         },
       },
     ],
-    [canEdit, openEditor],
+    [canEdit, canDelete, openEditor],
   );
 
   return (
@@ -509,10 +511,13 @@ export function EnvironmentsSection({ canEdit }: { canEdit: boolean }) {
         capabilities={capabilities}
       />
 
-      <DeleteEnvironmentDialog
-        target={deleteTarget}
-        onClose={() => setDeleteTarget(null)}
-      />
+      {deleteTarget && (
+        <DeleteEnvironmentDialog
+          key={deleteTarget.id}
+          target={deleteTarget}
+          onClose={() => setDeleteTarget(null)}
+        />
+      )}
 
       <EnvironmentResourceDefaultsDialog
         open={resourceDefaultsOpen}
@@ -1180,41 +1185,6 @@ function formatPolicySummary(policy: NetworkPolicy) {
     parts.push(`${policy.allowedCidrs.length} CIDR rules`);
   }
   return parts.length > 0 ? parts.join(", ") : "No egress rules";
-}
-
-function DeleteEnvironmentDialog({
-  target,
-  onClose,
-}: {
-  target: EnvironmentWithAssignedCount | null;
-  onClose: () => void;
-}) {
-  const deleteMutation = useDeleteEnvironment();
-
-  if (!target) return null;
-
-  return (
-    <DeleteConfirmDialog
-      open
-      onOpenChange={(open) => !open && onClose()}
-      title={`Delete ${target.name}?`}
-      description={
-        <div className="space-y-2 text-sm">
-          <p>
-            This removes the <span className="font-medium">{target.name}</span>{" "}
-            environment. This cannot be undone.
-          </p>
-        </div>
-      }
-      isPending={deleteMutation.isPending}
-      pendingLabel="Deleting…"
-      onConfirm={() =>
-        deleteMutation.mutate(target.id, {
-          onSuccess: () => onClose(),
-        })
-      }
-    />
-  );
 }
 
 // The sidebar warning links here. The probe that runs after each Helm install

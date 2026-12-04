@@ -465,7 +465,7 @@ export class ResourcePermissions {
   static async getCatalogActions(params: {
     organizationId: string;
     userId: string;
-    targets: ListInternalMcpCatalog[];
+    targets: Pick<ListInternalMcpCatalog, "id" | "organizationId">[];
     /** A request's memoized lookups, so the caller is resolved once. */
     lookups?: Pick<RequestLookups, "principal" | "permissions">;
   }): Promise<Map<string, ResourcePermissionAction[]>> {

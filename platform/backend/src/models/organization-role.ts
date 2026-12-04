@@ -77,10 +77,7 @@ class OrganizationRoleModel {
     const permissions: Record<string, Permissions> = Object.create(null);
     const missing: string[] = [];
     for (const identifier of new Set(params.identifiers)) {
-      if (identifier === OWNER_ROLE_NAME) {
-        permissions[identifier] =
-          OrganizationRoleModel.getPredefinedRolePermissions(ADMIN_ROLE_NAME);
-      } else if (OrganizationRoleModel.isPredefinedRole(identifier)) {
+      if (OrganizationRoleModel.isPredefinedRole(identifier)) {
         permissions[identifier] =
           OrganizationRoleModel.getPredefinedRolePermissions(identifier);
       } else if (getFixedRole(identifier)) {
@@ -122,6 +119,15 @@ class OrganizationRoleModel {
           permissions[role.role],
         );
       }
+    }
+    // The same rule as getPermissions: better-auth's legacy creator role
+    // means Admin only while no custom role has taken the name.
+    if (
+      params.identifiers.includes(OWNER_ROLE_NAME) &&
+      !(OWNER_ROLE_NAME in permissions)
+    ) {
+      permissions[OWNER_ROLE_NAME] =
+        OrganizationRoleModel.getPredefinedRolePermissions(ADMIN_ROLE_NAME);
     }
     return permissions;
   }

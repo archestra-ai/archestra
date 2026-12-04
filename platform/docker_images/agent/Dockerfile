@@ -15,7 +15,7 @@ RUN apt-get update -qq \
  && apt-get install -y --no-install-recommends pkg-config libssl-dev \
  && rm -rf /var/lib/apt/lists/* \
  && cargo install --git https://github.com/arsenyinfo/nitpicker.git \
-      --rev 3530f2e0a2c2678f892f43b938a4f2516d94e8b9 \
+      --rev bdd883e16d2b9ef7d2dce2a9f9a502f9d265a1b6 \
       nitpicker --locked --features otel
 
 # Upstream gh 2.103.2 and 2.103.3 embed x/net 0.60.0 (CVE-2026-78661).

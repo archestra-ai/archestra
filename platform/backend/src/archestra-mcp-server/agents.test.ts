@@ -8,7 +8,9 @@ import {
   agentRuntimePermissionScope,
   buildAgentCatalogRuntime,
   buildCustomAgentRuntime,
+  DEFAULT_CREDENTIAL_GRANTS,
   MCP_SERVER_TOOL_NAME_SEPARATOR,
+  type ResourcePermissionGrant,
   TOOL_CREATE_AGENT_SHORT_NAME,
   TOOL_EDIT_AGENT_SHORT_NAME,
   TOOL_GET_AGENT_SHORT_NAME,
@@ -2059,7 +2061,7 @@ describe("agent runtime and model tools", () => {
     makeMember,
     makeCustomRole,
   }) => {
-    const define = (key: string, initialGrants?: []) =>
+    const define = (key: string, initialGrants?: ResourcePermissionGrant[]) =>
       createRuntimeCredentialDefinition({
         organizationId,
         userId: mockContext.userId as string,
@@ -2074,10 +2076,10 @@ describe("agent runtime and model tools", () => {
         },
         initialGrants,
       });
-    // Shared with the organization, as a new credential is by default.
-    await define("shared");
-    // Kept to admins: its value would reach every run of the new Agent.
-    await define("restricted", []);
+    await define("shared", DEFAULT_CREDENTIAL_GRANTS);
+    // Kept to its creator, as a new organization credential is by default:
+    // its value would reach every run of the new Agent.
+    await define("restricted");
     const member = await makeUser();
     const runtimeRole = await makeCustomRole(organizationId, {
       permission: { agent: ["read"] },

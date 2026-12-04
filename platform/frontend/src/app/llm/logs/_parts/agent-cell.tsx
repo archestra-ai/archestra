@@ -1,7 +1,8 @@
 "use client";
 
 import type { archestraApiTypes } from "@archestra/shared";
-import { Bot, Database, KeyRound, Layers } from "lucide-react";
+import { Bot, Database, KeyRound, Layers, Waypoints } from "lucide-react";
+import type { ReactNode } from "react";
 import {
   Tooltip,
   TooltipContent,
@@ -50,15 +51,57 @@ export function AgentCell({
   const kind = agentKind({ session, agent, isKnowledge });
 
   return (
+    <AgentIdentity
+      seed={session.profileId ?? agentName}
+      name={agentName}
+      kind={kind}
+      isDeleted={isDeleted}
+    >
+      <KeyLine session={session} kind={kind} />
+      {(session.copilotCredentialSources ?? []).length > 0 && (
+        <div className="truncate text-xs leading-4 text-muted-foreground">
+          {(session.copilotCredentialSources ?? [])
+            .map((source) =>
+              copilotCredentialSourceLabel(source, enterprisePlanName),
+            )
+            .join(", ")}
+        </div>
+      )}
+    </AgentIdentity>
+  );
+}
+
+/**
+ * An agent as the logs show it: its identicon, its name, and its kind
+ * (agent, LLM proxy) on the line below unless `children` replace that line.
+ */
+export function AgentIdentity({
+  seed,
+  name,
+  kind,
+  isDeleted = false,
+  children,
+}: {
+  seed: string;
+  name: string;
+  kind: AgentKind;
+  isDeleted?: boolean;
+  children?: ReactNode;
+}) {
+  return (
     <div className="flex min-w-0 items-center gap-2.5">
       <Tooltip>
         <TooltipTrigger asChild>
           <span className="shrink-0">
             <AgentIdenticon
-              seed={session.profileId ?? agentName}
-              name={agentName}
+              seed={seed}
+              name={name}
               variant={
-                isDeleted ? "deleted" : isKnowledge ? "knowledge" : "agent"
+                isDeleted
+                  ? "deleted"
+                  : kind === "knowledge"
+                    ? "knowledge"
+                    : "agent"
               }
             />
           </span>
@@ -77,34 +120,35 @@ export function AgentCell({
             "truncate text-sm leading-5 font-medium",
             isDeleted && "font-normal text-muted-foreground",
           )}
-          title={agentName}
+          title={name}
         >
-          {agentName}
+          {name}
         </div>
-        <KeyLine session={session} kind={kind} />
-        {(session.copilotCredentialSources ?? []).length > 0 && (
-          <div className="truncate text-xs leading-4 text-muted-foreground">
-            {(session.copilotCredentialSources ?? [])
-              .map((source) =>
-                copilotCredentialSourceLabel(source, enterprisePlanName),
-              )
-              .join(", ")}
-          </div>
-        )}
+        {children ?? <KindLine kind={kind} />}
       </div>
     </div>
   );
 }
 
+/** The kind an agent option's type shows as. */
+export function agentKindOf(agentType: AgentOption["agentType"]): AgentKind {
+  return agentType === "agent"
+    ? "agent"
+    : agentType === "mcp_gateway"
+      ? "gateway"
+      : "proxy";
+}
+
+export type AgentKind = "agent" | "proxy" | "gateway" | "knowledge";
+
 // ============================================================================
 // Internal helpers
 // ============================================================================
 
-type AgentKind = "agent" | "proxy" | "knowledge";
-
 const AGENT_KINDS: Record<AgentKind, { icon: typeof Bot; label: string }> = {
   agent: { icon: Bot, label: "Agent" },
   proxy: { icon: Layers, label: "LLM proxy" },
+  gateway: { icon: Waypoints, label: "MCP gateway" },
   knowledge: { icon: Database, label: "Knowledge connector" },
 };
 
@@ -128,17 +172,19 @@ function agentKind({
     : "proxy";
 }
 
+function KindLine({ kind }: { kind: AgentKind }) {
+  const KindIcon = AGENT_KINDS[kind].icon;
+  return (
+    <div className="flex h-4 min-w-0 items-center gap-1 text-xs leading-4 text-muted-foreground">
+      <KindIcon className="size-3 shrink-0 opacity-70" aria-hidden="true" />
+      <span className="truncate">{AGENT_KINDS[kind].label}</span>
+    </div>
+  );
+}
+
 function KeyLine({ session, kind }: { session: LogSession; kind: AgentKind }) {
   const keys = session.virtualKeys ?? [];
-  if (keys.length === 0) {
-    const KindIcon = AGENT_KINDS[kind].icon;
-    return (
-      <div className="flex h-4 min-w-0 items-center gap-1 text-xs leading-4 text-muted-foreground">
-        <KindIcon className="size-3 shrink-0 opacity-70" aria-hidden="true" />
-        <span className="truncate">{AGENT_KINDS[kind].label}</span>
-      </div>
-    );
-  }
+  if (keys.length === 0) return <KindLine kind={kind} />;
   const [first] = keys;
   const sharedScope = first.scope === "personal" ? null : first.scope;
   return (

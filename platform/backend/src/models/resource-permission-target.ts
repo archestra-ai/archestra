@@ -84,7 +84,7 @@ export default class ResourcePermissionTargetModel {
           and(
             eq(table.id, params.id),
             eq(table.organizationId, params.organizationId),
-            isNull(table.deletedAt),
+            params.includeDeleted ? undefined : isNull(table.deletedAt),
             inArray(
               table.agentType,
               params.resource === "agent"
@@ -108,7 +108,7 @@ export default class ResourcePermissionTargetModel {
           and(
             eq(table.id, params.id),
             eq(table.organizationId, params.organizationId),
-            isNull(table.deletedAt),
+            params.includeDeleted ? undefined : isNull(table.deletedAt),
           ),
         );
       return target ?? null;
@@ -148,7 +148,7 @@ export default class ResourcePermissionTargetModel {
           and(
             eq(idColumn, params.id),
             eq(table.organizationId, params.organizationId),
-            conversation
+            conversation && !params.includeDeleted
               ? isNull(schema.conversationsTable.deletedAt)
               : undefined,
           ),
@@ -167,7 +167,7 @@ export default class ResourcePermissionTargetModel {
           and(
             eq(table.id, params.id),
             eq(table.organizationId, params.organizationId),
-            isNull(table.deletedAt),
+            params.includeDeleted ? undefined : isNull(table.deletedAt),
           ),
         );
       if (!target) return null;
@@ -188,7 +188,7 @@ export default class ResourcePermissionTargetModel {
           and(
             eq(table.id, params.id),
             eq(table.organizationId, params.organizationId),
-            isNull(table.deletedAt),
+            params.includeDeleted ? undefined : isNull(table.deletedAt),
           ),
         );
       return target ?? null;
@@ -314,7 +314,7 @@ export default class ResourcePermissionTargetModel {
           and(
             eq(table.id, params.id),
             eq(table.organizationId, params.organizationId),
-            isNull(table.deletedAt),
+            params.includeDeleted ? undefined : isNull(table.deletedAt),
           ),
         );
       // Knowledge carries no author column, so it names no author.
@@ -426,6 +426,7 @@ export default class ResourcePermissionTargetModel {
           and(
             eq(table.id, params.id),
             eq(table.organizationId, params.organizationId),
+            // An app has no restore, so a deleted one is never in the trash.
             isNull(table.deletedAt),
           ),
         );

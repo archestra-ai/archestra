@@ -533,7 +533,7 @@ describe("making an object org-wide", () => {
     expect(await initialTypes(admin.id)).toContain("organization");
   });
 
-  test("a credential created without named recipients reaches everyone only when its creator may share that widely", async ({
+  test("a credential created without named recipients reaches everyone only when each user connects their own value and its creator may share that widely", async ({
     makeOrganization,
     makeUser,
     makeMember,
@@ -547,7 +547,7 @@ describe("making an object org-wide", () => {
     await makeMember(creator.id, org.id, { role: role.role });
     const admin = await makeUser();
     await makeMember(admin.id, org.id, { role: "admin" });
-    const create = (userId: string, key: string) =>
+    const create = (userId: string, key: string, allowOrganization = false) =>
       createRuntimeCredentialDefinition({
         organizationId: org.id,
         userId,
@@ -557,8 +557,8 @@ describe("making an object org-wide", () => {
           kind: "secret",
           description: "",
           icon: null,
-          allowPersonal: false,
-          allowOrganization: true,
+          allowPersonal: !allowOrganization,
+          allowOrganization,
         },
       });
     const grantsOf = async (id: string) =>
@@ -578,6 +578,11 @@ describe("making an object org-wide", () => {
     expect(await grantsOf(shared.id)).toEqual(
       expect.arrayContaining(DEFAULT_CREDENTIAL_GRANTS),
     );
+    // Using an organization value binds it, so even an admin's starts private.
+    const organizationValue = await create(admin.id, "org-secret", true);
+    expect(await grantsOf(organizationValue.id)).toEqual([
+      { subject: { type: "user", id: admin.id }, actions: FULL },
+    ]);
     // Naming everyone explicitly is still refused for the limited creator.
     await expect(
       createRuntimeCredentialDefinition({

@@ -436,7 +436,7 @@ class UsageStatisticsModel {
 
   /**
    * LLM requests, tokens and spend, grouped by any mix of team, agent, person,
-   * credential, provider, model and day. Each dimension keeps the meaning it
+   * credential, provider, model, reasoning effort and day. Each dimension keeps the meaning it
    * has on its own Costs view, so a breakdown's row totals match that view:
    * team as in {@link StatisticsModel.getTeamStatistics} (an agent shared with
    * several teams counts in each), agent as in
@@ -454,6 +454,8 @@ class UsageStatisticsModel {
     credentialId?: string;
     provider?: string;
     model?: string;
+    /** Only this reasoning effort; `null` for requests that did not record one. */
+    reasoningEffort?: string | null;
     /** Only this person's usage. */
     userId?: string;
     /** Only this service account's usage. */
@@ -514,6 +516,7 @@ class UsageStatisticsModel {
       provider: { provider },
       model: { model },
       source: { source: i.source },
+      reasoningEffort: { reasoningEffort: i.reasoningEffort },
     };
     const selected = selectDimensions(dimensionColumns, groupBy);
     const aggregates = llmUsageAggregates(i, byModel);
@@ -535,6 +538,11 @@ class UsageStatisticsModel {
         : undefined,
       params.provider ? eq(provider, params.provider) : undefined,
       params.model ? eq(model, params.model) : undefined,
+      params.reasoningEffort === null
+        ? isNull(i.reasoningEffort)
+        : params.reasoningEffort
+          ? eq(i.reasoningEffort, params.reasoningEffort)
+          : undefined,
     );
 
     // Join only what the requested dimensions need: the team grants multiply

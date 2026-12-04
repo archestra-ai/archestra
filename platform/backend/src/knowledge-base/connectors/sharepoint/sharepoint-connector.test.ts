@@ -1172,17 +1172,63 @@ describe("SharePointConnector", () => {
         new Date(previousCheckpoint).toISOString(),
       );
 
-      // Final drive batch (page 2, hasMore=false): checkpoint advances to max seen
-      const lastDriveBatch = batches.find(
-        (b) => !b.hasMore && b.documents.some((d) => d.title === "page2.txt"),
+      // The last drive batch is not the last batch: site pages follow, so it
+      // keeps the previous checkpoint too.
+      const lastDriveBatch = batches.find((b) =>
+        b.documents.some((d) => d.title === "page2.txt"),
       );
-      expect(lastDriveBatch).toBeDefined();
-      const finalCheckpoint = lastDriveBatch?.checkpoint as {
-        lastSyncedAt: string;
-      };
-      expect(finalCheckpoint.lastSyncedAt).toBe(
-        new Date(page2Timestamp).toISOString(),
-      );
+      expect(lastDriveBatch?.hasMore).toBe(true);
+      expect(
+        (lastDriveBatch?.checkpoint as { lastSyncedAt: string } | undefined)
+          ?.lastSyncedAt,
+      ).toBe(new Date(previousCheckpoint).toISOString());
+
+      // The final batch of the run (site pages) advances to the max seen.
+      const finalBatch = batches[batches.length - 1];
+      expect(finalBatch.hasMore).toBe(false);
+      expect(
+        (finalBatch.checkpoint as { lastSyncedAt: string }).lastSyncedAt,
+      ).toBe(new Date(page2Timestamp).toISOString());
+    });
+
+    it("a run stopped between the drives and site pages does not skip older pages", async () => {
+      const connector = new SharePointConnector();
+      const { mockGet } = setupMockClient(connector);
+
+      const previousCheckpoint = "2024-01-01T00:00:00.000Z";
+      mockGet
+        .mockResolvedValueOnce({ id: "site-1" })
+        .mockResolvedValueOnce({ value: [{ id: "drive-1" }] })
+        .mockResolvedValueOnce({ value: [] })
+        .mockResolvedValueOnce({
+          value: [
+            makeDriveItem("d1", "report.txt", {
+              lastModified: "2024-03-01T10:00:00.000Z",
+            }),
+          ],
+        })
+        .mockResolvedValueOnce(makeFileBuffer("Report content"));
+
+      // The time budget stops the run after the drive batch (when it reports
+      // more work), before any site page is read.
+      const batches: ConnectorSyncBatch[] = [];
+      for await (const batch of connector.sync({
+        config: {
+          tenantId: "test-tenant-id",
+          siteUrl: "https://tenant.sharepoint.com/sites/test",
+        },
+        credentials,
+        checkpoint: { type: "sharepoint", lastSyncedAt: previousCheckpoint },
+      })) {
+        batches.push(batch);
+        break;
+      }
+
+      // A page modified on 2024-02-01 is still after the persisted cursor.
+      expect(batches[0].hasMore).toBe(true);
+      expect(
+        (batches[0].checkpoint as { lastSyncedAt: string }).lastSyncedAt,
+      ).toBe(previousCheckpoint);
     });
 
     it("does not regress checkpoint when pages have older timestamps than drive items", async () => {

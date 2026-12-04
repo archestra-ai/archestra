@@ -1,5 +1,5 @@
 import { HttpResponse, http } from "msw";
-import { beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import { useMswServer } from "@/test/msw";
 import type { ConnectorSyncBatch } from "@/types";
 import { GitlabConnector } from "./gitlab-connector";
@@ -466,8 +466,9 @@ describe("GitlabConnector", () => {
         batches.push(batch);
       }
 
+      // The committed cursor, minus the safety overlap.
       expect(issuesRequests[0].searchParams.get("updated_after")).toBe(
-        "2024-01-10T00:00:00.000Z",
+        "2024-01-09T23:55:00.000Z",
       );
     });
 
@@ -734,7 +735,7 @@ describe("GitlabConnector", () => {
       );
     });
 
-    test("checkpoint uses last item updated_at timestamp instead of current time", async () => {
+    test("a batch inside a pass records progress without moving the committed cursor", async () => {
       const issues = [
         makeIssue(1, "First issue"),
         {
@@ -758,12 +759,13 @@ describe("GitlabConnector", () => {
         batches.push(batch);
       }
 
-      const checkpoint = batches[0].checkpoint as {
-        type: string;
-        lastSyncedAt?: string;
-      };
-      expect(checkpoint.type).toBe("gitlab");
-      expect(checkpoint.lastSyncedAt).toBe("2024-06-20T15:30:00.000Z");
+      expect(batches[0].hasMore).toBe(true);
+      expect(batches[0].checkpoint).toEqual({
+        type: "gitlab",
+        passStartedAt: expect.any(String),
+        passGroupsCompleted: 1,
+        passGroupsFingerprint: expect.any(String),
+      });
     });
 
     test("checkpoint preserves previous value when batch has no items", async () => {
@@ -785,6 +787,216 @@ describe("GitlabConnector", () => {
         lastSyncedAt?: string;
       };
       expect(checkpoint.lastSyncedAt).toBe("2024-01-10T00:00:00.000Z");
+    });
+  });
+
+  describe("incremental checkpoint across projects and groups", () => {
+    type Item = {
+      projectId: number;
+      iid: number;
+      updatedAt: string;
+      kind: "issues" | "merge_requests";
+    };
+
+    const listRequests: { projectId: number; kind: string; url: URL }[] = [];
+
+    /**
+     * Serves issues and merge requests like GitLab does: `updated_after` is a
+     * lower bound on `updated_at`, results ascend by `updated_at`, paged by
+     * `per_page`.
+     */
+    function serveProjects(projectIds: number[], items: Item[]) {
+      listRequests.length = 0;
+      server.use(
+        http.get(`${GL}/api/v4/projects/:id`, ({ params }) =>
+          HttpResponse.json({
+            id: Number(params.id),
+            name: `project-${params.id}`,
+            path_with_namespace: `my-group/project-${params.id}`,
+            web_url: `${GL}/my-group/project-${params.id}`,
+          }),
+        ),
+        ...(["issues", "merge_requests"] as const).flatMap((kind) => [
+          http.get(`${GL}/api/v4/projects/:id/${kind}/:iid/notes`, () =>
+            HttpResponse.json([]),
+          ),
+          http.get(
+            `${GL}/api/v4/projects/:id/${kind}`,
+            ({ request, params }) => {
+              const url = new URL(request.url);
+              const projectId = Number(params.id);
+              listRequests.push({ projectId, kind, url });
+              const after = url.searchParams.get("updated_after");
+              const perPage = Number(url.searchParams.get("per_page") ?? 20);
+              const page = Number(url.searchParams.get("page") ?? 1);
+              const matching = items
+                .filter((i) => i.projectId === projectId && i.kind === kind)
+                .filter(
+                  (i) =>
+                    !after ||
+                    new Date(i.updatedAt).getTime() >=
+                      new Date(after).getTime(),
+                )
+                .sort(
+                  (a, b) =>
+                    new Date(a.updatedAt).getTime() -
+                    new Date(b.updatedAt).getTime(),
+                )
+                .map((i) => ({
+                  iid: i.iid,
+                  title: `${kind} ${i.iid}`,
+                  description: "body",
+                  state: "opened",
+                  web_url: `${GL}/my-group/project-${projectId}/-/${kind}/${i.iid}`,
+                  author: { username: "author", name: "Author" },
+                  labels: [],
+                  updated_at: i.updatedAt,
+                }));
+              const start = (page - 1) * perPage;
+              return HttpResponse.json(matching.slice(start, start + perPage));
+            },
+          ),
+        ]),
+      );
+      return { gitlabUrl: GL, projectIds };
+    }
+
+    async function run(params: {
+      config: Record<string, unknown>;
+      checkpoint: Record<string, unknown> | null;
+      /** Stop after this many batches, as a run that hits its time budget does. */
+      stopAfter?: number;
+    }) {
+      const batches: ConnectorSyncBatch[] = [];
+      for await (const batch of connector.sync({
+        config: params.config,
+        credentials,
+        checkpoint: params.checkpoint,
+      })) {
+        batches.push(batch);
+        if (params.stopAfter && batches.length >= params.stopAfter) break;
+      }
+      return {
+        batches,
+        documentIds: batches.flatMap((b) => b.documents.map((d) => d.id)),
+        persisted: batches.at(-1)?.checkpoint as Record<string, unknown>,
+      };
+    }
+
+    const time = (iso: string | undefined | null) =>
+      new Date(iso ?? 0).getTime();
+
+    test("a trailing markdown group does not roll the cursor back", async () => {
+      const config = serveProjects(
+        [42],
+        [
+          {
+            projectId: 42,
+            iid: 1,
+            kind: "issues",
+            updatedAt: "2026-06-01T00:00:00Z",
+          },
+          {
+            projectId: 42,
+            iid: 2,
+            kind: "merge_requests",
+            updatedAt: "2026-06-15T00:00:00Z",
+          },
+        ],
+      );
+      server.use(
+        treeHandler([{ type: "blob", path: "README.md" }]),
+        fileHandler({ contents: { "README.md": "# Readme" } }),
+      );
+
+      const { batches } = await run({
+        config: { ...config, includeMarkdownFiles: true },
+        checkpoint: { type: "gitlab", lastSyncedAt: "2026-01-01T00:00:00Z" },
+      });
+
+      const persisted = batches.map((b) =>
+        time((b.checkpoint as { lastSyncedAt?: string }).lastSyncedAt),
+      );
+      for (let i = 1; i < persisted.length; i++) {
+        expect(persisted[i]).toBeGreaterThanOrEqual(persisted[i - 1]);
+      }
+      expect(persisted.at(-1)).toBeGreaterThanOrEqual(
+        time("2026-06-15T00:00:00Z"),
+      );
+    });
+
+    test("a continuation after a partial run does not skip a later project", async () => {
+      const config = serveProjects(
+        [42, 43],
+        [
+          {
+            projectId: 42,
+            iid: 1,
+            kind: "issues",
+            updatedAt: "2026-06-01T00:00:00Z",
+          },
+          {
+            projectId: 43,
+            iid: 7,
+            kind: "issues",
+            updatedAt: "2026-03-01T00:00:00Z",
+          },
+        ],
+      );
+
+      const first = await run({
+        config,
+        checkpoint: { type: "gitlab", lastSyncedAt: "2026-01-01T00:00:00Z" },
+        stopAfter: 1,
+      });
+      expect(first.documentIds).toHaveLength(1);
+      listRequests.length = 0;
+
+      const continuation = await run({ config, checkpoint: first.persisted });
+
+      expect(continuation.documentIds).toEqual([
+        expect.stringContaining("project-43"),
+      ]);
+      // Project 42's issues were finished; only its MRs and project 43 remain.
+      expect(
+        listRequests.map(({ projectId, kind }) => `${projectId}:${kind}`),
+      ).toEqual(["42:merge_requests", "43:issues", "43:merge_requests"]);
+    });
+
+    test("a finished pass commits the time it started, and the next pass looks back from it", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(new Date("2026-07-01T12:00:00Z"));
+        const config = serveProjects(
+          [42],
+          [
+            {
+              projectId: 42,
+              iid: 1,
+              kind: "issues",
+              updatedAt: "2026-06-01T00:00:00Z",
+            },
+          ],
+        );
+
+        const first = await run({
+          config,
+          checkpoint: { type: "gitlab", lastSyncedAt: "2026-01-01T00:00:00Z" },
+        });
+        expect(first.batches.at(-1)?.hasMore).toBe(false);
+        expect(first.persisted).toEqual({
+          type: "gitlab",
+          lastSyncedAt: "2026-07-01T12:00:00.000Z",
+        });
+
+        listRequests.length = 0;
+        await run({ config, checkpoint: first.persisted });
+        expect(
+          listRequests.map(({ url }) => url.searchParams.get("updated_after")),
+        ).toEqual(["2026-07-01T11:55:00.000Z", "2026-07-01T11:55:00.000Z"]);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 

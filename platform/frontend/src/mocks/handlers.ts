@@ -341,6 +341,8 @@ export const handlers: HttpHandler[] = [
     data: [],
     pagination: { limit: 20, hasNext: false, nextCursor: null },
   }),
+  // The Guardrails log's Source filter options; none by default.
+  ...getJson("/api/openappa/external-consult-sources", { data: [] }),
   ...getJson("/api/openappa/label-changes", { data: [] }),
   ...getJson("/api/openappa/yells/summary", { unresolved: 0 }),
   ...getJson("/api/openappa/yells", {

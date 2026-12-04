@@ -18,7 +18,6 @@ const {
   createScheduleTrigger,
   updateScheduleTrigger,
   deleteScheduleTrigger,
-  enableScheduleTrigger,
   disableScheduleTrigger,
   runScheduleTriggerNow,
   getScheduleTriggerRuns,
@@ -434,26 +433,6 @@ export function useDeleteScheduleTrigger() {
   });
 }
 
-export function useEnableScheduleTrigger() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: async (id: string) => {
-      const response = await enableScheduleTrigger({ path: { id } });
-      if (response.error) {
-        handleApiError(response.error);
-        return null;
-      }
-      return (response.data as ScheduleTrigger) ?? null;
-    },
-    onSuccess: (data) => {
-      if (!data) return;
-      toast.success("Schedule trigger enabled");
-      queryClient.invalidateQueries({ queryKey: scheduleTriggerKeys.all });
-    },
-  });
-}
-
 export function useDisableScheduleTrigger() {
   const queryClient = useQueryClient();
 
@@ -468,7 +447,7 @@ export function useDisableScheduleTrigger() {
     },
     onSuccess: (data) => {
       if (!data) return;
-      toast.success("Schedule trigger disabled");
+      toast.success("Schedule paused. It now runs only when you start it.");
       queryClient.invalidateQueries({ queryKey: scheduleTriggerKeys.all });
     },
   });

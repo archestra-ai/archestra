@@ -449,9 +449,10 @@ describe("pinned agent ids", () => {
     vi.clearAllMocks();
   });
 
-  it("reads the pinned agents without their tools, since it keeps only their ids", async () => {
+  it("keeps pinned agents' icons without loading their tools", async () => {
+    const icon = `data:image/png;base64,${"a".repeat(2048)}`;
     sdk.getAgents.mockResolvedValue({
-      data: { data: [{ id: "pinned-1" }] },
+      data: { data: [{ id: "pinned-1", icon }] },
       error: undefined,
     } as never);
     sdk.getMemberDefaultAgent.mockResolvedValue({
@@ -466,8 +467,41 @@ describe("pinned agent ids", () => {
     const { result } = setup(() => usePinnedAgentIds());
 
     await waitFor(() => expect(result.current.data).toEqual(["pinned-1"]));
+    expect(result.current.icons.get("pinned-1")).toBe(icon);
     expect(sdk.getAgents).toHaveBeenCalledWith({
       query: expect.objectContaining({ pinned: true, includeTools: false }),
+    });
+  });
+
+  it("keeps icons for automatically pinned defaults as well as manual pins", async () => {
+    const icon = `data:image/png;base64,${"b".repeat(2048)}`;
+    sdk.getAgents.mockImplementation(
+      async (options) =>
+        ({
+          data: {
+            data: options?.query?.pinned
+              ? [{ id: "manual", icon: "🌻" }]
+              : [{ id: "default", icon }],
+          },
+          error: undefined,
+        }) as never,
+    );
+    sdk.getMemberDefaultAgent.mockResolvedValue({
+      data: { defaultAgentId: "default", personalChatAgentId: null },
+      error: undefined,
+    } as never);
+    sdk.getOrganization.mockResolvedValue({
+      data: { defaultAgentId: null },
+      error: undefined,
+    } as never);
+
+    const { result } = setup(() => usePinnedAgentIds());
+
+    await waitFor(() => expect(result.current.icons.get("default")).toBe(icon));
+    expect(result.current.data).toEqual(["default", "manual"]);
+    expect(result.current.icons.get("manual")).toBe("🌻");
+    expect(sdk.getAgents).toHaveBeenCalledWith({
+      query: expect.objectContaining({ ids: ["default"], includeTools: false }),
     });
   });
 });

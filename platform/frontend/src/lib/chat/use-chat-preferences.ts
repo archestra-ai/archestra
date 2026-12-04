@@ -387,6 +387,7 @@ interface AgentSubscriptionCredential {
   name: string;
   userId?: string | null;
   subscriptionKind?: SubscriptionCredentialKind | null;
+  isGithubAppKey?: boolean;
 }
 
 /**
@@ -410,6 +411,11 @@ export function getAgentSubscriptionConnection(params: {
   const pinnedCredential = credentials.find(
     (credential) => credential.id === agent?.llmApiKeyId,
   );
+  // An organization GitHub App key is shared: the send path uses it as-is,
+  // so nobody has to connect a personal Copilot account first.
+  if (pinnedCredential?.isGithubAppKey) {
+    return { requiresConnection: false, isConnected: undefined };
+  }
   // Which subscription the pinned credential encodes, from the server-derived
   // metadata (populated for included agent keys too).
   const pinnedSubscriptionKind = pinnedCredential

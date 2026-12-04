@@ -184,6 +184,14 @@ const interactionsTable = pgTable(
      */
     source: varchar("source").$type<InteractionSource>(),
     /**
+     * Reasoning effort of the request as sent upstream (after model routing
+     * and policy overrides), e.g. `low`, `high`, `xhigh`. `default` when the
+     * request set none and the provider chose. Null when not recorded:
+     * requests from before it was kept, and calls with no generation request
+     * (embeddings, images). See `extractReasoningEffort`.
+     */
+    reasoningEffort: varchar("reasoning_effort"),
+    /**
      * Authentication method used for the request.
      */
     authMethod: varchar("auth_method").$type<InteractionAuthMethod>(),

@@ -641,6 +641,53 @@ describe("SalesforceConnector", () => {
       expect(cp.lastSyncedAt).toBe("2026-04-19T10:00:00.000Z");
     });
 
+    test("a continuation does not skip objects the interrupted run had not reached", async () => {
+      const c = new SalesforceConnector();
+      mockAuthorize.mockResolvedValue({});
+      mockQuery.mockResolvedValueOnce({
+        done: true,
+        totalSize: 1,
+        records: [
+          {
+            attributes: { type: "Account" },
+            Id: "001A",
+            Name: "Acme",
+            LastModifiedDate: "2026-04-19T10:00:00.000Z",
+          },
+        ],
+      });
+
+      // Run 1 stops after the Account batch (time budget or crash).
+      const first = c.sync({
+        config: { ...AUTH_CONFIG, objects: ["Account", "Contact"] },
+        credentials: CREDS,
+        checkpoint: {
+          type: "salesforce",
+          lastSyncedAt: "2026-01-01T00:00:00.000Z",
+        },
+      });
+      const accountBatch = (await first.next()).value as ConnectorSyncBatch;
+      await first.return(undefined);
+      expect(accountBatch.hasMore).toBe(true);
+
+      mockQuery.mockClear();
+      mockQuery.mockResolvedValue({ done: true, totalSize: 0, records: [] });
+      await collectBatches(
+        c.sync({
+          config: { ...AUTH_CONFIG, objects: ["Account", "Contact"] },
+          credentials: CREDS,
+          checkpoint: accountBatch.checkpoint,
+        }),
+      );
+
+      // Contact has no cursor of its own; it must fall back to the committed
+      // cursor, not to Account's newest record.
+      const contactSoql = mockQuery.mock.calls
+        .map(([soql]) => soql as string)
+        .find((soql) => soql.includes("FROM Contact"));
+      expect(contactSoql).toContain("2025-12-31T23:55:00");
+    });
+
     test("continues to next object when one object query fails (per-object resilience)", async () => {
       const c = new SalesforceConnector();
       mockAuthorize.mockResolvedValueOnce({});

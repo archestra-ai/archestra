@@ -307,6 +307,10 @@ export class SharePointConnector extends BaseConnector {
       syncFrom: safetyBufferedSyncFrom,
       batchSize,
       imageMimeTypes,
+      // Only the final batch of the run may commit the cursor: an earlier
+      // commit is undone by the page batches that follow, and a run stopped
+      // in between would skip pages modified before the drives' newest file.
+      sitePagesFollow: parsed.includePages !== false,
     });
 
     // Sync site pages if enabled
@@ -766,6 +770,8 @@ export class SharePointConnector extends BaseConnector {
     syncFrom: string | undefined;
     batchSize: number;
     imageMimeTypes: ReadonlySet<string>;
+    /** Site pages are synced after the drives, so the last drive batch is not the last batch. */
+    sitePagesFollow: boolean;
   }): AsyncGenerator<ConnectorSyncBatch> {
     const {
       client,
@@ -777,6 +783,7 @@ export class SharePointConnector extends BaseConnector {
       syncFrom,
       batchSize,
       imageMimeTypes,
+      sitePagesFollow,
     } = params;
 
     const driveIds =
@@ -797,7 +804,7 @@ export class SharePointConnector extends BaseConnector {
         progress,
         syncFrom,
         batchSize,
-        hasMoreDrives: !isLastDrive,
+        hasMoreDrives: !isLastDrive || sitePagesFollow,
         imageMimeTypes,
       });
     }

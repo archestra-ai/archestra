@@ -193,6 +193,18 @@ export const ConfluenceCheckpointSchema = z.object({
 });
 export type ConfluenceCheckpoint = z.infer<typeof ConfluenceCheckpointSchema>;
 
+/**
+ * Progress of an incremental pass over several groups that share one
+ * `lastSyncedAt` (see knowledge-base/connectors/grouped-pass.ts). Present only
+ * while a pass is unfinished, so a continuation resumes where it stopped.
+ */
+const GroupedPassCheckpointFields = {
+  passStartedAt: z.string().optional(),
+  passGroupsCompleted: z.number().int().nonnegative().optional(),
+  passGroupsFingerprint: z.string().optional(),
+  passGroupUpdatedAfter: z.string().optional(),
+};
+
 // ===== GitHub Config & Checkpoint =====
 
 export const GithubConfigSchema = z.object({
@@ -249,6 +261,7 @@ export type GithubConfig = z.infer<typeof GithubConfigSchema>;
 export const GithubCheckpointSchema = z.object({
   type: GITHUB,
   lastSyncedAt: z.string().optional(),
+  ...GroupedPassCheckpointFields,
 });
 export type GithubCheckpoint = z.infer<typeof GithubCheckpointSchema>;
 
@@ -269,6 +282,7 @@ export type GitlabConfig = z.infer<typeof GitlabConfigSchema>;
 export const GitlabCheckpointSchema = z.object({
   type: GITLAB,
   lastSyncedAt: z.string().optional(),
+  ...GroupedPassCheckpointFields,
 });
 export type GitlabCheckpoint = z.infer<typeof GitlabCheckpointSchema>;
 
@@ -301,7 +315,9 @@ export type ServiceNowConfig = z.infer<typeof ServiceNowConfigSchema>;
 export const ServiceNowCheckpointSchema = z.object({
   type: SERVICENOW,
   lastSyncedAt: z.string().optional(),
+  /** No longer written; offsets are only meaningful inside one listing. */
   lastOffset: z.number().optional(),
+  ...GroupedPassCheckpointFields,
 });
 export type ServiceNowCheckpoint = z.infer<typeof ServiceNowCheckpointSchema>;
 
@@ -319,6 +335,7 @@ export const NotionCheckpointSchema = z.object({
   type: NOTION,
   lastSyncedAt: z.string().optional(),
   lastEditedAt: z.string().optional(),
+  ...GroupedPassCheckpointFields,
 });
 export type NotionCheckpoint = z.infer<typeof NotionCheckpointSchema>;
 
@@ -430,6 +447,7 @@ export const GoogleDriveCheckpointSchema = z.object({
    * look at it again.
    */
   domainFullCrawlTargets: z.array(z.string()).optional(),
+  ...GroupedPassCheckpointFields,
 });
 export type GoogleDriveCheckpoint = z.infer<typeof GoogleDriveCheckpointSchema>;
 
@@ -616,6 +634,9 @@ export const DropboxCheckpointSchema = z.object({
   type: DROPBOX,
   lastSyncedAt: z.string().optional(),
   cursor: z.string().optional(),
+  /** Root cursor of an unfinished full walk; becomes `cursor` once it finishes. */
+  pendingCursor: z.string().optional(),
+  ...GroupedPassCheckpointFields,
 });
 export type DropboxCheckpoint = z.infer<typeof DropboxCheckpointSchema>;
 

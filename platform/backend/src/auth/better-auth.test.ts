@@ -1216,7 +1216,7 @@ describe("handleBeforeHook", () => {
       }
     });
 
-    test("leaves unauthenticated and unknown-role calls for better-auth", async ({
+    test("leaves unauthenticated calls for better-auth and refuses a role it cannot resolve", async ({
       makeOrganization,
       makeUser,
       makeMember,
@@ -1232,7 +1232,53 @@ describe("handleBeforeHook", () => {
       });
       await makeMember(restricted.id, org.id, { role: customRole.role });
       const unknownRole = updateMemberCtx(restricted, "no_such_role");
-      expect(await handleBeforeHook(unknownRole)).toBe(unknownRole);
+      await expect(handleBeforeHook(unknownRole)).rejects.toMatchObject({
+        status: "BAD_REQUEST",
+      });
+    });
+
+    test("granting better-auth's owner role takes what granting Admin takes", async ({
+      makeOrganization,
+      makeUser,
+      makeMember,
+      makeCustomRole,
+    }) => {
+      const org = await makeOrganization();
+      const restricted = await makeUser();
+      const customRole = await makeCustomRole(org.id, {
+        permission: restrictedAdminPermission,
+      });
+      await makeMember(restricted.id, org.id, { role: customRole.role });
+
+      // better-auth accepts the name itself, and it resolves to Admin.
+      await expect(
+        handleBeforeHook(updateMemberCtx(restricted, OWNER_ROLE_NAME)),
+      ).rejects.toMatchObject({
+        body: {
+          message: expect.stringMatching(/log:admin.*auditLog:admin/),
+        },
+      });
+      await expect(
+        handleBeforeHook(
+          createMockContext({
+            path: "/organization/invite-member",
+            method: "POST",
+            body: { email: "new-owner@example.com", role: OWNER_ROLE_NAME },
+            context: {
+              session: { user: restricted, session: { id: "session-id" } },
+            },
+          }),
+        ),
+      ).rejects.toMatchObject({
+        body: {
+          message: expect.stringMatching(/log:admin.*auditLog:admin/),
+        },
+      });
+
+      const admin = await makeUser();
+      await makeMember(admin.id, org.id, { role: ADMIN_ROLE_NAME });
+      const allowed = updateMemberCtx(admin, OWNER_ROLE_NAME);
+      expect(await handleBeforeHook(allowed)).toBe(allowed);
     });
 
     test("measures a fixed role by its permissions, for a caller composed of fixed roles", async ({

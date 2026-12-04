@@ -956,6 +956,75 @@ describe("Model pools - LLM Proxy", () => {
     }
   }
 
+  for (const stream of [false, true]) {
+    test(`answers a caller that named the pool with the pool's name, not the member's model (stream: ${stream})`, async ({
+      makeSecret,
+      makeLlmProviderApiKey,
+    }) => {
+      const memberKey = await makeLlmProviderApiKey(
+        proxy.organizationId,
+        (await makeSecret({ secret: { apiKey: "sk-healthy" } })).id,
+        { provider: "openai" },
+      );
+      const { value: virtualKey, virtualKey: virtualKeyRow } =
+        await VirtualApiKeyModel.create({
+          organizationId: proxy.organizationId,
+          name: "pool-only",
+        });
+      const pool = await ModelPoolModel.create({
+        organizationId: proxy.organizationId,
+        input: {
+          name: "acme/coder",
+          members: [
+            {
+              providerApiKeyId: memberKey.id,
+              modelId: "gpt-4o-mini",
+              priority: 1,
+              weight: 1,
+              enabled: true,
+            },
+          ],
+        },
+      });
+      await ModelPoolModel.setPoolsForVirtualApiKey({
+        organizationId: proxy.organizationId,
+        virtualApiKeyId: virtualKeyRow.id,
+        poolIds: [pool.id],
+      });
+
+      const response = await app.inject({
+        method: "POST",
+        url: `/v1/openai/${proxy.id}/chat/completions`,
+        remoteAddress: "203.0.113.5",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${virtualKey}`,
+        },
+        payload: {
+          model: "acme/coder",
+          messages: [{ role: "user", content: "hello" }],
+          stream,
+        },
+      });
+
+      expect(response.statusCode, response.body).toBe(200);
+      const models = stream
+        ? response.body
+            .split("\n")
+            .filter(
+              (line) => line.startsWith("data: {") && line.includes('"model"'),
+            )
+            .map((line) => JSON.parse(line.slice(6)).model)
+        : [response.json().model];
+      expect(models.length).toBeGreaterThan(0);
+      expect(new Set(models)).toEqual(new Set(["acme/coder"]));
+
+      // Logs and costs keep the member's real model.
+      const [row] = await db.select().from(schema.interactionsTable);
+      expect(row.model).toMatch(/^gpt-4o/);
+    });
+  }
+
   test("logs the last member's failure at cost 0 with its reason", async ({
     makeSecret,
     makeLlmProviderApiKey,

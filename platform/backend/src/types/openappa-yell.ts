@@ -2,6 +2,7 @@ import { CreatedByNullableSchema, CursorQuerySchema } from "@archestra/shared";
 import { createInsertSchema, createSelectSchema } from "drizzle-zod";
 import { z } from "zod";
 import { openappaYellsTable } from "@/database/schemas/openappa-yell";
+import { AgentTypeSchema } from "./agent";
 
 /**
  * Who raised a yell: the agent with its own `yell` call (`agent`). Earlier
@@ -22,7 +23,9 @@ export const OpenAppaYellSchema = createSelectSchema(openappaYellsTable)
     kind: OpenAppaYellKindSchema,
     hasArchive: z.boolean(),
     caller: CreatedByNullableSchema,
-    agent: z.object({ id: z.uuid(), name: z.string() }).nullable(),
+    agent: z
+      .object({ id: z.uuid(), name: z.string(), agentType: AgentTypeSchema })
+      .nullable(),
     /** The app that sent the yell, when an app did (`callerId` `app:<id>`). */
     callerApp: z.object({ id: z.string(), name: z.string() }).nullable(),
     conversation: z

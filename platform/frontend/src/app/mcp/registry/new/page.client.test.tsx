@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/navigation");
@@ -94,6 +95,24 @@ describe("NewMcpCatalogItemPage", () => {
     expect(screen.getByText("Start from scratch")).toBeInTheDocument();
     expect(screen.getByText("Select from Online Catalog")).toBeInTheDocument();
     expect(screen.queryByTestId("mcp-catalog-form")).not.toBeInTheDocument();
+  });
+
+  it("keeps only the header return link when browsing the online catalog", async () => {
+    const user = userEvent.setup();
+    mockOrganization(true);
+    renderPage();
+
+    await user.click(
+      screen.getByRole("button", { name: /Select from Online Catalog/ }),
+    );
+
+    expect(screen.getByTestId("catalog-browser")).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "MCP Registry" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Back" }),
+    ).not.toBeInTheDocument();
   });
 
   it("skips the chooser and opens the form directly when the online catalog is disabled", () => {

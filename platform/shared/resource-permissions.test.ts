@@ -312,10 +312,7 @@ describe("actionsBeyondCreatorGrant", () => {
       actionsBeyondCreatorGrant(["read", "use", "configure"], "agentRuntime"),
     ).toEqual([]);
     expect(
-      actionsBeyondCreatorGrant(
-        ["read", "manage-permissions"],
-        "conversation",
-      ),
+      actionsBeyondCreatorGrant(["read", "manage-permissions"], "conversation"),
     ).toEqual([]);
   });
 });

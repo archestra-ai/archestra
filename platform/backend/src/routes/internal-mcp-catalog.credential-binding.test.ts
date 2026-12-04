@@ -32,10 +32,7 @@ describe("attaching a saved credential to an MCP server", () => {
     await makeMember(admin.id, organizationId, { role: "admin" });
     member = await makeUser();
     await makeMember(member.id, organizationId, { role: "member" });
-    const define = (
-      key: string,
-      initialGrants?: ResourcePermissionGrant[],
-    ) =>
+    const define = (key: string, initialGrants?: ResourcePermissionGrant[]) =>
       createRuntimeCredentialDefinition({
         organizationId,
         userId: admin.id,

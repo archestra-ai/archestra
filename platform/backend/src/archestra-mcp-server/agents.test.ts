@@ -2061,10 +2061,7 @@ describe("agent runtime and model tools", () => {
     makeMember,
     makeCustomRole,
   }) => {
-    const define = (
-      key: string,
-      initialGrants?: ResourcePermissionGrant[],
-    ) =>
+    const define = (key: string, initialGrants?: ResourcePermissionGrant[]) =>
       createRuntimeCredentialDefinition({
         organizationId,
         userId: mockContext.userId as string,

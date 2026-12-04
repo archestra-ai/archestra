@@ -238,9 +238,7 @@ describe("team routes", () => {
     // A team's admin adds members without the delegation check.
     const refused = await promote(shared.id);
     expect(refused.statusCode, refused.body).toBe(403);
-    expect(await TeamModel.isUserTeamAdmin(shared.id, teammate.id)).toBe(
-      false,
-    );
+    expect(await TeamModel.isUserTeamAdmin(shared.id, teammate.id)).toBe(false);
 
     const promoted = await promote(plain.id);
     expect(promoted.statusCode, promoted.body).toBe(200);

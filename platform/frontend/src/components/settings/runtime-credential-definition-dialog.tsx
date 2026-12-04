@@ -148,9 +148,7 @@ export function RuntimeCredentialDefinitionDialog({
         })));
   const initialGrants =
     offersEveryone === false
-      ? startingGrants.filter(
-          (grant) => grant.subject.type !== "organization",
-        )
+      ? startingGrants.filter((grant) => grant.subject.type !== "organization")
       : startingGrants;
   const pending = create.isPending || update.isPending;
 

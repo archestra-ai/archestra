@@ -199,53 +199,56 @@ it.each([
     offered: [everyone],
     initialGrants: [],
   },
-] as const)("a new credential $name", async ({
-  kind,
-  scope,
-  offered,
-  initialGrants,
-}) => {
-  let created: unknown;
-  server.use(
-    http.get("http://localhost:9000/api/credentials", () =>
-      HttpResponse.json([]),
-    ),
-    http.get(
-      "http://localhost:9000/api/resource-permissions/credential/creation-subjects",
-      () => HttpResponse.json(offered),
-    ),
-    http.post("http://localhost:9000/api/credentials", async ({ request }) => {
-      created = await request.json();
-      return HttpResponse.json({ id: "new-credential" });
-    }),
-  );
-  const onCreated = vi.fn();
-  const user = userEvent.setup();
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <RuntimeCredentialDefinitionDialog
-        definition={null}
-        initialKind={kind}
-        initialScope={scope}
-        initialValues={{ name: "Deploy bot", description: "", icon: null }}
-        onClose={() => {}}
-        onCreated={onCreated}
-      />
-    </QueryClientProvider>,
-  );
-  if (kind === "github_app") {
-    await user.type(screen.getByRole("textbox", { name: "App ID" }), "123");
-    await user.type(
-      screen.getByRole("textbox", { name: "Installation ID" }),
-      "456",
+] as const)(
+  "a new credential $name",
+  async ({ kind, scope, offered, initialGrants }) => {
+    let created: unknown;
+    server.use(
+      http.get("http://localhost:9000/api/credentials", () =>
+        HttpResponse.json([]),
+      ),
+      http.get(
+        "http://localhost:9000/api/resource-permissions/credential/creation-subjects",
+        () => HttpResponse.json(offered),
+      ),
+      http.post(
+        "http://localhost:9000/api/credentials",
+        async ({ request }) => {
+          created = await request.json();
+          return HttpResponse.json({ id: "new-credential" });
+        },
+      ),
     );
-  }
-  await waitFor(() =>
-    expect(
-      screen.queryAllByText("Everyone in the organization").length > 0,
-    ).toBe(initialGrants.length > 0),
-  );
-  await user.click(screen.getByRole("button", { name: "Add" }));
-  await waitFor(() => expect(onCreated).toHaveBeenCalledWith("new-credential"));
-  expect(created).toMatchObject({ initialGrants });
-});
+    const onCreated = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <RuntimeCredentialDefinitionDialog
+          definition={null}
+          initialKind={kind}
+          initialScope={scope}
+          initialValues={{ name: "Deploy bot", description: "", icon: null }}
+          onClose={() => {}}
+          onCreated={onCreated}
+        />
+      </QueryClientProvider>,
+    );
+    if (kind === "github_app") {
+      await user.type(screen.getByRole("textbox", { name: "App ID" }), "123");
+      await user.type(
+        screen.getByRole("textbox", { name: "Installation ID" }),
+        "456",
+      );
+    }
+    await waitFor(() =>
+      expect(
+        screen.queryAllByText("Everyone in the organization").length > 0,
+      ).toBe(initialGrants.length > 0),
+    );
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    await waitFor(() =>
+      expect(onCreated).toHaveBeenCalledWith("new-credential"),
+    );
+    expect(created).toMatchObject({ initialGrants });
+  },
+);

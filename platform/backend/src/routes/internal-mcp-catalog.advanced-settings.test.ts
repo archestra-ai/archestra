@@ -185,8 +185,7 @@ describe("internal MCP catalog deployment YAML permission", () => {
         revision: policy?.revision ?? 0,
         grants: [
           ...(policy?.grants ?? []).filter(
-            ({ subject }) =>
-              subject.type !== "role" || subject.id !== "editor",
+            ({ subject }) => subject.type !== "role" || subject.id !== "editor",
           ),
           { subject: { type: "role", id: "editor" }, actions: [...actions] },
         ],

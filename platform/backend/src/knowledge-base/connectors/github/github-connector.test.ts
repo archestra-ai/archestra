@@ -382,7 +382,9 @@ describe("GithubConnector", () => {
         batches.push(batch);
       }
 
-      expect(batches).toHaveLength(2);
+      // Issues, PRs, then the batch that closes the pass.
+      expect(batches).toHaveLength(3);
+      expect(batches.map((b) => b.hasMore)).toEqual([true, true, false]);
       // First batch: issues (not last group because PRs still to come)
       expect(batches[0].documents).toHaveLength(2);
       expect(batches[0].documents[0].id).toBe("my-repo#1");
@@ -491,7 +493,7 @@ describe("GithubConnector", () => {
           batches.push(batch);
         }
 
-        expect(batches).toHaveLength(2);
+        expect(batches).toHaveLength(3);
         expect(mockListReposAccessibleToInstallation).toHaveBeenCalledWith({
           per_page: 100,
           page: 1,
@@ -628,9 +630,10 @@ describe("GithubConnector", () => {
         batches.push(batch);
       }
 
+      // The committed cursor, minus the safety overlap.
       expect(mockListForRepo).toHaveBeenCalledWith(
         expect.objectContaining({
-          since: "2024-01-10T00:00:00.000Z",
+          since: "2024-01-09T23:55:00.000Z",
         }),
       );
     });
@@ -892,7 +895,7 @@ describe("GithubConnector", () => {
       );
     });
 
-    test("checkpoint uses last item updated_at timestamp instead of current time", async () => {
+    test("a batch inside a pass records progress without moving the committed cursor", async () => {
       const issues = [
         makeIssue(1, "First issue"),
         {
@@ -917,12 +920,13 @@ describe("GithubConnector", () => {
         batches.push(batch);
       }
 
-      const checkpoint = batches[0].checkpoint as {
-        type: string;
-        lastSyncedAt?: string;
-      };
-      expect(checkpoint.type).toBe("github");
-      expect(checkpoint.lastSyncedAt).toBe("2024-06-20T15:30:00.000Z");
+      expect(batches[0].hasMore).toBe(true);
+      expect(batches[0].checkpoint).toEqual({
+        type: "github",
+        passStartedAt: expect.any(String),
+        passGroupsCompleted: 1,
+        passGroupsFingerprint: expect.any(String),
+      });
     });
 
     test("checkpoint preserves previous value when batch has no items", async () => {
@@ -947,6 +951,268 @@ describe("GithubConnector", () => {
         lastSyncedAt?: string;
       };
       expect(checkpoint.lastSyncedAt).toBe("2024-01-10T00:00:00.000Z");
+    });
+  });
+
+  describe("incremental checkpoint across repositories and groups", () => {
+    type Item = {
+      repo: string;
+      number: number;
+      updatedAt: string;
+      isPr?: boolean;
+    };
+
+    function item({ repo, number, updatedAt, isPr }: Item) {
+      return {
+        number,
+        title: `${repo} #${number}`,
+        body: "body",
+        state: "open",
+        html_url: `https://github.com/test-org/${repo}/issues/${number}`,
+        user: { login: "author" },
+        labels: [],
+        updated_at: updatedAt,
+        pull_request: isPr
+          ? { url: `https://api.github.com/repos/test-org/${repo}/pulls/1` }
+          : undefined,
+      };
+    }
+
+    /**
+     * Serves `issues.listForRepo` like GitHub does: `since` is a lower bound
+     * on `updated_at`, results are ascending by `updated_at`, paged by
+     * `per_page`.
+     */
+    function serveRepoItems(items: Item[]) {
+      mockListForRepo.mockImplementation(
+        async (params: {
+          repo: string;
+          since?: string;
+          page: number;
+          per_page: number;
+        }) => {
+          const matching = items
+            .filter((i) => i.repo === params.repo)
+            .filter(
+              (i) =>
+                !params.since ||
+                new Date(i.updatedAt).getTime() >=
+                  new Date(params.since).getTime(),
+            )
+            .sort(
+              (a, b) =>
+                new Date(a.updatedAt).getTime() -
+                new Date(b.updatedAt).getTime(),
+            )
+            .map(item);
+          const start = (params.page - 1) * params.per_page;
+          return { data: matching.slice(start, start + params.per_page) };
+        },
+      );
+      mockListComments.mockResolvedValue({ data: [] });
+    }
+
+    function serveRepositoryFiles() {
+      mockGetRef.mockResolvedValue({ data: { object: { sha: "tree" } } });
+      mockGetTree.mockResolvedValue({
+        data: { tree: [{ type: "blob", path: "README.md", sha: "readme" }] },
+      });
+      mockGetContent.mockResolvedValue({
+        data: { content: Buffer.from("# Readme").toString("base64") },
+      });
+    }
+
+    async function run(params: {
+      config: Record<string, unknown>;
+      checkpoint: Record<string, unknown> | null;
+      /** Stop after this many batches, as a run that hits its time budget does. */
+      stopAfter?: number;
+    }) {
+      const batches: ConnectorSyncBatch[] = [];
+      for await (const batch of connector.sync({
+        config: params.config,
+        credentials,
+        checkpoint: params.checkpoint,
+      })) {
+        batches.push(batch);
+        if (params.stopAfter && batches.length >= params.stopAfter) break;
+      }
+      return {
+        batches,
+        documentIds: batches.flatMap((b) => b.documents.map((d) => d.id)),
+        persisted: batches.at(-1)?.checkpoint as Record<string, unknown>,
+      };
+    }
+
+    const time = (iso: string | undefined) => new Date(iso ?? 0).getTime();
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    test("a trailing repository-files group does not roll the cursor back", async () => {
+      serveRepoItems([
+        { repo: "my-repo", number: 1, updatedAt: "2026-06-01T00:00:00Z" },
+        {
+          repo: "my-repo",
+          number: 2,
+          updatedAt: "2026-06-15T00:00:00Z",
+          isPr: true,
+        },
+      ]);
+      serveRepositoryFiles();
+
+      const { batches } = await run({
+        config: { ...validConfig, includeRepositoryFiles: true },
+        checkpoint: { type: "github", lastSyncedAt: "2026-01-01T00:00:00Z" },
+      });
+
+      // Every batch's checkpoint is persisted in order; none may move the
+      // cursor behind one persisted before it.
+      const persisted = batches.map((b) =>
+        time((b.checkpoint as { lastSyncedAt?: string }).lastSyncedAt),
+      );
+      for (let i = 1; i < persisted.length; i++) {
+        expect(persisted[i]).toBeGreaterThanOrEqual(persisted[i - 1]);
+      }
+      expect(persisted.at(-1)).toBeGreaterThanOrEqual(
+        time("2026-06-15T00:00:00Z"),
+      );
+    });
+
+    test("a continuation after a partial run does not skip a later repository", async () => {
+      serveRepoItems([
+        { repo: "repo-a", number: 1, updatedAt: "2026-06-01T00:00:00Z" },
+        // Updated after the committed cursor but before repo-a's newest item.
+        { repo: "repo-b", number: 7, updatedAt: "2026-03-01T00:00:00Z" },
+      ]);
+      const config = { ...validConfig, repos: ["repo-a", "repo-b"] };
+
+      const first = await run({
+        config,
+        checkpoint: { type: "github", lastSyncedAt: "2026-01-01T00:00:00Z" },
+        stopAfter: 1,
+      });
+      expect(first.documentIds).toEqual(["repo-a#1"]);
+
+      const continuation = await run({
+        config,
+        checkpoint: first.persisted,
+      });
+      expect(continuation.documentIds).toContain("repo-b#7");
+    });
+
+    test("a continuation resumes after the groups the partial run finished", async () => {
+      serveRepoItems([
+        { repo: "repo-a", number: 1, updatedAt: "2026-06-01T00:00:00Z" },
+        { repo: "repo-b", number: 7, updatedAt: "2026-03-01T00:00:00Z" },
+      ]);
+      const config = { ...validConfig, repos: ["repo-a", "repo-b"] };
+
+      const first = await run({
+        config,
+        checkpoint: { type: "github", lastSyncedAt: "2026-01-01T00:00:00Z" },
+        stopAfter: 1,
+      });
+      mockListForRepo.mockClear();
+
+      const continuation = await run({
+        config,
+        checkpoint: first.persisted,
+      });
+
+      expect(continuation.documentIds).toEqual(["repo-b#7"]);
+      // repo-a's issues were finished; only its PRs and repo-b remain.
+      expect(mockListForRepo.mock.calls.map(([params]) => params.repo)).toEqual(
+        ["repo-a", "repo-b", "repo-b"],
+      );
+    });
+
+    test("a continuation resumes inside a group from its last ingested item", async () => {
+      const issues = Array.from({ length: 60 }, (_, i) => ({
+        repo: "my-repo",
+        number: i + 1,
+        updatedAt: new Date(
+          Date.UTC(2026, 1, 1) + i * 60 * 60 * 1000,
+        ).toISOString(),
+      }));
+      serveRepoItems(issues);
+
+      const first = await run({
+        config: validConfig,
+        checkpoint: { type: "github", lastSyncedAt: "2026-01-01T00:00:00Z" },
+        stopAfter: 1,
+      });
+      expect(first.documentIds).toHaveLength(50);
+      mockListForRepo.mockClear();
+
+      const continuation = await run({
+        config: validConfig,
+        checkpoint: first.persisted,
+      });
+
+      const [resumed] = mockListForRepo.mock.calls[0];
+      // Resumes from the 50th issue (minus the safety overlap), not from the
+      // start of the group and not past issues 51-60.
+      expect(time(resumed.since)).toBeGreaterThan(time("2026-01-01T00:00:00Z"));
+      expect(time(resumed.since)).toBeLessThanOrEqual(
+        time(issues[49].updatedAt),
+      );
+      expect(continuation.documentIds).toEqual(
+        expect.arrayContaining(
+          issues.slice(50).map((i) => `my-repo#${i.number}`),
+        ),
+      );
+    });
+
+    test("a changed repository list restarts the pass instead of skipping", async () => {
+      serveRepoItems([
+        { repo: "repo-a", number: 1, updatedAt: "2026-06-01T00:00:00Z" },
+        { repo: "repo-new", number: 3, updatedAt: "2026-02-01T00:00:00Z" },
+      ]);
+
+      const first = await run({
+        config: { ...validConfig, repos: ["repo-a", "repo-b"] },
+        checkpoint: { type: "github", lastSyncedAt: "2026-01-01T00:00:00Z" },
+        stopAfter: 1,
+      });
+
+      const continuation = await run({
+        config: { ...validConfig, repos: ["repo-new", "repo-a", "repo-b"] },
+        checkpoint: first.persisted,
+      });
+
+      expect(continuation.documentIds).toEqual(
+        expect.arrayContaining(["repo-new#3", "repo-a#1"]),
+      );
+    });
+
+    test("a finished pass commits the time it started, and the next pass looks back from it", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-07-01T12:00:00Z"));
+      serveRepoItems([
+        { repo: "my-repo", number: 1, updatedAt: "2026-06-01T00:00:00Z" },
+      ]);
+      serveRepositoryFiles();
+
+      const first = await run({
+        config: { ...validConfig, includeRepositoryFiles: true },
+        checkpoint: { type: "github", lastSyncedAt: "2026-01-01T00:00:00Z" },
+      });
+      expect(first.batches.at(-1)?.hasMore).toBe(false);
+      expect(first.persisted).toEqual({
+        type: "github",
+        lastSyncedAt: "2026-07-01T12:00:00.000Z",
+      });
+
+      mockListForRepo.mockClear();
+      await run({
+        config: { ...validConfig, includeRepositoryFiles: true },
+        checkpoint: first.persisted,
+      });
+      expect(mockListForRepo).toHaveBeenCalledWith(
+        expect.objectContaining({ since: "2026-07-01T11:55:00.000Z" }),
+      );
     });
   });
 

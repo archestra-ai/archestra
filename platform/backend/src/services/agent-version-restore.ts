@@ -28,6 +28,7 @@ import {
   agentPairToCheck,
   assertAgentModelSelectionAvailable,
   assertAgentRuntimeModelCompatibility,
+  assertCanEmailOrganizationCredentials,
 } from "@/services/agent-runtime/agent-config-validation";
 import {
   assertAccountLockWrite,
@@ -484,6 +485,12 @@ async function planScalars(params: {
     }
     scalars.incomingEmailSecurityMode = parsed.data;
   }
+  await assertCanEmailOrganizationCredentials({
+    organizationId,
+    userId,
+    previous: current,
+    change: scalars,
+  });
 
   // Gated by the caller's CURRENT grant on the environment, exactly like
   // setting it through the update route. `null` is gated too: it does not mean

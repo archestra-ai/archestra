@@ -1,6 +1,6 @@
 "use client";
 
-import { DEFAULT_CREDENTIAL_GRANTS } from "@archestra/shared";
+import { defaultCredentialGrants } from "@archestra/shared";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ArrowLeft } from "lucide-react";
 import { type ReactNode, useCallback, useRef, useState } from "react";
@@ -101,18 +101,10 @@ export function RuntimeCredentialDefinitionDialog({
   );
   const [permissionsDirty, setPermissionsDirty] = useState(false);
   // A new credential has no policy yet, so its starting grants travel with it.
-  // It starts shared with everyone; remove that to keep it to a team. A
-  // personal one starts with nobody: an empty list, since omitting it would
-  // apply the server's default audience.
-  const [chosenGrants, setChosenGrants] = useState<InitialPermissionGrant[]>(
-    () =>
-      personal
-        ? []
-        : DEFAULT_CREDENTIAL_GRANTS.map((grant) => ({
-            ...grant,
-            name: "Everyone in the organization",
-          })),
-  );
+  // Until its creator edits them they are the default for its ownership.
+  const [chosenGrants, setChosenGrants] = useState<
+    InitialPermissionGrant[] | null
+  >(null);
   // Only someone who may share a credential with everyone starts there. The
   // server offers Everyone as a recipient exactly to them.
   const recipients = usePermissionRecipients({
@@ -123,10 +115,6 @@ export function RuntimeCredentialDefinitionDialog({
   const offersEveryone = recipients.data?.some(
     (recipient) => recipient.subject.type === "organization",
   );
-  const initialGrants =
-    offersEveryone === false
-      ? chosenGrants.filter((grant) => grant.subject.type !== "organization")
-      : chosenGrants;
   const form = useForm<DefinitionFormValues>({
     resolver: zodResolver(DefinitionFormSchema),
     defaultValues: {
@@ -146,6 +134,24 @@ export function RuntimeCredentialDefinitionDialog({
           : (initialScope ?? "personal"),
     },
   });
+  // A Personal Settings one starts with nobody: an empty list, since omitting
+  // it would apply the server's default audience.
+  const startingGrants =
+    chosenGrants ??
+    (personal
+      ? []
+      : defaultCredentialGrants({
+          allowOrganization: form.watch("scope") === "organization",
+        }).map((grant) => ({
+          ...grant,
+          name: "Everyone in the organization",
+        })));
+  const initialGrants =
+    offersEveryone === false
+      ? startingGrants.filter(
+          (grant) => grant.subject.type !== "organization",
+        )
+      : startingGrants;
   const pending = create.isPending || update.isPending;
 
   const save = async (values: DefinitionFormValues) => {

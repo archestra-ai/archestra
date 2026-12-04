@@ -2,7 +2,7 @@
 import {
   actionsBeyondCreatorGrant,
   canDelegateScopedPermissions,
-  DEFAULT_CREDENTIAL_GRANTS,
+  defaultCredentialGrants,
   ENVIRONMENT_DEPLOY_ACTIONS,
   ENVIRONMENT_DEPLOY_KINDS,
   type EnvironmentDeployKind,
@@ -259,20 +259,23 @@ export class ResourcePermissions {
 
   /**
    * The grants a new credential starts with when its creator names nobody:
-   * everyone in the organization, unless the creator may not share it that
-   * widely. Then it starts with its creator alone instead of failing.
+   * the default for its kind, unless that is everyone and the creator may not
+   * share it that widely. Then it starts with its creator alone instead of
+   * failing.
    */
   static async defaultCredentialGrants(params: {
     organizationId: string;
-    userId: string | null | undefined;
+    userId: string;
+    allowOrganization: boolean;
   }): Promise<ResourcePermissionGrant[]> {
-    if (!params.userId) return DEFAULT_CREDENTIAL_GRANTS;
+    const grants = defaultCredentialGrants(params);
+    if (!grants.length) return grants;
     return (await ResourcePermissions.canShareOrganizationWide({
       organizationId: params.organizationId,
       userId: params.userId,
       resource: "credential",
     }))
-      ? DEFAULT_CREDENTIAL_GRANTS
+      ? grants
       : [];
   }
 

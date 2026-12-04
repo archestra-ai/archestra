@@ -216,14 +216,22 @@ export type ResourcePermissionGrant = z.infer<
   typeof ResourcePermissionGrantSchema
 >;
 
-/**
- * Who a new credential reaches when its creator names nobody: everyone in the
- * organization can see it and connect or bind its value. Remove the grant on
- * a credential to keep it to the people named instead.
- */
+/** Everyone in the organization can see a credential and connect or bind it. */
 export const DEFAULT_CREDENTIAL_GRANTS: ResourcePermissionGrant[] = [
   { subject: { type: "organization", id: "*" }, actions: ["read", "use"] },
 ];
+
+/**
+ * Who a new credential reaches when its creator names nobody. One that each
+ * person connects their own value to starts with everyone, since using it
+ * reaches no value but one's own. One holding an organization value starts
+ * with its creator alone: using it binds that value to what the user runs.
+ */
+export function defaultCredentialGrants(credential: {
+  allowOrganization: boolean;
+}): ResourcePermissionGrant[] {
+  return credential.allowOrganization ? [] : DEFAULT_CREDENTIAL_GRANTS;
+}
 
 /**
  * `internal_code` of a permissions save refused because afterwards nobody

@@ -36,6 +36,7 @@ export const LLM_USAGE_DIMENSIONS = [
   "provider",
   "model",
   "source",
+  "reasoningEffort",
 ] as const;
 export type LlmUsageDimension = (typeof LLM_USAGE_DIMENSIONS)[number];
 
@@ -198,6 +199,13 @@ export const LlmUsageRowSchema = z.object({
     .optional()
     .describe(
       "What sent the requests, e.g. chat, api, chatops:slack or schedule-trigger. Null for requests recorded before the source was kept. Present when grouped by source.",
+    ),
+  reasoningEffort: z
+    .string()
+    .nullable()
+    .optional()
+    .describe(
+      "Reasoning effort the requests asked for, as the provider names it (e.g. low, high, xhigh, max), after routing and overrides. `default` when the request set none and the provider's default applied. Null when not recorded: requests from before it was kept. Present when grouped by reasoningEffort.",
     ),
   requests: z.number(),
   failedRequests: z.number().describe("Requests whose response was an error."),

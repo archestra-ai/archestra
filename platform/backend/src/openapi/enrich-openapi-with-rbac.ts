@@ -422,6 +422,8 @@ const STATIC_ROUTE_PERMISSION_NOTES = {
     "`log:read` permits a row attributed to the caller. `log:admin` permits any row in the active organization.",
   [RouteId.GetOpenappaGuardrailEvents]:
     "`guardrailsLog:read` returns the consults and yells of the caller's sessions. `guardrailsLog:admin` includes every session in the active organization.",
+  [RouteId.GetOpenappaExternalConsultSources]:
+    "`guardrailsLog:read` returns the services consulted in the caller's sessions. `guardrailsLog:admin` includes every session in the active organization.",
   [RouteId.GetOpenappaExternalConsults]:
     "`guardrailsLog:read` returns the consults of the caller's sessions. `guardrailsLog:admin` includes every session in the active organization.",
   [RouteId.GetOpenappaExternalConsult]:

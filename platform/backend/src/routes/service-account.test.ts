@@ -670,6 +670,81 @@ describe("service account routes", () => {
     expect(linked.statusCode).toBe(200);
     expect(linked.json().teamId).toBe(team.id);
   });
+
+  test("a team manager links an account only to a team whose access they could hand a member", async ({
+    makeUser,
+    makeMember,
+    makeTeam,
+    makeTeamMember,
+    makeCustomRole,
+    makeAgent,
+  }) => {
+    // The account is reached by the grants of the team's ancestors too.
+    const parent = await makeTeam(organizationId, user.id);
+    const team = await TeamModel.create({
+      organizationId,
+      name: "Child team",
+      createdBy: user.id,
+      parentId: parent.id,
+    });
+    await makeAgent({
+      organizationId,
+      agentType: "agent",
+      access: { teams: [parent.id], level: "use" },
+    });
+    const role = await makeCustomRole(organizationId, {
+      permission: {
+        team: ["read", "update"],
+        serviceAccount: ["read", "create"],
+      },
+    });
+    const manager = await makeUser();
+    await makeMember(manager.id, organizationId, { role: role.role });
+    user = manager;
+
+    const refused = await app.inject({
+      method: "POST",
+      url: "/api/service-accounts",
+      payload: { name: "team-bot", role: role.role, teamId: team.id },
+    });
+    expect(refused.statusCode, refused.body).toBe(403);
+
+    const unlinked = await app.inject({
+      method: "POST",
+      url: "/api/service-accounts",
+      payload: { name: "team-bot", role: role.role },
+    });
+    expect(unlinked.statusCode, unlinked.body).toBe(200);
+    const account = `/api/service-accounts/${unlinked.json().id}`;
+    const refusedUpdate = await app.inject({
+      method: "PATCH",
+      url: account,
+      payload: { teamId: team.id },
+    });
+    expect(refusedUpdate.statusCode, refusedUpdate.body).toBe(403);
+
+    // The team's admin decides who is in it, so they may link the account.
+    await makeTeamMember(team.id, manager.id, { role: "admin" });
+    const linked = await app.inject({
+      method: "PATCH",
+      url: account,
+      payload: { teamId: team.id },
+    });
+    expect(linked.statusCode, linked.body).toBe(200);
+
+    // Keeping the link hands out nothing new, so a later edit needs no more.
+    await TeamModel.removeMember(team.id, manager.id);
+    const renamed = await app.inject({
+      method: "PATCH",
+      url: account,
+      payload: { name: "renamed-bot", teamId: team.id },
+    });
+    expect(renamed.statusCode, renamed.body).toBe(200);
+    expect(renamed.json()).toMatchObject({
+      name: "renamed-bot",
+      teamId: team.id,
+    });
+  });
 });
 
 describe("service account API authentication", () => {

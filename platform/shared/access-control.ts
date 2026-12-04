@@ -1983,6 +1983,7 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetOpenappaExternalConsults]: { guardrailsLog: ["read"] },
   // Consults and yells in one timeline, each scoped as its own list is.
   [RouteId.GetOpenappaGuardrailEvents]: { guardrailsLog: ["read"] },
+  [RouteId.GetOpenappaExternalConsultSources]: { guardrailsLog: ["read"] },
   [RouteId.GetOpenappaExternalConsult]: { guardrailsLog: ["read"] },
   [RouteId.GetOpenappaLabelChanges]: { guardrailsLog: ["read"] },
   // Read-only views of what the policy covers; nothing here changes state.
@@ -2172,6 +2173,18 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetDevFeedbackReplies]: {},
   [RouteId.CreateDevFeedbackReply]: {},
   [RouteId.ResolveDevFeedbackComment]: {},
+  // Rooms: any signed-in user; the service checks room membership.
+  [RouteId.CreateRoom]: {},
+  [RouteId.GetRooms]: {},
+  [RouteId.UpdateRoom]: {},
+  [RouteId.GetRoomsWaiting]: {},
+  [RouteId.GetAllRooms]: {},
+  [RouteId.JoinRoom]: {},
+  [RouteId.PostRoomMessage]: {},
+  [RouteId.GetRoomMessages]: {},
+  [RouteId.CloseRoomMessageAsk]: {},
+  [RouteId.UploadRoomFile]: {},
+  [RouteId.GetRoomFile]: {},
   // Config endpoint - any authenticated user can access
   [RouteId.GetConfig]: {},
   // Bundles the signed-in user's own startup reads; each part is self-scoped.

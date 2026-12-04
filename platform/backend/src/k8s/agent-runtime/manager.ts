@@ -1138,16 +1138,29 @@ class AgentRuntimeManager {
     steerMode: AgentRuntimeSteerMode;
     message: string;
   }): Promise<void> {
-    const podName = await this.findPodName(params.session);
-    if (!podName) {
-      throw new Error("This session has no running pod to steer");
-    }
     // A steer is one message. Newlines are stripped rather than escaped because
     // both delivery paths treat them as submit: send-keys passes them to the
     // pty as Enter, and the FIFO reader takes a line at a time.
     const message = params.message.replace(/[\r\n]+/g, " ").trim();
     if (!message) {
       throw new Error("A steer message cannot be only whitespace");
+    }
+    // A resumed run's pod exists before it can take a message: scheduling, the
+    // image pull and its init container can take tens of seconds. Wait for it
+    // the way attach does, rather than refusing a steer sent in that window.
+    // Only a run with no pod at all has nothing to steer.
+    if (!(await this.findPod(params.session))) {
+      throw new Error("This session has no running pod to steer");
+    }
+    const podName = await this.waitForRunningPod({
+      session: params.session,
+      timeoutMessage: "Timed out waiting for the Agent pod to accept a message",
+    });
+    if (!podName) {
+      throw new Error("This session has no running pod to steer");
+    }
+    if (params.steerMode === "tmux_keys") {
+      await this.waitForTmuxSession({ session: params.session, podName });
     }
 
     const command =

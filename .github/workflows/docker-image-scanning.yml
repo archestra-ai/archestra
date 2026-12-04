@@ -62,7 +62,7 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
-      id-token: write # Docker Hub OIDC pull login for Docker Scout.
+      id-token: write # Docker Hub OIDC pull login for Docker Scout; Google Cloud for build caches and the candidate store.
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.classify.outputs.matrix) }}
@@ -91,6 +91,17 @@ jobs:
         with:
           dockerfile: ${{ matrix.dockerfile || format('{0}/Dockerfile', matrix.context) }}
           dockerhub-oidc-connection-id: ${{ vars.DOCKERHUB_OIDC_CONNECTION_ID }}
+      # Main's image builds keep these caches in Artifact Registry
+      # (build-native-multi-arch-image.yml); this job only reads them.
+      - name: Choose build cache registry
+        id: build-cache
+        uses: archestra-ai/.github/actions/ci-build-cache@v1.48.0
+        with:
+          registry: us-docker.pkg.dev/friendly-path-465518-r6/ci-build-cache-trusted
+          fallback: ghcr.io/archestra-ai/ci
+          service_account: ci-build-cache@friendly-path-465518-r6.iam.gserviceaccount.com
+          workload_identity_provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
+          project: friendly-path-465518-r6
       - name: Build candidate locally
         uses: $/.github/actions/build-docker-image
         with:
@@ -109,7 +120,7 @@ jobs:
           # the Sentry build secret (see ../release-image-security.md). It comes
           # from the merge-queue-build environment; pull requests never run this.
           sentry-auth-token: ${{ (matrix.image == 'platform' || matrix.image == 'platform-slim') && secrets.PLATFORM_NEXTJS_SOURCE_MAP_SENTRY_AUTH_TOKEN || '' }}
-          cache-from: type=registry,ref=ghcr.io/archestra-ai/ci/${{ matrix.image == 'platform-slim' && 'platform' || matrix.image }}:buildcache-${{ matrix.arch }}
+          cache-from: type=registry,ref=${{ steps.build-cache.outputs.prefix }}/${{ matrix.image == 'platform-slim' && 'platform' || matrix.image }}:buildcache-${{ matrix.arch }}
       - name: Seal candidate bytes for scanning
         run: python3 .github/scripts/release-candidate.py seal
       - name: Verify candidate bytes
@@ -132,16 +143,32 @@ jobs:
         env:
           SCAN_OUTCOME: ${{ steps.scan.outcome }}
         run: python3 .github/scripts/release-candidate.py scanned
-      - name: Retain exact scanned bytes
+      # The exact scanned bytes go to the candidate store, named by this job
+      # attempt and their sha256
+      # (release-candidate-store.py): on our GCE runners that upload is free,
+      # where a GitHub artifact of them was most of the runners' internet
+      # egress. build.json, which records that sha256, stays a GitHub artifact
+      # of this run, and the release relay refuses bytes with another digest.
+      - name: Authenticate to the release candidate store
+        id: candidate-store
+        uses: archestra-ai/.github/actions/google-auth@v1.45.6
+        with:
+          service_account: ci-build-cache@friendly-path-465518-r6.iam.gserviceaccount.com
+          workload_identity_provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
+          token_format: access_token
+      - name: Store exact scanned bytes
+        env:
+          CANDIDATE_STORE_TOKEN: ${{ steps.candidate-store.outputs.access_token }}
+        run: |
+          python3 .github/scripts/release-candidate-store.py put \
+            "$CANDIDATE_DIR/build.json" "$CANDIDATE_DIR/image.oci.tar"
+      - name: Retain scanned build record
         uses: $/.github/actions/github-upload-artifact
         with:
           name: release-candidate-${{ matrix.image }}-${{ matrix.arch }}-${{ github.run_attempt }}
-          path: |
-            ${{ env.CANDIDATE_DIR }}/image.oci.tar
-            ${{ env.CANDIDATE_DIR }}/build.json
+          path: ${{ env.CANDIDATE_DIR }}/build.json
           if-no-files-found: error
           retention-days: 1
-          compression-level: 1
       - name: Transfer scan evidence to gate
         uses: $/.github/actions/github-upload-artifact
         with:

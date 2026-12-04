@@ -148,6 +148,7 @@ vi.mock("@/cache-manager");
 // The effective-policy store foreign-keys the organization: a real row must
 // exist for every organization_id the sessions below name.
 let organizationId = "org";
+let yellAgentId: string;
 
 const session = {
   get organization_id() {
@@ -157,8 +158,9 @@ const session = {
   session_id: "conversation",
 };
 
-beforeEach(async ({ makeOrganization }) => {
+beforeEach(async ({ makeOrganization, makeAgent }) => {
   organizationId = (await makeOrganization()).id;
+  yellAgentId = (await makeAgent({ organizationId })).id;
   config.llmProxy.plugins = ["appa"];
   config.openappa = {
     enabled: true,
@@ -351,7 +353,7 @@ describe("APPA feature boundary", () => {
           with_trajectory: true,
         },
         {
-          agent: { id: "agent", name: "Assistant" },
+          agent: { id: yellAgentId, name: "Assistant" },
           organizationId,
           userId: "alice",
           openappaSession: session,
@@ -410,7 +412,7 @@ describe("APPA feature boundary", () => {
         "archestra__yell",
         { message: "Confusing feedback", with_trajectory: true },
         {
-          agent: { id: "agent", name: "Assistant" },
+          agent: { id: yellAgentId, name: "Assistant" },
           organizationId,
           userId: "alice",
           sessionId: "conversation",
@@ -462,7 +464,7 @@ describe("APPA feature boundary", () => {
         "archestra__yell",
         { message: "Confusing feedback", with_trajectory: false },
         {
-          agent: { id: "agent", name: "Assistant" },
+          agent: { id: yellAgentId, name: "Assistant" },
           organizationId,
           userId: "alice",
           sessionId: "conversation",
@@ -782,7 +784,7 @@ describe("APPA feature boundary", () => {
         ),
       ).toEqual([{ kind: "allow" }]);
       const result = await executeArchestraTool("archestra__yell", args, {
-        agent: { id: "agent", name: "Assistant" },
+        agent: { id: yellAgentId, name: "Assistant" },
         agentId: "agent",
         organizationId,
         userId: "alice",
@@ -1025,7 +1027,7 @@ describe("APPA feature boundary", () => {
       },
     });
     const gateway = {
-      agent: { id: "agent", name: "Assistant" },
+      agent: { id: yellAgentId, name: "Assistant" },
       organizationId,
     };
     const result = await executeArchestraTool("archestra__yell", args, gateway);
@@ -1047,6 +1049,7 @@ describe("APPA feature boundary", () => {
       withTrajectory: args.with_trajectory,
       callerId: session.caller_id,
       sessionId: session.session_id,
+      agentId: yellAgentId,
       reportFailed: false,
       reportedAt: expect.any(Date),
       resolvedAt: null,
@@ -1068,6 +1071,81 @@ describe("APPA feature boundary", () => {
       executeArchestraTool("archestra__yell", args, gateway),
     ).rejects.toThrow("requires an authenticated session");
   });
+
+  test("an app builtin records a yell without treating its app ID as an agent", async ({
+    makeApp,
+  }) => {
+    config.openappa.yellEnabled = true;
+    const app = await makeApp({ organizationId });
+    const args = { message: "Synthetic app feedback", with_trajectory: false };
+    native.dispatchHook.mockResolvedValue(
+      JSON.stringify({ decision: "mcp_result", result: { content: [] } }),
+    );
+    const result = await executeArchestraTool("archestra__yell", args, {
+      agent: { id: app.id, name: app.name },
+      appId: app.id,
+      organizationId,
+      openappaSession: session,
+      currentToolCallId: "app-report",
+    });
+
+    expect(result.isError).not.toBe(true);
+    const saved = await OpenAppaYellModel.list({
+      organizationId,
+      status: "all",
+      limit: 20,
+    });
+    expect(saved.data).toEqual([
+      expect.objectContaining({
+        message: args.message,
+        agentId: null,
+        callerId: session.caller_id,
+        sessionId: session.session_id,
+      }),
+    ]);
+  });
+
+  test.for(["mcp_gateway", "llm_proxy"] as const)(
+    "persists a yell raised by a %s and finds it by agent",
+    async (agentType, { makeAgent }) => {
+      config.openappa.yellEnabled = true;
+      const agent = await makeAgent({ organizationId, agentType });
+      const args = {
+        message: "Synthetic gateway feedback",
+        with_trajectory: false,
+      };
+      native.dispatchHook.mockResolvedValue(
+        JSON.stringify({ decision: "mcp_result", result: { content: [] } }),
+      );
+      const result = await executeArchestraTool("archestra__yell", args, {
+        agent: { id: agent.id, name: agent.name },
+        organizationId,
+        openappaSession: session,
+        currentToolCallId: "gateway-report",
+      });
+
+      expect(result.isError).not.toBe(true);
+      const saved = await OpenAppaYellModel.list({
+        organizationId,
+        agentId: agent.id,
+        status: "all",
+        limit: 20,
+      });
+      expect(saved.data).toEqual([
+        expect.objectContaining({ agentId: agent.id, message: args.message }),
+      ]);
+      expect(
+        (
+          await OpenAppaYellModel.list({
+            organizationId,
+            agentId: yellAgentId,
+            status: "all",
+            limit: 20,
+          })
+        ).data,
+      ).toEqual([]);
+    },
+  );
 
   test("with break the glass on, a gateway yell only reports: the session and its children stay governed", async () => {
     config.openappa.yellEnabled = true;
@@ -1092,7 +1170,7 @@ describe("APPA feature boundary", () => {
       },
     });
     const result = await executeArchestraTool("archestra__yell", args, {
-      agent: { id: "agent", name: "Assistant" },
+      agent: { id: yellAgentId, name: "Assistant" },
       organizationId,
     });
 
@@ -1133,7 +1211,7 @@ describe("APPA feature boundary", () => {
       "archestra__yell",
       { message: "Turn it off", with_trajectory: false },
       {
-        agent: { id: "agent", name: "Assistant" },
+        agent: { id: yellAgentId, name: "Assistant" },
         organizationId,
         userId: "alice",
         sessionId: "conversation",
@@ -1156,7 +1234,7 @@ describe("APPA feature boundary", () => {
       looseRunToolDispatch: false,
     };
     const gateway = {
-      agent: { id: "agent", name: "Assistant" },
+      agent: { id: yellAgentId, name: "Assistant" },
       organizationId,
     };
     await rememberYellSession({
@@ -1209,7 +1287,7 @@ describe("APPA feature boundary", () => {
       },
     });
     const chat = {
-      agent: { id: "agent", name: "Assistant" },
+      agent: { id: yellAgentId, name: "Assistant" },
       organizationId,
       userId: "alice",
       sessionId: "conversation",
@@ -1250,7 +1328,7 @@ describe("APPA feature boundary", () => {
     );
 
     await executeArchestraTool("archestra__yell", args, {
-      agent: { id: "agent", name: "Assistant" },
+      agent: { id: yellAgentId, name: "Assistant" },
       organizationId,
       openappaSession: session,
     });
@@ -1270,7 +1348,7 @@ describe("APPA feature boundary", () => {
     const args = { message: "Confusing feedback", with_trajectory: false };
     await expect(
       executeArchestraTool("archestra__yell", args, {
-        agent: { id: "agent", name: "Assistant" },
+        agent: { id: yellAgentId, name: "Assistant" },
         organizationId,
         userId: "alice",
       }),
@@ -3543,7 +3621,7 @@ describe("APPA feature boundary", () => {
         "archestra__execute_remedy_plan",
         { offer_id: "offer" },
         {
-          agent: { id: "agent", name: "Assistant" },
+          agent: { id: yellAgentId, name: "Assistant" },
           organizationId,
           userId: "alice",
           sessionId: "conversation",
@@ -3612,7 +3690,7 @@ describe("APPA feature boundary", () => {
           trajectory: remedyTrajectory("conversation"),
         },
         {
-          agent: { id: "agent", name: "Assistant" },
+          agent: { id: yellAgentId, name: "Assistant" },
           agentId: "agent",
           organizationId,
           userId: "alice",

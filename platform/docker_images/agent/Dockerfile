@@ -15,7 +15,7 @@ RUN apt-get update -qq \
  && apt-get install -y --no-install-recommends pkg-config libssl-dev \
  && rm -rf /var/lib/apt/lists/* \
  && cargo install --git https://github.com/arsenyinfo/nitpicker.git \
-      --rev 3530f2e0a2c2678f892f43b938a4f2516d94e8b9 \
+      --rev bdd883e16d2b9ef7d2dce2a9f9a502f9d265a1b6 \
       nitpicker --locked --features otel
 
 # Upstream gh 2.103.2 and 2.103.3 embed x/net 0.60.0 (CVE-2026-78661).
@@ -458,8 +458,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /tmp/kimi \
  && cd /tmp/kimi \
- && mv "$(npm pack --silent @moonshot-ai/kimi-code@2.8.0)" kimi-code.tgz \
- && echo "4b341aae2674812272ce194ccb72592a50b5acdfba65d436c7d5fe35441178608bc47677bfee0fd865d3018138ea3078289f7792d25153e2ffbed361a1112c74  kimi-code.tgz" | sha512sum -c - \
+ && mv "$(npm pack --silent @moonshot-ai/kimi-code@2.8.1)" kimi-code.tgz \
+ && echo "bfae2d77b22f669e0a77b2d3343b3f2af4d3ff84044642cda76a99a498580cec9be99c100d08257a8deabd329b020ee79166635b1fd934b86e85ed80f962d9ab  kimi-code.tgz" | sha512sum -c - \
  && npm install --global --prefix /opt/kimi --ignore-scripts --no-audit --no-fund ./kimi-code.tgz \
  && ln -s /opt/kimi/bin/kimi /usr/local/bin/kimi \
  && cd / && rm -rf /tmp/kimi /root/.npm \

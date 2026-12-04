@@ -216,14 +216,22 @@ export type ResourcePermissionGrant = z.infer<
   typeof ResourcePermissionGrantSchema
 >;
 
-/**
- * Who a new credential reaches when its creator names nobody: everyone in the
- * organization can see it and connect or bind its value. Remove the grant on
- * a credential to keep it to the people named instead.
- */
+/** Everyone in the organization can see a credential and connect or bind it. */
 export const DEFAULT_CREDENTIAL_GRANTS: ResourcePermissionGrant[] = [
   { subject: { type: "organization", id: "*" }, actions: ["read", "use"] },
 ];
+
+/**
+ * Who a new credential reaches when its creator names nobody. One that each
+ * person connects their own value to starts with everyone, since using it
+ * reaches no value but one's own. One holding an organization value starts
+ * with its creator alone: using it binds that value to what the user runs.
+ */
+export function defaultCredentialGrants(credential: {
+  allowOrganization: boolean;
+}): ResourcePermissionGrant[] {
+  return credential.allowOrganization ? [] : DEFAULT_CREDENTIAL_GRANTS;
+}
 
 /**
  * `internal_code` of a permissions save refused because afterwards nobody
@@ -247,6 +255,8 @@ export const RoleAssignmentBlockedDetailsSchema = z.object({
       scope: ResourcePermissionScopeSchema,
       /** Null for an organization-wide (`*`) policy. */
       name: z.string().nullable(),
+      /** In the trash: nothing to open until someone restores it. */
+      trashed: z.boolean(),
       /** The actions on this object the caller would need but lacks. */
       missing: z.array(ResourcePermissionActionSchema),
     }),
@@ -503,6 +513,24 @@ export function widenToPreset(
       wanted.every((action) => candidate.actions.includes(action)),
     ) ?? presets[presets.length - 1];
   return [...preset.actions];
+}
+
+/**
+ * The actions a grant of `actions` holds beyond what creating an object hands
+ * its creator. A creator receives Full access, so only a level above it has
+ * any; sharing one at creation delegates authority the creation never gave.
+ */
+export function actionsBeyondCreatorGrant(
+  actions: readonly ResourcePermissionAction[],
+  resource: ScopedResource,
+): ResourcePermissionAction[] {
+  const creator = widenToPreset(
+    resourcePermissionPresets.manage.actions,
+    resource,
+  );
+  return widenToPreset([...creator, ...actions], resource).filter(
+    (action) => !creator.includes(action),
+  );
 }
 
 /** Whether `actions` is exactly one preset of `resource`, in any order. */

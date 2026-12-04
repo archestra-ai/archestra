@@ -28,9 +28,15 @@ export function buildTaskCompletionNotification(params: {
     return "Task finished.";
   }
 
+  const reason = params.statusReason?.trim();
+  if (
+    params.state === "TASK_STATE_CANCELED" &&
+    (!reason || reason === "The task was canceled by the client.")
+  ) {
+    return "The run was canceled.";
+  }
   const outcome =
     params.state === "TASK_STATE_CANCELED" ? "was canceled" : "failed";
-  const reason = params.statusReason?.trim();
   return `Task ${outcome}.${reason ? ` ${reason}` : ""}`;
 }
 

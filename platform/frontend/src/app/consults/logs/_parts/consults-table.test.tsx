@@ -24,6 +24,7 @@ vi.mock("sonner");
 const origin = "http://localhost:9000";
 const consultsUrl = `${origin}/api/openappa/external-consults`;
 const eventsUrl = `${origin}/api/openappa/guardrail-events`;
+const sourcesUrl = `${origin}/api/openappa/external-consult-sources`;
 const events = (...consults: object[]) =>
   HttpResponse.json({
     data: consults.map((consult) =>
@@ -51,7 +52,7 @@ beforeEach(() => {
   vi.mocked(usePathname).mockReturnValue("/consults/logs");
   vi.mocked(useSearchParams).mockReturnValue(
     new URLSearchParams(
-      "outcome=answered&search=ses-1",
+      "type=consult&outcome=answered&search=ses-1",
     ) as unknown as ReturnType<typeof useSearchParams>,
   );
   archestraApiClient.setConfig({ baseUrl: origin });
@@ -73,6 +74,14 @@ beforeEach(() => {
       requests.push(new URL(request.url));
       return events(CONSULT);
     }),
+    http.get(sourcesUrl, () =>
+      HttpResponse.json({
+        data: [
+          { externalName: "github", role: "context_provider", backend: "url" },
+          { externalName: "jev.tool-call", role: "annotator", backend: "jev" },
+        ],
+      }),
+    ),
   );
 });
 afterEach(() => {
@@ -156,6 +165,362 @@ it("asks for one kind of record when the type filter is set", async () => {
   expect(requests[0].searchParams.get("yellStatus")).toBe("unresolved");
   // An outcome belongs to consults, which this view leaves out.
   expect(requests[0].searchParams.has("outcome")).toBe(false);
+  expect(screen.queryByRole("combobox", { name: "Source" })).toBeNull();
+});
+
+it("filters by one source picked from the consulted services, and Clear drops it", async () => {
+  renderTable();
+  await screen.findByText("fetch");
+
+  fireEvent.click(screen.getByRole("combobox", { name: "Source" }));
+  expect(
+    await screen.findByRole("option", { name: /All sources/ }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("option", { name: /Context Provider via HTTP/ }),
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("option", { name: /^github/ }));
+
+  // The pick joins the outcome and search already in the URL.
+  const picked = new URLSearchParams(push.mock.calls.at(-1)?.[0].split("?")[1]);
+  expect(picked.get("externalName")).toBe("github");
+  expect(picked.get("outcome")).toBe("answered");
+  expect(picked.get("search")).toBe("ses-1");
+
+  push.mockReset();
+  fireEvent.click(screen.getByRole("button", { name: /Clear/ }));
+  expect(push.mock.calls.at(-1)?.[0]).not.toContain("externalName");
+});
+
+it("filters by a source named like the All sources option", async () => {
+  server.use(
+    http.get(sourcesUrl, () =>
+      HttpResponse.json({
+        data: [{ externalName: "all", role: "annotator", backend: "url" }],
+      }),
+    ),
+  );
+  renderTable();
+  await screen.findByText("fetch");
+
+  fireEvent.click(screen.getByRole("combobox", { name: "Source" }));
+  fireEvent.click(
+    await screen.findByRole("option", { name: /^all\s*Annotator/ }),
+  );
+
+  const picked = new URLSearchParams(push.mock.calls.at(-1)?.[0].split("?")[1]);
+  expect(picked.get("externalName")).toBe("all");
+});
+
+it.each([
+  {
+    query: "",
+    shown: [],
+    hidden: ["Source", "Filter by consult outcome", "Yell status"],
+    agent: false,
+  },
+  {
+    query: "type=consult",
+    shown: ["Source", "Filter by consult outcome"],
+    hidden: ["Yell status"],
+    agent: false,
+  },
+  {
+    query: "type=yell",
+    shown: ["Yell status"],
+    hidden: ["Source", "Filter by consult outcome"],
+    agent: true,
+  },
+])(
+  "shows only the filters of the listed kind ($query)",
+  async ({ query, shown, hidden, agent }) => {
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams(query) as unknown as ReturnType<
+        typeof useSearchParams
+      >,
+    );
+    server.use(
+      http.get(`${origin}/api/agents/options`, () =>
+        HttpResponse.json({
+          data: [],
+          pagination: { hasNext: false, nextCursor: null },
+        }),
+      ),
+    );
+    renderTable();
+    await screen.findByRole("table");
+    for (const name of shown)
+      expect(screen.getByRole("combobox", { name })).toBeInTheDocument();
+    for (const name of hidden)
+      expect(screen.queryByRole("combobox", { name })).toBeNull();
+    expect(screen.queryByText("All Agents") !== null).toBe(agent);
+  },
+);
+
+it("drops the filters a new type hides", async () => {
+  vi.mocked(useSearchParams).mockReturnValue(
+    new URLSearchParams(
+      `type=yell&yellStatus=unresolved&agentId=${CONSULT.id}&userId=u1`,
+    ) as unknown as ReturnType<typeof useSearchParams>,
+  );
+  server.use(
+    http.get(`${origin}/api/agents/options`, () =>
+      HttpResponse.json({
+        data: [],
+        pagination: { hasNext: false, nextCursor: null },
+      }),
+    ),
+  );
+  renderTable();
+  await screen.findByRole("table");
+
+  fireEvent.click(screen.getByRole("combobox", { name: "Record type" }));
+  fireEvent.click(
+    await screen.findByRole("option", { name: /Consults and yells/ }),
+  );
+
+  const destination = new URL(push.mock.calls.at(-1)?.[0] ?? "", origin);
+  expect(destination.searchParams.has("type")).toBe(false);
+  expect(destination.searchParams.has("yellStatus")).toBe(false);
+  expect(destination.searchParams.has("agentId")).toBe(false);
+  expect(destination.searchParams.has("userId")).toBe(false);
+});
+
+it.each(["externalName=github", "type=yell&externalName=github"])(
+  "ignores a source left in the URL unless only consults are listed (%s)",
+  async (query) => {
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams(query) as unknown as ReturnType<
+        typeof useSearchParams
+      >,
+    );
+    server.use(
+      http.get(`${origin}/api/agents/options`, () =>
+        HttpResponse.json({
+          data: [],
+          pagination: { hasNext: false, nextCursor: null },
+        }),
+      ),
+    );
+    renderTable();
+    await screen.findByRole("table");
+    expect(requests[0].searchParams.has("externalName")).toBe(false);
+    expect(screen.queryByRole("combobox", { name: "Source" })).toBeNull();
+  },
+);
+
+it("drops the source and outcome when leaving Consults", async () => {
+  vi.mocked(useSearchParams).mockReturnValue(
+    new URLSearchParams(
+      "type=consult&externalName=github&outcome=timeout",
+    ) as unknown as ReturnType<typeof useSearchParams>,
+  );
+  renderTable();
+  await screen.findByText("fetch");
+
+  fireEvent.click(screen.getByRole("combobox", { name: "Record type" }));
+  fireEvent.click(
+    await screen.findByRole("option", { name: /Consults and yells/ }),
+  );
+
+  const destination = new URL(push.mock.calls.at(-1)?.[0] ?? "", origin);
+  expect(destination.searchParams.has("type")).toBe(false);
+  expect(destination.searchParams.has("externalName")).toBe(false);
+  expect(destination.searchParams.has("outcome")).toBe(false);
+});
+
+it("asks the server for the source in the URL, so every page holds only its consults", async () => {
+  vi.mocked(useSearchParams).mockReturnValue(
+    new URLSearchParams(
+      "type=consult&externalName=github",
+    ) as unknown as ReturnType<typeof useSearchParams>,
+  );
+  renderTable();
+
+  await screen.findByText("fetch");
+  expect(requests[0].searchParams.get("externalName")).toBe("github");
+  expect(screen.getByRole("combobox", { name: "Source" })).toHaveTextContent(
+    "github",
+  );
+});
+
+it("shows the agent that raised a yell and still renders older yells", async () => {
+  vi.mocked(useSearchParams).mockReturnValue(
+    new URLSearchParams() as unknown as ReturnType<typeof useSearchParams>,
+  );
+  server.use(
+    http.get(eventsUrl, () =>
+      events(
+        {
+          ...YELL,
+          agentId: CONSULT.id,
+          agent: {
+            id: CONSULT.id,
+            name: "Review Assistant",
+            agentType: "mcp_gateway",
+          },
+        },
+        YELL,
+      ),
+    ),
+  );
+  renderTable();
+  const table = await screen.findByRole("table");
+  expect(
+    within(table).getByRole("columnheader", { name: "Agent" }),
+  ).toBeInTheDocument();
+  expect(
+    await within(table).findByText("Review Assistant"),
+  ).toBeInTheDocument();
+  // The agent's kind, as the LLM logs show it.
+  expect(await within(table).findByText("MCP gateway")).toBeInTheDocument();
+  expect(screen.getAllByText("Blocked reading the ledger")).toHaveLength(2);
+});
+
+it.each([
+  "type=consult",
+  "type=consult&externalName=github",
+  "type=consult&outcome=timeout",
+])(
+  "leaves the agent column out when only consults are listed (%s)",
+  async (query) => {
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams(query) as unknown as ReturnType<
+        typeof useSearchParams
+      >,
+    );
+    renderTable();
+    const table = await screen.findByRole("table");
+    await within(table).findByText("fetch");
+    expect(
+      within(table).queryByRole("columnheader", { name: "Agent" }),
+    ).toBeNull();
+  },
+);
+
+it("sends agent and user filters from the URL and Clear removes both and the cursor", async () => {
+  vi.mocked(useSearchParams).mockReturnValue(
+    new URLSearchParams(
+      `type=yell&agentId=${CONSULT.id}&userId=u1&cursor=older&page=2`,
+    ) as unknown as ReturnType<typeof useSearchParams>,
+  );
+  server.use(
+    http.get(`${origin}/api/agents/options`, () =>
+      HttpResponse.json({
+        data: [],
+        pagination: { hasNext: false, nextCursor: null },
+      }),
+    ),
+    http.get(eventsUrl, ({ request }) => {
+      requests.push(new URL(request.url));
+      return events(YELL);
+    }),
+  );
+  renderTable();
+  await screen.findByText("Blocked reading the ledger");
+  expect(requests[0].searchParams.get("agentId")).toBe(CONSULT.id);
+  expect(requests[0].searchParams.get("userId")).toBe("u1");
+  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+  expect(push).toHaveBeenCalled();
+  const destination = new URL(push.mock.calls.at(-1)?.[0] ?? "", origin);
+  expect(destination.searchParams.has("agentId")).toBe(false);
+  expect(destination.searchParams.has("userId")).toBe(false);
+  expect(destination.searchParams.has("cursor")).toBe(false);
+});
+
+it.each(["agent", "mcp_gateway", "llm_proxy"])(
+  "can select a %s that raised yells",
+  async (agentType) => {
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams("type=yell") as unknown as ReturnType<
+        typeof useSearchParams
+      >,
+    );
+    server.use(
+      http.get(eventsUrl, () => events(YELL)),
+      http.get(`${origin}/api/agents/options/page`, ({ request }) => {
+        const url = new URL(request.url);
+        const allowedTypes = url.searchParams.getAll("agentTypes");
+        const included =
+          allowedTypes.length === 0 || allowedTypes.includes(agentType);
+        return HttpResponse.json({
+          data: included
+            ? [{ id: CONSULT.id, name: "Synthetic Reporter", agentType }]
+            : [],
+          pagination: { hasNext: false, nextCursor: null },
+        });
+      }),
+    );
+    renderTable();
+    await screen.findByText("Blocked reading the ledger");
+
+    fireEvent.click(screen.getByText("All Agents"));
+    fireEvent.click(
+      await screen.findByRole("option", { name: "Synthetic Reporter" }),
+    );
+
+    const destination = new URL(push.mock.calls.at(-1)?.[0] ?? "", origin);
+    expect(destination.searchParams.get("agentId")).toBe(CONSULT.id);
+  },
+);
+
+it.each(["not-a-uuid", "11111111-1111-4111-0111-111111111111"])(
+  "ignores invalid agent ID %s while keeping valid filters",
+  async (agentId) => {
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams(
+        `type=yell&agentId=${agentId}&userId=u1`,
+      ) as unknown as ReturnType<typeof useSearchParams>,
+    );
+    server.use(
+      http.get(eventsUrl, ({ request }) => {
+        const url = new URL(request.url);
+        requests.push(url);
+        if (url.searchParams.has("agentId")) {
+          return HttpResponse.json({}, { status: 400 });
+        }
+        return events(YELL);
+      }),
+    );
+    renderTable();
+
+    expect(
+      await screen.findByText("Blocked reading the ledger"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("All Agents")).toBeInTheDocument();
+    expect(requests[0].searchParams.has("agentId")).toBe(false);
+    expect(requests[0].searchParams.get("userId")).toBe("u1");
+  },
+);
+
+it("clears yell filters and the cursor when choosing a consult outcome", async () => {
+  vi.mocked(useSearchParams).mockReturnValue(
+    new URLSearchParams(
+      `type=consult&agentId=${CONSULT.id}&userId=u1&yellStatus=unresolved&cursor=older`,
+    ) as unknown as ReturnType<typeof useSearchParams>,
+  );
+  server.use(
+    http.get(`${origin}/api/agents/options`, () =>
+      HttpResponse.json({
+        data: [],
+        pagination: { hasNext: false, nextCursor: null },
+      }),
+    ),
+  );
+  renderTable();
+  await screen.findByText("fetch");
+
+  fireEvent.click(
+    screen.getByRole("combobox", { name: "Filter by consult outcome" }),
+  );
+  fireEvent.click(await screen.findByRole("option", { name: "Answered" }));
+
+  const destination = new URL(push.mock.calls.at(-1)?.[0] ?? "", origin);
+  expect(destination.searchParams.get("outcome")).toBe("answered");
+  expect(destination.searchParams.has("agentId")).toBe(false);
+  expect(destination.searchParams.has("userId")).toBe(false);
+  expect(destination.searchParams.has("yellStatus")).toBe(false);
+  expect(destination.searchParams.has("cursor")).toBe(false);
 });
 
 it("shows a metadata-only consult without its withheld content", () => {
@@ -242,6 +607,8 @@ const YELL = {
   kind: "agent",
   count: 1,
   callerId: "user:u1",
+  agentId: null,
+  agent: null,
   caller: null,
   callerApp: null,
   sessionId: "user:u1|run-1",

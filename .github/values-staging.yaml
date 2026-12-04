@@ -26,7 +26,7 @@ archestra:
     # ~1.15Gi RSS, plus slab and page cache), so ordinary
     # traffic walked it into the limit and the kernel OOM-killed the container
     # every few minutes. Raising the limit restores real headroom; requests are
-    # unchanged, so scheduling and the node-pool budget are unaffected.
+    # unchanged by that fix, so scheduling and the node-pool budget were unaffected.
     #
     # This also fixes the ordering that made the crash undiagnosable. The Node
     # launcher derives the V8 old-space ceiling as 60% of the container limit,
@@ -44,9 +44,13 @@ archestra:
   worker:
     replicaCount: 3
     # Same reasoning as archestra.resources above; workers idle even lower.
+    # Memory: working set p95 ~0.6Gi, peak ~1.4Gi over a week (the chart's
+    # 2Gi limit still applies). Web pods keep the chart's 2Gi request: they
+    # grow to ~2.2Gi p95 and ~3.9Gi peak over their lifetime.
     resources:
       requests:
         cpu: "250m"
+        memory: "768Mi"
 
   # Pod Disruption Budget: ensure at least 3 of 4 pods stay running during
   # voluntary disruptions (node upgrades, autoscaling, maintenance)
@@ -68,6 +72,7 @@ archestra:
     # Internal UI feedback overlay: comment on page elements, posted to Slack
     # as a chatops bot. The bot and channel are picked in the UI on first use.
     ARCHESTRA_DEV_FEEDBACK_ENABLED: "true"
+    ARCHESTRA_ROOMS_ENABLED: "true"
     # Runtime pods reach this installation through its in-cluster API Service.
     ARCHESTRA_AGENT_RUNTIME_PLATFORM_BASE_URL: "http://archestra-platform.archestra.svc.cluster.local:9000"
     # Retention stays OFF here on purpose. This deployment is where the

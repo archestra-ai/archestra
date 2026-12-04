@@ -6,6 +6,7 @@ import {
   Boxes,
   CircleDollarSign,
   Database,
+  DoorOpen,
   Files,
   FolderKanban,
   Gauge,
@@ -148,6 +149,13 @@ export const chatsNavItems: NavItem[] = [
     beta: true,
     dotKey: "nav:apps",
     badgeLabel: "Beta",
+  },
+  {
+    // Shown only where the deployment turns rooms on (sidebar.tsx).
+    title: "Rooms",
+    url: "/rooms",
+    icon: DoorOpen,
+    customIsActive: (pathname: string) => pathname.startsWith("/rooms"),
   },
   {
     title: "Connect",

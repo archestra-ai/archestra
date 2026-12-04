@@ -1,6 +1,9 @@
 import { describe, expect, test } from "vitest";
 import { ResponsesRequestSchema } from "@/types/llm-providers/openai/api";
-import { responsesToOpenaiChat } from "./openai-responses-translator";
+import {
+  responsesToOpenaiChat,
+  translatedReasoningEffort,
+} from "./openai-responses-translator";
 
 function request(text: unknown) {
   // The public schema accepts unknown text; the translation validates it before
@@ -105,6 +108,37 @@ describe("Responses output format translation", () => {
       expect(responsesToOpenaiChat(request(text)).chatBody).not.toHaveProperty(
         "response_format",
       );
+    },
+  );
+});
+
+describe("translatedReasoningEffort", () => {
+  test.each([
+    ["high", ["low", "medium", "high"], "high"],
+    ["none", ["none", "low", "high", "max"], "none"],
+    ["max", ["low", "medium", "high", "xhigh", "max"], "max"],
+  ] as const)(
+    "forwards %s when the model lists it",
+    (requested, accepted, expected) => {
+      expect(translatedReasoningEffort({ requested, accepted })).toBe(expected);
+    },
+  );
+
+  test.each([
+    // DeepSeek-V4.1-Flash on Foundry rejects medium.
+    ["medium", ["none", "low", "high", "max"]],
+    // Anthropic's translation sends no reasoning setting.
+    ["high", []],
+    // Unknown levels keep dropping the field, as before this was forwarded.
+    ["high", null],
+    ["turbo", ["low", "medium", "high"]],
+    [{ effort: "high" }, ["high"]],
+  ] as const)(
+    "drops %j when the model does not list it (%j)",
+    (requested, accepted) => {
+      expect(
+        translatedReasoningEffort({ requested, accepted }),
+      ).toBeUndefined();
     },
   );
 });

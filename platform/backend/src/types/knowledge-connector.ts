@@ -193,6 +193,18 @@ export const ConfluenceCheckpointSchema = z.object({
 });
 export type ConfluenceCheckpoint = z.infer<typeof ConfluenceCheckpointSchema>;
 
+/**
+ * Progress of an incremental pass over several groups that share one
+ * `lastSyncedAt` (see knowledge-base/connectors/grouped-pass.ts). Present only
+ * while a pass is unfinished, so a continuation resumes where it stopped.
+ */
+const GroupedPassCheckpointFields = {
+  passStartedAt: z.string().optional(),
+  passGroupsCompleted: z.number().int().nonnegative().optional(),
+  passGroupsFingerprint: z.string().optional(),
+  passGroupUpdatedAfter: z.string().optional(),
+};
+
 // ===== GitHub Config & Checkpoint =====
 
 export const GithubConfigSchema = z.object({
@@ -249,6 +261,7 @@ export type GithubConfig = z.infer<typeof GithubConfigSchema>;
 export const GithubCheckpointSchema = z.object({
   type: GITHUB,
   lastSyncedAt: z.string().optional(),
+  ...GroupedPassCheckpointFields,
 });
 export type GithubCheckpoint = z.infer<typeof GithubCheckpointSchema>;
 
@@ -269,6 +282,7 @@ export type GitlabConfig = z.infer<typeof GitlabConfigSchema>;
 export const GitlabCheckpointSchema = z.object({
   type: GITLAB,
   lastSyncedAt: z.string().optional(),
+  ...GroupedPassCheckpointFields,
 });
 export type GitlabCheckpoint = z.infer<typeof GitlabCheckpointSchema>;
 
@@ -301,7 +315,9 @@ export type ServiceNowConfig = z.infer<typeof ServiceNowConfigSchema>;
 export const ServiceNowCheckpointSchema = z.object({
   type: SERVICENOW,
   lastSyncedAt: z.string().optional(),
+  /** No longer written; offsets are only meaningful inside one listing. */
   lastOffset: z.number().optional(),
+  ...GroupedPassCheckpointFields,
 });
 export type ServiceNowCheckpoint = z.infer<typeof ServiceNowCheckpointSchema>;
 
@@ -319,6 +335,7 @@ export const NotionCheckpointSchema = z.object({
   type: NOTION,
   lastSyncedAt: z.string().optional(),
   lastEditedAt: z.string().optional(),
+  ...GroupedPassCheckpointFields,
 });
 export type NotionCheckpoint = z.infer<typeof NotionCheckpointSchema>;
 
@@ -430,6 +447,7 @@ export const GoogleDriveCheckpointSchema = z.object({
    * look at it again.
    */
   domainFullCrawlTargets: z.array(z.string()).optional(),
+  ...GroupedPassCheckpointFields,
 });
 export type GoogleDriveCheckpoint = z.infer<typeof GoogleDriveCheckpointSchema>;
 
@@ -446,6 +464,7 @@ export type AsanaConfig = z.infer<typeof AsanaConfigSchema>;
 export const AsanaCheckpointSchema = z.object({
   type: ASANA,
   lastSyncedAt: z.string().optional(),
+  ...GroupedPassCheckpointFields,
 });
 export type AsanaCheckpoint = z.infer<typeof AsanaCheckpointSchema>;
 
@@ -527,6 +546,18 @@ export const SalesforceCheckpointSchema = z.object({
   type: SALESFORCE,
   lastSyncedAt: z.string().optional(),
   objectCursorMap: z.record(z.string(), z.string()).optional(),
+  /**
+   * The last record read of an object a run stopped in the middle of. The
+   * next run continues that object strictly after it, by (LastModifiedDate,
+   * Id), instead of re-reading from its cursor.
+   */
+  inFlightObject: z
+    .object({
+      objectName: z.string(),
+      lastModifiedDate: z.string(),
+      id: z.string(),
+    })
+    .optional(),
 });
 export type SalesforceCheckpoint = z.infer<typeof SalesforceCheckpointSchema>;
 
@@ -556,8 +587,10 @@ export const WebCrawlerConfigSchema = z.object({
     .array(
       z.url().refine(
         (value) => {
-          const url = new URL(value);
+          // Refinements run even when the URL check above failed.
+          const url = URL.parse(value);
           return (
+            url !== null &&
             isHttpUrl(value) &&
             url.pathname === "/" &&
             !url.search &&
@@ -614,6 +647,9 @@ export const DropboxCheckpointSchema = z.object({
   type: DROPBOX,
   lastSyncedAt: z.string().optional(),
   cursor: z.string().optional(),
+  /** Root cursor of an unfinished full walk; becomes `cursor` once it finishes. */
+  pendingCursor: z.string().optional(),
+  ...GroupedPassCheckpointFields,
 });
 export type DropboxCheckpoint = z.infer<typeof DropboxCheckpointSchema>;
 
@@ -747,6 +783,13 @@ export const PerforceCheckpointSchema = z.object({
   targetChangeTime: z.string().optional(),
   /** Number of files (in deterministic depot-path order) already ingested in the in-flight sweep. */
   filesOffset: z.number().int().nonnegative().optional(),
+  /**
+   * Depot path of the last file the in-flight sweep finished. A resume starts
+   * after it, so files removed from the pinned listing mid-sweep (obliterate,
+   * rename) cannot shift the resume point. Supersedes `filesOffset`, which
+   * remains for checkpoints written before it existed.
+   */
+  lastDepotFile: z.string().optional(),
 });
 export type PerforceCheckpoint = z.infer<typeof PerforceCheckpointSchema>;
 

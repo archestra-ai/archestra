@@ -10,6 +10,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import type { OpenAppaYellKind } from "@/types/openappa-yell";
+import agentsTable from "./agent";
 import conversationsTable from "./conversation";
 import organizationsTable from "./organization";
 
@@ -25,6 +26,9 @@ export const openappaYellsTable = pgTable(
       .notNull()
       .references(() => organizationsTable.id, { onDelete: "cascade" }),
     callerId: text("caller_id").notNull(),
+    agentId: uuid("agent_id").references(() => agentsTable.id, {
+      onDelete: "set null",
+    }),
     sessionId: text("session_id").notNull(),
     toolCallId: text("tool_call_id").notNull(),
     archive: bytea("archive"),
@@ -65,5 +69,6 @@ export const openappaYellsTable = pgTable(
       table.id,
     ),
     index("openappa_yells_conversation_id_idx").on(table.conversationId),
+    index("openappa_yells_agent_id_idx").on(table.agentId),
   ],
 );

@@ -17,6 +17,8 @@ import { OutlineConfigSchema } from "@/types";
 import { BaseConnector, extractErrorMessage } from "../base-connector";
 
 const DEFAULT_BATCH_SIZE = 25;
+/** Documents re-read at the start of each page; see the sweep in syncCollection. */
+const PAGE_OVERLAP = 5;
 
 type OutlineDocument = {
   id: string;
@@ -313,6 +315,12 @@ export class OutlineConnector extends BaseConnector {
 
     let offset = 0;
     let hasMore = true;
+    // Offsets shift left when a document already listed is deleted, archived
+    // or unpublished mid-sweep, which would skip the next one. Each page
+    // after the first re-reads PAGE_OVERLAP documents, and steps further back
+    // when it finds none it has seen. Reset whenever the sweep restarts.
+    let seenIds = new Set<string>();
+    let isFirstPage = true;
     // pastResumePoint is false while we walk past already-observed docs on
     // resume; it flips to true once we see the bookmark (or on the fallback
     // retry). When it is false we suppress yields, because those pages
@@ -370,7 +378,20 @@ export class OutlineConnector extends BaseConnector {
       const rawDocs = data.data;
       const documents: ConnectorDocument[] = [];
 
+      if (
+        !isFirstPage &&
+        offset > 0 &&
+        !rawDocs.some((doc) => seenIds.has(doc.id))
+      ) {
+        offset = Math.max(0, offset - PAGE_OVERLAP);
+        continue;
+      }
+      isFirstPage = false;
+
       for (const doc of rawDocs) {
+        if (seenIds.has(doc.id)) continue;
+        seenIds.add(doc.id);
+
         // Resume skip: walk past the bookmark (and the bookmark doc itself),
         // then start processing. If we never find the bookmark on this
         // collection, the retry branch below resets state and re-scans
@@ -430,12 +451,14 @@ export class OutlineConnector extends BaseConnector {
         bookmarkRetryDone = true;
         pastResumePoint = true;
         offset = 0;
+        seenIds = new Set();
+        isFirstPage = true;
         lastDocumentId = undefined;
         hasMore = true;
         continue;
       }
 
-      offset += batchSize;
+      offset += Math.max(1, rawDocs.length - PAGE_OVERLAP);
       hasMore = morePagesAvailable;
 
       // Skip-phase pages re-traverse already-observed docs and carry no new

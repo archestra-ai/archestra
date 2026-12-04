@@ -9,6 +9,7 @@ import {
 } from "@/services/environments/environment";
 import {
   createEnvironmentForUser,
+  deleteEnvironmentAndReassign,
   getEnvironment,
   updateEnvironmentAndReconcile,
 } from "@/services/environments/environment-api";
@@ -16,6 +17,8 @@ import {
   CreateEnvironmentSchema,
   constructResponseSchema,
   DeleteObjectResponseSchema,
+  DeleteEnvironmentQuerySchema,
+  GetEnvironmentQuerySchema,
   EnvironmentListSchema,
   EnvironmentResourceDefaultsSchema,
   ReadEnvironmentSchema,
@@ -74,15 +77,25 @@ const environmentRoutes: FastifyPluginAsyncZod = async (fastify) => {
     {
       schema: {
         operationId: RouteId.GetEnvironment,
-        description: "Read an org-level deployment environment by ID.",
+        description:
+          "Read a deployment environment and everything that uses it: agents, MCP gateways, MCP servers, MCP Apps, skills and knowledge connectors. Names are shown only for objects the caller may read; canReassign says whether the caller may move each one. With targetEnvironmentId (or default), blockedReason says why that environment would refuse an object.",
         tags: ["Organization"],
         params: z.object({ id: UuidIdSchema }),
+        querystring: GetEnvironmentQuerySchema,
         response: constructResponseSchema(ReadEnvironmentSchema),
       },
     },
-    async ({ organizationId, params }, reply) => {
+    async ({ organizationId, params, query, user }, reply) => {
       return reply.send(
-        await getEnvironment({ id: params.id, organizationId }),
+        await getEnvironment({
+          id: params.id,
+          organizationId,
+          userId: user.id,
+          targetEnvironmentId:
+            query.targetEnvironmentId === "default"
+              ? null
+              : query.targetEnvironmentId,
+        }),
       );
     },
   );
@@ -216,14 +229,36 @@ const environmentRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.DeleteEnvironment,
         description:
-          "Delete an org-level environment. Fails with 409 if any catalog items are still assigned to it.",
+          "Delete an environment. Supply targetEnvironmentId (or default) to move everything that uses it there first; every object is checked against the destination and nothing moves unless all can. Without a target, an in-use environment returns 409. Usage limits on the environment are deleted with it.",
         tags: ["Organization"],
         params: z.object({ id: UuidIdSchema }),
+        querystring: DeleteEnvironmentQuerySchema,
         response: constructResponseSchema(DeleteObjectResponseSchema),
       },
     },
-    async ({ organizationId, params }, reply) => {
-      await deleteEnvironment({ id: params.id, organizationId });
+    async (request, reply) => {
+      const { organizationId, params, query, user } = request;
+      await deleteEnvironmentAndReassign({
+        id: params.id,
+        organizationId,
+        userId: user.id,
+        auditActor: {
+          actorId: request.authMethod === "service_account" ? null : user.id,
+          actorType:
+            request.authMethod === "api_key"
+              ? "api_key"
+              : request.authMethod === "service_account"
+                ? "service_account"
+                : "user",
+          actorName: user.name ?? null,
+          actorEmail: user.email,
+          impersonatedBy: request.impersonatedBy ?? null,
+        },
+        targetEnvironmentId:
+          query.targetEnvironmentId === "default"
+            ? null
+            : query.targetEnvironmentId,
+      });
       return reply.send({ success: true });
     },
   );

@@ -3,6 +3,7 @@
 import type { ColumnDef } from "@tanstack/react-table";
 import { Megaphone } from "lucide-react";
 import type { ReactNode } from "react";
+import { AgentIdentity, agentKindOf } from "@/app/llm/logs/_parts/agent-cell";
 import {
   YellCaller,
   YellFaded,
@@ -36,6 +37,11 @@ export function buildGuardrailLogColumns(params: {
   canResolve: boolean;
   resolving: boolean;
   onResolve: (yell: OpenAppaYell) => void;
+  /**
+   * The agent column, as the LLM logs show it; off when only consults are
+   * listed, since a consult records no agent.
+   */
+  showAgent: boolean;
 }): ColumnDef<GuardrailLogRow>[] {
   const consultColumns = buildConsultColumns(params.maxMs);
   const columns = consultColumns.map((column) => {
@@ -57,6 +63,40 @@ export function buildGuardrailLogColumns(params: {
     };
     return definition;
   });
+  if (params.showAgent) {
+    columns.splice(1, 0, {
+      id: "agent",
+      header: "Agent",
+      size: 200,
+      minSize: 168,
+      cell: ({ row }) => {
+        const entry = row.original;
+        const agent = entry.kind === "yell" ? entry.yell.agent : null;
+        if (!agent || entry.kind !== "yell")
+          return (
+            <span
+              className="text-sm text-muted-foreground"
+              title={
+                entry.kind === "consult"
+                  ? "A consult records no agent"
+                  : "No agent was recorded for this report"
+              }
+            >
+              —
+            </span>
+          );
+        return (
+          <YellFaded yell={entry.yell}>
+            <AgentIdentity
+              seed={agent.id}
+              name={agent.name}
+              kind={agentKindOf(agent.agentType)}
+            />
+          </YellFaded>
+        );
+      },
+    });
+  }
   return [
     ...columns,
     {

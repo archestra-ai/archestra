@@ -8,7 +8,10 @@ import {
 import type { ExternalConsultFilters } from "@/models/openappa-external-consult";
 import { clientSessionId } from "@/openappa/actor";
 import { recordsCall } from "@/openappa/call-id";
-import type { ExternalConsult } from "@/types/openappa-external-consults";
+import type {
+  ExternalConsult,
+  ExternalConsultSource,
+} from "@/types/openappa-external-consults";
 
 /** What one viewer may read of the organization's consults. */
 type ExternalConsultAccess = {
@@ -113,6 +116,17 @@ export async function findExternalConsult(params: {
     llmSessionId,
     mcpToolCallId,
   };
+}
+
+/** The externals asked in the consults a viewer may read, by name. */
+export async function listExternalConsultSources(params: {
+  organizationId: string;
+  access: ExternalConsultAccess;
+}): Promise<ExternalConsultSource[]> {
+  return await OpenappaExternalConsultModel.findSources({
+    organizationId: params.organizationId,
+    callerId: params.access.callerId,
+  });
 }
 
 /** Up to `max` of the consults a viewer may read, in the same order. */

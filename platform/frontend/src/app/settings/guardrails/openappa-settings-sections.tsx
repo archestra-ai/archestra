@@ -84,6 +84,13 @@ export function OpenAppaEnforcementSetting() {
           ) : (
             <span>Guardrails are off. Your policy isn't applied.</span>
           )}
+          {enabled ? (
+            <span>
+              {" "}
+              Switching between Observe and Enforce applies to sessions that
+              start after it. {OPEN_SESSIONS_KEEP}
+            </span>
+          ) : null}
           {observing ? <ModesDocsLink /> : null}
         </>
       }
@@ -126,7 +133,10 @@ export function OpenAppaPersonApprovalSetting() {
       title="Approvals"
       description={
         <>
-          <span>Who answers approval requests in Enforce.</span>
+          <span>
+            Who answers approval requests in Enforce. A change applies to
+            sessions that start after it. {OPEN_SESSIONS_KEEP}
+          </span>
           {pinnedBy ? (
             <span>
               {" "}
@@ -574,6 +584,10 @@ export function OpenAppaClientCoverageSetting() {
 }
 
 type Option = { label: string; description: string };
+
+/** A session follows the mode and approvals it opened with for its whole life. */
+const OPEN_SESSIONS_KEEP =
+  "Sessions already open, and forks of them, keep the setting they started with.";
 
 const MODE_OPTIONS: Record<GuardrailsMode, Option> = {
   off: { label: "Off", description: "Your policy isn't applied." },

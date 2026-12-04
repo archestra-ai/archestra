@@ -58,6 +58,7 @@ function publicEnv(): DocumentBoot["env"] {
     sentryEnvironment: process.env.ARCHESTRA_SENTRY_ENVIRONMENT || undefined,
     enterpriseLicenseActivated: config.enterpriseFeatures.core,
     fullWhiteLabeling: config.enterpriseFeatures.fullWhiteLabeling,
+    ...(config.rooms.enabled ? { roomsEnabled: true as const } : {}),
   };
 }
 

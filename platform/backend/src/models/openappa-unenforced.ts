@@ -1,4 +1,4 @@
-import { and, eq, inArray, lt, or, sql } from "drizzle-orm";
+import { and, eq, inArray, lt, ne, or, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 import type {
   ExemptCallReason,
@@ -157,6 +157,25 @@ class OpenAppaUnenforcedModel {
       sessions: await deleteInBatches(sessions, limits),
       calls: await deleteInBatches(calls, limits),
     };
+  }
+
+  /** Whether the session made any call while enforcement was off. */
+  static async hasCalls(params: {
+    organizationId: string;
+    sessionId: string;
+  }): Promise<boolean> {
+    const rows = await db
+      .select({ toolCallId: calls.toolCallId })
+      .from(calls)
+      .where(
+        and(
+          eq(calls.organizationId, params.organizationId),
+          eq(calls.sessionId, params.sessionId),
+          ne(calls.reason, "waived"),
+        ),
+      )
+      .limit(1);
+    return rows.length > 0;
   }
 
   /**

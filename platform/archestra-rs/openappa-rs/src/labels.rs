@@ -52,6 +52,16 @@ pub(crate) struct Observation {
     pub policy_revision: Option<i64>,
 }
 
+/// Whether a dispatch may have moved the root's label: the label is read from
+/// the root's log, so only a dispatch that appended to it can. Where the log
+/// ended before or after the dispatch could not be read counts as moved.
+pub(crate) fn log_moved(began: Option<i64>, ended: Option<i64>) -> bool {
+    match (began, ended) {
+        (Some(began), Some(ended)) => ended != began,
+        _ => true,
+    }
+}
+
 /// Records `label` as the root's label after a dispatch, when it differs from
 /// the last recorded one. A failure is reported and swallowed: the dataset
 /// never changes what the dispatch returns.
@@ -138,6 +148,25 @@ mod tests {
             trust: trust.to_owned(),
             audience: audience.to_owned(),
         }
+    }
+
+    #[test]
+    fn a_dispatch_that_appended_nothing_cannot_move_the_label() {
+        assert!(!log_moved(Some(41), Some(41)));
+        assert!(!log_moved(Some(-1), Some(-1)));
+    }
+
+    #[test]
+    fn a_dispatch_that_appended_may_move_the_label() {
+        assert!(log_moved(Some(41), Some(42)));
+        assert!(log_moved(Some(-1), Some(0)));
+    }
+
+    #[test]
+    fn an_unreadable_log_end_counts_as_moved() {
+        assert!(log_moved(None, Some(41)));
+        assert!(log_moved(Some(41), None));
+        assert!(log_moved(None, None));
     }
 
     #[test]

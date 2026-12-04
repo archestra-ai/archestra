@@ -2904,6 +2904,14 @@ const config = {
       process.env.ARCHESTRA_AGENT_RUNTIME_DEFAULT_IDLE_TIMEOUT_MINUTES,
       60,
     ),
+    /**
+     * Continue a turn whose pod was lost (a node reclaimed or drained, an
+     * eviction) with a new turn in the same workspace, instead of leaving the
+     * run failed until someone continues it. See `auto-continue.ts`.
+     */
+    autoContinueInterruptedTurns:
+      process.env.ARCHESTRA_AGENT_RUNTIME_AUTO_CONTINUE_INTERRUPTED_TURNS ===
+      "true",
     // `workspaceStorageSize` (the quantity a volume claim takes) and
     // `workspaceStorageGiB` (the same size in GiB, which runs and the tier
     // settings are told): the volume of a run whose tier sets none.
@@ -4466,6 +4474,19 @@ const config = {
    */
   devFeedback: {
     enabled: process.env.ARCHESTRA_DEV_FEEDBACK_ENABLED === "true",
+  },
+  /**
+   * Rooms: feeds of messages and files that coding sessions of several people
+   * share, read and written through `/api/rooms` by a client on each machine.
+   * Off unless the deployment turns it on. Files are held as Postgres bytea,
+   * so the cap bounds a single request's memory as well as row size.
+   */
+  rooms: {
+    enabled: process.env.ARCHESTRA_ROOMS_ENABLED === "true",
+    maxFileBytes: parsePositiveInt(
+      process.env.ARCHESTRA_ROOMS_MAX_FILE_BYTES,
+      25 * 1024 * 1024,
+    ),
   },
   ngrok: {
     // When set, the backend brings up an ngrok tunnel in-process (via the ngrok

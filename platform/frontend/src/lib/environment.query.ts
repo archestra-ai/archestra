@@ -216,7 +216,7 @@ export function useDeleteEnvironment() {
       queryClient.invalidateQueries({ queryKey: ["agents"] });
       toast.success("Environment deleted");
     },
-    onSettled: () => {
+    onError: () => {
       queryClient.invalidateQueries({ queryKey: environmentKeys.all });
       queryClient.invalidateQueries({ queryKey: ["mcp-catalog"] });
       queryClient.invalidateQueries({ queryKey: ["internal-mcp-catalog"] });

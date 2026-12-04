@@ -45,14 +45,16 @@ test("loads actual dependents and refreshes environment and catalog lists after 
   ];
   keys.forEach((key) => client.setQueryData(key, []));
   let target: string | null = null;
+  let dependentRequests = 0;
   server.use(
-    http.get(`${origin}/api/environments/source`, () =>
-      HttpResponse.json({
+    http.get(`${origin}/api/environments/source`, () => {
+      dependentRequests++;
+      return HttpResponse.json({
         dependents: [
           { id: "catalog", name: "Example tools", canReassign: true },
         ],
-      }),
-    ),
+      });
+    }),
     http.delete(`${origin}/api/environments/source`, ({ request }) => {
       target = new URL(request.url).searchParams.get("targetEnvironmentId");
       return HttpResponse.json({ success: true });
@@ -77,6 +79,8 @@ test("loads actual dependents and refreshes environment and catalog lists after 
     }),
   );
   expect(target).toBe("default");
+  await waitFor(() => expect(result.current.dependents.isFetching).toBe(false));
+  expect(dependentRequests).toBe(1);
   keys.forEach((key) =>
     expect(client.getQueryState(key)?.isInvalidated).toBe(true),
   );

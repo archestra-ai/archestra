@@ -128,6 +128,8 @@ export const MODEL_POOL_PROVIDERS = [
   "deepseek",
   "gemini",
   "groq",
+  "kimi",
+  "kimi-code",
   "minimax",
   "mistral",
   "ollama",

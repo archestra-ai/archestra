@@ -1260,7 +1260,7 @@ const internalMcpCatalogRoutes: FastifyPluginAsyncZod = async (fastify) => {
         ResourcePermissions.getCatalogActions({
           organizationId: request.organizationId,
           userId: request.user.id,
-          targets: [{ ...catalogItem, toolCount: 0, skillCount: 0 }],
+          targets: [catalogItem],
         }),
         flagImageApprovalRequired([catalogItem], request.organizationId),
       ]);

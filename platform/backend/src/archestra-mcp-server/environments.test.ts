@@ -142,9 +142,9 @@ describe("environment tools", () => {
     });
     expect(deleted.isError, text(deleted)).toBe(false);
     expect(await EnvironmentModel.findById(source.id)).toBeNull();
-    expect(await EnvironmentModel.listAssignedCatalogItems(target.id)).toEqual([
-      { id: item.id, name: "Example tools" },
-    ]);
+    expect(
+      await EnvironmentModel.listAssignedCatalogItems(target.id),
+    ).toMatchObject([{ id: item.id, name: "Example tools" }]);
     const { data: audits } = await AuditLogModel.findPaginated({
       organizationId,
       limit: 50,

@@ -301,6 +301,7 @@ class EnvironmentModel {
       .select({
         id: schema.internalMcpCatalogTable.id,
         name: schema.internalMcpCatalogTable.name,
+        organizationId: schema.internalMcpCatalogTable.organizationId,
       })
       .from(schema.internalMcpCatalogTable)
       .where(

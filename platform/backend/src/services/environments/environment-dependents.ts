@@ -25,38 +25,35 @@ export async function listEnvironmentDependents(params: {
     resource: "mcpRegistry" as const,
     scopes: items.map((item) => item.id),
   };
-  const [readable, editable, deployable, canCreate, appIds] = await Promise.all(
-    [
-      ResourcePermissions.getPermittedIds({ ...context, action: "read" }),
-      ResourcePermissions.getPermittedIds({ ...context, action: "update" }),
-      ResourcePermissions.getPermittedIds({
-        ...context,
-        action: "configure-deployment-spec",
-      }),
-      userHasPermission(
-        params.userId,
-        params.organizationId,
-        "mcpRegistry",
-        "create",
-      ),
-      AppModel.getAppIdsByCatalogIds(context.scopes),
-    ],
-  );
+  const [actions, canCreate, appIds] = await Promise.all([
+    ResourcePermissions.getCatalogActions({ ...context, targets: items }),
+    userHasPermission(
+      params.userId,
+      params.organizationId,
+      "mcpRegistry",
+      "create",
+    ),
+    AppModel.getAppIdsByCatalogIds(context.scopes),
+  ]);
   const editableApps = await ResourcePermissions.getPermittedIds({
     ...context,
     resource: "app",
     scopes: [...appIds.values()],
     action: "update",
   });
-  return items.map((item) => ({
-    id: readable.has(item.id) ? item.id : null,
-    name: readable.has(item.id) ? item.name : "Catalog item you cannot view",
-    canReassign:
-      readable.has(item.id) &&
-      editable.has(item.id) &&
-      (canCreate || deployable.has(item.id)) &&
-      (!appIds.has(item.id) || editableApps.has(appIds.get(item.id) ?? "")),
-  }));
+  return items.map((item) => {
+    const granted = actions.get(item.id) ?? [];
+    const readable = granted.includes("read");
+    return {
+      id: readable ? item.id : null,
+      name: readable ? item.name : "Catalog item you cannot view",
+      canReassign:
+        readable &&
+        granted.includes("update") &&
+        (canCreate || granted.includes("configure-deployment-spec")) &&
+        (!appIds.has(item.id) || editableApps.has(appIds.get(item.id) ?? "")),
+    };
+  });
 }
 
 export async function reassignEnvironmentDependents(params: {

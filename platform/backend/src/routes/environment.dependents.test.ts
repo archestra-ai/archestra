@@ -3,6 +3,7 @@ import AuditLogModel from "@/models/audit-log";
 import EnvironmentModel from "@/models/environment";
 import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
 import environmentRoutes from "@/routes/environment";
+import { SRE_CATALOG_ID } from "@/services/sre-agent/definition";
 import { beforeEach, describe, expect, test } from "@/test";
 import { createRestrictedEnvironment } from "@/test/environments";
 import { useRouteTestApp } from "@/test/route-test-app";
@@ -13,6 +14,30 @@ describe("environment dependents", () => {
   beforeEach(async ({ makeMember }) => {
     await makeMember(ctx.user.id, ctx.organizationId, { role: "admin" });
     registerAuditLogHook(ctx.app);
+  });
+
+  test("protected catalog names require their own grants even for wildcard administrators", async ({
+    makeInternalMcpCatalog,
+    makeUser,
+  }) => {
+    const source = await EnvironmentModel.create({
+      organizationId: ctx.organizationId,
+      name: "Protected workspace",
+    });
+    const owner = await makeUser();
+    await makeInternalMcpCatalog({
+      id: SRE_CATALOG_ID,
+      organizationId: ctx.organizationId,
+      environmentId: source.id,
+      authorId: owner.id,
+      access: "personal",
+      name: "Protected tools",
+    });
+    const response = await ctx.app.inject(`/api/environments/${source.id}`);
+    expect(response.statusCode).toBe(200);
+    expect(response.json().dependents).toEqual([
+      { id: null, name: "Catalog item you cannot view", canReassign: false },
+    ]);
   });
 
   test("lists active top-level catalog items and moves them before deleting", async ({
@@ -60,7 +85,9 @@ describe("environment dependents", () => {
     });
     expect(deleted.statusCode, deleted.body).toBe(200);
     expect(await EnvironmentModel.findById(source.id)).toBeNull();
-    expect(await EnvironmentModel.listAssignedCatalogItems(target.id)).toEqual([
+    expect(
+      await EnvironmentModel.listAssignedCatalogItems(target.id),
+    ).toMatchObject([
       { id: first.id, name: "First" },
       { id: second.id, name: "Second" },
     ]);
@@ -290,9 +317,9 @@ describe("environment dependents", () => {
     });
     expect(response.statusCode, response.body).toBe(400);
     expect(await EnvironmentModel.findById(source.id)).not.toBeNull();
-    expect(await EnvironmentModel.listAssignedCatalogItems(source.id)).toEqual([
-      { id: item.id, name: item.name },
-    ]);
+    expect(
+      await EnvironmentModel.listAssignedCatalogItems(source.id),
+    ).toMatchObject([{ id: item.id, name: item.name }]);
   });
 
   test("a failed move retains the environment and lists only the remaining items for retry", async ({
@@ -330,9 +357,9 @@ describe("environment dependents", () => {
     });
     expect(response.statusCode).toBe(400);
     expect(await EnvironmentModel.findById(source.id)).not.toBeNull();
-    expect(await EnvironmentModel.listAssignedCatalogItems(target.id)).toEqual([
-      { id: moved.id, name: moved.name },
-    ]);
+    expect(
+      await EnvironmentModel.listAssignedCatalogItems(target.id),
+    ).toMatchObject([{ id: moved.id, name: moved.name }]);
     expect(
       (await ctx.app.inject(`/api/environments/${source.id}`)).json()
         .dependents,

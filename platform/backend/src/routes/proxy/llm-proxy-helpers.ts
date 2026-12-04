@@ -891,7 +891,10 @@ export function handleError(
   if (!reply.raw.headersSent) {
     const retryAfter = extractRetryAfterHeader(error);
     if (retryAfter !== undefined) {
-      reply.header("retry-after", retryAfter);
+      reply.header(
+        "retry-after",
+        isUpstreamOverload ? capOverloadRetryAfter(retryAfter) : retryAfter,
+      );
     }
     forwardUpstreamRateLimitHeaders(error, reply);
   }
@@ -1289,6 +1292,24 @@ function forwardUpstreamRateLimitHeaders(
 }
 
 const RATE_LIMIT_HEADER_PREFIXES = ["anthropic-ratelimit-", "x-ratelimit-"];
+
+/**
+ * A provider overload's Retry-After relayed to the client is capped at this.
+ * OpenAI's `server_is_overloaded` asks for 300 s or more, and clients such as
+ * Codex honor it verbatim, parking an agent run for five minutes on one
+ * overloaded request. Overloads usually clear within seconds; a sooner retry
+ * either succeeds or fails cheaply and backs off again. Rate limits (429) keep
+ * the provider's value, because retrying them sooner only spends quota.
+ */
+const MAX_OVERLOAD_RETRY_AFTER_SECONDS = 10;
+
+/** Caps a valid Retry-After (seconds or HTTP date) for a provider overload. */
+function capOverloadRetryAfter(retryAfter: string): string {
+  const seconds = /^\d+$/.test(retryAfter)
+    ? Number(retryAfter)
+    : Math.max(0, Math.ceil((Date.parse(retryAfter) - Date.now()) / 1000));
+  return String(Math.min(seconds, MAX_OVERLOAD_RETRY_AFTER_SECONDS));
+}
 
 /**
  * Read a valid Retry-After value from current or legacy SDK error headers.

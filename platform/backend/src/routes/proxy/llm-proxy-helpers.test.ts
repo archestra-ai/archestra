@@ -1627,13 +1627,55 @@ describe("handleError", () => {
   test("forwards the upstream Retry-After header before headers commit", () => {
     const { reply, headers, sent } = makeReply(false);
     const error = makeStreamedOverloadError(
-      new Headers({ "retry-after": "30" }),
+      new Headers({ "retry-after": "5" }),
     );
 
     handleError(error, reply, extractMessage, true, () => undefined);
 
     expect(sent.statusCode).toBe(529);
-    expect(headers["retry-after"]).toBe("30");
+    expect(headers["retry-after"]).toBe("5");
+  });
+
+  test("caps an overload's Retry-After so a client does not park for minutes", () => {
+    // OpenAI's server_is_overloaded asks for 345 s, which Codex honors as is.
+    const { reply, headers } = makeReply(false);
+    const error = Object.assign(
+      new Error(
+        "Our servers are currently overloaded. Please try again later.",
+      ),
+      {
+        status: 503,
+        code: "server_is_overloaded",
+        headers: new Headers({ "retry-after": "345" }),
+      },
+    );
+
+    expect(throwErrorFor(error, reply).statusCode).toBe(503);
+    expect(headers["retry-after"]).toBe("10");
+  });
+
+  test("caps an overload's Retry-After given as an HTTP date", () => {
+    const { reply, headers } = makeReply(false);
+    const error = makeStreamedOverloadError(
+      new Headers({
+        "retry-after": new Date(Date.now() + 600_000).toUTCString(),
+      }),
+    );
+
+    handleError(error, reply, extractMessage, true, () => undefined);
+
+    expect(headers["retry-after"]).toBe("10");
+  });
+
+  test("keeps a rate limit's Retry-After as the provider sent it", () => {
+    const { reply, headers } = makeReply(false);
+    const error = Object.assign(new Error("rate limited"), {
+      status: 429,
+      headers: new Headers({ "retry-after": "345" }),
+    });
+
+    expect(throwErrorFor(error, reply).statusCode).toBe(429);
+    expect(headers["retry-after"]).toBe("345");
   });
 
   test("synthesizes Retry-After from a Kimi RPM error body when the header is missing", () => {

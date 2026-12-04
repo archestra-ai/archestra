@@ -57,6 +57,7 @@ export const TaskTypeSchema = z.enum([
   "openappa_unenforced_cleanup",
   "llm_model_sync",
   "agent_run_attention_notice",
+  "chatops_message_replay",
 ]);
 export type TaskType = z.infer<typeof TaskTypeSchema>;
 
@@ -117,6 +118,7 @@ export const TASK_LANES = {
     "openappa_unenforced_cleanup",
     "llm_model_sync",
     "agent_run_attention_notice",
+    "chatops_message_replay",
   ],
 } as const satisfies Record<string, TaskType[]>;
 

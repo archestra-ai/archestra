@@ -160,6 +160,25 @@ test("shutdown disconnects Slack intake and drains an acknowledged turn through 
   }
 });
 
+test("a reply-only start authenticates without opening a second Socket Mode connection", async () => {
+  // A worker answering a message another replica could not finish must not
+  // also receive the app's events.
+  const fixture = await createSlackSocketFixture();
+  const provider = new SlackProvider(slackConfig);
+  try {
+    await provider.initialize({ intake: false });
+
+    expect(fixture.calls).toContain("auth.test");
+    expect(provider.getBotUserId()).toBe("UBOT_TEST");
+    expect(provider.getWorkspaceId()).toBe("T_TEST");
+    expect(fixture.calls).not.toContain("apps.connections.open");
+    expect(fixture.handshakes).toBe(0);
+  } finally {
+    await provider.cleanup();
+    await fixture.close();
+  }
+});
+
 describe("Slack startup cancellation", () => {
   test("shutdown during metadata startup prevents late socket creation", async () => {
     const fixture = await createSlackSocketFixture();

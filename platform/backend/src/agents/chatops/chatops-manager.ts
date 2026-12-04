@@ -52,6 +52,7 @@ import {
 } from "@/services/agent-runtime/start-task";
 import { getHiddenMessagingChannels } from "@/services/integration-overrides";
 import { ResourcePermissions } from "@/services/resource-permissions";
+import { taskQueueService } from "@/task-queue";
 import type {
   AgentRunCompletionTarget,
   ChatOpsApprovalDecision,
@@ -989,6 +990,12 @@ export class ChatOpsManager {
      * would be the bot interrupting a conversation it wasn't part of.
      */
     announceAccessErrors?: boolean;
+    /**
+     * Set when this answers again a message whose earlier turn was cut short
+     * by a platform shutdown. The message was already claimed, so the
+     * deduplication check is skipped.
+     */
+    replay?: ChatOpsInterruptedTurnReplay;
   }): Promise<ChatOpsProcessingResult> {
     let admissionId: string | null = null;
     try {
@@ -1082,13 +1089,17 @@ export class ChatOpsManager {
       provider,
       sendReply = true,
       announceAccessErrors = true,
+      replay,
     } = params;
 
     // Deduplication check. Two bots in one channel both receive a message and
-    // each decides on its own, so the claim is per bot.
-    const isNew = await ChatOpsProcessedMessageModel.tryMarkAsProcessed(
-      processedMessageKey(provider, message),
-    );
+    // each decides on its own, so the claim is per bot. A replay answers a
+    // message this bot already claimed.
+    const isNew =
+      replay !== undefined ||
+      (await ChatOpsProcessedMessageModel.tryMarkAsProcessed(
+        processedMessageKey(provider, message),
+      ));
     if (!isNew) {
       return { success: true };
     }
@@ -1106,6 +1117,8 @@ export class ChatOpsManager {
 
     // Files the platform keeps off the message (Teams channel and group-chat
     // files live in SharePoint) are read only now, once per answered message.
+    // As it arrived: a replay reads its platform files again.
+    const arrivedMessage: IncomingChatMessage = { ...message };
     await this.addPlatformMessageFiles({ provider, message });
     // A Teams channel message can look empty until its files are read; one
     // that is still empty has nothing to answer.
@@ -1439,6 +1452,8 @@ export class ChatOpsManager {
       ephemeralExecutionPrefix,
       sendReply,
       userId: authResult.userId,
+      arrivedMessage,
+      replay,
     });
   }
 
@@ -2323,6 +2338,9 @@ export class ChatOpsManager {
     ephemeralExecutionPrefix?: string;
     sendReply: boolean;
     userId: string;
+    /** The message as it reached processMessage, which a replay sends again. */
+    arrivedMessage?: IncomingChatMessage;
+    replay?: ChatOpsInterruptedTurnReplay;
   }): Promise<ChatOpsProcessingResult> {
     const {
       agent,
@@ -2333,6 +2351,8 @@ export class ChatOpsManager {
       ephemeralExecutionPrefix,
       sendReply,
       userId,
+      arrivedMessage,
+      replay,
     } = params;
 
     // An Agent with its own runtime runs there, never as a foreground LLM
@@ -2410,6 +2430,9 @@ export class ChatOpsManager {
       { supersede },
     );
     const muteMarkerAtStart = await getThreadMuteMarker(threadKey);
+    // Every tool this message's turns have started, including turns a
+    // shutdown cut short, for a replay to report.
+    const startedTools = new Set(replay?.toolNames);
 
     // Held in a ref: the transient-error retry below swaps in a fresh stream.
     const replyStream = {
@@ -2417,19 +2440,31 @@ export class ChatOpsManager {
     };
 
     try {
+      const note = replay ? buildInterruptedTurnNote(replay) : "";
       const executeParams = {
         agent,
         binding,
         message,
         provider,
-        fullMessage,
-        ephemeralExecutionPrefix,
+        // Server-side sessions persist `fullMessage`; their per-turn framing
+        // is the prefix, which is where the note belongs.
+        fullMessage:
+          ephemeralExecutionPrefix === undefined
+            ? `${fullMessage}${note}`
+            : fullMessage,
+        ephemeralExecutionPrefix:
+          ephemeralExecutionPrefix === undefined
+            ? undefined
+            : `${ephemeralExecutionPrefix}${note}`,
         userId,
         abortSignal,
         notifyContextCompaction: sendReply,
-        onUiMessageChunk: replyStream.current
-          ? async (chunk: UIMessageChunk) => replyStream.current?.push(chunk)
-          : undefined,
+        onUiMessageChunk: async (chunk: UIMessageChunk) => {
+          if (chunk.type === "tool-input-available") {
+            startedTools.add(chunk.toolName);
+          }
+          await replyStream.current?.push(chunk);
+        },
       };
       let execution: Awaited<ReturnType<ChatOpsManager["executeMessage"]>>;
       try {
@@ -2526,8 +2561,20 @@ export class ChatOpsManager {
       await replyStream.current?.abandon({ keepContent: false });
 
       // The turn was cut short because this pod is shutting down, not because
-      // the request failed: say so, so the sender knows to send it again.
+      // the request failed. Another replica answers it again when it can;
+      // otherwise say so, so the sender knows to send it again.
       if (sendReply && this.stopping) {
+        if (
+          arrivedMessage &&
+          (await enqueueInterruptedTurnReplay({
+            provider,
+            message: arrivedMessage,
+            attempt: (replay?.attempt ?? 0) + 1,
+            toolNames: [...startedTools],
+          }))
+        ) {
+          return { success: false, error: errorMessage(error) };
+        }
         await provider
           .sendReply({
             originalMessage: message,
@@ -4392,6 +4439,92 @@ export function matchesAgentName(input: string, agentName: string): boolean {
   const normalizedInput = input.toLowerCase().replace(/\s+/g, "");
   const normalizedName = agentName.toLowerCase().replace(/\s+/g, "");
   return normalizedInput === normalizedName;
+}
+
+/**
+ * A message whose turn a platform shutdown cut short, answered again on
+ * another replica. `attempt` counts the replays so far; `toolNames` lists the
+ * tools the interrupted turns had started.
+ */
+export interface ChatOpsInterruptedTurnReplay {
+  attempt: number;
+  toolNames: string[];
+}
+
+/** What a `chatops_message_replay` task carries. */
+export interface ChatOpsMessageReplayPayload {
+  /** The agent the Slack bot is pinned to; absent for the main Slack app. */
+  pinnedAgentId?: string;
+  message: IncomingChatMessage;
+  replay: ChatOpsInterruptedTurnReplay;
+}
+
+/** Replays per message; a later interruption asks the sender to resend. */
+const CHATOPS_MAX_INTERRUPTED_TURN_REPLAYS = 2;
+
+/** A message with larger attachments is not stored for a replay. */
+const CHATOPS_MAX_REPLAY_ATTACHMENT_BYTES = 2 * 1024 * 1024;
+
+/**
+ * Queues a message whose turn this pod's shutdown cut short, so another
+ * replica answers it in the same thread. Only Slack messages qualify: their
+ * history is read from the thread, so the replay sees the same conversation,
+ * while a server-side session may already hold the interrupted turn. Returns
+ * false when the message is not replayed and the sender must resend it.
+ */
+async function enqueueInterruptedTurnReplay(params: {
+  provider: ChatOpsProvider;
+  message: IncomingChatMessage;
+  attempt: number;
+  toolNames: string[];
+}): Promise<boolean> {
+  const { provider, message, attempt, toolNames } = params;
+  if (
+    provider.providerId !== "slack" ||
+    usesServerSideSessions(provider, message) ||
+    attempt > CHATOPS_MAX_INTERRUPTED_TURN_REPLAYS
+  ) {
+    return false;
+  }
+  const attachmentBytes = (message.attachments ?? []).reduce(
+    (total, attachment) => total + attachment.contentBase64.length,
+    0,
+  );
+  if (attachmentBytes > CHATOPS_MAX_REPLAY_ATTACHMENT_BYTES) return false;
+  const payload: ChatOpsMessageReplayPayload = {
+    pinnedAgentId: provider.pinnedAgentId,
+    message,
+    replay: { attempt, toolNames },
+  };
+  try {
+    await taskQueueService.enqueue({
+      taskType: "chatops_message_replay",
+      payload: JSON.parse(JSON.stringify(payload)),
+      maxAttempts: 3,
+    });
+    logger.info(
+      { messageId: message.messageId, attempt, toolNames },
+      "[ChatOps] Queued a reply cut short by shutdown for another replica",
+    );
+    return true;
+  } catch (error) {
+    logger.warn(
+      { messageId: message.messageId, error: errorMessage(error) },
+      "[ChatOps] Failed to queue a reply cut short by shutdown",
+    );
+    return false;
+  }
+}
+
+/** Tells the model its earlier attempt at this message was cut short. */
+function buildInterruptedTurnNote(
+  replay: ChatOpsInterruptedTurnReplay,
+): string {
+  const toolSentence =
+    replay.toolNames.length > 0
+      ? ` Before it stopped, that attempt had already started these tools: ${replay.toolNames.join(", ")}. They may have taken effect, so check before repeating any action.`
+      : "";
+  return `\n\n(An earlier attempt to answer this message was cut short by a platform restart before it replied. Answer it now.${toolSentence})`;
 }
 
 /** Posted instead of an error when the pod shut down before the turn finished. */

@@ -19,7 +19,7 @@ const INCREMENTAL_SAFETY_BUFFER_MS = 5 * 60 * 1000;
  * crash) is continued instead of either skipping groups it never reached or
  * starting over.
  */
-export interface GroupedPassCheckpoint {
+interface GroupedPassCheckpoint {
   lastSyncedAt?: string;
   /** When the in-flight pass began; becomes `lastSyncedAt` once it finishes. */
   passStartedAt?: string;

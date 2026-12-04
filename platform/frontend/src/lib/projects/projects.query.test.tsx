@@ -5,10 +5,10 @@ import type { ReactNode } from "react";
 import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { handleApiError } from "@/lib/utils/api";
-import { useRestoreProject } from "./projects.query";
+import { usePinProject, useRestoreProject } from "./projects.query";
 
 // The module destructures the SDK at import time, so every name it takes has
-// to exist on the mock even though only `restoreProject` is exercised here.
+// to exist on the mock even though only a few are exercised here.
 vi.mock("@archestra/shared", async () => {
   const actual =
     await vi.importActual<typeof import("@archestra/shared")>(
@@ -55,6 +55,8 @@ const createWrapper = () => {
 };
 
 const mockedRestore = vi.mocked(archestraApiSdk.restoreProject);
+const mockedPin = vi.mocked(archestraApiSdk.pinProject);
+const mockedUnpin = vi.mocked(archestraApiSdk.unpinProject);
 
 describe("useRestoreProject", () => {
   beforeEach(() => {
@@ -103,5 +105,51 @@ describe("useRestoreProject", () => {
       expect(handleApiError).toHaveBeenCalled();
     });
     expect(toast.error).not.toHaveBeenCalled();
+  });
+});
+
+describe("usePinProject", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("confirms a pin and an unpin", async () => {
+    mockedPin.mockResolvedValue({ data: {}, error: undefined } as Awaited<
+      ReturnType<typeof archestraApiSdk.pinProject>
+    >);
+    mockedUnpin.mockResolvedValue({ data: {}, error: undefined } as Awaited<
+      ReturnType<typeof archestraApiSdk.unpinProject>
+    >);
+
+    const { result } = renderHook(() => usePinProject(), {
+      wrapper: createWrapper(),
+    });
+
+    result.current.mutate({ id: "project-1", pinned: true });
+    await waitFor(() => {
+      expect(toast.success).toHaveBeenCalledWith("Project pinned");
+    });
+
+    result.current.mutate({ id: "project-1", pinned: false });
+    await waitFor(() => {
+      expect(toast.success).toHaveBeenCalledWith("Project unpinned");
+    });
+  });
+
+  it("does not confirm a pin that failed", async () => {
+    mockedPin.mockResolvedValue({
+      data: undefined,
+      error: { message: "Project not found", type: "api_not_found_error" },
+    } as unknown as Awaited<ReturnType<typeof archestraApiSdk.pinProject>>);
+
+    const { result } = renderHook(() => usePinProject(), {
+      wrapper: createWrapper(),
+    });
+    result.current.mutate({ id: "project-1", pinned: true });
+
+    await waitFor(() => {
+      expect(handleApiError).toHaveBeenCalled();
+    });
+    expect(toast.success).not.toHaveBeenCalled();
   });
 });

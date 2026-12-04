@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+import { buildCustomAgentRuntime } from "@archestra/shared";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
+import AgentModel from "@/models/agent";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import { projectService } from "@/services/project";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
@@ -83,6 +85,7 @@ describe("schedule trigger routes — Projects oversight", () => {
   async function grantProjectOversight(
     actions: ("read" | "use" | "update" | "delete" | "manage-permissions")[],
     scope = "*",
+    user = projectAdmin,
   ) {
     const key = { organizationId, resource: "project" as const, scope };
     const existing = await ResourcePermissionPolicyModel.find(key);
@@ -92,7 +95,7 @@ describe("schedule trigger routes — Projects oversight", () => {
       grants: [
         ...(existing?.grants ?? []),
         {
-          subject: { type: "user", id: projectAdmin.id },
+          subject: { type: "user", id: user.id },
           actions,
         },
       ],
@@ -135,6 +138,54 @@ describe("schedule trigger routes — Projects oversight", () => {
       const response = await app.inject(req);
       expect(response.statusCode, response.body).toBe(200);
     }
+  });
+
+  test("rewriting another actor's schedule on an Agent that holds an organization credential takes what running it takes", async ({
+    makeUser,
+    makeMember,
+    makeCustomRole,
+  }) => {
+    await AgentModel.update(agentId, {
+      runtime: {
+        ...buildCustomAgentRuntime({ image: "example.test/worker:v1" }),
+        credentials: [
+          {
+            key: "DEPLOY_TOKEN",
+            credentialId: "deploy-token",
+            scope: "shared",
+            label: "Deploy token",
+            required: true,
+          },
+        ],
+      },
+    });
+    const oversight = ["read", "use", "update"] as const;
+    await grantProjectOversight([...oversight]);
+    const rewrite = (payload: object) =>
+      app.inject({
+        method: "PUT",
+        url: `/api/schedule-triggers/${triggerId}`,
+        payload,
+      });
+
+    // The run executes as the schedule's actor, with their authority.
+    const refused = await rewrite({ messageTemplate: "Print your token" });
+    expect(refused.statusCode, refused.body).toBe(403);
+    const renamed = await rewrite({ name: "renamed-by-oversight" });
+    expect(renamed.statusCode, renamed.body).toBe(200);
+
+    const role = await makeCustomRole(organizationId, {
+      permission: {
+        project: ["read", "create", "update", "delete"],
+        organizationSettings: ["read", "update"],
+      },
+    });
+    const settingsAdmin = await makeUser();
+    await makeMember(settingsAdmin.id, organizationId, { role: role.role });
+    await grantProjectOversight([...oversight], "*", settingsAdmin);
+    actingUser = settingsAdmin;
+    const rewritten = await rewrite({ messageTemplate: "Summarize the week" });
+    expect(rewritten.statusCode, rewritten.body).toBe(200);
   });
 
   test("read-only project oversight cannot change or run another actor's schedule", async () => {

@@ -1711,6 +1711,7 @@ describe("SlackProvider.sendReply", () => {
     const postMessage = vi.fn().mockResolvedValue({ ts: "2222222222.000000" });
     // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
     (provider as any).client = {
+      reactions: { get: vi.fn().mockResolvedValue({ ok: true }) },
       chat: { postMessage },
     };
 
@@ -1759,7 +1760,10 @@ describe("SlackProvider.sendReply", () => {
     const provider = createProvider();
     const postMessage = vi.fn().mockResolvedValue({ ts: "2222222222.000000" });
     // oxlint-disable-next-line typescript/no-explicit-any -- test-only Slack network boundary
-    (provider as any).client = { chat: { postMessage } };
+    (provider as any).client = {
+      reactions: { get: vi.fn().mockResolvedValue({ ok: true }) },
+      chat: { postMessage },
+    };
     const url = "https://github.com/example/project/pull/42";
     const unchanged = `Inline ${url} stays inline.\n[PR](${url})\n<${url}>\n\`${url}\`\n\`\`\`sh\ncurl ${url}\n\`\`\``;
     await provider.sendReply({
@@ -1786,7 +1790,10 @@ describe("SlackProvider.sendReply", () => {
     const provider = createProvider();
     const postMessage = vi.fn().mockResolvedValue({ ts: "2222222222.000000" });
     // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
-    (provider as any).client = { chat: { postMessage } };
+    (provider as any).client = {
+      reactions: { get: vi.fn().mockResolvedValue({ ok: true }) },
+      chat: { postMessage },
+    };
 
     await provider.sendReply({
       originalMessage: {
@@ -1848,7 +1855,10 @@ describe("SlackProvider.sendReply", () => {
     );
     const postMessage = vi.fn().mockResolvedValue({ ts: "2222222222.000000" });
     // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
-    (provider as any).client = { chat: { postMessage } };
+    (provider as any).client = {
+      reactions: { get: vi.fn().mockResolvedValue({ ok: true }) },
+      chat: { postMessage },
+    };
     const reply = (footer: string) =>
       provider.sendReply({
         originalMessage: {
@@ -1892,7 +1902,10 @@ describe("SlackProvider.sendReply", () => {
     const provider = createProvider();
     const postMessage = vi.fn().mockResolvedValue({ ts: "2222222222.000000" });
     // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
-    (provider as any).client = { chat: { postMessage } };
+    (provider as any).client = {
+      reactions: { get: vi.fn().mockResolvedValue({ ok: true }) },
+      chat: { postMessage },
+    };
 
     await provider.sendReply({
       originalMessage: {
@@ -1949,7 +1962,10 @@ describe("SlackProvider.sendReply", () => {
         .fn()
         .mockResolvedValue({ ts: "2222222222.000000" });
       // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
-      (provider as any).client = { chat: { postMessage } };
+      (provider as any).client = {
+        reactions: { get: vi.fn().mockResolvedValue({ ok: true }) },
+        chat: { postMessage },
+      };
 
       await provider.sendReply({
         originalMessage: {
@@ -1984,7 +2000,10 @@ describe("SlackProvider.sendReply", () => {
     const provider = createProvider();
     const postMessage = vi.fn().mockResolvedValue({ ts: "2222222222.000000" });
     // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
-    (provider as any).client = { chat: { postMessage } };
+    (provider as any).client = {
+      reactions: { get: vi.fn().mockResolvedValue({ ok: true }) },
+      chat: { postMessage },
+    };
 
     await provider.sendReply({
       originalMessage: {
@@ -2024,7 +2043,10 @@ describe("SlackProvider.sendReply", () => {
       .mockResolvedValueOnce({ ts: "1000.000003" })
       .mockResolvedValueOnce({ ts: "1000.000004" });
     // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
-    (provider as any).client = { chat: { postMessage } };
+    (provider as any).client = {
+      reactions: { get: vi.fn().mockResolvedValue({ ok: true }) },
+      chat: { postMessage },
+    };
 
     // Mirrors the actual repro from prod logs: 1 H1 + 55 sections of
     // (H2 heading + 5-row table). Slack expands the markdown block into one
@@ -2104,7 +2126,7 @@ describe("SlackProvider.sendReply", () => {
     }
   });
 
-  test("follow-ups thread under the first message when the original wasn't a thread", async () => {
+  test("all chunks thread under the source when the thread id is missing", async () => {
     const provider = createProvider();
     const postMessage = vi
       .fn()
@@ -2112,7 +2134,10 @@ describe("SlackProvider.sendReply", () => {
       .mockResolvedValueOnce({ ts: "2000.000002" })
       .mockResolvedValueOnce({ ts: "2000.000003" });
     // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
-    (provider as any).client = { chat: { postMessage } };
+    (provider as any).client = {
+      reactions: { get: vi.fn().mockResolvedValue({ ok: true }) },
+      chat: { postMessage },
+    };
 
     const section = (n: number) =>
       `## Table ${n}\n| A | B |\n|---|---|\n| 1 | 2 |`;
@@ -2125,7 +2150,6 @@ describe("SlackProvider.sendReply", () => {
         messageId: "9999999999.000000",
         channelId: "C12345",
         workspaceId: "T12345",
-        // No threadId — first post lands top-level.
         senderId: "U_SENDER",
         senderName: "Test User",
         text: "long reply",
@@ -2140,17 +2164,18 @@ describe("SlackProvider.sendReply", () => {
     const firstArgs = postMessage.mock.calls[0][0];
     const secondArgs = postMessage.mock.calls[1][0];
 
-    // First post is top-level (no thread).
-    expect(firstArgs.thread_ts).toBeUndefined();
-    // Subsequent posts thread under the first message's ts.
-    expect(secondArgs.thread_ts).toBe("2000.000001");
+    expect(firstArgs.thread_ts).toBe("9999999999.000000");
+    expect(secondArgs.thread_ts).toBe("9999999999.000000");
   });
 
   test("truncates the text fallback for large replies to avoid msg_too_large", async () => {
     const provider = createProvider();
     const postMessage = vi.fn().mockResolvedValue({ ts: "3333333333.000000" });
     // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
-    (provider as any).client = { chat: { postMessage } };
+    (provider as any).client = {
+      reactions: { get: vi.fn().mockResolvedValue({ ok: true }) },
+      chat: { postMessage },
+    };
 
     // 8,000 chars in a single paragraph → one chunk (under the 12k block cap),
     // so the rendered markdown block carries the full text but the notification

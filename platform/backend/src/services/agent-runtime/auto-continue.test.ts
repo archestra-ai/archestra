@@ -5,7 +5,7 @@ import { ResourcePermissions } from "@/services/resource-permissions";
 import type { AgentRunRecord } from "@/types";
 import type { AgentWorkspace } from "@/types/agent-workspace";
 import {
-  AUTO_CONTINUE_MESSAGE,
+  autoContinueMessage,
   continueInterruptedTurn,
   INTERRUPTION_WINDOW_MS,
   MAX_INTERRUPTED_TURNS,
@@ -68,7 +68,7 @@ describe("continueInterruptedTurn", () => {
     expect(startDetachedAgentTask).toHaveBeenCalledWith({
       actor: { kind: "user", id: "user-1", organizationId: "org-1" },
       agentId: RUN.agentId,
-      message: AUTO_CONTINUE_MESSAGE,
+      message: autoContinueMessage(),
       systemParams: {
         resumeFromTaskId: RUN.taskId,
         completionTarget: undefined,

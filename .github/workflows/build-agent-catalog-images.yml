@@ -158,7 +158,9 @@ jobs:
     needs: [affected-agent-images]
     if: ${{ inputs.version == '' && needs.affected-agent-images.outputs.images != '[]' }}
     # Spot runners except for releases: a reusable workflow sees its caller in github.workflow_ref.
-    runs-on: ${{ matrix.arch == 'arm64' && (vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && (!contains(github.workflow_ref, '/release-please.yml@') && 'archestra-gce-32core-arm-spot' || 'archestra-gce-32core-arm') || 'ubuntu-24.04-arm-32core') || (vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && (!contains(github.workflow_ref, '/release-please.yml@') && 'archestra-gce-16core-spot' || 'archestra-gce-16core') || 'ubuntu-24.04-16core') }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
+    # arm64 validation builds used 2-13% of 32 cores (2026-12-04), so they get 8
+    # (16 for releases, the smallest arm64 pool without Spot).
+    runs-on: ${{ matrix.arch == 'arm64' && (vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && (!contains(github.workflow_ref, '/release-please.yml@') && 'archestra-gce-8core-arm-spot' || 'archestra-gce-16core-arm') || 'ubuntu-24.04-arm-32core') || (vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && (!contains(github.workflow_ref, '/release-please.yml@') && 'archestra-gce-16core-spot' || 'archestra-gce-16core') || 'ubuntu-24.04-16core') }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
     timeout-minutes: 45
     permissions:
       contents: read # Required to checkout the repository and build the image.

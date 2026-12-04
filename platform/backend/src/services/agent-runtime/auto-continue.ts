@@ -39,16 +39,16 @@ export const INTERRUPTION_WINDOW_MS = 60 * 60 * 1000;
 const MIN_REMAINING_RETENTION_MS = 10 * 60 * 1000;
 
 /**
- * What the continued turn is told. The deployment's app name is read at call
- * time so white-labeled deployments name themselves.
+ * The follow-up turn's message, naming this deployment.
  * @internal exported for tests
  */
-export const autoContinueMessage = () =>
-  [
+export function autoContinueMessage(): string {
+  return [
     `${archestraMcpBranding.appName}: your previous turn was interrupted because the machine running this session went away (for example, a cloud node was reclaimed). Neither you nor the user stopped it.`,
     "Your files and this conversation are intact, but the command or tool call that was running when it stopped may or may not have finished.",
     "Check the current state of your work (files, git status, anything you were starting or creating), then continue the original task from where it stopped. Do not repeat side effects that already happened.",
   ].join("\n\n");
+}
 
 /** Whether a failure is a lost pod that the platform continues by itself. */
 export function continuesAfterInterruption(failure: unknown): boolean {

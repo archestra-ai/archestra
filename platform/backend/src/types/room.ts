@@ -20,7 +20,12 @@ export const RoomSchema = RoomSettingsSchema.extend({
 export const RoomListSchema = z.object({
   /** Who the caller is here, so a machine learns its own name. */
   me: z.object({ userName: z.string(), email: z.string() }),
-  rooms: z.array(RoomSchema),
+  rooms: z.array(
+    RoomSchema.extend({
+      /** The names of the room's members, so a machine can address them. */
+      members: z.array(z.string()),
+    }),
+  ),
 });
 
 export const CreateRoomBodySchema = RoomSettingsSchema.partial().extend({

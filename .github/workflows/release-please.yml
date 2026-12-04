@@ -105,7 +105,7 @@ jobs:
     name: Create releases for merged release PRs
     needs: release-policy
     permissions: {} # The shared workflow writes with the release App token only.
-    uses: archestra-ai/.github/.github/workflows/release-please.yml@f25ce262a4bbb0a43ee907bcd2b0769829972057 # v1.32.1
+    uses: archestra-ai/.github/.github/workflows/release-please.yml@5d582b118a90dd135c286054def7f961a90aadf8 # v1.45.6
     with:
       target-branch: ${{ github.ref_name }}
       skip-github-pull-request: true
@@ -147,7 +147,7 @@ jobs:
 
       - name: Generate a token
         id: generate-token
-        uses: archestra-ai/.github/actions/github-app-token@v1.32.0
+        uses: archestra-ai/.github/actions/github-app-token@v1.45.6
         with:
           # Read scanned queue artifacts from other runs.
           permission-actions: read
@@ -167,7 +167,7 @@ jobs:
       - name: Generate a publisher token
         if: ${{ !inputs.handoff-fixture }}
         id: publisher-token
-        uses: archestra-ai/.github/actions/github-app-token@v1.32.0
+        uses: archestra-ai/.github/actions/github-app-token@v1.45.6
         with:
           owner: archestra-ai
           repositories: release-publisher
@@ -375,7 +375,7 @@ jobs:
 
       - name: Generate a token
         id: generate-token
-        uses: archestra-ai/.github/actions/github-app-token@v1.32.0
+        uses: archestra-ai/.github/actions/github-app-token@v1.45.6
         with:
           # Read scanned queue artifacts from other runs.
           permission-actions: read
@@ -394,7 +394,7 @@ jobs:
       # sha256 the scan run's GitHub artifacts record.
       - name: Authenticate to the release candidate store
         id: candidate-store
-        uses: archestra-ai/.github/actions/google-auth@v1.32.0
+        uses: archestra-ai/.github/actions/google-auth@v1.45.6
         with:
           service_account: ci-release-candidates-reader@friendly-path-465518-r6.iam.gserviceaccount.com
           workload_identity_provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
@@ -416,7 +416,7 @@ jobs:
     needs: [release-policy, release-please]
     if: ${{ !inputs.handoff-fixture && needs.release-policy.outputs.create_pr == 'true' }}
     permissions: {} # The shared workflow writes with the release App token only.
-    uses: archestra-ai/.github/.github/workflows/release-please.yml@f25ce262a4bbb0a43ee907bcd2b0769829972057 # v1.32.1
+    uses: archestra-ai/.github/.github/workflows/release-please.yml@5d582b118a90dd135c286054def7f961a90aadf8 # v1.45.6
     with:
       target-branch: ${{ github.ref_name }}
       skip-github-release: true
@@ -653,7 +653,7 @@ jobs:
 
       - name: Generate a release token
         id: release-token
-        uses: archestra-ai/.github/actions/github-app-token@v1.32.0
+        uses: archestra-ai/.github/actions/github-app-token@v1.45.6
         with:
           # Draft releases are listed only with push access.
           permission-contents: write
@@ -759,7 +759,7 @@ jobs:
     permissions:
       id-token: write # Sign the build provenance attestation.
       attestations: write # Store the build provenance attestation.
-    uses: archestra-ai/.github/.github/workflows/attest-provenance.yml@6a057a74a0b093c79f29e74871de23f7b6712893 # v1.45.2
+    uses: archestra-ai/.github/.github/workflows/attest-provenance.yml@5d582b118a90dd135c286054def7f961a90aadf8 # v1.45.6
     with:
       subjects: ${{ needs.release-subjects.outputs.subjects }}
 
@@ -841,7 +841,7 @@ jobs:
       # The runner's skopeo cannot copy an index whose image has zstd layers
       # with its digest preserved.
       - name: Set up skopeo
-        uses: archestra-ai/.github/actions/setup-skopeo@v1.45.0
+        uses: archestra-ai/.github/actions/setup-skopeo@v1.45.6
 
       # Real release digests, already public, staged like a release stages them.
       - name: Stage the published images
@@ -902,7 +902,7 @@ jobs:
     permissions:
       id-token: write # Sign the build provenance attestation.
       attestations: write # Store the build provenance attestation.
-    uses: archestra-ai/.github/.github/workflows/attest-provenance.yml@6a057a74a0b093c79f29e74871de23f7b6712893 # v1.45.2
+    uses: archestra-ai/.github/.github/workflows/attest-provenance.yml@5d582b118a90dd135c286054def7f961a90aadf8 # v1.45.6
     with:
       subjects: ${{ needs.publisher-smoke.outputs.subjects }}
 

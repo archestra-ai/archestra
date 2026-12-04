@@ -151,7 +151,7 @@ jobs:
       # of this run, and the release relay refuses bytes with another digest.
       - name: Authenticate to the release candidate store
         id: candidate-store
-        uses: archestra-ai/.github/actions/google-auth@v1.32.0
+        uses: archestra-ai/.github/actions/google-auth@v1.45.6
         with:
           service_account: ci-build-cache@friendly-path-465518-r6.iam.gserviceaccount.com
           workload_identity_provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
@@ -232,7 +232,7 @@ jobs:
     permissions:
       id-token: write # Sign the build provenance.
       attestations: write # Store the build provenance.
-    uses: archestra-ai/.github/.github/workflows/attest-provenance.yml@6a057a74a0b093c79f29e74871de23f7b6712893 # v1.45.2
+    uses: archestra-ai/.github/.github/workflows/attest-provenance.yml@5d582b118a90dd135c286054def7f961a90aadf8 # v1.45.6
     with:
       subjects: ${{ needs.release-image-security.outputs.subjects }}
 

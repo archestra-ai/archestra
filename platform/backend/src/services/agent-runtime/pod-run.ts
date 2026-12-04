@@ -48,6 +48,10 @@ import type {
 import { type AgentRunLimits, ApiError, OWN_ACCOUNT_ONLY } from "@/types";
 import { trackBackgroundWork } from "@/utils/background-work";
 import {
+  continueInterruptedTurn,
+  continuesAfterInterruption,
+} from "./auto-continue";
+import {
   prepareAgentRuntimeBackendDriver,
   resolveAgentRuntimeBackendDriver,
 } from "./backends";
@@ -60,10 +64,6 @@ import {
   classifyAgentRunFailure,
   tagAgentRunFailure,
 } from "./run-failure";
-import {
-  continueInterruptedTurn,
-  continuesAfterInterruption,
-} from "./auto-continue";
 import { constructStableRunName } from "./runtime-contract";
 import {
   admitRuntimeSteer,

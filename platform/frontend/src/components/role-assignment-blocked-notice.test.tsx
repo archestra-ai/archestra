@@ -13,12 +13,14 @@ const details = {
       resource: "agent",
       scope: "00000000-0000-4000-8000-000000000001",
       name: "Support Triage",
+      trashed: false,
       missing: ["manage-permissions"],
     },
     {
       resource: "environment",
       scope: "00000000-0000-4000-8000-000000000002",
       name: "Production",
+      trashed: false,
       missing: ["use", "manage-permissions"],
     },
   ],
@@ -53,6 +55,21 @@ describe("RoleAssignmentBlockedNotice", () => {
     // Environments have no detail page, so the name is plain text.
     expect(screen.getByText("Production")).not.toHaveAttribute("href");
     expect(screen.getByText("and 1 more")).toBeInTheDocument();
+  });
+
+  it("names an item in the trash without linking to a page that is gone", () => {
+    renderNotice({
+      code: ROLE_ASSIGNMENT_BLOCKED_CODE,
+      message: "refused",
+      details: {
+        ...details,
+        total: 1,
+        items: [{ ...details.items[0], trashed: true }],
+      },
+    });
+
+    expect(screen.getByText("Support Triage (in trash)")).toBeInTheDocument();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 
   it("explains a refusal from the better-auth client", () => {

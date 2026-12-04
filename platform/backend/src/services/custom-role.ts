@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-import { type Permissions, PermissionsSchema } from "@archestra/shared";
+import {
+  OWNER_ROLE_NAME,
+  type Permissions,
+  PermissionsSchema,
+} from "@archestra/shared";
 import { z } from "zod";
 import { syncSystemRoleForRoleHolders } from "@/auth/system-role-sync";
 import { getPermissionsForUserContext } from "@/auth/utils";
@@ -257,6 +261,15 @@ async function assertRoleIdentifierIsFree(
     throw new ApiError(
       400,
       `"${roleIdentifier}" is a predefined role name and cannot be used for a custom role`,
+    );
+  }
+
+  // better-auth's legacy creator role means Admin for the members who still
+  // hold it; a custom role taking the name would redefine what they may do.
+  if (roleIdentifier === OWNER_ROLE_NAME) {
+    throw new ApiError(
+      400,
+      `"${roleIdentifier}" is a reserved role name and cannot be used for a custom role`,
     );
   }
 

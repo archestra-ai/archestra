@@ -1,5 +1,5 @@
 import type { ResourcePermissionGrant } from "@archestra/shared";
-import { DEFAULT_CREDENTIAL_GRANTS } from "@archestra/shared";
+import { defaultCredentialGrants } from "@archestra/shared";
 import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import db, { schema, withDbTransaction } from "@/database";
 import type {
@@ -86,7 +86,7 @@ export default class RuntimeCredentialDefinitionModel {
     organizationId: string;
     createdBy: string;
     definition: InsertRuntimeCredentialDefinition;
-    /** Explicit starting audience; omitted starts it with its creator. */
+    /** Explicit starting audience; omitted applies the default for its kind. */
     initialPermissionGrants?: ResourcePermissionGrant[];
   }): Promise<RuntimeCredentialDefinition> {
     // The access policy is written with the row it governs, so a failure
@@ -114,7 +114,8 @@ export default class RuntimeCredentialDefinitionModel {
         organizationId: created.organizationId,
         resource: "credential",
         scope: created.id,
-        grants: params.initialPermissionGrants ?? DEFAULT_CREDENTIAL_GRANTS,
+        grants:
+          params.initialPermissionGrants ?? defaultCredentialGrants(created),
         authorId: CreatedByModel.id(created, created.createdBy) ?? null,
       });
       // SPDX-SnippetEnd

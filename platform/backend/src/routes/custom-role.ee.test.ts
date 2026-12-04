@@ -617,6 +617,22 @@ describe("custom role routes", () => {
     expect(response.json().error.message).toContain("already taken");
   });
 
+  test("POST /api/roles rejects better-auth's legacy owner name, which means Admin to members who hold it", async () => {
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/roles",
+      payload: {
+        name: "Owner",
+        permission: { agent: ["read"] },
+      },
+    });
+
+    expect(response.statusCode, response.body).toBe(400);
+    expect(
+      await OrganizationRoleModel.getByIdentifier("owner", organizationId),
+    ).toBeNull();
+  });
+
   test("POST /api/roles rejects a reserved predefined name", async () => {
     const response = await app.inject({
       method: "POST",

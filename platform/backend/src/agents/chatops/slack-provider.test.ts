@@ -1559,6 +1559,7 @@ describe("SlackProvider.parseWebhookNotification — thread mute controls", () =
       Object.assign(provider, {
         client: {
           apiCall: vi.fn().mockResolvedValue({}),
+          reactions: { get: vi.fn().mockResolvedValue({ ok: true }) },
           chat: { postMessage },
         },
       });

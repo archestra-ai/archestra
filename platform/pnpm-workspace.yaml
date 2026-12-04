@@ -77,8 +77,9 @@ overrides:
   # CVE-2026-54466 (GHSA-xv26-6w52-cph6, message corruption via protocol
   # length-header abuse) fixed in 0.7.5, the package's latest release.
   # CVE-2026-140001 to CVE-2026-140005 (HIGH, uncontrolled resource
-  # consumption) are fixed by 0.8.1.
-  websocket-driver: 0.8.1
+  # consumption) are fixed by 0.8.1. CVE-2026-140000 (GHSA-j7r2-xppq-m353,
+  # HIGH, fragment slices pinning TCP reads in memory) is fixed by 0.8.2.
+  websocket-driver: 0.8.2
   # Nothing here uses Next.js. better-auth names it as an optional peer, and
   # pnpm would install it for that alone: about 300 MB with its compiler
   # binary. `-` leaves it out of the dependency graph.
@@ -95,9 +96,10 @@ overrides:
   body-parser: '>=2.4.0 <3'
   # GHSA-cmwh-pvxp-8882 (fixed 3.4.11), GHSA-c2j3-45gr-mqc4 (fixed 3.4.12),
   # GHSA-p98j-92pf-mc4p and GHSA-6688-9rhm-gjv2 (IN_PLACE XSS, fixed 3.4.16),
-  # GHSA-cg2g-xh64-v4q7 and GHSA-mrv2-3pqr-j5jr (fixed 3.4.17).
+  # GHSA-cg2g-xh64-v4q7 and GHSA-mrv2-3pqr-j5jr (fixed 3.4.17),
+  # CVE-2026-144292 / GHSA-hrxw-jjj6-2g2j (SAFE_FOR_TEMPLATES bypass, fixed 3.5.0).
   # One range for every consumer keeps dompurify deduped to one version.
-  dompurify: '>=3.4.17 <4'
+  dompurify: '>=3.5.0 <4'
   glob: 11.1.0
   # GHSA-gv7w-rqvm-qjhr (esbuild "Untrusted Search Path", HIGH) fixed in 0.28.1.
   esbuild: '>=0.28.1'
@@ -354,6 +356,9 @@ minimumReleaseAgeExclude:
   # CVE-2026-140001 to CVE-2026-140005: exact urgent fix published 2026-11-26 17:29:02 UTC.
   # Remove after 2026-12-03 17:29:02 UTC when the 7-day window clears.
   - websocket-driver@0.8.1
+  # CVE-2026-140000: exact urgent fix published 2026-11-28 17:13:32 UTC.
+  # Remove after 2026-12-05 17:13:32 UTC when the 7-day window clears.
+  - websocket-driver@0.8.2
 # OpenTelemetry instrumentation requires these packages hoisted to root.
 # @hookform/resolvers/zod statically imports `zod/v4/core` but does not declare
 # zod as a peer dependency, so hoist zod to the root node_modules.

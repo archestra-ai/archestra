@@ -62,6 +62,13 @@ export function buildConsultColumns(maxMs: number): ColumnDef<ConsultView>[] {
   ];
 }
 
+/** How a consult reached its external: the `archestra` backend is this deployment, so it carries its own name. */
+export function backendLabel(backend: string, appName: string) {
+  return backend === "archestra"
+    ? appName
+    : (BACKEND_LABEL[backend] ?? backend);
+}
+
 // ============================================================================
 // Internal helpers
 // ============================================================================
@@ -71,11 +78,7 @@ function ServiceCell({ view }: { view: ConsultView }) {
   const tone = toneOf(consult.outcome);
   const role = consult.role.replaceAll("_", " ");
   const appName = useAppName();
-  // The `archestra` backend is this deployment, so it carries its own name.
-  const backend =
-    consult.backend === "archestra"
-      ? appName
-      : (BACKEND_LABEL[consult.backend] ?? consult.backend);
+  const backend = backendLabel(consult.backend, appName);
   return (
     <div className="relative flex min-w-0 items-center gap-3">
       {tone === "fail" ? (

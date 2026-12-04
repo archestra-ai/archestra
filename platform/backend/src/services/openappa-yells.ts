@@ -143,7 +143,9 @@ async function present<
   const byYell = new Map(
     conversations.map(({ yellId, ...conversation }) => [yellId, conversation]),
   );
-  const byAgent = new Map(agents.map(({ id, name }) => [id, { id, name }]));
+  const byAgent = new Map(
+    agents.map(({ id, name, agentType }) => [id, { id, name, agentType }]),
+  );
   return withCaller.map((row) => ({
     ...row,
     agent: row.agentId ? (byAgent.get(row.agentId) ?? null) : null,

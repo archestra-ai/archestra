@@ -1119,6 +1119,7 @@ export const RouteId = {
   UpdateOpenAppaYell: "updateOpenAppaYell",
   GetOpenappaExternalConsults: "getOpenappaExternalConsults",
   GetOpenappaGuardrailEvents: "getOpenappaGuardrailEvents",
+  GetOpenappaExternalConsultSources: "getOpenappaExternalConsultSources",
   GetOpenappaExternalConsult: "getOpenappaExternalConsult",
   GetOpenappaLabelChanges: "getOpenappaLabelChanges",
   GetOpenappaCoverageEntities: "getOpenappaCoverageEntities",

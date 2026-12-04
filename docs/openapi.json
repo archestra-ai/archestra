@@ -495912,6 +495912,16 @@
           },
           {
             "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "query",
+            "name": "externalName",
+            "required": false,
+            "description": "Only consults of this external; leaves yells out"
+          },
+          {
+            "schema": {
               "default": "all",
               "type": "string",
               "enum": [
@@ -496242,11 +496252,21 @@
                                       },
                                       "name": {
                                         "type": "string"
+                                      },
+                                      "agentType": {
+                                        "type": "string",
+                                        "enum": [
+                                          "profile",
+                                          "mcp_gateway",
+                                          "llm_proxy",
+                                          "agent"
+                                        ]
                                       }
                                     },
                                     "required": [
                                       "id",
-                                      "name"
+                                      "name",
+                                      "agentType"
                                     ],
                                     "additionalProperties": false
                                   },
@@ -496618,6 +496638,314 @@
         "x-required-permissions": {
           "kind": "static",
           "note": "`guardrailsLog:read` returns the consults and yells of the caller's sessions. `guardrailsLog:admin` includes every session in the active organization.",
+          "permissions": [
+            "guardrailsLog:read"
+          ]
+        }
+      }
+    },
+    "/api/openappa/external-consult-sources": {
+      "get": {
+        "operationId": "getOpenappaExternalConsultSources",
+        "tags": [
+          "OpenAPPA"
+        ],
+        "description": "The externals Guardrails consulted in the active organization, by name, each with the role and backend it was asked in: the choices of the Guardrails log's source filter. [`guardrailsLog:read`](/docs/reference/permissions#guardrailsLog:read) returns those of the caller's own sessions; [`guardrailsLog:admin`](/docs/reference/permissions#guardrailsLog:admin) those of every session.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`guardrailsLog:read`](/docs/reference/permissions#guardrailsLog:read): View the Guardrails consults and yells of your own sessions, and resolve those yells\n\n[`guardrailsLog:read`](/docs/reference/permissions#guardrailsLog:read) returns the services consulted in the caller's sessions. [`guardrailsLog:admin`](/docs/reference/permissions#guardrailsLog:admin) includes every session in the active organization.",
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "externalName": {
+                            "type": "string"
+                          },
+                          "role": {
+                            "type": "string",
+                            "enum": [
+                              "authority",
+                              "sanitizer",
+                              "annotator",
+                              "audience_source",
+                              "input",
+                              "context_provider"
+                            ]
+                          },
+                          "backend": {
+                            "type": "string",
+                            "enum": [
+                              "url",
+                              "command",
+                              "module",
+                              "llm",
+                              "jev",
+                              "claude_code",
+                              "hitl",
+                              "archestra",
+                              "stock"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "externalName",
+                          "role",
+                          "backend"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_validation_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authentication_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authorization_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_not_found_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_conflict_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_internal_server_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "x-required-permissions": {
+          "kind": "static",
+          "note": "`guardrailsLog:read` returns the services consulted in the caller's sessions. `guardrailsLog:admin` includes every session in the active organization.",
           "permissions": [
             "guardrailsLog:read"
           ]
@@ -509154,11 +509482,21 @@
                               },
                               "name": {
                                 "type": "string"
+                              },
+                              "agentType": {
+                                "type": "string",
+                                "enum": [
+                                  "profile",
+                                  "mcp_gateway",
+                                  "llm_proxy",
+                                  "agent"
+                                ]
                               }
                             },
                             "required": [
                               "id",
-                              "name"
+                              "name",
+                              "agentType"
                             ],
                             "additionalProperties": false
                           },
@@ -509937,11 +510275,21 @@
                         },
                         "name": {
                           "type": "string"
+                        },
+                        "agentType": {
+                          "type": "string",
+                          "enum": [
+                            "profile",
+                            "mcp_gateway",
+                            "llm_proxy",
+                            "agent"
+                          ]
                         }
                       },
                       "required": [
                         "id",
-                        "name"
+                        "name",
+                        "agentType"
                       ],
                       "additionalProperties": false
                     },
@@ -510432,11 +510780,21 @@
                         },
                         "name": {
                           "type": "string"
+                        },
+                        "agentType": {
+                          "type": "string",
+                          "enum": [
+                            "profile",
+                            "mcp_gateway",
+                            "llm_proxy",
+                            "agent"
+                          ]
                         }
                       },
                       "required": [
                         "id",
-                        "name"
+                        "name",
+                        "agentType"
                       ],
                       "additionalProperties": false
                     },

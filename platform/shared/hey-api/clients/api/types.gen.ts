@@ -127473,6 +127473,10 @@ export type GetOpenappaGuardrailEventsData = {
          */
         outcome?: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'timeout' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
         /**
+         * Only consults of this external; leaves yells out
+         */
+        externalName?: string;
+        /**
          * Only yells in this state; leaves consults out unless `all`
          */
         yellStatus?: 'all' | 'unresolved' | 'resolved';
@@ -127610,6 +127614,7 @@ export type GetOpenappaGuardrailEventsResponses = {
                 agent: {
                     id: string;
                     name: string;
+                    agentType: 'profile' | 'mcp_gateway' | 'llm_proxy' | 'agent';
                 } | null;
                 callerApp: {
                     id: string;
@@ -127635,6 +127640,96 @@ export type GetOpenappaGuardrailEventsResponses = {
 };
 
 export type GetOpenappaGuardrailEventsResponse = GetOpenappaGuardrailEventsResponses[keyof GetOpenappaGuardrailEventsResponses];
+
+export type GetOpenappaExternalConsultSourcesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/openappa/external-consult-sources';
+};
+
+export type GetOpenappaExternalConsultSourcesErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GetOpenappaExternalConsultSourcesError = GetOpenappaExternalConsultSourcesErrors[keyof GetOpenappaExternalConsultSourcesErrors];
+
+export type GetOpenappaExternalConsultSourcesResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        data: Array<{
+            externalName: string;
+            role: 'authority' | 'sanitizer' | 'annotator' | 'audience_source' | 'input' | 'context_provider';
+            backend: 'url' | 'command' | 'module' | 'llm' | 'jev' | 'claude_code' | 'hitl' | 'archestra' | 'stock';
+        }>;
+    };
+};
+
+export type GetOpenappaExternalConsultSourcesResponse = GetOpenappaExternalConsultSourcesResponses[keyof GetOpenappaExternalConsultSourcesResponses];
 
 export type GetOpenappaExternalConsultsData = {
     body?: never;
@@ -131094,6 +131189,7 @@ export type GetOpenAppaYellsResponses = {
             agent: {
                 id: string;
                 name: string;
+                agentType: 'profile' | 'mcp_gateway' | 'llm_proxy' | 'agent';
             } | null;
             callerApp: {
                 id: string;
@@ -131314,6 +131410,7 @@ export type GetOpenAppaYellResponses = {
         agent: {
             id: string;
             name: string;
+            agentType: 'profile' | 'mcp_gateway' | 'llm_proxy' | 'agent';
         } | null;
         callerApp: {
             id: string;
@@ -131443,6 +131540,7 @@ export type UpdateOpenAppaYellResponses = {
         agent: {
             id: string;
             name: string;
+            agentType: 'profile' | 'mcp_gateway' | 'llm_proxy' | 'agent';
         } | null;
         callerApp: {
             id: string;

@@ -12,11 +12,8 @@ import type {
   PermissionSyncParams,
 } from "@/types";
 import { GitlabConfigSchema } from "@/types";
-import {
-  BaseConnector,
-  buildCheckpoint,
-  extractErrorMessage,
-} from "../base-connector";
+import { BaseConnector, extractErrorMessage } from "../base-connector";
+import { type GroupedPassBatch, runGroupedPass } from "../grouped-pass";
 import { ConnectorIdentityCache } from "../identity-cache";
 
 const BATCH_SIZE = 50;
@@ -187,43 +184,58 @@ export class GitlabConnector extends BaseConnector {
       "Starting sync",
     );
 
-    for (let projIdx = 0; projIdx < projects.length; projIdx++) {
-      const project = projects[projIdx];
-      const isLastProject = projIdx === projects.length - 1;
-      const hasMarkdown = parsed.includeMarkdownFiles === true;
-
-      if (parsed.includeIssues !== false) {
-        yield* this.syncProjectIssues({
-          client,
-          config: parsed,
-          project,
-          checkpoint,
-          isLastGroup:
-            isLastProject &&
-            parsed.includeMergeRequests === false &&
-            !hasMarkdown,
-        });
-      }
-
-      if (parsed.includeMergeRequests !== false) {
-        yield* this.syncProjectMergeRequests({
-          client,
-          config: parsed,
-          project,
-          checkpoint,
-          isLastGroup: isLastProject && !hasMarkdown,
-        });
-      }
-
-      if (hasMarkdown) {
-        yield* this.syncProjectMarkdownFiles({
-          client,
-          project,
-          checkpoint,
-          isLastGroup: isLastProject,
-        });
+    const groups: {
+      key: string;
+      project: GitlabProject;
+      kind: "issues" | "merge_requests" | "markdown";
+    }[] = [];
+    for (const project of projects) {
+      const kinds = [
+        ...(parsed.includeIssues !== false ? (["issues"] as const) : []),
+        ...(parsed.includeMergeRequests !== false
+          ? (["merge_requests"] as const)
+          : []),
+        ...(parsed.includeMarkdownFiles === true
+          ? (["markdown"] as const)
+          : []),
+      ];
+      for (const kind of kinds) {
+        groups.push({ key: `${project.id}:${kind}`, project, kind });
       }
     }
+    if (groups.length === 0) return;
+
+    // Every group is read from the same committed cursor, which only moves
+    // once all of them are ingested; see runGroupedPass.
+    yield* runGroupedPass({
+      type: "gitlab",
+      checkpoint,
+      groups,
+      syncGroup: ({ project, kind }, { updatedAfter }) => {
+        switch (kind) {
+          case "issues":
+            return this.syncProjectIssues({
+              client,
+              config: parsed,
+              project,
+              updatedAfter,
+            });
+          case "merge_requests":
+            return this.syncProjectMergeRequests({
+              client,
+              config: parsed,
+              project,
+              updatedAfter,
+            });
+          case "markdown":
+            return this.syncProjectMarkdownFiles({ client, project });
+        }
+      },
+      flush: () => ({
+        failures: this.flushFailures(),
+        skipped: this.flushSkipped(),
+      }),
+    });
   }
 
   // ===== Permission sync hooks =====
@@ -492,10 +504,10 @@ export class GitlabConnector extends BaseConnector {
     client: InstanceType<typeof Gitlab>;
     config: GitlabConfig;
     project: GitlabProject;
-    checkpoint: GitlabCheckpoint;
-    isLastGroup: boolean;
-  }): AsyncGenerator<ConnectorSyncBatch> {
-    const { client, config, project, checkpoint, isLastGroup } = params;
+    /** Lower bound on `updated_at`; GitLab lists ascending from it. */
+    updatedAfter: string | undefined;
+  }): AsyncGenerator<GroupedPassBatch> {
+    const { client, config, project, updatedAfter } = params;
     let page = 1;
     let pageHasMore = true;
 
@@ -520,9 +532,7 @@ export class GitlabConnector extends BaseConnector {
           page,
           sort: "asc",
           orderBy: "updated_at",
-          ...(checkpoint.lastSyncedAt
-            ? { updatedAfter: checkpoint.lastSyncedAt }
-            : {}),
+          ...(updatedAfter ? { updatedAfter } : {}),
         });
 
         const filtered = issues.filter(
@@ -550,22 +560,16 @@ export class GitlabConnector extends BaseConnector {
             project: project.pathWithNamespace,
             issueCount: issues.length,
             documentCount: documents.length,
-            hasMore: pageHasMore || !isLastGroup,
+            hasMore: pageHasMore,
           },
           "Issues batch fetched",
         );
 
-        const lastIssue =
-          filtered.length > 0 ? filtered[filtered.length - 1] : null;
         yield {
           documents,
           failures: this.flushFailures(),
-          checkpoint: buildCheckpoint({
-            type: "gitlab",
-            itemUpdatedAt: lastIssue?.updated_at,
-            previousLastSyncedAt: checkpoint.lastSyncedAt,
-          }),
-          hasMore: pageHasMore || !isLastGroup,
+          // The whole page was processed, including items filtered out above.
+          lastItemUpdatedAt: issues.at(-1)?.updated_at,
         };
       } catch (error) {
         this.log.error(
@@ -585,10 +589,10 @@ export class GitlabConnector extends BaseConnector {
     client: InstanceType<typeof Gitlab>;
     config: GitlabConfig;
     project: GitlabProject;
-    checkpoint: GitlabCheckpoint;
-    isLastGroup: boolean;
-  }): AsyncGenerator<ConnectorSyncBatch> {
-    const { client, config, project, checkpoint, isLastGroup } = params;
+    /** Lower bound on `updated_at`; GitLab lists ascending from it. */
+    updatedAfter: string | undefined;
+  }): AsyncGenerator<GroupedPassBatch> {
+    const { client, config, project, updatedAfter } = params;
     let page = 1;
     let pageHasMore = true;
 
@@ -613,9 +617,7 @@ export class GitlabConnector extends BaseConnector {
           page,
           sort: "asc",
           orderBy: "updated_at",
-          ...(checkpoint.lastSyncedAt
-            ? { updatedAfter: checkpoint.lastSyncedAt }
-            : {}),
+          ...(updatedAfter ? { updatedAfter } : {}),
         });
 
         const filtered = mergeRequests.filter(
@@ -643,22 +645,16 @@ export class GitlabConnector extends BaseConnector {
             project: project.pathWithNamespace,
             mrCount: mergeRequests.length,
             documentCount: documents.length,
-            hasMore: pageHasMore || !isLastGroup,
+            hasMore: pageHasMore,
           },
           "Merge requests batch fetched",
         );
 
-        const lastMr =
-          filtered.length > 0 ? filtered[filtered.length - 1] : null;
         yield {
           documents,
           failures: this.flushFailures(),
-          checkpoint: buildCheckpoint({
-            type: "gitlab",
-            itemUpdatedAt: lastMr?.updated_at,
-            previousLastSyncedAt: checkpoint.lastSyncedAt,
-          }),
-          hasMore: pageHasMore || !isLastGroup,
+          // The whole page was processed, including items filtered out above.
+          lastItemUpdatedAt: mergeRequests.at(-1)?.updated_at,
         };
       } catch (error) {
         this.log.error(
@@ -676,10 +672,8 @@ export class GitlabConnector extends BaseConnector {
   private async *syncProjectMarkdownFiles(params: {
     client: InstanceType<typeof Gitlab>;
     project: GitlabProject;
-    checkpoint: GitlabCheckpoint;
-    isLastGroup: boolean;
-  }): AsyncGenerator<ConnectorSyncBatch> {
-    const { client, project, checkpoint, isLastGroup } = params;
+  }): AsyncGenerator<GroupedPassBatch> {
+    const { client, project } = params;
 
     this.log.info(
       { project: project.pathWithNamespace },
@@ -710,12 +704,6 @@ export class GitlabConnector extends BaseConnector {
       yield {
         documents: [],
         failures: this.flushFailures(),
-        checkpoint: buildCheckpoint({
-          type: "gitlab",
-          itemUpdatedAt: null,
-          previousLastSyncedAt: checkpoint.lastSyncedAt,
-        }),
-        hasMore: !isLastGroup,
       };
       return;
     }
@@ -738,12 +726,6 @@ export class GitlabConnector extends BaseConnector {
       yield {
         documents: [],
         failures: this.flushFailures(),
-        checkpoint: buildCheckpoint({
-          type: "gitlab",
-          itemUpdatedAt: null,
-          previousLastSyncedAt: checkpoint.lastSyncedAt,
-        }),
-        hasMore: !isLastGroup,
       };
       return;
     }
@@ -792,7 +774,7 @@ export class GitlabConnector extends BaseConnector {
           totalBatches,
           documentsIndexed: documents.length,
           failureCount: failures.length,
-          hasMore: hasMoreFiles || !isLastGroup,
+          hasMore: hasMoreFiles,
         },
         "Markdown file batch completed",
       );
@@ -800,12 +782,6 @@ export class GitlabConnector extends BaseConnector {
       yield {
         documents,
         failures,
-        checkpoint: buildCheckpoint({
-          type: "gitlab",
-          itemUpdatedAt: null,
-          previousLastSyncedAt: checkpoint.lastSyncedAt,
-        }),
-        hasMore: hasMoreFiles || !isLastGroup,
       };
     }
   }

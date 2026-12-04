@@ -537,34 +537,51 @@ describe("SalesforceConnector", () => {
       expect(soql).not.toMatch(/\bName\b/);
     });
 
-    test("handles pagination via queryMore", async () => {
+    /**
+     * SOQL over a listing of Accounts: applies the `LastModifiedDate >=`
+     * bound, the (LastModifiedDate, Id) keyset, the ordering and the LIMIT.
+     */
+    function serveAccounts(
+      records: Array<{ Id: string; LastModifiedDate: string }>,
+    ) {
+      mockQuery.mockImplementation(async (soql: string) => {
+        const since = soql.match(/LastModifiedDate >= (\S+)/)?.[1];
+        const keyset = soql.match(
+          /LastModifiedDate > (\S+) OR \(LastModifiedDate = \S+ AND Id > '(\w+)'\)/,
+        );
+        const limit = Number(soql.match(/LIMIT (\d+)/)?.[1] ?? 2000);
+        const time = (value: string) => new Date(value).getTime();
+        const matching = records
+          .filter((r) => !since || time(r.LastModifiedDate) >= time(since))
+          .filter(
+            (r) =>
+              !keyset ||
+              time(r.LastModifiedDate) > time(keyset[1]) ||
+              (time(r.LastModifiedDate) === time(keyset[1]) &&
+                r.Id > keyset[2]),
+          )
+          .sort(
+            (x, y) =>
+              time(x.LastModifiedDate) - time(y.LastModifiedDate) ||
+              x.Id.localeCompare(y.Id),
+          )
+          .slice(0, limit)
+          .map((r) => ({ attributes: { type: "Account" }, Name: r.Id, ...r }));
+        return { done: true, totalSize: matching.length, records: matching };
+      });
+    }
+
+    test("reads past the first batch within a run", async () => {
       const c = new SalesforceConnector();
       mockAuthorize.mockResolvedValueOnce({});
-      mockQuery.mockResolvedValueOnce({
-        done: false,
-        totalSize: 2,
-        nextRecordsUrl: "/services/data/v60.0/query/01gNEXT",
-        records: [
-          {
-            attributes: { type: "Account" },
-            Id: "001P1",
-            Name: "Page One",
-            LastModifiedDate: "2026-04-20T01:00:00.000Z",
-          },
-        ],
-      });
-      mockQueryMore.mockResolvedValueOnce({
-        done: true,
-        totalSize: 2,
-        records: [
-          {
-            attributes: { type: "Account" },
-            Id: "001P2",
-            Name: "Page Two",
-            LastModifiedDate: "2026-04-20T02:00:00.000Z",
-          },
-        ],
-      });
+      serveAccounts(
+        Array.from({ length: 201 }, (_, i) => ({
+          Id: `001${String(i).padStart(4, "0")}`,
+          LastModifiedDate: new Date(
+            Date.UTC(2026, 3, 20) + i * 60_000,
+          ).toISOString(),
+        })),
+      );
 
       const batches = await collectBatches(
         c.sync({
@@ -574,12 +591,77 @@ describe("SalesforceConnector", () => {
         }),
       );
 
-      expect(batches).toHaveLength(2);
-      expect(batches[0].hasMore).toBe(true);
-      expect(batches[1].hasMore).toBe(false);
-      expect(mockQueryMore).toHaveBeenCalledWith(
-        "/services/data/v60.0/query/01gNEXT",
+      expect(batches.map((b) => b.documents.length)).toEqual([200, 1]);
+      expect(batches.map((b) => b.hasMore)).toEqual([true, false]);
+      // The batch that ends the object carries no in-flight position.
+      expect(batches[1].checkpoint).not.toHaveProperty("inFlightObject");
+    });
+
+    test("a bulk update larger than one batch does not stall the sync", async () => {
+      // 450 Accounts updated in the same second, after the committed cursor.
+      const records = Array.from({ length: 450 }, (_, i) => ({
+        Id: `001${String(i).padStart(4, "0")}`,
+        LastModifiedDate: "2026-04-20T10:00:00.000Z",
+      }));
+      serveAccounts(records);
+
+      const ingested = new Set<string>();
+      let checkpoint: Record<string, unknown> | null = {
+        type: "salesforce",
+        lastSyncedAt: "2026-04-20T09:59:00.000Z",
+        objectCursorMap: { Account: "2026-04-20T09:59:00.000Z" },
+      };
+      // A few scheduled runs, each continuing from the last one's checkpoint.
+      for (let run = 0; run < 3; run++) {
+        const c = new SalesforceConnector();
+        mockAuthorize.mockResolvedValueOnce({});
+        const batches = await collectBatches(
+          c.sync({
+            config: { ...AUTH_CONFIG, objects: ["Account"] },
+            credentials: CREDS,
+            checkpoint,
+          }),
+        );
+        for (const batch of batches) {
+          for (const doc of batch.documents) ingested.add(doc.id);
+        }
+        checkpoint = batches.at(-1)?.checkpoint ?? checkpoint;
+      }
+
+      expect(ingested.size).toBe(450);
+    });
+
+    test("a run stopped mid-object resumes right after its last record", async () => {
+      const records = Array.from({ length: 450 }, (_, i) => ({
+        Id: `001${String(i).padStart(4, "0")}`,
+        LastModifiedDate: "2026-04-20T10:00:00.000Z",
+      }));
+      serveAccounts(records);
+
+      mockAuthorize.mockResolvedValueOnce({});
+      const first = new SalesforceConnector().sync({
+        config: { ...AUTH_CONFIG, objects: ["Account"] },
+        credentials: CREDS,
+        checkpoint: null,
+      });
+      const firstBatch = (await first.next()).value as ConnectorSyncBatch;
+      await first.return(undefined);
+      expect(firstBatch.checkpoint).toMatchObject({
+        inFlightObject: { objectName: "Account", id: "0010199" },
+      });
+
+      mockAuthorize.mockResolvedValueOnce({});
+      const rest = await collectBatches(
+        new SalesforceConnector().sync({
+          config: { ...AUTH_CONFIG, objects: ["Account"] },
+          credentials: CREDS,
+          checkpoint: firstBatch.checkpoint,
+        }),
       );
+
+      const ids = rest.flatMap((b) => b.documents.map((d) => d.id));
+      expect(ids).toHaveLength(250);
+      expect(ids[0]).toBe("salesforce:Account:0010200");
     });
 
     test("applies incremental LastModifiedDate lower bound from checkpoint", async () => {

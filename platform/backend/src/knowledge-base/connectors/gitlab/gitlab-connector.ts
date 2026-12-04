@@ -15,6 +15,7 @@ import { GitlabConfigSchema } from "@/types";
 import { BaseConnector, extractErrorMessage } from "../base-connector";
 import { type GroupedPassBatch, runGroupedPass } from "../grouped-pass";
 import { ConnectorIdentityCache } from "../identity-cache";
+import { nextUpdatedSincePage } from "../overlapping-pages";
 
 const BATCH_SIZE = 50;
 /** Cap for the per-pass user → profile cache: sized so a normal instance never evicts. */
@@ -508,8 +509,12 @@ export class GitlabConnector extends BaseConnector {
     updatedAfter: string | undefined;
   }): AsyncGenerator<GroupedPassBatch> {
     const { client, config, project, updatedAfter } = params;
+    // See nextUpdatedSincePage: re-query from the last item read rather than
+    // advancing page numbers, and skip items already read at that time.
+    let since = updatedAfter;
     let page = 1;
     let pageHasMore = true;
+    const seen = new Set<string>();
 
     this.log.debug(
       { project: project.pathWithNamespace },
@@ -532,12 +537,16 @@ export class GitlabConnector extends BaseConnector {
           page,
           sort: "asc",
           orderBy: "updated_at",
-          ...(updatedAfter ? { updatedAfter } : {}),
+          ...(since ? { updatedAfter: since } : {}),
         });
 
         const filtered = issues.filter(
-          (issue: { labels?: string[] }) =>
-            !shouldSkipByLabels(issue.labels ?? [], config.labelsToSkip),
+          (issue: { iid?: number; labels?: string[]; updated_at?: string }) => {
+            const version = `${issue.iid}@${issue.updated_at}`;
+            if (seen.has(version)) return false;
+            seen.add(version);
+            return !shouldSkipByLabels(issue.labels ?? [], config.labelsToSkip);
+          },
         );
 
         const documents: ConnectorDocument[] = [];
@@ -553,7 +562,14 @@ export class GitlabConnector extends BaseConnector {
         }
 
         pageHasMore = issues.length >= BATCH_SIZE;
-        page++;
+        const lastUpdatedAt = issues.at(-1)?.updated_at;
+        if (pageHasMore && lastUpdatedAt) {
+          ({ since, page } = nextUpdatedSincePage({
+            since,
+            page,
+            lastUpdatedAt,
+          }));
+        }
 
         this.log.debug(
           {
@@ -593,8 +609,12 @@ export class GitlabConnector extends BaseConnector {
     updatedAfter: string | undefined;
   }): AsyncGenerator<GroupedPassBatch> {
     const { client, config, project, updatedAfter } = params;
+    // See nextUpdatedSincePage: re-query from the last item read rather than
+    // advancing page numbers, and skip items already read at that time.
+    let since = updatedAfter;
     let page = 1;
     let pageHasMore = true;
+    const seen = new Set<string>();
 
     this.log.debug(
       { project: project.pathWithNamespace },
@@ -617,12 +637,16 @@ export class GitlabConnector extends BaseConnector {
           page,
           sort: "asc",
           orderBy: "updated_at",
-          ...(updatedAfter ? { updatedAfter } : {}),
+          ...(since ? { updatedAfter: since } : {}),
         });
 
         const filtered = mergeRequests.filter(
-          (mr: { labels?: string[] }) =>
-            !shouldSkipByLabels(mr.labels ?? [], config.labelsToSkip),
+          (mr: { iid?: number; labels?: string[]; updated_at?: string }) => {
+            const version = `${mr.iid}@${mr.updated_at}`;
+            if (seen.has(version)) return false;
+            seen.add(version);
+            return !shouldSkipByLabels(mr.labels ?? [], config.labelsToSkip);
+          },
         );
 
         const documents: ConnectorDocument[] = [];
@@ -638,7 +662,14 @@ export class GitlabConnector extends BaseConnector {
         }
 
         pageHasMore = mergeRequests.length >= BATCH_SIZE;
-        page++;
+        const lastUpdatedAt = mergeRequests.at(-1)?.updated_at;
+        if (pageHasMore && lastUpdatedAt) {
+          ({ since, page } = nextUpdatedSincePage({
+            since,
+            page,
+            lastUpdatedAt,
+          }));
+        }
 
         this.log.debug(
           {

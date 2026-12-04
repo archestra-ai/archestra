@@ -1444,6 +1444,37 @@ describe("GithubConnector", () => {
       );
     });
 
+    test("an issue edited mid-sync does not make the next page skip one", async () => {
+      const issues: Item[] = Array.from({ length: 60 }, (_, i) => ({
+        repo: "my-repo",
+        number: i + 1,
+        updatedAt: new Date(
+          Date.UTC(2026, 1, 1) + i * 60 * 60 * 1000,
+        ).toISOString(),
+      }));
+      serveRepoItems(issues);
+      const serve = mockListForRepo.getMockImplementation();
+      let requests = 0;
+      mockListForRepo.mockImplementation(async (params) => {
+        const response = await serve?.(params);
+        // After the first page, issue #5 is edited: it moves to the end of
+        // the updated-ascending listing and every later issue shifts left.
+        if (requests++ === 0) {
+          issues[4] = { ...issues[4], updatedAt: "2026-06-01T00:00:00.000Z" };
+        }
+        return response;
+      });
+
+      const { documentIds } = await run({
+        config: validConfig,
+        checkpoint: null,
+      });
+
+      expect(new Set(documentIds)).toEqual(
+        new Set(issues.map((i) => `my-repo#${i.number}`)),
+      );
+    });
+
     test("a changed repository list restarts the pass instead of skipping", async () => {
       serveRepoItems([
         { repo: "repo-a", number: 1, updatedAt: "2026-06-01T00:00:00Z" },

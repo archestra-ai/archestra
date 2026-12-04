@@ -464,6 +464,7 @@ export type AsanaConfig = z.infer<typeof AsanaConfigSchema>;
 export const AsanaCheckpointSchema = z.object({
   type: ASANA,
   lastSyncedAt: z.string().optional(),
+  ...GroupedPassCheckpointFields,
 });
 export type AsanaCheckpoint = z.infer<typeof AsanaCheckpointSchema>;
 
@@ -545,6 +546,18 @@ export const SalesforceCheckpointSchema = z.object({
   type: SALESFORCE,
   lastSyncedAt: z.string().optional(),
   objectCursorMap: z.record(z.string(), z.string()).optional(),
+  /**
+   * The last record read of an object a run stopped in the middle of. The
+   * next run continues that object strictly after it, by (LastModifiedDate,
+   * Id), instead of re-reading from its cursor.
+   */
+  inFlightObject: z
+    .object({
+      objectName: z.string(),
+      lastModifiedDate: z.string(),
+      id: z.string(),
+    })
+    .optional(),
 });
 export type SalesforceCheckpoint = z.infer<typeof SalesforceCheckpointSchema>;
 
@@ -770,6 +783,13 @@ export const PerforceCheckpointSchema = z.object({
   targetChangeTime: z.string().optional(),
   /** Number of files (in deterministic depot-path order) already ingested in the in-flight sweep. */
   filesOffset: z.number().int().nonnegative().optional(),
+  /**
+   * Depot path of the last file the in-flight sweep finished. A resume starts
+   * after it, so files removed from the pinned listing mid-sweep (obliterate,
+   * rename) cannot shift the resume point. Supersedes `filesOffset`, which
+   * remains for checkpoints written before it existed.
+   */
+  lastDepotFile: z.string().optional(),
 });
 export type PerforceCheckpoint = z.infer<typeof PerforceCheckpointSchema>;
 

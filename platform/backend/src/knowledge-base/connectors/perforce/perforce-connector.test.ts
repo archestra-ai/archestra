@@ -388,6 +388,7 @@ describe("PerforceConnector", () => {
         targetChangelist: 200,
         targetChangeTime: "2023-11-14T22:13:20.000Z",
         filesOffset: 50,
+        lastDepotFile: "//depot/docs/file-049.md",
       });
 
       expect(batches[1].documents).toHaveLength(1);
@@ -433,6 +434,39 @@ describe("PerforceConnector", () => {
         lastSyncedAt: "2024-01-01T00:00:00.000Z",
         lastChangelist: 200,
       });
+    });
+
+    test("a resume after files were obliterated mid-sweep skips none of the rest", async () => {
+      // Run 1 finished file-000..file-049; then two of those were obliterated,
+      // so the pinned listing is two shorter and an offset of 50 would land
+      // past file-050 and file-051.
+      const remaining = Array.from({ length: 52 }, (_, i) =>
+        revisionRecord(`//depot/docs/file-${String(i).padStart(3, "0")}.md`),
+      ).filter(
+        (record) =>
+          record.depotFile !== "//depot/docs/file-003.md" &&
+          record.depotFile !== "//depot/docs/file-004.md",
+      );
+      fakeP4({ latestChange: 999, files: remaining });
+
+      const batches = await collectBatches(
+        connector.sync({
+          config: validConfig,
+          credentials,
+          checkpoint: {
+            type: "perforce",
+            targetChangelist: 200,
+            targetChangeTime: "2024-01-01T00:00:00.000Z",
+            filesOffset: 50,
+            lastDepotFile: "//depot/docs/file-049.md",
+          },
+        }),
+      );
+
+      expect(batches.flatMap((b) => b.documents.map((d) => d.id))).toEqual([
+        "//depot/docs/file-050.md",
+        "//depot/docs/file-051.md",
+      ]);
     });
 
     test("ignores an orphaned filesOffset that has no in-flight sweep", async () => {

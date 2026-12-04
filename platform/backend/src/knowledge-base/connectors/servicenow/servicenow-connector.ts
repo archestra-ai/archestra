@@ -15,8 +15,11 @@ import { ServiceNowConfigSchema } from "@/types";
 import { stripHtmlTags } from "@/utils/strip-html";
 import { BaseConnector, extractErrorMessage } from "../base-connector";
 import { type GroupedPassBatch, runGroupedPass } from "../grouped-pass";
+import { readOverlappingPages } from "../overlapping-pages";
 
 const DEFAULT_BATCH_SIZE = 50;
+/** Records re-read at the start of each page; see readOverlappingPages. */
+const PAGE_OVERLAP = 10;
 const DEFAULT_INITIAL_SYNC_MONTHS = 6;
 
 export class ServiceNowConnector extends BaseConnector {
@@ -186,7 +189,7 @@ export class ServiceNowConnector extends BaseConnector {
 
     // Each table is its own listing under one cursor, which moves only once
     // every table is ingested; see runGroupedPass. A table lists ascending by
-    // sys_created_on, so a resumed pass continues it from its last record.
+    // sys_updated_on, so a resumed pass continues it from its last record.
     yield* runGroupedPass({
       type: "servicenow",
       checkpoint,
@@ -195,7 +198,7 @@ export class ServiceNowConnector extends BaseConnector {
         this.syncTable({
           config: parsed,
           entity,
-          createdAfter: updatedAfter,
+          updatedAfter,
           startTime: params.startTime,
           batchSize,
           headers,
@@ -207,94 +210,97 @@ export class ServiceNowConnector extends BaseConnector {
     });
   }
 
-  /** One table's records created after the lower bound, oldest first. */
+  /** One table's records updated after the lower bound, oldest first. */
   private async *syncTable(params: {
     config: ServiceNowConfig;
     entity: EntityDef;
-    createdAfter: string | undefined;
+    updatedAfter: string | undefined;
     startTime: Date | undefined;
     batchSize: number;
     headers: HeadersInit;
   }): AsyncGenerator<GroupedPassBatch> {
     const { config, entity, batchSize, headers } = params;
-    // The lower bound is fixed for the whole listing, so offsets stay stable
-    // while it is paged through.
     const query = buildQuery({
       config,
-      checkpoint: { type: "servicenow", lastSyncedAt: params.createdAfter },
+      checkpoint: { type: "servicenow", lastSyncedAt: params.updatedAfter },
       startTime: params.startTime,
       useStatesAndGroups: entity.useStatesAndGroups,
       extraQuery: entity.extraQuery,
     });
 
-    let offset = 0;
-    let pageHasMore = true;
     let batchIndex = 0;
 
-    while (pageHasMore) {
-      await this.rateLimit();
-
-      try {
+    // A record edited while the table is paged moves to the end of the
+    // listing, shifting the rest left; readOverlappingPages keeps that shift
+    // from skipping one. The edited record is read again at the end.
+    const pages = readOverlappingPages({
+      overlap: Math.min(PAGE_OVERLAP, Math.floor(batchSize / 2)),
+      keyOf: (record: ServiceNowRecord) =>
+        `${record.sys_id?.value}@${record.sys_updated_on?.value ?? ""}`,
+      fetchPage: async (offset) => {
+        await this.rateLimit();
         this.log.debug(
           { table: entity.table, batchIndex, offset },
           "Fetching batch",
         );
-
-        const url = this.joinUrl(
-          config.instanceUrl,
-          `/api/now/table/${entity.table}?sysparm_query=${encodeURIComponent(query)}&sysparm_fields=${entity.fields}&sysparm_limit=${batchSize}&sysparm_offset=${offset}&sysparm_display_value=all`,
-        );
-
-        const response = await this.fetchWithRetry(url, { headers });
-
-        if (!response.ok) {
-          const body = await response.text();
-          throw new Error(
-            `ServiceNow API error: HTTP ${response.status} - ${body.slice(0, 500)}`,
+        try {
+          const url = this.joinUrl(
+            config.instanceUrl,
+            `/api/now/table/${entity.table}?sysparm_query=${encodeURIComponent(query)}&sysparm_fields=${entity.fields}&sysparm_limit=${batchSize}&sysparm_offset=${offset}&sysparm_display_value=all`,
           );
+
+          const response = await this.fetchWithRetry(url, { headers });
+
+          if (!response.ok) {
+            const body = await response.text();
+            throw new Error(
+              `ServiceNow API error: HTTP ${response.status} - ${body.slice(0, 500)}`,
+            );
+          }
+
+          const data = (await response.json()) as {
+            result: ServiceNowRecord[];
+          };
+          const records = data.result ?? [];
+          return { items: records, hasMore: records.length >= batchSize };
+        } catch (error) {
+          this.log.error(
+            {
+              table: entity.table,
+              batchIndex,
+              error: extractErrorMessage(error),
+            },
+            "Batch fetch failed",
+          );
+          throw error;
         }
+      },
+    });
 
-        const data = (await response.json()) as {
-          result: ServiceNowRecord[];
-        };
-        const records = data.result ?? [];
-        const documents: ConnectorDocument[] = records.map((record) =>
-          recordToDocument(record, config.instanceUrl, entity.table),
-        );
+    for await (const { page, fresh, hasMore } of pages) {
+      const documents: ConnectorDocument[] = fresh.map((record) =>
+        recordToDocument(record, config.instanceUrl, entity.table),
+      );
 
-        offset += records.length;
-        pageHasMore = records.length >= batchSize;
+      this.log.debug(
+        {
+          table: entity.table,
+          batchIndex,
+          recordCount: page.length,
+          documentCount: documents.length,
+          hasMore,
+        },
+        "Batch fetched",
+      );
 
-        this.log.debug(
-          {
-            table: entity.table,
-            batchIndex,
-            recordCount: records.length,
-            documentCount: documents.length,
-            hasMore: pageHasMore,
-          },
-          "Batch fetched",
-        );
-
-        batchIndex++;
-        yield {
-          documents,
-          failures: this.flushFailures(),
-          lastItemUpdatedAt: parseServiceNowDate(
-            records.at(-1)?.sys_created_on?.value,
-          ),
-        };
-      } catch (error) {
-        this.log.error(
-          {
-            table: entity.table,
-            batchIndex,
-            error: extractErrorMessage(error),
-          },
-          "Batch fetch failed",
-        );
-        throw error;
-      }
+      batchIndex++;
+      yield {
+        documents,
+        failures: this.flushFailures(),
+        lastItemUpdatedAt: parseServiceNowDate(
+          page.at(-1)?.sys_updated_on?.value,
+        ),
+      };
     }
   }
 
@@ -1674,9 +1680,11 @@ function buildQuery(params: {
     syncFrom = cutoff.toISOString();
   }
   const snDate = formatServiceNowDate(syncFrom);
-  clauses.push(`sys_created_on>${snDate}`);
+  // Updated, not created: an edit to an older record must re-sync it.
+  clauses.push(`sys_updated_on>${snDate}`);
 
-  clauses.push("ORDERBYsys_created_on");
+  clauses.push("ORDERBYsys_updated_on");
+  clauses.push("ORDERBYsys_id");
 
   return clauses.join("^");
 }

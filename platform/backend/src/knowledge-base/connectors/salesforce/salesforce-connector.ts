@@ -147,7 +147,12 @@ type ObjectSyncSpec = {
 type SyncProgress = {
   objectCursorMap: Record<string, string>;
   maxLastSyncedAt?: string;
+  /** Set while an object has pages left; see SalesforceCheckpoint.inFlightObject. */
+  inFlightObject?: RecordKey;
 };
+
+/** A position in an object's (LastModifiedDate, Id) order. */
+type RecordKey = { objectName: string; lastModifiedDate: string; id: string };
 
 type SfQueryResult = {
   done: boolean;
@@ -801,13 +806,22 @@ export class SalesforceConnector extends BaseConnector {
     const { conn, objectSpec, checkpoint, progress, batchSize, objectSpecs } =
       params;
 
-    const bufferedSyncFrom = resolveObjectSyncLowerBound({
-      checkpoint,
-      objectName: objectSpec.objectName,
-    });
+    // An object an interrupted run stopped in continues right after its last
+    // record read; otherwise it starts from its cursor, minus the overlap.
+    const resumeAfter =
+      checkpoint.inFlightObject?.objectName === objectSpec.objectName
+        ? checkpoint.inFlightObject
+        : undefined;
+    const bufferedSyncFrom = resumeAfter
+      ? undefined
+      : resolveObjectSyncLowerBound({
+          checkpoint,
+          objectName: objectSpec.objectName,
+        });
     const soql = buildSoqlQuery({
       objectSpec,
       syncFrom: bufferedSyncFrom,
+      after: resumeAfter,
       batchSize,
     });
 
@@ -894,8 +908,23 @@ export class SalesforceConnector extends BaseConnector {
         }
       }
 
+      // Each query is LIMITed to one batch. A full batch means more may
+      // follow: the next query continues after its last record by
+      // (LastModifiedDate, Id). Re-reading from the cursor instead would
+      // return the same batch forever once more than a batch of records
+      // share the overlap window, as a bulk update does.
+      const lastRecord = queryResult.records.at(-1);
+      const nextAfter: RecordKey | undefined =
+        lastRecord?.Id && lastRecord.LastModifiedDate
+          ? {
+              objectName: objectSpec.objectName,
+              lastModifiedDate: String(lastRecord.LastModifiedDate),
+              id: String(lastRecord.Id),
+            }
+          : undefined;
       const hasMoreWithinObject =
-        !queryResult.done && !!queryResult.nextRecordsUrl;
+        queryResult.records.length >= batchSize && !!nextAfter;
+      progress.inFlightObject = hasMoreWithinObject ? nextAfter : undefined;
       const hasRemainingObjects =
         objectSpecs[objectSpecs.length - 1]?.objectName !==
         objectSpec.objectName;
@@ -928,18 +957,15 @@ export class SalesforceConnector extends BaseConnector {
         hasMore: hasMoreWithinObject || hasRemainingObjects,
       };
 
-      if (!hasMoreWithinObject) {
+      if (!hasMoreWithinObject || !nextAfter) {
         break;
       }
 
-      // Guard: nextRecordsUrl is guaranteed non-null when hasMoreWithinObject
-      // is true, but we check explicitly to avoid the non-null assertion lint.
-      const nextUrl = queryResult.nextRecordsUrl;
-      if (!nextUrl) break;
-
       await this.rateLimit();
       try {
-        queryResult = (await conn.queryMore(nextUrl)) as SfQueryResult;
+        queryResult = (await conn.query(
+          buildSoqlQuery({ objectSpec, after: nextAfter, batchSize }),
+        )) as SfQueryResult;
       } catch (error) {
         throw new Error(
           `Salesforce pagination failed for ${objectSpec.objectName}: ${this.redactError(error)}`,
@@ -1653,6 +1679,8 @@ function buildObjectSyncSpecs(params: {
 function buildSoqlQuery(params: {
   objectSpec: ObjectSyncSpec;
   syncFrom?: string;
+  /** Only records strictly after this one, in (LastModifiedDate, Id) order. */
+  after?: Pick<RecordKey, "lastModifiedDate" | "id">;
   batchSize: number;
 }): string {
   const fieldList = [...params.objectSpec.fields];
@@ -1670,9 +1698,14 @@ function buildSoqlQuery(params: {
   }
 
   const selected = fieldList.join(", ");
-  const whereClause = params.syncFrom
-    ? ` WHERE LastModifiedDate >= ${toSalesforceDateLiteral(params.syncFrom)}`
-    : "";
+  let whereClause = "";
+  if (params.after) {
+    const at = toSalesforceDateLiteral(params.after.lastModifiedDate);
+    const id = params.after.id.replace(/[^A-Za-z0-9]/g, "");
+    whereClause = ` WHERE (LastModifiedDate > ${at} OR (LastModifiedDate = ${at} AND Id > '${id}'))`;
+  } else if (params.syncFrom) {
+    whereClause = ` WHERE LastModifiedDate >= ${toSalesforceDateLiteral(params.syncFrom)}`;
+  }
   return `SELECT ${selected} FROM ${params.objectSpec.objectName}${whereClause} ORDER BY LastModifiedDate ASC, Id ASC LIMIT ${params.batchSize}`;
 }
 
@@ -1841,6 +1874,9 @@ function buildSalesforceCheckpoint(params: {
           ...Object.values(progress.objectCursorMap),
         ]),
     objectCursorMap: progress.objectCursorMap,
+    ...(params.passHasMore && progress.inFlightObject
+      ? { inFlightObject: progress.inFlightObject }
+      : {}),
   };
 }
 

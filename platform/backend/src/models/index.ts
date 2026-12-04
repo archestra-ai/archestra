@@ -5,6 +5,7 @@ export { default as A2AMessageModel } from "./a2a/message";
 export { default as A2APushNotificationConfigModel } from "./a2a/push-notification-config";
 export { default as A2ATaskModel } from "./a2a/task";
 export { default as A2ATaskApprovalRequestModel } from "./a2a/task-approval-request";
+export { default as A2ATaskFileModel } from "./a2a/task-file";
 export { default as A2aOutboundRunModel } from "./a2a-outbound-run";
 export {
   A2aConnectionModel,

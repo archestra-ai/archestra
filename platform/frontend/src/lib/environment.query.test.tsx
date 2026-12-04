@@ -54,8 +54,15 @@ test("loads actual dependents and refreshes environment and catalog lists after 
       dependentRequests++;
       return HttpResponse.json({
         dependents: [
-          { id: "catalog", name: "Example tools", canReassign: true },
+          {
+            kind: "mcpServer",
+            id: "catalog",
+            name: "Example tools",
+            canReassign: true,
+            blockedReason: null,
+          },
         ],
+        usageLimitCount: 0,
       });
     }),
     http.delete(`${origin}/api/environments/source`, ({ request }) => {
@@ -71,9 +78,18 @@ test("loads actual dependents and refreshes environment and catalog lists after 
     { wrapper: createWrapper(client) },
   );
   await waitFor(() =>
-    expect(result.current.dependents.data).toEqual([
-      { id: "catalog", name: "Example tools", canReassign: true },
-    ]),
+    expect(result.current.dependents.data).toEqual({
+      dependents: [
+        {
+          kind: "mcpServer",
+          id: "catalog",
+          name: "Example tools",
+          canReassign: true,
+          blockedReason: null,
+        },
+      ],
+      usageLimitCount: 0,
+    }),
   );
   await act(() =>
     result.current.deletion.mutateAsync({

@@ -149,21 +149,67 @@ export const SelectEnvironmentSchema = createSelectSchema(
   trustedImageRegistries: TrustedImageRegistriesSchema.nullable(),
 });
 
+export const EnvironmentDependentKindSchema = z.enum([
+  "agent",
+  "mcpGateway",
+  "mcpServer",
+  "app",
+  "skill",
+  "knowledgeConnector",
+]);
+export type EnvironmentDependentKind = z.infer<
+  typeof EnvironmentDependentKindSchema
+>;
+
+export const EnvironmentDependentBlockedCodeSchema = z.enum([
+  /** It connects to a host the destination's egress policy blocks. */
+  "egress",
+  /** A config value fails the destination's validation rule. */
+  "configRule",
+  /** The destination already has an MCP server with this name. */
+  "nameTaken",
+  /** The caller may not deploy this kind of object to the destination. */
+  "permission",
+]);
+export type EnvironmentDependentBlockedCode = z.infer<
+  typeof EnvironmentDependentBlockedCodeSchema
+>;
+
+export const EnvironmentDependentSchema = z.object({
+  kind: EnvironmentDependentKindSchema,
+  /** Null, with a generic name, when the caller may not read the object. */
+  id: z.string().uuid().nullable(),
+  name: z.string(),
+  canReassign: z.boolean(),
+  /**
+   * With a `targetEnvironmentId`, why that environment would refuse this
+   * object (its egress policy, config rule, a name already taken there, or
+   * the caller's deploy permission). Null when it can move.
+   */
+  blockedReason: z.string().nullable(),
+  /** The kind of refusal, for summarizing several at once. */
+  blockedCode: EnvironmentDependentBlockedCodeSchema.nullable(),
+});
+export type EnvironmentDependent = z.infer<typeof EnvironmentDependentSchema>;
+
 export const ReadEnvironmentSchema = SelectEnvironmentSchema.extend({
   labels: z.array(LabelWithDetailsSchema),
-  dependents: z.array(
-    z.object({
-      id: z.string().uuid().nullable(),
-      name: z.string(),
-      canReassign: z.boolean(),
-    }),
-  ),
+  dependents: z.array(EnvironmentDependentSchema),
+  /** Usage limits set on this environment; deleted with it, not moved. */
+  usageLimitCount: z.number().int().nonnegative(),
+});
+
+const TargetEnvironmentIdSchema = z
+  .union([z.string().uuid(), z.literal("default")])
+  .optional();
+
+export const GetEnvironmentQuerySchema = z.object({
+  /** Check each dependent against this destination; "default" for Default. */
+  targetEnvironmentId: TargetEnvironmentIdSchema,
 });
 
 export const DeleteEnvironmentQuerySchema = z.object({
-  targetEnvironmentId: z
-    .union([z.string().uuid(), z.literal("default")])
-    .optional(),
+  targetEnvironmentId: TargetEnvironmentIdSchema,
 });
 
 /**

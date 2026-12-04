@@ -228457,8 +228457,28 @@
         "tags": [
           "Organization"
         ],
-        "description": "Read a deployment environment and its active catalog dependents. Names are shown only for catalog items the caller may read; canReassign includes update and deployment permissions.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`environment:read`](/docs/reference/permissions#environment:read): View and list deployment environments",
+        "description": "Read a deployment environment and everything that uses it: agents, MCP gateways, MCP servers, MCP Apps, skills and knowledge connectors. Names are shown only for objects the caller may read; canReassign says whether the caller may move each one. With targetEnvironmentId (or default), blockedReason says why that environment would refuse an object.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`environment:read`](/docs/reference/permissions#environment:read): View and list deployment environments",
         "parameters": [
+          {
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "default"
+                  ]
+                }
+              ]
+            },
+            "in": "query",
+            "name": "targetEnvironmentId",
+            "required": false
+          },
           {
             "schema": {
               "type": "string",
@@ -228602,6 +228622,17 @@
                       "items": {
                         "type": "object",
                         "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "agent",
+                              "mcpGateway",
+                              "mcpServer",
+                              "app",
+                              "skill",
+                              "knowledgeConnector"
+                            ]
+                          },
                           "id": {
                             "nullable": true,
                             "type": "string",
@@ -228613,15 +228644,37 @@
                           },
                           "canReassign": {
                             "type": "boolean"
+                          },
+                          "blockedReason": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "blockedCode": {
+                            "nullable": true,
+                            "type": "string",
+                            "enum": [
+                              "egress",
+                              "configRule",
+                              "nameTaken",
+                              "permission"
+                            ]
                           }
                         },
                         "required": [
+                          "kind",
                           "id",
                           "name",
-                          "canReassign"
+                          "canReassign",
+                          "blockedReason",
+                          "blockedCode"
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "usageLimitCount": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
                     }
                   },
                   "required": [
@@ -228637,7 +228690,8 @@
                     "createdAt",
                     "updatedAt",
                     "labels",
-                    "dependents"
+                    "dependents",
+                    "usageLimitCount"
                   ],
                   "additionalProperties": false
                 }
@@ -229378,7 +229432,7 @@
         "tags": [
           "Organization"
         ],
-        "description": "Delete an environment. Supply targetEnvironmentId (or default) to move its catalog items first, with the caller's catalog update and deployment permissions. Without a target, in-use environments return 409.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`environment:delete`](/docs/reference/permissions#environment:delete): Delete deployment environments",
+        "description": "Delete an environment. Supply targetEnvironmentId (or default) to move everything that uses it there first; every object is checked against the destination and nothing moves unless all can. Without a target, an in-use environment returns 409. Usage limits on the environment are deleted with it.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`environment:delete`](/docs/reference/permissions#environment:delete): Delete deployment environments",
         "parameters": [
           {
             "schema": {

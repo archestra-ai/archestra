@@ -5,6 +5,7 @@ import {
   InternalMcpCatalogModel,
   McpServerModel,
 } from "@/models";
+import { port } from "@/models/ports";
 import { reconcileCatalogDeployments } from "@/services/environments/deployment-reconciliation";
 import {
   createEnvironment,
@@ -37,6 +38,8 @@ export async function getEnvironment(params: {
   id: string;
   organizationId: string;
   userId: string;
+  /** Check each dependent against this destination (null for Default). */
+  targetEnvironmentId?: string | null;
 }) {
   const environment = await EnvironmentModel.findByIdForOrganization(
     params.id,
@@ -49,7 +52,7 @@ export async function getEnvironment(params: {
   return {
     ...environment,
     labels: labels.get(environment.id) ?? [],
-    dependents: await listEnvironmentDependents(params),
+    ...(await listEnvironmentDependents(params)),
   };
 }
 
@@ -70,7 +73,8 @@ export async function deleteEnvironmentAndReassign(params: {
   organizationId: string;
   userId: string;
   targetEnvironmentId?: string | null;
-  reportStatus: InstallStatusReporter;
+  /** Where moved servers' install status goes; the websocket by default. */
+  reportStatus?: InstallStatusReporter;
   auditActor?: Pick<
     InsertAuditLog,
     "actorId" | "actorType" | "actorName" | "actorEmail" | "impersonatedBy"
@@ -85,7 +89,18 @@ export async function deleteEnvironmentAndReassign(params: {
     await reassignEnvironmentDependents({
       ...params,
       targetEnvironmentId: params.targetEnvironmentId,
+      reportStatus:
+        params.reportStatus ??
+        (await port("mcpInstallationEvents")).broadcastMcpInstallationStatus,
     });
+  } else {
+    const { dependents } = await listEnvironmentDependents(params);
+    if (dependents.length > 0) {
+      throw new ApiError(
+        409,
+        `${dependents.length === 1 ? "1 object uses" : `${dependents.length} objects use`} this environment. Choose an environment to move ${dependents.length === 1 ? "it" : "them"} to before deleting it.`,
+      );
+    }
   }
   await deleteEnvironment(params);
 }

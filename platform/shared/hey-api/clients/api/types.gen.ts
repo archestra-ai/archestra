@@ -61212,7 +61212,9 @@ export type GetEnvironmentData = {
     path: {
         id: string;
     };
-    query?: never;
+    query?: {
+        targetEnvironmentId?: string | 'default';
+    };
     url: '/api/environments/{id}';
 };
 
@@ -61312,10 +61314,14 @@ export type GetEnvironmentResponses = {
             valueId?: string;
         }>;
         dependents: Array<{
+            kind: 'agent' | 'mcpGateway' | 'mcpServer' | 'app' | 'skill' | 'knowledgeConnector';
             id: string | null;
             name: string;
             canReassign: boolean;
+            blockedReason: string | null;
+            blockedCode: 'egress' | 'configRule' | 'nameTaken' | 'permission';
         }>;
+        usageLimitCount: number;
     };
 };
 

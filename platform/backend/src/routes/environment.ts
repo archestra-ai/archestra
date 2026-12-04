@@ -18,6 +18,7 @@ import {
   constructResponseSchema,
   DeleteObjectResponseSchema,
   DeleteEnvironmentQuerySchema,
+  GetEnvironmentQuerySchema,
   EnvironmentListSchema,
   EnvironmentResourceDefaultsSchema,
   ReadEnvironmentSchema,
@@ -26,7 +27,6 @@ import {
   UpdateEnvironmentSchema,
   UuidIdSchema,
 } from "@/types";
-import { broadcastMcpInstallationStatus } from "@/websocket";
 import { BulkDeleteBodySchema, BulkOutcomeSchema, runBulk } from "./bulk-route";
 import { registerEntityLabelRoutes } from "./entity-labels";
 
@@ -78,18 +78,23 @@ const environmentRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.GetEnvironment,
         description:
-          "Read a deployment environment and its active catalog dependents. Names are shown only for catalog items the caller may read; canReassign includes update and deployment permissions.",
+          "Read a deployment environment and everything that uses it: agents, MCP gateways, MCP servers, MCP Apps, skills and knowledge connectors. Names are shown only for objects the caller may read; canReassign says whether the caller may move each one. With targetEnvironmentId (or default), blockedReason says why that environment would refuse an object.",
         tags: ["Organization"],
         params: z.object({ id: UuidIdSchema }),
+        querystring: GetEnvironmentQuerySchema,
         response: constructResponseSchema(ReadEnvironmentSchema),
       },
     },
-    async ({ organizationId, params, user }, reply) => {
+    async ({ organizationId, params, query, user }, reply) => {
       return reply.send(
         await getEnvironment({
           id: params.id,
           organizationId,
           userId: user.id,
+          targetEnvironmentId:
+            query.targetEnvironmentId === "default"
+              ? null
+              : query.targetEnvironmentId,
         }),
       );
     },
@@ -224,7 +229,7 @@ const environmentRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.DeleteEnvironment,
         description:
-          "Delete an environment. Supply targetEnvironmentId (or default) to move its catalog items first, with the caller's catalog update and deployment permissions. Without a target, in-use environments return 409.",
+          "Delete an environment. Supply targetEnvironmentId (or default) to move everything that uses it there first; every object is checked against the destination and nothing moves unless all can. Without a target, an in-use environment returns 409. Usage limits on the environment are deleted with it.",
         tags: ["Organization"],
         params: z.object({ id: UuidIdSchema }),
         querystring: DeleteEnvironmentQuerySchema,
@@ -237,7 +242,6 @@ const environmentRoutes: FastifyPluginAsyncZod = async (fastify) => {
         id: params.id,
         organizationId,
         userId: user.id,
-        reportStatus: broadcastMcpInstallationStatus,
         auditActor: {
           actorId: request.authMethod === "service_account" ? null : user.id,
           actorType:

@@ -118,7 +118,14 @@ describe("PUT /api/internal_mcp_catalog/:id — environment relocation", () => {
     ).toBe(from.id);
     const listed = await app.inject(`/api/environments/${from.id}`);
     expect(listed.json().dependents).toEqual([
-      { id: catalog.id, name: catalog.name, canReassign: true },
+      {
+        kind: "mcpServer",
+        id: catalog.id,
+        name: catalog.name,
+        canReassign: true,
+        blockedReason: null,
+        blockedCode: null,
+      },
     ]);
     const retried = await app.inject({ method: "DELETE", url });
     expect(retried.statusCode, retried.body).toBe(200);

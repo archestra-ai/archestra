@@ -1,9 +1,13 @@
 import { registerAuditLogHook } from "@/middleware/audit-log-hook";
+import AgentModel from "@/models/agent";
 import AuditLogModel from "@/models/audit-log";
 import EnvironmentModel from "@/models/environment";
 import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
+import KnowledgeBaseConnectorModel from "@/models/knowledge-base-connector";
+import LimitModel from "@/models/limit";
 import McpServerModel from "@/models/mcp-server";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
+import SkillEnvironmentModel from "@/models/skill-environment";
 import environmentRoutes from "@/routes/environment";
 import { SRE_CATALOG_ID } from "@/services/sre-agent/definition";
 import { beforeEach, describe, expect, test } from "@/test";
@@ -41,7 +45,14 @@ describe("environment dependents", () => {
     const response = await ctx.app.inject(`/api/environments/${source.id}`);
     expect(response.statusCode).toBe(200);
     expect(response.json().dependents).toEqual([
-      { id: null, name: "Catalog item you cannot view", canReassign: false },
+      {
+        kind: "mcpServer",
+        id: null,
+        name: "MCP server you cannot view",
+        canReassign: false,
+        blockedReason: null,
+        blockedCode: null,
+      },
     ]);
   });
 
@@ -68,7 +79,14 @@ describe("environment dependents", () => {
     const response = await ctx.app.inject(`/api/environments/${source.id}`);
     expect(response.statusCode, response.body).toBe(200);
     expect(response.json().dependents).toEqual([
-      { id: server?.catalogId, name: app.name, canReassign: false },
+      {
+        kind: "app",
+        id: server?.catalogId,
+        name: app.name,
+        canReassign: false,
+        blockedReason: null,
+        blockedCode: null,
+      },
     ]);
   });
 
@@ -232,8 +250,22 @@ describe("environment dependents", () => {
     const listed = await ctx.app.inject(`/api/environments/${source.id}`);
     expect(listed.statusCode).toBe(200);
     expect(listed.json().dependents).toEqual([
-      { id: first.id, name: "First", canReassign: true },
-      { id: second.id, name: "Second", canReassign: true },
+      {
+        kind: "mcpServer",
+        id: first.id,
+        name: "First",
+        canReassign: true,
+        blockedReason: null,
+        blockedCode: null,
+      },
+      {
+        kind: "mcpServer",
+        id: second.id,
+        name: "Second",
+        canReassign: true,
+        blockedReason: null,
+        blockedCode: null,
+      },
     ]);
     const refused = await ctx.app.inject({
       method: "DELETE",
@@ -373,7 +405,14 @@ describe("environment dependents", () => {
     ctx.user = member;
     const listed = await ctx.app.inject(`/api/environments/${source.id}`);
     expect(listed.json().dependents).toEqual([
-      { id: null, name: "Catalog item you cannot view", canReassign: false },
+      {
+        kind: "mcpServer",
+        id: null,
+        name: "MCP server you cannot view",
+        canReassign: false,
+        blockedReason: null,
+        blockedCode: null,
+      },
     ]);
     const deleted = await ctx.app.inject({
       method: "DELETE",
@@ -406,7 +445,16 @@ describe("environment dependents", () => {
     expect(
       (await ctx.app.inject(`/api/environments/${source.id}`)).json()
         .dependents,
-    ).toEqual([{ id: item.id, name: item.name, canReassign: false }]);
+    ).toEqual([
+      {
+        kind: "mcpServer",
+        id: item.id,
+        name: item.name,
+        canReassign: false,
+        blockedReason: null,
+        blockedCode: null,
+      },
+    ]);
     expect(
       (
         await ctx.app.inject({
@@ -483,7 +531,7 @@ describe("environment dependents", () => {
     ).toMatchObject([{ id: item.id, name: item.name }]);
   });
 
-  test("a failed move retains the environment and lists only the remaining items for retry", async ({
+  test("checks every item against the destination and moves nothing when one is refused", async ({
     makeInternalMcpCatalog,
   }) => {
     const source = await EnvironmentModel.create({
@@ -500,30 +548,136 @@ describe("environment dependents", () => {
         allowedCidrs: [],
       },
     });
-    const moved = await makeInternalMcpCatalog({
+    const allowed = await makeInternalMcpCatalog({
       organizationId: ctx.organizationId,
       environmentId: source.id,
       name: "First entry",
       serverUrl: "https://allowed.example.com/mcp",
     });
-    const remaining = await makeInternalMcpCatalog({
+    const refused = await makeInternalMcpCatalog({
       organizationId: ctx.organizationId,
       environmentId: source.id,
       name: "Second entry",
       serverUrl: "https://other.example.com/mcp",
     });
+
+    const checked = await ctx.app.inject(
+      `/api/environments/${source.id}?targetEnvironmentId=${target.id}`,
+    );
+    expect(checked.statusCode).toBe(200);
+    expect(checked.json().dependents).toEqual([
+      expect.objectContaining({ id: allowed.id, blockedReason: null }),
+      expect.objectContaining({
+        id: refused.id,
+        blockedReason: expect.stringContaining("other.example.com"),
+      }),
+    ]);
+
     const response = await ctx.app.inject({
       method: "DELETE",
       url: `/api/environments/${source.id}?targetEnvironmentId=${target.id}`,
     });
     expect(response.statusCode).toBe(400);
+    expect(response.json().error.message).toContain("Nothing was moved");
     expect(await EnvironmentModel.findById(source.id)).not.toBeNull();
+    expect(await EnvironmentModel.listAssignedCatalogItems(target.id)).toEqual(
+      [],
+    );
     expect(
-      await EnvironmentModel.listAssignedCatalogItems(target.id),
-    ).toMatchObject([{ id: moved.id, name: moved.name }]);
+      (await EnvironmentModel.listAssignedCatalogItems(source.id)).map(
+        (item) => item.id,
+      ),
+    ).toEqual([allowed.id, refused.id]);
+  });
+
+  test("moves agents, gateways, skills and knowledge connectors too, and drops the environment's usage limits", async ({
+    makeAgent,
+    makeSkill,
+    makeKnowledgeBase,
+    makeKnowledgeBaseConnector,
+  }) => {
+    const source = await EnvironmentModel.create({
+      organizationId: ctx.organizationId,
+      name: "Retiring",
+    });
+    const target = await EnvironmentModel.create({
+      organizationId: ctx.organizationId,
+      name: "Keep",
+    });
+    const agent = await makeAgent({
+      organizationId: ctx.organizationId,
+      name: "Triage",
+      agentType: "agent",
+      environmentId: source.id,
+    });
+    const gateway = await makeAgent({
+      organizationId: ctx.organizationId,
+      name: "Edge",
+      agentType: "mcp_gateway",
+      environmentId: source.id,
+    });
+    const skill = await makeSkill(ctx.organizationId, {
+      name: "runbook",
+      environmentIds: [source.id],
+      access: "org",
+    });
+    const knowledgeBase = await makeKnowledgeBase(ctx.organizationId);
+    const connector = await makeKnowledgeBaseConnector(
+      knowledgeBase.id,
+      ctx.organizationId,
+      { name: "Docs", environmentId: source.id },
+    );
+    await LimitModel.create({
+      entityType: "environment",
+      entityId: source.id,
+      limitType: "token_cost",
+      limitValue: 100,
+    });
+
+    const listed = await ctx.app.inject(
+      `/api/environments/${source.id}?targetEnvironmentId=${target.id}`,
+    );
+    expect(listed.statusCode, listed.body).toBe(200);
+    expect(listed.json().usageLimitCount).toBe(1);
     expect(
-      (await ctx.app.inject(`/api/environments/${source.id}`)).json()
-        .dependents,
-    ).toEqual([{ id: remaining.id, name: remaining.name, canReassign: true }]);
+      listed
+        .json()
+        .dependents.map((d: { kind: string; id: string }) => [d.kind, d.id]),
+    ).toEqual(
+      expect.arrayContaining([
+        ["agent", agent.id],
+        ["mcpGateway", gateway.id],
+        ["skill", skill.id],
+        ["knowledgeConnector", connector.id],
+      ]),
+    );
+
+    const refused = await ctx.app.inject({
+      method: "DELETE",
+      url: `/api/environments/${source.id}`,
+    });
+    expect(refused.statusCode).toBe(409);
+
+    const deleted = await ctx.app.inject({
+      method: "DELETE",
+      url: `/api/environments/${source.id}?targetEnvironmentId=${target.id}`,
+    });
+    expect(deleted.statusCode, deleted.body).toBe(200);
+    expect(await EnvironmentModel.findById(source.id)).toBeNull();
+    expect((await AgentModel.findById(agent.id))?.environmentId).toBe(
+      target.id,
+    );
+    expect((await AgentModel.findById(gateway.id))?.environmentId).toBe(
+      target.id,
+    );
+    expect(
+      (await SkillEnvironmentModel.getEnvironmentIdsForSkills([skill.id])).get(
+        skill.id,
+      ),
+    ).toEqual([target.id]);
+    expect(
+      (await KnowledgeBaseConnectorModel.findById(connector.id))?.environmentId,
+    ).toBe(target.id);
+    expect(await EnvironmentModel.countUsageLimits(source.id)).toBe(0);
   });
 });

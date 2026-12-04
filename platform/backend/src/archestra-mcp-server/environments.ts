@@ -16,10 +16,10 @@ import {
 import {
   CreateEnvironmentSchema,
   DeleteEnvironmentQuerySchema,
+  GetEnvironmentQuerySchema,
   UpdateEnvironmentSchema,
   UuidIdSchema,
 } from "@/types";
-import { broadcastMcpInstallationStatus } from "@/websocket";
 import {
   defineArchestraTool,
   defineArchestraTools,
@@ -40,8 +40,6 @@ const UpdateEnvironmentToolArgsSchema = UpdateEnvironmentSchema.omit({
 })
   .extend({ id: UuidIdSchema })
   .strict();
-
-const IdArgsSchema = z.object({ id: UuidIdSchema }).strict();
 
 // === Exports ===
 
@@ -64,8 +62,8 @@ const registry = defineArchestraTools([
     shortName: TOOL_GET_ENVIRONMENT_SHORT_NAME,
     title: "Get Environment",
     description:
-      "Read a deployment environment with its labels and catalog dependents. Each dependent shows whether you may move it; names you cannot read are hidden.",
-    schema: IdArgsSchema,
+      "Read a deployment environment with its labels and everything that uses it: agents, MCP gateways, MCP servers, MCP Apps, skills and knowledge connectors. Each dependent shows whether you may move it; names you cannot read are hidden. Pass targetEnvironmentId (or default) to see why that environment would refuse any of them.",
+    schema: GetEnvironmentQuerySchema.extend({ id: UuidIdSchema }).strict(),
     async handler({ args, context }) {
       const caller = toolCaller(context);
       if (!caller) return errorResult(NO_CALLER_MESSAGE);
@@ -76,6 +74,10 @@ const registry = defineArchestraTools([
               id: args.id,
               organizationId: caller.organizationId,
               userId: caller.userId,
+              targetEnvironmentId:
+                args.targetEnvironmentId === "default"
+                  ? null
+                  : args.targetEnvironmentId,
             }),
           ),
         ),
@@ -125,7 +127,7 @@ const registry = defineArchestraTools([
     shortName: TOOL_DELETE_ENVIRONMENT_SHORT_NAME,
     title: "Delete Environment",
     description:
-      "Delete a deployment environment. Get Environment lists its dependents. Supply targetEnvironmentId (or default) to move them first; catalog update and deployment permissions are required. Without a target, an in-use environment cannot be deleted.",
+      "Delete a deployment environment. Get Environment lists what uses it. Supply targetEnvironmentId (or default) to move all of it there first; every object is checked against the destination and nothing moves unless all can. Without a target, an in-use environment cannot be deleted. Usage limits on the environment are deleted with it.",
     schema: DeleteEnvironmentQuerySchema.extend({ id: UuidIdSchema }).strict(),
     async handler({ args, context }) {
       const caller = toolCaller(context);
@@ -135,7 +137,6 @@ const registry = defineArchestraTools([
           id: args.id,
           organizationId: caller.organizationId,
           userId: caller.userId,
-          reportStatus: broadcastMcpInstallationStatus,
           targetEnvironmentId:
             args.targetEnvironmentId === "default"
               ? null

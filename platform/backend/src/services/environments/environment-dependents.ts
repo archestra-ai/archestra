@@ -1,27 +1,266 @@
+import type { EnvironmentDeployKind, ScopedResource } from "@archestra/shared";
 import {
   actorFromUserId,
   serviceAccountEmail,
 } from "@/auth/service-account-user-id";
 import { userHasPermission } from "@/auth/utils";
-import { AppModel, EnvironmentModel } from "@/models";
+import {
+  AgentModel,
+  AppModel,
+  EnvironmentModel,
+  KnowledgeBaseConnectorModel,
+  OrganizationModel,
+  SkillEnvironmentModel,
+} from "@/models";
 import AuditLogModel from "@/models/audit-log";
+import InternalMcpCatalogModel, {
+  catalogNameAudienceOf,
+} from "@/models/internal-mcp-catalog";
+import { syncAgentNetworkRuntimes } from "@/services/agent-network-policy";
 import {
   type InstallStatusReporter,
   updateMcpCatalogItem,
 } from "@/services/mcp-catalog-update";
 import { ResourcePermissions } from "@/services/resource-permissions";
-import { ApiError, type InsertAuditLog } from "@/types";
-import { assertCanAssignEnvironment } from "./environment";
+import {
+  ApiError,
+  type EnvironmentDependent,
+  type EnvironmentDependentBlockedCode,
+  type EnvironmentDependentKind,
+  type InsertAuditLog,
+} from "@/types";
+import {
+  assertValuesMatchEnvironmentRegex,
+  collectStaticEnvValues,
+  collectStaticUserConfigValues,
+} from "./environment";
+import { evaluateRemoteServerUrlAgainstNetworkPolicy } from "./remote-server-network-policy";
 
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+
+type AuditActor = Pick<
+  InsertAuditLog,
+  "actorId" | "actorType" | "actorName" | "actorEmail" | "impersonatedBy"
+>;
+
+/**
+ * Everything that uses an environment: agents, MCP gateways, MCP servers and
+ * the apps they back, skills limited to it, and knowledge connectors. Names
+ * the caller may not read are hidden. With `targetEnvironmentId` (null for
+ * Default), each dependent also says why that destination would refuse it.
+ */
 export async function listEnvironmentDependents(params: {
   id: string;
   organizationId: string;
   userId: string;
+  targetEnvironmentId?: string | null;
+}): Promise<{
+  dependents: EnvironmentDependent[];
+  usageLimitCount: number;
+}> {
+  const [entries, usageLimitCount] = await Promise.all([
+    loadDependents(params),
+    EnvironmentModel.countUsageLimits(params.id),
+  ]);
+  return {
+    dependents: entries.map(
+      ({ kind, id, name, canReassign, blockedReason, blockedCode }) => ({
+        kind,
+        id,
+        name,
+        canReassign,
+        blockedReason,
+        blockedCode,
+      }),
+    ),
+    usageLimitCount,
+  };
+}
+
+/**
+ * Moves every dependent to `targetEnvironmentId` (null for Default). Every
+ * dependent is checked against the destination first, and nothing moves
+ * unless all of them can.
+ */
+export async function reassignEnvironmentDependents(params: {
+  id: string;
+  organizationId: string;
+  userId: string;
+  targetEnvironmentId: string | null;
+  reportStatus: InstallStatusReporter;
+  auditActor?: AuditActor;
 }) {
-  const items = await EnvironmentModel.listAssignedCatalogItems(params.id);
+  const entries = await loadDependents(params);
+  if (entries.some((entry) => !entry.canReassign)) {
+    throw new ApiError(
+      403,
+      "You need permission to edit every object in this environment before you can move them.",
+    );
+  }
+  const blocked = entries.filter((entry) => entry.blockedReason);
+  if (blocked.length > 0) {
+    throw new ApiError(
+      // A missing deploy permission is the caller's, not the object's.
+      blocked.some((entry) => entry.blockedCode === "permission") ? 403 : 400,
+      `Nothing was moved. ${blocked.length === 1 ? "1 object" : `${blocked.length} objects`} can't move there: ${blocked
+        .map((entry) => `${entry.name} (${entry.blockedReason})`)
+        .join("; ")}`,
+    );
+  }
+
+  const audit = auditWriter(params);
+  const to = params.targetEnvironmentId;
+
+  for (const entry of entries) {
+    if (!entry.id) continue;
+    switch (entry.source) {
+      case "catalog":
+        await updateMcpCatalogItem({
+          id: entry.id,
+          organizationId: params.organizationId,
+          userId: params.userId,
+          body: { environmentId: to },
+          expectedEnvironmentId: params.id,
+          reportStatus: params.reportStatus,
+        });
+        await audit({
+          action: "internalMcpCatalog.updated",
+          resourceType: "internalMcpCatalog",
+          entry,
+        });
+        break;
+      case "agent":
+        await AgentModel.update(entry.id, { environmentId: to });
+        // The agent's code sandbox and engine follow its new environment.
+        syncAgentNetworkRuntimes({
+          agentId: entry.id,
+          organizationId: params.organizationId,
+          engine: !!entry.agentNetworkPolicy,
+        });
+        await audit({ action: "agent.updated", resourceType: "agent", entry });
+        break;
+      case "connector":
+        await KnowledgeBaseConnectorModel.update(entry.id, {
+          environmentId: to,
+        });
+        await audit({
+          action: "connector.updated",
+          resourceType: "connector",
+          entry,
+        });
+        break;
+      case "skill":
+        // Done together below.
+        break;
+    }
+  }
+
+  const skills = entries.filter(
+    (entry): entry is DependentEntry & { id: string } =>
+      entry.source === "skill" && !!entry.id,
+  );
+  await SkillEnvironmentModel.moveSkills({
+    skillIds: skills.map((entry) => entry.id),
+    from: params.id,
+    to,
+  });
+  for (const entry of skills) {
+    await audit({ action: "skill.updated", resourceType: "skill", entry });
+  }
+}
+
+// === Internal helpers ===
+
+type DependentEntry = EnvironmentDependent & {
+  source: "catalog" | "agent" | "skill" | "connector";
+  /** Only for agents: whether it has a network policy of its own. */
+  agentNetworkPolicy?: unknown;
+};
+
+type CatalogRow = Awaited<
+  ReturnType<typeof EnvironmentModel.listAssignedCatalogItems>
+>[number];
+
+async function loadDependents(params: {
+  id: string;
+  organizationId: string;
+  userId: string;
+  targetEnvironmentId?: string | null;
+}): Promise<DependentEntry[]> {
+  const [catalogRows, agentRows, skillRows, connectorRows] = await Promise.all([
+    EnvironmentModel.listAssignedCatalogItems(params.id),
+    EnvironmentModel.listAssignedAgents(params.id),
+    EnvironmentModel.listAssignedSkills(params.id),
+    EnvironmentModel.listAssignedConnectors(params.id),
+  ]);
+
+  const scoped = (
+    rows: Array<{ id: string; name: string }>,
+    kind: EnvironmentDependentKind,
+    resource: ScopedResource,
+    source: DependentEntry["source"],
+  ) =>
+    loadScoped({
+      ...params,
+      rows,
+      kind,
+      resource,
+      source,
+      hiddenName: `${KIND_SINGULARS[kind]} you cannot view`,
+    });
+  const agentPolicies = new Map(
+    agentRows.map((row) => [row.id, row.networkPolicy]),
+  );
+  const groups = await Promise.all([
+    loadCatalogDependents({ ...params, rows: catalogRows }),
+    scoped(
+      agentRows.filter((row) => row.agentType !== "mcp_gateway"),
+      "agent",
+      "agent",
+      "agent",
+    ),
+    scoped(
+      agentRows.filter((row) => row.agentType === "mcp_gateway"),
+      "mcpGateway",
+      "mcpGateway",
+      "agent",
+    ),
+    scoped(skillRows, "skill", "skill", "skill"),
+    scoped(
+      connectorRows,
+      "knowledgeConnector",
+      "knowledgeConnector",
+      "connector",
+    ),
+  ]);
+  const entries: Array<
+    DependentEntry & { rowId: string; catalog?: CatalogRow }
+  > = groups
+    .flat()
+    .map((entry) =>
+      entry.source === "agent"
+        ? { ...entry, agentNetworkPolicy: agentPolicies.get(entry.rowId) }
+        : entry,
+    );
+
+  if (params.targetEnvironmentId !== undefined) {
+    await checkDestination({
+      ...params,
+      targetEnvironmentId: params.targetEnvironmentId,
+      entries,
+    });
+  }
+  return entries.sort((first, second) => first.name.localeCompare(second.name));
+}
+
+async function loadCatalogDependents(params: {
+  organizationId: string;
+  userId: string;
+  rows: CatalogRow[];
+}) {
+  const items = params.rows;
   const context = {
     organizationId: params.organizationId,
     userId: params.userId,
@@ -47,72 +286,217 @@ export async function listEnvironmentDependents(params: {
     ResourcePermissions.getPermittedIds({ ...appContext, action: "update" }),
     ResourcePermissions.getPermittedIds({ ...appContext, action: "read" }),
   ]);
-  return items
-    .map((item) => {
-      const granted = actions.get(item.id) ?? [];
-      const readable =
-        granted.includes("read") || readableApps.has(appIds.get(item.id) ?? "");
-      return {
-        id: readable ? item.id : null,
-        name: readable ? item.name : "Catalog item you cannot view",
-        canReassign:
-          readable &&
-          granted.includes("update") &&
-          (canCreate || granted.includes("configure-deployment-spec")) &&
-          (!appIds.has(item.id) || editableApps.has(appIds.get(item.id) ?? "")),
-      };
-    })
-    .sort((first, second) => first.name.localeCompare(second.name));
+  return items.map((item) => {
+    const granted = actions.get(item.id) ?? [];
+    const isApp = appIds.has(item.id);
+    const readable =
+      granted.includes("read") || readableApps.has(appIds.get(item.id) ?? "");
+    return {
+      kind: (isApp ? "app" : "mcpServer") as EnvironmentDependentKind,
+      source: "catalog" as const,
+      rowId: item.id,
+      catalog: item,
+      id: readable ? item.id : null,
+      name: readable
+        ? item.name
+        : `${KIND_SINGULARS[isApp ? "app" : "mcpServer"]} you cannot view`,
+      canReassign:
+        readable &&
+        granted.includes("update") &&
+        (canCreate || granted.includes("configure-deployment-spec")) &&
+        (!isApp || editableApps.has(appIds.get(item.id) ?? "")),
+      blockedReason: null,
+      blockedCode: null,
+    };
+  });
 }
 
-export async function reassignEnvironmentDependents(params: {
+async function loadScoped(params: {
+  organizationId: string;
+  userId: string;
+  rows: Array<{ id: string; name: string }>;
+  resource: ScopedResource;
+  kind: EnvironmentDependentKind;
+  source: DependentEntry["source"];
+  hiddenName: string;
+}) {
+  const context = {
+    organizationId: params.organizationId,
+    userId: params.userId,
+    resource: params.resource,
+    scopes: params.rows.map((row) => row.id),
+  };
+  const [readable, editable] = await Promise.all([
+    ResourcePermissions.getPermittedIds({ ...context, action: "read" }),
+    ResourcePermissions.getPermittedIds({ ...context, action: "update" }),
+  ]);
+  return params.rows.map((row) => {
+    const canRead = readable.has(row.id) || editable.has(row.id);
+    return {
+      kind: params.kind,
+      source: params.source,
+      rowId: row.id,
+      id: canRead ? row.id : null,
+      name: canRead ? row.name : params.hiddenName,
+      canReassign: canRead && editable.has(row.id),
+      blockedReason: null as string | null,
+      blockedCode: null as EnvironmentDependentBlockedCode | null,
+    };
+  });
+}
+
+/**
+ * Fills in `blockedReason` and `blockedCode` for every entry the destination
+ * would refuse. Reasons are short and name the actual cause; the code lets a
+ * client summarize several refusals at once.
+ */
+async function checkDestination(params: {
   id: string;
   organizationId: string;
   userId: string;
   targetEnvironmentId: string | null;
-  reportStatus: InstallStatusReporter;
-  auditActor?: Pick<
-    InsertAuditLog,
-    "actorId" | "actorType" | "actorName" | "actorEmail" | "impersonatedBy"
-  >;
+  entries: Array<DependentEntry & { rowId: string; catalog?: CatalogRow }>;
 }) {
-  if (params.id === params.targetEnvironmentId) {
+  const to = params.targetEnvironmentId;
+  if (to === params.id) {
     throw new ApiError(400, "Choose a different environment.");
   }
-  await assertCanAssignEnvironment({
-    ...params,
-    environmentId: params.targetEnvironmentId,
-    resource: "mcpRegistry",
-  });
-  const dependents = await listEnvironmentDependents(params);
-  if (dependents.some((item) => !item.canReassign)) {
-    throw new ApiError(
-      403,
-      "You need permission to update and move every catalog item in this environment.",
+  const organization = await OrganizationModel.getById(params.organizationId);
+  let destination: { name: string; egressMode: string } = {
+    name: organization?.defaultEnvironmentName ?? "Default",
+    egressMode:
+      organization?.defaultNetworkPolicy?.egressMode ?? "unrestricted",
+  };
+  let deployKinds: Set<EnvironmentDeployKind> | null = null;
+  if (to) {
+    const row = await EnvironmentModel.findByIdForOrganization(
+      to,
+      params.organizationId,
     );
-  }
-  const appIds = await AppModel.getAppIdsByCatalogIds(
-    dependents.flatMap((item) => (item.id ? [item.id] : [])),
-  );
-  if (appIds.size > 0) {
-    await assertCanAssignEnvironment({
-      ...params,
-      environmentId: params.targetEnvironmentId,
-      resource: "app",
-    });
-  }
-  const actor = actorFromUserId(params.userId);
-  for (const item of dependents) {
-    if (!item.id) continue;
-    await updateMcpCatalogItem({
-      id: item.id,
+    if (!row) throw new ApiError(404, "Environment not found");
+    destination = {
+      name: row.name,
+      egressMode:
+        row.networkPolicy?.egressMode ??
+        organization?.defaultNetworkPolicy?.egressMode ??
+        "unrestricted",
+    };
+    const kinds = await ResourcePermissions.getEnvironmentDeployKinds({
       organizationId: params.organizationId,
       userId: params.userId,
-      body: { environmentId: params.targetEnvironmentId },
-      expectedEnvironmentId: params.id,
-      reportStatus: params.reportStatus,
+      environmentIds: [to],
     });
-    await AuditLogModel.create({
+    deployKinds = new Set(kinds.get(to) ?? []);
+  }
+
+  await Promise.all(
+    params.entries.map(async (entry) => {
+      const needs = DEPLOY_KINDS[entry.kind];
+      const missing = deployKinds
+        ? needs.find((kind) => !deployKinds.has(kind))
+        : undefined;
+      if (missing) {
+        entry.blockedCode = "permission";
+        entry.blockedReason = `You don't have permission to deploy ${KIND_PLURALS[entry.kind]} to ${destination.name}.`;
+        return;
+      }
+      if (!entry.catalog) return;
+      const refusal = await catalogRefusal({
+        catalog: entry.catalog,
+        organizationId: params.organizationId,
+        environmentId: to,
+        destination,
+      });
+      if (!refusal) return;
+      entry.blockedCode = refusal.code;
+      // Don't leak details of an item the caller can't read.
+      entry.blockedReason = entry.id
+        ? refusal.reason
+        : `${destination.name}'s rules don't allow it.`;
+    }),
+  );
+}
+
+/** The first rule of the destination a catalog item breaks, or null. */
+async function catalogRefusal(params: {
+  catalog: CatalogRow;
+  organizationId: string;
+  environmentId: string | null;
+  destination: { name: string; egressMode: string };
+}): Promise<{ code: EnvironmentDependentBlockedCode; reason: string } | null> {
+  const { catalog, organizationId, environmentId, destination } = params;
+  const egress = await evaluateRemoteServerUrlAgainstNetworkPolicy({
+    serverType: catalog.serverType,
+    serverUrl: catalog.serverUrl,
+    environmentId,
+    organizationId,
+  });
+  if (!egress.allowed) {
+    const host = hostOf(catalog.serverUrl);
+    return {
+      code: "egress",
+      reason: !host
+        ? egress.message
+        : destination.egressMode === "off"
+          ? `Connects to ${host}, but ${destination.name} blocks all outbound internet.`
+          : `Connects to ${host}, which ${destination.name}'s egress allowlist doesn't include.`,
+    };
+  }
+  try {
+    await assertValuesMatchEnvironmentRegex({
+      environmentId,
+      organizationId,
+      valueSets: [
+        collectStaticEnvValues(catalog.localConfig?.environment),
+        collectStaticUserConfigValues(catalog.userConfig),
+      ],
+    });
+  } catch (error) {
+    if (!(error instanceof ApiError)) throw error;
+    return { code: "configRule", reason: error.message };
+  }
+  try {
+    await InternalMcpCatalogModel.assertRootNameAvailable({
+      name: catalog.name,
+      organizationId,
+      environmentId,
+      audience: await catalogNameAudienceOf(catalog),
+      excludeId: catalog.id,
+      toolPrefix: catalog.toolPrefix,
+    });
+  } catch (error) {
+    if (!(error instanceof ApiError)) throw error;
+    return {
+      code: "nameTaken",
+      reason: `${destination.name} already has an MCP server named "${catalog.name}".`,
+    };
+  }
+  return null;
+}
+
+function hostOf(url: string | null): string | null {
+  if (!url) return null;
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return null;
+  }
+}
+
+function auditWriter(params: {
+  id: string;
+  organizationId: string;
+  userId: string;
+  targetEnvironmentId: string | null;
+  auditActor?: AuditActor;
+}) {
+  const actor = actorFromUserId(params.userId);
+  return (event: {
+    action: InsertAuditLog["action"];
+    resourceType: string;
+    entry: DependentEntry;
+  }) =>
+    AuditLogModel.create({
       organizationId: params.organizationId,
       actorId: actor.kind === "user" ? actor.id : null,
       actorType: actor.kind === "user" ? "user" : "service_account",
@@ -120,14 +504,42 @@ export async function reassignEnvironmentDependents(params: {
         actor.kind === "serviceAccount" ? serviceAccountEmail(actor.id) : null,
       ...params.auditActor,
       occurredAt: new Date(),
-      action: "internalMcpCatalog.updated",
+      action: event.action,
       outcome: "success",
-      resourceType: "internalMcpCatalog",
-      resourceId: item.id,
-      resourceName: item.name,
+      resourceType: event.resourceType,
+      resourceId: event.entry.id,
+      resourceName: event.entry.name,
       before: { environmentId: params.id },
       after: { environmentId: params.targetEnvironmentId },
     });
-  }
 }
+
+/** What the caller must be allowed to deploy to the destination, per kind. */
+const DEPLOY_KINDS: Record<EnvironmentDependentKind, EnvironmentDeployKind[]> =
+  {
+    agent: ["agent"],
+    mcpGateway: ["mcpGateway"],
+    mcpServer: ["mcpRegistry"],
+    app: ["mcpRegistry", "app"],
+    skill: ["skill"],
+    knowledgeConnector: ["knowledgeSource"],
+  };
+
+const KIND_SINGULARS: Record<EnvironmentDependentKind, string> = {
+  agent: "Agent",
+  mcpGateway: "MCP gateway",
+  mcpServer: "MCP server",
+  app: "MCP App",
+  skill: "Skill",
+  knowledgeConnector: "Knowledge connector",
+};
+
+const KIND_PLURALS: Record<EnvironmentDependentKind, string> = {
+  agent: "agents",
+  mcpGateway: "MCP gateways",
+  mcpServer: "MCP servers",
+  app: "MCP Apps",
+  skill: "skills",
+  knowledgeConnector: "knowledge connectors",
+};
 // SPDX-SnippetEnd

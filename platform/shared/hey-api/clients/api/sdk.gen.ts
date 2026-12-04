@@ -5633,7 +5633,7 @@ export const createEnvironment = <ThrowOnError extends boolean = false>(options:
 });
 
 /**
- * Delete an environment. Supply targetEnvironmentId (or default) to move its catalog items first, with the caller's catalog update and deployment permissions. Without a target, in-use environments return 409.
+ * Delete an environment. Supply targetEnvironmentId (or default) to move everything that uses it there first; every object is checked against the destination and nothing moves unless all can. Without a target, an in-use environment returns 409. Usage limits on the environment are deleted with it.
  *
  * Authentication:
  *
@@ -5646,7 +5646,7 @@ export const createEnvironment = <ThrowOnError extends boolean = false>(options:
 export const deleteEnvironment = <ThrowOnError extends boolean = false>(options: Options<DeleteEnvironmentData, ThrowOnError>) => (options.client ?? client).delete<DeleteEnvironmentResponses, DeleteEnvironmentErrors, ThrowOnError>({ url: '/api/environments/{id}', ...options });
 
 /**
- * Read a deployment environment and its active catalog dependents. Names are shown only for catalog items the caller may read; canReassign includes update and deployment permissions.
+ * Read a deployment environment and everything that uses it: agents, MCP gateways, MCP servers, MCP Apps, skills and knowledge connectors. Names are shown only for objects the caller may read; canReassign says whether the caller may move each one. With targetEnvironmentId (or default), blockedReason says why that environment would refuse an object.
  *
  * Authentication:
  *

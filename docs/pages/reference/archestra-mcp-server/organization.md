@@ -33,7 +33,7 @@ order: 7
 | [`get_member_owned_resources`](#get_member_owned_resources) | What a member owns, before remove_members removes them: the resources others use, which move to the new owner, and how many personal resources are deleted with them. | [`member:delete`](/docs/reference/permissions#member:delete) |
 | [`remove_members`](#remove_members) | Remove members from the organization, or withdraw pending signups. | [`member:delete`](/docs/reference/permissions#member:delete) |
 | [`list_environments`](#list_environments) | List the organization's deployment environments, where MCP servers and agents run: each one's namespace, network policy, how many catalog items are assigned to it, and whether you may deploy into it. | [`environment:read`](/docs/reference/permissions#environment:read) |
-| [`get_environment`](#get_environment) | Read a deployment environment with its labels and catalog dependents. | [`environment:read`](/docs/reference/permissions#environment:read) |
+| [`get_environment`](#get_environment) | Read a deployment environment with its labels and everything that uses it: agents, MCP gateways, MCP servers, MCP Apps, skills and knowledge connectors. | [`environment:read`](/docs/reference/permissions#environment:read) |
 | [`create_environment`](#create_environment) | Create a deployment environment. | [`environment:create`](/docs/reference/permissions#environment:create) |
 | [`update_environment`](#update_environment) | Change a deployment environment. | [`environment:update`](/docs/reference/permissions#environment:update) |
 | [`delete_environment`](#delete_environment) | Delete a deployment environment. | [`environment:delete`](/docs/reference/permissions#environment:delete) |
@@ -390,6 +390,7 @@ Required RBAC permission: [`environment:read`](/docs/reference/permissions#envir
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
+| `targetEnvironmentId` | `string \| "default"` | No |  |
 | `id` | `string` | Yes |  |
 
 

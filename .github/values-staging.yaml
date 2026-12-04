@@ -20,10 +20,6 @@ archestra:
   resources:
     requests:
       cpu: "500m"
-      # Below the chart's 2Gi: staging web pods' working set is 0.6-1.05Gi.
-      # The request is what the default node pool reserves (and pays for) per
-      # pod; the 4Gi limit below is what a pod can actually use.
-      memory: "1280Mi"
     # The chart's default 3Gi limit is too tight for this container, which runs
     # the backend under the image's supervisor. A
     # freshly-booted web pod already sits at ~2.0Gi of the 3Gi limit (backend
@@ -47,12 +43,14 @@ archestra:
 
   worker:
     replicaCount: 3
-    # Same reasoning as archestra.resources above; workers idle even lower
-    # (working set ~0.4-0.5Gi against the chart's 1Gi request).
+    # Same reasoning as archestra.resources above; workers idle even lower.
+    # Memory: working set p95 ~0.6Gi, peak ~1.4Gi over a week (the chart's
+    # 2Gi limit still applies). Web pods keep the chart's 2Gi request: they
+    # grow to ~2.2Gi p95 and ~3.9Gi peak over their lifetime.
     resources:
       requests:
         cpu: "250m"
-        memory: "640Mi"
+        memory: "768Mi"
 
   # Pod Disruption Budget: ensure at least 3 of 4 pods stay running during
   # voluntary disruptions (node upgrades, autoscaling, maintenance)

@@ -3,11 +3,14 @@ import {
   serviceAccountEmail,
 } from "@/auth/service-account-user-id";
 import { userHasPermission } from "@/auth/utils";
-import { AppModel, EnvironmentModel, InternalMcpCatalogModel } from "@/models";
+import { AppModel, EnvironmentModel } from "@/models";
 import AuditLogModel from "@/models/audit-log";
-import { updateMcpCatalogItem } from "@/services/mcp-catalog-update";
+import {
+  type InstallStatusReporter,
+  updateMcpCatalogItem,
+} from "@/services/mcp-catalog-update";
 import { ResourcePermissions } from "@/services/resource-permissions";
-import { ApiError } from "@/types";
+import { ApiError, type InsertAuditLog } from "@/types";
 import { assertCanAssignEnvironment } from "./environment";
 
 // SPDX-SnippetBegin
@@ -35,25 +38,31 @@ export async function listEnvironmentDependents(params: {
     ),
     AppModel.getAppIdsByCatalogIds(context.scopes),
   ]);
-  const editableApps = await ResourcePermissions.getPermittedIds({
+  const appContext = {
     ...context,
-    resource: "app",
+    resource: "app" as const,
     scopes: [...appIds.values()],
-    action: "update",
-  });
-  return items.map((item) => {
-    const granted = actions.get(item.id) ?? [];
-    const readable = granted.includes("read");
-    return {
-      id: readable ? item.id : null,
-      name: readable ? item.name : "Catalog item you cannot view",
-      canReassign:
-        readable &&
-        granted.includes("update") &&
-        (canCreate || granted.includes("configure-deployment-spec")) &&
-        (!appIds.has(item.id) || editableApps.has(appIds.get(item.id) ?? "")),
-    };
-  });
+  };
+  const [editableApps, readableApps] = await Promise.all([
+    ResourcePermissions.getPermittedIds({ ...appContext, action: "update" }),
+    ResourcePermissions.getPermittedIds({ ...appContext, action: "read" }),
+  ]);
+  return items
+    .map((item) => {
+      const granted = actions.get(item.id) ?? [];
+      const readable =
+        granted.includes("read") || readableApps.has(appIds.get(item.id) ?? "");
+      return {
+        id: readable ? item.id : null,
+        name: readable ? item.name : "Catalog item you cannot view",
+        canReassign:
+          readable &&
+          granted.includes("update") &&
+          (canCreate || granted.includes("configure-deployment-spec")) &&
+          (!appIds.has(item.id) || editableApps.has(appIds.get(item.id) ?? "")),
+      };
+    })
+    .sort((first, second) => first.name.localeCompare(second.name));
 }
 
 export async function reassignEnvironmentDependents(params: {
@@ -61,6 +70,11 @@ export async function reassignEnvironmentDependents(params: {
   organizationId: string;
   userId: string;
   targetEnvironmentId: string | null;
+  reportStatus: InstallStatusReporter;
+  auditActor?: Pick<
+    InsertAuditLog,
+    "actorId" | "actorType" | "actorName" | "actorEmail" | "impersonatedBy"
+  >;
 }) {
   if (params.id === params.targetEnvironmentId) {
     throw new ApiError(400, "Choose a different environment.");
@@ -77,41 +91,43 @@ export async function reassignEnvironmentDependents(params: {
       "You need permission to update and move every catalog item in this environment.",
     );
   }
+  const appIds = await AppModel.getAppIdsByCatalogIds(
+    dependents.flatMap((item) => (item.id ? [item.id] : [])),
+  );
+  if (appIds.size > 0) {
+    await assertCanAssignEnvironment({
+      ...params,
+      environmentId: params.targetEnvironmentId,
+      resource: "app",
+    });
+  }
   const actor = actorFromUserId(params.userId);
   for (const item of dependents) {
     if (!item.id) continue;
-    try {
-      await updateMcpCatalogItem({
-        id: item.id,
-        organizationId: params.organizationId,
-        userId: params.userId,
-        body: { environmentId: params.targetEnvironmentId },
-        reportStatus: () => {},
-      });
-    } finally {
-      const current = await InternalMcpCatalogModel.findById(item.id, {
-        expandSecrets: false,
-      });
-      if (current?.environmentId === params.targetEnvironmentId) {
-        await AuditLogModel.create({
-          organizationId: params.organizationId,
-          actorId: actor.kind === "user" ? actor.id : null,
-          actorType: actor.kind === "user" ? "user" : "service_account",
-          actorEmail:
-            actor.kind === "serviceAccount"
-              ? serviceAccountEmail(actor.id)
-              : null,
-          occurredAt: new Date(),
-          action: "internalMcpCatalog.updated",
-          outcome: "success",
-          resourceType: "internalMcpCatalog",
-          resourceId: item.id,
-          resourceName: item.name,
-          before: { environmentId: params.id },
-          after: { environmentId: params.targetEnvironmentId },
-        });
-      }
-    }
+    await updateMcpCatalogItem({
+      id: item.id,
+      organizationId: params.organizationId,
+      userId: params.userId,
+      body: { environmentId: params.targetEnvironmentId },
+      expectedEnvironmentId: params.id,
+      reportStatus: params.reportStatus,
+    });
+    await AuditLogModel.create({
+      organizationId: params.organizationId,
+      actorId: actor.kind === "user" ? actor.id : null,
+      actorType: actor.kind === "user" ? "user" : "service_account",
+      actorEmail:
+        actor.kind === "serviceAccount" ? serviceAccountEmail(actor.id) : null,
+      ...params.auditActor,
+      occurredAt: new Date(),
+      action: "internalMcpCatalog.updated",
+      outcome: "success",
+      resourceType: "internalMcpCatalog",
+      resourceId: item.id,
+      resourceName: item.name,
+      before: { environmentId: params.id },
+      after: { environmentId: params.targetEnvironmentId },
+    });
   }
 }
 // SPDX-SnippetEnd

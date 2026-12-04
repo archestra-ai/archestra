@@ -11,11 +11,13 @@ import {
   deleteEnvironment,
   updateEnvironment,
 } from "@/services/environments/environment";
+import type { InstallStatusReporter } from "@/services/mcp-catalog-update";
 import {
   ApiError,
   type CreateEnvironment,
   type Environment,
   type NetworkPolicy,
+  type InsertAuditLog,
   type UpdateEnvironment,
 } from "@/types";
 import {
@@ -68,6 +70,11 @@ export async function deleteEnvironmentAndReassign(params: {
   organizationId: string;
   userId: string;
   targetEnvironmentId?: string | null;
+  reportStatus: InstallStatusReporter;
+  auditActor?: Pick<
+    InsertAuditLog,
+    "actorId" | "actorType" | "actorName" | "actorEmail" | "impersonatedBy"
+  >;
 }): Promise<void> {
   const environment = await EnvironmentModel.findByIdForOrganization(
     params.id,

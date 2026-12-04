@@ -211,6 +211,9 @@ export function useDeleteEnvironment() {
       // virtual Default target (FK set null), so refresh catalog views too.
       queryClient.invalidateQueries({ queryKey: ["mcp-catalog"] });
       queryClient.invalidateQueries({ queryKey: ["internal-mcp-catalog"] });
+      queryClient.invalidateQueries({ queryKey: ["mcp-registry"] });
+      queryClient.invalidateQueries({ queryKey: ["mcp-servers"] });
+      queryClient.invalidateQueries({ queryKey: ["apps"] });
       // Agents that were in the deleted environment fall back to the Default
       // environment by the same FK.
       queryClient.invalidateQueries({ queryKey: ["agents"] });
@@ -220,6 +223,9 @@ export function useDeleteEnvironment() {
       queryClient.invalidateQueries({ queryKey: environmentKeys.all });
       queryClient.invalidateQueries({ queryKey: ["mcp-catalog"] });
       queryClient.invalidateQueries({ queryKey: ["internal-mcp-catalog"] });
+      queryClient.invalidateQueries({ queryKey: ["mcp-registry"] });
+      queryClient.invalidateQueries({ queryKey: ["mcp-servers"] });
+      queryClient.invalidateQueries({ queryKey: ["apps"] });
     },
   });
 }

@@ -70,6 +70,8 @@ describe("PUT /api/internal_mcp_catalog/:id — environment relocation", () => {
 
     const { default: routes } = await import("./internal-mcp-catalog");
     await app.register(routes);
+    const { default: environmentRoutes } = await import("./environment");
+    await app.register(environmentRoutes);
   });
 
   afterEach(async () => {
@@ -83,6 +85,51 @@ describe("PUT /api/internal_mcp_catalog/:id — environment relocation", () => {
     arguments: ["server.js"],
     environment: [],
   };
+
+  test("a failed shared relocation stays in the source and can be retried before deletion", async ({
+    makeMcpServer,
+  }) => {
+    const from = await createEnvironment({
+      organizationId,
+      data: { name: "Source" },
+    });
+    const to = await createEnvironment({
+      organizationId,
+      data: { name: "Destination" },
+    });
+    const catalog = await InternalMcpCatalogModel.create(
+      {
+        name: "Retryable tools",
+        serverType: "local",
+        multitenant: true,
+        environmentId: from.id,
+        localConfig,
+        scope: "org",
+      },
+      { organizationId, authorId: user.id },
+    );
+    await makeMcpServer({ catalogId: catalog.id });
+    reinstallSpy.mockRejectedValueOnce(new Error("Deployment could not start"));
+    const url = `/api/environments/${from.id}?targetEnvironmentId=${to.id}`;
+    const failed = await app.inject({ method: "DELETE", url });
+    expect(failed.statusCode, failed.body).toBe(500);
+    expect(
+      (await InternalMcpCatalogModel.findById(catalog.id))?.environmentId,
+    ).toBe(from.id);
+    const listed = await app.inject(`/api/environments/${from.id}`);
+    expect(listed.json().dependents).toEqual([
+      { id: catalog.id, name: catalog.name, canReassign: true },
+    ]);
+    const retried = await app.inject({ method: "DELETE", url });
+    expect(retried.statusCode, retried.body).toBe(200);
+    expect(
+      (await InternalMcpCatalogModel.findById(catalog.id))?.environmentId,
+    ).toBe(to.id);
+    expect((await app.inject(`/api/environments/${from.id}`)).statusCode).toBe(
+      404,
+    );
+    expect(reinstallSpy).toHaveBeenCalledTimes(2);
+  });
 
   function putBody(name: string, environmentId: string | null) {
     return {

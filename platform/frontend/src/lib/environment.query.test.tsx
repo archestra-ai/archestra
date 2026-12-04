@@ -41,6 +41,9 @@ test("loads actual dependents and refreshes environment and catalog lists after 
     environmentKeys.list(),
     ["internal-mcp-catalog"],
     ["mcp-catalog"],
+    ["mcp-registry"],
+    ["mcp-servers"],
+    ["apps"],
     ["agents"],
   ];
   keys.forEach((key) => client.setQueryData(key, []));
@@ -91,6 +94,13 @@ test("a server refusal is an error, not a successful deletion", async () => {
   const client = new QueryClient({
     defaultOptions: { mutations: { retry: false } },
   });
+  const keys = [
+    environmentKeys.list(),
+    ["mcp-registry"],
+    ["mcp-servers"],
+    ["apps"],
+  ];
+  keys.forEach((key) => client.setQueryData(key, []));
   server.use(
     http.delete(`${origin}/api/environments/source`, () =>
       HttpResponse.json(
@@ -118,5 +128,8 @@ test("a server refusal is an error, not a successful deletion", async () => {
   });
   await waitFor(() => expect(result.current.isError).toBe(true));
   expect(onSuccess).not.toHaveBeenCalled();
+  keys.forEach((key) =>
+    expect(client.getQueryState(key)?.isInvalidated).toBe(true),
+  );
   client.clear();
 });

@@ -19,6 +19,7 @@ import {
   UpdateEnvironmentSchema,
   UuidIdSchema,
 } from "@/types";
+import { broadcastMcpInstallationStatus } from "@/websocket";
 import {
   defineArchestraTool,
   defineArchestraTools,
@@ -134,6 +135,7 @@ const registry = defineArchestraTools([
           id: args.id,
           organizationId: caller.organizationId,
           userId: caller.userId,
+          reportStatus: broadcastMcpInstallationStatus,
           targetEnvironmentId:
             args.targetEnvironmentId === "default"
               ? null

@@ -2,10 +2,15 @@ import { registerAuditLogHook } from "@/middleware/audit-log-hook";
 import AuditLogModel from "@/models/audit-log";
 import EnvironmentModel from "@/models/environment";
 import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
+import McpServerModel from "@/models/mcp-server";
+import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import environmentRoutes from "@/routes/environment";
 import { SRE_CATALOG_ID } from "@/services/sre-agent/definition";
 import { beforeEach, describe, expect, test } from "@/test";
-import { createRestrictedEnvironment } from "@/test/environments";
+import {
+  createRestrictedEnvironment,
+  grantEnvironmentDeployKinds,
+} from "@/test/environments";
 import { useRouteTestApp } from "@/test/route-test-app";
 
 describe("environment dependents", () => {
@@ -38,6 +43,162 @@ describe("environment dependents", () => {
     expect(response.json().dependents).toEqual([
       { id: null, name: "Catalog item you cannot view", canReassign: false },
     ]);
+  });
+
+  test("an app reader sees its backing catalog without registry read permission", async ({
+    makeUser,
+    makeMember,
+    makeApp,
+  }) => {
+    const source = await EnvironmentModel.create({
+      organizationId: ctx.organizationId,
+      name: "App workspace",
+    });
+    const reader = await makeUser();
+    await makeMember(reader.id, ctx.organizationId, { role: "member" });
+    const app = await makeApp({
+      organizationId: ctx.organizationId,
+      authorId: reader.id,
+      environmentId: source.id,
+      name: "Workspace helper",
+      access: "personal",
+    });
+    const server = await McpServerModel.findById(app.mcpServerId ?? "");
+    ctx.user = reader;
+    const response = await ctx.app.inject(`/api/environments/${source.id}`);
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json().dependents).toEqual([
+      { id: server?.catalogId, name: app.name, canReassign: false },
+    ]);
+  });
+
+  test("moving an app-backed catalog also requires app deployment rights on the destination", async ({
+    makeUser,
+    makeMember,
+    makeApp,
+  }) => {
+    const source = await EnvironmentModel.create({
+      organizationId: ctx.organizationId,
+      name: "Source",
+    });
+    const member = await makeUser();
+    await makeMember(member.id, ctx.organizationId, { role: "member" });
+    const app = await makeApp({
+      organizationId: ctx.organizationId,
+      authorId: member.id,
+      environmentId: source.id,
+      name: "Workspace helper",
+      access: "personal",
+    });
+    const server = await McpServerModel.findById(app.mcpServerId ?? "");
+    const catalogId = server?.catalogId ?? "";
+    await ResourcePermissionPolicyModel.replace({
+      organizationId: ctx.organizationId,
+      resource: "mcpRegistry",
+      scope: catalogId,
+      revision: 0,
+      grants: [
+        {
+          subject: { type: "user", id: member.id },
+          actions: ["read", "update", "configure-deployment-spec"],
+        },
+      ],
+    });
+    const target = await createRestrictedEnvironment({
+      organizationId: ctx.organizationId,
+      userId: ctx.user.id,
+      data: { name: "Destination" },
+    });
+    await grantEnvironmentDeployKinds({
+      organizationId: ctx.organizationId,
+      environmentId: target.id,
+      userId: member.id,
+      kinds: ["mcpRegistry"],
+    });
+    ctx.user = member;
+    const listed = await ctx.app.inject(`/api/environments/${source.id}`);
+    expect(listed.json().dependents[0].canReassign).toBe(true);
+    const response = await ctx.app.inject({
+      method: "DELETE",
+      url: `/api/environments/${source.id}?targetEnvironmentId=${target.id}`,
+    });
+    expect(response.statusCode, response.body).toBe(403);
+    expect(
+      (await InternalMcpCatalogModel.findById(catalogId))?.environmentId,
+    ).toBe(source.id);
+    expect(await EnvironmentModel.findById(source.id)).not.toBeNull();
+  });
+
+  test("private names do not affect the order of visible dependents", async ({
+    makeUser,
+    makeMember,
+    makeInternalMcpCatalog,
+  }) => {
+    const source = await EnvironmentModel.create({
+      organizationId: ctx.organizationId,
+      name: "Source",
+    });
+    const member = await makeUser();
+    await makeMember(member.id, ctx.organizationId, { role: "member" });
+    await makeInternalMcpCatalog({
+      organizationId: ctx.organizationId,
+      environmentId: source.id,
+      authorId: ctx.user.id,
+      access: "personal",
+      name: "A private name",
+    });
+    const visible = await makeInternalMcpCatalog({
+      organizationId: ctx.organizationId,
+      environmentId: source.id,
+      authorId: member.id,
+      access: "personal",
+      name: "B visible name",
+    });
+    ctx.user = member;
+    const response = await ctx.app.inject(`/api/environments/${source.id}`);
+    expect(
+      response.json().dependents.map((item: { id: string | null }) => item.id),
+    ).toEqual([visible.id, null]);
+  });
+
+  test("catalog move audits preserve API-key and impersonation identity", async ({
+    makeInternalMcpCatalog,
+    makeUser,
+  }) => {
+    const source = await EnvironmentModel.create({
+      organizationId: ctx.organizationId,
+      name: "Source",
+    });
+    const item = await makeInternalMcpCatalog({
+      organizationId: ctx.organizationId,
+      environmentId: source.id,
+    });
+    const impersonator = await makeUser();
+    ctx.app.addHook("preHandler", async (request) => {
+      request.authMethod = "api_key";
+      request.impersonatedBy = impersonator.id;
+    });
+    const response = await ctx.app.inject({
+      method: "DELETE",
+      url: `/api/environments/${source.id}?targetEnvironmentId=default`,
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    const { data } = await AuditLogModel.findPaginated({
+      organizationId: ctx.organizationId,
+      limit: 50,
+      offset: 0,
+    });
+    expect(data).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          resourceId: item.id,
+          actorId: ctx.user.id,
+          actorType: "api_key",
+          actorEmail: ctx.user.email,
+          impersonatedBy: impersonator.id,
+        }),
+      ]),
+    );
   });
 
   test("lists active top-level catalog items and moves them before deleting", async ({

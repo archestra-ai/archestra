@@ -26,6 +26,7 @@ import {
   UpdateEnvironmentSchema,
   UuidIdSchema,
 } from "@/types";
+import { broadcastMcpInstallationStatus } from "@/websocket";
 import { BulkDeleteBodySchema, BulkOutcomeSchema, runBulk } from "./bulk-route";
 import { registerEntityLabelRoutes } from "./entity-labels";
 
@@ -230,11 +231,25 @@ const environmentRoutes: FastifyPluginAsyncZod = async (fastify) => {
         response: constructResponseSchema(DeleteObjectResponseSchema),
       },
     },
-    async ({ organizationId, params, query, user }, reply) => {
+    async (request, reply) => {
+      const { organizationId, params, query, user } = request;
       await deleteEnvironmentAndReassign({
         id: params.id,
         organizationId,
         userId: user.id,
+        reportStatus: broadcastMcpInstallationStatus,
+        auditActor: {
+          actorId: request.authMethod === "service_account" ? null : user.id,
+          actorType:
+            request.authMethod === "api_key"
+              ? "api_key"
+              : request.authMethod === "service_account"
+                ? "service_account"
+                : "user",
+          actorName: user.name ?? null,
+          actorEmail: user.email,
+          impersonatedBy: request.impersonatedBy ?? null,
+        },
         targetEnvironmentId:
           query.targetEnvironmentId === "default"
             ? null

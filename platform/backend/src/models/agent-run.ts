@@ -5,6 +5,7 @@ import {
   desc,
   eq,
   getTableColumns,
+  gte,
   ilike,
   inArray,
   isNotNull,
@@ -222,6 +223,34 @@ class AgentRunModel {
           ]
         : [],
     );
+  }
+
+  /**
+   * How many turns in a workspace started since `since` and failed with one
+   * of `codes`: the loop guard for continuing lost turns automatically.
+   */
+  static async countFailedTurns(params: {
+    workloadName: string;
+    codes: readonly string[];
+    since: Date;
+  }): Promise<number> {
+    const [row] = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(schema.agentRunsTable)
+      .innerJoin(
+        schema.a2aTasksTable,
+        eq(schema.agentRunsTable.taskId, schema.a2aTasksTable.id),
+      )
+      .where(
+        and(
+          eq(schema.agentRunsTable.workloadName, params.workloadName),
+          gte(schema.agentRunsTable.startedAt, params.since),
+          inArray(sql`${schema.a2aTasksTable.failure}->>'code'`, [
+            ...params.codes,
+          ]),
+        ),
+      );
+    return row?.count ?? 0;
   }
 
   static async findByTaskId(taskId: string): Promise<AgentRunRecord | null> {

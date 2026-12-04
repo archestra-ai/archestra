@@ -596,6 +596,28 @@ describe("getAgentSubscriptionConnection", () => {
       }),
     ).toEqual({ requiresConnection: true, isConnected: true });
   });
+
+  test("a pinned organization GitHub App Copilot key is shared: no personal connection needed", () => {
+    expect(
+      getAgentSubscriptionConnection({
+        agent: {
+          llmApiKeyId: "org-copilot-app",
+          resolvedLlmProvider: "github-copilot" as const,
+          llmProviderRequiresPerUserCredential: true,
+        },
+        credentials: [
+          {
+            id: "org-copilot-app",
+            provider: "github-copilot",
+            name: "Enterprise Copilot",
+            userId: null,
+            isGithubAppKey: true,
+          },
+        ],
+        userId: "viewer",
+      }),
+    ).toEqual({ requiresConnection: false, isConnected: undefined });
+  });
 });
 
 describe("agentToolsUnavailableForModel", () => {

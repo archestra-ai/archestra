@@ -84,8 +84,9 @@ export function decodeCostExplorer(params: URLSearchParams): CostExplorerState {
         : metric,
     group:
       model && !["person", "key", "agent"].includes(group) ? "person" : group,
+    // A model drill-down splits only by reasoning effort.
     split: model
-      ? "none"
+      ? choice<SplitId>(params.get("split"), ["none", "effort"], "none")
       : choice<SplitId>(params.get("split"), ["none", ...DIM_IDS], "none"),
     chart: choice<ChartKind>(
       params.get("chart"),

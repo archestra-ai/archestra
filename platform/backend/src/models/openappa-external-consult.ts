@@ -12,6 +12,7 @@ import type {
   ExternalConsult,
   ExternalConsultOutcome,
   ExternalConsultRole,
+  ExternalConsultSource,
 } from "@/types/openappa-external-consults";
 
 const table = schema.openappaExternalConsultsTable;
@@ -85,6 +86,45 @@ class OpenappaExternalConsultModel {
       if (!page.pagination.nextCursor) return;
       cursor = page.pagination.nextCursor;
     }
+  }
+
+  /**
+   * Every external the caller's consults asked, by name, each with the role
+   * and backend it was asked in. Up to `SOURCE_LIMIT` of them.
+   *
+   * Read from the newest `SOURCE_WINDOW` of those consults in the last
+   * `SOURCE_DAYS` days: a newest-first
+   * walk of the (organization, created_at) index, like a page of the log,
+   * rather than a scan of the whole history on every request. An external
+   * asked only before that stays filterable by name.
+   */
+  static async findSources(params: {
+    organizationId: string;
+    callerId?: string;
+  }): Promise<ExternalConsultSource[]> {
+    const conditions: SQL[] = [
+      eq(table.organizationId, params.organizationId),
+      // Bounds the walk for a reader with few consults of their own, whose
+      // rows the window alone might only fill by reading the whole history.
+      gte(table.createdAt, new Date(Date.now() - SOURCE_DAYS * DAY_MS)),
+    ];
+    if (params.callerId) conditions.push(eq(table.callerId, params.callerId));
+    const recent = db
+      .select({
+        externalName: table.externalName,
+        role: table.role,
+        backend: table.backend,
+      })
+      .from(table)
+      .where(and(...conditions))
+      .orderBy(desc(table.createdAt), desc(table.id))
+      .limit(SOURCE_WINDOW)
+      .as("recent");
+    return await db
+      .selectDistinct()
+      .from(recent)
+      .orderBy(recent.externalName, recent.role, recent.backend)
+      .limit(SOURCE_LIMIT);
   }
 
   /** The newest consult of each named external in one role, by name. */
@@ -252,6 +292,11 @@ function readable(row: ExternalConsult): ExternalConsult {
 }
 
 const EXPORT_PAGE_SIZE = 500;
+/** More than a filter can usefully list; a deployment names far fewer. */
+const SOURCE_LIMIT = 500;
+const SOURCE_WINDOW = 10_000;
+const SOURCE_DAYS = 30;
+const DAY_MS = 24 * 60 * 60 * 1000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export default OpenappaExternalConsultModel;

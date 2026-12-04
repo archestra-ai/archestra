@@ -33,6 +33,8 @@ export async function listGuardrailEvents(params: {
     userId?: string;
     from?: Date;
     to?: Date;
+    /** The external a consult asked: yells ask none, so it leaves them out. */
+    externalName?: string;
     /** A consult's outcome: yells have none, so it leaves them out. */
     outcome?: ExternalConsultOutcome;
     /** Whether a yell is resolved: consults are neither, so it leaves them out. */
@@ -50,7 +52,8 @@ export async function listGuardrailEvents(params: {
     query.yellStatus === "all" &&
     !query.agentId &&
     !query.userId;
-  const wantYells = query.type !== "consult" && !query.outcome;
+  const wantYells =
+    query.type !== "consult" && !query.outcome && !query.externalName;
 
   const [consults, yells] = await Promise.all([
     wantConsults
@@ -62,6 +65,7 @@ export async function listGuardrailEvents(params: {
             from: query.from,
             to: query.to,
             outcome: query.outcome,
+            externalName: query.externalName,
           },
           limit,
           cursor,

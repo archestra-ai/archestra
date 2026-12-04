@@ -31,8 +31,11 @@ import {
   extractErrorMessage,
 } from "../base-connector";
 import { ConnectorIdentityCache } from "../identity-cache";
+import { readOverlappingPages } from "../overlapping-pages";
 
 const BATCH_SIZE = 50;
+/** Issues re-read at the start of each Server/DC page; see readOverlappingPages. */
+const SERVER_PAGE_OVERLAP = 10;
 // Permission enumeration fetches only three slim fields per issue, so it can
 // take Jira Cloud's larger pages (~5× fewer requests over a corpus). Cloud
 // only: its token pagination is clamp-safe (hasMore = !!nextPageToken), while
@@ -325,63 +328,73 @@ export class JiraConnector extends BaseConnector {
     checkpoint: JiraCheckpoint,
   ): AsyncGenerator<ConnectorSyncBatch> {
     const client = createV2Client(config, credentials, this.log);
-    let startAt = 0;
-    let hasMore = true;
     let batchIndex = 0;
 
-    while (hasMore) {
-      await this.rateLimit();
-
-      try {
+    // startAt paging over `ORDER BY updated ASC` shifts whenever an issue
+    // already read is edited mid-sync; readOverlappingPages re-reads a few
+    // issues per page so the shift cannot skip one.
+    const pages = readOverlappingPages({
+      overlap: SERVER_PAGE_OVERLAP,
+      keyOf: (issue: {
+        key?: string;
+        id?: string;
+        fields?: { updated?: string };
+      }) => `${issue.key ?? issue.id}@${issue.fields?.updated ?? ""}`,
+      fetchPage: async (startAt) => {
+        await this.rateLimit();
         this.log.debug({ batchIndex, startAt }, "Fetching server batch");
+        try {
+          const searchResult =
+            await client.issueSearch.searchForIssuesUsingJqlPost({
+              jql,
+              fields: SEARCH_FIELDS,
+              startAt,
+              maxResults: BATCH_SIZE,
+            });
+          const issues = searchResult.issues ?? [];
+          return {
+            items: issues,
+            hasMore:
+              issues.length >= BATCH_SIZE &&
+              startAt + issues.length < (searchResult.total ?? 0),
+          };
+        } catch (error) {
+          this.log.error(
+            {
+              batchIndex,
+              host: config.jiraBaseUrl,
+              error: extractErrorMessage(error),
+              ...extractJiraErrorDetails(error),
+            },
+            "Server batch fetch failed",
+          );
+          throw error;
+        }
+      },
+    });
 
-        const searchResult =
-          await client.issueSearch.searchForIssuesUsingJqlPost({
-            jql,
-            fields: SEARCH_FIELDS,
-            startAt,
-            maxResults: BATCH_SIZE,
-          });
+    for await (const { page, fresh, hasMore } of pages) {
+      const documents = issuesToDocuments(fresh, config);
 
-        const issues = searchResult.issues ?? [];
-        const documents = issuesToDocuments(issues, config);
-
-        startAt += issues.length;
-        hasMore =
-          issues.length >= BATCH_SIZE &&
-          startAt < (searchResult.total ?? startAt);
-
-        this.log.info(
-          {
-            batchIndex,
-            issueCount: issues.length,
-            documentCount: documents.length,
-            total: searchResult.total,
-            hasMore,
-          },
-          "Server batch fetched",
-        );
-
-        batchIndex++;
-        yield buildBatch({
-          documents,
-          issues,
-          failures: this.flushFailures(),
-          checkpoint,
+      this.log.info(
+        {
+          batchIndex,
+          issueCount: page.length,
+          documentCount: documents.length,
           hasMore,
-        });
-      } catch (error) {
-        this.log.error(
-          {
-            batchIndex,
-            host: config.jiraBaseUrl,
-            error: extractErrorMessage(error),
-            ...extractJiraErrorDetails(error),
-          },
-          "Server batch fetch failed",
-        );
-        throw error;
-      }
+        },
+        "Server batch fetched",
+      );
+
+      batchIndex++;
+      yield buildBatch({
+        documents,
+        // The whole page sets the checkpoint, including re-read issues.
+        issues: page,
+        failures: this.flushFailures(),
+        checkpoint,
+        hasMore,
+      });
     }
   }
 

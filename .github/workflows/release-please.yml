@@ -345,6 +345,7 @@ jobs:
     permissions:
       contents: read # Check out the handoff scripts.
       actions: read # Download the selection release-please retained in this run.
+      id-token: write # Read the scanned archives from the candidate store.
     strategy:
       fail-fast: true
       matrix:
@@ -387,12 +388,25 @@ jobs:
           name: release-candidate-selection-${{ github.run_attempt }}
           path: ${{ runner.temp }}/release-selection
 
+      # The scans keep each archive in a Google Cloud Storage bucket under its
+      # sha256 (release-candidate-store.py). Only this job of main and release
+      # branches may read it, and the relay checks every archive against the
+      # sha256 the scan run's GitHub artifacts record.
+      - name: Authenticate to the release candidate store
+        id: candidate-store
+        uses: archestra-ai/.github/actions/google-auth@v1.32.0
+        with:
+          service_account: ci-release-candidates-reader@friendly-path-465518-r6.iam.gserviceaccount.com
+          workload_identity_provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
+          token_format: access_token
+
       - name: Relay scanned ${{ matrix.image }} archives
         uses: $/.github/actions/relay-release-candidate
         with:
           image_name: ${{ matrix.image }}
           selection: ${{ runner.temp }}/release-selection/release-candidate-selection.json
           token: ${{ steps.generate-token.outputs.token }}
+          store_token: ${{ steps.candidate-store.outputs.access_token }}
 
   # Native rolling PRs on each branch, after the release tag exists. Pause only for
   # consumed cutover overrides, which must be cleared after the seed/final release has

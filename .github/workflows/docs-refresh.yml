@@ -68,7 +68,7 @@ jobs:
       github.repository == 'archestra-ai/archestra' &&
       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) &&
       (github.event_name == 'workflow_dispatch' || github.event.schedule == '0 6 * * 1')
-    runs-on: ${{ vars.GCE_RUNNERS == 'on' && 'archestra-gce-8core' || 'ubuntu-24.04-8core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch.
+    runs-on: ${{ vars.GCE_RUNNERS == 'on' && 'archestra-gce-8core-spot' || 'ubuntu-24.04-8core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch.
     timeout-minutes: 60
     permissions:
       contents: read
@@ -107,7 +107,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' || github.event.schedule == '0 6 * * 1')
     # Standard GCE VMs, never Spot: a preemption would cut a run short, and
     # every run gets the same CPU, unlike GitHub's pool.
-    runs-on: ${{ vars.GCE_RUNNERS == 'on' && 'archestra-gce-16core' || 'ubuntu-24.04-16core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch.
+    runs-on: ${{ vars.GCE_RUNNERS == 'on' && 'archestra-gce-16core-spot' || 'ubuntu-24.04-16core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch.
     timeout-minutes: 90
     permissions:
       contents: read

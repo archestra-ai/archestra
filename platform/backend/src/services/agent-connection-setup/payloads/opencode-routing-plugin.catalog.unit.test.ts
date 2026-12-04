@@ -102,10 +102,36 @@ describe("managed catalog plugin", () => {
         "archestra-github-copilot": {
           name: "GitHub Copilot",
           npm: "@ai-sdk/openai",
-          models: { "gpt-codex": { id: "github-copilot:gpt-codex" } },
+          models: {
+            "gpt-codex": {
+              id: "github-copilot:gpt-codex",
+              reasoning: true,
+              variants: {
+                // OpenCode's own defaults for levels the model does not
+                // take are switched off.
+                none: { disabled: true },
+                minimal: { disabled: true },
+                low: { reasoningEffort: "low" },
+                medium: { reasoningEffort: "medium" },
+                high: { reasoningEffort: "high" },
+                xhigh: { reasoningEffort: "xhigh" },
+                max: { disabled: true },
+              },
+            },
+          },
         },
       },
     });
+    // A model with no known levels offers no variants rather than ones the
+    // upstream might reject.
+    expect(
+      (
+        config.provider as unknown as Record<
+          string,
+          { models: Record<string, object> }
+        >
+      )["archestra-azure"].models["custom/deployment"],
+    ).not.toHaveProperty("variants");
     await rm(path.join(root, ".archestra", "opencode-primary.key"));
     await hooks.config(config);
     expect(config).toMatchObject({ enabled_providers: [] });
@@ -157,8 +183,21 @@ describe("managed catalog plugin", () => {
         name: "GitHub Copilot",
         package: "@opencode/ai/providers/openai",
       },
-      models: { "gpt-codex": { modelID: "github-copilot:gpt-codex" } },
+      models: {
+        "gpt-codex": {
+          modelID: "github-copilot:gpt-codex",
+          variants: [
+            { id: "low", settings: { reasoningEffort: "low" } },
+            { id: "medium", settings: { reasoningEffort: "medium" } },
+            { id: "high", settings: { reasoningEffort: "high" } },
+            { id: "xhigh", settings: { reasoningEffort: "xhigh" } },
+          ],
+        },
+      },
     });
+    expect(
+      result.providers["archestra-azure"].models["custom/deployment"],
+    ).not.toHaveProperty("variants");
     expect(result.request).toMatchObject({
       baseURL: routerCatalog.routes["archestra-github-copilot"],
       headers: { Authorization: "Bearer managed-secret" },
@@ -1205,7 +1244,7 @@ async function prepareModelRouter() {
   await writeFile(
     path.join(sdkPath, "index.js"),
     `export const Provider = { ID: { make: id => id }, Info: { empty: id => ({ id, settings: {}, headers: {} }) } };
-export const Model = { ID: { make: id => id }, Info: { default: (providerID, id) => ({ id, providerID, modelID: id, limit: { context: 0, output: 0 }, capabilities: { input: ["text"] } }) } };`,
+export const Model = { ID: { make: id => id }, VariantID: { make: id => id }, Info: { default: (providerID, id) => ({ id, providerID, modelID: id, limit: { context: 0, output: 0 }, capabilities: { input: ["text"] } }) } };`,
   );
   const catalog = openCodePrimaryConfig(
     {
@@ -1236,7 +1275,13 @@ export const Model = { ID: { make: id => id }, Info: { default: (providerID, id)
           provider: "github-copilot",
           name: "Subscription",
           models: [
-            { id: "gpt-codex", name: "Codex", context: null, output: null },
+            {
+              id: "gpt-codex",
+              name: "Codex",
+              context: null,
+              output: null,
+              reasoningEfforts: ["low", "medium", "high", "xhigh"],
+            },
           ],
         },
       ],

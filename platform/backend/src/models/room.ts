@@ -114,6 +114,22 @@ class RoomModel {
       )
       .orderBy(asc(schema.roomsTable.name));
   }
+
+  /**
+   * Every room of the organization, by name, each with the name of who made
+   * it: null when that person is gone.
+   */
+  static async findAllForOrganization(organizationId: string) {
+    return db
+      .select({ ...roomColumns, createdByName: schema.usersTable.name })
+      .from(schema.roomsTable)
+      .leftJoin(
+        schema.usersTable,
+        eq(schema.usersTable.id, schema.roomsTable.createdBy),
+      )
+      .where(eq(schema.roomsTable.organizationId, organizationId))
+      .orderBy(asc(schema.roomsTable.name));
+  }
 }
 
 export default RoomModel;

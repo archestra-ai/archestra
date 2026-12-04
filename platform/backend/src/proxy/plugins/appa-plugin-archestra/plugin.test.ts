@@ -7616,6 +7616,7 @@ describe("rendering runtime text for this client", () => {
 
   test("refuses the turn and saves a local diagnostic when the client cannot receive remedies", async ({
     makeOrganization,
+    makeAgent,
   }) => {
     config.openappa.enabled = true;
     config.openappa.yellEnabled = true;
@@ -7637,6 +7638,9 @@ describe("rendering runtime text for this client", () => {
       customTools: new Set(),
       declaredTools: [],
     };
+    // The report names the LLM proxy the request came through.
+    const proxy = await makeAgent({ organizationId, agentType: "llm_proxy" });
+    trusted.profileId = proxy.id;
     const evaluateToolCalls = vi
       .spyOn(appaService, "evaluateToolCalls")
       .mockImplementation(async () => [
@@ -7679,6 +7683,11 @@ describe("rendering runtime text for this client", () => {
         reportedAt: null,
         withTrajectory: false,
       });
+      const [stored] = await db
+        .select({ agentId: schema.openappaYellsTable.agentId })
+        .from(schema.openappaYellsTable)
+        .where(eq(schema.openappaYellsTable.id, reports.data[0].id));
+      expect(stored.agentId).toBe(proxy.id);
       const archive = await OpenAppaYellModel.findArchive({
         id: reports.data[0].id,
         organizationId,

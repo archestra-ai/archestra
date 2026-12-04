@@ -192,7 +192,7 @@ export function SlackAgentBotsSection({
   const excludedAgentIds = bots.map((bot) => bot.agentId);
   // The router bot answers as whichever agent each DM or channel picks.
   const routerBot = data?.unassignedApp ?? null;
-  const isEmpty = !isLoading && bots.length === 0 && !routerBot;
+  const isEmpty = !isLoading && !!data && bots.length === 0 && !routerBot;
 
   const openRouterFinish = (bot: UnassignedApp) =>
     setFinishBot({
@@ -219,7 +219,7 @@ export function SlackAgentBotsSection({
     <section className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
-          {bots.length > 0 || routerBot ? (
+          {isLoading || !data ? null : bots.length > 0 || routerBot ? (
             <span>
               {data?.workspaceName ? (
                 <span>
@@ -236,7 +236,7 @@ export function SlackAgentBotsSection({
           ) : (
             <span>Not connected yet</span>
           )}
-          {!isLoading && (
+          {!isLoading && data && (
             <span className="inline-flex items-center gap-1.5">
               Your Slack token
               <span
@@ -260,7 +260,7 @@ export function SlackAgentBotsSection({
         )}
       </div>
 
-      {!isLoading && !isEmpty && (
+      {!isLoading && data && !isEmpty && (
         <RouterBotCard
           bot={routerBot}
           userId={userId}

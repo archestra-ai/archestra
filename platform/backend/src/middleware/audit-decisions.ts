@@ -404,6 +404,10 @@ export const AUDIT_DECISIONS = {
     audited: false,
     reason: "A2A protocol task artifact output (runtime state)",
   },
+  a2aTaskFilesTable: {
+    audited: false,
+    reason: "links an A2A task to the files its run produced (runtime state)",
+  },
   a2aPushNotificationConfigsTable: {
     audited: false,
     reason: "A2A protocol per-task webhook config (runtime state)",

@@ -85,15 +85,15 @@ crate-type = ["cdylib"]
 # a release's forwards crossed with its chain (#1065), an outcome's labels read
 # from what the view crossed (#1066), and each pinned member list stored once
 # per family, with a family's steps queued before they take a pool connection
-# (#1067).
-appa-runtime = { package = "appa", git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "b3b265476d7cb37afc4e7a84ab54ac6e3a0d6573", features = ["archestra"] }
-appa-runtime-api = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "b3b265476d7cb37afc4e7a84ab54ac6e3a0d6573" }
+# (#1067); then v0.49.0, a structural analysis of a policy change (#1068).
+appa-runtime = { package = "appa", git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "0afa74288e057d370298740438bede7b2d5d6ed7", features = ["archestra"] }
+appa-runtime-api = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "0afa74288e057d370298740438bede7b2d5d6ed7" }
 # The composed policy as the engine reads it, from which the host's approvers are
 # computed (`src/fragments.rs`).
-appa-engine = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "b3b265476d7cb37afc4e7a84ab54ac6e3a0d6573" }
-appa-policy = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "b3b265476d7cb37afc4e7a84ab54ac6e3a0d6573" }
-appa-eventlog = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "b3b265476d7cb37afc4e7a84ab54ac6e3a0d6573", features = ["postgres"] }
-appa-package = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "b3b265476d7cb37afc4e7a84ab54ac6e3a0d6573" }
+appa-engine = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "0afa74288e057d370298740438bede7b2d5d6ed7" }
+appa-policy = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "0afa74288e057d370298740438bede7b2d5d6ed7" }
+appa-eventlog = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "0afa74288e057d370298740438bede7b2d5d6ed7", features = ["postgres"] }
+appa-package = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "0afa74288e057d370298740438bede7b2d5d6ed7" }
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "experimental_metrics_custom_reader", "spec_unstable_metrics_views"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }

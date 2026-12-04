@@ -46,3 +46,36 @@ it("separates years using the schedule timezone without repeating a year on ever
     screen.getByRole("button", { name: /Dec 31, 2025/ }),
   ).toBeInTheDocument();
 });
+
+it("describes a manual schedule without its leftover cron or timezone", () => {
+  const schedule = {
+    ...SYNTHETIC_SCHEDULES[0],
+    enabled: false,
+    cronExpression: "0 9 * * 1-5",
+  };
+  render(
+    <ScheduleExecutionHistory
+      schedule={schedule}
+      runs={[]}
+      filter="all"
+      onFilterChange={vi.fn()}
+      onRetry={vi.fn()}
+      loadingMore={false}
+      hasNextPage={false}
+      totalRuns={0}
+      onLoadMore={vi.fn()}
+      isLoading={false}
+      isError={false}
+      moreError={false}
+    />,
+  );
+  expect(screen.getByText("Runs only when you start it")).toBeInTheDocument();
+  expect(screen.queryByText(/Monday through Friday/)).not.toBeInTheDocument();
+  expect(screen.queryByText("Paused")).not.toBeInTheDocument();
+  expect(
+    screen.getByRole("heading", { name: schedule.name }).parentElement,
+  ).toHaveTextContent("Manual");
+  const next = screen.getByText("Next").nextElementSibling;
+  expect(next).toHaveTextContent("Manual");
+  expect(next).toHaveAttribute("title", "Manual");
+});

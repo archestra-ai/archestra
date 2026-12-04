@@ -2448,56 +2448,58 @@ function LimitUsage({
         ? "Over limit"
         : null;
   return (
-    <div className="min-w-0 w-full space-y-1 overflow-hidden">
-      {known && (
-        <div
-          role="progressbar"
-          aria-label={`${limitMetricLabel(limit)} usage`}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.max(Math.min(usage.percentage, 100), 0)}
-          aria-valuetext={`${usage.percentage.toFixed(1)}% used`}
-          className="h-1.5 w-full overflow-hidden rounded-full bg-muted"
-        >
+    <div className="min-w-0 w-full space-y-0.5 overflow-hidden">
+      <div className="flex min-w-0 items-center gap-2">
+        {known && (
           <div
-            className={cn(
-              "h-full rounded-full",
-              USAGE_STATUS_META[usage.status].dotClassName,
-            )}
-            style={{
-              width: `${Math.max(Math.min(usage.percentage, 100), 1.5)}%`,
-            }}
-          />
-        </div>
-      )}
-      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs">
-        <p className="truncate tabular-nums">
-          <span>
-            {known
-              ? limit.limitType === "token_cost"
-                ? formatCurrency(usage.actualUsage, 2)
-                : usage.actualUsage.toLocaleString(undefined, {
-                    maximumFractionDigits: 1,
-                  })
-              : "—"}
-          </span>
-          <span className="text-muted-foreground">
-            {` of ${formatLimitAmount(limit, usage.actualLimit)}${known ? ` (${usage.percentage.toFixed(1)}%)` : ""}`}
-          </span>
-        </p>
-        {status && (
-          <p
-            className={cn(
-              "text-xs",
-              usage.actualUsage >= usage.actualLimit && known
-                ? "text-destructive"
-                : "text-muted-foreground",
-            )}
+            role="progressbar"
+            aria-label={`${limitMetricLabel(limit)} usage`}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.max(Math.min(usage.percentage, 100), 0)}
+            aria-valuetext={`${usage.percentage.toFixed(1)}% used`}
+            className="h-1.5 w-14 shrink-0 overflow-hidden rounded-full bg-muted"
           >
-            {status}
-          </p>
+            <div
+              className={cn(
+                "h-full rounded-full",
+                USAGE_STATUS_META[usage.status].dotClassName,
+              )}
+              style={{
+                width: `${Math.max(Math.min(usage.percentage, 100), 1.5)}%`,
+              }}
+            />
+          </div>
         )}
-        {limit.estimatedUsage && <EstimatedSpendBadge />}
+        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs">
+          <p className="truncate tabular-nums">
+            <span>
+              {known
+                ? limit.limitType === "token_cost"
+                  ? formatCurrency(usage.actualUsage, 2)
+                  : usage.actualUsage.toLocaleString(undefined, {
+                      maximumFractionDigits: 1,
+                    })
+                : "—"}
+            </span>
+            <span className="text-muted-foreground">
+              {` of ${formatLimitAmount(limit, usage.actualLimit)}${known ? ` (${usage.percentage.toFixed(1)}%)` : ""}`}
+            </span>
+          </p>
+          {status && (
+            <p
+              className={cn(
+                "text-xs",
+                usage.actualUsage >= usage.actualLimit && known
+                  ? "text-destructive"
+                  : "text-muted-foreground",
+              )}
+            >
+              {status}
+            </p>
+          )}
+          {limit.estimatedUsage && <EstimatedSpendBadge />}
+        </div>
       </div>
       <p className="truncate text-xs text-muted-foreground">
         {CLEANUP_INTERVAL_LABELS[cleanupInterval]}

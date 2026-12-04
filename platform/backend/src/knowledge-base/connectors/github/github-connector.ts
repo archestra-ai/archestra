@@ -21,10 +21,10 @@ import type {
 import { GithubConfigSchema } from "@/types";
 import {
   BaseConnector,
-  buildCheckpoint,
   extractErrorMessage,
   REQUEST_TIMEOUT_MS,
 } from "../base-connector";
+import { type GroupedPassBatch, runGroupedPass } from "../grouped-pass";
 import { ConnectorIdentityCache } from "../identity-cache";
 import {
   describePdfEmptyText,
@@ -254,28 +254,34 @@ export class GithubConnector extends BaseConnector {
       return;
     }
 
-    // The final enabled group may precede repositories with every type disabled.
-    for (const [index, group] of groups.entries()) {
-      const isLastGroup = index === groups.length - 1;
-      if (group.kind === "files") {
-        yield* this.syncRepoFiles({
-          octokit,
-          config: group.config,
-          repo: group.repo,
-          checkpoint,
-          isLastGroup,
-        });
-      } else {
-        yield* this.syncRepoItems({
-          octokit,
-          config: group.config,
-          repo: group.repo,
-          checkpoint,
-          kind: group.kind,
-          isLastGroup,
-        });
-      }
-    }
+    // Every group is read from the same committed cursor, which only moves
+    // once all of them are ingested; see runGroupedPass.
+    yield* runGroupedPass({
+      type: "github",
+      checkpoint,
+      groups: groups.map((group) => ({
+        ...group,
+        key: `${group.repo.owner}/${group.repo.name}:${group.kind}`,
+      })),
+      syncGroup: (group, { updatedAfter }) =>
+        group.kind === "files"
+          ? this.syncRepoFiles({
+              octokit,
+              config: group.config,
+              repo: group.repo,
+            })
+          : this.syncRepoItems({
+              octokit,
+              config: group.config,
+              repo: group.repo,
+              kind: group.kind,
+              updatedAfter,
+            }),
+      flush: () => ({
+        failures: this.flushFailures(),
+        skipped: this.flushSkipped(),
+      }),
+    });
   }
 
   // ===== Private methods =====
@@ -284,11 +290,11 @@ export class GithubConnector extends BaseConnector {
     octokit: Octokit;
     config: GithubConfig;
     repo: GithubRepo;
-    checkpoint: GithubCheckpoint;
     kind: "issue" | "pr";
-    isLastGroup: boolean;
-  }): AsyncGenerator<ConnectorSyncBatch> {
-    const { octokit, config, repo, checkpoint, kind, isLastGroup } = params;
+    /** Lower bound on `updated_at`; GitHub lists ascending from it. */
+    updatedAfter: string | undefined;
+  }): AsyncGenerator<GroupedPassBatch> {
+    const { octokit, config, repo, kind, updatedAfter } = params;
     let page = 1;
     let pageHasMore = true;
 
@@ -315,9 +321,7 @@ export class GithubConnector extends BaseConnector {
           page,
           sort: "updated",
           direction: "asc",
-          ...(checkpoint.lastSyncedAt
-            ? { since: checkpoint.lastSyncedAt }
-            : {}),
+          ...(updatedAfter ? { since: updatedAfter } : {}),
         });
       } catch (err) {
         if (
@@ -371,22 +375,16 @@ export class GithubConnector extends BaseConnector {
           kind,
           itemCount: items.length,
           documentCount: documents.length,
-          hasMore: pageHasMore || !isLastGroup,
+          hasMore: pageHasMore,
         },
         "Batch fetched",
       );
 
-      const lastItem = items.length > 0 ? items[items.length - 1] : null;
-
       yield {
         documents,
         failures: this.flushFailures(),
-        checkpoint: buildCheckpoint({
-          type: "github",
-          itemUpdatedAt: lastItem?.updated_at,
-          previousLastSyncedAt: checkpoint.lastSyncedAt,
-        }),
-        hasMore: pageHasMore || !isLastGroup,
+        // The whole page was processed, including items filtered out above.
+        lastItemUpdatedAt: response.data.at(-1)?.updated_at,
       };
     }
   }
@@ -394,10 +392,8 @@ export class GithubConnector extends BaseConnector {
     octokit: Octokit;
     config: GithubConfig;
     repo: GithubRepo;
-    checkpoint: GithubCheckpoint;
-    isLastGroup: boolean;
-  }): AsyncGenerator<ConnectorSyncBatch> {
-    const { octokit, config, repo, checkpoint, isLastGroup } = params;
+  }): AsyncGenerator<GroupedPassBatch> {
+    const { octokit, config, repo } = params;
     const repoFullName = `${repo.owner}/${repo.name}`;
     const fileTypeFilter = getFileTypeFilter(config);
     const indexedPathPrefixes = normalizePathPrefixes(
@@ -437,12 +433,6 @@ export class GithubConnector extends BaseConnector {
       yield {
         documents: [],
         failures: this.flushFailures(),
-        checkpoint: buildCheckpoint({
-          type: "github",
-          itemUpdatedAt: null,
-          previousLastSyncedAt: checkpoint.lastSyncedAt,
-        }),
-        hasMore: !isLastGroup,
       };
       return;
     }
@@ -523,12 +513,6 @@ export class GithubConnector extends BaseConnector {
       yield {
         documents: [],
         failures: this.flushFailures(),
-        checkpoint: buildCheckpoint({
-          type: "github",
-          itemUpdatedAt: null,
-          previousLastSyncedAt: checkpoint.lastSyncedAt,
-        }),
-        hasMore: !isLastGroup,
       };
       return;
     }
@@ -537,12 +521,6 @@ export class GithubConnector extends BaseConnector {
       yield {
         documents: [],
         failures: this.flushFailures(),
-        checkpoint: buildCheckpoint({
-          type: "github",
-          itemUpdatedAt: null,
-          previousLastSyncedAt: checkpoint.lastSyncedAt,
-        }),
-        hasMore: !isLastGroup,
       };
       return;
     }
@@ -622,7 +600,7 @@ export class GithubConnector extends BaseConnector {
           documentsIndexed: documents.length,
           failureCount: failures.length,
           skippedCount: skipped.length,
-          hasMore: hasMoreFiles || !isLastGroup,
+          hasMore: hasMoreFiles,
         },
         "Repository file batch completed",
       );
@@ -631,12 +609,6 @@ export class GithubConnector extends BaseConnector {
         documents,
         failures,
         skipped,
-        checkpoint: buildCheckpoint({
-          type: "github",
-          itemUpdatedAt: null,
-          previousLastSyncedAt: checkpoint.lastSyncedAt,
-        }),
-        hasMore: hasMoreFiles || !isLastGroup,
       };
     }
   }

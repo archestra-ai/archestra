@@ -30,10 +30,17 @@ vi.mock("@/config", async () =>
 
 import { shrinkImageToFit } from "@archestra/image-rs";
 import { eq } from "drizzle-orm";
+import { watchTaskCompletion } from "@/agents/task-completion-watcher";
 import { CacheKey, cacheManager } from "@/cache-manager";
 import config from "@/config";
 import db, { schema } from "@/database";
-import { ChatOpsChannelBindingModel, UserModel } from "@/models";
+import {
+  A2AContextModel,
+  A2ATaskModel,
+  AgentRunModel,
+  ChatOpsChannelBindingModel,
+  UserModel,
+} from "@/models";
 import { test as dbTest } from "@/test";
 import { chatOpsRunRegistry, wasRunSuperseded } from "./chatops-run-registry";
 import { CHATOPS_ATTACHMENT_LIMITS } from "./constants";
@@ -45,13 +52,19 @@ import SlackProvider, { plainSlackText } from "./slack-provider";
 
 const SIGNING_SECRET = "test-signing-secret";
 
-function createProvider(overrides?: { botUserId?: string }): SlackProvider {
-  const provider = new SlackProvider({
-    enabled: true,
-    botToken: "xoxb-test",
-    signingSecret: SIGNING_SECRET,
-    appId: "A12345",
-  });
+function createProvider(overrides?: {
+  botUserId?: string;
+  pinnedAgentId?: string;
+}): SlackProvider {
+  const provider = new SlackProvider(
+    {
+      enabled: true,
+      botToken: "xoxb-test",
+      signingSecret: SIGNING_SECRET,
+      appId: "A12345",
+    },
+    { pinnedAgentId: overrides?.pinnedAgentId },
+  );
   // oxlint-disable-next-line typescript/no-explicit-any -- test-only — bypass private field
   (provider as any).botUserId = overrides?.botUserId || "UBOT123";
   // oxlint-disable-next-line typescript/no-explicit-any -- test-only — bypass private field
@@ -1496,6 +1509,121 @@ describe("SlackProvider.parseWebhookNotification — thread mute controls", () =
       otherThread.unregister();
     }
   });
+
+  dbTest.for([false, true])(
+    "a follow-up and foreground Stop leave a delegated runtime working without posting a cancellation (pinned: %s)",
+    async (pinned, { makeOrganization, makeUser, makeAgent }) => {
+      const organization = await makeOrganization();
+      const user = await makeUser();
+      const router = await makeAgent({ organizationId: organization.id });
+      const worker = await makeAgent({ organizationId: organization.id });
+      const provider = createProvider({
+        pinnedAgentId: pinned ? router.id : undefined,
+      });
+      const channelId = "C_RUNTIME_FOLLOWUP";
+      const threadId = "6666666666.000011";
+      const binding = await ChatOpsChannelBindingModel.create({
+        organizationId: organization.id,
+        provider: "slack",
+        channelId,
+        agentId: router.id,
+      });
+      const context = await A2AContextModel.create({
+        actorKind: "user",
+        actorId: user.id,
+      });
+      const task = await A2ATaskModel.create({
+        contextId: context.id,
+        agentId: worker.id,
+        state: "TASK_STATE_WORKING",
+      });
+      const target = {
+        type: "chatops" as const,
+        bindingId: binding.id,
+        threadId,
+        ...(pinned && { pinnedAgentId: router.id }),
+      };
+      await AgentRunModel.create({
+        organizationId: organization.id,
+        agentId: worker.id,
+        actorKind: "user",
+        actorId: user.id,
+        actorUserId: user.id,
+        taskId: task.id,
+        workloadName: `followup-${task.id}`,
+        backend: "kubernetes",
+        runtimeScope: "test",
+        completionTarget: target,
+      });
+      const postMessage = vi.fn().mockResolvedValue({ ok: true });
+      Object.assign(provider, {
+        client: {
+          apiCall: vi.fn().mockResolvedValue({}),
+          chat: { postMessage },
+        },
+      });
+      const thread = {
+        provider: "slack" as const,
+        channelId,
+        threadId,
+        scope: provider.stateScope,
+      };
+      const foreground = chatOpsRunRegistry.register(thread);
+      try {
+        const followup = await provider.parseWebhookNotification(
+          makeEventPayload(
+            {},
+            {
+              channel: channelId,
+              thread_ts: threadId,
+              text: "<@UBOT123> How is it going?",
+              ts: "6666666666.000012",
+            },
+          ),
+          {},
+        );
+        expect(followup?.text).toContain("How is it going?");
+        expect((await A2ATaskModel.findById(task.id))?.state).toBe(
+          "TASK_STATE_WORKING",
+        );
+        await provider.parseWebhookNotification(
+          stopPayload({ channel: channelId, thread_ts: threadId }),
+          {},
+        );
+        expect(foreground.signal.aborted).toBe(true);
+        expect((await A2ATaskModel.findById(task.id))?.state).toBe(
+          "TASK_STATE_WORKING",
+        );
+        await A2ATaskModel.updateState(task.id, "TASK_STATE_COMPLETED");
+        const { chatOpsManager } = await import("./chatops-manager");
+        vi.spyOn(chatOpsManager, "getChatOpsProvider").mockReturnValue(
+          provider,
+        );
+        const agentBots = (
+          chatOpsManager as unknown as {
+            slackAgentBots: Map<string, SlackProvider>;
+          }
+        ).slackAgentBots;
+        if (pinned) agentBots.set(router.id, provider);
+        try {
+          await watchTaskCompletion({
+            taskId: task.id,
+            target,
+            agentName: worker.name,
+          });
+        } finally {
+          if (pinned) agentBots.delete(router.id);
+        }
+        expect(postMessage).toHaveBeenCalledOnce();
+        expect(postMessage.mock.calls[0][0].text).toContain("Task finished.");
+        expect(JSON.stringify(postMessage.mock.calls)).not.toContain(
+          "Task was canceled",
+        );
+      } finally {
+        foreground.unregister();
+      }
+    },
+  );
 
   test("an app not yet on agent sessions falls back to assistant.threads.setStatus", async () => {
     const apiCall = vi.fn().mockRejectedValue(

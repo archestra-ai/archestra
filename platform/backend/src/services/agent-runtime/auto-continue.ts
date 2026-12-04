@@ -33,11 +33,14 @@ const INTERRUPTION_FAILURE_CODES = [
   "pod.evicted",
 ] as const;
 
+/** @public — exported for testability */
 export const MAX_INTERRUPTED_TURNS = 3;
+/** @public — exported for testability */
 export const INTERRUPTION_WINDOW_MS = 60 * 60 * 1000;
 /** A turn that would start this close to the workspace's deadline is not worth it. */
 const MIN_REMAINING_RETENTION_MS = 10 * 60 * 1000;
 
+/** @public — exported for testability */
 export const AUTO_CONTINUE_MESSAGE = [
   "Archestra: your previous turn was interrupted because the machine running this session went away (for example, a cloud node was reclaimed). Neither you nor the user stopped it.",
   "Your files and this conversation are intact, but the command or tool call that was running when it stopped may or may not have finished.",

@@ -10,6 +10,8 @@ export type Room = {
   name: string;
   topic: string;
   inviteCode: string;
+  /** Who made the room; null when that person is gone. */
+  createdByName: string | null;
 };
 
 export function useRooms({ enabled }: { enabled: boolean }) {
@@ -18,7 +20,7 @@ export function useRooms({ enabled }: { enabled: boolean }) {
     queryFn: async () => {
       const { data, error } = await archestraApiClient.get<{
         200: { rooms: Room[] };
-      }>({ url: "/api/rooms" });
+      }>({ url: "/api/rooms/all" });
       throwOnApiError(error, { toastOnError: false });
       return data?.rooms ?? [];
     },
@@ -30,7 +32,9 @@ export function useCreateRoom() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (body: { name: string; topic?: string }) => {
-      const { data, error } = await archestraApiClient.post<{ 200: Room }>({
+      const { data, error } = await archestraApiClient.post<{
+        200: Omit<Room, "createdByName">;
+      }>({
         url: "/api/rooms",
         body,
         headers: { "Content-Type": "application/json" },

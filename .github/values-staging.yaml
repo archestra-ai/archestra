@@ -20,13 +20,17 @@ archestra:
   resources:
     requests:
       cpu: "500m"
+      # Below the chart's 2Gi: staging web pods' working set is 0.6-1.05Gi.
+      # The request is what the default node pool reserves (and pays for) per
+      # pod; the 4Gi limit below is what a pod can actually use.
+      memory: "1280Mi"
     # The chart's default 3Gi limit is too tight for this container, which runs
     # the backend under the image's supervisor. A
     # freshly-booted web pod already sits at ~2.0Gi of the 3Gi limit (backend
     # ~1.15Gi RSS, plus slab and page cache), so ordinary
     # traffic walked it into the limit and the kernel OOM-killed the container
     # every few minutes. Raising the limit restores real headroom; requests are
-    # unchanged, so scheduling and the node-pool budget are unaffected.
+    # unchanged by that fix, so scheduling and the node-pool budget were unaffected.
     #
     # This also fixes the ordering that made the crash undiagnosable. The Node
     # launcher derives the V8 old-space ceiling as 60% of the container limit,
@@ -43,10 +47,12 @@ archestra:
 
   worker:
     replicaCount: 3
-    # Same reasoning as archestra.resources above; workers idle even lower.
+    # Same reasoning as archestra.resources above; workers idle even lower
+    # (working set ~0.4-0.5Gi against the chart's 1Gi request).
     resources:
       requests:
         cpu: "250m"
+        memory: "640Mi"
 
   # Pod Disruption Budget: ensure at least 3 of 4 pods stay running during
   # voluntary disruptions (node upgrades, autoscaling, maintenance)

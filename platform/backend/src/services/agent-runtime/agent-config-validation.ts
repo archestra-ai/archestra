@@ -114,15 +114,25 @@ export async function assertCanBindRuntimeCredentials(params: {
 
 type EmailStartedAgent = Pick<
   Agent,
-  "runtime" | "incomingEmailEnabled" | "incomingEmailSecurityMode"
+  | "runtime"
+  | "incomingEmailEnabled"
+  | "incomingEmailSecurityMode"
+  | "incomingEmailAllowedDomain"
 >;
+
+/** Who starts a run by email without being signed in as its runner. */
+type EmailAudience =
+  | { kind: "nobody" }
+  | { kind: "domain"; domain: string }
+  | { kind: "anyone" };
 
 /**
  * Refuse a save that newly lets email start runs holding an organization
  * credential. Outside private mode a run has no signed-in sender to
  * authorize, so setting it up takes what running the Agent with that
- * credential takes. `previous` is the stored Agent on an edit, so what email
- * already reached stays put.
+ * credential takes: admitting more senders to the credentials it holds, or
+ * handing its senders another one. `previous` is the stored Agent on an
+ * edit, so what email already reached stays put.
  */
 export async function assertCanEmailOrganizationCredentials(params: {
   organizationId: string;
@@ -131,15 +141,29 @@ export async function assertCanEmailOrganizationCredentials(params: {
   change: { [K in keyof EmailStartedAgent]?: EmailStartedAgent[K] | null };
 }): Promise<void> {
   const { previous, change } = params;
-  const reached = new Set(emailReachedCredentialKeys(previous));
-  const added = emailReachedCredentialKeys({
+  const next = {
     runtime: change.runtime === undefined ? previous?.runtime : change.runtime,
     incomingEmailEnabled:
       change.incomingEmailEnabled ?? previous?.incomingEmailEnabled,
     incomingEmailSecurityMode:
       change.incomingEmailSecurityMode ?? previous?.incomingEmailSecurityMode,
-  }).filter((key) => !reached.has(key));
-  if (added.length > 0 && !(await mayRunWithOrganizationCredentials(params))) {
+    incomingEmailAllowedDomain:
+      change.incomingEmailAllowedDomain === undefined
+        ? previous?.incomingEmailAllowedDomain
+        : change.incomingEmailAllowedDomain,
+  };
+  const audience = emailAudience(next);
+  const keys = organizationCredentialKeys(next.runtime);
+  if (audience.kind === "nobody" || keys.length === 0) return;
+  const before = emailAudience(previous);
+  const held = new Set(
+    before.kind === "nobody"
+      ? []
+      : organizationCredentialKeys(previous?.runtime),
+  );
+  if (admitsNobodyNew(before, audience) && keys.every((key) => held.has(key)))
+    return;
+  if (!(await mayRunWithOrganizationCredentials(params))) {
     throw new ApiError(
       403,
       "Only admins can let email start this Agent outside private mode, because it uses an organization credential.",
@@ -147,15 +171,37 @@ export async function assertCanEmailOrganizationCredentials(params: {
   }
 }
 
-function emailReachedCredentialKeys(
-  agent: Partial<EmailStartedAgent> | null,
-): string[] {
-  // Private mode, the default, runs as the sender, who is authorized like any
-  // other runner.
-  return agent?.incomingEmailEnabled &&
-    (agent.incomingEmailSecurityMode ?? "private") !== "private"
-    ? organizationCredentialKeys(agent.runtime)
-    : [];
+function emailAudience(
+  agent: Partial<EmailStartedAgent> | null | undefined,
+): EmailAudience {
+  if (!agent?.incomingEmailEnabled) return { kind: "nobody" };
+  switch (agent.incomingEmailSecurityMode) {
+    case "public":
+      return { kind: "anyone" };
+    case "internal":
+      return {
+        kind: "domain",
+        domain: (agent.incomingEmailAllowedDomain ?? "").trim().toLowerCase(),
+      };
+    // Private mode, the default, runs as the sender, who is authorized like
+    // any other runner.
+    default:
+      return { kind: "nobody" };
+  }
+}
+
+function admitsNobodyNew(before: EmailAudience, after: EmailAudience): boolean {
+  switch (after.kind) {
+    case "nobody":
+      return true;
+    case "anyone":
+      return before.kind === "anyone";
+    case "domain":
+      return (
+        before.kind === "anyone" ||
+        (before.kind === "domain" && before.domain === after.domain)
+      );
+  }
 }
 
 /**

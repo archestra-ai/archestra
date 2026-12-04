@@ -1148,6 +1148,7 @@ async function resolveRuntimeAndModelForWrite(params: {
     | "builtInAgentConfig"
     | "incomingEmailEnabled"
     | "incomingEmailSecurityMode"
+    | "incomingEmailAllowedDomain"
   > | null;
 }): Promise<Partial<Pick<Agent, AgentModelField | AgentAccountField>>> {
   const { context, runtimeInput, existing } = params;

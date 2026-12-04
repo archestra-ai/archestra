@@ -90,6 +90,39 @@ describe("opening an Agent that holds an organization credential to email", () =
     expect(renamed.statusCode, renamed.body).toBe(200);
   });
 
+  test("admitting more senders to an Agent already open takes the same, narrowing them does not", async ({
+    makeAgent,
+  }) => {
+    const agent = await makeAgent({
+      organizationId,
+      agentType: "agent",
+      authorId: admin.id,
+      access: { users: [editor.id], preset: "edit" },
+      runtime: runtimeReading("shared"),
+      incomingEmailEnabled: true,
+      incomingEmailSecurityMode: "internal",
+      incomingEmailAllowedDomain: "example.com",
+    });
+
+    const toAnyone = await update(editor, agent.id, PUBLIC_EMAIL);
+    expect(toAnyone.statusCode, toAnyone.body).toBe(403);
+    const toAnotherDomain = await update(editor, agent.id, {
+      incomingEmailAllowedDomain: "elsewhere.test",
+    });
+    expect(toAnotherDomain.statusCode, toAnotherDomain.body).toBe(403);
+    expect(await AgentModel.findById(agent.id)).toMatchObject({
+      incomingEmailSecurityMode: "internal",
+      incomingEmailAllowedDomain: "example.com",
+    });
+
+    expect((await update(admin, agent.id, PUBLIC_EMAIL)).statusCode).toBe(200);
+    const narrowed = await update(editor, agent.id, {
+      incomingEmailSecurityMode: "internal",
+      incomingEmailAllowedDomain: "example.com",
+    });
+    expect(narrowed.statusCode, narrowed.body).toBe(200);
+  });
+
   test("an Agent whose credentials are each user's own opens to email for its editor", async ({
     makeAgent,
   }) => {

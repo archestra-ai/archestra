@@ -262,7 +262,14 @@ class SlackProvider implements ChatOpsProvider {
     await this.eventHandler?.handleInteractiveSelection(this, payload);
   }
 
-  async initialize(): Promise<void> {
+  /**
+   * Connects to Slack. With `intake: false` the provider only replies: it
+   * authenticates and reads threads but neither opens a Socket Mode connection
+   * nor updates the app manifest, so a worker can answer a message without
+   * receiving a second copy of every event.
+   */
+  async initialize(options: { intake?: boolean } = {}): Promise<void> {
+    const intake = options.intake ?? true;
     this.stopping = false;
     this.stopped = undefined;
     if (!this.isConfigured()) {
@@ -285,7 +292,9 @@ class SlackProvider implements ChatOpsProvider {
       },
     };
     try {
-      await slackAppFactory.ensureManifestScopes(this.config, startupOptions);
+      if (intake) {
+        await slackAppFactory.ensureManifestScopes(this.config, startupOptions);
+      }
       abortController.signal.throwIfAborted();
       const { botToken } = this.config;
       this.client = new WebClient(botToken, startupOptions);
@@ -348,7 +357,7 @@ class SlackProvider implements ChatOpsProvider {
         throw error;
       }
 
-      if (this.isSocketMode()) {
+      if (intake && this.isSocketMode()) {
         await this.startSocketMode(abortController.signal);
       }
       abortController.signal.throwIfAborted();

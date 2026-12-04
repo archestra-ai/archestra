@@ -1421,6 +1421,30 @@ describe("ModelModel", () => {
       expect(ModelModel.toCapabilities(gpt).supportedEndpoints).toBeNull();
     });
 
+    test("answers a Foundry open model's levels only for the checked build", async () => {
+      // Foundry's DeepSeek-V4.1-Flash takes none|low|high|max and rejects
+      // medium; an unchecked DeepSeek build claims nothing.
+      const deepseek = await createModel({
+        provider: "azure",
+        modelId: "deepseek-team",
+      });
+      const levelsFor = (underlyingModelName: string) =>
+        ModelModel.toCapabilities({
+          ...deepseek,
+          azureCapabilities: azureModelEvidence({
+            underlyingModelName,
+            source: "deployment",
+          }),
+        }).supportedReasoningEfforts;
+      expect(levelsFor("DeepSeek-V4.1-Flash")).toEqual([
+        "none",
+        "low",
+        "high",
+        "max",
+      ]);
+      expect(levelsFor("DeepSeek-R1")).toBeNull();
+    });
+
     test("prefers the provider's own reasoning levels", async () => {
       const published = await createModel({
         provider: "github-copilot",

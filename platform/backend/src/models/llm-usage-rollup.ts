@@ -1225,6 +1225,7 @@ function usageFactsQuery(
           .mapWith(h.failedRequests)
           .as("failed_requests"),
       run: run.mapWith(h.run).as("run"),
+      reasoningEffort: i.reasoningEffort,
     })
     .from(i)
     .$dynamic();
@@ -1255,6 +1256,7 @@ function usageFactsQuery(
       labels,
       i.source,
       run,
+      i.reasoningEffort,
     );
 }
 
@@ -1305,6 +1307,7 @@ function rollupColumns(
     source: h.source,
     failedRequests: h.failedRequests,
     run: h.run,
+    reasoningEffort: h.reasoningEffort,
   };
 }
 
@@ -1340,4 +1343,5 @@ const KEY_COLUMNS = [
   "attributionLabels",
   "source",
   "run",
+  "reasoningEffort",
 ] as const satisfies (keyof typeof rollupSelection)[];

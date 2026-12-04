@@ -6,7 +6,11 @@ import { SlackReplyStream, updatePausedTasks } from "./slack-reply-stream";
 // The Slack Web API is the process boundary: a fake client records every call,
 // and keeps the thread's stored messages for reads and edits.
 function createStream(
-  options: { recipient?: boolean; startError?: Error } = {},
+  options: {
+    recipient?: boolean;
+    startError?: Error;
+    canReply?: () => Promise<boolean>;
+  } = {},
 ) {
   const thread: SlackMessage[] = [];
   const chat = {
@@ -37,9 +41,10 @@ function createStream(
     })),
   };
   const client = { chat, conversations } as unknown as WebClient;
-  const postReply = vi.fn().mockResolvedValue(undefined);
+  const postReply = vi.fn().mockResolvedValue(true);
   const stream = new SlackReplyStream({
     client,
+    canReply: options.canReply,
     channelId: "C1",
     threadTs: "100.1",
     ...(options.recipient && {
@@ -694,5 +699,128 @@ describe("SlackReplyStream", () => {
         },
       ],
     });
+  });
+});
+
+describe("deleted Slack reply targets", () => {
+  test.for(["thread_not_found", "message_not_found"])(
+    "does not fall back after startStream reports %s",
+    async (error) => {
+      const { stream, postReply } = createStream({
+        startError: Object.assign(new Error(error), { data: { error } }),
+      });
+      stream.push({ type: "text-delta", id: "text", delta: "Hello" });
+      await vi.advanceTimersByTimeAsync(800);
+      await stream.finish({ text: "Hello" });
+      expect(postReply).not.toHaveBeenCalled();
+    },
+  );
+
+  test("removes a stream that starts while the source is being deleted", async () => {
+    let available = true;
+    const { stream, chat, postReply } = createStream({
+      canReply: async () => available,
+    });
+    chat.startStream.mockImplementationOnce(async () => {
+      available = false;
+      return { ok: true, ts: "STREAM.1" };
+    });
+    stream.push({ type: "text-delta", id: "text", delta: "Hello" });
+    await vi.advanceTimersByTimeAsync(800);
+    await stream.finish({ text: "Hello" });
+    expect(chat.delete).toHaveBeenCalledWith({ channel: "C1", ts: "STREAM.1" });
+    expect(postReply).not.toHaveBeenCalled();
+  });
+
+  test("removes an active stream and suppresses its final reply after deletion", async () => {
+    let available = true;
+    const { stream, chat, postReply } = createStream({
+      canReply: async () => available,
+    });
+    stream.push({ type: "text-delta", id: "text", delta: "Hello" });
+    await vi.advanceTimersByTimeAsync(800);
+    available = false;
+    stream.push({ type: "text-delta", id: "text", delta: " again" });
+    await vi.advanceTimersByTimeAsync(800);
+    await stream.finish({ text: "Hello again" });
+    expect(chat.appendStream).not.toHaveBeenCalled();
+    expect(chat.delete).toHaveBeenCalledWith({ channel: "C1", ts: "STREAM.1" });
+    expect(postReply).not.toHaveBeenCalled();
+  });
+
+  test.for(["appendStream", "stopStream"] as const)(
+    "a missing message during %s never causes a new post",
+    async (method) => {
+      const { stream, chat, postReply } = createStream();
+      stream.push({ type: "text-delta", id: "text", delta: "Hello" });
+      await vi.advanceTimersByTimeAsync(800);
+      chat[method].mockRejectedValueOnce(
+        Object.assign(new Error("gone"), {
+          data: { error: "message_not_found" },
+        }),
+      );
+      stream.push({ type: "text-delta", id: "text", delta: " again" });
+      if (method === "appendStream") await vi.advanceTimersByTimeAsync(800);
+      await stream.finish({ text: "Hello again" });
+      expect(postReply).not.toHaveBeenCalled();
+      expect(chat.delete).toHaveBeenCalledWith({
+        channel: "C1",
+        ts: "STREAM.1",
+      });
+    },
+  );
+
+  test("deletion during stopStream removes the settled preview", async () => {
+    let available = true;
+    const { stream, chat, postReply } = createStream({
+      canReply: async () => available,
+    });
+    stream.push({ type: "text-delta", id: "text", delta: "Hello" });
+    await vi.advanceTimersByTimeAsync(800);
+    chat.stopStream.mockImplementationOnce(async () => {
+      available = false;
+      return { ok: true };
+    });
+    await stream.finish({ text: "Hello" });
+    expect(chat.delete).toHaveBeenCalledWith({ channel: "C1", ts: "STREAM.1" });
+    expect(postReply).not.toHaveBeenCalled();
+  });
+
+  test.for([false, true])(
+    "a suppressed fallback removes the earlier preview (fresh post=%s)",
+    async (freshPost) => {
+      const { stream, chat, postReply } = createStream();
+      stream.push({ type: "text-delta", id: "text", delta: "Hello" });
+      await vi.advanceTimersByTimeAsync(800);
+      chat.stopStream.mockRejectedValueOnce(new Error("transient failure"));
+      if (freshPost)
+        postReply.mockRejectedValueOnce(
+          new Error("transient replacement failure"),
+        );
+      postReply.mockResolvedValueOnce(false);
+      await stream.finish({ text: "Hello" });
+      expect(postReply).toHaveBeenCalledTimes(freshPost ? 2 : 1);
+      expect(chat.delete).toHaveBeenCalledWith({
+        channel: "C1",
+        ts: "STREAM.1",
+      });
+    },
+  );
+
+  test("a missing replacement message never causes a new post", async () => {
+    const { stream, postReply } = createStream();
+    stream.push({ type: "text-delta", id: "text", delta: "Hello" });
+    await vi.advanceTimersByTimeAsync(800);
+    postReply.mockRejectedValueOnce(
+      Object.assign(new Error("gone"), {
+        data: { error: "message_not_found" },
+      }),
+    );
+    await stream.finish({ text: "Rewritten reply" });
+    expect(postReply).toHaveBeenCalledTimes(1);
+    expect(postReply).toHaveBeenCalledWith(
+      { text: "Rewritten reply" },
+      "STREAM.1",
+    );
   });
 });

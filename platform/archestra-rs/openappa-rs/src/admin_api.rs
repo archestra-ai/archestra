@@ -180,7 +180,7 @@ pub async fn initialize_openappa(
         return Ok(());
     }
     let state = tokio::task::spawn_blocking(move || -> napi::Result<State> {
-        appa_runtime::tls::install_crypto_provider();
+        crate::tls::install_crypto_provider();
         let mut config = policy::compile(INITIAL_POLICY, |_| None)?;
         config.reporting.agent_yell = reporting.is_some();
         let store = Arc::new(

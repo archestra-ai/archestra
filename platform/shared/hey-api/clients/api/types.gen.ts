@@ -17016,6 +17016,24 @@ export type GetV2A2aByAgentIdWellKnownAgentCardJsonResponses = {
 
 export type GetV2A2aByAgentIdWellKnownAgentCardJsonResponse = GetV2A2aByAgentIdWellKnownAgentCardJsonResponses[keyof GetV2A2aByAgentIdWellKnownAgentCardJsonResponses];
 
+export type GetV2A2aByAgentIdTasksByTaskIdFilesByFileIdData = {
+    body?: never;
+    path: {
+        agentId: string;
+        taskId: string;
+        fileId: string;
+    };
+    query?: never;
+    url: '/v2/a2a/{agentId}/tasks/{taskId}/files/{fileId}';
+};
+
+export type GetV2A2aByAgentIdTasksByTaskIdFilesByFileIdResponses = {
+    /**
+     * Default Response
+     */
+    200: unknown;
+};
+
 export type PostV2A2aByAgentIdData = {
     body: {
         jsonrpc: '2.0';

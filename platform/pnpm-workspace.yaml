@@ -79,7 +79,9 @@ overrides:
   # CVE-2026-140001 to CVE-2026-140005 (HIGH, uncontrolled resource
   # consumption) are fixed by 0.8.1. CVE-2026-140000 (GHSA-j7r2-xppq-m353,
   # HIGH, fragment slices pinning TCP reads in memory) is fixed by 0.8.2.
-  websocket-driver: 0.8.2
+  # CVE-2026-144302 (GHSA-pgmr-8h6h-x8vv, data after Close) and CVE-2026-144303
+  # (GHSA-mxfr-rg9v-vp3c, data in the headers' TCP chunk) are fixed by 0.8.3.
+  websocket-driver: 0.8.3
   # Nothing here uses Next.js. better-auth names it as an optional peer, and
   # pnpm would install it for that alone: about 300 MB with its compiler
   # binary. `-` leaves it out of the dependency graph.
@@ -356,9 +358,10 @@ minimumReleaseAgeExclude:
   # CVE-2026-140001 to CVE-2026-140005: exact urgent fix published 2026-11-26 17:29:02 UTC.
   # Remove after 2026-12-03 17:29:02 UTC when the 7-day window clears.
   - websocket-driver@0.8.1
-  # CVE-2026-140000: exact urgent fix published 2026-11-28 17:13:32 UTC.
-  # Remove after 2026-12-05 17:13:32 UTC when the 7-day window clears.
-  - websocket-driver@0.8.2
+  # CVE-2026-140000, CVE-2026-144302 and CVE-2026-144303: exact urgent fix
+  # published 2026-12-01 19:39:02 UTC.
+  # Remove after 2026-12-08 19:39:02 UTC when the 7-day window clears.
+  - websocket-driver@0.8.3
 # OpenTelemetry instrumentation requires these packages hoisted to root.
 # @hookform/resolvers/zod statically imports `zod/v4/core` but does not declare
 # zod as a peer dependency, so hoist zod to the root node_modules.

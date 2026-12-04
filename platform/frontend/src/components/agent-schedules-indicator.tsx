@@ -29,11 +29,11 @@ export function AgentScheduleIndicator({
 
   const count = query.data?.pages[0]?.pagination.total ?? schedules.length;
   const activeCount = schedules.filter((schedule) => schedule.enabled).length;
-  const pausedCount = schedules.length - activeCount;
-  const summary = `${count} ${count === 1 ? "schedule" : "schedules"} for ${agentName}${query.hasNextPage ? "" : `, ${activeCount} active, ${pausedCount} paused`}`;
+  const manualCount = schedules.length - activeCount;
+  const summary = `${count} ${count === 1 ? "schedule" : "schedules"} for ${agentName}${query.hasNextPage ? "" : `, ${activeCount} active, ${manualCount} manual`}`;
   const dotMeaning = activeCount
     ? "Green dot: at least one schedule is enabled."
-    : "Gray dot: the listed schedules are paused.";
+    : "Gray dot: the listed schedules run only when started manually.";
 
   return (
     <DropdownMenu>
@@ -85,7 +85,7 @@ export function AgentScheduleIndicator({
                 {schedule.name}
               </span>
               <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground tabular-nums">
-                {schedule.enabled ? nextScheduleTime(schedule) : "Paused"}
+                {nextScheduleTime(schedule)}
               </span>
             </ScheduleLink>
           </DropdownMenuItem>

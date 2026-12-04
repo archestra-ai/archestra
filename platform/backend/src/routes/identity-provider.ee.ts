@@ -1,8 +1,14 @@
-import { RouteId, redactIdentityProviderSecrets } from "@archestra/shared";
+import {
+  ADMIN_ROLE_NAME,
+  RouteId,
+  redactIdentityProviderSecrets,
+} from "@archestra/shared";
+import { predefinedPermissionsMap } from "@archestra/shared/access-control";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { jwtDecode } from "jwt-decode";
 import { z } from "zod";
 import { auth } from "@/auth/better-auth";
+import { getPermissionsForUserContext } from "@/auth/utils";
 import config from "@/config";
 import {
   CREDENTIAL_PROVIDER_ID,
@@ -11,6 +17,7 @@ import {
 import logger from "@/logging";
 import AccountModel from "@/models/account";
 import IdentityProviderModel from "@/models/identity-provider.ee";
+import OrganizationRoleModel from "@/models/organization-role";
 import {
   getIdentityProvider,
   listIdentityProviders,
@@ -259,6 +266,7 @@ const identityProviderRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ body, organizationId, user, headers }, reply) => {
+      await assertMayConfigureSignIn({ organizationId, userId: user.id });
       const provider = await IdentityProviderModel.create(
         {
           ...body,
@@ -286,7 +294,8 @@ const identityProviderRoutes: FastifyPluginAsyncZod = async (fastify) => {
         response: constructResponseSchema(RedactedIdentityProviderSchema),
       },
     },
-    async ({ params: { id }, body, organizationId }, reply) => {
+    async ({ params: { id }, body, organizationId, user }, reply) => {
+      await assertMayConfigureSignIn({ organizationId, userId: user.id });
       const provider = await IdentityProviderModel.update(
         id,
         body,
@@ -328,6 +337,25 @@ const identityProviderRoutes: FastifyPluginAsyncZod = async (fastify) => {
 export default identityProviderRoutes;
 
 // === Internal helpers ===
+
+/**
+ * A provider's settings decide which outside identity signs in as which
+ * member and with what role, so configuring one takes all an Admin holds.
+ */
+async function assertMayConfigureSignIn(params: {
+  organizationId: string;
+  userId: string;
+}) {
+  const { valid } = OrganizationRoleModel.validateRolePermissions(
+    await getPermissionsForUserContext(params),
+    predefinedPermissionsMap[ADMIN_ROLE_NAME],
+  );
+  if (!valid)
+    throw new ApiError(
+      403,
+      "Setting up or editing an identity provider requires every permission the Admin role holds",
+    );
+}
 
 export async function getIdpLogoutUrl(userId: string): Promise<string | null> {
   // Find the user's SSO account (non-credential provider)

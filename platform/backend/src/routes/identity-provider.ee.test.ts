@@ -1,8 +1,13 @@
-import { BUILT_IN_IDENTITY_PROVIDER_IDS } from "@archestra/shared";
+import {
+  ADMIN_ROLE_NAME,
+  BUILT_IN_IDENTITY_PROVIDER_IDS,
+  PLATFORM_ADMIN_ROLE_NAME,
+} from "@archestra/shared";
 import { getCookies } from "better-auth/cookies";
 import { makeSignature } from "better-auth/crypto";
 import { vi } from "vitest";
 import { auth } from "@/auth/better-auth";
+import { serviceAccountUserId } from "@/auth/service-account-user-id";
 import config from "@/config";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
@@ -388,7 +393,7 @@ describe("identity provider routes", () => {
       makeMember,
       makeSession,
     }) => {
-      await makeMember(user.id, organizationId, { role: "admin" });
+      await makeMember(user.id, organizationId, { role: ADMIN_ROLE_NAME });
       const session = await makeSession(user.id, {
         activeOrganizationId: organizationId,
       });
@@ -434,6 +439,75 @@ describe("identity provider routes", () => {
           userId: user.id,
         });
       }
+    });
+  });
+
+  describe("who may configure sign-in", () => {
+    const WRITER = "fixed:identity-providers:writer";
+    const newProvider = {
+      providerId: "okta-automation",
+      issuer: "https://example.okta.com",
+      domain: "example.com",
+      oidcConfig: {
+        issuer: "https://example.okta.com",
+        pkce: true,
+        clientId: "archestra",
+        clientSecret: "secret",
+        skipDiscovery: true,
+        authorizationEndpoint: "https://example.okta.com/oauth2/v1/authorize",
+        tokenEndpoint: "https://example.okta.com/oauth2/v1/token",
+        jwksEndpoint: "https://example.okta.com/oauth2/v1/keys",
+        discoveryEndpoint: "",
+      },
+    };
+
+    for (const role of [WRITER, PLATFORM_ADMIN_ROLE_NAME]) {
+      test(`${role} cannot change where a provider signs members in from`, async ({
+        makeMember,
+        makeIdentityProvider,
+      }) => {
+        await makeMember(user.id, organizationId, { role });
+        const idp = await makeIdentityProvider(organizationId, {
+          providerId: "company-sso",
+          domain: "example.com",
+        });
+
+        const response = await app.inject({
+          method: "PUT",
+          url: `/api/identity-providers/${idp.id}`,
+          payload: { providerId: "renamed-sso", domain: "elsewhere.example" },
+        });
+
+        expect(response.statusCode).toBe(403);
+        expect(
+          await IdentityProviderModel.findById(idp.id, organizationId),
+        ).toMatchObject({ providerId: "company-sso", domain: "example.com" });
+      });
+    }
+
+    test("a service account creates a provider only with the Admin role", async ({
+      makeServiceAccount,
+    }) => {
+      const create = async (role: string) => {
+        const account = await makeServiceAccount(organizationId, { role });
+        user = { ...user, id: serviceAccountUserId(account.id) };
+        return app.inject({
+          method: "POST",
+          url: "/api/identity-providers",
+          payload: newProvider,
+        });
+      };
+
+      expect((await create(WRITER)).statusCode).toBe(403);
+      expect(
+        (
+          await app.inject({ method: "GET", url: "/api/identity-providers" })
+        ).json(),
+      ).toEqual([]);
+
+      const created = await create(ADMIN_ROLE_NAME);
+      expect(created.statusCode).toBe(200);
+      expect(created.json()).toMatchObject({ providerId: "okta-automation" });
     });
   });
 
@@ -637,6 +711,10 @@ describe("identity provider routes", () => {
         privateKeyPem: "-----BEGIN PRIVATE KEY-----exchange-pem-----",
       },
     };
+
+    beforeEach(async ({ makeMember }) => {
+      await makeMember(user.id, organizationId, { role: ADMIN_ROLE_NAME });
+    });
 
     test("GET /:id omits stored credentials and reports which are set", async ({
       makeIdentityProvider,

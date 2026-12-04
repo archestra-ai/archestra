@@ -133,6 +133,81 @@ describe("team routes", () => {
     expect(loadMembers).not.toHaveBeenCalled();
   });
 
+  test("a team manager links a group only to a team whose access they could hand a member", async ({
+    makeTeam,
+    makeUser,
+    makeMember,
+    makeCustomRole,
+    makeAgent,
+  }) => {
+    const shared = await makeTeam(organizationId, adminUser.id);
+    const plain = await makeTeam(organizationId, adminUser.id);
+    await makeAgent({
+      organizationId,
+      agentType: "agent",
+      access: { teams: [shared.id], level: "use" },
+    });
+    const role = await makeCustomRole(organizationId, {
+      permission: { team: ["read", "update"] },
+    });
+    const manager = await makeUser();
+    await makeMember(manager.id, organizationId, { role: role.role });
+    adminUser = manager;
+    const link = (teamId: string) =>
+      app.inject({
+        method: "POST",
+        url: `/api/teams/${teamId}/external-groups`,
+        payload: { groupIdentifier: "engineering" },
+      });
+
+    const refused = await link(shared.id);
+    expect(refused.statusCode, refused.body).toBe(403);
+    expect(await TeamModel.getExternalGroups(shared.id)).toEqual([]);
+
+    const linked = await link(plain.id);
+    expect(linked.statusCode, linked.body).toBe(200);
+  });
+
+  test("a team manager makes someone a team's admin only when they could add a member to it", async ({
+    makeTeam,
+    makeTeamMember,
+    makeUser,
+    makeMember,
+    makeCustomRole,
+    makeAgent,
+  }) => {
+    const shared = await makeTeam(organizationId, adminUser.id);
+    const plain = await makeTeam(organizationId, adminUser.id);
+    await makeAgent({
+      organizationId,
+      agentType: "agent",
+      access: { teams: [shared.id], level: "use" },
+    });
+    const teammate = await makeUser();
+    await makeTeamMember(shared.id, teammate.id);
+    await makeTeamMember(plain.id, teammate.id);
+    const role = await makeCustomRole(organizationId, {
+      permission: { team: ["read", "update"] },
+    });
+    const manager = await makeUser();
+    await makeMember(manager.id, organizationId, { role: role.role });
+    adminUser = manager;
+    const promote = (teamId: string) =>
+      app.inject({
+        method: "PUT",
+        url: `/api/teams/${teamId}/members/${teammate.id}`,
+        payload: { role: "admin" },
+      });
+
+    // A team's admin adds members without the delegation check.
+    const refused = await promote(shared.id);
+    expect(refused.statusCode, refused.body).toBe(403);
+    expect(await TeamModel.isUserTeamAdmin(shared.id, teammate.id)).toBe(false);
+
+    const promoted = await promote(plain.id);
+    expect(promoted.statusCode, promoted.body).toBe(200);
+  });
+
   describe("PUT /api/teams/:id", () => {
     test("team admins may edit their own team's metadata without organization-wide team update", async ({
       makeTeam,

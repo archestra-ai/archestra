@@ -1,4 +1,8 @@
-import { ADMIN_ROLE_NAME, MEMBER_ROLE_NAME } from "@archestra/shared";
+import {
+  ADMIN_ROLE_NAME,
+  MEMBER_ROLE_NAME,
+  OWNER_ROLE_NAME,
+} from "@archestra/shared";
 import { predefinedPermissionsMap } from "@archestra/shared/access-control";
 import { eq } from "drizzle-orm";
 import db, { schema, withDbTransaction } from "@/database";
@@ -42,6 +46,25 @@ describe("User.getUserPermissions", () => {
     const result = await UserModel.getUserPermissions(testUserId, testOrgId);
 
     expect(result).toEqual(predefinedPermissionsMap[MEMBER_ROLE_NAME]);
+  });
+
+  test("better-auth's owner role means Admin only while no custom role has taken the name", async ({
+    makeMember,
+    makeCustomRole,
+  }) => {
+    await makeMember(testUserId, testOrgId, { role: OWNER_ROLE_NAME });
+    expect(await UserModel.getUserPermissions(testUserId, testOrgId)).toEqual(
+      predefinedPermissionsMap[ADMIN_ROLE_NAME],
+    );
+
+    await makeCustomRole(testOrgId, {
+      role: OWNER_ROLE_NAME,
+      name: "Owner",
+      permission: { agent: ["read"] },
+    });
+    expect(await UserModel.getUserPermissions(testUserId, testOrgId)).toEqual({
+      agent: ["read"],
+    });
   });
 
   test("should handle multiple member records and return first", async ({

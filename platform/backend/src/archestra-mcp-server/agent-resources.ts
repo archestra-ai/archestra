@@ -51,6 +51,7 @@ import {
   assertAgentRuntimeModelCompatibility,
   assertAgentRuntimeTiersExist,
   assertCanBindRuntimeCredentials,
+  assertCanEmailOrganizationCredentials,
   requireAgentRuntimePermission,
 } from "@/services/agent-runtime/agent-config-validation";
 import {
@@ -1142,7 +1143,11 @@ async function resolveRuntimeAndModelForWrite(params: {
   modelId: string | null | undefined;
   existing: Pick<
     Agent,
-    AgentModelField | "modelPoolId" | "builtInAgentConfig"
+    | AgentModelField
+    | "modelPoolId"
+    | "builtInAgentConfig"
+    | "incomingEmailEnabled"
+    | "incomingEmailSecurityMode"
   > | null;
 }): Promise<Partial<Pick<Agent, AgentModelField | AgentAccountField>>> {
   const { context, runtimeInput, existing } = params;
@@ -1193,6 +1198,12 @@ async function resolveRuntimeAndModelForWrite(params: {
     userId: context.userId,
     previous: existing?.runtime,
     next: runtime,
+  });
+  await assertCanEmailOrganizationCredentials({
+    organizationId: context.organizationId,
+    userId: context.userId,
+    previous: existing,
+    change: { runtime },
   });
 
   // The same account an agent saved through the REST routes ends with: a

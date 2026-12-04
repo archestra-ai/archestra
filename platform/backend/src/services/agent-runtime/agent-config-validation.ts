@@ -19,6 +19,10 @@ import type {
 } from "@/types";
 import { ApiError, OWN_ACCOUNT_ONLY } from "@/types";
 import { checkCompanyConnection } from "./account-resolution";
+import {
+  mayRunWithOrganizationCredentials,
+  organizationCredentialKeys,
+} from "./credentials";
 import { isAnyAgentRuntimeBackendDriverEnabled } from "./backends";
 import { getResolvedAgentRuntimeModelCompatibility } from "./model-compatibility";
 import { organizationAgentRuntimeTiers } from "./runtime-tiers";
@@ -106,6 +110,52 @@ export async function assertCanBindRuntimeCredentials(params: {
     next: runtimeCredentialKeys(params.next),
   });
   // SPDX-SnippetEnd
+}
+
+type EmailStartedAgent = Pick<
+  Agent,
+  "runtime" | "incomingEmailEnabled" | "incomingEmailSecurityMode"
+>;
+
+/**
+ * Refuse a save that newly lets email start runs holding an organization
+ * credential. Outside private mode a run has no signed-in sender to
+ * authorize, so setting it up takes what running the Agent with that
+ * credential takes. `previous` is the stored Agent on an edit, so what email
+ * already reached stays put.
+ */
+export async function assertCanEmailOrganizationCredentials(params: {
+  organizationId: string;
+  userId: string;
+  previous: EmailStartedAgent | null;
+  change: { [K in keyof EmailStartedAgent]?: EmailStartedAgent[K] | null };
+}): Promise<void> {
+  const { previous, change } = params;
+  const reached = new Set(emailReachedCredentialKeys(previous));
+  const added = emailReachedCredentialKeys({
+    runtime: change.runtime === undefined ? previous?.runtime : change.runtime,
+    incomingEmailEnabled:
+      change.incomingEmailEnabled ?? previous?.incomingEmailEnabled,
+    incomingEmailSecurityMode:
+      change.incomingEmailSecurityMode ?? previous?.incomingEmailSecurityMode,
+  }).filter((key) => !reached.has(key));
+  if (added.length > 0 && !(await mayRunWithOrganizationCredentials(params))) {
+    throw new ApiError(
+      403,
+      "Only admins can let email start this Agent outside private mode, because it uses an organization credential.",
+    );
+  }
+}
+
+function emailReachedCredentialKeys(
+  agent: Partial<EmailStartedAgent> | null,
+): string[] {
+  // Private mode, the default, runs as the sender, who is authorized like any
+  // other runner.
+  return agent?.incomingEmailEnabled &&
+    (agent.incomingEmailSecurityMode ?? "private") !== "private"
+    ? organizationCredentialKeys(agent.runtime)
+    : [];
 }
 
 /**

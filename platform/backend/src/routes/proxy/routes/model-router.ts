@@ -24,6 +24,7 @@ import {
   LlmProviderApiKeyModel,
   LlmProviderApiKeyModelLinkModel,
   MemberModel,
+  ModelModel,
   ModelPoolModel,
   OAuthAccessTokenModel,
   OAuthClientModel,
@@ -104,6 +105,7 @@ import { makeResponsesFromChatAdapterFactory } from "../adapters/openai-response
 import {
   type OpenaiResponsesContext,
   responsesToOpenaiChat,
+  translatedReasoningEffort,
 } from "../adapters/openai-responses-translator";
 import { MODEL_ROUTER_PREFIX, PROXY_BODY_LIMIT } from "../common";
 import {
@@ -954,9 +956,15 @@ async function routeResponse(request: FastifyRequest, reply: FastifyReply) {
     preserveContentParts:
       resolution.provider === "bedrock" || resolution.provider === "anthropic",
   });
+  const reasoningEffort = await routedTranslatedReasoningEffort({
+    requested: body.reasoning?.effort,
+    resolution,
+    providerApiKeyId: selectedKey.providerApiKeyId,
+  });
   const routedChatBody = {
     ...chatBody,
     model: resolution.modelId,
+    ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
   };
 
   const provider = getOpenAiChatProviderForResolution({
@@ -1060,6 +1068,40 @@ function getModelRouterEmbeddingsProvider(
  * Prefer a provider's native Responses surface whenever one serves the model;
  * other providers keep the chat translation.
  */
+/**
+ * The effort a translated Responses turn carries: `reasoning.effort` when the
+ * routed model's levels — as `/models` lists them for this key — include it.
+ * Only looked up when the client asked for one.
+ */
+async function routedTranslatedReasoningEffort(params: {
+  requested: unknown;
+  resolution: ModelRouterResolution;
+  providerApiKeyId: string;
+}) {
+  const { requested, resolution } = params;
+  if (requested === undefined || requested === null) return undefined;
+  const model = await ModelModel.findByProviderAndModelId(
+    resolution.provider,
+    resolution.modelId,
+  );
+  if (!model) return undefined;
+  const azureEvidence =
+    resolution.provider === "azure"
+      ? await resolveAzureModelCapabilities({
+          providerApiKeyId: params.providerApiKeyId,
+          modelId: resolution.modelId,
+        })
+      : undefined;
+  return translatedReasoningEffort({
+    requested,
+    accepted: ModelModel.toCapabilities({
+      ...model,
+      azureCapabilities:
+        azureEvidence?.status === "known" ? azureEvidence : undefined,
+    }).supportedReasoningEfforts,
+  });
+}
+
 async function getNativeResponsesAdapter({
   resolution,
   providerApiKeyId,

@@ -316,7 +316,9 @@ describe("prefill SSE keep-alives over HTTP", () => {
         };
         const result = await send(endpoint);
         expect(result.status).toBe(status);
-        expect(result.headers.get("retry-after")).toBe("60");
+        // Provider 503 overloads cap client Retry-After at 10s; 429 passes through.
+        const expectedRetryAfter = status === 503 ? "10" : "60";
+        expect(result.headers.get("retry-after")).toBe(expectedRetryAfter);
         expect(await result.text()).not.toContain(STREAM_KEEPALIVE_SSE_COMMENT);
         expect(requests).toBe(1);
       });

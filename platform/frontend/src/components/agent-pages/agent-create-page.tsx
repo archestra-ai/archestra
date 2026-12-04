@@ -256,16 +256,7 @@ export function AgentCreatePage({
           defaultIconType={config.defaultIconType}
           initialValues={selectedTemplate?.initialValues ?? imageInitialValues}
           initialRuntimeId={selectedTemplate?.id}
-          // What runs the agent was picked in the catalog, so the form shows
-          // that choice instead of asking again; changing it goes back there.
-          onChangeRuntimeTemplate={
-            sourceChooserEnabled
-              ? () => {
-                  closeTargetRef.current = "catalog";
-                  guard.requestClose();
-                }
-              : undefined
-          }
+          runtimeSelectedFromCatalog={sourceChooserEnabled}
           // One mount for the whole wizard: the steps show one group at a
           // time, and what was picked on a step stays on the form until the
           // create at the end.

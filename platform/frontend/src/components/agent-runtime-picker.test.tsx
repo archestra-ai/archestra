@@ -221,7 +221,7 @@ describe("AgentRuntimePicker", () => {
       modelSummary: "Model settings",
     };
     const view = render(
-      <AgentRuntimePicker {...props} onChangeTemplate={vi.fn()} />,
+      <AgentRuntimePicker {...props} runtimeSelectedFromCatalog />,
       { wrapper: QueryWrapper },
     );
     expect(await screen.findByText("🧰")).toBeVisible();
@@ -258,9 +258,7 @@ describe("AgentRuntimePicker", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows a runtime picked in the catalog as a summary, and sends Change back to the catalog", async () => {
-    const user = userEvent.setup();
-    const onChangeTemplate = vi.fn();
+  it("shows a runtime picked in the catalog without offering to change it", async () => {
     render(
       <AgentRuntimePicker
         selectedId="claude-code"
@@ -269,7 +267,7 @@ describe("AgentRuntimePicker", () => {
         onChange={vi.fn()}
         modelBlock={<div>Model settings content</div>}
         modelSummary="summary"
-        onChangeTemplate={onChangeTemplate}
+        runtimeSelectedFromCatalog
       />,
       { wrapper: QueryWrapper },
     );
@@ -279,8 +277,9 @@ describe("AgentRuntimePicker", () => {
     expect(
       screen.queryByRole("radiogroup", { name: "Runtime" }),
     ).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Change" }));
-    expect(onChangeTemplate).toHaveBeenCalledOnce();
+    expect(
+      screen.queryByRole("button", { name: "Change" }),
+    ).not.toBeInTheDocument();
   });
 
   it("locks Claude Code to Anthropic and limits Codex to the two OpenAI protocols", async () => {

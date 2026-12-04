@@ -1038,10 +1038,10 @@ export interface AgentFormProps {
   /** When true, the tools "Add MCP server" combobox starts open. */
   openToolsCombobox?: boolean;
   /**
-   * Returns to the catalog to pick another agent. Set when the runtime came
-   * from the catalog, so the form shows that choice instead of asking again.
+   * The runtime came from the catalog, so the form shows that choice
+   * instead of asking again.
    */
-  onChangeRuntimeTemplate?: () => void;
+  runtimeSelectedFromCatalog?: boolean;
   /** Shown right after the Description field, e.g. the page's access block. */
   afterDescription?: ReactNode;
 }
@@ -1069,7 +1069,7 @@ export function AgentForm({
   footer,
   readOnly = false,
   openToolsCombobox = false,
-  onChangeRuntimeTemplate,
+  runtimeSelectedFromCatalog = false,
   afterDescription,
 }: AgentFormProps) {
   const appName = useAppName();
@@ -1404,7 +1404,7 @@ export function AgentForm({
   // The catalog already decided this is a built-in agent; there is no
   // runtime left to pick.
   const runsOnBuiltInHarness =
-    !!onChangeRuntimeTemplate && selectedRuntimeId === "chat";
+    runtimeSelectedFromCatalog && selectedRuntimeId === "chat";
   const [channelAssignmentsDirty, setChannelAssignmentsDirty] = useState(false);
   const [activationSkillsDirty, setActivationSkillsDirty] = useState(false);
   const [activationSkillsReady, setActivationSkillsReady] = useState(false);
@@ -4200,7 +4200,9 @@ export function AgentForm({
                           lockedBy={lockedRuntimeName}
                           accountsLeftToAgent={runtimeLeavesAccountToAgent}
                           runtimeFixes={runtimeFixes}
-                          onChangeTemplate={onChangeRuntimeTemplate}
+                          runtimeSelectedFromCatalog={
+                            runtimeSelectedFromCatalog
+                          }
                           modelBlock={showsModelControl ? modelBlock : null}
                           modelSummary={modelSummary}
                           modelCollapsedSummary={

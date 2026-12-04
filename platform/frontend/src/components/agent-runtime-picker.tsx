@@ -30,7 +30,6 @@ import { AgentRuntimeUnavailableNotice } from "@/components/agent-runtime-unavai
 import { ConfigurationRow } from "@/components/configuration-row";
 import { QueryLoadError } from "@/components/query-load-error";
 import { Accordion } from "@/components/ui/accordion";
-import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import {
   RadioGroup,
@@ -57,7 +56,7 @@ export function AgentRuntimePicker({
   lockedBy,
   accountsLeftToAgent = false,
   runtimeFixes = null,
-  onChangeTemplate,
+  runtimeSelectedFromCatalog = false,
 }: {
   selectedId: AgentRuntimeSelection;
   value: AgentRuntimeConfig | null;
@@ -79,10 +78,9 @@ export function AgentRuntimePicker({
   runtimeFixes?: "connection" | "connection-and-model" | null;
   /**
    * Set when the runtime was picked from the catalog. The picker then shows
-   * that choice as a summary rather than asking a second time, and this
-   * returns the reader to the catalog to choose another.
+   * that choice as a summary rather than asking a second time.
    */
-  onChangeTemplate?: () => void;
+  runtimeSelectedFromCatalog?: boolean;
 }) {
   const id = useId();
   const appName = useAppName();
@@ -133,7 +131,7 @@ export function AgentRuntimePicker({
     (option) => option.id === visibleSelectedId,
   );
   const showsTemplateSummary =
-    !!onChangeTemplate && visibleSelectedId !== "chat";
+    runtimeSelectedFromCatalog && visibleSelectedId !== "chat";
   const protocol = value
     ? AGENT_RUNTIME_PROTOCOL_LABELS[value.inferenceProtocol]
     : "";
@@ -178,15 +176,6 @@ export function AgentRuntimePicker({
               Each task starts a run. Idle runs pause and keep their files.
             </p>
           </div>
-          <Button
-            type="button"
-            variant="link"
-            size="sm"
-            className="h-auto px-0"
-            onClick={onChangeTemplate}
-          >
-            Change
-          </Button>
         </div>
       ) : (
         <RadioGroup

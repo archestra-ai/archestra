@@ -172,17 +172,23 @@ export default function CostExplorer() {
     setFocus,
   ]);
   const kpis = useKpis({ timeframe, teamId, enabled: ready });
-  const allModelsCube = usePivotCube(q, timeframe, ready && !q.model, {
-    teamId,
-    teamScoped,
-  });
+  // A model's usage split by reasoning effort comes from the grouped LLM
+  // usage endpoint, filtered to the model; the rest of a model drill-down
+  // from the per-model endpoint.
+  const modelByEffort = !!q.model && q.split === "effort";
+  const allModelsCube = usePivotCube(
+    q,
+    timeframe,
+    ready && (!q.model || modelByEffort),
+    { teamId, teamScoped },
+  );
   const modelCube = useModelUsageCube({
-    model: q.model,
+    model: modelByEffort ? undefined : q.model,
     group: q.group === "key" || q.group === "agent" ? q.group : "person",
     metric: q.metric,
     timeframe,
   });
-  const cube = q.model ? modelCube : allModelsCube;
+  const cube = q.model && !modelByEffort ? modelCube : allModelsCube;
   const drilldown = (model: string) => {
     setQ((previous) => ({
       ...previous,
@@ -242,7 +248,11 @@ export default function CostExplorer() {
       ? { label: q.labelKey ?? "Label", plural: "label values" }
       : DIMS[q.group];
   const splits = (
-    q.model || teamScoped ? [] : splitOptions(q.metric, q.group)
+    teamScoped
+      ? []
+      : q.model
+        ? splitOptions(q.metric, q.group).filter((d) => d === "effort")
+        : splitOptions(q.metric, q.group)
   ).filter((d) => d !== "method" && canGroup(d) && d !== q.group);
   const hasSplit = q.split !== "none";
   const activeView = SAVED_VIEWS.find(

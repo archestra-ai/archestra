@@ -252,5 +252,8 @@ function usageColumns() {
     // Whether the requests belong to an agent run (`interactions.run_id` is
     // set). Null on hours rolled before it, until the rollup refreshes them.
     run: boolean("run"),
+    // Reasoning effort the requests asked for (`interactions.reasoning_effort`).
+    // Null for requests that did not record it.
+    reasoningEffort: varchar("reasoning_effort"),
   };
 }

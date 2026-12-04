@@ -528,8 +528,10 @@ export const WebCrawlerConfigSchema = z.object({
     .array(
       z.url().refine(
         (value) => {
-          const url = new URL(value);
+          // Refinements run even when the URL check above failed.
+          const url = URL.parse(value);
           return (
+            url !== null &&
             isHttpUrl(value) &&
             url.pathname === "/" &&
             !url.search &&

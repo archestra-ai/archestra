@@ -215,8 +215,8 @@ it("filters by a source named like the All sources option", async () => {
 it.each([
   {
     query: "",
-    shown: ["Source"],
-    hidden: ["Filter by consult outcome", "Yell status"],
+    shown: [],
+    hidden: ["Source", "Filter by consult outcome", "Yell status"],
     agent: false,
   },
   {
@@ -286,22 +286,47 @@ it("drops the filters a new type hides", async () => {
   expect(destination.searchParams.has("userId")).toBe(false);
 });
 
-it("drops yell-only agent and user filters when a source is picked", async () => {
+it.each(["externalName=github", "type=yell&externalName=github"])(
+  "ignores a source left in the URL unless only consults are listed (%s)",
+  async (query) => {
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams(query) as unknown as ReturnType<
+        typeof useSearchParams
+      >,
+    );
+    server.use(
+      http.get(`${origin}/api/agents/options`, () =>
+        HttpResponse.json({
+          data: [],
+          pagination: { hasNext: false, nextCursor: null },
+        }),
+      ),
+    );
+    renderTable();
+    await screen.findByRole("table");
+    expect(requests[0].searchParams.has("externalName")).toBe(false);
+    expect(screen.queryByRole("combobox", { name: "Source" })).toBeNull();
+  },
+);
+
+it("drops the source and outcome when leaving Consults", async () => {
   vi.mocked(useSearchParams).mockReturnValue(
     new URLSearchParams(
-      "agentId=0199aaaa-0000-7000-8000-000000000001&userId=u1",
+      "type=consult&externalName=github&outcome=timeout",
     ) as unknown as ReturnType<typeof useSearchParams>,
   );
   renderTable();
   await screen.findByText("fetch");
 
-  fireEvent.click(screen.getByRole("combobox", { name: "Source" }));
-  fireEvent.click(await screen.findByRole("option", { name: /^github/ }));
+  fireEvent.click(screen.getByRole("combobox", { name: "Record type" }));
+  fireEvent.click(
+    await screen.findByRole("option", { name: /Consults and yells/ }),
+  );
 
-  const picked = new URLSearchParams(push.mock.calls.at(-1)?.[0].split("?")[1]);
-  expect(picked.get("externalName")).toBe("github");
-  expect(picked.has("agentId")).toBe(false);
-  expect(picked.has("userId")).toBe(false);
+  const destination = new URL(push.mock.calls.at(-1)?.[0] ?? "", origin);
+  expect(destination.searchParams.has("type")).toBe(false);
+  expect(destination.searchParams.has("externalName")).toBe(false);
+  expect(destination.searchParams.has("outcome")).toBe(false);
 });
 
 it("asks the server for the source in the URL, so every page holds only its consults", async () => {
@@ -354,7 +379,7 @@ it("shows the agent that raised a yell and still renders older yells", async () 
 
 it.each([
   "type=consult",
-  "externalName=github",
+  "type=consult&externalName=github",
   "type=consult&outcome=timeout",
 ])(
   "leaves the agent column out when only consults are listed (%s)",

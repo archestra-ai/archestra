@@ -80,18 +80,18 @@ export function ConsultsTable() {
   const userFilter = searchParams.get("userId") || ALL_VALUE;
   const filters: GuardrailEventFilters = {
     type: type === ALL_VALUE ? undefined : type,
-    // A yell's agent, user and state, and a consult's outcome, apply only
-    // once the list holds that one kind; the source applies unless it holds
-    // only yells. Each filter shows exactly when it applies.
+    // A yell's agent, user and state, and a consult's source and outcome,
+    // apply only once the list holds that one kind. Each filter shows exactly
+    // when it applies.
     agentId:
       type === "yell" && agentFilter !== ALL_VALUE ? agentFilter : undefined,
     userId:
       type === "yell" && userFilter !== ALL_VALUE ? userFilter : undefined,
     search: searchParams.get("search") || undefined,
     externalName:
-      type === "yell"
-        ? undefined
-        : searchParams.get("externalName") || undefined,
+      type === "consult"
+        ? searchParams.get("externalName") || undefined
+        : undefined,
     outcome:
       type === "consult"
         ? parseOutcome(searchParams.get("outcome"))
@@ -145,12 +145,8 @@ export function ConsultsTable() {
     [response],
   );
   const { mutate: resolveYell, isPending: resolving } = resolve;
-  // Only yells name an agent, and a source or an outcome leaves yells out,
-  // so a consults-only list has no agent column.
-  const showAgent =
-    type !== "consult" &&
-    filters.externalName === undefined &&
-    filters.outcome === undefined;
+  // Only yells name an agent, so a consults-only list has no agent column.
+  const showAgent = type !== "consult";
   const columns = useMemo(
     () =>
       buildGuardrailLogColumns({
@@ -219,8 +215,9 @@ export function ConsultsTable() {
               updateUrlParams({
                 type: value === ALL_VALUE ? null : value,
                 // A filter that the new type hides is dropped with it.
-                ...(value !== "consult" ? { outcome: null } : {}),
-                ...(value === "yell" ? { externalName: null } : {}),
+                ...(value !== "consult"
+                  ? { outcome: null, externalName: null }
+                  : {}),
                 ...(value !== "yell"
                   ? { yellStatus: null, agentId: null, userId: null }
                   : {}),
@@ -232,7 +229,7 @@ export function ConsultsTable() {
             items={TYPE_OPTIONS}
             inactiveValue={ALL_VALUE}
           />
-          {type !== "yell" && (
+          {type === "consult" && (
             <FilterSelect
               value={
                 filters.externalName === undefined
@@ -244,9 +241,6 @@ export function ConsultsTable() {
                   externalName: value.startsWith(SOURCE_PREFIX)
                     ? value.slice(SOURCE_PREFIX.length)
                     : null,
-                  yellStatus: null,
-                  agentId: null,
-                  userId: null,
                 });
               }}
               ariaLabel="Source"

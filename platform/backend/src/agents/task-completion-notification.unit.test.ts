@@ -2,6 +2,19 @@ import { describe, expect, test } from "vitest";
 import { buildTaskCompletionNotification } from "./task-completion-notification";
 
 describe("buildTaskCompletionNotification", () => {
+  test.each([
+    null,
+    "The task was canceled by the client.",
+  ])("reports an explicit cancellation in plain words (reason: %s)", (statusReason) => {
+    expect(
+      buildTaskCompletionNotification({
+        state: "TASK_STATE_CANCELED",
+        statusReason,
+        output: "Partial output",
+      }),
+    ).toBe("The run was canceled.");
+  });
+
   test("does not announce a PR URL before the background run is terminal", () => {
     expect(
       buildTaskCompletionNotification({

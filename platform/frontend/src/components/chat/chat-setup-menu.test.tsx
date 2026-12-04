@@ -14,7 +14,9 @@ const {
   hiddenPersonalSubscriptions,
   subscriptionNames,
   navigate,
+  pinnedIcons,
 } = vi.hoisted(() => ({
+  pinnedIcons: new Map<string, string | null>(),
   agents: [
     {
       id: "agent-mine",
@@ -112,7 +114,10 @@ vi.mock("@/lib/agent.query", () => ({
     fetchNextPage: vi.fn(),
   }),
   useChatAgentReferences: () => ({ data: [] }),
-  usePinnedAgentIds: () => ({ data: [] }),
+  usePinnedAgentIds: () => ({
+    data: [...pinnedIcons.keys()],
+    icons: pinnedIcons,
+  }),
   useProfile: () => ({ data: undefined }),
   useAgentCredentialReadinessPages: () => ({ data: readiness }),
 }));
@@ -172,10 +177,25 @@ beforeEach(() => {
   subscriptionNames.clear();
   navigate.mockClear();
   readiness.splice(0);
+  pinnedIcons.clear();
   mutateConversation.mockReset();
 });
 
 describe("ChatSetupMenu", () => {
+  it("shows a pinned agent's uploaded logo in the composer's agent picker", async () => {
+    const icon = `data:image/png;base64,${"a".repeat(2048)}`;
+    pinnedIcons.set("agent-research", icon);
+    const user = userEvent.setup();
+    renderMenu();
+
+    await user.click(screen.getByRole("tab", { name: /^Agent:/ }));
+
+    const option = screen.getByRole("option", { name: /Research/ });
+    expect(
+      within(option).getByRole("img", { name: "Agent icon" }),
+    ).toHaveAttribute("src", icon);
+  });
+
   it("shows the current setup as tabs and applies a model choice", async () => {
     const user = userEvent.setup();
     const props = renderMenu();

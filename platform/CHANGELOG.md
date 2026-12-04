@@ -1,5 +1,52 @@
 # Changelog
 
+## [1.4.45](https://github.com/archestra-ai/archestra/compare/platform-v1.4.44...platform-v1.4.45) (2026-12-04)
+
+
+### Bug Fixes
+
+* **agent-runtime:** continue a run on a new build of its Agent's own image (backport release/1.4) ([#11592](https://github.com/archestra-ai/archestra/issues/11592)) ([d610daa](https://github.com/archestra-ai/archestra/commit/d610daa4e68aab3db740b2e05cb932cac8c61d3f))
+* **agent-runtime:** gate unattended runs that hold an organization credential ([#11647](https://github.com/archestra-ai/archestra/issues/11647)) (backport rel ([#11666](https://github.com/archestra-ai/archestra/issues/11666)) ([e3120b9](https://github.com/archestra-ai/archestra/commit/e3120b9bc2be6583ad7b7940f58e47984185f672))
+* **agent-runtime:** wait for a starting pod before steering a run (backport release/1.4) ([#11627](https://github.com/archestra-ai/archestra/issues/11627)) ([24ef0e7](https://github.com/archestra-ai/archestra/commit/24ef0e7621af45a3d0c335e6694ef9b707d62cdd))
+* **agents:** hide the empty All agents section when every agent is pinned (backport release/1.4) ([#11628](https://github.com/archestra-ai/archestra/issues/11628)) ([2c10e9c](https://github.com/archestra-ai/archestra/commit/2c10e9c7957135c5154e92c2368336ed66c9c9e8))
+* **agents:** prevent runtime changes during agent creation (backport release/1.4) ([#11656](https://github.com/archestra-ai/archestra/issues/11656)) ([eb2b3c4](https://github.com/archestra-ai/archestra/commit/eb2b3c4f549f07931867d29e4520b2dec872ffe4))
+* **backend:** answer 400 instead of 500 for URL fields that are not URLs (backport release/1.4) ([#11643](https://github.com/archestra-ai/archestra/issues/11643)) ([29ebd33](https://github.com/archestra-ai/archestra/commit/29ebd33a641d27a212437f565768fc0db485770e))
+* **chatops:** answer a Slack message cut short by a deploy on another replica (backport release/1.4) ([#11685](https://github.com/archestra-ai/archestra/issues/11685)) ([29fa789](https://github.com/archestra-ai/archestra/commit/29fa7898f246c367ad73008ad2272b4b5f03468a))
+* **chatops:** ask to resend instead of failing when a pod restarts mid-reply (backport release/1.4) ([#11611](https://github.com/archestra-ai/archestra/issues/11611)) ([13a0d30](https://github.com/archestra-ai/archestra/commit/13a0d30b412b1fc42672f70783b3a9299a8ebdbd))
+* **chatops:** keep foreground Stop from canceling delegated agent runs (backport release/1.4) ([#11644](https://github.com/archestra-ai/archestra/issues/11644)) ([4e20ae6](https://github.com/archestra-ai/archestra/commit/4e20ae6738ea38260a250a6663ed580a6f509f00))
+* **chat:** show saved icons for pinned agents in the picker (backport release/1.4) ([#11650](https://github.com/archestra-ai/archestra/issues/11650)) ([be14d46](https://github.com/archestra-ai/archestra/commit/be14d46b44f7172dc9644a6fb8552dc555a8dafd))
+* **ci:** pull e2e test images from GHCR, not Artifact Registry (backport release/1.4) ([#11659](https://github.com/archestra-ai/archestra/issues/11659)) ([d3b4918](https://github.com/archestra-ai/archestra/commit/d3b491896301ea6518baec96c881ff952f97294a))
+* **deps:** update websocket-driver to 0.8.2 and dompurify to 3.5.0 for new high CVEs ([#11695](https://github.com/archestra-ai/archestra/issues/11695)) ([df9bc62](https://github.com/archestra-ai/archestra/commit/df9bc62504022802f8bf7c37181d3c5c1e671d90))
+* **deps:** update websocket-driver to 0.8.3 for CVE-2026-144302 and CVE-2026-144303 ([#11699](https://github.com/archestra-ai/archestra/issues/11699)) ([1260b69](https://github.com/archestra-ai/archestra/commit/1260b696c029c5caca9732a78c1ac06e2268347d))
+* **frontend:** hide Slack connection summary while bots load (backport release/1.4) ([#11626](https://github.com/archestra-ai/archestra/issues/11626)) ([f543383](https://github.com/archestra-ai/archestra/commit/f543383f6c424aa9a0f36b65db1b055ccd0c06fa))
+* **frontend:** support drag-and-drop agent icons ([#11603](https://github.com/archestra-ai/archestra/issues/11603)) (backport release/1.4) ([#11605](https://github.com/archestra-ai/archestra/issues/11605)) ([1760965](https://github.com/archestra-ai/archestra/commit/1760965d61c4c04e8a8c3f31b1cba8caf7140d00))
+* **frontend:** wrap long label badges inside the labels tooltip (backport release/1.4) ([#11607](https://github.com/archestra-ai/archestra/issues/11607)) ([24e7713](https://github.com/archestra-ai/archestra/commit/24e7713ad199c4a3341913f645e19d8136100142))
+* **helm:** drain GKE load balancer connections for the pods' request drain (backport release/1.4) ([#11619](https://github.com/archestra-ai/archestra/issues/11619)) ([dd1809e](https://github.com/archestra-ai/archestra/commit/dd1809eaf40216b0eb344bc159621fd2987caf49))
+* **knowledge-base:** keep GitHub and GitLab sync checkpoints from regressing or skipping (backport r ([#11676](https://github.com/archestra-ai/archestra/issues/11676)) ([8a79549](https://github.com/archestra-ai/archestra/commit/8a79549da776c8c5537a2a135dc787a5caacd0a6))
+* **llm-proxy:** cap an overload's Retry-After so agent runs retry in seconds (backport release/1.4) ([#11675](https://github.com/archestra-ai/archestra/issues/11675)) ([6909c04](https://github.com/archestra-ai/archestra/commit/6909c044a7eaaab52e25e02e1b67f50f0588c1f8))
+* **mcp:** label agents and gateways in server usage (backport release/1.4) ([#11588](https://github.com/archestra-ai/archestra/issues/11588)) ([ea837a3](https://github.com/archestra-ai/archestra/commit/ea837a3de8b64f7b4129538a6b606af315d8689c))
+* **mcp:** remove redundant catalog back button (backport release/1.4) ([#11648](https://github.com/archestra-ai/archestra/issues/11648)) ([aec22c2](https://github.com/archestra-ai/archestra/commit/aec22c2dcc1f162871cbc1cd021a111e9d945887))
+* **projects:** keep pin and unpin on the projects list and confirm them (backport release/1.4) ([#11615](https://github.com/archestra-ai/archestra/issues/11615)) ([6f5ddf7](https://github.com/archestra-ai/archestra/commit/6f5ddf79376c9aa2fc2e87579a4fff1da0ffd0cd))
+* **rbac:** close delegation gaps in role, team and initial-grant assignment (backport release/1.4) ([#11663](https://github.com/archestra-ai/archestra/issues/11663)) ([532eeef](https://github.com/archestra-ai/archestra/commit/532eeef23bcd092bc21bc4b80efe691bab512c31))
+* **rbac:** list custom roles to every caller who can read roles (backport release/1.4) ([#11602](https://github.com/archestra-ai/archestra/issues/11602)) ([143ab3c](https://github.com/archestra-ai/archestra/commit/143ab3c1bbe72a421e9a42e278f648149598e1ff))
+* **schedules:** show manual schedules as Manual with a Run now action (backport release/1.4) ([#11654](https://github.com/archestra-ai/archestra/issues/11654)) ([4710839](https://github.com/archestra-ai/archestra/commit/4710839d8777185bc436fb906192048bf87fc133))
+* **slack:** drop replies to rapidly deleted messages (backport release/1.4) ([#11629](https://github.com/archestra-ai/archestra/issues/11629)) ([b98ad55](https://github.com/archestra-ai/archestra/commit/b98ad55de6ca2ee01f9f09f3318f5f6b03ac633b))
+
+
+### Performance Improvements
+
+* **openappa:** skip the label read when a dispatch appended nothing (backport release/1.4) ([#11612](https://github.com/archestra-ai/archestra/issues/11612)) ([81813fe](https://github.com/archestra-ai/archestra/commit/81813fe6c6b27179e779b6d136ec14439e3ad443))
+
+
+### Dependencies
+
+* bump the rust-dependencies group in /platform/archestra-rs with 2 updates ([#11600](https://github.com/archestra-ai/archestra/issues/11600)) ([4b03f22](https://github.com/archestra-ai/archestra/commit/4b03f220fa2bab348a6f6f84c953f4300d40f370))
+
+
+### Miscellaneous Chores
+
+* update client versions (release/1.4) ([#11631](https://github.com/archestra-ai/archestra/issues/11631)) ([7fb7f1e](https://github.com/archestra-ai/archestra/commit/7fb7f1e6402d3789626de5cc2f6746179b1e0b56))
+
 ## [1.4.44](https://github.com/archestra-ai/archestra/compare/platform-v1.4.43...platform-v1.4.44) (2026-12-03)
 
 

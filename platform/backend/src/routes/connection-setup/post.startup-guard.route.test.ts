@@ -75,6 +75,18 @@ describe("POST /api/connection-setups/startup-guard", () => {
     });
     expect(client.statusCode).toBe(400);
   });
+  test("answers 400 for a URL parameter that is not a URL", async () => {
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/connection-setups/startup-guard",
+      payload: {
+        ...payload,
+        context: { ...payload.context, healthUrl: "not a url" },
+      },
+    });
+
+    expect(response.statusCode).toBe(400);
+  });
   test("refreshes a setup containing the supported maximum plugin selection", async () => {
     const pluginNames = Array.from(
       { length: PLUGIN_DELIVERY_MAX_COUNT },

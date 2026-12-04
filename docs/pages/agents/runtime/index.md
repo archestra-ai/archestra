@@ -200,12 +200,12 @@ A failed run carries a stable `failure.code`, so a script can retry or stop with
 | `launch.capacity_timeout` | Yes | The pod did not start or resume in time. |
 | `launch.credentials_timeout` | Yes | The run's credentials did not reach the pod in time. |
 | `launch.guardrails_unavailable` | Yes | Guardrails could not bind the run for a reason that clears on its own. |
-| `pod.evicted` | Yes | Kubernetes evicted or preempted the pod. |
+| `pod.evicted` | Yes | Kubernetes evicted or preempted the pod. With [auto-continue](/docs/agents/runtime/setup#spot-nodes-and-node-loss) on, a new turn continues the run. |
 | `pod.oom_killed` | No | The run reached its tier's memory limit, and the kernel killed it. |
 | `pod.workspace_full` | No | The agent filled its workspace volume. Ask an administrator for a larger volume. |
 | `pod.image_pull` | No | The image could not be pulled. |
 | `pod.failed` | No | The pod failed for another reason. |
-| `turn.interrupted` | Yes | The pod was replaced while the agent worked. The turn is not repeated. |
+| `turn.interrupted` | Yes | The pod was replaced while the agent worked. The turn is not repeated. With [auto-continue](/docs/agents/runtime/setup#spot-nodes-and-node-loss) on, a new turn continues the run. |
 | `turn.recording_failed` | Yes | The terminal recording stopped, so the turn stopped. |
 | `turn.process_exited` | No | The agent exited before it reported a result. |
 | `turn.exit_status` | No | The agent exited with an error and gave no reason. |

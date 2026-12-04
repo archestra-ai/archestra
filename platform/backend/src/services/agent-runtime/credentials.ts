@@ -400,7 +400,11 @@ async function requireSharedCredentialAccess(params: {
     return;
   }
   // SPDX-SnippetEnd
-  if (!(await mayRunWithOrganizationCredentials(params))) {
+  const permitted = await mayRunWithOrganizationCredentials({
+    organizationId: params.organizationId,
+    userId: params.userId,
+  });
+  if (!permitted) {
     throw new SharedCredentialAccessDeniedError();
   }
 }

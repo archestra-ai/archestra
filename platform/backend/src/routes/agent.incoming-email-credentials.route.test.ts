@@ -167,7 +167,11 @@ describe("opening an Agent that holds an organization credential to email", () =
   });
 
   test("an Agent already open to email takes a new organization credential only from someone who could open it", async () => {
-    const opened = { ...PUBLIC_EMAIL, runtime: runtimeReading("shared") };
+    const opened = {
+      ...PUBLIC_EMAIL,
+      incomingEmailAllowedDomain: null,
+      runtime: runtimeReading("shared"),
+    };
     const attach = (as: User, credentialId: string) =>
       assertCanEmailOrganizationCredentials({
         organizationId,

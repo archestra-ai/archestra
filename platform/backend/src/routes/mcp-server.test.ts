@@ -453,6 +453,70 @@ describe("mcp server inspect route", () => {
       expect(response.statusCode).toBe(200);
       expect(inspectServerMock).toHaveBeenCalledTimes(1);
     });
+
+    // An org-scoped connection is visible to every member, but its registry
+    // entry may still be kept from them. Inspecting calls the server's tools
+    // directly, so it needs the same `use` on the entry as installing does.
+    test("refuses to inspect an org-scoped connection whose registry entry the caller may not use", async ({
+      makeInternalMcpCatalog,
+      makeMcpServer,
+      makeUser,
+    }) => {
+      hasPermissionMock.mockResolvedValue({ success: false, error: null });
+      userHasPermissionMock.mockResolvedValue(false);
+      const colleague = await makeUser({ email: "colleague@example.com" });
+      const catalog = await makeInternalMcpCatalog({
+        organizationId,
+        authorId: colleague.id,
+        access: "personal",
+        serverType: "remote",
+      });
+      const mcpServer = await makeMcpServer({
+        ownerId: colleague.id,
+        catalogId: catalog.id,
+        scope: "org",
+      });
+
+      const response = await app.inject({
+        method: "POST",
+        url: `/api/mcp_server/${mcpServer.id}/inspect`,
+        payload: { method: "tools/call", toolName: "list_docs" },
+      });
+
+      expect(response.statusCode).toBe(403);
+      expect(inspectServerMock).not.toHaveBeenCalled();
+    });
+
+    test("inspects an org-scoped connection whose registry entry is shared with everyone", async ({
+      makeInternalMcpCatalog,
+      makeMcpServer,
+      makeUser,
+    }) => {
+      hasPermissionMock.mockResolvedValue({ success: false, error: null });
+      userHasPermissionMock.mockResolvedValue(false);
+      const colleague = await makeUser({ email: "colleague@example.com" });
+      const catalog = await makeInternalMcpCatalog({
+        organizationId,
+        authorId: colleague.id,
+        access: "org",
+        serverType: "remote",
+      });
+      const mcpServer = await makeMcpServer({
+        ownerId: colleague.id,
+        catalogId: catalog.id,
+        scope: "org",
+      });
+      inspectServerMock.mockResolvedValueOnce({ tools: [] });
+
+      const response = await app.inject({
+        method: "POST",
+        url: `/api/mcp_server/${mcpServer.id}/inspect`,
+        payload: { method: "tools/list" },
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(inspectServerMock).toHaveBeenCalledTimes(1);
+    });
   });
 
   test("filters team-installed connections by selected assignment team", async ({

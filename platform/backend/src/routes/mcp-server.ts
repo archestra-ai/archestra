@@ -2235,6 +2235,38 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
           throw new ApiError(400, "No catalog item found for this MCP server");
         }
 
+        // Calling tools here needs the same `use` on the registry entry as
+        // installing it. An org-scoped connection is visible to every member,
+        // even when its entry is shared with only some of them.
+        const canUseCatalogItem = await InternalMcpCatalogModel.findById(
+          catalogItem.id,
+          {
+            accessAction: "use",
+            userId: user.id,
+            isAdmin: await isMcpInstallationAdmin({
+              userId: user.id,
+              organizationId,
+            }),
+            organizationId,
+            expandSecrets: false,
+          },
+        );
+        if (!canUseCatalogItem) {
+          throw new ApiError(
+            403,
+            "You don't have access to this MCP server's registry entry.",
+          );
+        }
+        if (!isBuiltInCatalogId(catalogItem.id)) {
+          await ResourcePermissions.require({
+            organizationId,
+            userId: user.id,
+            resource: "mcpRegistry",
+            scope: catalogItem.id,
+            action: "use",
+          });
+        }
+
         let secrets: Record<string, unknown> = {};
         if (mcpServer.secretId) {
           const secretRecord = await secretManager().getSecret(

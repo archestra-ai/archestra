@@ -94,6 +94,7 @@ import {
   GATEWAY_CAPABLE_AGENT_TYPES,
   type GatewayAgent,
   type InsertAgent,
+  type LlmProviderCredentialKind,
   type McpServerAgentUsage,
   type NetworkPolicy,
   NetworkPolicyInputSchema,
@@ -716,6 +717,7 @@ class AgentModel {
               id: schema.llmProviderApiKeysTable.id,
               name: schema.llmProviderApiKeysTable.name,
               provider: schema.llmProviderApiKeysTable.provider,
+              credentialKind: schema.llmProviderApiKeysTable.credentialKind,
             })
             .from(schema.llmProviderApiKeysTable)
             .where(inArray(schema.llmProviderApiKeysTable.id, apiKeyIds))
@@ -736,6 +738,7 @@ class AgentModel {
 
     const keyProviderMap = new Map(keyRows.map((r) => [r.id, r.provider]));
     const keyNameMap = new Map(keyRows.map((r) => [r.id, r.name]));
+    const keyById = new Map(keyRows.map((r) => [r.id, r]));
     const modelProviderMap = new Map(modelRows.map((r) => [r.id, r.provider]));
     const modelNameMap = new Map(modelRows.map((r) => [r.id, r.modelName]));
 
@@ -748,9 +751,13 @@ class AgentModel {
       agent.resolvedLlmProviderKeyName = agent.llmApiKeyId
         ? (keyNameMap.get(agent.llmApiKeyId) ?? null)
         : null;
-      agent.llmProviderRequiresPerUserCredential = provider
-        ? providerRequiresPerUserCredential(provider)
-        : false;
+      agent.llmProviderRequiresPerUserCredential =
+        agentRequiresPerUserCredential(
+          provider,
+          agent.llmApiKeyId
+            ? keyById.get(agent.llmApiKeyId)?.credentialKind
+            : null,
+        );
       // The model's human name, so a viewer who can't access the configured
       // key still sees "gpt-4" rather than the model row's UUID.
       agent.resolvedLlmModelName = agent.modelId
@@ -2877,9 +2884,10 @@ class AgentModel {
         resolvedLlmProviderKeyName: entry.row.llmApiKeyId
           ? (entry.llmKey?.name ?? null)
           : null,
-        llmProviderRequiresPerUserCredential: provider
-          ? providerRequiresPerUserCredential(provider)
-          : false,
+        llmProviderRequiresPerUserCredential: agentRequiresPerUserCredential(
+          provider,
+          entry.llmKey?.credentialKind,
+        ),
         resolvedLlmModelName: entry.row.modelId
           ? (entry.model?.modelName ?? null)
           : null,
@@ -3044,8 +3052,12 @@ class AgentModel {
           SELECT json_build_object('id', sa.id, 'name', sa.name)
           FROM ${schema.serviceAccountsTable} sa
           WHERE sa.id = ${qualified(schema.agentsTable.createdByServiceAccountId)})`,
-        llmKey: sql<{ name: string; provider: SupportedProvider } | null>`(
-          SELECT json_build_object('name', k.name, 'provider', k.provider)
+        llmKey: sql<{
+          name: string;
+          provider: SupportedProvider;
+          credentialKind: LlmProviderCredentialKind | null;
+        } | null>`(
+          SELECT json_build_object('name', k.name, 'provider', k.provider, 'credentialKind', k.credential_kind)
           FROM ${schema.llmProviderApiKeysTable} k WHERE k.id = ${qualified(schema.agentsTable.llmApiKeyId)})`,
         // With the tools at hand the caller counts them (countListTools);
         // only a list without tools counts in SQL.
@@ -7898,11 +7910,30 @@ type ListEnrichment = {
   suggestedPrompts: SuggestedPromptInput[];
   pinnedAtMs: number | null;
   creator: CreatedBy | null;
-  llmKey: { name: string; provider: SupportedProvider } | null;
+  llmKey: {
+    name: string;
+    provider: SupportedProvider;
+    credentialKind: LlmProviderCredentialKind | null;
+  } | null;
   model: { provider: SupportedProvider; modelName: string } | null;
   /** Null when the list shows tools: the caller counts them. */
   toolCounts: ListToolCounts | null;
 };
+
+/**
+ * Whether chatting with an agent needs the viewer's own credential: its
+ * provider is per-user (GitHub Copilot) and the agent does not pin an
+ * organization GitHub App key, which is shared like any API key and is used
+ * as-is when the message is sent (`resolveConfiguredAgentLlm`). A key whose kind is not
+ * recorded yet counts as personal, as in the key model.
+ */
+function agentRequiresPerUserCredential(
+  provider: SupportedProvider | null,
+  pinnedKeyKind: LlmProviderCredentialKind | null | undefined,
+): boolean {
+  if (!provider || !providerRequiresPerUserCredential(provider)) return false;
+  return pinnedKeyKind !== "github_app";
+}
 
 type ListToolCounts = {
   tools: number;

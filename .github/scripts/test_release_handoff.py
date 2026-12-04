@@ -106,6 +106,29 @@ class HandoffFixture(unittest.TestCase):
             self.assertEqual(HANDOFF.digest(directory / "image.oci.tar"), HANDOFF.selected_record(selection, "sandbox-base", arch)["archive_digest"])
             self.assertFalse(directory.with_suffix(".zip").exists())
 
+    def test_stored_archives_are_fetched_by_the_scanned_digest(self):
+        # A scan keeps build.json in its artifact and the archive in the
+        # candidate store, under the sha256 that build.json records.
+        stored = {}
+        for arch in ("amd64", "arm64"):
+            name = f"release-candidate-sandbox-base-{arch}-2"
+            old = next(row for row in self.artifacts if row["name"] == name)
+            with zipfile.ZipFile(self.archives[old["id"]]) as files:
+                build, payload = files.read("build.json"), files.read("image.oci.tar")
+            self.artifacts.remove(old)
+            self.artifact(name, {"build.json": build})
+            stored[json.loads(build)["archive_digest"]] = payload
+        selection = self.select()
+        for arch in ("amd64", "arm64"):
+            directory = self.root / f"stored-{arch}"
+            HANDOFF.relay(selection, "sandbox-base", arch, directory, self.fetch,
+                          lambda record, destination: destination.write_bytes(stored[record["archive_digest"]]))
+            self.assertEqual(HANDOFF.digest(directory / "image.oci.tar"),
+                             HANDOFF.selected_record(selection, "sandbox-base", arch)["archive_digest"])
+        with self.assertRaisesRegex(ValueError, "bytes/metadata"):
+            HANDOFF.relay(selection, "sandbox-base", "amd64", self.root / "swapped", self.fetch,
+                          lambda record, destination: destination.write_bytes(b"other bytes"))
+
     def test_latest_failure_pending_or_cancelled_run_cannot_fall_back_to_older_green(self):
         for status, result in (("completed", "failure"), ("completed", "cancelled"), ("in_progress", None)):
             with self.subTest(status=status, result=result):
@@ -317,6 +340,7 @@ class WorkflowHandoffTests(unittest.TestCase):
         self.assertLess(native.index("Scan release bytes before tagging"), native.index("Create manifest list and push"))
         relay_action = (ROOT / ".github/actions/relay-release-candidate/action.yml").read_text()
         self.assertEqual(relay_action.count("GH_TOKEN: ${{ inputs.token }}"), 2)
+        self.assertEqual(relay_action.count("CANDIDATE_STORE_TOKEN: ${{ inputs.store_token }}"), 2)
         # Credentials stay in the original release job; native publishers use
         # only same-run artifact downloads, with no new App secrets or scopes.
         self.assertNotIn("ARCHESTRA_RELEASER_GITHUB_APP", native)

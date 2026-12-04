@@ -212,14 +212,27 @@ def selected_record(selection, image, arch):
     return rows[0]
 
 
-def relay(selection, image, arch, directory, fetch=download):
+def stored_archive(record, destination):
+    """Fetch a scan's archive from the candidate store (release-candidate-store.py)."""
+    load_module("release-candidate-store").get(record, destination, os.environ["CANDIDATE_STORE_TOKEN"], MAX_ARCHIVE)
+
+
+def relay(selection, image, arch, directory, fetch=download, fetch_stored=stored_archive):
     record = selected_record(selection, image, arch)
     load_module("release-candidate").verify_record(record, {key: selection["index"][key] for key in (
         "repository", "source_sha", "source_tree", "run_id", "run_attempt")})
     archive = directory.with_suffix(".zip")
     try:
         fetch(selection["repository"], record["artifact"], archive)
-        unpack(archive, directory, ["build.json", "image.oci.tar"])
+        with zipfile.ZipFile(archive) as files:
+            stored = "image.oci.tar" not in files.namelist()
+        # Scans store the archive by its sha256 and keep only build.json in
+        # the artifact; scans from before that keep both in the artifact.
+        if stored:
+            unpack(archive, directory, ["build.json"], 1024**2)
+            fetch_stored(record, directory / "image.oci.tar")
+        else:
+            unpack(archive, directory, ["build.json", "image.oci.tar"])
         build = json.loads((directory / "build.json").read_text())
         expected = {key: value for key, value in record.items() if key not in ("scan_result", "artifact")}
         if build != expected or digest(directory / "image.oci.tar") != record["archive_digest"]:

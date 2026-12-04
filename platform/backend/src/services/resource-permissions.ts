@@ -187,8 +187,13 @@ export class ResourcePermissions {
         "You do not have permission to create this resource",
       );
     }
-    // A level above Full access is not among them, so sharing it takes
-    // holding it on every object of the type.
+    await ResourcePermissions.assertMayAddRecipients({
+      ...params,
+      current: [],
+    });
+    await ResourcePermissions.validateRecipients(params);
+    // Creation hands its creator no level above Full access, so sharing
+    // one takes holding it on every object of the type.
     const beyond = new Set(
       params.grants.flatMap((grant) =>
         actionsBeyondCreatorGrant(grant.actions, params.resource),
@@ -211,11 +216,6 @@ export class ResourcePermissions {
         "You can only grant permissions you hold on this resource",
       );
     }
-    await ResourcePermissions.assertMayAddRecipients({
-      ...params,
-      current: [],
-    });
-    await ResourcePermissions.validateRecipients(params);
   }
 
   /**

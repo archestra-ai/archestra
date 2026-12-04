@@ -1269,7 +1269,11 @@ describe("handleBeforeHook", () => {
             },
           }),
         ),
-      ).rejects.toThrow(APIError);
+      ).rejects.toMatchObject({
+        body: {
+          message: expect.stringMatching(/log:admin.*auditLog:admin/),
+        },
+      });
 
       const admin = await makeUser();
       await makeMember(admin.id, org.id, { role: ADMIN_ROLE_NAME });

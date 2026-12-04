@@ -1,4 +1,5 @@
 import {
+  type ResourcePermissionAction,
   RouteId,
   resourcePermissionPresets,
   topResourcePermissionPreset,
@@ -147,7 +148,7 @@ describe("internal MCP catalog deployment YAML permission", () => {
     expect(response.statusCode, response.body).toBe(200);
   });
 
-  test("an editor cannot hand their team the deploy level on a server they create", async ({
+  test("a creator shares the deploy level at creation only when they hold it on every server", async ({
     makeTeam,
     makeTeamMember,
   }) => {
@@ -170,9 +171,36 @@ describe("internal MCP catalog deployment YAML permission", () => {
         },
       });
 
+    const grantEditorEverywhere = async (
+      actions: readonly ResourcePermissionAction[],
+    ) => {
+      const key = {
+        organizationId,
+        resource: "mcpRegistry" as const,
+        scope: "*",
+      };
+      const policy = await ResourcePermissionPolicyModel.find(key);
+      await ResourcePermissionPolicyModel.replace({
+        ...key,
+        revision: policy?.revision ?? 0,
+        grants: [
+          ...(policy?.grants ?? []).filter(
+            ({ subject }) =>
+              subject.type !== "role" || subject.id !== "editor",
+          ),
+          { subject: { type: "role", id: "editor" }, actions: [...actions] },
+        ],
+      });
+    };
+
     currentUser = editor;
     const refused = await create("Editor Deploy Grant");
     expect(refused.statusCode, refused.body).toBe(403);
+
+    // Full access to every server still stops short of the deploy level.
+    await grantEditorEverywhere(resourcePermissionPresets.manage.actions);
+    const stillRefused = await create("Editor Deploy Grant");
+    expect(stillRefused.statusCode, stillRefused.body).toBe(403);
     expect(
       await InternalMcpCatalogModel.findRootByNameInOrg({
         name: "Editor Deploy Grant",
@@ -180,9 +208,8 @@ describe("internal MCP catalog deployment YAML permission", () => {
       }),
     ).toBeFalsy();
 
-    // An admin holds the level on every server, so may share it at creation.
-    currentUser = admin;
-    const created = await create("Admin Deploy Grant");
+    await grantEditorEverywhere(DEPLOY_ACTIONS);
+    const created = await create("Editor Deploy Grant");
     expect(created.statusCode, created.body).toBe(200);
     const policy = await ResourcePermissionPolicyModel.find({
       organizationId,

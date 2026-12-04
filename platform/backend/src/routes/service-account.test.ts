@@ -679,11 +679,18 @@ describe("service account routes", () => {
     makeCustomRole,
     makeAgent,
   }) => {
-    const team = await makeTeam(organizationId, user.id);
+    // The account is reached by the grants of the team's ancestors too.
+    const parent = await makeTeam(organizationId, user.id);
+    const team = await TeamModel.create({
+      organizationId,
+      name: "Child team",
+      createdBy: user.id,
+      parentId: parent.id,
+    });
     await makeAgent({
       organizationId,
       agentType: "agent",
-      access: { teams: [team.id], level: "use" },
+      access: { teams: [parent.id], level: "use" },
     });
     const role = await makeCustomRole(organizationId, {
       permission: {

@@ -133,7 +133,17 @@ describe("assigning a role that objects are shared with", () => {
       },
     });
 
+    // A policy that outlives its object names nothing anyone can reach.
     await AgentModel.hardDelete(agent.id);
+    await ResourcePermissionPolicyModel.replace({
+      organizationId: org.id,
+      resource: "agent",
+      scope: agent.id,
+      revision: 0,
+      grants: [
+        { subject: { type: "role", id: "member" }, actions: ["read", "use"] },
+      ],
+    });
     await expect(assignMember()).resolves.toBeUndefined();
   });
 

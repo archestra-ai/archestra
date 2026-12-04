@@ -426,7 +426,8 @@ export default class ResourcePermissionTargetModel {
           and(
             eq(table.id, params.id),
             eq(table.organizationId, params.organizationId),
-            params.includeDeleted ? undefined : isNull(table.deletedAt),
+            // An app has no restore, so a deleted one is never in the trash.
+            isNull(table.deletedAt),
           ),
         );
       if (!row?.catalogId) return null;
@@ -447,7 +448,9 @@ export default class ResourcePermissionTargetModel {
             eq(catalog.organizationId, params.organizationId),
             isNull(catalog.organizationId),
           ),
-          params.includeDeleted ? undefined : isNull(catalog.deletedAt),
+          params.resource === "mcpRegistry" && params.includeDeleted
+            ? undefined
+            : isNull(catalog.deletedAt),
         ),
       );
     if (!target) return null;

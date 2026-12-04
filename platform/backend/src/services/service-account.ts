@@ -127,7 +127,7 @@ export async function updateServiceAccount(params: {
   await validateTeamLinkOrThrow({
     teamId: input.teamId,
     linkedTeamId: input.teamId
-      ? (await ServiceAccountModel.findById(id, organizationId))?.teamId
+      ? (await ServiceAccountModel.findAccount(id, organizationId))?.teamId
       : null,
     organizationId,
     userId,

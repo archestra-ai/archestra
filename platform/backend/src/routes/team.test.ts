@@ -204,6 +204,48 @@ describe("team routes", () => {
     expect(linked.statusCode, linked.body).toBe(200);
   });
 
+  test("a team manager makes someone a team's admin only when they could add a member to it", async ({
+    makeTeam,
+    makeTeamMember,
+    makeUser,
+    makeMember,
+    makeCustomRole,
+    makeAgent,
+  }) => {
+    const shared = await makeTeam(organizationId, adminUser.id);
+    const plain = await makeTeam(organizationId, adminUser.id);
+    await makeAgent({
+      organizationId,
+      agentType: "agent",
+      access: { teams: [shared.id], level: "use" },
+    });
+    const teammate = await makeUser();
+    await makeTeamMember(shared.id, teammate.id);
+    await makeTeamMember(plain.id, teammate.id);
+    const role = await makeCustomRole(organizationId, {
+      permission: { team: ["read", "update"] },
+    });
+    const manager = await makeUser();
+    await makeMember(manager.id, organizationId, { role: role.role });
+    adminUser = manager;
+    const promote = (teamId: string) =>
+      app.inject({
+        method: "PUT",
+        url: `/api/teams/${teamId}/members/${teammate.id}`,
+        payload: { role: "admin" },
+      });
+
+    // A team's admin adds members without the delegation check.
+    const refused = await promote(shared.id);
+    expect(refused.statusCode, refused.body).toBe(403);
+    expect(await TeamModel.isUserTeamAdmin(shared.id, teammate.id)).toBe(
+      false,
+    );
+
+    const promoted = await promote(plain.id);
+    expect(promoted.statusCode, promoted.body).toBe(200);
+  });
+
   test("links a group for one identity provider with a team role, and audits it", async ({
     makeTeam,
     makeIdentityProvider,

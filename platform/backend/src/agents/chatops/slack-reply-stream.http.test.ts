@@ -29,6 +29,9 @@ describe("Slack reply stream HTTP boundary", () => {
           "https://slack.com/api/:method",
           async ({ request, params }) => {
             const method = String(params.method);
+            if (method === "reactions.get") {
+              return HttpResponse.json({ ok: true, message: { ts: "100.1" } });
+            }
             const body = new URLSearchParams(await request.text());
             requests.push(method);
             const chunks = JSON.parse(body.get("chunks") ?? "[]") as {

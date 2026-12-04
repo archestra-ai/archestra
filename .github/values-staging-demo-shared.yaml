@@ -28,9 +28,12 @@ archestra:
     ARCHESTRA_AGENT_RUNTIME_WARM_POOL_SIZE: "1"
     # Spares for the four most recently used runtime setups (the Lobster
     # workers); other setups, such as the review twins, start cold. Each spare
-    # holds a full S-tier reservation (2 CPU, ~6 GiB) on the runtime pool while
-    # idle, so eight spares kept about two extra nodes up.
+    # holds a full M-tier reservation (1 CPU, 6 GiB) on the runtime pool while
+    # idle.
     ARCHESTRA_AGENT_RUNTIME_WARM_POOL_MAX_POOLS: "4"
+    # A turn whose pod was lost (a reclaimed node, a drain, an eviction) is
+    # continued in its workspace instead of left failed.
+    ARCHESTRA_AGENT_RUNTIME_AUTO_CONTINUE_INTERRUPTED_TURNS: "true"
     ARCHESTRA_AGENT_RUNTIME_ALLOW_PRIVILEGED: "true"
     ARCHESTRA_AGENT_RUNTIME_NODE_SELECTOR: "archestra-agent-runtime=true"
     # Unprivileged runs use the GKE Sandbox (gVisor) runtime pool

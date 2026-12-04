@@ -1112,6 +1112,9 @@ Agent Runtime turns on when the orchestrator's cluster has the Agent Sandbox con
 - **`ARCHESTRA_AGENT_RUNTIME_WARM_POOL_MAX_POOLS`** - Maximum number of warm pools. Agents outside them start containers on demand.
   - Default: `4`
 
+- **`ARCHESTRA_AGENT_RUNTIME_AUTO_CONTINUE_INTERRUPTED_TURNS`** - Continues a run whose pod was lost mid-turn (a reclaimed spot node, a drain, an eviction) with a new turn in the same workspace, instead of leaving it failed. Recommended for spot or preemptible runtime nodes. See [Spot Nodes and Node Loss](/docs/agents/runtime/setup#spot-nodes-and-node-loss).
+  - Default: `false`
+
 - **`ARCHESTRA_AGENT_RUNTIME_IMAGE_PREFETCH_ENABLED`** - Pulls every catalog Agent image onto each runtime node at startup and after each upgrade, so the first run of an Agent does not wait for its image. Turn it off when node disk or registry bandwidth is tight; each run then pulls only its own image.
   - Default: `true`
 

@@ -279,4 +279,128 @@ describe("internal MCP catalog built-in protection & ownership gates", () => {
       "You do not have permission to perform this action on this resource",
     );
   });
+
+  describe("stored secret values", () => {
+    const localConfig = (value?: string) => ({
+      command: "node",
+      arguments: ["server.js"],
+      environment: [
+        {
+          key: "QA_SECRET",
+          type: "secret" as const,
+          promptOnInstallation: false,
+          ...(value ? { value } : {}),
+        },
+      ],
+    });
+
+    async function createSource(
+      grants: { userId: string; actions: string[] }[],
+    ) {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/internal_mcp_catalog",
+        payload: {
+          name: `secret-src-${crypto.randomUUID().slice(0, 8)}`,
+          serverType: "local",
+          localConfig: localConfig("stored-value"),
+          initialGrants: grants.map((g) => ({
+            subject: { type: "user", id: g.userId },
+            actions: g.actions,
+          })),
+        },
+      });
+      expect(response.statusCode).toBe(200);
+      return response.json() as { id: string; name: string };
+    }
+
+    async function makeEditor(
+      makeUser: () => Promise<User>,
+      makeMember: (
+        userId: string,
+        organizationId: string,
+        options: { role: string },
+      ) => Promise<unknown>,
+    ) {
+      const editor = await makeUser();
+      await makeMember(editor.id, organizationId, { role: "editor" });
+      return editor;
+    }
+
+    test("GET by id never returns a stored secret value", async ({
+      makeUser,
+      makeMember,
+    }) => {
+      const reader = await makeUser();
+      await makeMember(reader.id, organizationId, { role: "member" });
+      const source = await createSource([
+        { userId: reader.id, actions: ["read", "use"] },
+      ]);
+
+      for (const caller of [user, reader]) {
+        user = caller;
+        const response = await app.inject({
+          method: "GET",
+          url: `/api/internal_mcp_catalog/${source.id}`,
+        });
+        expect(response.statusCode).toBe(200);
+        const env = response.json().localConfig.environment;
+        expect(env[0].key).toBe("QA_SECRET");
+        expect(env[0].value).toBeUndefined();
+        expect(response.body).not.toContain("stored-value");
+      }
+    });
+
+    test("a clone by someone who may not edit the source gets none of its secrets", async ({
+      makeUser,
+      makeMember,
+    }) => {
+      const editor = await makeEditor(makeUser, makeMember);
+      const source = await createSource([
+        { userId: editor.id, actions: ["read", "use"] },
+      ]);
+
+      user = editor;
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/internal_mcp_catalog",
+        payload: {
+          name: `${source.name}-copy`,
+          serverType: "local",
+          clonedFrom: source.id,
+          localConfig: localConfig(),
+        },
+      });
+
+      expect(response.statusCode).toBe(200);
+      const clone = await InternalMcpCatalogModel.findById(response.json().id);
+      expect(clone?.localConfig?.environment?.[0]?.value).toBeUndefined();
+    });
+
+    test("a clone by someone who may edit the source keeps its secrets", async ({
+      makeUser,
+      makeMember,
+    }) => {
+      const editor = await makeEditor(makeUser, makeMember);
+      const source = await createSource([
+        { userId: editor.id, actions: ["read", "use", "update"] },
+      ]);
+
+      user = editor;
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/internal_mcp_catalog",
+        payload: {
+          name: `${source.name}-copy`,
+          serverType: "local",
+          clonedFrom: source.id,
+          localConfig: localConfig(),
+        },
+      });
+
+      expect(response.statusCode).toBe(200);
+      const clone = await InternalMcpCatalogModel.findById(response.json().id);
+      expect(clone?.localConfig?.environment?.[0]?.value).toBe("stored-value");
+    });
+  });
 });

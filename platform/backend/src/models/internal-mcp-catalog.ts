@@ -335,6 +335,11 @@ class InternalMcpCatalogModel {
       grantAuthor?: boolean;
       /** Publish to the whole organization; for system callers only. */
       publishToOrganization?: boolean;
+      /**
+       * Whether a clone copies the source's stored secrets. Defaults to true;
+       * callers pass false when the person cloning may not edit the source.
+       */
+      inheritSecrets?: boolean;
     },
   ): Promise<InternalMcpCatalog> {
     const { labels, teams, ...dbValues } = catalogItem;
@@ -431,8 +436,10 @@ class InternalMcpCatalogModel {
         targetCatalogId: createdItem.id,
         targetCatalogName: createdItem.name,
       });
-      createdItem =
-        await InternalMcpCatalogModel.cloneSecretsFromSource(createdItem);
+      if (context?.inheritSecrets !== false) {
+        createdItem =
+          await InternalMcpCatalogModel.cloneSecretsFromSource(createdItem);
+      }
     }
 
     const result: InternalMcpCatalog = {

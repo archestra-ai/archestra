@@ -180,6 +180,11 @@ interface McpCatalogFormProps {
    * labels are shown; the backend refuses the rest.
    */
   detailsOnly?: boolean;
+  /**
+   * Clone source whose stored secrets the new entry receives on save. Its
+   * secret fields show as saved, the same as when editing it.
+   */
+  inheritSecretsFrom?: archestraApiTypes.GetInternalMcpCatalogResponses["200"][number];
 }
 
 export function McpCatalogForm({
@@ -196,18 +201,23 @@ export function McpCatalogForm({
   wizardPanel = false,
   affectedServerCount = 0,
   detailsOnly = false,
+  inheritSecretsFrom,
 }: McpCatalogFormProps) {
+  const savedSecretsSource = initialValues ?? inheritSecretsFrom;
   // Pre-existing secret env-var keys, used to render a `••••••••` placeholder.
   const storedSecretKeys = useMemo(() => {
-    if (initialValues?.serverType !== "local" || !initialValues.localConfig) {
+    if (
+      savedSecretsSource?.serverType !== "local" ||
+      !savedSecretsSource.localConfig
+    ) {
       return new Set<string>();
     }
     return new Set(
-      (initialValues.localConfig.environment ?? [])
+      (savedSecretsSource.localConfig.environment ?? [])
         .filter((env) => env.type === "secret")
         .map((env) => env.key),
     );
-  }, [initialValues]);
+  }, [savedSecretsSource]);
 
   // Get MCP server base image from backend features endpoint
   const mcpServerBaseImage = useFeature("mcpServerBaseImage") ?? "";
@@ -244,8 +254,8 @@ export function McpCatalogForm({
     oidcIdentityProviders.length === 1 ? oidcIdentityProviders[0]?.id : null;
 
   const hasSavedClientSecret = Boolean(
-    initialValues?.clientSecretId ||
-    initialValues?.oauthConfig?.client_secret?.trim(),
+    savedSecretsSource?.clientSecretId ||
+    savedSecretsSource?.oauthConfig?.client_secret?.trim(),
   );
   const schema = useMemo(
     () =>
@@ -1821,11 +1831,11 @@ export function McpCatalogForm({
                                           <FormControl>
                                             <SecretInput
                                               placeholder={
-                                                requiresOAuthClientCredentials
-                                                  ? hasSavedClientSecret
-                                                    ? "Saved; enter a new secret to replace it"
-                                                    : "your-client-secret"
-                                                  : "your-client-secret (optional)"
+                                                hasSavedClientSecret
+                                                  ? "Saved; enter a new secret to replace it"
+                                                  : requiresOAuthClientCredentials
+                                                    ? "your-client-secret"
+                                                    : "your-client-secret (optional)"
                                               }
                                               className="font-mono"
                                               {...field}

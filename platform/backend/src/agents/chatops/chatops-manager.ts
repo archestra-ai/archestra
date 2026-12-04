@@ -108,7 +108,11 @@ import {
   invalidateChannelAnswerAll,
 } from "./channel-activation";
 import { compactChatOpsResponse } from "./chatops-response";
-import { chatOpsRunRegistry, wasRunSuperseded } from "./chatops-run-registry";
+import {
+  type ChatOpsSupersededRun,
+  chatOpsRunRegistry,
+  wasRunSuperseded,
+} from "./chatops-run-registry";
 import {
   CHATOPS_ATTACHMENT_LIMITS,
   CHATOPS_CHANNEL_DISCOVERY,
@@ -116,13 +120,19 @@ import {
   CHATOPS_CONTEXT_COMPACTED_NOTICE,
   CHATOPS_MESSAGE_RETENTION,
   CHATOPS_NO_REPLY_SENTINEL,
+  CHATOPS_FOLLOW_UP_DEBOUNCE_MS,
   CHATOPS_SESSION_RESET_REPLY,
   CHATOPS_SESSION_ROLLOVER_HINT,
+  CHATOPS_SUPERSEDED_RUN_SETTLE_TIMEOUT_MS,
   JIRA_THREAD_MUTE_HINT,
   SLACK_DEFAULT_CONNECTION_MODE,
   SLACK_THREAD_MUTE_HINT,
   THREAD_MUTE_HINT,
 } from "./constants";
+import {
+  isOvertakenByFollowUp,
+  recordFollowUpSequence,
+} from "./follow-up-marker";
 import { parseJiraApprovalCommand } from "./jira-message";
 import JiraProvider from "./jira-provider";
 import { isMsTeamsConfigured } from "./ms-teams-config";
@@ -1387,6 +1397,12 @@ export class ChatOpsManager {
           defaultAgent: agent,
         });
 
+    // Record this message as the sender's latest in the thread before the slow
+    // work (access checks, history, attachments) so an earlier answer that
+    // finishes meanwhile sees it and does not post (see follow-up-marker.ts).
+    const followUp = followUpMarkerFor(provider, message);
+    if (followUp) await recordFollowUpSequence(followUp);
+
     // Security: Validate user has access to the agent
     logger.debug(
       {
@@ -1409,6 +1425,16 @@ export class ChatOpsManager {
     });
 
     if (!authResult.success) {
+      // The marker written above already made this thread's earlier answer
+      // stand down, and that answer leaves the working indicator to the run
+      // that replaces it. This message gets no run, so clear the indicator
+      // here, unless a newer message from the sender has since taken over: its
+      // run owns the indicator now.
+      if (followUp && sendReply && !(await isOvertakenByFollowUp(followUp))) {
+        await provider
+          .clearTypingStatus?.(message.channelId, message.threadId ?? "")
+          ?.catch(() => {});
+      }
       return { success: false, error: authResult.error };
     }
 
@@ -2636,6 +2662,28 @@ export class ChatOpsManager {
       return await this.startAgentRuntimeRun(params);
     }
 
+    const followUp = followUpMarkerFor(provider, message);
+    // A newer message from the sender, answered or in flight on another
+    // replica, already overtook this one (for example an older message
+    // delivered late). Answering it would be stale, so do no work and leave the
+    // typing indicator alone.
+    let overtaken =
+      followUp !== null && (await isOvertakenByFollowUp(followUp));
+    if (overtaken) {
+      return await this.suppressMutedReply({
+        provider,
+        message,
+        threadKey: {
+          provider: provider.providerId,
+          channelId: message.channelId,
+          threadId: message.threadId ?? message.channelId,
+        },
+        replyStream: null,
+        abortSignal: new AbortController().signal,
+        overtaken: true,
+      });
+    }
+
     // Stamp the start time so a deliberate no-reply can report how long the
     // agent thought before deciding (shown in the Teams channel placeholder).
     message.metadata = {
@@ -2687,43 +2735,88 @@ export class ChatOpsManager {
     };
     // A sender's follow-up message supersedes their still-running turn: the
     // stale reply is dropped and only the follow-up gets answered — with the
-    // earlier message in context. Only for server-side-session providers,
-    // whose pre-execution persistence guarantees the superseded turn stays in
-    // the thread history (stateless providers would lose it entirely).
-    const supersede = usesServerSideSessions(provider, message)
-      ? {
-          senderId: message.senderId,
-          sequence:
-            typeof message.metadata?.telegramMessageId === "number"
-              ? message.metadata.telegramMessageId
-              : message.timestamp.getTime(),
-        }
+    // earlier message in context. Server-side-session providers keep the
+    // superseded turn in the thread's persisted history; Slack returns it from
+    // the thread history the follow-up fetches. Elsewhere the aborted message
+    // would be lost, so those providers keep answering every message.
+    const supersede = followUp
+      ? { senderId: followUp.senderId, sequence: followUp.sequence }
       : undefined;
-    const { signal: abortSignal, unregister } = chatOpsRunRegistry.register(
-      threadKey,
-      { supersede },
-    );
+    const {
+      signal: abortSignal,
+      unregister,
+      recordToolCall,
+      supersededRuns,
+    } = chatOpsRunRegistry.register(threadKey, { supersede });
+    // The registry only sees this process. The shared marker, recorded when the
+    // message was admitted, also covers a follow-up another replica handles and
+    // a message delivered out of order.
+    const overtakenByFollowUp = async () => {
+      overtaken ||=
+        followUp !== null && (await isOvertakenByFollowUp(followUp));
+      return overtaken;
+    };
     const muteMarkerAtStart = await getThreadMuteMarker(threadKey);
 
     // Held in a ref: the transient-error retry below swaps in a fresh stream.
-    const replyStream = {
-      current: this.openReplyStream({ provider, message, sendReply }),
+    const replyStream: { current: ChatOpsReplyStream | null } = {
+      current: null,
     };
 
     try {
+      // A follow-up that superseded an earlier message waits a moment for
+      // more of the burst before it spends a model call. A newer message
+      // aborts this wait, so a burst runs the model once, for its last message.
+      let burstNote = "";
+      if (supersededRuns.length > 0) {
+        await waitUnlessAborted(CHATOPS_FOLLOW_UP_DEBOUNCE_MS, abortSignal);
+        if (!abortSignal.aborted) {
+          burstNote = await buildSupersededRunsNote(
+            supersededRuns,
+            abortSignal,
+          );
+        }
+      }
+      if (abortSignal.aborted || (await overtakenByFollowUp())) {
+        return await this.suppressMutedReply({
+          provider,
+          message,
+          threadKey,
+          replyStream: null,
+          abortSignal,
+          overtaken: !abortSignal.aborted,
+        });
+      }
+      replyStream.current = this.openReplyStream({
+        provider,
+        message,
+        sendReply,
+      });
+
       const executeParams = {
         agent,
         binding,
         message,
         provider,
-        fullMessage,
-        ephemeralExecutionPrefix,
+        // Server-side sessions persist `fullMessage`; their per-turn framing
+        // is the prefix, which is where the note belongs.
+        fullMessage:
+          ephemeralExecutionPrefix === undefined
+            ? `${fullMessage}${burstNote}`
+            : fullMessage,
+        ephemeralExecutionPrefix:
+          ephemeralExecutionPrefix === undefined
+            ? undefined
+            : `${ephemeralExecutionPrefix}${burstNote}`,
         userId,
         abortSignal,
         notifyContextCompaction: sendReply,
-        onUiMessageChunk: replyStream.current
-          ? async (chunk: UIMessageChunk) => replyStream.current?.push(chunk)
-          : undefined,
+        onUiMessageChunk: async (chunk: UIMessageChunk) => {
+          if (chunk.type === "tool-input-available") {
+            recordToolCall(chunk.toolName);
+          }
+          await replyStream.current?.push(chunk);
+        },
       };
       let execution: Awaited<ReturnType<ChatOpsManager["executeMessage"]>>;
       try {
@@ -2790,6 +2883,18 @@ export class ChatOpsManager {
           abortSignal,
         });
       }
+      // A newer message from the sender, seen by another replica or delivered
+      // out of order, makes this answer stale: that message's run replies.
+      if (await overtakenByFollowUp()) {
+        return await this.suppressMutedReply({
+          provider,
+          message,
+          threadKey,
+          replyStream: replyStream.current,
+          abortSignal,
+          overtaken: true,
+        });
+      }
 
       return await this.replyByMessageExecutionResult({
         agent: responseAgent,
@@ -2818,6 +2923,17 @@ export class ChatOpsManager {
           threadKey,
           replyStream: replyStream.current,
           abortSignal,
+        });
+      }
+      // An error for an answer a newer message already replaced is noise.
+      if (await overtakenByFollowUp()) {
+        return await this.suppressMutedReply({
+          provider,
+          message,
+          threadKey,
+          replyStream: replyStream.current,
+          abortSignal,
+          overtaken: true,
         });
       }
 
@@ -2867,15 +2983,22 @@ export class ChatOpsManager {
       return { success: false, error: errorMessage(error) };
     } finally {
       if (typingHeartbeat) clearInterval(typingHeartbeat);
-      unregister();
-      // Close a stream an unexpected throw left open (a no-op once finished),
-      // then clear the working indicator: Slack agent sessions stay
-      // "processing" until told otherwise, even after the reply is posted.
-      await replyStream.current?.abandon({ keepContent: true });
-      if (sendReply) {
-        await provider
-          .clearTypingStatus?.(message.channelId, message.threadId ?? "")
-          ?.catch(() => {});
+      try {
+        // Close a stream an unexpected throw left open (a no-op once
+        // finished), then clear the working indicator: Slack agent sessions
+        // stay "processing" until told otherwise, even after the reply is
+        // posted. A superseded run leaves the indicator to the run that
+        // replaced it.
+        await replyStream.current?.abandon({ keepContent: true });
+        if (sendReply && !wasRunSuperseded(abortSignal) && !overtaken) {
+          await provider
+            .clearTypingStatus?.(message.channelId, message.threadId ?? "")
+            ?.catch(() => {});
+        }
+      } finally {
+        // Last, so a follow-up that superseded this run starts after the
+        // partial reply is gone.
+        unregister();
       }
     }
   }
@@ -3288,10 +3411,12 @@ export class ChatOpsManager {
     };
     replyStream: ChatOpsReplyStream | null;
     abortSignal: AbortSignal;
+    /** Dropped because a newer message exists that this process did not cancel us for. */
+    overtaken?: boolean;
   }): Promise<ChatOpsProcessingResult> {
     const { provider, message, threadKey, replyStream, abortSignal } = params;
     await replyStream?.abandon({
-      keepContent: !wasRunSuperseded(abortSignal),
+      keepContent: !(params.overtaken || wasRunSuperseded(abortSignal)),
     });
     logger.info(
       {
@@ -3302,9 +3427,11 @@ export class ChatOpsManager {
       },
       "[ChatOps] Run aborted (thread stopped, muted, or superseded by a follow-up) — dropping reply",
     );
-    await provider
-      .clearTypingStatus?.(message.channelId, message.threadId ?? "")
-      ?.catch(() => {});
+    if (!wasRunSuperseded(abortSignal) && !params.overtaken) {
+      await provider
+        .clearTypingStatus?.(message.channelId, message.threadId ?? "")
+        ?.catch(() => {});
+    }
     return { success: true, agentResponse: "" };
   }
 
@@ -4787,6 +4914,98 @@ function usesServerSideSessions(
     provider.usesServerSideSessions === true ||
     provider.usesServerSideSessionsFor?.(message) === true
   );
+}
+
+/**
+ * Whether a sender's newer message in a thread cancels their still-running
+ * turn. Needs the earlier message to reach the new run on its own: Slack
+ * returns it in the thread history, server-side sessions persist it.
+ */
+function supersedesSenderFollowUps(
+  provider: ChatOpsProvider,
+  message: IncomingChatMessage,
+): boolean {
+  return (
+    provider.providerId === "slack" || usesServerSideSessions(provider, message)
+  );
+}
+
+/**
+ * The shared-marker identity of a message (bot, thread, sender and its place in
+ * the sender's order), or null when the provider does not supersede follow-ups.
+ */
+function followUpMarkerFor(
+  provider: ChatOpsProvider,
+  message: IncomingChatMessage,
+) {
+  if (!supersedesSenderFollowUps(provider, message)) return null;
+  return {
+    provider: provider.providerId,
+    channelId: message.channelId,
+    threadId: message.threadId ?? message.channelId,
+    scope: provider.stateScope,
+    senderId: message.senderId,
+    sequence: followUpSequence(provider, message),
+  };
+}
+
+/** Orders one sender's messages in a thread (platform ids, else arrival time). */
+function followUpSequence(
+  provider: ChatOpsProvider,
+  message: IncomingChatMessage,
+): number {
+  if (typeof message.metadata?.telegramMessageId === "number") {
+    return message.metadata.telegramMessageId;
+  }
+  // A Slack ts ("1796310100.605629") is the exact send order, to the microsecond.
+  const slackTs = Number.parseFloat(message.messageId);
+  return provider.providerId === "slack" && Number.isFinite(slackTs)
+    ? slackTs * 1000
+    : message.timestamp.getTime();
+}
+
+/** Resolves after `ms`, when `until` settles, or as soon as the signal aborts. */
+function waitUnlessAborted(
+  ms: number,
+  signal: AbortSignal,
+  until?: Promise<unknown>,
+): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener("abort", done, { once: true });
+    void until?.then(done, done);
+  });
+}
+
+/**
+ * Tells the model it is answering a burst: the sender's earlier messages in
+ * the thread were cancelled before they got a reply, and any tool those turns
+ * had already started may have taken effect.
+ */
+async function buildSupersededRunsNote(
+  superseded: ChatOpsSupersededRun[],
+  signal: AbortSignal,
+): Promise<string> {
+  // The cancelled turns finish tearing down first, so their partial replies
+  // are gone and the tools they started are all recorded. A newer message that
+  // cancels this run ends the wait at once, so it can tear down in turn.
+  await waitUnlessAborted(
+    CHATOPS_SUPERSEDED_RUN_SETTLE_TIMEOUT_MS,
+    signal,
+    Promise.all(superseded.map((run) => run.settled)),
+  );
+  const toolNames = [...new Set(superseded.flatMap((run) => run.toolNames))];
+  const toolSentence =
+    toolNames.length > 0
+      ? ` Before they were cancelled, those attempts had already started these tools: ${toolNames.join(", ")}. They may have taken effect, so check before repeating any action.`
+      : "";
+  return `\n\n(The same sender sent earlier messages in this thread that were not answered individually: a newer message arrived first. Treat them and this message as one request and reply once.${toolSentence})`;
 }
 
 /**

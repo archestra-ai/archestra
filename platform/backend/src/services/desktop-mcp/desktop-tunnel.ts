@@ -39,7 +39,9 @@ export const DESKTOP_TUNNEL_MAX_COMMANDS_PER_POLL = 25;
  * shared notify hub when a row changes. A wake-up can be lost, so the waiting
  * copy also reads the table again at a slow interval.
  */
-class DesktopTunnelService {
+export class DesktopTunnelService {
+  constructor(private readonly notifier: KeyedNotifier) {}
+
   tunnelIdForDevice(deviceId: string): string {
     return `tunnel_${deviceId.replaceAll("-", "")}`;
   }
@@ -108,7 +110,7 @@ class DesktopTunnelService {
         Date.now() + (params.deadlineMs ?? DESKTOP_MCP_REQUEST_DEADLINE_MS),
       ),
     });
-    await queueNotifier.notify(params.deviceId);
+    await this.notifier.notify(params.deviceId);
     return request.id;
   }
 
@@ -133,7 +135,7 @@ class DesktopTunnelService {
         await DesktopMcpRequestModel.delete(request.id);
         return null;
       }
-      await queueNotifier.wait({
+      await this.notifier.wait({
         key: params.requestId,
         timeoutMs: Math.min(QUEUE_RECHECK_MS, left),
         abortSignal: params.signal,
@@ -186,9 +188,15 @@ class DesktopTunnelService {
       if (claimed.length > 0) return claimed;
       const left = deadline - Date.now();
       if (left <= 0) return [];
-      await queueNotifier.wait({
+      // Hold for the rest of the wait, not QUEUE_RECHECK_MS: the device polls
+      // again as soon as this poll ends, and that poll claims first, so a lost
+      // wake-up already costs one poll wait at most. Rereading the queue every
+      // few seconds as well ran the claim statement up to five times for each
+      // idle poll. While the hub cannot prove delivery it shortens this wait
+      // on its own.
+      await this.notifier.wait({
         key: device.id,
-        timeoutMs: Math.min(QUEUE_RECHECK_MS, left),
+        timeoutMs: left,
         abortSignal: signal,
       });
     }
@@ -216,12 +224,10 @@ class DesktopTunnelService {
       deviceId: params.device.id,
       response: params.response,
     });
-    if (completed) await queueNotifier.notify(params.requestId);
+    if (completed) await this.notifier.notify(params.requestId);
     return completed;
   }
 }
-
-export const desktopTunnelService = new DesktopTunnelService();
 
 // === Internal helpers
 
@@ -232,8 +238,9 @@ export const desktopTunnelService = new DesktopTunnelService();
 const DESKTOP_DEVICE_OFFLINE_AFTER_MS = 35_000;
 
 /**
- * How often a waiting backend copy reads the queue again when no wake-up
- * came. Wake-ups are best-effort; this read is what makes the wait correct.
+ * How often a caller waiting for a response reads its request again when no
+ * wake-up came. Wake-ups are best-effort; this read is what makes the wait
+ * correct. A poll needs no such read: the next poll claims first.
  */
 const QUEUE_RECHECK_MS = 2_000;
 
@@ -272,3 +279,5 @@ function isPollWorthRecording(
     Date.now() - device.lastPolledAt.getTime() > POLL_RECORD_INTERVAL_MS
   );
 }
+
+export const desktopTunnelService = new DesktopTunnelService(queueNotifier);

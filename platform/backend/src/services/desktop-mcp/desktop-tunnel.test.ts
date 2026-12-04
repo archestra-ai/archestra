@@ -1,11 +1,14 @@
 import { randomUUID } from "node:crypto";
+import { vi } from "vitest";
+import config from "@/config";
 import { UserModel } from "@/models";
 import DesktopDeviceModel from "@/models/desktop-device";
 import DesktopMcpRequestModel from "@/models/desktop-mcp-request";
+import { createInMemoryNotifyHub } from "@/services/pg-notify-hub";
 import { softDeletedUsers } from "@/services/soft-deleted-users";
 import { describe, expect, test } from "@/test";
 import { connectTestDevice } from "@/test/desktop-mcp";
-import { desktopTunnelService } from "./desktop-tunnel";
+import { DesktopTunnelService, desktopTunnelService } from "./desktop-tunnel";
 
 describe("desktopTunnelService", () => {
   const listTools = { jsonrpc: "2.0", id: 1, method: "tools/list" };
@@ -103,6 +106,38 @@ describe("desktopTunnelService", () => {
     await expect(
       desktopTunnelService.authenticate({ tunnelId, deviceKey }),
     ).resolves.toMatchObject({ id: device.id });
+  });
+
+  test("an idle poll reads its queue when it starts and when its wait ends", async ({
+    makeOrganization,
+    makeUser,
+  }) => {
+    config.mcpBridge.pollMaxWaitMs = 2_500;
+    const { device } = await connectTestDevice({
+      organizationId: (await makeOrganization()).id,
+      userId: (await makeUser()).id,
+    });
+    // Wake-ups always arrive through this hub, so only the poll decides how
+    // often the queue is read.
+    const service = new DesktopTunnelService(
+      createInMemoryNotifyHub().channel("desktop_mcp_requests"),
+    );
+    const claim = vi.spyOn(DesktopMcpRequestModel, "claimPending");
+
+    try {
+      const commands = await service.poll({
+        device,
+        program: { version: null, target: null, sha256: null },
+        limit: 25,
+        timeoutMs: 2_500,
+        signal: neverAborted,
+      });
+
+      expect(commands).toEqual([]);
+      expect(claim).toHaveBeenCalledTimes(2);
+    } finally {
+      claim.mockRestore();
+    }
   });
 
   test("a device is online only while its last poll is recent", () => {

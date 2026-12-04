@@ -92,18 +92,6 @@ The first reply in a channel thread includes a reminder of how to mute it.
 - **Mute:** reply `mute` or react `:mute:` or `:shushing_face:` to any message in the thread. This cancels the current answer and stops later auto-replies until you mention the bot again. Removing the reaction keeps the thread muted.
 - **Stop:** press it while the bot is working to cancel only the current answer. The bot can still answer later messages in that thread.
 
-## Several Messages in a Row
-
-When you send a follow-up in a thread while the bot is still working on your earlier message, the bot cancels that earlier answer and replies once, to the whole burst. The new answer sees every message you sent, and the bot waits about a second and a half for more messages before it starts.
-
-- Only your own messages count. A message from someone else in the thread does not cancel your answer, and each person gets a reply.
-- Tools the cancelled answer had already started can have taken effect. The bot is told which ones, so it can check before it repeats them.
-- Messages sent as new channel posts instead of replies are separate threads, so each gets its own answer.
-- An agent that runs in its own runtime keeps answering each message separately.
-- With several replicas, a follow-up handled by another replica cannot stop the earlier answer mid-way, so that answer may finish its work. It is still dropped before it is posted, because every answer checks for a newer message from the same person just before it replies. The same check drops an older message that arrives late, after a newer one was already answered.
-- **Known limit with several replicas:** when Slack events reach different replicas over webhooks, a burst can still get more than one reply. If a second message finishes on one replica before the third message arrives, that answer is posted and the third message gets its own answer. Socket mode connects through one replica, so it keeps the single-reply behavior.
-- **Known limit with file attachments:** the bot reads a message's attached files before it notes that the message is the newest. If an earlier answer is about to be posted while a follow-up with a slow-to-download file is still being read, the earlier answer is posted and the follow-up then gets its own answer.
-
 <span id="streaming"></span>
 
 ## Watch the Answer Arrive

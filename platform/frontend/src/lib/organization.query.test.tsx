@@ -352,6 +352,7 @@ describe("useUpdateAuthSettings", () => {
           resource: "agent",
           scope: "00000000-0000-4000-8000-000000000001",
           name: "Release helper",
+          trashed: false,
           missing: ["manage-permissions"],
         },
       ],

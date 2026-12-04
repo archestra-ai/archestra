@@ -1,4 +1,5 @@
 import {
+  ADMIN_ROLE_NAME,
   calculatePaginationMeta,
   createPaginatedResponseSchema,
   PaginationQuerySchema,
@@ -583,6 +584,15 @@ const teamRoutes: FastifyPluginAsyncZod = async (fastify) => {
         headers,
         action: "manage team member roles",
       });
+      // A team's admin adds members without the delegation check, so making
+      // someone admin takes the authority adding a member takes.
+      if (role === ADMIN_ROLE_NAME) {
+        await validateNewTeamMembership({
+          teamId: id,
+          organizationId,
+          userId: user.id,
+        });
+      }
 
       await assertNotRemovingLastTeamAdmin({
         teamId: id,
@@ -822,6 +832,14 @@ const teamRoutes: FastifyPluginAsyncZod = async (fastify) => {
           "This external group is already mapped to this team",
         );
       }
+
+      // Everyone in a linked group joins the team at their next sign-in, so the
+      // link delegates what the team carries exactly as adding a member does.
+      await validateNewTeamMembership({
+        teamId: id,
+        organizationId,
+        userId: user.id,
+      });
 
       let externalGroup: Awaited<ReturnType<typeof TeamModel.addExternalGroup>>;
       try {

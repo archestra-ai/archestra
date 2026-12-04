@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 import { describe, expect, test } from "vitest";
 import {
+  actionsBeyondCreatorGrant,
   canDelegateScopedPermissions,
   ENVIRONMENT_DEPLOY_ACTIONS,
   ENVIRONMENT_DEPLOY_KINDS,
@@ -286,6 +287,30 @@ describe("widenToPreset", () => {
     expect(isResourcePermissionPreset(["read", "deploy-agent"], "agent")).toBe(
       false,
     );
+  });
+});
+
+describe("actionsBeyondCreatorGrant", () => {
+  test("only a level above Full access holds more than a creator receives", () => {
+    expect(
+      actionsBeyondCreatorGrant(
+        ["read", "use", "configure-deployment-spec"],
+        "mcpRegistry",
+      ),
+    ).toEqual(["configure-deployment-spec"]);
+    expect(
+      actionsBeyondCreatorGrant(
+        ["read", "use", "update", "delete", "manage-permissions"],
+        "mcpRegistry",
+      ),
+    ).toEqual([]);
+    // A partial environment grant sits below `use`, which a creator holds.
+    expect(
+      actionsBeyondCreatorGrant(["read", "deploy-agent"], "environment"),
+    ).toEqual([]);
+    expect(
+      actionsBeyondCreatorGrant(["read", "manage-permissions"], "conversation"),
+    ).toEqual([]);
   });
 });
 

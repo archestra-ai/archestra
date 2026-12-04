@@ -16,6 +16,23 @@ export async function validateNewTeamMembership(params: {
   await validateInheritedTeamRoles(params);
 }
 
+/**
+ * A service account linked to a team is reached by the grants of the team and
+ * its ancestors, and by none of their roles: its own role says what it may do.
+ */
+export async function validateServiceAccountTeamLink(params: {
+  teamId: string;
+  organizationId: string;
+  userId: string;
+}) {
+  if (await TeamModel.isUserTeamAdmin(params.teamId, params.userId)) return;
+  const teams = await RoleCompositionModel.getTeamSources(params);
+  await ResourcePermissions.validateSubjectAssignment({
+    ...params,
+    subjects: teams.map((team) => ({ type: "team", id: team.id })),
+  });
+}
+
 export async function validateTeamRoles(params: {
   roles?: string[];
   organizationId: string;

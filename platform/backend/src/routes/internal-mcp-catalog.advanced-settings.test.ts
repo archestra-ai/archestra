@@ -1,4 +1,5 @@
 import {
+  type ResourcePermissionAction,
   RouteId,
   resourcePermissionPresets,
   topResourcePermissionPreset,
@@ -143,6 +144,79 @@ describe("internal MCP catalog deployment YAML permission", () => {
     });
 
     expect(response.statusCode, response.body).toBe(200);
+  });
+
+  test("a creator shares the deploy level at creation only when they hold it on every server", async ({
+    makeTeam,
+    makeTeamMember,
+  }) => {
+    const team = await makeTeam(organizationId, editor.id);
+    await makeTeamMember(team.id, editor.id);
+    const create = (name: string) =>
+      app.inject({
+        method: "POST",
+        url: "/api/internal_mcp_catalog",
+        payload: {
+          name,
+          serverType: "local",
+          localConfig: { command: "node", arguments: ["server.js"] },
+          initialGrants: [
+            {
+              subject: { type: "team", id: team.id },
+              actions: [...DEPLOY_ACTIONS],
+            },
+          ],
+        },
+      });
+
+    const grantEditorEverywhere = async (
+      actions: readonly ResourcePermissionAction[],
+    ) => {
+      const key = {
+        organizationId,
+        resource: "mcpRegistry" as const,
+        scope: "*",
+      };
+      const policy = await ResourcePermissionPolicyModel.find(key);
+      await ResourcePermissionPolicyModel.replace({
+        ...key,
+        revision: policy?.revision ?? 0,
+        grants: [
+          ...(policy?.grants ?? []).filter(
+            ({ subject }) => subject.type !== "role" || subject.id !== "editor",
+          ),
+          { subject: { type: "role", id: "editor" }, actions: [...actions] },
+        ],
+      });
+    };
+
+    currentUser = editor;
+    const refused = await create("Editor Deploy Grant");
+    expect(refused.statusCode, refused.body).toBe(403);
+
+    // Full access to every server still stops short of the deploy level.
+    await grantEditorEverywhere(resourcePermissionPresets.manage.actions);
+    const stillRefused = await create("Editor Deploy Grant");
+    expect(stillRefused.statusCode, stillRefused.body).toBe(403);
+    expect(
+      await InternalMcpCatalogModel.findRootByNameInOrg({
+        name: "Editor Deploy Grant",
+        organizationId,
+      }),
+    ).toBeFalsy();
+
+    await grantEditorEverywhere(DEPLOY_ACTIONS);
+    const created = await create("Editor Deploy Grant");
+    expect(created.statusCode, created.body).toBe(200);
+    const policy = await ResourcePermissionPolicyModel.find({
+      organizationId,
+      resource: "mcpRegistry",
+      scope: created.json().id,
+    });
+    expect(policy?.grants).toContainEqual({
+      subject: { type: "team", id: team.id },
+      actions: expect.arrayContaining(["configure-deployment-spec"]),
+    });
   });
 
   test("an editor cannot change stored YAML, and the rejected update writes nothing", async ({

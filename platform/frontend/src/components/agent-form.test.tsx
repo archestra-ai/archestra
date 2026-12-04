@@ -6218,7 +6218,7 @@ describe("AgentForm save payload and failure handling", () => {
       <AgentForm
         agentType="agent"
         activeSection="configuration"
-        onChangeRuntimeTemplate={vi.fn()}
+        runtimeSelectedFromCatalog
       />,
     );
 
@@ -6226,6 +6226,31 @@ describe("AgentForm save payload and failure handling", () => {
       screen.queryByTestId(E2eTestId.AgentRuntimePicker),
     ).not.toBeInTheDocument();
     expect(screen.queryByRole("radio", { name: "Claude Code" })).toBeNull();
+  });
+
+  it("keeps a catalog runtime fixed while configuring a new agent", async () => {
+    vi.mocked(useFeature).mockImplementation((flag) => flag === "agentRuntime");
+    const codex = getAgentCatalogTemplates(TEST_CATALOG_IMAGES).find(
+      (template) => template.id === "codex",
+    );
+    render(
+      <AgentForm
+        agentType="agent"
+        activeSection="configuration"
+        initialRuntimeId="codex"
+        initialValues={codex?.initialValues}
+        runtimeSelectedFromCatalog
+      />,
+    );
+
+    expect(await screen.findByText("Codex in its own container")).toBeVisible();
+    const runtimeSection = screen.getByTestId(E2eTestId.AgentRuntimePicker);
+    expect(
+      within(runtimeSection).queryByRole("button", { name: "Change" }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(runtimeSection).queryByRole("radiogroup", { name: "Runtime" }),
+    ).not.toBeInTheDocument();
   });
 
   it("keeps every step's editors mounted while one step shows, and submits only when told to", async () => {

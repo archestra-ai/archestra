@@ -258378,6 +258378,10 @@
                                   "tool_search_text:generation"
                                 ]
                               },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
+                              },
                               "authMethod": {
                                 "nullable": true,
                                 "type": "string",
@@ -258884,6 +258888,7 @@
                               "failed",
                               "sessionId",
                               "sessionSource",
+                              "reasoningEffort",
                               "billingMode",
                               "authenticatedAppId",
                               "authenticatedAppName",
@@ -259049,6 +259054,10 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation"
                                 ]
+                              },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
                               },
                               "authMethod": {
                                 "nullable": true,
@@ -260160,6 +260169,7 @@
                               "failed",
                               "sessionId",
                               "sessionSource",
+                              "reasoningEffort",
                               "billingMode",
                               "authenticatedAppId",
                               "authenticatedAppName",
@@ -260325,6 +260335,10 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation"
                                 ]
+                              },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
                               },
                               "authMethod": {
                                 "nullable": true,
@@ -260952,6 +260966,7 @@
                               "failed",
                               "sessionId",
                               "sessionSource",
+                              "reasoningEffort",
                               "billingMode",
                               "authenticatedAppId",
                               "authenticatedAppName",
@@ -261117,6 +261132,10 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation"
                                 ]
+                              },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
                               },
                               "authMethod": {
                                 "nullable": true,
@@ -261744,6 +261763,7 @@
                               "failed",
                               "sessionId",
                               "sessionSource",
+                              "reasoningEffort",
                               "billingMode",
                               "authenticatedAppId",
                               "authenticatedAppName",
@@ -261909,6 +261929,10 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation"
                                 ]
+                              },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
                               },
                               "authMethod": {
                                 "nullable": true,
@@ -262536,6 +262560,7 @@
                               "failed",
                               "sessionId",
                               "sessionSource",
+                              "reasoningEffort",
                               "billingMode",
                               "authenticatedAppId",
                               "authenticatedAppName",
@@ -262701,6 +262726,10 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation"
                                 ]
+                              },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
                               },
                               "authMethod": {
                                 "nullable": true,
@@ -263328,6 +263357,7 @@
                               "failed",
                               "sessionId",
                               "sessionSource",
+                              "reasoningEffort",
                               "billingMode",
                               "authenticatedAppId",
                               "authenticatedAppName",
@@ -263493,6 +263523,10 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation"
                                 ]
+                              },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
                               },
                               "authMethod": {
                                 "nullable": true,
@@ -264014,6 +264048,7 @@
                               "failed",
                               "sessionId",
                               "sessionSource",
+                              "reasoningEffort",
                               "billingMode",
                               "authenticatedAppId",
                               "authenticatedAppName",
@@ -264179,6 +264214,10 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation"
                                 ]
+                              },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
                               },
                               "authMethod": {
                                 "nullable": true,
@@ -264687,6 +264726,7 @@
                               "failed",
                               "sessionId",
                               "sessionSource",
+                              "reasoningEffort",
                               "billingMode",
                               "authenticatedAppId",
                               "authenticatedAppName",
@@ -264852,6 +264892,10 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation"
                                 ]
+                              },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
                               },
                               "authMethod": {
                                 "nullable": true,
@@ -267579,6 +267623,7 @@
                               "failed",
                               "sessionId",
                               "sessionSource",
+                              "reasoningEffort",
                               "billingMode",
                               "authenticatedAppId",
                               "authenticatedAppName",
@@ -267744,6 +267789,10 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation"
                                 ]
+                              },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
                               },
                               "authMethod": {
                                 "nullable": true,
@@ -271041,6 +271090,7 @@
                               "failed",
                               "sessionId",
                               "sessionSource",
+                              "reasoningEffort",
                               "billingMode",
                               "authenticatedAppId",
                               "authenticatedAppName",
@@ -271206,6 +271256,10 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation"
                                 ]
+                              },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
                               },
                               "authMethod": {
                                 "nullable": true,
@@ -271713,6 +271767,7 @@
                               "failed",
                               "sessionId",
                               "sessionSource",
+                              "reasoningEffort",
                               "billingMode",
                               "authenticatedAppId",
                               "authenticatedAppName",
@@ -271878,6 +271933,10 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation"
                                 ]
+                              },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
                               },
                               "authMethod": {
                                 "nullable": true,
@@ -272385,6 +272444,7 @@
                               "failed",
                               "sessionId",
                               "sessionSource",
+                              "reasoningEffort",
                               "billingMode",
                               "authenticatedAppId",
                               "authenticatedAppName",
@@ -272550,6 +272610,10 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation"
                                 ]
+                              },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
                               },
                               "authMethod": {
                                 "nullable": true,
@@ -273057,6 +273121,7 @@
                               "failed",
                               "sessionId",
                               "sessionSource",
+                              "reasoningEffort",
                               "billingMode",
                               "authenticatedAppId",
                               "authenticatedAppName",
@@ -273222,6 +273287,10 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation"
                                 ]
+                              },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
                               },
                               "authMethod": {
                                 "nullable": true,
@@ -273729,6 +273798,7 @@
                               "failed",
                               "sessionId",
                               "sessionSource",
+                              "reasoningEffort",
                               "billingMode",
                               "authenticatedAppId",
                               "authenticatedAppName",
@@ -273894,6 +273964,10 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation"
                                 ]
+                              },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
                               },
                               "authMethod": {
                                 "nullable": true,
@@ -274401,6 +274475,7 @@
                               "failed",
                               "sessionId",
                               "sessionSource",
+                              "reasoningEffort",
                               "billingMode",
                               "authenticatedAppId",
                               "authenticatedAppName",
@@ -274566,6 +274641,10 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation"
                                 ]
+                              },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
                               },
                               "authMethod": {
                                 "nullable": true,
@@ -275073,6 +275152,7 @@
                               "failed",
                               "sessionId",
                               "sessionSource",
+                              "reasoningEffort",
                               "billingMode",
                               "authenticatedAppId",
                               "authenticatedAppName",
@@ -275238,6 +275318,10 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation"
                                 ]
+                              },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
                               },
                               "authMethod": {
                                 "nullable": true,
@@ -275745,6 +275829,7 @@
                               "failed",
                               "sessionId",
                               "sessionSource",
+                              "reasoningEffort",
                               "billingMode",
                               "authenticatedAppId",
                               "authenticatedAppName",
@@ -275910,6 +275995,10 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation"
                                 ]
+                              },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
                               },
                               "authMethod": {
                                 "nullable": true,
@@ -276417,6 +276506,7 @@
                               "failed",
                               "sessionId",
                               "sessionSource",
+                              "reasoningEffort",
                               "billingMode",
                               "authenticatedAppId",
                               "authenticatedAppName",
@@ -276582,6 +276672,10 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation"
                                 ]
+                              },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
                               },
                               "authMethod": {
                                 "nullable": true,
@@ -277089,6 +277183,7 @@
                               "failed",
                               "sessionId",
                               "sessionSource",
+                              "reasoningEffort",
                               "billingMode",
                               "authenticatedAppId",
                               "authenticatedAppName",
@@ -277254,6 +277349,10 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation"
                                 ]
+                              },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
                               },
                               "authMethod": {
                                 "nullable": true,
@@ -277761,6 +277860,7 @@
                               "failed",
                               "sessionId",
                               "sessionSource",
+                              "reasoningEffort",
                               "billingMode",
                               "authenticatedAppId",
                               "authenticatedAppName",
@@ -277926,6 +278026,10 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation"
                                 ]
+                              },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
                               },
                               "authMethod": {
                                 "nullable": true,
@@ -278433,6 +278537,7 @@
                               "failed",
                               "sessionId",
                               "sessionSource",
+                              "reasoningEffort",
                               "billingMode",
                               "authenticatedAppId",
                               "authenticatedAppName",
@@ -278598,6 +278703,10 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation"
                                 ]
+                              },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
                               },
                               "authMethod": {
                                 "nullable": true,
@@ -279105,6 +279214,7 @@
                               "failed",
                               "sessionId",
                               "sessionSource",
+                              "reasoningEffort",
                               "billingMode",
                               "authenticatedAppId",
                               "authenticatedAppName",
@@ -279270,6 +279380,10 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation"
                                 ]
+                              },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
                               },
                               "authMethod": {
                                 "nullable": true,
@@ -283692,6 +283806,7 @@
                               "failed",
                               "sessionId",
                               "sessionSource",
+                              "reasoningEffort",
                               "billingMode",
                               "authenticatedAppId",
                               "authenticatedAppName",
@@ -283857,6 +283972,10 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation"
                                 ]
+                              },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
                               },
                               "authMethod": {
                                 "nullable": true,
@@ -288279,6 +288398,7 @@
                               "failed",
                               "sessionId",
                               "sessionSource",
+                              "reasoningEffort",
                               "billingMode",
                               "authenticatedAppId",
                               "authenticatedAppName",
@@ -288444,6 +288564,10 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation"
                                 ]
+                              },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
                               },
                               "authMethod": {
                                 "nullable": true,
@@ -292861,6 +292985,7 @@
                               "failed",
                               "sessionId",
                               "sessionSource",
+                              "reasoningEffort",
                               "billingMode",
                               "authenticatedAppId",
                               "authenticatedAppName",
@@ -293026,6 +293151,10 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation"
                                 ]
+                              },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
                               },
                               "authMethod": {
                                 "nullable": true,
@@ -297448,6 +297577,7 @@
                               "failed",
                               "sessionId",
                               "sessionSource",
+                              "reasoningEffort",
                               "billingMode",
                               "authenticatedAppId",
                               "authenticatedAppName",
@@ -297613,6 +297743,10 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation"
                                 ]
+                              },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
                               },
                               "authMethod": {
                                 "nullable": true,
@@ -298120,6 +298254,7 @@
                               "failed",
                               "sessionId",
                               "sessionSource",
+                              "reasoningEffort",
                               "billingMode",
                               "authenticatedAppId",
                               "authenticatedAppName",
@@ -298285,6 +298420,10 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation"
                                 ]
+                              },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
                               },
                               "authMethod": {
                                 "nullable": true,
@@ -299027,6 +299166,7 @@
                               "failed",
                               "sessionId",
                               "sessionSource",
+                              "reasoningEffort",
                               "billingMode",
                               "authenticatedAppId",
                               "authenticatedAppName",
@@ -299192,6 +299332,10 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation"
                                 ]
+                              },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
                               },
                               "authMethod": {
                                 "nullable": true,
@@ -303624,6 +303768,7 @@
                               "failed",
                               "sessionId",
                               "sessionSource",
+                              "reasoningEffort",
                               "billingMode",
                               "authenticatedAppId",
                               "authenticatedAppName",
@@ -303789,6 +303934,10 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation"
                                 ]
+                              },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
                               },
                               "authMethod": {
                                 "nullable": true,
@@ -304500,6 +304649,7 @@
                               "failed",
                               "sessionId",
                               "sessionSource",
+                              "reasoningEffort",
                               "billingMode",
                               "authenticatedAppId",
                               "authenticatedAppName",
@@ -304665,6 +304815,10 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation"
                                 ]
+                              },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
                               },
                               "authMethod": {
                                 "nullable": true,
@@ -305376,6 +305530,7 @@
                               "failed",
                               "sessionId",
                               "sessionSource",
+                              "reasoningEffort",
                               "billingMode",
                               "authenticatedAppId",
                               "authenticatedAppName",
@@ -305541,6 +305696,10 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation"
                                 ]
+                              },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
                               },
                               "authMethod": {
                                 "nullable": true,
@@ -306303,6 +306462,7 @@
                               "failed",
                               "sessionId",
                               "sessionSource",
+                              "reasoningEffort",
                               "billingMode",
                               "authenticatedAppId",
                               "authenticatedAppName",
@@ -306468,6 +306628,10 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation"
                                 ]
+                              },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
                               },
                               "authMethod": {
                                 "nullable": true,
@@ -307397,6 +307561,7 @@
                               "failed",
                               "sessionId",
                               "sessionSource",
+                              "reasoningEffort",
                               "billingMode",
                               "authenticatedAppId",
                               "authenticatedAppName",
@@ -307562,6 +307727,10 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation"
                                 ]
+                              },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
                               },
                               "authMethod": {
                                 "nullable": true,
@@ -308491,6 +308660,7 @@
                               "failed",
                               "sessionId",
                               "sessionSource",
+                              "reasoningEffort",
                               "billingMode",
                               "authenticatedAppId",
                               "authenticatedAppName",
@@ -308656,6 +308826,10 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation"
                                 ]
+                              },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
                               },
                               "authMethod": {
                                 "nullable": true,
@@ -309576,6 +309750,7 @@
                               "failed",
                               "sessionId",
                               "sessionSource",
+                              "reasoningEffort",
                               "billingMode",
                               "authenticatedAppId",
                               "authenticatedAppName",
@@ -309741,6 +309916,10 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation"
                                 ]
+                              },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
                               },
                               "authMethod": {
                                 "nullable": true,
@@ -310241,6 +310420,7 @@
                               "failed",
                               "sessionId",
                               "sessionSource",
+                              "reasoningEffort",
                               "billingMode",
                               "authenticatedAppId",
                               "authenticatedAppName",
@@ -310406,6 +310586,10 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation"
                                 ]
+                              },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
                               },
                               "authMethod": {
                                 "nullable": true,
@@ -311024,6 +311208,7 @@
                               "failed",
                               "sessionId",
                               "sessionSource",
+                              "reasoningEffort",
                               "billingMode",
                               "authenticatedAppId",
                               "authenticatedAppName",
@@ -311189,6 +311374,10 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation"
                                 ]
+                              },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
                               },
                               "authMethod": {
                                 "nullable": true,
@@ -311780,6 +311969,7 @@
                               "failed",
                               "sessionId",
                               "sessionSource",
+                              "reasoningEffort",
                               "billingMode",
                               "authenticatedAppId",
                               "authenticatedAppName",
@@ -316144,6 +316334,10 @@
                             "tool_search_text:generation"
                           ]
                         },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
+                        },
                         "authMethod": {
                           "nullable": true,
                           "type": "string",
@@ -316650,6 +316844,7 @@
                         "failed",
                         "sessionId",
                         "sessionSource",
+                        "reasoningEffort",
                         "billingMode",
                         "authenticatedAppId",
                         "authenticatedAppName",
@@ -316815,6 +317010,10 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation"
                           ]
+                        },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
                         },
                         "authMethod": {
                           "nullable": true,
@@ -317926,6 +318125,7 @@
                         "failed",
                         "sessionId",
                         "sessionSource",
+                        "reasoningEffort",
                         "billingMode",
                         "authenticatedAppId",
                         "authenticatedAppName",
@@ -318091,6 +318291,10 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation"
                           ]
+                        },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
                         },
                         "authMethod": {
                           "nullable": true,
@@ -318718,6 +318922,7 @@
                         "failed",
                         "sessionId",
                         "sessionSource",
+                        "reasoningEffort",
                         "billingMode",
                         "authenticatedAppId",
                         "authenticatedAppName",
@@ -318883,6 +319088,10 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation"
                           ]
+                        },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
                         },
                         "authMethod": {
                           "nullable": true,
@@ -319510,6 +319719,7 @@
                         "failed",
                         "sessionId",
                         "sessionSource",
+                        "reasoningEffort",
                         "billingMode",
                         "authenticatedAppId",
                         "authenticatedAppName",
@@ -319675,6 +319885,10 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation"
                           ]
+                        },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
                         },
                         "authMethod": {
                           "nullable": true,
@@ -320302,6 +320516,7 @@
                         "failed",
                         "sessionId",
                         "sessionSource",
+                        "reasoningEffort",
                         "billingMode",
                         "authenticatedAppId",
                         "authenticatedAppName",
@@ -320467,6 +320682,10 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation"
                           ]
+                        },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
                         },
                         "authMethod": {
                           "nullable": true,
@@ -321094,6 +321313,7 @@
                         "failed",
                         "sessionId",
                         "sessionSource",
+                        "reasoningEffort",
                         "billingMode",
                         "authenticatedAppId",
                         "authenticatedAppName",
@@ -321259,6 +321479,10 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation"
                           ]
+                        },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
                         },
                         "authMethod": {
                           "nullable": true,
@@ -321780,6 +322004,7 @@
                         "failed",
                         "sessionId",
                         "sessionSource",
+                        "reasoningEffort",
                         "billingMode",
                         "authenticatedAppId",
                         "authenticatedAppName",
@@ -321945,6 +322170,10 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation"
                           ]
+                        },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
                         },
                         "authMethod": {
                           "nullable": true,
@@ -322453,6 +322682,7 @@
                         "failed",
                         "sessionId",
                         "sessionSource",
+                        "reasoningEffort",
                         "billingMode",
                         "authenticatedAppId",
                         "authenticatedAppName",
@@ -322618,6 +322848,10 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation"
                           ]
+                        },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
                         },
                         "authMethod": {
                           "nullable": true,
@@ -325345,6 +325579,7 @@
                         "failed",
                         "sessionId",
                         "sessionSource",
+                        "reasoningEffort",
                         "billingMode",
                         "authenticatedAppId",
                         "authenticatedAppName",
@@ -325510,6 +325745,10 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation"
                           ]
+                        },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
                         },
                         "authMethod": {
                           "nullable": true,
@@ -328807,6 +329046,7 @@
                         "failed",
                         "sessionId",
                         "sessionSource",
+                        "reasoningEffort",
                         "billingMode",
                         "authenticatedAppId",
                         "authenticatedAppName",
@@ -328972,6 +329212,10 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation"
                           ]
+                        },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
                         },
                         "authMethod": {
                           "nullable": true,
@@ -329479,6 +329723,7 @@
                         "failed",
                         "sessionId",
                         "sessionSource",
+                        "reasoningEffort",
                         "billingMode",
                         "authenticatedAppId",
                         "authenticatedAppName",
@@ -329644,6 +329889,10 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation"
                           ]
+                        },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
                         },
                         "authMethod": {
                           "nullable": true,
@@ -330151,6 +330400,7 @@
                         "failed",
                         "sessionId",
                         "sessionSource",
+                        "reasoningEffort",
                         "billingMode",
                         "authenticatedAppId",
                         "authenticatedAppName",
@@ -330316,6 +330566,10 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation"
                           ]
+                        },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
                         },
                         "authMethod": {
                           "nullable": true,
@@ -330823,6 +331077,7 @@
                         "failed",
                         "sessionId",
                         "sessionSource",
+                        "reasoningEffort",
                         "billingMode",
                         "authenticatedAppId",
                         "authenticatedAppName",
@@ -330988,6 +331243,10 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation"
                           ]
+                        },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
                         },
                         "authMethod": {
                           "nullable": true,
@@ -331495,6 +331754,7 @@
                         "failed",
                         "sessionId",
                         "sessionSource",
+                        "reasoningEffort",
                         "billingMode",
                         "authenticatedAppId",
                         "authenticatedAppName",
@@ -331660,6 +331920,10 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation"
                           ]
+                        },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
                         },
                         "authMethod": {
                           "nullable": true,
@@ -332167,6 +332431,7 @@
                         "failed",
                         "sessionId",
                         "sessionSource",
+                        "reasoningEffort",
                         "billingMode",
                         "authenticatedAppId",
                         "authenticatedAppName",
@@ -332332,6 +332597,10 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation"
                           ]
+                        },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
                         },
                         "authMethod": {
                           "nullable": true,
@@ -332839,6 +333108,7 @@
                         "failed",
                         "sessionId",
                         "sessionSource",
+                        "reasoningEffort",
                         "billingMode",
                         "authenticatedAppId",
                         "authenticatedAppName",
@@ -333004,6 +333274,10 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation"
                           ]
+                        },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
                         },
                         "authMethod": {
                           "nullable": true,
@@ -333511,6 +333785,7 @@
                         "failed",
                         "sessionId",
                         "sessionSource",
+                        "reasoningEffort",
                         "billingMode",
                         "authenticatedAppId",
                         "authenticatedAppName",
@@ -333676,6 +333951,10 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation"
                           ]
+                        },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
                         },
                         "authMethod": {
                           "nullable": true,
@@ -334183,6 +334462,7 @@
                         "failed",
                         "sessionId",
                         "sessionSource",
+                        "reasoningEffort",
                         "billingMode",
                         "authenticatedAppId",
                         "authenticatedAppName",
@@ -334348,6 +334628,10 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation"
                           ]
+                        },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
                         },
                         "authMethod": {
                           "nullable": true,
@@ -334855,6 +335139,7 @@
                         "failed",
                         "sessionId",
                         "sessionSource",
+                        "reasoningEffort",
                         "billingMode",
                         "authenticatedAppId",
                         "authenticatedAppName",
@@ -335020,6 +335305,10 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation"
                           ]
+                        },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
                         },
                         "authMethod": {
                           "nullable": true,
@@ -335527,6 +335816,7 @@
                         "failed",
                         "sessionId",
                         "sessionSource",
+                        "reasoningEffort",
                         "billingMode",
                         "authenticatedAppId",
                         "authenticatedAppName",
@@ -335692,6 +335982,10 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation"
                           ]
+                        },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
                         },
                         "authMethod": {
                           "nullable": true,
@@ -336199,6 +336493,7 @@
                         "failed",
                         "sessionId",
                         "sessionSource",
+                        "reasoningEffort",
                         "billingMode",
                         "authenticatedAppId",
                         "authenticatedAppName",
@@ -336364,6 +336659,10 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation"
                           ]
+                        },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
                         },
                         "authMethod": {
                           "nullable": true,
@@ -336871,6 +337170,7 @@
                         "failed",
                         "sessionId",
                         "sessionSource",
+                        "reasoningEffort",
                         "billingMode",
                         "authenticatedAppId",
                         "authenticatedAppName",
@@ -337036,6 +337336,10 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation"
                           ]
+                        },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
                         },
                         "authMethod": {
                           "nullable": true,
@@ -341458,6 +341762,7 @@
                         "failed",
                         "sessionId",
                         "sessionSource",
+                        "reasoningEffort",
                         "billingMode",
                         "authenticatedAppId",
                         "authenticatedAppName",
@@ -341623,6 +341928,10 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation"
                           ]
+                        },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
                         },
                         "authMethod": {
                           "nullable": true,
@@ -346045,6 +346354,7 @@
                         "failed",
                         "sessionId",
                         "sessionSource",
+                        "reasoningEffort",
                         "billingMode",
                         "authenticatedAppId",
                         "authenticatedAppName",
@@ -346210,6 +346520,10 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation"
                           ]
+                        },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
                         },
                         "authMethod": {
                           "nullable": true,
@@ -350627,6 +350941,7 @@
                         "failed",
                         "sessionId",
                         "sessionSource",
+                        "reasoningEffort",
                         "billingMode",
                         "authenticatedAppId",
                         "authenticatedAppName",
@@ -350792,6 +351107,10 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation"
                           ]
+                        },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
                         },
                         "authMethod": {
                           "nullable": true,
@@ -355214,6 +355533,7 @@
                         "failed",
                         "sessionId",
                         "sessionSource",
+                        "reasoningEffort",
                         "billingMode",
                         "authenticatedAppId",
                         "authenticatedAppName",
@@ -355379,6 +355699,10 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation"
                           ]
+                        },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
                         },
                         "authMethod": {
                           "nullable": true,
@@ -355886,6 +356210,7 @@
                         "failed",
                         "sessionId",
                         "sessionSource",
+                        "reasoningEffort",
                         "billingMode",
                         "authenticatedAppId",
                         "authenticatedAppName",
@@ -356051,6 +356376,10 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation"
                           ]
+                        },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
                         },
                         "authMethod": {
                           "nullable": true,
@@ -356793,6 +357122,7 @@
                         "failed",
                         "sessionId",
                         "sessionSource",
+                        "reasoningEffort",
                         "billingMode",
                         "authenticatedAppId",
                         "authenticatedAppName",
@@ -356958,6 +357288,10 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation"
                           ]
+                        },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
                         },
                         "authMethod": {
                           "nullable": true,
@@ -361390,6 +361724,7 @@
                         "failed",
                         "sessionId",
                         "sessionSource",
+                        "reasoningEffort",
                         "billingMode",
                         "authenticatedAppId",
                         "authenticatedAppName",
@@ -361555,6 +361890,10 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation"
                           ]
+                        },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
                         },
                         "authMethod": {
                           "nullable": true,
@@ -362266,6 +362605,7 @@
                         "failed",
                         "sessionId",
                         "sessionSource",
+                        "reasoningEffort",
                         "billingMode",
                         "authenticatedAppId",
                         "authenticatedAppName",
@@ -362431,6 +362771,10 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation"
                           ]
+                        },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
                         },
                         "authMethod": {
                           "nullable": true,
@@ -363142,6 +363486,7 @@
                         "failed",
                         "sessionId",
                         "sessionSource",
+                        "reasoningEffort",
                         "billingMode",
                         "authenticatedAppId",
                         "authenticatedAppName",
@@ -363307,6 +363652,10 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation"
                           ]
+                        },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
                         },
                         "authMethod": {
                           "nullable": true,
@@ -364069,6 +364418,7 @@
                         "failed",
                         "sessionId",
                         "sessionSource",
+                        "reasoningEffort",
                         "billingMode",
                         "authenticatedAppId",
                         "authenticatedAppName",
@@ -364234,6 +364584,10 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation"
                           ]
+                        },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
                         },
                         "authMethod": {
                           "nullable": true,
@@ -365163,6 +365517,7 @@
                         "failed",
                         "sessionId",
                         "sessionSource",
+                        "reasoningEffort",
                         "billingMode",
                         "authenticatedAppId",
                         "authenticatedAppName",
@@ -365328,6 +365683,10 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation"
                           ]
+                        },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
                         },
                         "authMethod": {
                           "nullable": true,
@@ -366257,6 +366616,7 @@
                         "failed",
                         "sessionId",
                         "sessionSource",
+                        "reasoningEffort",
                         "billingMode",
                         "authenticatedAppId",
                         "authenticatedAppName",
@@ -366422,6 +366782,10 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation"
                           ]
+                        },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
                         },
                         "authMethod": {
                           "nullable": true,
@@ -367342,6 +367706,7 @@
                         "failed",
                         "sessionId",
                         "sessionSource",
+                        "reasoningEffort",
                         "billingMode",
                         "authenticatedAppId",
                         "authenticatedAppName",
@@ -367507,6 +367872,10 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation"
                           ]
+                        },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
                         },
                         "authMethod": {
                           "nullable": true,
@@ -368007,6 +368376,7 @@
                         "failed",
                         "sessionId",
                         "sessionSource",
+                        "reasoningEffort",
                         "billingMode",
                         "authenticatedAppId",
                         "authenticatedAppName",
@@ -368172,6 +368542,10 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation"
                           ]
+                        },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
                         },
                         "authMethod": {
                           "nullable": true,
@@ -368790,6 +369164,7 @@
                         "failed",
                         "sessionId",
                         "sessionSource",
+                        "reasoningEffort",
                         "billingMode",
                         "authenticatedAppId",
                         "authenticatedAppName",
@@ -368955,6 +369330,10 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation"
                           ]
+                        },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
                         },
                         "authMethod": {
                           "nullable": true,
@@ -369546,6 +369925,7 @@
                         "failed",
                         "sessionId",
                         "sessionSource",
+                        "reasoningEffort",
                         "billingMode",
                         "authenticatedAppId",
                         "authenticatedAppName",
@@ -495440,6 +495820,27 @@
         "parameters": [
           {
             "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "query",
+            "name": "agentId",
+            "required": false,
+            "description": "Only yells raised by this agent; leaves consults out"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "query",
+            "name": "userId",
+            "required": false,
+            "description": "Only yells raised in this user's sessions; leaves consults out"
+          },
+          {
+            "schema": {
               "default": "all",
               "type": "string",
               "enum": [
@@ -495742,6 +496143,12 @@
                                   "callerId": {
                                     "type": "string"
                                   },
+                                  "agentId": {
+                                    "nullable": true,
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
                                   "sessionId": {
                                     "type": "string"
                                   },
@@ -495824,6 +496231,25 @@
                                     ],
                                     "additionalProperties": false
                                   },
+                                  "agent": {
+                                    "nullable": true,
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string",
+                                        "format": "uuid",
+                                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                      },
+                                      "name": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "name"
+                                    ],
+                                    "additionalProperties": false
+                                  },
                                   "callerApp": {
                                     "nullable": true,
                                     "type": "object",
@@ -495891,6 +496317,7 @@
                                   "id",
                                   "organizationId",
                                   "callerId",
+                                  "agentId",
                                   "sessionId",
                                   "toolCallId",
                                   "message",
@@ -495905,6 +496332,7 @@
                                   "resolvedBy",
                                   "hasArchive",
                                   "caller",
+                                  "agent",
                                   "callerApp",
                                   "conversation",
                                   "trace"
@@ -508553,6 +508981,25 @@
           {
             "schema": {
               "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "query",
+            "name": "agentId",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "query",
+            "name": "userId",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
               "maxLength": 200
             },
             "in": "query",
@@ -508607,6 +509054,12 @@
                           },
                           "callerId": {
                             "type": "string"
+                          },
+                          "agentId": {
+                            "nullable": true,
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                           },
                           "sessionId": {
                             "type": "string"
@@ -508690,6 +509143,25 @@
                             ],
                             "additionalProperties": false
                           },
+                          "agent": {
+                            "nullable": true,
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name"
+                            ],
+                            "additionalProperties": false
+                          },
                           "callerApp": {
                             "nullable": true,
                             "type": "object",
@@ -508757,6 +509229,7 @@
                           "id",
                           "organizationId",
                           "callerId",
+                          "agentId",
                           "sessionId",
                           "toolCallId",
                           "message",
@@ -508771,6 +509244,7 @@
                           "resolvedBy",
                           "hasArchive",
                           "caller",
+                          "agent",
                           "callerApp",
                           "conversation",
                           "trace"
@@ -509364,6 +509838,12 @@
                     "callerId": {
                       "type": "string"
                     },
+                    "agentId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
                     "sessionId": {
                       "type": "string"
                     },
@@ -509446,6 +509926,25 @@
                       ],
                       "additionalProperties": false
                     },
+                    "agent": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "additionalProperties": false
+                    },
                     "callerApp": {
                       "nullable": true,
                       "type": "object",
@@ -509513,6 +510012,7 @@
                     "id",
                     "organizationId",
                     "callerId",
+                    "agentId",
                     "sessionId",
                     "toolCallId",
                     "message",
@@ -509527,6 +510027,7 @@
                     "resolvedBy",
                     "hasArchive",
                     "caller",
+                    "agent",
                     "callerApp",
                     "conversation",
                     "trace"
@@ -509832,6 +510333,12 @@
                     "callerId": {
                       "type": "string"
                     },
+                    "agentId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
                     "sessionId": {
                       "type": "string"
                     },
@@ -509914,6 +510421,25 @@
                       ],
                       "additionalProperties": false
                     },
+                    "agent": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "additionalProperties": false
+                    },
                     "callerApp": {
                       "nullable": true,
                       "type": "object",
@@ -509981,6 +510507,7 @@
                     "id",
                     "organizationId",
                     "callerId",
+                    "agentId",
                     "sessionId",
                     "toolCallId",
                     "message",
@@ -509995,6 +510522,7 @@
                     "resolvedBy",
                     "hasArchive",
                     "caller",
+                    "agent",
                     "callerApp",
                     "conversation",
                     "trace"
@@ -592578,7 +593106,7 @@
         "tags": [
           "Statistics"
         ],
-        "description": "Get LLM requests, failed requests, tokens and spend grouped by any combination of `day`, `teamId`, `agentId`, `userId`, `credentialId` (virtual key, passthrough key or OAuth client), `provider`, `model` and `source` (what sent the requests: chat, the API, a messaging channel, a schedule and so on) — one row per group. For example `groupBy=teamId,provider,model` answers which providers and models each team used and what they cost, `groupBy=agentId,userId` who used each agent, and `groupBy=day,credentialId` gives a daily series per virtual key. Each dimension is attributed as on its own statistics endpoint: team as in GET /api/statistics/teams, agent as in GET /api/statistics/agents, credential as in GET /api/statistics/llm-proxy, model as the billed model of GET /api/statistics/models. Grouped by agent, person or credential, or filtered by credential, callers without [`member:read`](/docs/reference/permissions#member:read) see only their own usage.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`usage:read`](/docs/reference/permissions#usage:read): View organization-wide usage: what models cost, and how much agents and connected clients are used",
+        "description": "Get LLM requests, failed requests, tokens and spend grouped by any combination of `day`, `teamId`, `agentId`, `userId`, `credentialId` (virtual key, passthrough key or OAuth client), `provider`, `model`, `source` (what sent the requests: chat, the API, a messaging channel, a schedule and so on) and `reasoningEffort` (the effort level each request asked for) — one row per group. For example `groupBy=teamId,provider,model` answers which providers and models each team used and what they cost, `groupBy=agentId,userId` who used each agent, and `groupBy=day,credentialId` gives a daily series per virtual key. Each dimension is attributed as on its own statistics endpoint: team as in GET /api/statistics/teams, agent as in GET /api/statistics/agents, credential as in GET /api/statistics/llm-proxy, model as the billed model of GET /api/statistics/models. Grouped by agent, person or credential, or filtered by credential, callers without [`member:read`](/docs/reference/permissions#member:read) see only their own usage.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`usage:read`](/docs/reference/permissions#usage:read): View organization-wide usage: what models cost, and how much agents and connected clients are used",
         "parameters": [
           {
             "schema": {
@@ -592646,14 +593174,15 @@
                   "credentialId",
                   "provider",
                   "model",
-                  "source"
+                  "source",
+                  "reasoningEffort"
                 ]
               }
             },
             "in": "query",
             "name": "groupBy",
             "required": false,
-            "description": "Comma-separated dimensions to group by: day, teamId, agentId, userId, credentialId, provider, model, source. Defaults to teamId,provider,model."
+            "description": "Comma-separated dimensions to group by: day, teamId, agentId, userId, credentialId, provider, model, source, reasoningEffort. Defaults to teamId,provider,model."
           },
           {
             "schema": {
@@ -592694,6 +593223,16 @@
             "name": "model",
             "required": false,
             "description": "Only this billed model."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "query",
+            "name": "reasoningEffort",
+            "required": false,
+            "description": "Only this reasoning effort, e.g. high or `default`. `unrecorded` matches requests that did not record one."
           }
         ],
         "responses": {
@@ -592759,6 +593298,11 @@
                           },
                           "source": {
                             "description": "What sent the requests, e.g. chat, api, chatops:slack or schedule-trigger. Null for requests recorded before the source was kept. Present when grouped by source.",
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "reasoningEffort": {
+                            "description": "Reasoning effort the requests asked for, as the provider names it (e.g. low, high, xhigh, max), after routing and overrides. `default` when the request set none and the provider's default applied. Null when not recorded: requests from before it was kept. Present when grouped by reasoningEffort.",
                             "nullable": true,
                             "type": "string"
                           },

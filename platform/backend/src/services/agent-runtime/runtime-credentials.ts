@@ -122,7 +122,10 @@ export async function createRuntimeCredentialDefinition(params: {
     definition: params.definition,
     initialPermissionGrants:
       params.initialGrants ??
-      (await ResourcePermissions.defaultCredentialGrants(params)),
+      (await ResourcePermissions.defaultCredentialGrants({
+        ...params,
+        allowOrganization: params.definition.allowOrganization ?? false,
+      })),
   });
 }
 

@@ -74,7 +74,9 @@ describe("POST /api/rooms", () => {
       ...settings,
       inviteCode: expect.any(String),
     });
-    expect(listed.json().rooms).toEqual([created.json()]);
+    expect(listed.json().rooms).toEqual([
+      { ...created.json(), members: ["Alice"] },
+    ]);
     expect((await createWith("a", { remindEvery: 0 })).statusCode).toBe(400);
     expect((await createWith("b", { remindEvery: 1001 })).statusCode).toBe(400);
     expect((await createWith("c", { remindEvery: 1.5 })).statusCode).toBe(400);

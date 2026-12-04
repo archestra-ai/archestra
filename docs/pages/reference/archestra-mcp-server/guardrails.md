@@ -97,6 +97,8 @@ Required RBAC permission: [`guardrailsLog:read`](/docs/reference/permissions#gua
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
+| `agentId` | `string` | No |  |
+| `userId` | `string` | No |  |
 | `status` | `"unresolved" \| "resolved" \| "all"` | No | Only unresolved or resolved yells; all by default. |
 | `sessionId` | `string` | No | Only the yells of this session. |
 | `search` | `string` | No | Only yells whose message contains this text. |

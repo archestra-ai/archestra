@@ -29,6 +29,7 @@ describe("GET /api/rooms", () => {
           intro: "",
           remindEvery: 5,
           inviteCode: expect.any(String),
+          members: ["Alice", "Bob"],
         },
       ],
     });
@@ -62,7 +63,7 @@ describe("GET /api/rooms", () => {
     const listed = await call("GET", "/api/rooms");
     expect(listed.json()).toEqual({
       me: { userName: "Bob", email: ctx.bob.email },
-      rooms: [created.json()],
+      rooms: [{ ...created.json(), members: ["Bob"] }],
     });
 
     const updated = await ctx.app.inject({

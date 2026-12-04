@@ -18,6 +18,10 @@ import {
   normalizeCronExpression,
   normalizeTimezone,
 } from "@/utils/schedule-trigger";
+import {
+  mayRunWithOrganizationCredentials,
+  organizationCredentialKeys,
+} from "./agent-runtime/credentials";
 import { projectService } from "./project";
 import { findAccessibleScheduleTriggerOrThrow } from "./schedule-trigger-access";
 
@@ -220,6 +224,25 @@ export async function updateScheduleTrigger(params: {
       actorUserId: existing.actorUserId,
       agentId: body.agentId,
     });
+  }
+
+  // A schedule runs as its actor, so rewriting someone else's on an Agent
+  // that holds an organization credential takes what running it takes.
+  const changesRun =
+    (body.agentId ?? existing.agentId) !== existing.agentId ||
+    (body.messageTemplate ?? existing.messageTemplate) !==
+      existing.messageTemplate;
+  if (changesRun && userId !== existing.actorUserId) {
+    const agent = await AgentModel.findById(body.agentId ?? existing.agentId);
+    if (
+      organizationCredentialKeys(agent?.runtime).length > 0 &&
+      !(await mayRunWithOrganizationCredentials({ organizationId, userId }))
+    ) {
+      throw new ApiError(
+        403,
+        "Only admins can change what another person's scheduled task runs on this Agent, because it uses an organization credential.",
+      );
+    }
   }
 
   const cronExpression = body.cronExpression ?? existing.cronExpression;

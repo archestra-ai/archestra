@@ -154,6 +154,14 @@ function YellSourceCell({ yell }: { yell: OpenAppaYell }) {
       <YellFaded yell={yell} className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5 text-sm leading-5 font-medium">
           <span className="truncate">{YELL_TITLE[yell.kind]}</span>
+          {yell.agent && (
+            <span
+              className="truncate text-muted-foreground"
+              title={yell.agent.name}
+            >
+              · {yell.agent.name}
+            </span>
+          )}
           <YellGuardrailsMark yell={yell} />
         </div>
         <div className="flex h-4 min-w-0 items-center text-xs leading-4 text-muted-foreground [&_*]:text-xs">

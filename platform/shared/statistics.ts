@@ -210,3 +210,17 @@ const PRESET_TIMEFRAMES: Record<
   // only the order of magnitude is ever read off `bucketMinutes` here.
   all: { spanMinutes: null, bucketMinutes: MINUTES_PER_MONTH },
 };
+
+/**
+ * `interactions.reasoning_effort` of a generation request that set no
+ * reasoning effort, so the model's own default applied (see
+ * {@link ThinkingEffortSetting} for why that is not any one level).
+ */
+export const DEFAULT_REASONING_EFFORT = "default";
+
+/**
+ * The usage filter value for requests that recorded no reasoning effort:
+ * requests from before it was kept, and calls that are not generation
+ * requests.
+ */
+export const UNRECORDED_REASONING_EFFORT = "unrecorded";

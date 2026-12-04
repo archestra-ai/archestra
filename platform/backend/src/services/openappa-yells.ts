@@ -2,6 +2,7 @@ import type { CreatedBy } from "@archestra/shared";
 import { userHasPermission } from "@/auth";
 import { SERVICE_ACCOUNT_USER_ID_PREFIX } from "@/auth/service-account-user-id";
 import logger from "@/logging";
+import AgentModel from "@/models/agent";
 import AppModel from "@/models/app";
 import CreatedByModel from "@/models/created-by";
 import InteractionModel from "@/models/interaction";
@@ -35,9 +36,10 @@ export async function openAppaYellScope(params: {
 }
 
 export async function listOpenAppaYells(
-  params: OpenAppaYellQuery & {
+  params: Omit<OpenAppaYellQuery, "userId"> & {
     organizationId: string;
     userId: string;
+    filterUserId?: string;
     /** Raised on or after, and on or before, these times. */
     from?: Date;
     to?: Date;
@@ -46,6 +48,7 @@ export async function listOpenAppaYells(
   const result = await OpenAppaYellModel.list({
     ...params,
     ...(await openAppaYellScope(params)),
+    userId: params.filterUserId,
   });
   return { ...result, data: await present(result.data, params) };
 }
@@ -116,12 +119,13 @@ async function present<
   T extends {
     id: string;
     callerId: string;
+    agentId: string | null;
     sessionId: string;
     toolCallId: string;
     createdAt: Date;
   },
 >(rows: T[], viewer: { organizationId: string; userId: string }) {
-  const [withCaller, conversations, traces] = await Promise.all([
+  const [withCaller, conversations, traces, agents] = await Promise.all([
     withCallers(rows, viewer.organizationId),
     OpenAppaYellModel.findConversations({
       ids: rows.map((row) => row.id),
@@ -129,12 +133,20 @@ async function present<
       userId: viewer.userId,
     }),
     traceLinks(rows, viewer.organizationId),
+    AgentModel.findBasicByOrganizationIdAndIds({
+      organizationId: viewer.organizationId,
+      agentIds: [
+        ...new Set(rows.flatMap((row) => (row.agentId ? [row.agentId] : []))),
+      ],
+    }),
   ]);
   const byYell = new Map(
     conversations.map(({ yellId, ...conversation }) => [yellId, conversation]),
   );
+  const byAgent = new Map(agents.map(({ id, name }) => [id, { id, name }]));
   return withCaller.map((row) => ({
     ...row,
+    agent: row.agentId ? (byAgent.get(row.agentId) ?? null) : null,
     conversation: byYell.get(row.id) ?? null,
     trace: traces.get(row.id) ?? null,
   }));

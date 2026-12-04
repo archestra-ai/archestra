@@ -16,6 +16,9 @@ import type {
 import { formatCronSchedule } from "@/lib/utils/format-cron";
 import { cn } from "@/lib/utils/tailwind";
 import {
+  isManualSchedule,
+  MANUAL_SCHEDULE_DESCRIPTION,
+  MANUAL_SCHEDULE_LABEL,
   nextScheduleTime as nextTime,
   scheduleDateTime,
   scheduleTimezone,
@@ -84,7 +87,10 @@ export function ScheduleExecutionHistory({
   }
   const timezone = scheduleTimezone(schedule.timezone);
   const agentName = schedule.agent?.name ?? "Default agent";
-  const cadence = formatCronSchedule(schedule.cronExpression);
+  const manual = isManualSchedule(schedule);
+  const cadence = manual
+    ? MANUAL_SCHEDULE_DESCRIPTION
+    : formatCronSchedule(schedule.cronExpression);
   const dayFormat = new Intl.DateTimeFormat("en-US", {
     timeZone: schedule.timezone,
     month: "short",
@@ -125,26 +131,28 @@ export function ScheduleExecutionHistory({
       <div className="shrink-0 space-y-2">
         <div className="flex min-w-0 items-center gap-2">
           <h2
-            className="min-w-0 flex-1 truncate text-sm font-semibold"
+            className="min-w-0 truncate text-sm font-semibold"
             title={schedule.name}
           >
             {schedule.name}
           </h2>
-          {actions}
           <Badge variant="outline" className="shrink-0">
-            {schedule.enabled ? "Active" : "Paused"}
+            {manual ? MANUAL_SCHEDULE_LABEL : "Active"}
           </Badge>
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label={showPrompt ? "Hide task prompt" : "Show task prompt"}
-            title="Task prompt"
-            aria-expanded={showPrompt}
-            aria-controls="schedule-task-prompt"
-            onClick={() => setShowPrompt(!showPrompt)}
-          >
-            <FileText className="size-3.5" />
-          </Button>
+          <div className="ml-auto flex shrink-0 items-center gap-1">
+            {actions}
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={showPrompt ? "Hide task prompt" : "Show task prompt"}
+              title="Task prompt"
+              aria-expanded={showPrompt}
+              aria-controls="schedule-task-prompt"
+              onClick={() => setShowPrompt(!showPrompt)}
+            >
+              <FileText className="size-3.5" />
+            </Button>
+          </div>
         </div>
         <div className="grid min-w-0 grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] items-center gap-3 text-xs text-muted-foreground">
           <Link
@@ -158,10 +166,10 @@ export function ScheduleExecutionHistory({
           </Link>
           <div
             className="flex min-w-0 items-center justify-end gap-1"
-            title={`${cadence} · ${schedule.timezone}`}
+            title={manual ? cadence : `${cadence} · ${schedule.timezone}`}
           >
             <span className="truncate">{cadence}</span>
-            <span className="shrink-0">· {timezone}</span>
+            {!manual && <span className="shrink-0">· {timezone}</span>}
           </div>
         </div>
         <dl className="grid grid-cols-2 gap-3 border-y py-2 text-xs">
@@ -169,7 +177,11 @@ export function ScheduleExecutionHistory({
             <dt className="text-muted-foreground">Next</dt>
             <dd
               className="mt-0.5 truncate font-medium tabular-nums"
-              title={`${nextTime(schedule)} · ${schedule.timezone}`}
+              title={
+                manual
+                  ? nextTime(schedule)
+                  : `${nextTime(schedule)} · ${schedule.timezone}`
+              }
             >
               {nextTime(schedule)}
             </dd>

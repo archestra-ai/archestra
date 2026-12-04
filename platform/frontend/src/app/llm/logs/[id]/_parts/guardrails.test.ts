@@ -285,6 +285,8 @@ function yell(params: {
     id: params.id,
     organizationId: "org",
     callerId: "user:u1",
+    agentId: null,
+    agent: null,
     sessionId: "user:u1|session",
     toolCallId: `toolu_${params.id}`,
     message: `yell ${params.id}`,

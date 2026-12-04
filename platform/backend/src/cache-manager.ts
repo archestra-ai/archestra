@@ -189,6 +189,8 @@ export const CacheKey = {
   TeamsThreadMuteMarker: "teams-thread-mute-marker",
   /** Latest mute token per Slack channel thread (cross-pod in-flight reply suppression) */
   SlackThreadMuteMarker: "slack-thread-mute-marker",
+  /** Highest message sequence seen per chat thread and sender (cross-pod follow-up supersede) */
+  ChatOpsFollowUpMarker: "chatops-follow-up-marker",
   /** MS Teams channel threads muted while the channel answers all messages */
   JiraThreadMuted: "jira-thread-muted",
   TeamsThreadMuted: "teams-thread-muted",

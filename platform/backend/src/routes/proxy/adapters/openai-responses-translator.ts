@@ -1,4 +1,8 @@
 import { randomUUID } from "node:crypto";
+import {
+  type ReasoningEffortLevel,
+  ReasoningEffortLevelSchema,
+} from "@archestra/shared";
 import { ApiError } from "@archestra/shared/types";
 import type { Azure, OpenAi } from "@/types";
 import { ChatCompletionRequestSchema } from "@/types/llm-providers/openai/api";
@@ -119,6 +123,27 @@ export function responsesToOpenaiChat(
       requestedModel: req.model,
     },
   };
+}
+
+/**
+ * The `reasoning_effort` a Responses turn may carry once translated to Chat
+ * Completions: the level the client asked for in `reasoning.effort`, when the
+ * routed model is known to accept it.
+ *
+ * Gated rather than always forwarded because clients such as Codex send an
+ * effort on every Responses turn, whatever the model. Before this translation
+ * carried the effort at all those turns worked everywhere; forwarding a level
+ * the upstream rejects (Bedrock's non-reasoning models, DeepSeek's `medium`)
+ * would turn them into 400s. An unknown list (null) keeps dropping it.
+ */
+export function translatedReasoningEffort(params: {
+  requested: unknown;
+  accepted: readonly string[] | null | undefined;
+}): ReasoningEffortLevel | undefined {
+  const { requested, accepted } = params;
+  const parsed = ReasoningEffortLevelSchema.safeParse(requested);
+  if (!parsed.success || !accepted?.includes(parsed.data)) return undefined;
+  return parsed.data;
 }
 
 /**

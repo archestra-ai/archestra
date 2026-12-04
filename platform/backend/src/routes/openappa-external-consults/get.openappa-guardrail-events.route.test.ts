@@ -57,6 +57,57 @@ describe("GET /api/openappa/guardrail-events", () => {
       })
     ).json();
 
+  test("agent and user filters narrow yells without bypassing caller scope, and old rows have no agent", async ({
+    makeUser,
+    makeMember,
+    makeAgent,
+  }) => {
+    caller = await makeUser();
+    await makeMember(caller.id, organizationId, { role: ADMIN_ROLE_NAME });
+    const other = await makeUser();
+    const agent = await makeAgent({ organizationId, name: "Review Assistant" });
+    const first = await seedYell({
+      organizationId,
+      callerId: `user:${caller.id}`,
+      agentId: agent.id,
+      secondsAgo: 1,
+    });
+    const second = await seedYell({
+      organizationId,
+      callerId: `user:${other.id}`,
+      agentId: agent.id,
+      secondsAgo: 2,
+    });
+    const legacy = await seedYell({
+      organizationId,
+      callerId: `user:${caller.id}`,
+      secondsAgo: 3,
+    });
+    await seedConsult({ organizationId, secondsAgo: 4 });
+    const byAgent = await list(`?agentId=${agent.id}`);
+    expect(ids(byAgent)).toEqual([`yell:${first}`, `yell:${second}`]);
+    expect(byAgent.data[0].yell).toMatchObject({
+      agentId: agent.id,
+      agent: { id: agent.id, name: agent.name },
+    });
+    expect(ids(await list(`?type=yell&userId=${caller.id}`))).toEqual([
+      `yell:${first}`,
+      `yell:${legacy}`,
+    ]);
+    expect(
+      ids(await list(`?type=yell&agentId=${agent.id}&userId=${other.id}`)),
+    ).toEqual([`yell:${second}`]);
+    expect((await list("?type=yell")).data.at(-1).yell).toMatchObject({
+      agentId: null,
+      agent: null,
+    });
+    caller = other;
+    await makeMember(other.id, organizationId, { role: EDITOR_ROLE_NAME });
+    expect(
+      ids(await list(`?type=yell&userId=${byAgent.data[0].yell.caller.id}`)),
+    ).toEqual([]);
+  });
+
   test("consults and yells come back in one timeline, newest first, and a cursor walks both without a gap or a repeat", async ({
     makeUser,
     makeMember,
@@ -245,6 +296,7 @@ async function seedConsult(params: {
 
 async function seedYell(params: {
   organizationId: string;
+  agentId?: string;
   secondsAgo: number;
   message?: string;
   callerId?: string;
@@ -252,6 +304,7 @@ async function seedYell(params: {
 }): Promise<string> {
   const callerId = params.callerId ?? "user:someone-else";
   const yell = await OpenAppaYellModel.record({
+    agentId: params.agentId,
     organizationId: params.organizationId,
     callerId,
     sessionId: `${callerId}|run-${randomUUID()}`,

@@ -43,7 +43,9 @@ describe("PATCH /api/rooms/:roomId", () => {
       inviteCode: expect.any(String),
     });
     expect(second.json()).toEqual({ ...first.json(), remindEvery: 20 });
-    expect(await rooms(ctx.alice)).toEqual([second.json()]);
+    expect(await rooms(ctx.alice)).toEqual([
+      { ...second.json(), members: ["Alice", "Bob"] },
+    ]);
 
     // Rooms are not audited.
     await drainBackgroundWork();

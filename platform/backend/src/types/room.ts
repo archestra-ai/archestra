@@ -13,14 +13,29 @@ const RoomSettingsSchema = z.object({
 export const RoomSchema = RoomSettingsSchema.extend({
   id: z.string().uuid(),
   name: z.string(),
-  /** The secret a person of the organization joins the room with. */
+  /** What a person of the organization joins the room with. */
   inviteCode: z.string(),
 });
 
 export const RoomListSchema = z.object({
   /** Who the caller is here, so a machine learns its own name. */
   me: z.object({ userName: z.string(), email: z.string() }),
-  rooms: z.array(RoomSchema),
+  rooms: z.array(
+    RoomSchema.extend({
+      /** The names of the room's members, so a machine can address them. */
+      members: z.array(z.string()),
+    }),
+  ),
+});
+
+/** Every room of the organization, as the Rooms page shows them. */
+export const RoomDirectorySchema = z.object({
+  rooms: z.array(
+    RoomSchema.extend({
+      /** Who made the room; null when that person is gone. */
+      createdByName: z.string().nullable(),
+    }),
+  ),
 });
 
 export const CreateRoomBodySchema = RoomSettingsSchema.partial().extend({
@@ -91,6 +106,7 @@ export const UploadRoomFileQuerySchema = z.object({
 
 export type Room = z.infer<typeof RoomSchema>;
 export type RoomList = z.infer<typeof RoomListSchema>;
+export type RoomDirectory = z.infer<typeof RoomDirectorySchema>;
 export type CreateRoomBody = z.infer<typeof CreateRoomBodySchema>;
 export type UpdateRoomBody = z.infer<typeof UpdateRoomBodySchema>;
 export type RoomFile = z.infer<typeof RoomFileSchema>;

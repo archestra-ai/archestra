@@ -75,6 +75,7 @@ import {
   type ToolNameResolution,
 } from "./utils/gateway-tool-names";
 import type { SessionSource } from "./utils/headers/session-id";
+import { extractReasoningEffort } from "./utils/reasoning-effort";
 
 /**
  * Convert a resolved user object to the SpanUserInfo shape used by tracing.
@@ -732,6 +733,10 @@ export function buildInteractionRecord(params: {
     sessionId: params.sessionId,
     sessionSource: params.sessionSource,
     source: params.source,
+    reasoningEffort: extractReasoningEffort(
+      params.providerType,
+      params.processedRequest ?? params.request,
+    ),
     type: params.providerType,
     request: params.request as InteractionRequest,
     processedRequest: params.processedRequest as InteractionRequest,

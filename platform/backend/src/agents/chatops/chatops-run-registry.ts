@@ -50,7 +50,12 @@ interface ChatOpsThreadKey {
  * another run for the same thread AND sender is already in flight, the older
  * of the two (by `sequence`) is aborted. A user double-texting mid-generation
  * gets one reply — to their latest message, with the earlier message in
- * context — instead of a stale answer followed by a fresh one.
+ * context — instead of a stale answer followed by a fresh one. This registry is
+ * the compute-saving fast-path on one process; a follow-up another replica
+ * handles, or one delivered out of order, is caught by the shared marker in
+ * `follow-up-marker.ts`, which every run checks before it replies. Another
+ * sender's run in the same thread is left alone: their message may be about
+ * something else, and each person still gets an answer.
  *
  * `sequence` orders the sender's messages (Telegram message_id, or a
  * timestamp): registration order can invert message order when updates are
@@ -61,9 +66,26 @@ interface ChatOpsRunSupersede {
   sequence: number;
 }
 
+/**
+ * What a newer run learns about an older run of the same sender that it
+ * superseded. `settled` resolves once the older run finished tearing down (its
+ * partial reply removed, its typing indicator cleared). `toolNames` lists the
+ * tools the older run had already started: they may have taken effect, so the
+ * newer run is told rather than left to repeat them.
+ */
+export interface ChatOpsSupersededRun {
+  settled: Promise<void>;
+  toolNames: readonly string[];
+}
+
 interface ChatOpsRunEntry {
   controller: AbortController;
   supersede?: ChatOpsRunSupersede;
+  toolNames: string[];
+  settled: Promise<void>;
+  markSettled: () => void;
+  /** Older runs this one superseded, directly or through a chain of follow-ups. */
+  predecessors: Set<ChatOpsRunEntry>;
 }
 
 /**
@@ -96,11 +118,22 @@ class ChatOpsRunRegistry {
   ): {
     signal: AbortSignal;
     unregister: () => void;
+    /** Note a tool the run started, for the follow-up that may supersede it. */
+    recordToolCall: (toolName: string) => void;
+    /** Older runs of this sender that this registration superseded. */
+    supersededRuns: ChatOpsSupersededRun[];
   } {
     const cacheKey = this.threadCacheKey(key);
+    let markSettled = () => {};
     const entry: ChatOpsRunEntry = {
       controller: new AbortController(),
       supersede: options?.supersede,
+      toolNames: [],
+      settled: new Promise<void>((resolve) => {
+        markSettled = resolve;
+      }),
+      markSettled: () => markSettled(),
+      predecessors: new Set(),
     };
 
     let entries = this.runs.get(cacheKey);
@@ -113,9 +146,25 @@ class ChatOpsRunRegistry {
       for (const existing of entries) {
         if (
           !existing.supersede ||
-          existing.supersede.senderId !== entry.supersede.senderId ||
-          existing.controller.signal.aborted
+          existing.supersede.senderId !== entry.supersede.senderId
         ) {
+          continue;
+        }
+        if (existing.controller.signal.aborted) {
+          // Superseded by a message between the two and possibly still
+          // winding down: its tool calls matter to this run as well.
+          if (wasRunSuperseded(existing.controller.signal)) {
+            // A newer message than this one already ran: this late-delivered
+            // one is stale and gets no reply.
+            if (existing.supersede.sequence > entry.supersede.sequence) {
+              entry.controller.abort(SUPERSEDED_ABORT_REASON);
+              continue;
+            }
+            entry.predecessors.add(existing);
+            for (const earlier of existing.predecessors) {
+              entry.predecessors.add(earlier);
+            }
+          }
           continue;
         }
         const loser =
@@ -123,6 +172,12 @@ class ChatOpsRunRegistry {
             ? existing
             : entry;
         loser.controller.abort(SUPERSEDED_ABORT_REASON);
+        if (loser === existing) {
+          entry.predecessors.add(existing);
+          for (const earlier of existing.predecessors) {
+            entry.predecessors.add(earlier);
+          }
+        }
         logger.info(
           {
             provider: key.provider,
@@ -141,7 +196,17 @@ class ChatOpsRunRegistry {
 
     return {
       signal: entry.controller.signal,
+      recordToolCall: (toolName) => {
+        if (!entry.toolNames.includes(toolName)) {
+          entry.toolNames.push(toolName);
+        }
+      },
+      supersededRuns: [...entry.predecessors].map((predecessor) => ({
+        settled: predecessor.settled,
+        toolNames: predecessor.toolNames,
+      })),
       unregister: () => {
+        entry.markSettled();
         const set = this.runs.get(cacheKey);
         if (!set) {
           return;

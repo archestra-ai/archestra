@@ -82,18 +82,21 @@ export function useToolCallUsage({
 export function useLlmUsage({
   timeframe,
   groupBy,
+  model,
   enabled = true,
 }: {
   timeframe: StatisticsTimeFrame;
   groupBy: LlmUsageDimension[];
+  /** Only this billed model. */
+  model?: string;
   enabled?: boolean;
 }) {
   return useQuery({
-    queryKey: ["usage-statistics", "getLlmUsage", groupBy, timeframe],
+    queryKey: ["usage-statistics", "getLlmUsage", groupBy, timeframe, model],
     queryFn: () =>
       collectPages(async (offset) => {
         const { data, error } = await archestraApiSdk.getLlmUsage({
-          query: { timeframe, groupBy, limit: 100, offset },
+          query: { timeframe, groupBy, model, limit: 100, offset },
           querySerializer,
         });
         throwOnApiError(error, { toastOnError: false });

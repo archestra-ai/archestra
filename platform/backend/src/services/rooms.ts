@@ -12,6 +12,7 @@ import type {
   CreateRoomBody,
   PostRoomMessageBody,
   Room,
+  RoomDirectory,
   RoomFile,
   RoomList,
   RoomMessage,
@@ -29,8 +30,9 @@ type RoomMessageRow = NonNullable<
 
 /**
  * Rooms: feeds of messages and files that sessions of several people share.
- * Access is by membership only. A room the caller is not a member of answers
- * exactly as a room that does not exist.
+ * Every person of the organization sees every room and its invite code. What
+ * is in a room is for its members only: to anyone else its messages and files
+ * answer exactly as those of a room that does not exist.
  */
 class RoomsService {
   /** Turned on per deployment. */
@@ -74,9 +76,30 @@ class RoomsService {
     caller: RoomCaller;
     me: RoomList["me"];
   }): Promise<RoomList> {
+    const rooms = await RoomModel.findAllForMember(params.caller);
+    const members = await RoomMemberModel.findNamesByRoomIds(
+      rooms.map((room) => room.id),
+    );
     return {
       me: params.me,
-      rooms: await RoomModel.findAllForMember(params.caller),
+      rooms: rooms.map((room) => ({
+        ...room,
+        members: members
+          .filter((member) => member.roomId === room.id)
+          .map((member) => member.name),
+      })),
+    };
+  }
+
+  /**
+   * Every room of the organization, with its invite code: any person of the
+   * organization may seat their sessions in any room.
+   */
+  async listAll(params: { caller: RoomCaller }): Promise<RoomDirectory> {
+    return {
+      rooms: await RoomModel.findAllForOrganization(
+        params.caller.organizationId,
+      ),
     };
   }
 

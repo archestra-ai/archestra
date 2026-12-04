@@ -225,12 +225,73 @@ describe("ServiceNowConnector", () => {
         batches.push(batch);
       }
 
-      expect(batches).toHaveLength(1);
+      // The records, then the batch that closes the pass.
+      expect(batches).toHaveLength(2);
       expect(batches[0].documents).toHaveLength(2);
       expect(batches[0].documents[0].id).toBe("001");
       expect(batches[0].documents[0].title).toBe("Server Down");
       expect(batches[0].documents[1].id).toBe("002");
-      expect(batches[0].hasMore).toBe(false);
+      expect(batches[0].hasMore).toBe(true);
+      expect(batches[1].hasMore).toBe(false);
+    });
+
+    test("a continuation does not skip a table the interrupted run had not reached", async () => {
+      const page = Array.from({ length: 50 }, (_, i) => ({
+        ...makeIncident(`i${i}`, `Incident ${i}`),
+        sys_created_on: {
+          display_value: "2026-02-01 00:00:00",
+          value: "2026-02-01 00:00:00",
+        },
+        // Recently edited: on main this became the shared cursor.
+        sys_updated_on: {
+          display_value: "2026-06-01 00:00:00",
+          value: "2026-06-01 00:00:00",
+        },
+      }));
+      mockFetch
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ result: page }), { status: 200 }),
+        )
+        .mockResolvedValue(
+          new Response(JSON.stringify({ result: [] }), { status: 200 }),
+        );
+
+      const config = { ...validConfig, includeProblems: true };
+      // Run 1 stops after the first incident page (time budget or crash).
+      const first = connector.sync({
+        config,
+        credentials,
+        checkpoint: {
+          type: "servicenow",
+          lastSyncedAt: "2026-01-01T00:00:00.000Z",
+        },
+      });
+      const incidentBatch = (await first.next()).value as ConnectorSyncBatch;
+      await first.return(undefined);
+      expect(incidentBatch.hasMore).toBe(true);
+
+      mockFetch.mockReset();
+      mockFetch.mockImplementation(
+        async () =>
+          new Response(JSON.stringify({ result: [] }), { status: 200 }),
+      );
+      for await (const _ of connector.sync({
+        config,
+        credentials,
+        checkpoint: incidentBatch.checkpoint,
+      })) {
+        // drain
+      }
+
+      const urls = mockFetch.mock.calls.map(([url]) => String(url));
+      const problemUrl = urls.find((url) => url.includes("/table/problem"));
+      // Problems are still read from the committed cursor (minus overlap).
+      expect(problemUrl).toContain(
+        encodeURIComponent("sys_created_on>2025-12-31 23:55:00"),
+      );
+      // Incidents resume from their own position, from offset 0 of that query.
+      const incidentUrl = urls.find((url) => url.includes("/table/incident"));
+      expect(incidentUrl).toContain("sysparm_offset=0");
     });
 
     test("paginates through multiple pages", async () => {
@@ -256,11 +317,13 @@ describe("ServiceNowConnector", () => {
         batches.push(batch);
       }
 
-      expect(batches).toHaveLength(2);
+      // The records, then the batch that closes the pass.
+      expect(batches).toHaveLength(3);
       expect(batches[0].documents).toHaveLength(50);
       expect(batches[0].hasMore).toBe(true);
       expect(batches[1].documents).toHaveLength(1);
-      expect(batches[1].hasMore).toBe(false);
+      expect(batches[1].hasMore).toBe(true);
+      expect(batches[2].hasMore).toBe(false);
     });
 
     test("incremental sync uses checkpoint lastSyncedAt", async () => {
@@ -279,7 +342,8 @@ describe("ServiceNowConnector", () => {
 
       const url = mockFetch.mock.calls[0][0] as string;
       expect(url).toContain("sys_created_on");
-      expect(url).toContain("2024-01-10");
+      // The committed cursor, minus the safety overlap.
+      expect(url).toContain(encodeURIComponent("2024-01-09 23:55:00"));
     });
 
     test("filters by state values", async () => {
@@ -450,7 +514,8 @@ describe("ServiceNowConnector", () => {
         batches.push(batch);
       }
 
-      const checkpoint = batches[0].checkpoint as {
+      // The batch that closes the pass commits the cursor.
+      const checkpoint = batches[batches.length - 1].checkpoint as {
         lastSyncedAt?: string;
       };
       expect(checkpoint.lastSyncedAt).toBeDefined();
@@ -637,7 +702,8 @@ describe("ServiceNowConnector", () => {
       }
 
       // 2 batches: empty incidents + 1 change request
-      expect(batches).toHaveLength(2);
+      // The records, then the batch that closes the pass.
+      expect(batches).toHaveLength(3);
       const changeBatch = batches[1];
       expect(changeBatch.documents).toHaveLength(1);
       expect(changeBatch.documents[0].id).toBe("c01");
@@ -671,7 +737,8 @@ describe("ServiceNowConnector", () => {
         batches.push(batch);
       }
 
-      expect(batches).toHaveLength(1);
+      // The records, then the batch that closes the pass.
+      expect(batches).toHaveLength(2);
       expect(mockFetch).toHaveBeenCalledTimes(1);
       const url = mockFetch.mock.calls[0][0] as string;
       expect(url).toContain("/api/now/table/change_request");
@@ -741,7 +808,8 @@ describe("ServiceNowConnector", () => {
         batches.push(batch);
       }
 
-      expect(batches).toHaveLength(1);
+      // The records, then the batch that closes the pass.
+      expect(batches).toHaveLength(2);
       expect(batches[0].documents[0].metadata.kind).toBe("change_task");
       expect(batches[0].documents[0].metadata.changeRequest).toBe("CHG001");
       expect(batches[0].documents[0].metadata.plannedStartDate).toBe(
@@ -814,7 +882,8 @@ describe("ServiceNowConnector", () => {
         batches.push(batch);
       }
 
-      expect(batches).toHaveLength(1);
+      // The records, then the batch that closes the pass.
+      expect(batches).toHaveLength(2);
       expect(batches[0].documents[0].metadata.kind).toBe("problem");
       expect(batches[0].documents[0].metadata.knownError).toBe("true");
       expect(batches[0].documents[0].metadata.openedBy).toBe("Eve");
@@ -866,7 +935,8 @@ describe("ServiceNowConnector", () => {
         batches.push(batch);
       }
 
-      expect(batches).toHaveLength(1);
+      // The records, then the batch that closes the pass.
+      expect(batches).toHaveLength(2);
       const doc = batches[0].documents[0];
       expect(doc.title).toBe("CRM System");
       expect(doc.metadata.kind).toBe("cmdb_ci_business_app");
@@ -962,11 +1032,13 @@ describe("ServiceNowConnector", () => {
         batches.push(batch);
       }
 
-      expect(batches).toHaveLength(2);
+      // The records, then the batch that closes the pass.
+      expect(batches).toHaveLength(3);
       expect(batches[0].documents[0].metadata.kind).toBe("incident");
       expect(batches[0].hasMore).toBe(true); // more entities to come
       expect(batches[1].documents[0].metadata.kind).toBe("problem");
-      expect(batches[1].hasMore).toBe(false);
+      expect(batches[1].hasMore).toBe(true);
+      expect(batches[2].hasMore).toBe(false);
 
       // Verify correct tables were called
       const urls = mockFetch.mock.calls.map((c) => c[0] as string);

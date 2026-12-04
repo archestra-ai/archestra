@@ -57,6 +57,8 @@ export type GroupedPassBatch = Omit<
 export async function* runGroupedPass<
   TType extends string,
   TGroup extends { key: string },
+  TInFlight extends object = Record<never, never>,
+  TClosing extends object = Record<never, never>,
 >(params: {
   type: TType;
   checkpoint: GroupedPassCheckpoint;
@@ -67,12 +69,23 @@ export async function* runGroupedPass<
   ) => AsyncGenerator<GroupedPassBatch>;
   /** Failures and skips recorded outside any group batch, sent with the closing batch. */
   flush: () => Pick<ConnectorSyncBatch, "failures" | "skipped">;
+  /** Connector-specific fields carried by every checkpoint while the pass runs. */
+  inFlightExtra?: TInFlight;
+  /** Connector-specific fields committed with the closing checkpoint. */
+  closingExtra?: TClosing;
 }): AsyncGenerator<
   Omit<ConnectorSyncBatch, "checkpoint"> & {
-    checkpoint: GroupedPassCheckpoint & { type: TType };
+    checkpoint: GroupedPassCheckpoint & {
+      type: TType;
+    } & Partial<TInFlight> &
+      Partial<TClosing>;
   }
 > {
   const { type, checkpoint, groups } = params;
+  type PassCheckpoint = GroupedPassCheckpoint & {
+    type: TType;
+  } & Partial<TInFlight> &
+    Partial<TClosing>;
 
   // A resumed pass keeps the time it began: the cursor may only move past
   // work that actually finished.
@@ -89,16 +102,20 @@ export async function* runGroupedPass<
     ? checkpoint.passGroupUpdatedAfter
     : undefined;
 
-  const inFlightCheckpoint = (): GroupedPassCheckpoint & { type: TType } => ({
-    type,
-    ...(checkpoint.lastSyncedAt
-      ? { lastSyncedAt: checkpoint.lastSyncedAt }
-      : {}),
-    passStartedAt,
-    passGroupsCompleted: completed,
-    passGroupsFingerprint: fingerprint,
-    ...(groupUpdatedAfter ? { passGroupUpdatedAfter: groupUpdatedAfter } : {}),
-  });
+  const inFlightCheckpoint = (): PassCheckpoint =>
+    ({
+      ...params.inFlightExtra,
+      type,
+      ...(checkpoint.lastSyncedAt
+        ? { lastSyncedAt: checkpoint.lastSyncedAt }
+        : {}),
+      passStartedAt,
+      passGroupsCompleted: completed,
+      passGroupsFingerprint: fingerprint,
+      ...(groupUpdatedAfter
+        ? { passGroupUpdatedAfter: groupUpdatedAfter }
+        : {}),
+    }) as PassCheckpoint;
 
   for (const [index, group] of groups.entries()) {
     if (index < resumeAfter) continue;
@@ -143,7 +160,11 @@ export async function* runGroupedPass<
   yield {
     documents: [],
     ...params.flush(),
-    checkpoint: { type, lastSyncedAt: passStartedAt },
+    checkpoint: {
+      ...params.closingExtra,
+      type,
+      lastSyncedAt: passStartedAt,
+    } as PassCheckpoint,
     hasMore: false,
   };
 }

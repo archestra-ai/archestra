@@ -4712,6 +4712,13 @@
       "when": 1796316468816,
       "tag": "0672_colossal_prism",
       "breakpoints": true
+    },
+    {
+      "idx": 673,
+      "version": "7",
+      "when": 1796347256593,
+      "tag": "0673_adorable_kronos",
+      "breakpoints": true
     }
   ]
 }

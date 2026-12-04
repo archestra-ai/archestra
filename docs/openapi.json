@@ -495440,6 +495440,27 @@
         "parameters": [
           {
             "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "query",
+            "name": "agentId",
+            "required": false,
+            "description": "Only yells raised by this agent; leaves consults out"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "query",
+            "name": "userId",
+            "required": false,
+            "description": "Only yells raised in this user's sessions; leaves consults out"
+          },
+          {
+            "schema": {
               "default": "all",
               "type": "string",
               "enum": [
@@ -495742,6 +495763,12 @@
                                   "callerId": {
                                     "type": "string"
                                   },
+                                  "agentId": {
+                                    "nullable": true,
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
                                   "sessionId": {
                                     "type": "string"
                                   },
@@ -495824,6 +495851,25 @@
                                     ],
                                     "additionalProperties": false
                                   },
+                                  "agent": {
+                                    "nullable": true,
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string",
+                                        "format": "uuid",
+                                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                      },
+                                      "name": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "name"
+                                    ],
+                                    "additionalProperties": false
+                                  },
                                   "callerApp": {
                                     "nullable": true,
                                     "type": "object",
@@ -495891,6 +495937,7 @@
                                   "id",
                                   "organizationId",
                                   "callerId",
+                                  "agentId",
                                   "sessionId",
                                   "toolCallId",
                                   "message",
@@ -495905,6 +495952,7 @@
                                   "resolvedBy",
                                   "hasArchive",
                                   "caller",
+                                  "agent",
                                   "callerApp",
                                   "conversation",
                                   "trace"
@@ -508553,6 +508601,25 @@
           {
             "schema": {
               "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "query",
+            "name": "agentId",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "query",
+            "name": "userId",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
               "maxLength": 200
             },
             "in": "query",
@@ -508607,6 +508674,12 @@
                           },
                           "callerId": {
                             "type": "string"
+                          },
+                          "agentId": {
+                            "nullable": true,
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                           },
                           "sessionId": {
                             "type": "string"
@@ -508690,6 +508763,25 @@
                             ],
                             "additionalProperties": false
                           },
+                          "agent": {
+                            "nullable": true,
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name"
+                            ],
+                            "additionalProperties": false
+                          },
                           "callerApp": {
                             "nullable": true,
                             "type": "object",
@@ -508757,6 +508849,7 @@
                           "id",
                           "organizationId",
                           "callerId",
+                          "agentId",
                           "sessionId",
                           "toolCallId",
                           "message",
@@ -508771,6 +508864,7 @@
                           "resolvedBy",
                           "hasArchive",
                           "caller",
+                          "agent",
                           "callerApp",
                           "conversation",
                           "trace"
@@ -509364,6 +509458,12 @@
                     "callerId": {
                       "type": "string"
                     },
+                    "agentId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
                     "sessionId": {
                       "type": "string"
                     },
@@ -509446,6 +509546,25 @@
                       ],
                       "additionalProperties": false
                     },
+                    "agent": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "additionalProperties": false
+                    },
                     "callerApp": {
                       "nullable": true,
                       "type": "object",
@@ -509513,6 +509632,7 @@
                     "id",
                     "organizationId",
                     "callerId",
+                    "agentId",
                     "sessionId",
                     "toolCallId",
                     "message",
@@ -509527,6 +509647,7 @@
                     "resolvedBy",
                     "hasArchive",
                     "caller",
+                    "agent",
                     "callerApp",
                     "conversation",
                     "trace"
@@ -509832,6 +509953,12 @@
                     "callerId": {
                       "type": "string"
                     },
+                    "agentId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
                     "sessionId": {
                       "type": "string"
                     },
@@ -509914,6 +510041,25 @@
                       ],
                       "additionalProperties": false
                     },
+                    "agent": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "additionalProperties": false
+                    },
                     "callerApp": {
                       "nullable": true,
                       "type": "object",
@@ -509981,6 +510127,7 @@
                     "id",
                     "organizationId",
                     "callerId",
+                    "agentId",
                     "sessionId",
                     "toolCallId",
                     "message",
@@ -509995,6 +510142,7 @@
                     "resolvedBy",
                     "hasArchive",
                     "caller",
+                    "agent",
                     "callerApp",
                     "conversation",
                     "trace"

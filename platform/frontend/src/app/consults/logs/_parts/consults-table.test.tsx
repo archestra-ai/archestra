@@ -158,6 +158,149 @@ it("asks for one kind of record when the type filter is set", async () => {
   expect(requests[0].searchParams.has("outcome")).toBe(false);
 });
 
+it("shows the agent that raised a yell and still renders older yells", async () => {
+  server.use(
+    http.get(eventsUrl, () =>
+      events(
+        {
+          ...YELL,
+          agentId: CONSULT.id,
+          agent: { id: CONSULT.id, name: "Review Assistant" },
+        },
+        YELL,
+      ),
+    ),
+  );
+  renderTable();
+  expect(await screen.findByText("· Review Assistant")).toBeInTheDocument();
+  expect(screen.getAllByText("Blocked reading the ledger")).toHaveLength(2);
+});
+
+it("sends agent and user filters from the URL and Clear removes both and the cursor", async () => {
+  vi.mocked(useSearchParams).mockReturnValue(
+    new URLSearchParams(
+      `type=yell&agentId=${CONSULT.id}&userId=u1&cursor=older&page=2`,
+    ) as unknown as ReturnType<typeof useSearchParams>,
+  );
+  server.use(
+    http.get(`${origin}/api/agents/options`, () =>
+      HttpResponse.json({
+        data: [],
+        pagination: { hasNext: false, nextCursor: null },
+      }),
+    ),
+    http.get(eventsUrl, ({ request }) => {
+      requests.push(new URL(request.url));
+      return events(YELL);
+    }),
+  );
+  renderTable();
+  await screen.findByText("Blocked reading the ledger");
+  expect(requests[0].searchParams.get("agentId")).toBe(CONSULT.id);
+  expect(requests[0].searchParams.get("userId")).toBe("u1");
+  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+  expect(push).toHaveBeenCalled();
+  const destination = new URL(push.mock.calls.at(-1)?.[0] ?? "", origin);
+  expect(destination.searchParams.has("agentId")).toBe(false);
+  expect(destination.searchParams.has("userId")).toBe(false);
+  expect(destination.searchParams.has("cursor")).toBe(false);
+});
+
+it.each(["agent", "mcp_gateway", "llm_proxy"])(
+  "can select a %s that raised yells",
+  async (agentType) => {
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams("type=yell") as unknown as ReturnType<
+        typeof useSearchParams
+      >,
+    );
+    server.use(
+      http.get(eventsUrl, () => events(YELL)),
+      http.get(`${origin}/api/agents/options/page`, ({ request }) => {
+        const url = new URL(request.url);
+        const allowedTypes = url.searchParams.getAll("agentTypes");
+        const included =
+          allowedTypes.length === 0 || allowedTypes.includes(agentType);
+        return HttpResponse.json({
+          data: included
+            ? [{ id: CONSULT.id, name: "Synthetic Reporter", agentType }]
+            : [],
+          pagination: { hasNext: false, nextCursor: null },
+        });
+      }),
+    );
+    renderTable();
+    await screen.findByText("Blocked reading the ledger");
+
+    fireEvent.click(screen.getByText("All Agents"));
+    fireEvent.click(
+      await screen.findByRole("option", { name: "Synthetic Reporter" }),
+    );
+
+    const destination = new URL(push.mock.calls.at(-1)?.[0] ?? "", origin);
+    expect(destination.searchParams.get("agentId")).toBe(CONSULT.id);
+  },
+);
+
+it.each(["not-a-uuid", "11111111-1111-4111-0111-111111111111"])(
+  "ignores invalid agent ID %s while keeping valid filters",
+  async (agentId) => {
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams(
+        `type=yell&agentId=${agentId}&userId=u1`,
+      ) as unknown as ReturnType<typeof useSearchParams>,
+    );
+    server.use(
+      http.get(eventsUrl, ({ request }) => {
+        const url = new URL(request.url);
+        requests.push(url);
+        if (url.searchParams.has("agentId")) {
+          return HttpResponse.json({}, { status: 400 });
+        }
+        return events(YELL);
+      }),
+    );
+    renderTable();
+
+    expect(
+      await screen.findByText("Blocked reading the ledger"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("All Agents")).toBeInTheDocument();
+    expect(requests[0].searchParams.has("agentId")).toBe(false);
+    expect(requests[0].searchParams.get("userId")).toBe("u1");
+  },
+);
+
+it("clears yell filters and the cursor when choosing a consult outcome", async () => {
+  vi.mocked(useSearchParams).mockReturnValue(
+    new URLSearchParams(
+      `agentId=${CONSULT.id}&userId=u1&yellStatus=unresolved&cursor=older`,
+    ) as unknown as ReturnType<typeof useSearchParams>,
+  );
+  server.use(
+    http.get(`${origin}/api/agents/options`, () =>
+      HttpResponse.json({
+        data: [],
+        pagination: { hasNext: false, nextCursor: null },
+      }),
+    ),
+  );
+  renderTable();
+  await screen.findByText("fetch");
+
+  fireEvent.click(
+    screen.getByRole("combobox", { name: "Filter by consult outcome" }),
+  );
+  fireEvent.click(await screen.findByRole("option", { name: "Answered" }));
+
+  const destination = new URL(push.mock.calls.at(-1)?.[0] ?? "", origin);
+  expect(destination.searchParams.get("outcome")).toBe("answered");
+  expect(destination.searchParams.has("agentId")).toBe(false);
+  expect(destination.searchParams.has("userId")).toBe(false);
+  expect(destination.searchParams.has("yellStatus")).toBe(false);
+  expect(destination.searchParams.has("cursor")).toBe(false);
+});
+
 it("shows a metadata-only consult without its withheld content", () => {
   const notStored = { __redacted: "log_content_policy" };
   render(
@@ -242,6 +385,8 @@ const YELL = {
   kind: "agent",
   count: 1,
   callerId: "user:u1",
+  agentId: null,
+  agent: null,
   caller: null,
   callerApp: null,
   sessionId: "user:u1|run-1",

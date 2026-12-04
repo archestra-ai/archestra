@@ -64,6 +64,17 @@ const QuerySchema = z
 
 const EventsQuerySchema = z
   .object({
+    agentId: z
+      .uuid()
+      .optional()
+      .describe("Only yells raised by this agent; leaves consults out"),
+    userId: z
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Only yells raised in this user's sessions; leaves consults out",
+      ),
     type: z
       .enum(["all", "consult", "yell"])
       .default("all")

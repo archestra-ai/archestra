@@ -2,17 +2,21 @@
 
 import { ArrowLeftRight, Layers, Megaphone } from "lucide-react";
 import { useCallback, useMemo } from "react";
+import { z } from "zod";
 import { useLogsHeaderAction } from "@/app/_parts/logs-section-layout";
 import { yellHref } from "@/app/openappa/_parts/yell-row";
+import { AgentSelector } from "@/components/agent-selector";
 import {
   CollectionFilters,
   FilterBar,
   FilterSelect,
+  filterControlClass,
 } from "@/components/filter-bar";
 import { QueryLoadError } from "@/components/query-load-error";
 import { SearchInput } from "@/components/search-input";
 import { TimeRangePicker } from "@/components/time-range-picker/time-range-picker";
 import { DataTable } from "@/components/ui/data-table";
+import { UserFilterSelect } from "@/components/user-client-filter-selects";
 import { DEFAULT_TABLE_LIMIT } from "@/consts";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useCursorPagination } from "@/lib/hooks/use-cursor-pagination";
@@ -68,8 +72,14 @@ export function ConsultsTable() {
   useLogsHeaderAction(timeRangePicker);
 
   const type = parseType(searchParams.get("type"));
+  const agentFilter = parseAgentId(searchParams.get("agentId"));
+  const userFilter = searchParams.get("userId") || ALL_VALUE;
   const filters: GuardrailEventFilters = {
     type: type === ALL_VALUE ? undefined : type,
+    agentId:
+      type !== "consult" && agentFilter !== ALL_VALUE ? agentFilter : undefined,
+    userId:
+      type !== "consult" && userFilter !== ALL_VALUE ? userFilter : undefined,
     search: searchParams.get("search") || undefined,
     // Each narrows the timeline to the kind it describes.
     outcome:
@@ -82,6 +92,9 @@ export function ConsultsTable() {
     to: dateTimePicker.endDateParam,
   };
   const { data: canResolve } = useHasPermissions({ guardrailsLog: ["read"] });
+  const { data: canSeeAllLogs } = useHasPermissions({
+    guardrailsLog: ["admin"],
+  });
   const resolve = useResolveOpenAppaYell();
 
   const {
@@ -138,6 +151,8 @@ export function ConsultsTable() {
       search: null,
       outcome: null,
       yellStatus: null,
+      agentId: null,
+      userId: null,
       startDate: null,
       endDate: null,
     });
@@ -174,7 +189,9 @@ export function ConsultsTable() {
                 type: value === ALL_VALUE ? null : value,
                 // A filter of the other kind would empty the list.
                 ...(value === "yell" ? { outcome: null } : {}),
-                ...(value === "consult" ? { yellStatus: null } : {}),
+                ...(value === "consult"
+                  ? { yellStatus: null, agentId: null, userId: null }
+                  : {}),
               });
             }}
             ariaLabel="Record type"
@@ -190,11 +207,47 @@ export function ConsultsTable() {
                 updateUrlParams({
                   outcome: value === ALL_VALUE ? null : value,
                   yellStatus: null,
+                  agentId: null,
+                  userId: null,
                 });
               }}
               placeholder="Filter by consult outcome"
               items={OUTCOME_OPTIONS}
               inactiveValue={ALL_VALUE}
+            />
+          )}
+          {type !== "consult" && (
+            <AgentSelector
+              mode="single"
+              flat
+              compactTrigger
+              remote={{ filters: { excludeBuiltIn: false } }}
+              value={agentFilter}
+              onValueChange={(value) =>
+                updateUrlParams({
+                  agentId: value === ALL_VALUE ? null : value,
+                  outcome: null,
+                })
+              }
+              sentinelOption={{ value: ALL_VALUE, label: "All Agents" }}
+              placeholder="Filter by Agent"
+              searchPlaceholder="Search agents…"
+              emptyMessage="No agents found."
+              className={filterControlClass({
+                active: agentFilter !== ALL_VALUE,
+              })}
+            />
+          )}
+          {type !== "consult" && canSeeAllLogs && (
+            <UserFilterSelect
+              value={userFilter}
+              onValueChange={(value) =>
+                updateUrlParams({
+                  userId: value === ALL_VALUE ? null : value,
+                  outcome: null,
+                })
+              }
+              source="members"
             />
           )}
           {type !== "consult" && (
@@ -312,6 +365,11 @@ const YELL_STATUS_OPTIONS = [
 
 function parseType(value: string | null) {
   return value === "consult" || value === "yell" ? value : ALL_VALUE;
+}
+
+function parseAgentId(value: string | null) {
+  const parsed = z.uuid().safeParse(value);
+  return parsed.success ? parsed.data : ALL_VALUE;
 }
 
 function parseYellStatus(value: string | null) {

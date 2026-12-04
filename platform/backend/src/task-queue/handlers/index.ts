@@ -1,4 +1,5 @@
 import { runBackfill } from "@/auto-routing/backfill";
+import { port } from "@/models/ports";
 import { openappaBatteriesService } from "@/openappa/batteries";
 import { threadStates } from "@/openappa/thread-state";
 import { deleteExpiredUnenforcedRecords } from "@/openappa/unenforced";
@@ -47,6 +48,9 @@ export function registerTaskHandlers(taskQueueService: TaskQueueService): void {
   taskQueueService.registerHandler(
     "jira_chatops_event",
     handleJiraChatOpsEvent,
+  );
+  taskQueueService.registerHandler("chatops_message_replay", async (payload) =>
+    (await port("chatOpsMessageReplay")).handleChatOpsMessageReplay(payload),
   );
   taskQueueService.registerHandler(
     "agent_run_attention_notice",

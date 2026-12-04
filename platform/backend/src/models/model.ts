@@ -2099,6 +2099,19 @@ function resolveSupportedEndpoints(
 }
 
 /**
+ * `reasoning_effort` levels of Foundry-hosted open models, keyed by backing
+ * model name, for models whose levels were checked against Foundry itself.
+ * Each family takes its own subset, so nothing here is inferred from a name
+ * prefix: DeepSeek-V4.1-Flash answers `medium` with `400 invalid_property_value`
+ * ("Allowed values are: none, low, high, max"), and older DeepSeek builds have
+ * not been checked.
+ */
+const AZURE_FOUNDRY_REASONING_EFFORTS = new Map<
+  string,
+  readonly ReasoningEffortLevel[]
+>([["deepseek-v4.1-flash", ["none", "low", "high", "max"]]]);
+
+/**
  * The `reasoning_effort` values a client can send for this model through
  * Archestra's OpenAI-compatible API. A provider-published list wins. Without
  * one:
@@ -2106,6 +2119,8 @@ function resolveSupportedEndpoints(
  * - OpenAI models, and Azure deployments of them by their backing model, get
  *   the `low`/`medium`/`high` range Archestra's OpenAI rule vouches for. The
  *   provider may accept more, but none of these is a level it would reject.
+ *   Azure deployments of the open models in `AZURE_FOUNDRY_REASONING_EFFORTS`
+ *   get the levels Foundry accepts for them.
  * - Gemini and Bedrock answer from the rule their Unified Model API
  *   translation enforces, so the list is exactly what that translation accepts.
  * - Anthropic and Cohere answer `[]`: their translation sends no reasoning
@@ -2129,6 +2144,10 @@ function resolveSupportedReasoningEfforts(
       break;
     case "azure": {
       const underlying = model.azureCapabilities?.underlyingModelName;
+      const foundryLevels = underlying
+        ? AZURE_FOUNDRY_REASONING_EFFORTS.get(underlying.toLowerCase())
+        : undefined;
+      if (foundryLevels) return [...foundryLevels];
       levels = commonRange(
         !!underlying &&
           isAzureOpenAiFirstPartyModelName(underlying) &&

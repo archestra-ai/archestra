@@ -9,6 +9,7 @@ import {
   JoinRoomBodySchema,
   ListRoomMessagesQuerySchema,
   PostRoomMessageBodySchema,
+  RoomDirectorySchema,
   RoomFileSchema,
   RoomListSchema,
   RoomMessagePageSchema,
@@ -83,7 +84,7 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
       ),
   );
 
-  // The two static paths are registered ahead of the `:roomId` routes they
+  // The static paths are registered ahead of the `:roomId` routes they
   // sit beside.
   fastify.post(
     "/api/rooms/join",
@@ -105,6 +106,22 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
           inviteCode: request.body.inviteCode,
         }),
       ),
+  );
+
+  fastify.get(
+    "/api/rooms/all",
+    {
+      schema: {
+        operationId: RouteId.GetAllRooms,
+        hide: true,
+        description:
+          "List every room of the organization, each with its invite code and the name of who made it",
+        tags: ["Rooms"],
+        response: constructResponseSchema(RoomDirectorySchema),
+      },
+    },
+    async (request, reply) =>
+      reply.send(await roomsService.listAll({ caller: callerOf(request) })),
   );
 
   fastify.get(

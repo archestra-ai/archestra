@@ -157,6 +157,7 @@ import { resolveAzureModelCapabilities } from "@/services/azure-model-capabiliti
 import {
   resolveAgentModelPool,
   resolveChatModelPool,
+  resolveConversationModelPool,
 } from "@/services/chat-model-pools";
 import { generateInContextSummary } from "@/services/context-compaction";
 import { conversationFilesService } from "@/services/conversation-files";
@@ -655,19 +656,12 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
 
       // Pool membership and ownership can change between turns. Re-anchor
       // before model/provider and attachment selection, never on the owner's
-      // stored personal credential. Only the current agent's configured pool
-      // inherits its shared-key access; other pools need the caller's own grant.
-      const poolAgent = conversation.modelPoolId
-        ? await AgentModel.findLlmSelectionFieldsById(conversation.agentId)
-        : null;
+      // stored personal credential.
       const poolSelection = conversation.modelPoolId
-        ? await (
-            conversation.modelPoolId === poolAgent?.modelPoolId
-              ? resolveAgentModelPool
-              : resolveChatModelPool
-          )({
+        ? await resolveConversationModelPool({
             organizationId,
             userId: user.id,
+            agentId: conversation.agentId,
             modelPoolId: conversation.modelPoolId,
           })
         : null;
@@ -4214,8 +4208,28 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // all (see the skip below). Inheriting it would turn a chat that used to
       // get an organization-default title into one that gets none, so leave
       // that conversation to the organization default.
-      const conversationModel = conversation.modelId
-        ? await ModelModel.findById(conversation.modelId)
+      //
+      // A chat on a model pool is titled through the pool, re-anchored like a
+      // turn, so a member that is down fails over here as it does for the
+      // chat's own turns. Titles are best effort: a pool out of the caller's
+      // reach leaves the title on the model the conversation stored.
+      const titlePool = conversation.modelPoolId
+        ? await resolveConversationModelPool({
+            organizationId,
+            userId: user.id,
+            agentId: conversation.agentId,
+            modelPoolId: conversation.modelPoolId,
+          }).catch((error: unknown) => {
+            logger.info(
+              { conversationId: id, error },
+              "Title generation: model pool unavailable, using the stored model",
+            );
+            return null;
+          })
+        : null;
+      const titleModelId = titlePool?.modelId ?? conversation.modelId;
+      const conversationModel = titleModelId
+        ? await ModelModel.findById(titleModelId)
         : null;
       // Media generation is an explicit user action. Never generate a second
       // image or speech clip merely to name the conversation.
@@ -4239,8 +4253,12 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
           conversationModel &&
           conversationModel.provider !== "microsoft-365-copilot"
             ? {
-                modelId: conversation.modelId,
-                agentLlmApiKeyId: conversation.agent?.llmApiKeyId ?? null,
+                modelId: titleModelId,
+                agentLlmApiKeyId:
+                  titlePool?.chatApiKeyId ??
+                  conversation.agent?.llmApiKeyId ??
+                  null,
+                modelPoolId: titlePool?.modelPoolId ?? null,
               }
             : null,
         organizationId,

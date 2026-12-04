@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { chatOpsRunRegistry } from "./chatops-run-registry";
 
 const SLACK_THREAD = {
@@ -150,5 +150,73 @@ describe("chatOpsRunRegistry supersede", () => {
 
     plain.unregister();
     followUp.unregister();
+  });
+});
+
+describe("chatOpsRunRegistry superseded runs", () => {
+  const THREAD = {
+    provider: "slack",
+    channelId: "C_BURST",
+    threadId: "1796310000.000100",
+  } as const;
+  const supersede = (sequence: number) => ({
+    supersede: { senderId: "u1", sequence },
+  });
+
+  test("the newer run learns the tools the older run started, across a chain", async () => {
+    const first = chatOpsRunRegistry.register(THREAD, supersede(1));
+    first.recordToolCall("steer_agent_run");
+    const second = chatOpsRunRegistry.register(THREAD, supersede(2));
+    second.recordToolCall("create_task");
+    second.recordToolCall("create_task");
+    const third = chatOpsRunRegistry.register(THREAD, supersede(3));
+
+    expect(first.signal.aborted).toBe(true);
+    expect(second.signal.aborted).toBe(true);
+    expect(third.signal.aborted).toBe(false);
+    expect(third.supersededRuns.flatMap((run) => run.toolNames).sort()).toEqual(
+      ["create_task", "steer_agent_run"],
+    );
+
+    first.unregister();
+    second.unregister();
+    third.unregister();
+  });
+
+  test("a superseded run reports settled only once it unregisters", async () => {
+    const older = chatOpsRunRegistry.register(THREAD, supersede(1));
+    const newer = chatOpsRunRegistry.register(THREAD, supersede(2));
+    let settled = false;
+    void Promise.all(newer.supersededRuns.map((run) => run.settled)).then(
+      () => {
+        settled = true;
+      },
+    );
+
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    older.unregister();
+    await vi.waitFor(() => expect(settled).toBe(true));
+
+    newer.unregister();
+  });
+
+  test("a stale message delivered after a newer run was superseded is aborted", () => {
+    const stale101 = chatOpsRunRegistry.register(THREAD, supersede(101));
+    const run102 = chatOpsRunRegistry.register(THREAD, supersede(102));
+    // 102 finished; 101 is still winding down when message 100 arrives late.
+    run102.unregister();
+    const late100 = chatOpsRunRegistry.register(THREAD, supersede(100));
+
+    expect(late100.signal.aborted).toBe(true);
+
+    stale101.unregister();
+    late100.unregister();
+  });
+
+  test("a run that superseded nothing has no superseded runs", () => {
+    const run = chatOpsRunRegistry.register(THREAD, supersede(1));
+    expect(run.supersededRuns).toEqual([]);
+    run.unregister();
   });
 });

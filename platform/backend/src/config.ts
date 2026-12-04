@@ -2904,6 +2904,14 @@ const config = {
       process.env.ARCHESTRA_AGENT_RUNTIME_DEFAULT_IDLE_TIMEOUT_MINUTES,
       60,
     ),
+    /**
+     * Continue a turn whose pod was lost (a node reclaimed or drained, an
+     * eviction) with a new turn in the same workspace, instead of leaving the
+     * run failed until someone continues it. See `auto-continue.ts`.
+     */
+    autoContinueInterruptedTurns:
+      process.env.ARCHESTRA_AGENT_RUNTIME_AUTO_CONTINUE_INTERRUPTED_TURNS ===
+      "true",
     // `workspaceStorageSize` (the quantity a volume claim takes) and
     // `workspaceStorageGiB` (the same size in GiB, which runs and the tier
     // settings are told): the volume of a run whose tier sets none.

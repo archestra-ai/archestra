@@ -48,6 +48,10 @@ import type {
 import { type AgentRunLimits, ApiError, OWN_ACCOUNT_ONLY } from "@/types";
 import { trackBackgroundWork } from "@/utils/background-work";
 import {
+  continueInterruptedTurn,
+  continuesAfterInterruption,
+} from "./auto-continue";
+import {
   prepareAgentRuntimeBackendDriver,
   resolveAgentRuntimeBackendDriver,
 } from "./backends";
@@ -662,6 +666,13 @@ export async function runTaskInAgentRuntime(params: {
         failure: error,
         abortSignal: params.abortSignal,
       });
+      trackBackgroundWork(
+        continueInterruptedTurn({
+          taskId: params.taskId,
+          failure: error,
+          abortSignal: params.abortSignal,
+        }),
+      );
       throw error;
     }
   }
@@ -776,6 +787,9 @@ export async function runTaskInAgentRuntime(params: {
   let lastError: unknown;
   let hasPriorAttempt = false;
   let anySessionLaunched = false;
+  // A lost pod is continued in its workspace (auto-continue.ts), which a
+  // start-over retry or a failover to another Agent would throw away.
+  let interrupted = false;
 
   while (currentCandidate) {
     const candidateAgentId = currentCandidate.agentId;
@@ -864,6 +878,11 @@ export async function runTaskInAgentRuntime(params: {
 
         const classified = classifyAgentRunFailure(error);
 
+        if (continuesAfterInterruption(error)) {
+          interrupted = true;
+          break;
+        }
+
         // Automatic OOM tier escalation on the same subagent up to its maxTier.
         if (classified?.code === "pod.oom_killed") {
           const escalatedLimits = await resolveNextOomEscalationLimits();
@@ -884,7 +903,7 @@ export async function runTaskInAgentRuntime(params: {
       }
     }
 
-    if (params.abortSignal?.aborted) {
+    if (params.abortSignal?.aborted || interrupted) {
       break;
     }
     const nextCandidate = await peekNextFallbackCandidate();
@@ -916,6 +935,14 @@ export async function runTaskInAgentRuntime(params: {
     failure: lastError,
     abortSignal: params.abortSignal,
   });
+  if (interrupted)
+    trackBackgroundWork(
+      continueInterruptedTurn({
+        taskId: params.taskId,
+        failure: lastError,
+        abortSignal: params.abortSignal,
+      }),
+    );
   throw lastError;
 }
 
@@ -941,6 +968,13 @@ export async function resumeAgentRun(params: {
       failure: error,
       abortSignal: params.abortSignal,
     });
+    trackBackgroundWork(
+      continueInterruptedTurn({
+        taskId: params.session.taskId,
+        failure: error,
+        abortSignal: params.abortSignal,
+      }),
+    );
     throw error;
   }
 }

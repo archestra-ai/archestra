@@ -118,6 +118,11 @@ function RoomCard({ room }: { room: Room }) {
       <CardHeader>
         <CardTitle>{room.name}</CardTitle>
         {room.topic ? <CardDescription>{room.topic}</CardDescription> : null}
+        {room.createdByName ? (
+          <div className="text-xs text-muted-foreground">
+            Made by {room.createdByName}
+          </div>
+        ) : null}
       </CardHeader>
       <CardContent className="flex flex-wrap gap-2">
         <Button variant="outline" size="sm" onClick={() => setShown("once")}>

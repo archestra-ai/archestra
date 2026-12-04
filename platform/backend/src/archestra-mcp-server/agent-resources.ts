@@ -40,6 +40,7 @@ import {
   assertAgentModelSelectionAvailable,
   assertAgentRuntimeModelCompatibility,
   assertCanBindRuntimeCredentials,
+  assertCanEmailOrganizationCredentials,
   requireAgentRuntimePermission,
 } from "@/services/agent-runtime/agent-config-validation";
 import {
@@ -912,7 +913,15 @@ async function resolveRuntimeAndModelForWrite(params: {
   runtimeInput: AgentRuntimeToolInput | null | undefined;
   llmApiKeyId: string | null | undefined;
   modelId: string | null | undefined;
-  existing: Pick<Agent, "runtime" | "llmApiKeyId" | "modelId"> | null;
+  existing: Pick<
+    Agent,
+    | "runtime"
+    | "llmApiKeyId"
+    | "modelId"
+    | "incomingEmailEnabled"
+    | "incomingEmailSecurityMode"
+    | "incomingEmailAllowedDomain"
+  > | null;
 }): Promise<Partial<Pick<Agent, "runtime" | "llmApiKeyId" | "modelId">>> {
   const { context, runtimeInput, llmApiKeyId, modelId, existing } = params;
   const touchesModel = llmApiKeyId !== undefined || modelId !== undefined;
@@ -957,6 +966,12 @@ async function resolveRuntimeAndModelForWrite(params: {
     userId: context.userId,
     previous: existing?.runtime,
     next: runtime,
+  });
+  await assertCanEmailOrganizationCredentials({
+    organizationId: context.organizationId,
+    userId: context.userId,
+    previous: existing,
+    change: { runtime },
   });
 
   // A model alone, on a runtime that fixes its agents' connection, runs on

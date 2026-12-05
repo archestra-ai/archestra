@@ -63,7 +63,7 @@ Replace the key without downtime: every replica learns the new key before any re
 - The background sweep is not enough on its own. It can mark itself complete while a pod that has not restarted still writes with the old key, and those rows would become unreadable once the old key is gone.
 - During the swap rollout, workers that have not restarted yet can move some rows back to the old key. This is harmless, and it is why the sweep runs only after the rollout finishes.
 - The database cannot show which key a row uses. The second sweep run is the check.
-- The sweep covers the database only. Logs that the [log archive](/docs/insights/logs#archive-old-logs) moved to a bucket stay encrypted with the key that was active when they were archived. Removing that key makes them unreadable; keep it in `ARCHESTRA_CONTENT_ENCRYPTION_SECRET_PREVIOUS` for as long as you want to open them.
+- The sweep skips [archived logs](/docs/insights/logs#archive-old-logs). Keep their key in `ARCHESTRA_CONTENT_ENCRYPTION_SECRET_PREVIOUS` to keep opening them.
 
 ### Roll Back a Rotation
 

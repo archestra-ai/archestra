@@ -51,6 +51,9 @@ step "apt packages"
 # Tilt's MCP port-forward loop. socat: the kind bridge below. zsh: the
 # agent-connection-setup tests run the zsh startup wrapper.
 packages="build-essential pkg-config cmake clang lld llvm libssl-dev lsof xz-utils python3 socat zsh jq"
+# What Playwright's Chromium links against, for the frontend integration
+# tests: `playwright install chromium` downloads the browser but not these.
+packages="$packages libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 libcups2t64 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 libxkbcommon0 libpango-1.0-0 libcairo2"
 # shellcheck disable=SC2086
 if ! dpkg -s $packages >/dev/null 2>&1; then
   export DEBIAN_FRONTEND=noninteractive

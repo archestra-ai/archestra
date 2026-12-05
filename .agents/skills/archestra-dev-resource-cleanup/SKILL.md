@@ -30,8 +30,8 @@ What was set up for the work counts whether this session or an earlier one
 created it, or the user created the worktree for the task:
 
 1. **Dev stack.** In the worktree's `platform/`: `pnpm dev:stack:down` for a
-   parallel stack on the Mac. With the dev VM (`ARCHESTRA_DEV_MODE=2`), the
-   stack goes with the worktree in step 4; see `archestra-dev-vm`.
+   parallel stack on the Mac. With zona (`IS_ZONA_USED=1`, see `zona/`),
+   `zona tilt stop` in the worktree instead; the rest goes in step 4.
 2. **Worktree.** Check `git status` in it first. Uncommitted or unpushed work
    that is not in the merged PR stops the teardown: report it instead. Then
    `git worktree remove ../<folder>` from another checkout. For the main
@@ -39,16 +39,15 @@ created it, or the user created the worktree for the task:
 3. **Local branch.** `git branch -d <branch>`. After a squash merge `-d`
    refuses; use `-D` only once GitHub shows the PR merged and the local branch
    has no commits beyond the PR head. Leave the remote branch alone.
-4. **Dev VM slot.** Run `platform/scripts/dev-vm-sync.py status`, then
-   `platform/scripts/dev-vm-sync.py prune`. `prune` removes only stacks whose
-   checkout or sync no longer exists, so other checkouts' leftovers it finds
-   are garbage too: run it and list them in your report. For the main
-   checkout, follow "Cleaning up a stack in a checkout you keep" in
-   `archestra-dev-vm` instead.
+4. **zona.** After removing the worktree, run `zona status`, then
+   `zona cleanup`. `cleanup` handles only worktrees whose Mac folder is gone,
+   so other checkouts' leftovers it finds are garbage too: run it and list
+   them in your report. For the main checkout, keep its zona worktree: only
+   `zona tilt stop`.
 
 Leave everything else: worktrees, branches and stacks of other work or that
 other sessions use, and any stack whose Tilt is running for another checkout.
-If you started the dev VM for this work, stop it
-(`platform/scripts/dev-vm.sh stop`) only when no other checkout's Tilt runs in
-it; otherwise leave it running and say so. Report what you removed and what
+If you started the zona VM for this work, stop it (`zona vm stop`) only when
+no other worktree runs anything in it (`zona status`); otherwise leave it
+running and say so. Report what you removed and what
 you kept.

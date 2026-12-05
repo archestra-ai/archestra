@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""A stand-in for the GCE metadata server, in the dev VM.
+"""A stand-in for the GCE metadata server, in the zona VM.
 
 Google's client libraries look for credentials in Application Default
 Credentials, and the last place they look is the metadata server a Google
-Cloud VM has. The dev VM has no credentials of its own, so this answers in its
-place with an access token the Mac put in TOKEN_FILE (`dev-vm-sync.py
-vertex`): a one-hour token of the dev-vm-vertex service account, which can
-call Vertex AI models and nothing else. A process finds it through
-GCE_METADATA_HOST=127.0.0.1:8970 (platform/.env).
+Cloud VM has. The zona VM has no credentials of its own, so this answers in
+its place with an access token the Mac put in TOKEN_FILE
+(platform/scripts/zona-vertex.py): a one-hour token of the dev-vm-vertex
+service account, which can call Vertex AI models and nothing else. A process
+finds it through GCE_METADATA_HOST=127.0.0.1:8970 (platform/.env). One serves
+the whole VM; zona doesn't forward port 8970, so it is not on the Mac.
 
 It answers only what the libraries ask: that a metadata server is there, the
 project, the account, and its token. Listens on 127.0.0.1 only.
@@ -20,7 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PORT = 8970
 TOKEN_FILE = os.path.expanduser("~/.archestra-gcp/token.json")
 BASE = "/computeMetadata/v1/"
-NO_TOKEN = "no current Vertex AI token: run `scripts/dev-vm-sync.py vertex` on the Mac\n"
+NO_TOKEN = "no current Vertex AI token: run `platform/scripts/zona-vertex.py` on the Mac\n"
 
 
 def current_token():

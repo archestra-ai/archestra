@@ -617793,7 +617793,7 @@
         "tags": [
           "Identity Providers"
         ],
-        "description": "Create a new identity provider (secrets redacted)\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`identityProvider:create`](/docs/reference/permissions#identityProvider:create): Set up new identity providers, which decide who signs in as each member",
+        "description": "Create a new identity provider (secrets redacted)\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`identityProvider:create`](/docs/reference/permissions#identityProvider:create): Set up new identity providers, which can decide who signs in as each member",
         "requestBody": {
           "required": true,
           "content": {
@@ -620851,7 +620851,7 @@
         "tags": [
           "Identity Providers"
         ],
-        "description": "Update identity provider (secrets redacted)\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`identityProvider:update`](/docs/reference/permissions#identityProvider:update): Modify identity provider settings, including who signs in as each member and with what role",
+        "description": "Update identity provider (secrets redacted)\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`identityProvider:update`](/docs/reference/permissions#identityProvider:update): Modify identity provider settings, which can decide who signs in as each member and with what role",
         "requestBody": {
           "required": true,
           "content": {

@@ -355,7 +355,7 @@ export const fixedRoleGroups: FixedRoleGroup[] = [
     role(
       "identity-providers:writer",
       "Identity Provider Writer",
-      "Set up, edit, and remove identity providers, which decide who signs in as each member",
+      "Set up, edit, and remove identity providers, which can decide who signs in as each member",
       { identityProvider: ["read", "create", "update", "delete"] },
     ),
   ]),

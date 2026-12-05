@@ -64,7 +64,7 @@ function generatePredefinedRolesSections(): string {
         "`identityProvider:create`, and `identityProvider:update`. It manages users, roles, settings, and " +
         "resources, but sees only its own logs, Guardrails records, client " +
         "connections, and audit records and cannot sign in as another member " +
-        "or change how members sign in. " +
+        "or set up or edit identity providers. " +
         "Because of " +
         "[No Privilege Escalation](/docs/admin/access-control#no-privilege-escalation), " +
         "it cannot grant a role that holds the withheld permissions.\n";

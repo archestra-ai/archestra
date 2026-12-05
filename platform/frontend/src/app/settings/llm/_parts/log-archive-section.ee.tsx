@@ -3,20 +3,12 @@
 "use client";
 
 import { DocsPage, getDocsUrl } from "@archestra/shared";
-import { Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { BlobProviderDialog } from "@/app/settings/blob-providers/_parts/blob-provider-dialog";
+import { BlobProviderSelect } from "@/components/blob-provider-select";
 import Link from "@/components/link";
 import { WithPermissions } from "@/components/roles/with-permissions";
 import { SettingsSaveBar } from "@/components/settings/settings-block";
-import { PermissionButton } from "@/components/ui/permission-button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { useBlobProviders } from "@/lib/blob-provider.query";
 import { useLogArchive, useUpdateLogArchive } from "@/lib/log-archive.query";
 
@@ -55,68 +47,49 @@ export function LogArchiveSection() {
         <h2 id="log-archive-title" className="text-sm font-medium leading-5">
           Archive old logs
         </h2>
-        <p
-          id="log-archive-description"
-          className="text-sm leading-5 text-muted-foreground"
-        >
-          {afterDays > 0 ? (
-            <>
-              Move the prompts, responses and tool results of LLM and MCP logs
-              older than <strong>{afterDays} days</strong> to your own bucket,
-              out of the database. The rows stay in Logs with their model,
-              tokens and cost; opening one loads its content back.
-            </>
-          ) : (
-            <>
-              Off for this deployment. To move the content of old LLM and MCP
-              logs to your own bucket, set{" "}
-              <code>ARCHESTRA_LOG_ARCHIVE_AFTER_DAYS</code>, then pick a blob
-              provider here.
-            </>
-          )}{" "}
-          <Link href={DOCS_URL} target="_blank" className="underline">
-            Learn more
-          </Link>
-        </p>
-        <WithPermissions
-          permissions={{ organizationSettings: ["update"] }}
-          noPermissionHandle="tooltip"
-        >
-          {({ hasPermission }) => (
-            <div className="flex flex-wrap items-center gap-2">
-              <Select
+        <div className="flex items-center justify-between gap-4">
+          <p
+            id="log-archive-description"
+            className="text-sm leading-5 text-muted-foreground"
+          >
+            {afterDays > 0 ? (
+              <>
+                Move the prompts, responses and tool results of LLM and MCP logs
+                older than <strong>{afterDays} days</strong> to your own bucket,
+                out of the database. The rows stay in Logs with their model,
+                tokens and cost; opening one loads its content back.
+              </>
+            ) : (
+              <>
+                Off for this deployment. To move the content of old LLM and MCP
+                logs to your own bucket, set{" "}
+                <code>ARCHESTRA_LOG_ARCHIVE_AFTER_DAYS</code>, then pick a blob
+                provider here.
+              </>
+            )}{" "}
+            <Link href={DOCS_URL} target="_blank" className="underline">
+              Learn more
+            </Link>
+          </p>
+          <WithPermissions
+            permissions={{ organizationSettings: ["update"] }}
+            noPermissionHandle="tooltip"
+          >
+            {({ hasPermission }) => (
+              <BlobProviderSelect
+                className="w-64 shrink-0"
+                ariaLabel="Blob provider for archived logs"
+                aria-describedby="log-archive-description"
+                providers={providers}
                 value={selected}
                 onValueChange={setSelected}
+                onAddProvider={() => setAddOpen(true)}
+                noneOption={{ value: NONE, label: "Don't archive" }}
                 disabled={update.isPending || !hasPermission}
-              >
-                <SelectTrigger
-                  className="w-72"
-                  aria-label="Blob provider for archived logs"
-                  aria-describedby="log-archive-description"
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={NONE}>Don't archive</SelectItem>
-                  {providers.map((provider) => (
-                    <SelectItem key={provider.id} value={provider.id}>
-                      {provider.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <PermissionButton
-                permissions={{ organizationSettings: ["update"] }}
-                variant="outline"
-                size="sm"
-                onClick={() => setAddOpen(true)}
-              >
-                <Plus className="h-4 w-4" />
-                Add blob provider
-              </PermissionButton>
-            </div>
-          )}
-        </WithPermissions>
+              />
+            )}
+          </WithPermissions>
+        </div>
         <ArchiveStatus
           lastRunAt={status?.lastRunAt ?? null}
           lastRunStatus={status?.lastRunStatus ?? null}

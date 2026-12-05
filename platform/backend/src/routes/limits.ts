@@ -298,6 +298,7 @@ const limitsRoutes: FastifyPluginAsyncZod = async (fastify) => {
           (limit.entityType === "team" && teamIds.includes(limit.entityId)));
       const outcome = await runBulk({
         ids: request.body.ids,
+        uuidIds: true,
         logLabel: "limits bulk delete",
         notFoundMessage: "Limit not found",
         unexpectedMessage: "Could not delete this limit",

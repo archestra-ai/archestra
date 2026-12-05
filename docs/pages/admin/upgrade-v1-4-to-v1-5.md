@@ -42,6 +42,13 @@ Usage and client activity:
 - The **Client connections** log and its `/api/connected-clients/log` endpoint are removed. Connects and disconnects are in the audit log.
 - The `llmCost` permission is now [`usage`](/docs/reference/permissions#usage:read). Custom roles are updated for you; update automation that names `llmCost`.
 
+## Identity Providers
+
+Platform Admin can no longer set up or edit identity providers, or grant a role that can. It can still view and delete them.
+
+- **If a Platform Admin manages your identity providers:** before you upgrade, have an Admin take that over, or have an Admin assign that person the **Identity Provider Writer** role.
+- **If members sign in only through SSO:** before you upgrade, check that someone with the Admin role can sign in. After the upgrade only an Admin, or a role an Admin granted, can repair a provider.
+
 ## Guardrails
 
 If you use Guardrails on v1.4.18 or later with Break the glass settings:

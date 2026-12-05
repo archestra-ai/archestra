@@ -13,6 +13,7 @@ import {
   requiredPagePermissionsMap,
   withDerivedPermissions,
 } from "./access-control";
+import { getFixedRole } from "./fixed-roles";
 import {
   type Action,
   internalResources,
@@ -450,17 +451,23 @@ describe("own-vs-all log split (Read and Admin role actions)", () => {
 });
 
 describe("platform_admin predefined role", () => {
-  test("withholds impersonation and organization-wide diagnostics", () => {
+  test("withholds impersonation, sign-in setup and organization-wide diagnostics", () => {
     const p = predefinedPermissionsMap.platform_admin;
     expect(p.log).toEqual(["read"]);
     expect(p.auditLog).toEqual(["read"]);
     expect(p.guardrailsLog).toEqual(["read"]);
     expect(p.member).not.toContain("impersonate");
+    expect(p.identityProvider).toEqual(["read", "delete"]);
     // …and is otherwise the full admin set.
+    const narrowed = [
+      "log",
+      "auditLog",
+      "guardrailsLog",
+      "member",
+      "identityProvider",
+    ];
     for (const [resource, actions] of Object.entries(allAvailableActions)) {
-      if (["log", "auditLog", "guardrailsLog", "member"].includes(resource)) {
-        continue;
-      }
+      if (narrowed.includes(resource)) continue;
       expect(p[resource as keyof typeof p]).toEqual(actions);
     }
   });
@@ -473,8 +480,16 @@ describe("platform_admin predefined role", () => {
         "log:admin",
         "auditLog:admin",
         "guardrailsLog:admin",
+        "identityProvider:create",
+        "identityProvider:update",
       ]),
     );
+    expect(
+      findUngrantablePermissions(
+        p,
+        getFixedRole("fixed:identity-providers:writer")?.permission ?? {},
+      ),
+    ).toEqual(["identityProvider:create", "identityProvider:update"]);
     // …while granting its own role or member stays possible.
     expect(findUngrantablePermissions(p, p)).toEqual([]);
     expect(findUngrantablePermissions(p, memberPermissions)).toEqual([]);

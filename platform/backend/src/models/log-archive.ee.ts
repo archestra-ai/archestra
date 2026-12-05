@@ -317,9 +317,9 @@ class LogArchiveModel {
                'agentId', ${t.profileId},
                'userId', ${t.userId},
                'serviceAccountId', ${t.serviceAccountId},
-               'externalAgentId', ${t.externalAgentId},
                'runId', ${t.runId},
-               'sessionId', ${t.sessionId},
+               -- OpenAI's "user" field names the caller's end user.
+               'sessionId', CASE WHEN ${t.sessionSource} = 'openai_user' THEN NULL ELSE ${t.sessionId} END,
                'sessionSource', ${t.sessionSource},
                'source', ${t.source},
                'provider', ${t.type},

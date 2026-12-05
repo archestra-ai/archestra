@@ -161,7 +161,6 @@ describe("log archive", () => {
         agentId: agent.id,
         userId: null,
         serviceAccountId: null,
-        externalAgentId: before?.externalAgentId ?? null,
         runId: null,
         sessionId: before?.sessionId ?? null,
         sessionSource: before?.sessionSource ?? null,
@@ -190,6 +189,40 @@ describe("log archive", () => {
         lastRunError: null,
         archived: { interactions: 1, mcpToolCalls: 0 },
       });
+    });
+
+    test("a file names people and agents only by internal ID", async ({
+      makeOrganization,
+      makeAgent,
+      makeInteraction,
+    }) => {
+      const org = await makeOrganization();
+      const agent = await makeAgent({ organizationId: org.id });
+      const row = await makeInteraction(agent.id, { createdAt: OLD() });
+      // OpenAI's "user" field carries the caller's end user, e.g. an email.
+      await db
+        .update(schema.interactionsTable)
+        .set({
+          sessionId: "jane@example.com",
+          sessionSource: "openai_user",
+          externalAgentId: "janes-laptop",
+        })
+        .where(eq(schema.interactionsTable.id, row.id));
+      await useArchive(org.id);
+
+      await runLogArchive();
+
+      const [key] = s3.keys();
+      const object = JSON.parse(
+        gunzipSync(s3.readBytes(key) ?? Buffer.alloc(0)).toString(),
+      );
+      expect(object.metadata).toMatchObject({
+        agentId: agent.id,
+        sessionId: null,
+        sessionSource: "openai_user",
+      });
+      expect(object.metadata).not.toHaveProperty("externalAgentId");
+      expect(JSON.stringify(object.metadata)).not.toMatch(/jane/);
     });
 
     test("a second run leaves archived rows alone", async ({

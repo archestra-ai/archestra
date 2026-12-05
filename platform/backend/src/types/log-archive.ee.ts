@@ -55,14 +55,16 @@ export type LogArchiveStatus = z.infer<typeof LogArchiveStatusSchema>;
 /**
  * A snapshot of the row's metadata when it was archived, in plain text
  * (only the content is encrypted), so the bucket can be queried on its own:
- * who, which agent and model, tokens and cost, without the database.
+ * which agent and model, tokens and cost, without the database. People and
+ * agents appear only as Archestra's internal IDs, never as a name or other
+ * identifier a client sent: no external agent ID, and no session ID taken
+ * from OpenAI's `user` field, which names the caller's end user.
  */
 export const ArchivedInteractionMetadataSchema = z.object({
   organizationId: z.string(),
   agentId: z.string().nullable(),
   userId: z.string().nullable(),
   serviceAccountId: z.string().nullable(),
-  externalAgentId: z.string().nullable(),
   runId: z.string().nullable(),
   sessionId: z.string().nullable(),
   sessionSource: z.string().nullable(),

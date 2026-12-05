@@ -86,7 +86,7 @@ Sharing an agent or a gateway with someone does not let them read its logs.
 
 ## Delete Old Logs
 
-Logs stay forever by default. To delete old records automatically, set a retention window. See [Data Retention](/docs/admin/deployment/configuration#data-retention). To keep logs but take their content out of the database, [archive them](#archive-old-logs) instead.
+Logs stay forever by default. Old logs can be deleted or [archived](#archive-old-logs), not both: to delete old records automatically, set a retention window (see [Data Retention](/docs/admin/deployment/configuration#data-retention)); to keep them but take their content out of the database, archive them. The backend refuses to start with both set.
 
 :::enterprise-only retention windows, which delete old logs automatically:::
 

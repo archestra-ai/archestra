@@ -55,8 +55,11 @@ export function assertRetentionConfigLicensed(): void {
 
 /**
  * The archive age must leave the content that live features still read in
- * Postgres, and must come before retention: a row deleted first is never
- * archived.
+ * Postgres. The archive and LLM/MCP log retention are two answers to the same
+ * question, what happens to old logs: keep them in a bucket, or delete them.
+ * Set together, one quietly undoes the other (retention deletes rows the
+ * archive kept, or leaves their files behind in the bucket), so they are
+ * refused together.
  */
 function assertLogArchiveWindow(params: {
   archiveDays: number;
@@ -76,10 +79,11 @@ function assertLogArchiveWindow(params: {
     ["ARCHESTRA_LLM_LOGS_RETENTION_DAYS", llmLogsDays],
     ["ARCHESTRA_MCP_LOGS_RETENTION_DAYS", mcpLogsDays],
   ] as const) {
-    if (retentionDays > 0 && archiveDays >= retentionDays) {
+    if (retentionDays > 0) {
       throw new Error(
-        `ARCHESTRA_LOG_ARCHIVE_AFTER_DAYS (${archiveDays}) must be shorter than ` +
-          `${name} (${retentionDays}): logs are deleted before they would be archived.`,
+        `ARCHESTRA_LOG_ARCHIVE_AFTER_DAYS and ${name} can't both be set: ` +
+          "archive old logs to a bucket, or delete them, not both. To delete " +
+          "archived logs after a while, add a lifecycle rule to the bucket.",
       );
     }
   }

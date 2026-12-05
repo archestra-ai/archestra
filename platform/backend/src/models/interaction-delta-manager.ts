@@ -1,11 +1,16 @@
 import { createHash } from "node:crypto";
 import { getHeapStatistics } from "node:v8";
-import { isClaudeSessionSource, TimeInMs } from "@archestra/shared";
+import {
+  isClaudeSessionSource,
+  isLogArchived,
+  TimeInMs,
+} from "@archestra/shared";
 import { and, desc, eq, lt, sql } from "drizzle-orm";
 import { LRUCacheManager } from "@/cache-manager";
 import { readInteractionRow } from "@/content-encryption/audit-rows";
 import db, { schema } from "@/database";
 import type { InsertInteraction } from "@/types";
+import { port } from "./ports";
 
 /**
  * Delta-encoding for Claude Code / Claude Desktop LLM-proxy interactions.
@@ -347,8 +352,17 @@ class InteractionDeltaManager {
     });
   }
 
-  /** Reconstruct the full request/processedRequest for a single interaction row. */
-  static async reconstructRow(row: ReconstructableRow): Promise<FullRequest> {
+  /**
+   * Reconstruct the full request/processedRequest for a single interaction row.
+   * `archivedReadErrors` is what an archived ancestor whose object can't be
+   * read right now does: "throw" for a reader who opened this one row (they
+   * get the provider's error) and for the log archive (it must not archive
+   * an incomplete request); "flag" returns the ancestor's marker instead.
+   */
+  static async reconstructRow(
+    row: ReconstructableRow,
+    archivedReadErrors: "throw" | "flag",
+  ): Promise<FullRequest> {
     if (row.threadId === null) {
       // Legacy / non-delta row stores full request already.
       return { request: row.request, processedRequest: row.processedRequest };
@@ -357,7 +371,10 @@ class InteractionDeltaManager {
     if (cached) {
       return cached;
     }
-    const map = await InteractionDeltaManager.loadChain([row.id]);
+    const map = await InteractionDeltaManager.loadChain(
+      [row.id],
+      archivedReadErrors,
+    );
     return (
       InteractionDeltaManager.foldFor(row.id, map) ?? {
         request: row.request,
@@ -393,7 +410,9 @@ class InteractionDeltaManager {
     }
 
     if (needLoad.length > 0) {
-      const map = await InteractionDeltaManager.loadChain(needLoad);
+      // A page of logs: one unreadable archived ancestor marks its rows
+      // rather than failing the page.
+      const map = await InteractionDeltaManager.loadChain(needLoad, "flag");
       for (const id of needLoad) {
         const folded = InteractionDeltaManager.foldFor(id, map);
         if (folded) {
@@ -616,13 +635,17 @@ class InteractionDeltaManager {
   ): Promise<FullRequest | null> {
     const cached = InteractionDeltaManager.reconstructCache.get(id);
     if (cached) return cached;
-    const map = await InteractionDeltaManager.loadChain([id]);
+    // The proxy's write path: an archived parent that can't be read must not
+    // fail the request. Its marker has no messages, so the new row stores its
+    // whole conversation.
+    const map = await InteractionDeltaManager.loadChain([id], "flag");
     return InteractionDeltaManager.foldFor(id, map);
   }
 
   /** Load each seed row plus all of its ancestors (deduped) in one query. */
   private static async loadChain(
     seedIds: string[],
+    archivedReadErrors: "throw" | "flag",
   ): Promise<Map<string, ChainRow>> {
     const seedList = sql.join(
       seedIds.map((id) => sql`${id}::uuid`),
@@ -675,6 +698,20 @@ class InteractionDeltaManager {
         processedRequest: row.processed_request,
       });
     }
+    // The log archive stores each row's full request, so an archived
+    // ancestor is loaded back and folds as a head (its thread_id was cleared
+    // with it). A child normally outlives none of its ancestors' archiving,
+    // but one written against a parent the archive cleared a moment later
+    // (a resumed old session) still reads back whole.
+    const archived = [...map.values()].filter((row) =>
+      isLogArchived(row.request),
+    );
+    if (archived.length > 0) {
+      const archive = await port("archivedLogContent");
+      await archive.loadArchivedInteractionContent(archived, {
+        readErrors: archivedReadErrors,
+      });
+    }
     return map;
   }
 
@@ -700,10 +737,21 @@ class InteractionDeltaManager {
     let cursor: ChainRow | undefined = target;
     while (cursor) {
       chain.push(cursor);
-      if (cursor.parentId === null) break;
+      // An ancestor without a thread holds its whole request: an archived one.
+      if (cursor.parentId === null || cursor.threadId === null) break;
       cursor = map.get(cursor.parentId);
     }
     chain.reverse();
+
+    // An archived ancestor whose object couldn't be loaded is still its
+    // marker. Folding onto it would drop every message it held and return a
+    // shortened conversation as if it were whole; return the marker, which
+    // says the content is unavailable, instead. Not cached: the next read may
+    // load it.
+    const head = chain[0];
+    if (head !== target && isLogArchived(head.request)) {
+      return { request: head.request, processedRequest: null };
+    }
 
     // The fold result, held locally rather than read back out of the cache. The
     // cache is byte-bounded, so writing an entry does not guarantee it is still

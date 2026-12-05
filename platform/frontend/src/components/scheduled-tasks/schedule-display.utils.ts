@@ -2,7 +2,7 @@ import { Cron } from "croner";
 import type { ScheduleTrigger } from "@/lib/schedule-trigger.query";
 
 export function nextScheduleDate(schedule: ScheduleTrigger, now = new Date()) {
-  if (!schedule.enabled) return null;
+  if (isManualSchedule(schedule)) return null;
   try {
     return new Cron(schedule.cronExpression, {
       timezone: schedule.timezone,
@@ -22,8 +22,19 @@ export function scheduleDateTime(date: Date | string, timezone: string) {
   }).format(new Date(date));
 }
 
+/**
+ * The schedule editor saves "Manual" as a disabled schedule, so a disabled
+ * schedule has no cadence: its stored cron expression is only a leftover.
+ */
+export function isManualSchedule(schedule: Pick<ScheduleTrigger, "enabled">) {
+  return !schedule.enabled;
+}
+
+export const MANUAL_SCHEDULE_LABEL = "Manual";
+export const MANUAL_SCHEDULE_DESCRIPTION = "Runs only when you start it";
+
 export function nextScheduleTime(schedule: ScheduleTrigger) {
-  if (!schedule.enabled) return "Paused";
+  if (isManualSchedule(schedule)) return MANUAL_SCHEDULE_LABEL;
   const next = nextScheduleDate(schedule);
   return next ? scheduleDateTime(next, schedule.timezone) : "Unavailable";
 }

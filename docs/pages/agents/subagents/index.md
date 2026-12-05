@@ -28,6 +28,23 @@ What to know:
 - Automated runs, with no signed-in person, use only the agents you selected.
 - For long coding tasks, pick a subagent with a [dedicated runtime](/docs/agents/runtime).
 
+![Subagents configured with Weighted round robin across Claude Code, Codex, and OpenCode runtime subagents](/docs/automated_screenshots/agents-subagents_runtime-delegation.webp)
+
+## Agent Runtime Routing
+
+When several subagents are assigned with [dedicated runtimes](/docs/agents/runtime), the user or the model has to explicitly select a subagent to call.
+
+The **Agent Runtime Delegation** setting configures routing rules for subagent runtime hand-offs on both parent agents and [MCP Gateways](/docs/mcp/gateway#subagents):
+
+- **Direct:** (default) the model picks which subagent to call.
+- **Round robin:** rotates runs evenly.
+- **Weighted round robin:** distributes runs by custom weights.
+- **Random:** picks a runtime subagent at random.
+
+Whenever routing is active, Archestra retries retriable failures twice on the same subagent before failing over to the remaining runtime subagents.
+
+Subagents without a dedicated runtime stay outside this pool, so the model always picks them directly.
+
 ## Fork the Agent
 
 Keep long searches and noisy tool output out of the conversation. Every agent can hand a task to a fresh copy of itself, and only the copy's answer comes back. You don't need to set this up.

@@ -28,9 +28,9 @@ vi.mock("node-vault", () => {
 });
 
 describe("SecretsManager", async () => {
-  // biome-ignore lint/style/noRestrictedImports: dynamic import
+  // oxlint-disable-next-line no-restricted-imports -- dynamic import
   const VaultSecretManager = (await import("./vault.ee")).default;
-  // biome-ignore lint/style/noRestrictedImports: dynamic import
+  // oxlint-disable-next-line no-restricted-imports -- dynamic import
   const { VaultClient } = await import("./vault-client.ee");
 
   describe("getSecretsManagerTypeBasedOnEnvVars", () => {

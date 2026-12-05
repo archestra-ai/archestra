@@ -1,13 +1,16 @@
-// biome-ignore-all lint/suspicious/noExplicitAny: test
+// oxlint-disable typescript/no-explicit-any -- test
 
 import {
   ARCHESTRA_MCP_CATALOG_ID,
+  BUILT_IN_AGENT_IDS,
   ARCHESTRA_MCP_SERVER_NAME,
   type ArchestraToolShortName,
   agentRuntimePermissionScope,
   buildAgentCatalogRuntime,
   buildCustomAgentRuntime,
+  DEFAULT_CREDENTIAL_GRANTS,
   MCP_SERVER_TOOL_NAME_SEPARATOR,
+  type ResourcePermissionGrant,
   TOOL_CREATE_AGENT_SHORT_NAME,
   TOOL_EDIT_AGENT_SHORT_NAME,
   TOOL_GET_AGENT_SHORT_NAME,
@@ -39,6 +42,9 @@ import { grantRoleEverywhere } from "@/test/wildcard-grants";
 import type { Agent } from "@/types";
 import { type ArchestraContext, executeArchestraTool } from ".";
 import { archestraMcpBranding } from "./branding";
+
+// Metric registration needs the server's OpenMetrics registry.
+vi.mock("@/observability");
 
 describe("agent tool execution", () => {
   let testAgent: Agent;
@@ -132,64 +138,60 @@ describe("agent tool execution", () => {
   test.for([
     TOOL_GET_AGENT_SKILL_POLICY_SHORT_NAME,
     TOOL_PATCH_AGENT_SKILL_POLICY_SHORT_NAME,
-  ])("%s requires skill read permission even for an agent editor", async (tool, {
-    makeUser,
-    makeMember,
-    makeCustomRole,
-    makeAgent,
-  }) => {
-    const organizationId = mockContext.organizationId as string;
-    const user = await makeUser();
-    const role = await makeCustomRole(organizationId, {
-      permission: { agent: ["read", "update"] },
-    });
-    await makeMember(user.id, organizationId, { role: role.role });
-    const agent = await makeAgent({
-      organizationId,
-      authorId: user.id,
-      agentType: "agent",
-    });
-    const result = await executeArchestraTool(
-      `archestra__${tool}`,
-      {
-        id: agent.id,
-        ...(tool === TOOL_PATCH_AGENT_SKILL_POLICY_SHORT_NAME
-          ? { patch: { expectedRevision: 0, mode: "manual" } }
-          : {}),
-      },
-      { ...mockContext, userId: user.id },
-    );
-    expect(result.isError).toBe(true);
-    expect(JSON.stringify(result.content)).toContain(
-      "Permission to read skills",
-    );
-  });
+  ])(
+    "%s requires skill read permission even for an agent editor",
+    async (tool, { makeUser, makeMember, makeCustomRole, makeAgent }) => {
+      const organizationId = mockContext.organizationId as string;
+      const user = await makeUser();
+      const role = await makeCustomRole(organizationId, {
+        permission: { agent: ["read", "update"] },
+      });
+      await makeMember(user.id, organizationId, { role: role.role });
+      const agent = await makeAgent({
+        organizationId,
+        authorId: user.id,
+        agentType: "agent",
+      });
+      const result = await executeArchestraTool(
+        `archestra__${tool}`,
+        {
+          id: agent.id,
+          ...(tool === TOOL_PATCH_AGENT_SKILL_POLICY_SHORT_NAME
+            ? { patch: { expectedRevision: 0, mode: "manual" } }
+            : {}),
+        },
+        { ...mockContext, userId: user.id },
+      );
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result.content)).toContain("requires skill:read");
+    },
+  );
 
   test.for([
     TOOL_GET_AGENT_SKILL_POLICY_SHORT_NAME,
     TOOL_PATCH_AGENT_SKILL_POLICY_SHORT_NAME,
-  ])("%s refuses agents outside the caller's organization", async (tool, {
-    makeOrganization,
-    makeAgent,
-  }) => {
-    const other = await makeOrganization();
-    const target = await makeAgent({
-      organizationId: other.id,
-      agentType: "agent",
-    });
-    const result = await executeArchestraTool(
-      `archestra__${tool}`,
-      {
-        id: target.id,
-        ...(tool === TOOL_PATCH_AGENT_SKILL_POLICY_SHORT_NAME
-          ? { patch: { expectedRevision: 0, mode: "manual" } }
-          : {}),
-      },
-      mockContext,
-    );
-    expect(result.isError).toBe(true);
-    expect(JSON.stringify(result.content)).toContain("Agent not found");
-  });
+  ])(
+    "%s refuses agents outside the caller's organization",
+    async (tool, { makeOrganization, makeAgent }) => {
+      const other = await makeOrganization();
+      const target = await makeAgent({
+        organizationId: other.id,
+        agentType: "agent",
+      });
+      const result = await executeArchestraTool(
+        `archestra__${tool}`,
+        {
+          id: target.id,
+          ...(tool === TOOL_PATCH_AGENT_SKILL_POLICY_SHORT_NAME
+            ? { patch: { expectedRevision: 0, mode: "manual" } }
+            : {}),
+        },
+        mockContext,
+      );
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result.content)).toContain("Agent not found");
+    },
+  );
 
   test("skill policy updates cannot add a skill from another organization", async ({
     makeOrganization,
@@ -289,6 +291,150 @@ describe("agent tool execution", () => {
     expect((result.content[0] as any).text).toContain(
       `/agents/${extractCreatedId(result)}/edit`,
     );
+  });
+
+  test("create_agent and create_mcp_gateway create in the caller's organization", async ({
+    makeOrganization,
+  }) => {
+    // Another organization first, so a fallback to the first one shows.
+    await makeOrganization();
+    for (const tool of ["create_agent", "create_mcp_gateway"]) {
+      const result = await executeArchestraTool(
+        `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}${tool}`,
+        { name: `Org-bound ${tool}` },
+        mockContext,
+      );
+      expect(result.isError, JSON.stringify(result.content)).toBe(false);
+      const created = await AgentModel.findById(extractCreatedId(result));
+      expect(created?.organizationId).toBe(mockContext.organizationId);
+    }
+  });
+
+  test("create_agent delegates only to sub-agents in the caller's organization", async ({
+    makeAgent,
+    makeOrganization,
+  }) => {
+    const otherOrg = await makeOrganization();
+    const foreign = await makeAgent({
+      organizationId: otherOrg.id,
+      agentType: "agent",
+    });
+    const local = await makeAgent({
+      organizationId: mockContext.organizationId,
+      agentType: "agent",
+    });
+
+    const result = await executeArchestraTool(
+      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}create_agent`,
+      { name: "Delegating Agent", subAgentIds: [foreign.id, local.id] },
+      mockContext,
+    );
+
+    expect(result.isError, JSON.stringify(result.content)).toBe(false);
+    const text = (result.content[0] as any).text as string;
+    expect(text).toContain(`${foreign.id}: not_found`);
+    expect(text).toContain(`${local.id}: success`);
+  });
+
+  test("edit_agent changes only the prompt and model of a built-in agent, as the route does", async ({
+    makeAgent,
+  }) => {
+    const builtIn = await makeAgent({
+      name: "Platform Compaction",
+      agentType: "agent",
+      organizationId: mockContext.organizationId,
+      builtInAgentConfig: { name: BUILT_IN_AGENT_IDS.CONTEXT_COMPACTION },
+    });
+    const editTool = `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}edit_agent`;
+
+    const renamed = await executeArchestraTool(
+      editTool,
+      { id: builtIn.id, name: "Renamed" },
+      mockContext,
+    );
+    expect(renamed.isError).toBe(true);
+    expect((renamed.content[0] as any).text).toContain(
+      "Not editable here: name",
+    );
+    expect((await AgentModel.findById(builtIn.id))?.name).toBe(
+      "Platform Compaction",
+    );
+
+    const prompted = await executeArchestraTool(
+      editTool,
+      { id: builtIn.id, systemPrompt: "Summarize briefly." },
+      mockContext,
+    );
+    expect(prompted.isError, JSON.stringify(prompted.content)).toBe(false);
+    expect((await AgentModel.findById(builtIn.id))?.systemPrompt).toBe(
+      "Summarize briefly.",
+    );
+  });
+
+  test("edit_agent answers not found for an agent the caller cannot read", async ({
+    makeAgent,
+    makeCustomRole,
+    makeMember,
+    makeUser,
+  }) => {
+    const owner = await makeUser();
+    await makeMember(owner.id, mockContext.organizationId as string, {
+      role: "admin",
+    });
+    const hidden = await makeAgent({
+      organizationId: mockContext.organizationId,
+      authorId: owner.id,
+      access: "personal",
+      agentType: "agent",
+    });
+    // No agent or gateway permission at all.
+    const role = await makeCustomRole(mockContext.organizationId as string, {
+      permission: { team: ["read"] },
+    });
+    const member = await makeUser();
+    await makeMember(member.id, mockContext.organizationId as string, {
+      role: role.role,
+    });
+
+    const result = await executeArchestraTool(
+      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}edit_mcp_gateway`,
+      { id: hidden.id, name: "Probe" },
+      { ...mockContext, userId: member.id },
+    );
+    expect(result.isError).toBe(true);
+    // Neither a permission error nor the agent's type.
+    expect((result.content[0] as any).text).toContain("not found");
+    expect((result.content[0] as any).text).not.toContain("agent");
+  });
+
+  test("get_mcp_gateway does not reveal the type of an agent the caller cannot read", async ({
+    makeAgent,
+    makeCustomRole,
+    makeMember,
+    makeUser,
+  }) => {
+    const hidden = await makeAgent({
+      organizationId: mockContext.organizationId,
+      authorId: mockContext.userId,
+      access: "personal",
+      agentType: "agent",
+    });
+    const role = await makeCustomRole(mockContext.organizationId as string, {
+      permission: { team: ["read"] },
+    });
+    const member = await makeUser();
+    await makeMember(member.id, mockContext.organizationId as string, {
+      role: role.role,
+    });
+
+    const result = await executeArchestraTool(
+      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}get_mcp_gateway`,
+      { id: hidden.id },
+      { ...mockContext, userId: member.id },
+    );
+    expect(result.isError).toBe(true);
+    expect((result.content[0] as any).text).toContain("not found");
+    expect((result.content[0] as any).text).not.toContain("is a agent");
   });
 
   test("create_agent stores the agent's own network policy and edit_agent clears it", async () => {
@@ -1061,76 +1207,81 @@ describe("agent tool execution", () => {
 });
 
 describe("agent RBAC visibility", () => {
-  test.for([
-    "admin",
-    "member",
-  ] as const)("list_agents scopes %s results and provider metadata to the context organization", async (role, {
-    makeUser,
-    makeOrganization,
-    makeMember,
-    makeAgent,
-    makeLlmProviderApiKey,
-  }) => {
-    const organization = await makeOrganization();
-    const unrelatedOrganization = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, organization.id, { role });
-    const localKey = await makeLlmProviderApiKey(organization.id, null, {
-      name: "Local provider",
-      provider: "openai",
-    });
-    const unrelatedKey = await makeLlmProviderApiKey(
-      unrelatedOrganization.id,
-      null,
+  test.for(["admin", "member"] as const)(
+    "list_agents scopes %s results and provider metadata to the context organization",
+    async (
+      role,
       {
-        name: "Unrelated provider",
-        provider: "openai",
+        makeUser,
+        makeOrganization,
+        makeMember,
+        makeAgent,
+        makeLlmProviderApiKey,
       },
-    );
-    const localAgent = await makeAgent({
-      name: "Local assistant",
-      agentType: "agent",
-      organizationId: organization.id,
-      llmApiKeyId: localKey.id,
-    });
-    await makeAgent({
-      name: "Unrelated assistant",
-      agentType: "agent",
-      organizationId: unrelatedOrganization.id,
-      llmApiKeyId: unrelatedKey.id,
-    });
-    const context: ArchestraContext = {
-      agent: { id: localAgent.id, name: localAgent.name },
-      userId: user.id,
-      organizationId: organization.id,
-    };
-    for (const args of [{}, { providerApiKeyId: localKey.id }]) {
-      const result = await executeArchestraTool(
+    ) => {
+      const organization = await makeOrganization();
+      const unrelatedOrganization = await makeOrganization();
+      const user = await makeUser();
+      await makeMember(user.id, organization.id, { role });
+      const localKey = await makeLlmProviderApiKey(organization.id, null, {
+        name: "Local provider",
+        provider: "openai",
+      });
+      const unrelatedKey = await makeLlmProviderApiKey(
+        unrelatedOrganization.id,
+        null,
+        {
+          name: "Unrelated provider",
+          provider: "openai",
+        },
+      );
+      const localAgent = await makeAgent({
+        name: "Local assistant",
+        agentType: "agent",
+        organizationId: organization.id,
+        llmApiKeyId: localKey.id,
+      });
+      await makeAgent({
+        name: "Unrelated assistant",
+        agentType: "agent",
+        organizationId: unrelatedOrganization.id,
+        llmApiKeyId: unrelatedKey.id,
+      });
+      const context: ArchestraContext = {
+        agent: { id: localAgent.id, name: localAgent.name },
+        userId: user.id,
+        organizationId: organization.id,
+      };
+      for (const args of [{}, { providerApiKeyId: localKey.id }]) {
+        const result = await executeArchestraTool(
+          archestraMcpBranding.getToolName(TOOL_LIST_AGENTS_SHORT_NAME),
+          args,
+          context,
+        );
+        expect(result.isError).toBe(false);
+        const parsed = JSON.parse((result.content[0] as any).text);
+        expect(parsed.total).toBe(1);
+        expect(parsed.agents).toMatchObject([
+          {
+            id: localAgent.id,
+            resolvedLlmProviderKeyName: "Local provider",
+          },
+        ]);
+      }
+      const unrelatedResult = await executeArchestraTool(
         archestraMcpBranding.getToolName(TOOL_LIST_AGENTS_SHORT_NAME),
-        args,
+        { providerApiKeyId: unrelatedKey.id },
         context,
       );
-      expect(result.isError).toBe(false);
-      const parsed = JSON.parse((result.content[0] as any).text);
-      expect(parsed.total).toBe(1);
-      expect(parsed.agents).toMatchObject([
-        {
-          id: localAgent.id,
-          resolvedLlmProviderKeyName: "Local provider",
-        },
-      ]);
-    }
-    const unrelatedResult = await executeArchestraTool(
-      archestraMcpBranding.getToolName(TOOL_LIST_AGENTS_SHORT_NAME),
-      { providerApiKeyId: unrelatedKey.id },
-      context,
-    );
-    expect(unrelatedResult.isError).toBe(false);
-    expect(JSON.parse((unrelatedResult.content[0] as any).text)).toMatchObject({
-      total: 0,
-      agents: [],
-    });
-  });
+      expect(unrelatedResult.isError).toBe(false);
+      expect(
+        JSON.parse((unrelatedResult.content[0] as any).text),
+      ).toMatchObject({
+        total: 0,
+        agents: [],
+      });
+    },
+  );
 
   test("list_agents only returns agents accessible to non-admin member", async ({
     makeUser,
@@ -1910,7 +2061,7 @@ describe("agent runtime and model tools", () => {
     makeMember,
     makeCustomRole,
   }) => {
-    const define = (key: string, initialGrants?: []) =>
+    const define = (key: string, initialGrants?: ResourcePermissionGrant[]) =>
       createRuntimeCredentialDefinition({
         organizationId,
         userId: mockContext.userId as string,
@@ -1925,10 +2076,10 @@ describe("agent runtime and model tools", () => {
         },
         initialGrants,
       });
-    // Shared with the organization, as a new credential is by default.
-    await define("shared");
-    // Kept to admins: its value would reach every run of the new Agent.
-    await define("restricted", []);
+    await define("shared", DEFAULT_CREDENTIAL_GRANTS);
+    // Kept to its creator, as a new organization credential is by default:
+    // its value would reach every run of the new Agent.
+    await define("restricted");
     const member = await makeUser();
     const runtimeRole = await makeCustomRole(organizationId, {
       permission: { agent: ["read"] },

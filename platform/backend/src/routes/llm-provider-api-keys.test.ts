@@ -81,10 +81,10 @@ import { anthropicWorkloadIdentity } from "@/clients/anthropic-workload-identity
 import { isAzureOpenAiEntraIdEnabled } from "@/clients/azure-openai-credentials";
 import { isVertexAiEnabled } from "@/clients/gemini-vertex-ai";
 import { testProviderApiKey } from "@/routes/chat/model-fetchers/registry";
+import { validateProviderAllowed } from "@/services/llm-provider-api-key";
 import { encodeOpenAiCodexCredential } from "@/services/openai-codex-credentials";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { encodeXaiSubscriptionCredential } from "@/services/xai-subscription-credentials";
-import { validateProviderAllowed } from "./llm-provider-api-keys";
 
 const mockAnthropicWifIsEnabled = vi.mocked(
   anthropicWorkloadIdentity.isEnabled,
@@ -154,9 +154,8 @@ async function createApp(orgId: string, currentUser: User) {
     (request as typeof request & { user: User }).user = currentUser;
   });
 
-  const { default: llmProviderApiKeyRoutes } = await import(
-    "./llm-provider-api-keys"
-  );
+  const { default: llmProviderApiKeyRoutes } =
+    await import("./llm-provider-api-keys");
   const { default: organizationRoutes } = await import("./organization");
   await app.register(llmProviderApiKeyRoutes);
   await app.register(organizationRoutes);
@@ -579,31 +578,31 @@ describe("LLM Provider API Keys CRUD", () => {
     ["an API key value", { apiKey: "sk-override" }],
     ["a base URL", { baseUrl: "https://example.com/v1" }],
     ["extra headers", { extraHeaders: { "x-test": "1" } }],
-  ] as const)("refuses to give a system API key %s", async ([
-    _label,
-    payload,
-  ]) => {
-    const systemKey = await LlmProviderApiKeyModel.createSystemKey({
-      organizationId,
-      name: "System Gemini",
-      provider: "gemini",
-    });
+  ] as const)(
+    "refuses to give a system API key %s",
+    async ([_label, payload]) => {
+      const systemKey = await LlmProviderApiKeyModel.createSystemKey({
+        organizationId,
+        name: "System Gemini",
+        provider: "gemini",
+      });
 
-    const response = await app.inject({
-      method: "PATCH",
-      url: `/api/llm-provider-api-keys/${systemKey.id}`,
-      payload,
-    });
+      const response = await app.inject({
+        method: "PATCH",
+        url: `/api/llm-provider-api-keys/${systemKey.id}`,
+        payload,
+      });
 
-    expect(response.statusCode).toBe(400);
-    expect(response.json().error.message).toBe(
-      "System API keys are configured through environment variables; their credentials and connection settings cannot be changed",
-    );
-    const stored = await LlmProviderApiKeyModel.findById(systemKey.id);
-    expect(stored?.secretId).toBeNull();
-    expect(stored?.baseUrl).toBeNull();
-    expect(stored?.extraHeaders).toBeNull();
-  });
+      expect(response.statusCode).toBe(400);
+      expect(response.json().error.message).toBe(
+        "System API keys are configured through environment variables; their credentials and connection settings cannot be changed",
+      );
+      const stored = await LlmProviderApiKeyModel.findById(systemKey.id);
+      expect(stored?.secretId).toBeNull();
+      expect(stored?.baseUrl).toBeNull();
+      expect(stored?.extraHeaders).toBeNull();
+    },
+  );
 
   test("renames a system API key", async () => {
     const systemKey = await LlmProviderApiKeyModel.createSystemKey({

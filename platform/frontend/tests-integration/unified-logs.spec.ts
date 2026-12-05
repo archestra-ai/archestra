@@ -53,13 +53,7 @@ test.describe("Logs on a phone", () => {
 
   test("shows every type as a row with its full name", async ({ page }) => {
     await page.goto("/logs");
-    for (const name of [
-      "LLM Proxy",
-      "MCP Gateway",
-      "Guardrails",
-      "Client connections",
-      "Audit",
-    ]) {
+    for (const name of ["LLM Proxy", "MCP Gateway", "Guardrails", "Audit"]) {
       await expect(
         page.getByRole("button", { name: `Show ${name} logs` }),
       ).toBeVisible();

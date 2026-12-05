@@ -69,9 +69,7 @@ function withCallIds(response: GeminiResponse): GeminiResponse {
   };
 }
 
-class GeminiOpenaiResponseAdapter
-  implements LLMResponseAdapter<GeminiResponse>
-{
+class GeminiOpenaiResponseAdapter implements LLMResponseAdapter<GeminiResponse> {
   readonly provider = "gemini" as const;
   private inner: LLMResponseAdapter<GeminiResponse>;
   // The inner (logged-shape) response after a dispatch-mode repair, so
@@ -182,9 +180,10 @@ class GeminiOpenaiResponseAdapter
   }
 }
 
-class GeminiOpenaiStreamAdapter
-  implements LLMStreamAdapter<GeminiStreamChunk, GeminiResponse>
-{
+class GeminiOpenaiStreamAdapter implements LLMStreamAdapter<
+  GeminiStreamChunk,
+  GeminiResponse
+> {
   readonly provider = "gemini" as const;
   private inner: LLMStreamAdapter<GeminiStreamChunk, GeminiResponse>;
   private ctx: GeminiOpenaiContext;

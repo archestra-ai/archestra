@@ -2,7 +2,11 @@ import { OAUTH_TOKEN_TYPE, PLAYWRIGHT_MCP_CATALOG_ID } from "@archestra/shared";
 import { and, eq } from "drizzle-orm";
 import type { FastifyRequest } from "fastify";
 import { vi } from "vitest";
-import { hasPermission, userHasPermission } from "@/auth/utils";
+import {
+  getPermissionsForUserContext,
+  hasPermission,
+  userHasPermission,
+} from "@/auth/utils";
 import db, { schema } from "@/database";
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -101,6 +105,17 @@ vi.mock("@/k8s/mcp-server-runtime", () => ({
 
 const hasPermissionMock = vi.mocked(hasPermission);
 const userHasPermissionMock = vi.mocked(userHasPermission);
+
+/**
+ * An install that names agents checks the caller may update each one. Only
+ * the tests that pass agentIds need role permissions from the mocked module.
+ */
+function allowAgentUpdates() {
+  vi.mocked(getPermissionsForUserContext).mockResolvedValue({
+    agent: ["read", "update"],
+    mcpGateway: ["read", "update"],
+  } as Awaited<ReturnType<typeof getPermissionsForUserContext>>);
+}
 
 // Wait for the reinstall route's `setImmediate`-scheduled background work
 // to flip the install row off "pending". Fails the test if it doesn't —
@@ -1079,7 +1094,7 @@ describe("mcp server inspect route", () => {
         connectAndGetToolsMock.mock.calls[0]?.[0] as {
           secrets?: Record<string, unknown>;
         }
-      ).secrets,
+      )?.secrets,
     ).not.toHaveProperty("unknown_key");
   });
 
@@ -3084,6 +3099,7 @@ describe("mcp server inspect route", () => {
     const { default: AgentToolModel } = await import("@/models/agent-tool");
     const { ToolModel } = await import("@/models");
 
+    allowAgentUpdates();
     const agent = await makeAgent({
       name: "Protected Resource Demo Agent",
       agentType: "mcp_gateway",
@@ -4252,6 +4268,7 @@ describe("mcp server inspect route", () => {
     }) => {
       const { default: AgentModel } = await import("@/models/agent");
       const { default: AgentToolModel } = await import("@/models/agent-tool");
+      allowAgentUpdates();
 
       const otherAgent = await makeAgent({
         name: "Explicit Target",

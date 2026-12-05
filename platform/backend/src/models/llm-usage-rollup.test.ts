@@ -281,9 +281,204 @@ describe("LlmUsageRollupModel", () => {
       from: hourOf(new Date(start.getTime() + 3600_000)),
       to: hourOf(end),
       days: null,
+      agentUsage: {
+        from: hourOf(new Date(start.getTime() + 3600_000)),
+        to: hourOf(end),
+      },
     });
     expect(await factRows(window)).toEqual(await factRows(rawOnly(window)));
     expect(await requestCount(window)).toBe(3 * MIXED_ROWS_PER_INSTANT);
+  });
+
+  test("marks the hours of tool-call and session changes agent usage reads", async ({
+    makeAgent,
+    makeInteraction,
+    makeOrganization,
+    makeUser,
+  }) => {
+    const { id: organizationId } = await makeOrganization();
+    const agent = await makeAgent({ organizationId });
+    const leaver = await makeUser();
+    const call = async (hours: number, userId?: string) => {
+      const [row] = await db
+        .insert(schema.mcpToolCallsTable)
+        .values({
+          agentId: agent.id,
+          userId,
+          mcpServerName: "github",
+          method: "tools/call",
+          createdAt: hoursAgo(hours),
+        })
+        .returning();
+      return row;
+    };
+    const rewritten = await call(12);
+    const attributed = await call(11, leaver.id);
+    const renamed = await call(10);
+    const deleted = await call(9);
+    const regrouped = await makeInteraction(agent.id, {
+      createdAt: hoursAgo(8),
+      sessionId: "before",
+    });
+    await drain();
+    expect(await markedHours()).toEqual([]);
+
+    // Content the rollups do not read, and a call stamped now.
+    await db
+      .update(schema.mcpToolCallsTable)
+      .set({ toolResult: { content: [] } })
+      .where(eq(schema.mcpToolCallsTable.id, rewritten.id));
+    await db.insert(schema.mcpToolCallsTable).values({
+      agentId: agent.id,
+      mcpServerName: "github",
+      method: "tools/call",
+    });
+    expect(await markedHours()).toEqual([]);
+
+    // Deleting a user sets its calls' user_id to NULL.
+    await db
+      .delete(schema.usersTable)
+      .where(eq(schema.usersTable.id, leaver.id));
+    await db
+      .update(schema.mcpToolCallsTable)
+      .set({ method: "tools/list" })
+      .where(eq(schema.mcpToolCallsTable.id, renamed.id));
+    await db
+      .delete(schema.mcpToolCallsTable)
+      .where(eq(schema.mcpToolCallsTable.id, deleted.id));
+    await db
+      .update(schema.interactionsTable)
+      .set({ sessionId: "after" })
+      .where(eq(schema.interactionsTable.id, regrouped.id));
+    const backdated = await call(7);
+
+    expect(await markedHours()).toEqual(
+      [attributed, renamed, deleted, regrouped, backdated].map((r) =>
+        hourOf(r.createdAt),
+      ),
+    );
+  });
+
+  test("fills in agent usage rows of hours rolled before them, newest first", async ({
+    makeAgent,
+    makeInteraction,
+    makeOrganization,
+  }) => {
+    const { id: organizationId } = await makeOrganization();
+    const agent = await makeAgent({ organizationId });
+    for (const hours of [30, 20, 10])
+      await makeInteraction(agent.id, {
+        createdAt: hoursAgo(hours),
+        sessionId: `session-${hours}`,
+      });
+    // Older than every interaction.
+    const [oldest] = await db
+      .insert(schema.mcpToolCallsTable)
+      .values({
+        agentId: agent.id,
+        mcpServerName: "github",
+        method: "tools/call",
+        createdAt: hoursAgo(40),
+      })
+      .returning();
+    await drain();
+    const rolled = await agentUsageRows();
+    expect(rolled.sessions).toHaveLength(3);
+    expect(rolled.toolCalls).toHaveLength(1);
+
+    // As right after the migration that added them.
+    await db.execute(sql`
+      UPDATE ${schema.llmUsageRollupStateTable}
+      SET agent_usage_from = rolled_through, agent_usage_through = rolled_through`);
+    await db.delete(schema.llmSessionHourlyTable);
+    await db.delete(schema.mcpToolCallHourlyTable);
+    const [state] = await db
+      .select({ rolledThrough: schema.llmUsageRollupStateTable.rolledThrough })
+      .from(schema.llmUsageRollupStateTable);
+    const window = (await LlmUsageRollupModel.window("7d")) as UsageWindow;
+    expect(window.served?.agentUsage).toBeNull();
+    expect(await LlmUsageRollupModel.nextHourWithoutAgentUsage("from")).toEqual(
+      {
+        hour: hourOf(
+          new Date((state.rolledThrough as Date).getTime() - 3600_000),
+        ),
+        side: "from",
+      },
+    );
+
+    await drain();
+    expect(await agentUsageRows()).toEqual(rolled);
+    for (const side of ["from", "through"] as const)
+      expect(
+        await LlmUsageRollupModel.nextHourWithoutAgentUsage(side),
+      ).toBeNull();
+    const backfilled = (await LlmUsageRollupModel.window("7d")) as UsageWindow;
+    expect(backfilled.served?.agentUsage?.from).toBe(hourOf(oldest.createdAt));
+  });
+
+  test("catches up on what an older version left out during a rollout", async ({
+    makeAgent,
+    makeInteraction,
+    makeOrganization,
+  }) => {
+    const { id: organizationId } = await makeOrganization();
+    const agent = await makeAgent({ organizationId });
+    for (const hours of [6, 5, 4, 3])
+      await makeInteraction(agent.id, {
+        createdAt: hoursAgo(hours),
+        sessionId: `session-${hours}`,
+      });
+    await drain();
+    const [{ rolledThrough }] = await db
+      .select({ rolledThrough: schema.llmUsageRollupStateTable.rolledThrough })
+      .from(schema.llmUsageRollupStateTable);
+    const through = new Date((rolledThrough as Date).getTime() - 3 * 3600_000);
+
+    // An older version rolled the last three hours without agent usage rows,
+    // and cleared the LLM mark of a change without recomputing them.
+    await db.execute(sql`
+      UPDATE ${schema.llmUsageRollupStateTable}
+      SET agent_usage_through = ${hourOf(through)}::timestamp`);
+    await db.execute(
+      sql`DELETE FROM ${schema.llmSessionHourlyTable} WHERE hour >= ${hourOf(through)}::timestamp`,
+    );
+    const [moved] = await db
+      .insert(schema.mcpToolCallsTable)
+      .values({
+        agentId: agent.id,
+        mcpServerName: "github",
+        method: "tools/call",
+        createdAt: hoursAgo(5),
+      })
+      .returning();
+    await db.delete(schema.llmUsageRollupDirtyTable);
+    expect(await agentMarkedHours()).toEqual([hourOf(moved.createdAt)]);
+
+    const window = (await LlmUsageRollupModel.window("7d")) as UsageWindow;
+    expect(window.served?.agentUsage?.to).toBe(hourOf(through));
+    expect(
+      await LlmUsageRollupModel.nextHourWithoutAgentUsage("through"),
+    ).toEqual({ hour: hourOf(through), side: "through" });
+
+    await drain();
+    expect(await agentMarkedHours()).toEqual([]);
+    for (const side of ["from", "through"] as const)
+      expect(
+        await LlmUsageRollupModel.nextHourWithoutAgentUsage(side),
+      ).toBeNull();
+    const rows = await agentUsageRows();
+    expect(rows.sessions.map((row) => row.sessionId).sort()).toEqual([
+      "session-3",
+      "session-4",
+      "session-5",
+      "session-6",
+    ]);
+    expect(
+      rows.toolCalls.map((row) => ({
+        hour: hourOf(row.hour),
+        calls: row.calls,
+      })),
+    ).toEqual([{ hour: hourOf(moved.createdAt), calls: 1 }]);
   });
 });
 
@@ -403,12 +598,7 @@ async function drain() {
       timeBudgetMs: 30_000,
       throttleRatio: 0,
     });
-    if (
-      result.recomputed === 0 &&
-      result.rolled === 0 &&
-      result.refreshed === 0
-    )
-      return;
+    if (Object.values(result).every((count) => count === 0)) return;
   }
   throw new Error("rollup did not drain");
 }
@@ -456,6 +646,25 @@ async function rolledHourCount() {
     })
     .from(schema.llmUsageHourlyTable);
   return row.hours;
+}
+
+/** Every row of the agent usage rollups, in a stable order. */
+async function agentUsageRows() {
+  const s = schema.llmSessionHourlyTable;
+  const t = schema.mcpToolCallHourlyTable;
+  return {
+    sessions: await db.select().from(s).orderBy(s.hour, s.sessionId),
+    toolCalls: await db.select().from(t).orderBy(t.hour),
+  };
+}
+
+async function agentMarkedHours() {
+  const d = schema.agentUsageRollupDirtyTable;
+  const rows = await db
+    .select({ hour: sql<string>`${d.hour}::text` })
+    .from(d)
+    .orderBy(d.hour);
+  return rows.map((row) => row.hour);
 }
 
 async function markedHours() {

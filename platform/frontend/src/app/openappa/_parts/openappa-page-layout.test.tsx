@@ -3,13 +3,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { usePathname, useSearchParams } from "next/navigation";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import {
   PageTitleProvider,
   useCurrentPageTitle,
 } from "@/lib/hooks/use-page-title";
+import { usePathname, useSearchParams } from "@/lib/navigation";
 import { OpenAppaPageLayout } from "./openappa-page-layout";
 
 vi.mock("@/lib/auth/auth.query");
@@ -60,7 +60,7 @@ function show(children: React.ReactNode) {
 function TabTitleProbe() {
   return <output data-testid="tab-title">{useCurrentPageTitle()}</output>;
 }
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/hooks/use-app-name", () => ({
   useAppName: () => "Archestra",
 }));

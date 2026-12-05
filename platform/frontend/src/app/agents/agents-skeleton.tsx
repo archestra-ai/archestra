@@ -84,7 +84,6 @@ export function AgentsTableSkeleton({
           </TableHeader>
           <TableBody>
             {Array.from({ length: rows }, (_, index) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: placeholders have no identity
               <TableRow key={index} className="hover:bg-transparent">
                 <TableCell>
                   <Skeleton className="size-4 rounded-sm" />

@@ -524,7 +524,7 @@ const LINK =
   "whitespace-nowrap rounded-sm font-medium text-foreground underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:text-muted-foreground disabled:no-underline";
 const EDIT: Permissions = {
   costExport: ["update"],
-  llmCost: ["read"],
+  usage: ["read"],
 };
 const DELETE: Permissions = { costExport: ["delete"] };
 const HOUR_MS = 60 * 60 * 1000;
@@ -748,7 +748,7 @@ function StatusCell({
         <HoverCard openDelay={150} closeDelay={100}>
           <HoverCardTrigger asChild>
             <p
-              // biome-ignore lint/a11y/noNoninteractiveTabindex: focus opens the error card for keyboard users
+              // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- focus opens the error card for keyboard users
               tabIndex={0}
               className="mt-0.5 cursor-help truncate pl-5 text-xs text-red-700/80 underline decoration-dotted underline-offset-2 outline-none dark:text-red-400/80"
             >

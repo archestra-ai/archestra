@@ -15,24 +15,25 @@ import {
   vi,
 } from "vitest";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/organization.query");
 vi.mock("sonner");
-let header: { backLink?: ReactNode } | null = null;
+let header: { backLink?: ReactNode; breadcrumb?: unknown } | null = null;
 vi.mock("@/app/settings/layout", () => ({
   useSetSettingsAction: () => () => undefined,
-  useSetSettingsPageHeader: () => (next: { backLink?: ReactNode } | null) => {
-    if (next) header = next;
-  },
+  useSetSettingsPageHeader:
+    () => (next: { backLink?: ReactNode; breadcrumb?: unknown } | null) => {
+      if (next) header = next;
+    },
 }));
 
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   useHasPermissions,
   useScopedCapabilities,
   useSession,
 } from "@/lib/auth/auth.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
 import { OAuthClientEditPage } from "./oauth-client-edit-page";
 
@@ -161,6 +162,13 @@ test.each([
     screen.getByRole("textbox", { name: "Spend cap in dollars" }),
   ).toHaveValue("200");
   await waitFor(() => expect(header?.backLink).toBeTruthy());
+  // Wherever it was opened from, the trail goes up through the client.
+  await waitFor(() =>
+    expect(header?.breadcrumb).toEqual([
+      { label: expect.any(String), href: "/settings/oauth-clients/client-1" },
+      { label: "Edit" },
+    ]),
+  );
   render(<>{header?.backLink}</>);
   await waitFor(() =>
     expect(

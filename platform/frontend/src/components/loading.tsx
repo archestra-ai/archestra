@@ -1,13 +1,7 @@
 "use client";
 
-import {
-  type ComponentProps,
-  type ReactNode,
-  useEffect,
-  useState,
-} from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { cn } from "@/lib/utils/tailwind";
-import { Skeleton } from "./ui/skeleton";
 
 type LoadingStateVariant =
   | "viewport"
@@ -27,23 +21,6 @@ const INDICATOR_SIZE_BY_VARIANT: Record<LoadingStateVariant, string> = {
   inline: "size-4",
   quiet: "size-0",
 };
-
-export function LoadingSkeletons({
-  rows = 4,
-  skeletonProps,
-}: {
-  rows?: number;
-  skeletonProps?: ComponentProps<typeof Skeleton>;
-}) {
-  return (
-    <div className="space-y-4">
-      {Array.from({ length: rows }).map((_, index) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: in this case, it's ok, no reordering of items
-        <Skeleton key={index} className="h-6 w-full" {...skeletonProps} />
-      ))}
-    </div>
-  );
-}
 
 export function LoadingState({
   className,

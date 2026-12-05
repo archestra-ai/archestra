@@ -251,8 +251,8 @@ export function ValidationRunnerPanel({
       <style>{KEYFRAMES}</style>
 
       {/* Resize sash, like an editor's panel border. */}
-      {/* biome-ignore lint/a11y/useSemanticElements: draggable sash */}
       <div
+        // oxlint-disable-next-line archestra/use-semantic-elements -- draggable sash
         role="separator"
         aria-orientation="horizontal"
         aria-label="Resize panel"
@@ -381,6 +381,7 @@ function TabBar({
       className="flex shrink-0 items-center gap-2 border-b border-terminal-edge pr-1.5 pl-2 sm:pl-3"
       style={{ height: TAB_BAR_HEIGHT }}
     >
+      {/* oxlint-disable-next-line jsx-a11y/interactive-supports-focus -- the tabs inside take focus; the list itself is not a tab stop */}
       <div
         role="tablist"
         aria-label="Run panel views"
@@ -575,7 +576,6 @@ function OutputTab({
   const frame = Math.floor((elapsedMs ?? 0) / 80) % SPINNER.length;
 
   const streamKey = `${started.length}:${started.reduce((n, f) => n + f.revealedSteps, 0)}:${done}`;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: follow output as it grows
   useEffect(() => {
     const el = scrollRef.current;
     if (el && stickToBottom.current) el.scrollTop = el.scrollHeight;
@@ -1225,22 +1225,18 @@ type ProblemGroup = {
 function buildProblems(run: RunInfo | null, files: SimFile[]): ProblemGroup[] {
   const groups: ProblemGroup[] = [];
   const runProblems: Problem[] = [
-    ...(run?.validation.errors ?? []).map(
-      (error, i): Problem => ({
-        key: `ve-${i}`,
-        severity: "error",
-        message: error,
-        reasons: [],
-      }),
-    ),
-    ...(run?.validation.warnings ?? []).map(
-      (warning, i): Problem => ({
-        key: `vw-${i}`,
-        severity: "warning",
-        message: warning,
-        reasons: [],
-      }),
-    ),
+    ...(run?.validation.errors ?? []).map((error, i): Problem => ({
+      key: `ve-${i}`,
+      severity: "error",
+      message: error,
+      reasons: [],
+    })),
+    ...(run?.validation.warnings ?? []).map((warning, i): Problem => ({
+      key: `vw-${i}`,
+      severity: "warning",
+      message: warning,
+      reasons: [],
+    })),
   ];
   if (run?.executionError) {
     const why = digest(run.executionError);

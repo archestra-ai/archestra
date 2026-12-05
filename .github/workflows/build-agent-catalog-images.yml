@@ -157,10 +157,14 @@ jobs:
     name: Validate ${{ matrix.image }} (${{ matrix.arch }})
     needs: [affected-agent-images]
     if: ${{ inputs.version == '' && needs.affected-agent-images.outputs.images != '[]' }}
-    runs-on: ${{ matrix.arch == 'arm64' && (vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && (github.event_name == 'pull_request' && 'archestra-gce-32core-arm-spot' || 'archestra-gce-32core-arm') || 'ubuntu-24.04-arm-32core') || (vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && (github.event_name == 'pull_request' && 'archestra-gce-16core-spot' || 'archestra-gce-16core') || 'ubuntu-24.04-16core') }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
+    # Spot runners except for releases: a reusable workflow sees its caller in github.workflow_ref.
+    # arm64 validation builds used 2-13% of 32 cores (2026-12-04), so they get 8
+    # (16 for releases, the smallest arm64 pool without Spot).
+    runs-on: ${{ matrix.arch == 'arm64' && (vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && (!contains(github.workflow_ref, '/release-please.yml@') && 'archestra-gce-8core-arm-spot' || 'archestra-gce-16core-arm') || 'ubuntu-24.04-arm-32core') || (vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && (!contains(github.workflow_ref, '/release-please.yml@') && 'archestra-gce-16core-spot' || 'archestra-gce-16core') || 'ubuntu-24.04-16core') }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
     timeout-minutes: 45
     permissions:
       contents: read # Required to checkout the repository and build the image.
+      id-token: write # Read build caches from Artifact Registry; fork PRs get no token and use GHCR.
     strategy:
       fail-fast: false
       matrix:
@@ -180,6 +184,17 @@ jobs:
           dockerhub-oidc-connection-id: ${{ vars.DOCKERHUB_OIDC_CONNECTION_ID }}
           token: ${{ secrets.DOCKERHUB_DHI_TOKEN }}
 
+      # Main's image builds keep these caches in Artifact Registry
+      # (build-native-multi-arch-image.yml); this job only reads them.
+      - name: Choose build cache registry
+        id: build-cache
+        uses: archestra-ai/.github/actions/ci-build-cache@v1.48.0
+        with:
+          registry: us-docker.pkg.dev/friendly-path-465518-r6/ci-build-cache-trusted
+          fallback: ghcr.io/archestra-ai/ci
+          service_account: ci-build-cache@friendly-path-465518-r6.iam.gserviceaccount.com
+          workload_identity_provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
+          project: friendly-path-465518-r6
       - name: Build agent catalog image
         uses: $/.github/actions/build-docker-image
         with:
@@ -191,4 +206,4 @@ jobs:
           load: "true"
           tags: ${{ matrix.image }}:${{ github.sha }}
           # Read-only: the publish paths own cache export for this image.
-          cache-from: type=registry,ref=ghcr.io/archestra-ai/ci/${{ matrix.image }}:buildcache-${{ matrix.arch }}
+          cache-from: type=registry,ref=${{ steps.build-cache.outputs.prefix }}/${{ matrix.image }}:buildcache-${{ matrix.arch }}

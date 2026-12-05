@@ -387,6 +387,7 @@ describe("Perforce connector end-to-end sync", () => {
       targetChangelist: 200,
       targetChangeTime: "2023-11-14T22:13:20.000Z",
       filesOffset: 50,
+      lastDepotFile: "//depot/docs/file-049.md",
     });
     expect(await KbDocumentModel.countByConnector(connector.id)).toBe(50);
 

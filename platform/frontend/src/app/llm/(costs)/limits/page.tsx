@@ -25,7 +25,6 @@ import {
   Users,
   UsersRound,
 } from "lucide-react";
-import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSetCostsAction } from "@/app/llm/(costs)/layout";
 import { AdvancedLabelsSection } from "@/components/advanced-labels-section";
@@ -53,6 +52,7 @@ import {
   DEFAULT_LIMIT_CLEANUP_INTERVAL,
   LimitCleanupIntervalSelect,
 } from "@/components/limit-cleanup-interval-select";
+import Link from "@/components/link";
 import { LlmModelPicker } from "@/components/llm-model-picker";
 import { QueryLoadError } from "@/components/query-load-error";
 import { RemoteUserSelect } from "@/components/remote-user-select";
@@ -106,6 +106,7 @@ import { useEnvironments } from "@/lib/environment.query";
 import { useBulkSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import { useDialogUrlParam } from "@/lib/hooks/use-dialog-url-param";
+import { useTeamLimitAccess } from "@/lib/limits-access";
 import {
   useBulkDeleteLimits,
   useCreateLimit,
@@ -114,7 +115,6 @@ import {
   useResetLimitUsage,
   useUpdateLimit,
 } from "@/lib/limits.query";
-import { useTeamLimitAccess } from "@/lib/limits-access";
 import { useLlmModelOptions } from "@/lib/llm-models.query";
 import { useMemberOptionsReferences } from "@/lib/member-options.query";
 import { useOauthClients } from "@/lib/oauth-clients.query";
@@ -348,13 +348,19 @@ export default function LimitsPage() {
     limit: LIMITS_ENTITY_SELECTOR_PAGE_SIZE,
     enabled: access.globalRead,
   });
-  const virtualKeys = virtualKeysData?.data ?? [];
+  const virtualKeys = useMemo(
+    () => virtualKeysData?.data ?? [],
+    [virtualKeysData?.data],
+  );
   const { data: oauthClientsData } = useOauthClients({
     limit: LIMITS_ENTITY_SELECTOR_PAGE_SIZE,
     capability: "llm:proxy",
     enabled: access.globalRead,
   });
-  const oauthClients = oauthClientsData?.data ?? [];
+  const oauthClients = useMemo(
+    () => oauthClientsData?.data ?? [],
+    [oauthClientsData?.data],
+  );
   const { data: agents = EMPTY_ENTITY_OPTIONS } = useAgentOptionsByIds({
     ids: limits
       .filter((limit) => limit.entityType === "agent")
@@ -363,7 +369,10 @@ export default function LimitsPage() {
   });
   const { data: environmentsData, isLoading: isEnvironmentsLoading } =
     useEnvironments(access.globalRead);
-  const environments = environmentsData?.environments ?? [];
+  const environments = useMemo(
+    () => environmentsData?.environments ?? [],
+    [environmentsData?.environments],
+  );
   // Default user limits are named after their environment and offered per
   // environment, so both lists must be in before either is shown.
   const isDefaultLimitsLoading = isDefaultsLoading || isEnvironmentsLoading;
@@ -490,22 +499,25 @@ export default function LimitsPage() {
     return counts;
   }, [llmLimits, defaultUserLimits, filterModels]);
 
+  const canCreateGlobally = access.globalCreate;
+  const firstManagedTeamId = access.managedTeams[0]?.id;
   const handleCreateOpen = useCallback(() => {
     closeEditDialog();
     setEditingDefault(null);
     setFormState({
       ...DEFAULT_FORM_STATE,
-      entityType: access.globalCreate ? "organization" : "team",
-      entityId: access.globalCreate ? "" : (access.managedTeams[0]?.id ?? ""),
+      entityType: canCreateGlobally ? "organization" : "team",
+      entityId: canCreateGlobally ? "" : (firstManagedTeamId ?? ""),
       labels: [],
     });
     setIsCreateDialogOpen(true);
-  }, [closeEditDialog, access.globalCreate, access.managedTeams[0]?.id]);
+  }, [closeEditDialog, canCreateGlobally, firstManagedTeamId]);
 
+  const allowsCreate = access.allows("create");
   useEffect(() => {
     setActionButton(
       <PermissionButton
-        permissions={access.allows("create") ? {} : { llmLimit: ["create"] }}
+        permissions={allowsCreate ? {} : { llmLimit: ["create"] }}
         size="sm"
         onClick={handleCreateOpen}
       >
@@ -515,7 +527,7 @@ export default function LimitsPage() {
     );
 
     return () => setActionButton(null);
-  }, [handleCreateOpen, setActionButton, access.allows]);
+  }, [handleCreateOpen, setActionButton, allowsCreate]);
 
   const buildEditFormState = useCallback((limit: LimitData): LimitFormState => {
     const models = getLimitModels(limit);
@@ -2436,56 +2448,58 @@ function LimitUsage({
         ? "Over limit"
         : null;
   return (
-    <div className="min-w-0 w-full space-y-1 overflow-hidden">
-      {known && (
-        <div
-          role="progressbar"
-          aria-label={`${limitMetricLabel(limit)} usage`}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.max(Math.min(usage.percentage, 100), 0)}
-          aria-valuetext={`${usage.percentage.toFixed(1)}% used`}
-          className="h-1.5 w-full overflow-hidden rounded-full bg-muted"
-        >
+    <div className="min-w-0 w-full space-y-0.5 overflow-hidden">
+      <div className="flex min-w-0 items-center gap-2">
+        {known && (
           <div
-            className={cn(
-              "h-full rounded-full",
-              USAGE_STATUS_META[usage.status].dotClassName,
-            )}
-            style={{
-              width: `${Math.max(Math.min(usage.percentage, 100), 1.5)}%`,
-            }}
-          />
-        </div>
-      )}
-      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs">
-        <p className="truncate tabular-nums">
-          <span>
-            {known
-              ? limit.limitType === "token_cost"
-                ? formatCurrency(usage.actualUsage, 2)
-                : usage.actualUsage.toLocaleString(undefined, {
-                    maximumFractionDigits: 1,
-                  })
-              : "—"}
-          </span>
-          <span className="text-muted-foreground">
-            {` of ${formatLimitAmount(limit, usage.actualLimit)}${known ? ` (${usage.percentage.toFixed(1)}%)` : ""}`}
-          </span>
-        </p>
-        {status && (
-          <p
-            className={cn(
-              "text-xs",
-              usage.actualUsage >= usage.actualLimit && known
-                ? "text-destructive"
-                : "text-muted-foreground",
-            )}
+            role="progressbar"
+            aria-label={`${limitMetricLabel(limit)} usage`}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.max(Math.min(usage.percentage, 100), 0)}
+            aria-valuetext={`${usage.percentage.toFixed(1)}% used`}
+            className="h-1.5 w-14 shrink-0 overflow-hidden rounded-full bg-muted"
           >
-            {status}
-          </p>
+            <div
+              className={cn(
+                "h-full rounded-full",
+                USAGE_STATUS_META[usage.status].dotClassName,
+              )}
+              style={{
+                width: `${Math.max(Math.min(usage.percentage, 100), 1.5)}%`,
+              }}
+            />
+          </div>
         )}
-        {limit.estimatedUsage && <EstimatedSpendBadge />}
+        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs">
+          <p className="truncate tabular-nums">
+            <span>
+              {known
+                ? limit.limitType === "token_cost"
+                  ? formatCurrency(usage.actualUsage, 2)
+                  : usage.actualUsage.toLocaleString(undefined, {
+                      maximumFractionDigits: 1,
+                    })
+                : "—"}
+            </span>
+            <span className="text-muted-foreground">
+              {` of ${formatLimitAmount(limit, usage.actualLimit)}${known ? ` (${usage.percentage.toFixed(1)}%)` : ""}`}
+            </span>
+          </p>
+          {status && (
+            <p
+              className={cn(
+                "text-xs",
+                usage.actualUsage >= usage.actualLimit && known
+                  ? "text-destructive"
+                  : "text-muted-foreground",
+              )}
+            >
+              {status}
+            </p>
+          )}
+          {limit.estimatedUsage && <EstimatedSpendBadge />}
+        </div>
       </div>
       <p className="truncate text-xs text-muted-foreground">
         {CLEANUP_INTERVAL_LABELS[cleanupInterval]}
@@ -2645,7 +2659,7 @@ function EntityNote({
         <span
           role="img"
           aria-label={label}
-          // biome-ignore lint/a11y/noNoninteractiveTabindex: lets keyboard users open the tooltip
+          // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- lets keyboard users open the tooltip
           tabIndex={0}
           className="inline-flex shrink-0 cursor-default rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
           onClick={(event) => event.stopPropagation()}

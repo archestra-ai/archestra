@@ -13,6 +13,7 @@ import {
   requiredPagePermissionsMap,
   withDerivedPermissions,
 } from "./access-control";
+import { getFixedRole } from "./fixed-roles";
 import {
   type Action,
   internalResources,
@@ -275,14 +276,14 @@ describe("access-control", () => {
 
   describe("project file routes", () => {
     // Project files follow project access; there is no separate files gate.
-    test.each([
-      RouteId.GetProjectFiles,
-      RouteId.UploadProjectFiles,
-    ])("%s requires only project:read", (routeId) => {
-      expect(requiredEndpointPermissionsMap[routeId]).toEqual({
-        project: ["read"],
-      });
-    });
+    test.each([RouteId.GetProjectFiles, RouteId.UploadProjectFiles])(
+      "%s requires only project:read",
+      (routeId) => {
+        expect(requiredEndpointPermissionsMap[routeId]).toEqual({
+          project: ["read"],
+        });
+      },
+    );
   });
 
   describe("secrets routes", () => {
@@ -439,8 +440,8 @@ describe("own-vs-all log split (Read and Admin role actions)", () => {
     expect(memberPermissions.auditLog).toEqual([]);
   });
 
-  test("Guardrails records and client connections have their own resources, apart from log", () => {
-    for (const resource of ["guardrailsLog", "clientConnection"] as const) {
+  test("Guardrails records have their own resource, apart from log", () => {
+    for (const resource of ["guardrailsLog"] as const) {
       expect(allAvailableActions[resource]).toEqual(["read", "admin"]);
       expect(editorPermissions[resource]).toEqual(["read"]);
       expect(memberPermissions[resource]).toEqual([]);
@@ -450,26 +451,23 @@ describe("own-vs-all log split (Read and Admin role actions)", () => {
 });
 
 describe("platform_admin predefined role", () => {
-  test("withholds impersonation and organization-wide diagnostics", () => {
+  test("withholds impersonation, sign-in setup and organization-wide diagnostics", () => {
     const p = predefinedPermissionsMap.platform_admin;
     expect(p.log).toEqual(["read"]);
     expect(p.auditLog).toEqual(["read"]);
     expect(p.guardrailsLog).toEqual(["read"]);
-    expect(p.clientConnection).toEqual(["read"]);
     expect(p.member).not.toContain("impersonate");
+    expect(p.identityProvider).toEqual(["read", "delete"]);
     // …and is otherwise the full admin set.
+    const narrowed = [
+      "log",
+      "auditLog",
+      "guardrailsLog",
+      "member",
+      "identityProvider",
+    ];
     for (const [resource, actions] of Object.entries(allAvailableActions)) {
-      if (
-        [
-          "log",
-          "auditLog",
-          "guardrailsLog",
-          "clientConnection",
-          "member",
-        ].includes(resource)
-      ) {
-        continue;
-      }
+      if (narrowed.includes(resource)) continue;
       expect(p[resource as keyof typeof p]).toEqual(actions);
     }
   });
@@ -482,9 +480,16 @@ describe("platform_admin predefined role", () => {
         "log:admin",
         "auditLog:admin",
         "guardrailsLog:admin",
-        "clientConnection:admin",
+        "identityProvider:create",
+        "identityProvider:update",
       ]),
     );
+    expect(
+      findUngrantablePermissions(
+        p,
+        getFixedRole("fixed:identity-providers:writer")?.permission ?? {},
+      ),
+    ).toEqual(["identityProvider:create", "identityProvider:update"]);
     // …while granting its own role or member stays possible.
     expect(findUngrantablePermissions(p, p)).toEqual([]);
     expect(findUngrantablePermissions(p, memberPermissions)).toEqual([]);

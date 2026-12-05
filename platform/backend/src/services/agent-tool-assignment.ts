@@ -265,7 +265,7 @@ export async function resolveAppToolsByName(params: {
 
   return {
     tools: requested.map((name) => {
-      // biome-ignore lint/style/noNonNullAssertion: unknown names errored above
+      // oxlint-disable-next-line typescript/no-non-null-assertion -- unknown names errored above
       const row = byName.get(name)!;
       return { id: row.id, name: row.name };
     }),

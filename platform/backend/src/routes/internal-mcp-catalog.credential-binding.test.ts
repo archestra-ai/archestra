@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 
-import { topResourcePermissionPreset } from "@archestra/shared";
+import {
+  DEFAULT_CREDENTIAL_GRANTS,
+  type ResourcePermissionGrant,
+  topResourcePermissionPreset,
+} from "@archestra/shared";
 import {
   createFastifyInstance,
   type FastifyInstanceWithZod,
@@ -28,7 +32,7 @@ describe("attaching a saved credential to an MCP server", () => {
     await makeMember(admin.id, organizationId, { role: "admin" });
     member = await makeUser();
     await makeMember(member.id, organizationId, { role: "member" });
-    const define = (key: string, initialGrants?: []) =>
+    const define = (key: string, initialGrants?: ResourcePermissionGrant[]) =>
       createRuntimeCredentialDefinition({
         organizationId,
         userId: admin.id,
@@ -43,10 +47,9 @@ describe("attaching a saved credential to an MCP server", () => {
         },
         initialGrants,
       });
-    // Shared with the organization, as a new credential is by default.
-    await define("shared");
-    // Kept to admins.
-    await define("restricted", []);
+    await define("shared", DEFAULT_CREDENTIAL_GRANTS);
+    // Kept to its creator, as a new organization credential is by default.
+    await define("restricted");
 
     app = createFastifyInstance();
     app.addHook("onRequest", async (request) => {

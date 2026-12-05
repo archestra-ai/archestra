@@ -93,7 +93,6 @@ function createTestApp() {
   return createFastifyInstance();
 }
 
-// biome-ignore lint/correctness/useHookAtTopLevel: vitest lifecycle helper (per-test MSW server), not a React hook
 const server = useMswServer();
 
 function stubTokenExchange() {
@@ -208,136 +207,135 @@ describe("GitHub Copilot proxy — upstream model rejection (T-959)", () => {
 });
 
 describe("GitHub Copilot Responses account routing", () => {
-  test.for([
-    false,
-    true,
-  ])("completes a Responses request at the exchanged API endpoint (stream=%s)", async (stream, {
-    makeAgent,
-    makeMember,
-    makeUser,
-  }) => {
-    const app = createTestApp();
-    await app.register(githubCopilotProxyRoutes);
-    const agent = await makeAgent({ name: "Copilot Responses Agent" });
-    const owner = await makeUser();
-    await makeMember(owner.id, agent.organizationId);
-    const passthroughKey = await makePassthroughCredential({
-      organizationId: agent.organizationId,
-      ownerId: owner.id,
-    });
-    const model = "gpt-5.3-codex";
-    const text = "Hello from Copilot";
-    const result = {
-      id: "resp_test",
-      object: "response",
-      created_at: 123,
-      model,
-      status: "completed",
-      output: [
-        {
-          id: "msg_test",
-          type: "message",
-          role: "assistant",
-          status: "completed",
-          content: [{ type: "output_text", text, annotations: [] }],
-        },
-      ],
-      usage: { input_tokens: 5, output_tokens: 3, total_tokens: 8 },
-    };
-    let upstreamCalls = 0;
-    // Drain MSW's response clone so the SDK can cancel its SSE reader when
-    // the proxy stops at response.completed without waiting on the other tee.
-    const drainResponse = ({ response }: { response: Response }) => {
-      void response.arrayBuffer();
-    };
-    server.events.on("response:mocked", drainResponse);
-    server.use(
-      http.get(COPILOT_TOKEN_EXCHANGE_URL, () =>
-        HttpResponse.json({
-          token: "copilot-responses-bearer",
-          expires_at: Math.floor(Date.now() / 1000) + 1800,
-          endpoints: { api: "https://api.business.githubcopilot.com" },
-        }),
-      ),
-      http.post("https://api.githubcopilot.com/responses", () =>
-        HttpResponse.json(
-          {
-            error: { message: "", type: "api_not_found_error" },
-          },
-          { status: 404 },
-        ),
-      ),
-      http.post(
-        "https://api.business.githubcopilot.com/responses",
-        async ({ request }) => {
-          upstreamCalls++;
-          expect(request.headers.get("authorization")).toBe(
-            "Bearer copilot-responses-bearer",
-          );
-          expect(request.headers.get("copilot-integration-id")).toBe(
-            "vscode-chat",
-          );
-          expect(await request.json()).toMatchObject({ model, stream });
-          if (!stream) return HttpResponse.json(result);
-          const events = [
-            {
-              type: "response.created",
-              response: { ...result, status: "in_progress", output: [] },
-            },
-            {
-              type: "response.output_item.added",
-              output_index: 0,
-              item: { ...result.output[0], content: [] },
-            },
-            {
-              type: "response.output_text.delta",
-              output_index: 0,
-              content_index: 0,
-              item_id: "msg_test",
-              delta: text,
-            },
-            {
-              type: "response.output_item.done",
-              output_index: 0,
-              item: result.output[0],
-            },
-            { type: "response.completed", response: result },
-          ];
-          return new HttpResponse(
-            events
-              .map(
-                (event) =>
-                  `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`,
-              )
-              .join(""),
-            {
-              headers: { "content-type": "text/event-stream" },
-            },
-          );
-        },
-      ),
-    );
-    try {
-      const response = await app.inject({
-        method: "POST",
-        url: `/v1/github-copilot/${agent.id}/responses`,
-        headers: {
-          authorization: `Bearer ${uniqueGithubToken()}`,
-          "x-archestra-virtual-key": passthroughKey,
-        },
-        payload: { model, input: "Hello", stream },
+  test.for([false, true])(
+    "completes a Responses request at the exchanged API endpoint (stream=%s)",
+    async (stream, { makeAgent, makeMember, makeUser }) => {
+      const app = createTestApp();
+      await app.register(githubCopilotProxyRoutes);
+      const agent = await makeAgent({ name: "Copilot Responses Agent" });
+      const owner = await makeUser();
+      await makeMember(owner.id, agent.organizationId);
+      const passthroughKey = await makePassthroughCredential({
+        organizationId: agent.organizationId,
+        ownerId: owner.id,
       });
-      expect(response.statusCode, response.body).toBe(200);
-      expect(response.body).toContain(text);
-      expect(upstreamCalls).toBe(1);
-      if (stream) expect(response.body).toContain("response.completed");
-      else
-        expect(response.json()).toMatchObject({ model, output: result.output });
-    } finally {
-      server.events.removeListener("response:mocked", drainResponse);
-      await app.close();
-    }
-  });
+      const model = "gpt-5.3-codex";
+      const text = "Hello from Copilot";
+      const result = {
+        id: "resp_test",
+        object: "response",
+        created_at: 123,
+        model,
+        status: "completed",
+        output: [
+          {
+            id: "msg_test",
+            type: "message",
+            role: "assistant",
+            status: "completed",
+            content: [{ type: "output_text", text, annotations: [] }],
+          },
+        ],
+        usage: { input_tokens: 5, output_tokens: 3, total_tokens: 8 },
+      };
+      let upstreamCalls = 0;
+      // Drain MSW's response clone so the SDK can cancel its SSE reader when
+      // the proxy stops at response.completed without waiting on the other tee.
+      const drainResponse = ({ response }: { response: Response }) => {
+        void response.arrayBuffer();
+      };
+      server.events.on("response:mocked", drainResponse);
+      server.use(
+        http.get(COPILOT_TOKEN_EXCHANGE_URL, () =>
+          HttpResponse.json({
+            token: "copilot-responses-bearer",
+            expires_at: Math.floor(Date.now() / 1000) + 1800,
+            endpoints: { api: "https://api.business.githubcopilot.com" },
+          }),
+        ),
+        http.post("https://api.githubcopilot.com/responses", () =>
+          HttpResponse.json(
+            {
+              error: { message: "", type: "api_not_found_error" },
+            },
+            { status: 404 },
+          ),
+        ),
+        http.post(
+          "https://api.business.githubcopilot.com/responses",
+          async ({ request }) => {
+            upstreamCalls++;
+            expect(request.headers.get("authorization")).toBe(
+              "Bearer copilot-responses-bearer",
+            );
+            expect(request.headers.get("copilot-integration-id")).toBe(
+              "vscode-chat",
+            );
+            expect(await request.json()).toMatchObject({ model, stream });
+            if (!stream) return HttpResponse.json(result);
+            const events = [
+              {
+                type: "response.created",
+                response: { ...result, status: "in_progress", output: [] },
+              },
+              {
+                type: "response.output_item.added",
+                output_index: 0,
+                item: { ...result.output[0], content: [] },
+              },
+              {
+                type: "response.output_text.delta",
+                output_index: 0,
+                content_index: 0,
+                item_id: "msg_test",
+                delta: text,
+              },
+              {
+                type: "response.output_item.done",
+                output_index: 0,
+                item: result.output[0],
+              },
+              { type: "response.completed", response: result },
+            ];
+            return new HttpResponse(
+              events
+                .map(
+                  (event) =>
+                    `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`,
+                )
+                .join(""),
+              {
+                headers: { "content-type": "text/event-stream" },
+              },
+            );
+          },
+        ),
+      );
+      try {
+        const response = await app.inject({
+          method: "POST",
+          url: `/v1/github-copilot/${agent.id}/responses`,
+          headers: {
+            authorization: `Bearer ${uniqueGithubToken()}`,
+            "x-archestra-virtual-key": passthroughKey,
+          },
+          payload: { model, input: "Hello", stream },
+        });
+        expect(response.statusCode, response.body).toBe(200);
+        expect(response.body).toContain(text);
+        expect(upstreamCalls).toBe(1);
+        if (stream) expect(response.body).toContain("response.completed");
+        else
+          expect(response.json()).toMatchObject({
+            model,
+            output: result.output,
+          });
+      } finally {
+        server.events.removeListener("response:mocked", drainResponse);
+        await app.close();
+      }
+    },
+  );
 });
 
 describe("GitHub Copilot chat completion compatibility", () => {
@@ -346,130 +344,137 @@ describe("GitHub Copilot chat completion compatibility", () => {
     { envelope: { object: "completion", created: 123 }, status: 200 },
     { envelope: {}, status: 200 },
     { envelope: { object: 42, created: 123 }, status: 500 },
-  ])("Model Router validates completion envelopes like the direct proxy: %j", async ({
-    envelope,
-    status,
-  }, {
-    makeAgent,
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    const app = createTestApp();
-    await app.register(githubCopilotProxyRoutes);
-    await app.register(modelRouterProxyRoutes);
-    const organization = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, organization.id);
-    const agent = await makeAgent({
-      organizationId: organization.id,
-      name: "Copilot Router Compatibility",
-      agentType: "llm_proxy",
-      isDefault: true,
-    });
-    const githubToken = uniqueGithubToken();
-    const secret = await makeSecret({ secret: { apiKey: githubToken } });
-    const providerKey = await makeLlmProviderApiKey(
-      organization.id,
-      secret.id,
-      { provider: "github-copilot", userId: user.id },
-    );
-    const model = await ModelModel.findByProviderAndModelId(
-      "github-copilot",
-      "gpt-4",
-    );
-    if (!model) throw new Error("Copilot fixture model was not created");
-    await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(providerKey.id, [
-      model.id,
-    ]);
-    const { value } = await VirtualApiKeyModel.create({
-      organizationId: organization.id,
-      name: "Copilot Router Key",
-      authorId: user.id,
-      ...accessGrants("personal"),
-      providerApiKeys: [
-        { provider: "github-copilot", providerApiKeyId: providerKey.id },
-      ],
-    });
-    const passthroughKey = await makePassthroughCredential({
-      organizationId: organization.id,
-      ownerId: user.id,
-    });
-    stubTokenExchange();
-    const toolCall = {
-      id: "call_lookup",
-      type: "function",
-      function: { name: "lookup", arguments: '{"key":"example"}' },
-    };
-    const completion = {
-      ...envelope,
-      id: "completion-router-test",
-      model: "gpt-4",
-      provider_metadata: { region: "synthetic" },
-      choices: [
-        {
-          finish_reason: "tool_calls",
-          message: {
-            role: "assistant",
-            content: "Checking the example",
-            tool_calls: [toolCall],
+  ])(
+    "Model Router validates completion envelopes like the direct proxy: %j",
+    async (
+      { envelope, status },
+      {
+        makeAgent,
+        makeOrganization,
+        makeUser,
+        makeMember,
+        makeSecret,
+        makeLlmProviderApiKey,
+      },
+    ) => {
+      const app = createTestApp();
+      await app.register(githubCopilotProxyRoutes);
+      await app.register(modelRouterProxyRoutes);
+      const organization = await makeOrganization();
+      const user = await makeUser();
+      await makeMember(user.id, organization.id);
+      const agent = await makeAgent({
+        organizationId: organization.id,
+        name: "Copilot Router Compatibility",
+        agentType: "llm_proxy",
+        isDefault: true,
+      });
+      const githubToken = uniqueGithubToken();
+      const secret = await makeSecret({ secret: { apiKey: githubToken } });
+      const providerKey = await makeLlmProviderApiKey(
+        organization.id,
+        secret.id,
+        { provider: "github-copilot", userId: user.id },
+      );
+      const model = await ModelModel.findByProviderAndModelId(
+        "github-copilot",
+        "gpt-4",
+      );
+      if (!model) throw new Error("Copilot fixture model was not created");
+      await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(providerKey.id, [
+        model.id,
+      ]);
+      const { value } = await VirtualApiKeyModel.create({
+        organizationId: organization.id,
+        name: "Copilot Router Key",
+        authorId: user.id,
+        ...accessGrants("personal"),
+        providerApiKeys: [
+          { provider: "github-copilot", providerApiKeyId: providerKey.id },
+        ],
+      });
+      const passthroughKey = await makePassthroughCredential({
+        organizationId: organization.id,
+        ownerId: user.id,
+      });
+      stubTokenExchange();
+      const toolCall = {
+        id: "call_lookup",
+        type: "function",
+        function: { name: "lookup", arguments: '{"key":"example"}' },
+      };
+      const completion = {
+        ...envelope,
+        id: "completion-router-test",
+        model: "gpt-4",
+        provider_metadata: { region: "synthetic" },
+        choices: [
+          {
+            finish_reason: "tool_calls",
+            message: {
+              role: "assistant",
+              content: "Checking the example",
+              tool_calls: [toolCall],
+            },
           },
-        },
-      ],
-      usage: { prompt_tokens: 10, completion_tokens: 4, total_tokens: 14 },
-    };
-    let upstreamCalls = 0;
-    server.use(
-      http.post(COPILOT_CHAT_COMPLETIONS_URL, async ({ request }) => {
-        upstreamCalls++;
-        expect(await request.json()).toMatchObject({
-          model: "gpt-4",
-          stream: false,
-        });
-        return HttpResponse.json(completion);
-      }),
-    );
-    try {
-      for (const path of [
-        `/v1/github-copilot/${agent.id}`,
-        "/v1/model-router",
-        `/v1/model-router/${agent.id}`,
-      ]) {
-        const direct = path.startsWith("/v1/github-copilot");
-        const response = await app.inject({
-          method: "POST",
-          url: `${path}/chat/completions`,
-          headers: {
-            authorization: `Bearer ${direct ? githubToken : value}`,
-            ...(direct ? { "x-archestra-virtual-key": passthroughKey } : {}),
-          },
-          payload: {
-            model: direct ? "gpt-4" : "github-copilot:gpt-4",
-            messages: [{ role: "user", content: "Look up the example" }],
-          },
-        });
-        expect(response.statusCode, `${path}: ${response.body}`).toBe(status);
-        if (status === 200) {
-          expect(response.json()).toEqual({
-            ...completion,
-            choices: [{ ...completion.choices[0], index: 0 }],
+        ],
+        usage: { prompt_tokens: 10, completion_tokens: 4, total_tokens: 14 },
+      };
+      let upstreamCalls = 0;
+      server.use(
+        http.post(COPILOT_CHAT_COMPLETIONS_URL, async ({ request }) => {
+          upstreamCalls++;
+          expect(await request.json()).toMatchObject({
+            model: "gpt-4",
+            stream: false,
           });
-        } else {
-          expect(response.json()).toEqual({
-            error: {
-              message: "Response doesn't match the schema",
-              type: "api_internal_server_error",
+          return HttpResponse.json(completion);
+        }),
+      );
+      try {
+        for (const path of [
+          `/v1/github-copilot/${agent.id}`,
+          "/v1/model-router",
+          `/v1/model-router/${agent.id}`,
+        ]) {
+          const direct = path.startsWith("/v1/github-copilot");
+          const response = await app.inject({
+            method: "POST",
+            url: `${path}/chat/completions`,
+            headers: {
+              authorization: `Bearer ${direct ? githubToken : value}`,
+              ...(direct ? { "x-archestra-virtual-key": passthroughKey } : {}),
+            },
+            payload: {
+              model: direct ? "gpt-4" : "github-copilot:gpt-4",
+              messages: [{ role: "user", content: "Look up the example" }],
             },
           });
+          expect(response.statusCode, `${path}: ${response.body}`).toBe(status);
+          if (status === 200) {
+            expect(response.json()).toEqual({
+              ...completion,
+              // A completion without `created` gets the time the proxy
+              // received it, as every OpenAI-compatible answer does.
+              created:
+                "created" in envelope ? envelope.created : expect.any(Number),
+              choices: [{ ...completion.choices[0], index: 0 }],
+            });
+          } else {
+            expect(response.json()).toEqual({
+              error: {
+                message: "Response doesn't match the schema",
+                type: "api_internal_server_error",
+              },
+            });
+          }
         }
+        expect(upstreamCalls).toBe(3);
+      } finally {
+        await app.close();
       }
-      expect(upstreamCalls).toBe(3);
-    } finally {
-      await app.close();
-    }
-  });
+    },
+  );
 
   test("the chat client accepts a completion whose upstream choices omit their indices", async ({
     makeAgent,
@@ -1280,121 +1285,131 @@ describe("GitHub Copilot long-context accounting", () => {
     { finishTokens: 4, trailingTokens: undefined },
     { finishTokens: 4, trailingTokens: 5 },
     { finishTokens: 0, trailingTokens: 5 },
-  ])("per-chunk usage preserves the reply and settles final accounting: %j", async ({
-    finishTokens,
-    trailingTokens,
-  }, {
-    makeOrganization,
-    makeAgent,
-    makeUser,
-    makeMember,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    const c = await setup({
-      makeOrganization,
-      makeAgent,
-      makeUser,
-      makeMember,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
-    const model = "claude-haiku-5.5";
-    const envelope = {
-      id: "cumulative-usage",
-      object: "chat.completion.chunk",
-      created: 1,
-      model,
-    };
-    const usage = (prompt: number, completion: number) => ({
-      prompt_tokens: prompt,
-      completion_tokens: completion,
-      total_tokens: prompt + completion,
-    });
-    const chunks = [
+  ])(
+    "per-chunk usage preserves the reply and settles final accounting: %j",
+    async (
+      { finishTokens, trailingTokens },
       {
-        ...envelope,
-        choices: [
-          {
-            index: 0,
-            delta: {
-              role: "assistant",
-              content: null,
-              reasoning_text: "Thinking",
+        makeOrganization,
+        makeAgent,
+        makeUser,
+        makeMember,
+        makeSecret,
+        makeLlmProviderApiKey,
+      },
+    ) => {
+      const c = await setup({
+        makeOrganization,
+        makeAgent,
+        makeUser,
+        makeMember,
+        makeSecret,
+        makeLlmProviderApiKey,
+      });
+      const model = "claude-haiku-5.5";
+      const envelope = {
+        id: "cumulative-usage",
+        object: "chat.completion.chunk",
+        created: 1,
+        model,
+      };
+      const usage = (prompt: number, completion: number) => ({
+        prompt_tokens: prompt,
+        completion_tokens: completion,
+        total_tokens: prompt + completion,
+      });
+      const chunks = [
+        {
+          ...envelope,
+          choices: [
+            {
+              index: 0,
+              delta: {
+                role: "assistant",
+                content: null,
+                reasoning_text: "Thinking",
+              },
+              finish_reason: null,
             },
-            finish_reason: null,
-          },
-        ],
-        usage: usage(0, 0),
-      },
-      {
-        ...envelope,
-        choices: [
-          { index: 0, delta: { content: "Hello" }, finish_reason: null },
-        ],
-        usage: usage(0, 0),
-      },
-      {
-        ...envelope,
-        choices: [
-          { index: 0, delta: { content: " world" }, finish_reason: null },
-        ],
-        usage: usage(12, 2),
-      },
-      {
-        ...envelope,
-        choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
-        usage: usage(20, finishTokens),
-      },
-      ...(trailingTokens === undefined
-        ? []
-        : [{ ...envelope, choices: [], usage: usage(20, trailingTokens) }]),
-    ];
-    server.use(
-      http.post(
-        COPILOT_CHAT_COMPLETIONS_URL,
-        () =>
-          new HttpResponse(
-            `${chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("")}data: [DONE]\n\n`,
-            { headers: { "content-type": "text/event-stream" } },
-          ),
-      ),
-    );
-    const response = await c.send(model, 20, { stream: true });
-    expect(response.statusCode, response.body).toBe(200);
-    const frames = response.body
-      .split("\n\n")
-      .filter((frame) => frame.startsWith("data: {"))
-      .map((frame) => JSON.parse(frame.slice(6)));
-    expect(
-      frames.map((frame) => frame.choices?.[0]?.delta?.content ?? "").join(""),
-    ).toBe("Hello world");
-    const finalTokens = trailingTokens ?? finishTokens;
-    expect(frames.at(-1).usage).toMatchObject({
-      prompt_tokens: 20,
-      completion_tokens: finalTokens,
-    });
-    expect(response.body.match(/data: \[DONE\]/g)).toHaveLength(1);
-    const [log] = await db
-      .select()
-      .from(schema.interactionsTable)
-      .where(eq(schema.interactionsTable.profileId, c.agent.id));
-    expect(log).toMatchObject({ inputTokens: 20, outputTokens: finalTokens });
-    expect(log.response).toMatchObject({
-      choices: [{ message: { content: "Hello world" } }],
-    });
-    const rates = c.catalog["github-copilot"].models[model]
-      .cost as CapturedCost;
-    const expectedCost =
-      (20 * (rates.input ?? 0) + finalTokens * (rates.output ?? 0)) / 1_000_000;
-    expect(log.cost).toBe(expectedCost.toFixed(10));
-    const [receipt] = await InteractionBillingModel.findMany([log.id]);
-    expect(receipt.usage).toMatchObject({ status: "complete", cost: log.cost });
-    expect(
-      (await LimitModel.getModelUsageBreakdowns([c.cap.id])).get(c.cap.id)?.[0]
-        .cost,
-    ).toBeCloseTo(Number(log.cost), 10);
-  });
+          ],
+          usage: usage(0, 0),
+        },
+        {
+          ...envelope,
+          choices: [
+            { index: 0, delta: { content: "Hello" }, finish_reason: null },
+          ],
+          usage: usage(0, 0),
+        },
+        {
+          ...envelope,
+          choices: [
+            { index: 0, delta: { content: " world" }, finish_reason: null },
+          ],
+          usage: usage(12, 2),
+        },
+        {
+          ...envelope,
+          choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+          usage: usage(20, finishTokens),
+        },
+        ...(trailingTokens === undefined
+          ? []
+          : [{ ...envelope, choices: [], usage: usage(20, trailingTokens) }]),
+      ];
+      server.use(
+        http.post(
+          COPILOT_CHAT_COMPLETIONS_URL,
+          () =>
+            new HttpResponse(
+              `${chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("")}data: [DONE]\n\n`,
+              { headers: { "content-type": "text/event-stream" } },
+            ),
+        ),
+      );
+      const response = await c.send(model, 20, { stream: true });
+      expect(response.statusCode, response.body).toBe(200);
+      const frames = response.body
+        .split("\n\n")
+        .filter((frame) => frame.startsWith("data: {"))
+        .map((frame) => JSON.parse(frame.slice(6)));
+      expect(
+        frames
+          .map((frame) => frame.choices?.[0]?.delta?.content ?? "")
+          .join(""),
+      ).toBe("Hello world");
+      const finalTokens = trailingTokens ?? finishTokens;
+      expect(frames.at(-1).usage).toMatchObject({
+        prompt_tokens: 20,
+        completion_tokens: finalTokens,
+      });
+      expect(response.body.match(/data: \[DONE\]/g)).toHaveLength(1);
+      const [log] = await db
+        .select()
+        .from(schema.interactionsTable)
+        .where(eq(schema.interactionsTable.profileId, c.agent.id));
+      expect(log).toMatchObject({ inputTokens: 20, outputTokens: finalTokens });
+      expect(log.response).toMatchObject({
+        choices: [{ message: { content: "Hello world" } }],
+      });
+      const rates = c.catalog["github-copilot"].models[model]
+        .cost as CapturedCost;
+      const expectedCost =
+        (20 * (rates.input ?? 0) + finalTokens * (rates.output ?? 0)) /
+        1_000_000;
+      expect(log.cost).toBe(expectedCost.toFixed(10));
+      const [receipt] = await InteractionBillingModel.findMany([log.id]);
+      expect(receipt.usage).toMatchObject({
+        status: "complete",
+        cost: log.cost,
+      });
+      expect(
+        (await LimitModel.getModelUsageBreakdowns([c.cap.id])).get(
+          c.cap.id,
+        )?.[0].cost,
+      ).toBeCloseTo(Number(log.cost), 10);
+    },
+  );
 
   const boundaryCases = [
     {
@@ -1425,83 +1440,91 @@ describe("GitHub Copilot long-context accounting", () => {
     },
   ];
 
-  test.for(
-    boundaryCases,
-  )("settles published prices for %j at exact prompt boundaries", async (scenario, {
-    makeOrganization,
-    makeAgent,
-    makeUser,
-    makeMember,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    const c = await setup({
-      makeOrganization,
-      makeAgent,
-      makeUser,
-      makeMember,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
-    const catalogModel = c.catalog["github-copilot"].models[scenario.model];
-    const cost = catalogModel.cost as CapturedCost;
-    const tier = cost.tiers?.[0];
-    expect(tier?.tier.size).toBe(scenario.threshold);
-    let total = 0;
-    const read = 500;
-    const write = cost.cache_write === undefined ? 0 : 100;
-    for (const prompt of [
-      scenario.threshold - 1,
-      scenario.threshold,
-      scenario.threshold + 1,
-    ]) {
-      const rates = prompt > scenario.threshold ? tier : cost;
-      if (!rates) throw new Error("Missing captured tier");
-      const expected =
-        ((prompt - read - write) * (rates.input ?? 0) +
-          read * (rates.cache_read ?? 0) +
-          write * (rates.cache_write ?? 0) +
-          4 * (rates.output ?? 0)) /
-        1_000_000;
-      const response = await c.send(scenario.model, prompt, {
-        ...scenario,
-        read,
-        write,
+  test.for(boundaryCases)(
+    "settles published prices for %j at exact prompt boundaries",
+    async (
+      scenario,
+      {
+        makeOrganization,
+        makeAgent,
+        makeUser,
+        makeMember,
+        makeSecret,
+        makeLlmProviderApiKey,
+      },
+    ) => {
+      const c = await setup({
+        makeOrganization,
+        makeAgent,
+        makeUser,
+        makeMember,
+        makeSecret,
+        makeLlmProviderApiKey,
       });
-      expect(response.statusCode, response.body).toBe(200);
-      const logs = await db
-        .select()
-        .from(schema.interactionsTable)
-        .where(eq(schema.interactionsTable.profileId, c.agent.id));
-      const log = logs.find((row) => row.inputTokens === prompt - read - write);
-      expect(log?.cost).toBe(expected.toFixed(10));
-      expect(log?.cacheReadTokens).toBe(read);
-      expect(log?.cacheWriteTokens).toBe(write);
-      const [receipt] = await InteractionBillingModel.findMany([log?.id ?? ""]);
-      expect(receipt.usage.status).toBe("complete");
-      expect(receipt.usage.cost).toBe(expected.toFixed(10));
-      expect(Number(receipt.usage.components[0].prices.input)).toBe(
-        rates.input,
-      );
-      expect(Number(receipt.usage.components[0].prices.output)).toBe(
-        rates.output,
-      );
-      total += expected;
+      const catalogModel = c.catalog["github-copilot"].models[scenario.model];
+      const cost = catalogModel.cost as CapturedCost;
+      const tier = cost.tiers?.[0];
+      expect(tier?.tier.size).toBe(scenario.threshold);
+      let total = 0;
+      const read = 500;
+      const write = cost.cache_write === undefined ? 0 : 100;
+      for (const prompt of [
+        scenario.threshold - 1,
+        scenario.threshold,
+        scenario.threshold + 1,
+      ]) {
+        const rates = prompt > scenario.threshold ? tier : cost;
+        if (!rates) throw new Error("Missing captured tier");
+        const expected =
+          ((prompt - read - write) * (rates.input ?? 0) +
+            read * (rates.cache_read ?? 0) +
+            write * (rates.cache_write ?? 0) +
+            4 * (rates.output ?? 0)) /
+          1_000_000;
+        const response = await c.send(scenario.model, prompt, {
+          ...scenario,
+          read,
+          write,
+        });
+        expect(response.statusCode, response.body).toBe(200);
+        const logs = await db
+          .select()
+          .from(schema.interactionsTable)
+          .where(eq(schema.interactionsTable.profileId, c.agent.id));
+        const log = logs.find(
+          (row) => row.inputTokens === prompt - read - write,
+        );
+        expect(log?.cost).toBe(expected.toFixed(10));
+        expect(log?.cacheReadTokens).toBe(read);
+        expect(log?.cacheWriteTokens).toBe(write);
+        const [receipt] = await InteractionBillingModel.findMany([
+          log?.id ?? "",
+        ]);
+        expect(receipt.usage.status).toBe("complete");
+        expect(receipt.usage.cost).toBe(expected.toFixed(10));
+        expect(Number(receipt.usage.components[0].prices.input)).toBe(
+          rates.input,
+        );
+        expect(Number(receipt.usage.components[0].prices.output)).toBe(
+          rates.output,
+        );
+        total += expected;
+        expect(
+          (await LimitModel.getModelUsageBreakdowns([c.cap.id])).get(
+            c.cap.id,
+          )?.[0].cost,
+        ).toBeCloseTo(total, 10);
+      }
+      if (total <= 1) return; // Spend limits are whole USD; exercise denial once these small fixtures reach one dollar.
+      await LimitModel.patch(c.cap.id, { limitValue: 1 });
+      const before = c.calls();
       expect(
-        (await LimitModel.getModelUsageBreakdowns([c.cap.id])).get(
-          c.cap.id,
-        )?.[0].cost,
-      ).toBeCloseTo(total, 10);
-    }
-    if (total <= 1) return; // Spend limits are whole USD; exercise denial once these small fixtures reach one dollar.
-    await LimitModel.patch(c.cap.id, { limitValue: 1 });
-    const before = c.calls();
-    expect(
-      (await c.send(scenario.model, scenario.threshold + 1, scenario))
-        .statusCode,
-    ).toBe(402);
-    expect(c.calls()).toBe(before);
-  });
+        (await c.send(scenario.model, scenario.threshold + 1, scenario))
+          .statusCode,
+      ).toBe(402);
+      expect(c.calls()).toBe(before);
+    },
+  );
 
   test("catalog changes preserve published pricing and settled history; no-tier usage and replay settle correctly", async ({
     makeOrganization,
@@ -1766,345 +1789,348 @@ describe("GitHub Copilot long-context accounting", () => {
 
 describe("GitHub Copilot native Messages", () => {
   setupTestCacheManager();
-  test.for([
-    "passthrough",
-    "virtual",
-  ])("preserves signed history and Copilot usage with %s credentials without a pool", async (credential, {
-    makeAgent,
-    makeUser,
-    makeMember,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    const app = createTestApp();
-    await app.register(githubCopilotProxyRoutes);
-    const agent = await makeAgent({
-      name: "Native Messages",
-      agentType: "llm_proxy",
-      isDefault: true,
-    });
-    const owner = await makeUser();
-    await makeMember(owner.id, agent.organizationId, { role: "member" });
-    const passthroughKey = await makePassthroughCredential({
-      organizationId: agent.organizationId,
-      ownerId: owner.id,
-    });
-    const model = "claude-sonnet-4.5";
-    const storedModel = await ModelModel.create({
-      externalId: `github-copilot/${model}`,
-      provider: "github-copilot",
-      modelId: model,
-      inputModalities: ["text"],
-      outputModalities: ["text"],
-    });
-    await ModelModel.update(storedModel.id, {
-      customPricePerMillionInput: "3",
-      customPricePerMillionOutput: "15",
-      customPricePerMillionCacheRead: "0.3",
-    });
-    const cap = await LimitModel.create({
-      entityType: "organization",
-      entityId: agent.organizationId,
-      limitType: "token_cost",
-      limitValue: 100,
-      model: null,
-      lastCleanup: new Date(),
-    });
-    const githubToken = uniqueGithubToken();
-    const secret = await makeSecret({ secret: { apiKey: githubToken } });
-    const providerKey = await makeLlmProviderApiKey(
-      agent.organizationId,
-      secret.id,
-      { provider: "github-copilot", userId: owner.id },
-    );
-    await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(providerKey.id, [
-      storedModel.id,
-    ]);
-    const { value: virtualKey } = await VirtualApiKeyModel.create({
-      organizationId: agent.organizationId,
-      name: "Native Copilot",
-      authorId: owner.id,
-      ...accessGrants("personal"),
-      providerApiKeys: [
-        { provider: "github-copilot", providerApiKeyId: providerKey.id },
-      ],
-    });
-    stubTokenExchange();
-    const messages = [
-      { role: "user", content: "Read the file" },
-      {
-        role: "assistant",
-        content: [
-          {
-            type: "thinking",
-            thinking: "Inspecting",
-            signature: "signed-history",
-          },
-          {
-            type: "tool_use",
-            id: "call_read",
-            name: "read",
-            input: { path: "example.txt" },
-          },
+  test.for(["passthrough", "virtual"])(
+    "preserves signed history and Copilot usage with %s credentials without a pool",
+    async (
+      credential,
+      { makeAgent, makeUser, makeMember, makeSecret, makeLlmProviderApiKey },
+    ) => {
+      const app = createTestApp();
+      await app.register(githubCopilotProxyRoutes);
+      const agent = await makeAgent({
+        name: "Native Messages",
+        agentType: "llm_proxy",
+        isDefault: true,
+      });
+      const owner = await makeUser();
+      await makeMember(owner.id, agent.organizationId, { role: "member" });
+      const passthroughKey = await makePassthroughCredential({
+        organizationId: agent.organizationId,
+        ownerId: owner.id,
+      });
+      const model = "claude-sonnet-4.5";
+      const storedModel = await ModelModel.create({
+        externalId: `github-copilot/${model}`,
+        provider: "github-copilot",
+        modelId: model,
+        inputModalities: ["text"],
+        outputModalities: ["text"],
+      });
+      await ModelModel.update(storedModel.id, {
+        customPricePerMillionInput: "3",
+        customPricePerMillionOutput: "15",
+        customPricePerMillionCacheRead: "0.3",
+      });
+      const cap = await LimitModel.create({
+        entityType: "organization",
+        entityId: agent.organizationId,
+        limitType: "token_cost",
+        limitValue: 100,
+        model: null,
+        lastCleanup: new Date(),
+      });
+      const githubToken = uniqueGithubToken();
+      const secret = await makeSecret({ secret: { apiKey: githubToken } });
+      const providerKey = await makeLlmProviderApiKey(
+        agent.organizationId,
+        secret.id,
+        { provider: "github-copilot", userId: owner.id },
+      );
+      await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(providerKey.id, [
+        storedModel.id,
+      ]);
+      const { value: virtualKey } = await VirtualApiKeyModel.create({
+        organizationId: agent.organizationId,
+        name: "Native Copilot",
+        authorId: owner.id,
+        ...accessGrants("personal"),
+        providerApiKeys: [
+          { provider: "github-copilot", providerApiKeyId: providerKey.id },
         ],
-      },
-      {
-        role: "user",
-        content: [
-          { type: "tool_result", tool_use_id: "call_read", content: "hello" },
-        ],
-      },
-    ];
-    let upstream: Record<string, unknown> | undefined;
-    server.use(
-      http.post(
-        "https://api.githubcopilot.com/v1/messages",
-        async ({ request }) => {
-          expect(request.headers.get("authorization")).toBe(
-            "Bearer copilot-bearer-test",
-          );
-          expect(request.headers.get("x-api-key")).toBeNull();
-          expect(request.headers.get("openai-intent")).toBe("messages-proxy");
-          upstream = (await request.json()) as Record<string, unknown>;
-          return HttpResponse.json({
-            id: "msg_native",
-            type: "message",
-            role: "assistant",
-            model,
-            content: [
-              {
-                type: "thinking",
-                thinking: "Done",
-                signature: "signed-result",
-              },
-              { type: "text", text: "hello" },
-            ],
-            stop_reason: "end_turn",
-            stop_sequence: null,
-            usage: {
-              input_tokens: 12,
-              output_tokens: 3,
-              cache_read_input_tokens: 2,
-            },
-          });
-        },
-      ),
-    );
-    try {
-      const headers = {
-        "x-api-key": credential === "virtual" ? virtualKey : githubToken,
-        "anthropic-version": "2023-06-01",
-        ...(credential === "passthrough"
-          ? { "x-archestra-virtual-key": passthroughKey }
-          : {}),
-      };
-      const response = await app.inject({
-        method: "POST",
-        url: `/v1/github-copilot/${agent.id}/v1/messages`,
-        headers,
-        payload: {
-          model,
-          max_tokens: 128,
-          messages,
-          thinking: { type: "enabled", budget_tokens: 1024 },
-          tools: [
+      });
+      stubTokenExchange();
+      const messages = [
+        { role: "user", content: "Read the file" },
+        {
+          role: "assistant",
+          content: [
             {
+              type: "thinking",
+              thinking: "Inspecting",
+              signature: "signed-history",
+            },
+            {
+              type: "tool_use",
+              id: "call_read",
               name: "read",
-              input_schema: {
-                type: "object",
-                properties: { path: { type: "string" } },
-              },
+              input: { path: "example.txt" },
             },
           ],
         },
-      });
-      expect(response.statusCode, response.body).toBe(200);
-      expect(upstream?.messages).toEqual(messages);
-      expect(upstream?.thinking).toEqual({
-        type: "enabled",
-        budget_tokens: 1024,
-      });
-      expect(response.json().content[0]).toEqual({
-        type: "thinking",
-        thinking: "Done",
-        signature: "signed-result",
-      });
-      await drainBackgroundWork();
-      const [log] = await db
-        .select()
-        .from(schema.interactionsTable)
-        .where(eq(schema.interactionsTable.profileId, agent.id));
-      expect(log).toMatchObject({
-        type: "github-copilot:messages",
-        model,
-        inputTokens: 12,
-        outputTokens: 3,
-      });
-      const expectedCost = ((12 * 3 + 3 * 15 + 2 * 0.3) / 1_000_000).toFixed(
-        10,
-      );
-      expect(log.cost).toBe(expectedCost);
-      const [receipt] = await InteractionBillingModel.findMany([log.id]);
-      expect(receipt.usage).toMatchObject({
-        status: "complete",
-        cost: expectedCost,
-      });
-      expect(
-        (await LimitModel.getModelUsageBreakdowns([cap.id])).get(cap.id)?.[0]
-          .cost,
-      ).toBeCloseTo(Number(expectedCost), 10);
-      let countCalls = 0;
+        {
+          role: "user",
+          content: [
+            { type: "tool_result", tool_use_id: "call_read", content: "hello" },
+          ],
+        },
+      ];
+      let upstream: Record<string, unknown> | undefined;
       server.use(
         http.post(
-          "https://api.githubcopilot.com/v1/messages/count_tokens",
+          "https://api.githubcopilot.com/v1/messages",
           async ({ request }) => {
-            countCalls++;
             expect(request.headers.get("authorization")).toBe(
               "Bearer copilot-bearer-test",
             );
             expect(request.headers.get("x-api-key")).toBeNull();
             expect(request.headers.get("openai-intent")).toBe("messages-proxy");
-            expect(request.headers.get("anthropic-beta")).toBe(
-              "interleaved-thinking-2025-05-14",
-            );
-            expect(await request.json()).toEqual({ model, messages });
-            return HttpResponse.json({ input_tokens: 42 });
+            upstream = (await request.json()) as Record<string, unknown>;
+            return HttpResponse.json({
+              id: "msg_native",
+              type: "message",
+              role: "assistant",
+              model,
+              content: [
+                {
+                  type: "thinking",
+                  thinking: "Done",
+                  signature: "signed-result",
+                },
+                { type: "text", text: "hello" },
+              ],
+              stop_reason: "end_turn",
+              stop_sequence: null,
+              usage: {
+                input_tokens: 12,
+                output_tokens: 3,
+                cache_read_input_tokens: 2,
+              },
+            });
           },
         ),
       );
-      // Token counting stays available even when generation has no budget left.
-      await LimitModel.patch(cap.id, { limitValue: 0 });
-      for (const url of [
-        `/v1/github-copilot/${agent.id}/v1/messages/count_tokens`,
-        "/v1/github-copilot/v1/messages/count_tokens",
-      ]) {
-        const count = await app.inject({
+      try {
+        const headers = {
+          "x-api-key": credential === "virtual" ? virtualKey : githubToken,
+          "anthropic-version": "2023-06-01",
+          ...(credential === "passthrough"
+            ? { "x-archestra-virtual-key": passthroughKey }
+            : {}),
+        };
+        const response = await app.inject({
           method: "POST",
-          url,
+          url: `/v1/github-copilot/${agent.id}/v1/messages`,
+          headers,
+          payload: {
+            model,
+            max_tokens: 128,
+            messages,
+            thinking: { type: "enabled", budget_tokens: 1024 },
+            tools: [
+              {
+                name: "read",
+                input_schema: {
+                  type: "object",
+                  properties: { path: { type: "string" } },
+                },
+              },
+            ],
+          },
+        });
+        expect(response.statusCode, response.body).toBe(200);
+        expect(upstream?.messages).toEqual(messages);
+        expect(upstream?.thinking).toEqual({
+          type: "enabled",
+          budget_tokens: 1024,
+        });
+        expect(response.json().content[0]).toEqual({
+          type: "thinking",
+          thinking: "Done",
+          signature: "signed-result",
+        });
+        await drainBackgroundWork();
+        const [log] = await db
+          .select()
+          .from(schema.interactionsTable)
+          .where(eq(schema.interactionsTable.profileId, agent.id));
+        expect(log).toMatchObject({
+          type: "github-copilot:messages",
+          model,
+          inputTokens: 12,
+          outputTokens: 3,
+        });
+        const expectedCost = ((12 * 3 + 3 * 15 + 2 * 0.3) / 1_000_000).toFixed(
+          10,
+        );
+        expect(log.cost).toBe(expectedCost);
+        const [receipt] = await InteractionBillingModel.findMany([log.id]);
+        expect(receipt.usage).toMatchObject({
+          status: "complete",
+          cost: expectedCost,
+        });
+        expect(
+          (await LimitModel.getModelUsageBreakdowns([cap.id])).get(cap.id)?.[0]
+            .cost,
+        ).toBeCloseTo(Number(expectedCost), 10);
+        let countCalls = 0;
+        server.use(
+          http.post(
+            "https://api.githubcopilot.com/v1/messages/count_tokens",
+            async ({ request }) => {
+              countCalls++;
+              expect(request.headers.get("authorization")).toBe(
+                "Bearer copilot-bearer-test",
+              );
+              expect(request.headers.get("x-api-key")).toBeNull();
+              expect(request.headers.get("openai-intent")).toBe(
+                "messages-proxy",
+              );
+              expect(request.headers.get("anthropic-beta")).toBe(
+                "interleaved-thinking-2025-05-14",
+              );
+              expect(await request.json()).toEqual({ model, messages });
+              return HttpResponse.json({ input_tokens: 42 });
+            },
+          ),
+        );
+        // Token counting stays available even when generation has no budget left.
+        await LimitModel.patch(cap.id, { limitValue: 0 });
+        for (const url of [
+          `/v1/github-copilot/${agent.id}/v1/messages/count_tokens`,
+          "/v1/github-copilot/v1/messages/count_tokens",
+        ]) {
+          const count = await app.inject({
+            method: "POST",
+            url,
+            headers: {
+              ...headers,
+              "anthropic-beta": "interleaved-thinking-2025-05-14",
+            },
+            payload: { model, messages },
+          });
+          expect(count.statusCode, count.body).toBe(200);
+          expect(count.json()).toEqual({ input_tokens: 42 });
+        }
+        expect(countCalls).toBe(2);
+        await drainBackgroundWork();
+        expect(
+          await db
+            .select()
+            .from(schema.interactionsTable)
+            .where(eq(schema.interactionsTable.profileId, agent.id)),
+        ).toHaveLength(1);
+        expect(
+          (await LimitModel.getModelUsageBreakdowns([cap.id])).get(cap.id)?.[0]
+            .cost,
+        ).toBeCloseTo(Number(expectedCost), 10);
+        // Hidden models and invalid platform credentials are rejected before HTTP.
+        await ModelModel.update(storedModel.id, { ignored: true });
+        const denied = await app.inject({
+          method: "POST",
+          url: `/v1/github-copilot/${agent.id}/v1/messages/count_tokens`,
+          headers,
+          payload: { model, messages },
+        });
+        expect(denied.statusCode).toBe(403);
+        const invalid = await app.inject({
+          method: "POST",
+          url: `/v1/github-copilot/${agent.id}/v1/messages/count_tokens`,
+          headers: {
+            "x-api-key": "archestra_invalid_count_key",
+            "anthropic-version": "2023-06-01",
+          },
+          payload: { model, messages },
+        });
+        expect(invalid.statusCode, invalid.body).toBe(401);
+        expect(countCalls).toBe(2);
+        await ModelModel.update(storedModel.id, { ignored: false });
+        const policyKey = {
+          organizationId: agent.organizationId,
+          resource: "llmModel" as const,
+          scope: storedModel.id,
+        };
+        const existingPolicy =
+          await ResourcePermissionPolicyModel.find(policyKey);
+        const restrictedPolicy = await ResourcePermissionPolicyModel.replace({
+          ...policyKey,
+          revision: existingPolicy?.revision ?? 0,
+          grants: [
+            {
+              subject: { type: "user", id: randomUUID() },
+              actions: ["read", "use"],
+            },
+          ],
+        });
+        for (const restrictedModel of [model, `${model}[1m]`]) {
+          const restricted = await app.inject({
+            method: "POST",
+            url: `/v1/github-copilot/${agent.id}/v1/messages/count_tokens`,
+            headers,
+            payload: { model: restrictedModel, messages },
+          });
+          expect(restricted.statusCode, restricted.body).toBe(403);
+        }
+        expect(countCalls).toBe(2);
+        if (!restrictedPolicy)
+          throw new Error("Failed to restrict model access");
+        await ResourcePermissionPolicyModel.replace({
+          ...policyKey,
+          revision: restrictedPolicy.revision,
+          grants: [
+            {
+              subject: { type: "user", id: owner.id },
+              actions: ["read", "use"],
+            },
+          ],
+        });
+        const suffixed = await app.inject({
+          method: "POST",
+          url: `/v1/github-copilot/${agent.id}/v1/messages/count_tokens`,
           headers: {
             ...headers,
             "anthropic-beta": "interleaved-thinking-2025-05-14",
           },
-          payload: { model, messages },
+          payload: { model: `${model}[1m]`, messages },
         });
-        expect(count.statusCode, count.body).toBe(200);
-        expect(count.json()).toEqual({ input_tokens: 42 });
-      }
-      expect(countCalls).toBe(2);
-      await drainBackgroundWork();
-      expect(
-        await db
-          .select()
-          .from(schema.interactionsTable)
-          .where(eq(schema.interactionsTable.profileId, agent.id)),
-      ).toHaveLength(1);
-      expect(
-        (await LimitModel.getModelUsageBreakdowns([cap.id])).get(cap.id)?.[0]
-          .cost,
-      ).toBeCloseTo(Number(expectedCost), 10);
-      // Hidden models and invalid platform credentials are rejected before HTTP.
-      await ModelModel.update(storedModel.id, { ignored: true });
-      const denied = await app.inject({
-        method: "POST",
-        url: `/v1/github-copilot/${agent.id}/v1/messages/count_tokens`,
-        headers,
-        payload: { model, messages },
-      });
-      expect(denied.statusCode).toBe(403);
-      const invalid = await app.inject({
-        method: "POST",
-        url: `/v1/github-copilot/${agent.id}/v1/messages/count_tokens`,
-        headers: {
-          "x-api-key": "archestra_invalid_count_key",
-          "anthropic-version": "2023-06-01",
-        },
-        payload: { model, messages },
-      });
-      expect(invalid.statusCode, invalid.body).toBe(401);
-      expect(countCalls).toBe(2);
-      await ModelModel.update(storedModel.id, { ignored: false });
-      const policyKey = {
-        organizationId: agent.organizationId,
-        resource: "llmModel" as const,
-        scope: storedModel.id,
-      };
-      const existingPolicy =
-        await ResourcePermissionPolicyModel.find(policyKey);
-      const restrictedPolicy = await ResourcePermissionPolicyModel.replace({
-        ...policyKey,
-        revision: existingPolicy?.revision ?? 0,
-        grants: [
-          {
-            subject: { type: "user", id: randomUUID() },
-            actions: ["read", "use"],
-          },
-        ],
-      });
-      for (const restrictedModel of [model, `${model}[1m]`]) {
-        const restricted = await app.inject({
+        expect(suffixed.statusCode, suffixed.body).toBe(200);
+        expect(suffixed.json()).toEqual({ input_tokens: 42 });
+        expect(countCalls).toBe(3);
+
+        server.use(
+          http.post(
+            "https://api.githubcopilot.com/v1/messages/count_tokens",
+            () =>
+              HttpResponse.json(
+                {
+                  error: {
+                    type: "invalid_request_error",
+                    message: "Counting unsupported for this model",
+                  },
+                },
+                { status: 400 },
+              ),
+          ),
+        );
+        const failure = await app.inject({
           method: "POST",
           url: `/v1/github-copilot/${agent.id}/v1/messages/count_tokens`,
           headers,
-          payload: { model: restrictedModel, messages },
+          payload: { model, messages },
         });
-        expect(restricted.statusCode, restricted.body).toBe(403);
+        expect(failure.statusCode).toBe(400);
+        expect(failure.json()).toEqual({
+          error: {
+            type: "invalid_request_error",
+            message: "Counting unsupported for this model",
+          },
+        });
+        expect(failure.body).not.toContain(githubToken);
+        expect(failure.body).not.toContain(virtualKey);
+      } finally {
+        await app.close();
       }
-      expect(countCalls).toBe(2);
-      if (!restrictedPolicy) throw new Error("Failed to restrict model access");
-      await ResourcePermissionPolicyModel.replace({
-        ...policyKey,
-        revision: restrictedPolicy.revision,
-        grants: [
-          { subject: { type: "user", id: owner.id }, actions: ["read", "use"] },
-        ],
-      });
-      const suffixed = await app.inject({
-        method: "POST",
-        url: `/v1/github-copilot/${agent.id}/v1/messages/count_tokens`,
-        headers: {
-          ...headers,
-          "anthropic-beta": "interleaved-thinking-2025-05-14",
-        },
-        payload: { model: `${model}[1m]`, messages },
-      });
-      expect(suffixed.statusCode, suffixed.body).toBe(200);
-      expect(suffixed.json()).toEqual({ input_tokens: 42 });
-      expect(countCalls).toBe(3);
-
-      server.use(
-        http.post(
-          "https://api.githubcopilot.com/v1/messages/count_tokens",
-          () =>
-            HttpResponse.json(
-              {
-                error: {
-                  type: "invalid_request_error",
-                  message: "Counting unsupported for this model",
-                },
-              },
-              { status: 400 },
-            ),
-        ),
-      );
-      const failure = await app.inject({
-        method: "POST",
-        url: `/v1/github-copilot/${agent.id}/v1/messages/count_tokens`,
-        headers,
-        payload: { model, messages },
-      });
-      expect(failure.statusCode).toBe(400);
-      expect(failure.json()).toEqual({
-        error: {
-          type: "invalid_request_error",
-          message: "Counting unsupported for this model",
-        },
-      });
-      expect(failure.body).not.toContain(githubToken);
-      expect(failure.body).not.toContain(virtualKey);
-    } finally {
-      await app.close();
-    }
-  });
+    },
+  );
 });
 
 describe("Copilot Messages terminal accounting", () => {
@@ -2117,129 +2143,125 @@ describe("Copilot Messages terminal accounting", () => {
   afterEach(() =>
     server.events.removeListener("response:mocked", drainResponse),
   );
-  test.for([
-    false,
-    true,
-  ])("requires message_stop before finalizing usage (terminal present: %s)", async (terminalPresent, {
-    makeAgent,
-    makeUser,
-    makeMember,
-  }) => {
-    const app = createTestApp();
-    await app.register(githubCopilotProxyRoutes);
-    const agent = await makeAgent({ name: "Messages terminal" });
-    const owner = await makeUser();
-    await makeMember(owner.id, agent.organizationId);
-    const passthroughKey = await makePassthroughCredential({
-      organizationId: agent.organizationId,
-      ownerId: owner.id,
-    });
-    const model = "claude-sonnet-4.5";
-    await ModelModel.create({
-      externalId: `github-copilot/${model}`,
-      provider: "github-copilot",
-      modelId: model,
-      inputModalities: ["text"],
-      outputModalities: ["text"],
-    });
-    stubTokenExchange();
-    const events = [
-      {
-        type: "message_start",
-        message: {
-          id: "msg_terminal",
-          type: "message",
-          role: "assistant",
-          model,
-          content: [],
-          stop_reason: null,
-          stop_sequence: null,
-          usage: { input_tokens: 12, output_tokens: 0 },
-        },
-      },
-      {
-        type: "content_block_start",
-        index: 0,
-        content_block: { type: "text", text: "" },
-      },
-      {
-        type: "content_block_delta",
-        index: 0,
-        delta: { type: "text_delta", text: "hello" },
-      },
-      { type: "content_block_stop", index: 0 },
-      {
-        type: "message_delta",
-        delta: { stop_reason: "end_turn", stop_sequence: null },
-        usage: { output_tokens: 3 },
-      },
-      ...(terminalPresent ? [{ type: "message_stop" }] : []),
-    ];
-    server.use(
-      http.post(
-        "https://api.githubcopilot.com/v1/messages",
-        () =>
-          new HttpResponse(
-            events
-              .map(
-                (event) =>
-                  `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`,
-              )
-              .join(""),
-            { headers: { "content-type": "text/event-stream" } },
-          ),
-      ),
-    );
-    try {
-      const result = await app.inject({
-        method: "POST",
-        url: `/v1/github-copilot/${agent.id}/v1/messages`,
-        headers: {
-          "x-api-key": uniqueGithubToken(),
-          "x-archestra-virtual-key": passthroughKey,
-          "anthropic-version": "2023-06-01",
-        },
-        payload: {
-          model,
-          max_tokens: 128,
-          stream: true,
-          messages: [{ role: "user", content: "Hello" }],
-        },
+  test.for([false, true])(
+    "requires message_stop before finalizing usage (terminal present: %s)",
+    async (terminalPresent, { makeAgent, makeUser, makeMember }) => {
+      const app = createTestApp();
+      await app.register(githubCopilotProxyRoutes);
+      const agent = await makeAgent({ name: "Messages terminal" });
+      const owner = await makeUser();
+      await makeMember(owner.id, agent.organizationId);
+      const passthroughKey = await makePassthroughCredential({
+        organizationId: agent.organizationId,
+        ownerId: owner.id,
       });
-      expect(result.statusCode, result.body).toBe(200);
-      if (terminalPresent) {
-        expect(result.body).toContain("event: message_stop");
-        expect(result.body).not.toContain("event: error");
-      } else {
-        expect(result.body).toContain(
-          "Provider stream ended before final usage was confirmed",
-        );
-        expect(result.body).not.toContain("event: message_stop");
-      }
-      await drainBackgroundWork();
-      const [log] = await db
-        .select()
-        .from(schema.interactionsTable)
-        .where(eq(schema.interactionsTable.profileId, agent.id));
-      expect(log).toMatchObject({
-        type: "github-copilot:messages",
-        inputTokens: 12,
-        outputTokens: 3,
+      const model = "claude-sonnet-4.5";
+      await ModelModel.create({
+        externalId: `github-copilot/${model}`,
+        provider: "github-copilot",
+        modelId: model,
+        inputModalities: ["text"],
+        outputModalities: ["text"],
       });
-      const [receipt] = await db
-        .select()
-        .from(schema.interactionBillingTable)
-        .where(eq(schema.interactionBillingTable.interactionId, log.id));
-      if (terminalPresent) {
-        expect(receipt.usage.issues).not.toContain("partial_stream");
-      } else {
-        expect(receipt.usage.status).toBe("incomplete");
-        expect(receipt.usage.issues).toContain("partial_stream");
+      stubTokenExchange();
+      const events = [
+        {
+          type: "message_start",
+          message: {
+            id: "msg_terminal",
+            type: "message",
+            role: "assistant",
+            model,
+            content: [],
+            stop_reason: null,
+            stop_sequence: null,
+            usage: { input_tokens: 12, output_tokens: 0 },
+          },
+        },
+        {
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "text", text: "" },
+        },
+        {
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "text_delta", text: "hello" },
+        },
+        { type: "content_block_stop", index: 0 },
+        {
+          type: "message_delta",
+          delta: { stop_reason: "end_turn", stop_sequence: null },
+          usage: { output_tokens: 3 },
+        },
+        ...(terminalPresent ? [{ type: "message_stop" }] : []),
+      ];
+      server.use(
+        http.post(
+          "https://api.githubcopilot.com/v1/messages",
+          () =>
+            new HttpResponse(
+              events
+                .map(
+                  (event) =>
+                    `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`,
+                )
+                .join(""),
+              { headers: { "content-type": "text/event-stream" } },
+            ),
+        ),
+      );
+      try {
+        const result = await app.inject({
+          method: "POST",
+          url: `/v1/github-copilot/${agent.id}/v1/messages`,
+          headers: {
+            "x-api-key": uniqueGithubToken(),
+            "x-archestra-virtual-key": passthroughKey,
+            "anthropic-version": "2023-06-01",
+          },
+          payload: {
+            model,
+            max_tokens: 128,
+            stream: true,
+            messages: [{ role: "user", content: "Hello" }],
+          },
+        });
+        expect(result.statusCode, result.body).toBe(200);
+        if (terminalPresent) {
+          expect(result.body).toContain("event: message_stop");
+          expect(result.body).not.toContain("event: error");
+        } else {
+          expect(result.body).toContain(
+            "Provider stream ended before final usage was confirmed",
+          );
+          expect(result.body).not.toContain("event: message_stop");
+        }
+        await drainBackgroundWork();
+        const [log] = await db
+          .select()
+          .from(schema.interactionsTable)
+          .where(eq(schema.interactionsTable.profileId, agent.id));
+        expect(log).toMatchObject({
+          type: "github-copilot:messages",
+          inputTokens: 12,
+          outputTokens: 3,
+        });
+        const [receipt] = await db
+          .select()
+          .from(schema.interactionBillingTable)
+          .where(eq(schema.interactionBillingTable.interactionId, log.id));
+        if (terminalPresent) {
+          expect(receipt.usage.issues).not.toContain("partial_stream");
+        } else {
+          expect(receipt.usage.status).toBe("incomplete");
+          expect(receipt.usage.issues).toContain("partial_stream");
+        }
+      } finally {
+        await app.close();
       }
-    } finally {
-      await app.close();
-    }
-  });
+    },
+  );
 });
 
 describe("Copilot native Messages with a stored GitHub App", () => {

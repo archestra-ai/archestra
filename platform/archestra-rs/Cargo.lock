@@ -104,8 +104,8 @@ dependencies = [
 
 [[package]]
 name = "appa"
-version = "0.48.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=061900a84cb3913419e703730f729199115f22c9#061900a84cb3913419e703730f729199115f22c9"
+version = "0.49.0"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=0afa74288e057d370298740438bede7b2d5d6ed7#0afa74288e057d370298740438bede7b2d5d6ed7"
 dependencies = [
  "appa-adapter-amp",
  "appa-adapter-claude-code",
@@ -162,8 +162,8 @@ dependencies = [
 
 [[package]]
 name = "appa-adapter-amp"
-version = "0.48.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=061900a84cb3913419e703730f729199115f22c9#061900a84cb3913419e703730f729199115f22c9"
+version = "0.49.0"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=0afa74288e057d370298740438bede7b2d5d6ed7#0afa74288e057d370298740438bede7b2d5d6ed7"
 dependencies = [
  "appa-runtime-api",
  "serde_json",
@@ -173,8 +173,8 @@ dependencies = [
 
 [[package]]
 name = "appa-adapter-claude-code"
-version = "0.48.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=061900a84cb3913419e703730f729199115f22c9#061900a84cb3913419e703730f729199115f22c9"
+version = "0.49.0"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=0afa74288e057d370298740438bede7b2d5d6ed7#0afa74288e057d370298740438bede7b2d5d6ed7"
 dependencies = [
  "appa-runtime-api",
  "serde",
@@ -184,24 +184,24 @@ dependencies = [
 
 [[package]]
 name = "appa-adapter-kagent"
-version = "0.48.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=061900a84cb3913419e703730f729199115f22c9#061900a84cb3913419e703730f729199115f22c9"
+version = "0.49.0"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=0afa74288e057d370298740438bede7b2d5d6ed7#0afa74288e057d370298740438bede7b2d5d6ed7"
 dependencies = [
  "appa-runtime-api",
 ]
 
 [[package]]
 name = "appa-adapter-opencode"
-version = "0.48.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=061900a84cb3913419e703730f729199115f22c9#061900a84cb3913419e703730f729199115f22c9"
+version = "0.49.0"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=0afa74288e057d370298740438bede7b2d5d6ed7#0afa74288e057d370298740438bede7b2d5d6ed7"
 dependencies = [
  "appa-runtime-api",
 ]
 
 [[package]]
 name = "appa-builtin"
-version = "0.48.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=061900a84cb3913419e703730f729199115f22c9#061900a84cb3913419e703730f729199115f22c9"
+version = "0.49.0"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=0afa74288e057d370298740438bede7b2d5d6ed7#0afa74288e057d370298740438bede7b2d5d6ed7"
 dependencies = [
  "serde",
  "serde_json",
@@ -210,8 +210,8 @@ dependencies = [
 
 [[package]]
 name = "appa-engine"
-version = "0.48.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=061900a84cb3913419e703730f729199115f22c9#061900a84cb3913419e703730f729199115f22c9"
+version = "0.49.0"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=0afa74288e057d370298740438bede7b2d5d6ed7#0afa74288e057d370298740438bede7b2d5d6ed7"
 dependencies = [
  "appa-runtime-api",
  "imbl",
@@ -225,8 +225,8 @@ dependencies = [
 
 [[package]]
 name = "appa-eventlog"
-version = "0.48.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=061900a84cb3913419e703730f729199115f22c9#061900a84cb3913419e703730f729199115f22c9"
+version = "0.49.0"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=0afa74288e057d370298740438bede7b2d5d6ed7#0afa74288e057d370298740438bede7b2d5d6ed7"
 dependencies = [
  "appa-engine",
  "appa-runtime-api",
@@ -248,8 +248,8 @@ dependencies = [
 
 [[package]]
 name = "appa-file-tracker"
-version = "0.48.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=061900a84cb3913419e703730f729199115f22c9#061900a84cb3913419e703730f729199115f22c9"
+version = "0.49.0"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=0afa74288e057d370298740438bede7b2d5d6ed7#0afa74288e057d370298740438bede7b2d5d6ed7"
 dependencies = [
  "serde",
  "serde_json",
@@ -259,8 +259,8 @@ dependencies = [
 
 [[package]]
 name = "appa-package"
-version = "0.48.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=061900a84cb3913419e703730f729199115f22c9#061900a84cb3913419e703730f729199115f22c9"
+version = "0.49.0"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=0afa74288e057d370298740438bede7b2d5d6ed7#0afa74288e057d370298740438bede7b2d5d6ed7"
 dependencies = [
  "appa-runtime-api",
  "libc",
@@ -273,8 +273,8 @@ dependencies = [
 
 [[package]]
 name = "appa-policy"
-version = "0.48.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=061900a84cb3913419e703730f729199115f22c9#061900a84cb3913419e703730f729199115f22c9"
+version = "0.49.0"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=0afa74288e057d370298740438bede7b2d5d6ed7#0afa74288e057d370298740438bede7b2d5d6ed7"
 dependencies = [
  "appa-engine",
  "appa-runtime-api",
@@ -287,8 +287,8 @@ dependencies = [
 
 [[package]]
 name = "appa-runtime-api"
-version = "0.48.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=061900a84cb3913419e703730f729199115f22c9#061900a84cb3913419e703730f729199115f22c9"
+version = "0.49.0"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=0afa74288e057d370298740438bede7b2d5d6ed7#0afa74288e057d370298740438bede7b2d5d6ed7"
 dependencies = [
  "serde",
  "serde_json",
@@ -1862,9 +1862,9 @@ dependencies = [
 
 [[package]]
 name = "libsqlite3-sys"
-version = "0.39.1"
+version = "0.40.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "14a5f01b87b92705d07b433c06f96cbc764637d81a0bffb5734ce17cf0f9a2b3"
+checksum = "b06e69070b7e12262b0cd90832f0a7396f142a2b330181255562decf9f0c6215"
 dependencies = [
  "cc",
  "pkg-config",
@@ -2013,9 +2013,9 @@ dependencies = [
 
 [[package]]
 name = "napi"
-version = "3.16.2"
+version = "3.16.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "567c62b9c2d0fae123713f766686ad66a2c75b45ba3ee01ed8b06a7e99bc435b"
+checksum = "3638796ff28754eaeca96cda32e0c4e2e30b83d0e53f32a4537d6a8bcf15f532"
 dependencies = [
  "bitflags",
  "ctor",
@@ -2030,29 +2030,29 @@ dependencies = [
 
 [[package]]
 name = "napi-build"
-version = "2.6.0"
+version = "2.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b899b545d3aa6dca985939059f258c5488d34e4ecf39c274e20009748f4b846d"
+checksum = "adb4c45ca811160461dba7eccc68b66702ddb5c9f30afb16007caac3c0eb6e2a"
 
 [[package]]
 name = "napi-derive"
-version = "3.7.1"
+version = "3.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "94c8098ed9d61a1bbd019519c637817531b0e24023ef4b5678f2f0cbe24bed9c"
+checksum = "d3f284288c8a2a4a66519e24dcc0cbfa1b7e0abc37bdd073185c68276f08f3d3"
 dependencies = [
  "convert_case",
- "ctor",
  "napi-derive-backend",
  "proc-macro2",
  "quote",
  "syn 3.0.3",
+ "unicode-ident",
 ]
 
 [[package]]
 name = "napi-derive-backend"
-version = "7.0.1"
+version = "8.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "314cd6ca42bd978fd8bae84b4137e1322bbf3e83552fca8dbd7d18034188ff3a"
+checksum = "32477ed34450779386e6aaa3b33bcf3916035b7de0fee68b73716f65a3894003"
 dependencies = [
  "convert_case",
  "proc-macro2",
@@ -2946,9 +2946,9 @@ dependencies = [
 
 [[package]]
 name = "rig-agent"
-version = "0.46.0"
+version = "0.47.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0175c1087b491593f47de7639fb349665b4a6caceb4f65e549e9dc42dc02b7ae"
+checksum = "e6ee4a0b71d70a127ee16d53330f3990579de37fb32aaf6c27a5c349f45e3a40"
 dependencies = [
  "async-stream",
  "futures",
@@ -2966,12 +2966,12 @@ dependencies = [
 
 [[package]]
 name = "rig-core"
-version = "0.46.0"
+version = "0.47.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c46316e31b3e80a050ad35790f1b612b4dfdb46982293cc78641caf4271f1b05"
+checksum = "8ea12b6d2a5d2591192636d30af2981ce180b45204e19b7f14ce1347215603c8"
 dependencies = [
  "async-stream",
- "base64 0.22.1",
+ "base64 0.23.1",
  "bytes",
  "fastrand",
  "futures",
@@ -2988,7 +2988,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_path_to_error",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "thiserror 2.0.21",
  "tracing",
  "url",
@@ -2998,9 +2998,9 @@ dependencies = [
 
 [[package]]
 name = "rig-http"
-version = "0.46.0"
+version = "0.47.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ac927db714f03f383330e16ef360d4ab288fdf42eecab6156982fab90786d5bd"
+checksum = "06e3c63862bb7f08460f95815ee82dc883a59409883c4e60aa19ade0556864a8"
 dependencies = [
  "bytes",
  "futures",
@@ -3014,24 +3014,23 @@ dependencies = [
 
 [[package]]
 name = "rig-memory"
-version = "0.46.0"
+version = "0.47.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6d4423dfa0337714345615cdfefee141605f166be1c174211139bdcbbe25403c"
+checksum = "0a29509f0a89f4f865ecaee6296c8ff48fc39ff23ad0769515f95ea65ca0bb7e"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "memchr",
  "rig-core",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "rig-reqwest"
-version = "0.46.0"
+version = "0.47.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a203e5c50e5460024594cc4ccf6cfc99c7ff22aee57cbacef0fb52ea0c7abd10"
+checksum = "aac938aaebb4c0ab051444da7846c128fec2648c82826dd938ee2af02fbc1963"
 dependencies = [
  "bytes",
  "futures",
@@ -3127,9 +3126,9 @@ dependencies = [
 
 [[package]]
 name = "rusqlite"
-version = "0.41.1"
+version = "0.43.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "da9bba6f3506135e120a6586df05be18b48d18896600646a4bec8f993d91a594"
+checksum = "f172c4812a19b26d1c23cdb0070e69db335503dfa378b910eb857386e5b8beba"
 dependencies = [
  "bitflags",
  "fallible-iterator 0.3.0",
@@ -4428,7 +4427,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.48.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

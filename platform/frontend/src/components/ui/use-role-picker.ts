@@ -10,7 +10,7 @@ import { findUngrantablePermissions } from "@archestra/shared/access-control";
 import { fixedRoleGroups } from "@archestra/shared/fixed-roles";
 import type * as React from "react";
 import { useMemo } from "react";
-// biome-ignore lint/style/noRestrictedImports: this file is enterprise code itself (see the SPDX header); it needs the same permission labels the roles pages show
+// oxlint-disable-next-line no-restricted-imports -- this file is enterprise code itself (see the SPDX header); it needs the same permission labels the roles pages show
 import { allPermissionRows } from "@/components/roles/permission-list-model.ee";
 import { useAllPermissions } from "@/lib/auth/auth.query";
 import { useRoles } from "@/lib/role.query";

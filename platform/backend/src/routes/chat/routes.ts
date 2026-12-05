@@ -12,6 +12,7 @@ import {
   hasPersistableAssistantContent,
   isGeminiImageGenerationModel,
   isModelSelectionComplete,
+  isLevelListAnsweredThinkingEffortProvider,
   isThinkingEffortSelfHostedProvider,
   markTurnStopped,
   PROJECT_INSTRUCTIONS_MAX_LENGTH,
@@ -20,6 +21,7 @@ import {
   RUN_ID_HEADER,
   requiresOpenAiResponsesApi,
   requiresPerplexityAgentApi,
+  requiresResponsesApi,
   settleStoppedToolCalls,
   TimeInMs,
   type TokenUsage,
@@ -65,6 +67,7 @@ import { userModelRouterAuth } from "@/auto-routing/eligibility";
 import { agentAutoRouterId } from "@/auto-routing/organization-default";
 import { chatAutoRouterAvailability } from "@/auto-routing/router";
 import { CacheKey, cacheManager } from "@/cache-manager";
+import { azureChatUsesResponsesApi } from "@/clients/azure-url";
 import {
   fetchToolUiResource,
   getChatMcpTools,
@@ -154,6 +157,7 @@ import { resolveAzureModelCapabilities } from "@/services/azure-model-capabiliti
 import {
   resolveAgentModelPool,
   resolveChatModelPool,
+  resolveConversationModelPool,
 } from "@/services/chat-model-pools";
 import { generateInContextSummary } from "@/services/context-compaction";
 import { conversationFilesService } from "@/services/conversation-files";
@@ -164,10 +168,10 @@ import {
 import { projectService } from "@/services/project";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { generateConversationTitle } from "@/services/title-generation";
-import { isSkillSandboxAvailableForAgent } from "@/skills/skill-sandbox-availability";
 import { fileStore } from "@/skills-sandbox/file-store";
 import { resolveProjectFileScope } from "@/skills-sandbox/project-file-scope";
 import { skillSandboxRuntimeService } from "@/skills-sandbox/skill-sandbox-runtime-service";
+import { isSkillSandboxAvailableForAgent } from "@/skills/skill-sandbox-availability";
 import { renderSystemPrompt } from "@/templating";
 import type { ConversationContentKey } from "@/types";
 import {
@@ -243,6 +247,7 @@ import {
   injectPluginSkillActivation,
   injectSkillActivation,
 } from "./inject-skill-activation";
+import { buildListedLevelProviderOptions } from "./listed-level-provider-options";
 import {
   applyStepPromptCacheBreakpoint,
   usesStepPromptCache,
@@ -651,17 +656,12 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
 
       // Pool membership and ownership can change between turns. Re-anchor
       // before model/provider and attachment selection, never on the owner's
-      // stored personal credential. Only the current agent's configured pool
-      // inherits its shared-key access; other pools need the caller's own grant.
-      const poolAgent = conversation.modelPoolId
-        ? await AgentModel.findLlmSelectionFieldsById(conversation.agentId)
-        : null;
+      // stored personal credential.
       const poolSelection = conversation.modelPoolId
-        ? await (conversation.modelPoolId === poolAgent?.modelPoolId
-            ? resolveAgentModelPool
-            : resolveChatModelPool)({
+        ? await resolveConversationModelPool({
             organizationId,
             userId: user.id,
+            agentId: conversation.agentId,
             modelPoolId: conversation.modelPoolId,
           })
         : null;
@@ -2028,6 +2028,67 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
                     bedrockTurn.maxOutputTokens;
                 }
 
+                // Azure and Copilot: the depth is sent as the closest level
+                // this model accepts. Merged into `openai` because nothing
+                // above writes that key for these providers, and the client's
+                // Responses middleware spreads what is already there.
+                //
+                // An Azure deployment's levels come from its backing model,
+                // which lives on this key's deployment link rather than on the
+                // model row, so it is looked up only when a depth is chosen.
+                let listedLevelOptions: ReturnType<
+                  typeof buildListedLevelProviderOptions
+                >;
+                if (
+                  thinkingEffort !== null &&
+                  isLevelListAnsweredThinkingEffortProvider(provider)
+                ) {
+                  const azureEvidence =
+                    provider === "azure"
+                      ? await resolveAzureModelCapabilities({
+                          providerApiKeyId: chatApiKeyId ?? undefined,
+                          modelId: selectedModel,
+                        })
+                      : undefined;
+                  const azureCapabilities =
+                    azureEvidence?.status === "known"
+                      ? azureEvidence
+                      : undefined;
+                  listedLevelOptions = buildListedLevelProviderOptions({
+                    provider,
+                    thinkingEffort,
+                    supportedReasoningEfforts: ModelModel.toCapabilities(
+                      modelRow && { ...modelRow, azureCapabilities },
+                    ).supportedReasoningEfforts,
+                    usesResponsesApi:
+                      provider === "azure"
+                        ? azureChatUsesResponsesApi({
+                            deploymentName: selectedModel,
+                            underlyingModelName:
+                              azureCapabilities?.underlyingModelName,
+                          })
+                        : requiresResponsesApi(modelRow?.supportedEndpoints),
+                  });
+                }
+                if (listedLevelOptions) {
+                  streamTextConfig.providerOptions = {
+                    ...streamTextConfig.providerOptions,
+                    openai: {
+                      ...streamTextConfig.providerOptions?.openai,
+                      ...listedLevelOptions.openai,
+                    },
+                    ...(listedLevelOptions.openaiCompatible
+                      ? {
+                          openaiCompatible: {
+                            ...streamTextConfig.providerOptions
+                              ?.openaiCompatible,
+                            ...listedLevelOptions.openaiCompatible,
+                          },
+                        }
+                      : {}),
+                  };
+                }
+
                 // vLLM and Ollama's `/v1` speak `reasoning_effort` too, but
                 // their depth cannot ride the `openai` key above: those models
                 // are built by @ai-sdk/openai-compatible, which reads its
@@ -2729,7 +2790,7 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
         throw new ApiError(400, "No response body");
       }
 
-      // biome-ignore lint/suspicious/noExplicitAny: Fastify reply.send accepts ReadableStream but TypeScript requires explicit cast
+      // oxlint-disable-next-line typescript/no-explicit-any -- Fastify reply.send accepts ReadableStream but TypeScript requires explicit cast
       return reply.send(response.body as any);
     },
   );
@@ -3392,9 +3453,11 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // chosen key is honored instead of being re-derived.
       const llmSelection = effectiveModelPoolId
         ? {
-            ...(await (effectiveModelPoolId === agent.modelPoolId
-              ? resolveAgentModelPool
-              : resolveChatModelPool)({
+            ...(await (
+              effectiveModelPoolId === agent.modelPoolId
+                ? resolveAgentModelPool
+                : resolveChatModelPool
+            )({
               organizationId,
               userId: user.id,
               modelPoolId: effectiveModelPoolId,
@@ -3611,9 +3674,11 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
                 )
               )?.modelPoolId
             : null;
-        const pooled = await (body.modelPoolId === agentModelPoolId
-          ? resolveAgentModelPool
-          : resolveChatModelPool)({
+        const pooled = await (
+          body.modelPoolId === agentModelPoolId
+            ? resolveAgentModelPool
+            : resolveChatModelPool
+        )({
           organizationId,
           userId: user.id,
           modelPoolId: body.modelPoolId,
@@ -4143,8 +4208,28 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // all (see the skip below). Inheriting it would turn a chat that used to
       // get an organization-default title into one that gets none, so leave
       // that conversation to the organization default.
-      const conversationModel = conversation.modelId
-        ? await ModelModel.findById(conversation.modelId)
+      //
+      // A chat on a model pool is titled through the pool, re-anchored like a
+      // turn, so a member that is down fails over here as it does for the
+      // chat's own turns. Titles are best effort: a pool out of the caller's
+      // reach leaves the title on the model the conversation stored.
+      const titlePool = conversation.modelPoolId
+        ? await resolveConversationModelPool({
+            organizationId,
+            userId: user.id,
+            agentId: conversation.agentId,
+            modelPoolId: conversation.modelPoolId,
+          }).catch((error: unknown) => {
+            logger.info(
+              { conversationId: id, error },
+              "Title generation: model pool unavailable, using the stored model",
+            );
+            return null;
+          })
+        : null;
+      const titleModelId = titlePool?.modelId ?? conversation.modelId;
+      const conversationModel = titleModelId
+        ? await ModelModel.findById(titleModelId)
         : null;
       // Media generation is an explicit user action. Never generate a second
       // image or speech clip merely to name the conversation.
@@ -4168,8 +4253,12 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
           conversationModel &&
           conversationModel.provider !== "microsoft-365-copilot"
             ? {
-                modelId: conversation.modelId,
-                agentLlmApiKeyId: conversation.agent?.llmApiKeyId ?? null,
+                modelId: titleModelId,
+                agentLlmApiKeyId:
+                  titlePool?.chatApiKeyId ??
+                  conversation.agent?.llmApiKeyId ??
+                  null,
+                modelPoolId: titlePool?.modelPoolId ?? null,
               }
             : null,
         organizationId,

@@ -265,20 +265,26 @@ class KbFileModel {
     filename?: string;
     directoryId?: string | null;
   }) {
+    const values = {
+      ...(params.filename === undefined ? {} : { filename: params.filename }),
+      ...(params.directoryId === undefined
+        ? {}
+        : { directoryId: params.directoryId }),
+    };
+    const scope = and(
+      eq(schema.kbFilesTable.id, params.id),
+      eq(schema.kbFilesTable.organizationId, params.organizationId),
+    );
+    // A change of labels alone sets no column, and Drizzle refuses an UPDATE
+    // without one ("No values to set"). The file is returned as it is.
+    if (Object.keys(values).length === 0) {
+      const [file] = await db.select().from(schema.kbFilesTable).where(scope);
+      return file ?? null;
+    }
     const [file] = await db
       .update(schema.kbFilesTable)
-      .set({
-        ...(params.filename === undefined ? {} : { filename: params.filename }),
-        ...(params.directoryId === undefined
-          ? {}
-          : { directoryId: params.directoryId }),
-      })
-      .where(
-        and(
-          eq(schema.kbFilesTable.id, params.id),
-          eq(schema.kbFilesTable.organizationId, params.organizationId),
-        ),
-      )
+      .set(values)
+      .where(scope)
       .returning();
     return file ?? null;
   }

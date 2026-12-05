@@ -1,11 +1,11 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useParams, usePathname, useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useParams, usePathname, useSearchParams } from "@/lib/navigation";
 
 const { runNowMutate } = vi.hoisted(() => ({ runNowMutate: vi.fn() }));
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 vi.mock("@/lib/hooks/use-app-name", () => ({
   useAppName: () => "Archestra",
@@ -54,6 +54,7 @@ describe("ProjectScheduleRunsClient", () => {
     vi.mocked(useScheduleTrigger).mockReturnValue({
       data: {
         name: "Daily report",
+        enabled: true,
         cronExpression: "0 9 * * *",
         timezone: "UTC",
         agent: { name: "Reporter" },
@@ -85,7 +86,7 @@ describe("ProjectScheduleRunsClient", () => {
     expect(runNowMutate).toHaveBeenCalledWith("trigger-1", expect.any(Object));
   });
 
-  it("explains that a paused schedule can still be run manually", () => {
+  it("describes a manual schedule instead of its leftover cron", () => {
     vi.mocked(useScheduleTrigger).mockReturnValue({
       data: {
         name: "Daily report",
@@ -100,7 +101,7 @@ describe("ProjectScheduleRunsClient", () => {
     render(<ProjectScheduleRunsClient />);
 
     expect(
-      screen.getByText("Reporter · Paused — runs only when started manually"),
+      screen.getByText("Reporter · Manual — runs only when you start it"),
     ).toBeInTheDocument();
   });
 });

@@ -398,6 +398,13 @@ const AUDIT_DENYLIST: readonly AuditDenylistEntry[] = [
   // project.deleted by walk-up and log an empty diff.
   { kind: "route", value: "/api/projects/:id/pin" },
   { kind: "route", value: "/api/projects/:id/instructions" },
+  // Rooms are not audited (audited:false in AUDIT_DECISIONS).
+  { kind: "route", value: "/api/rooms" },
+  { kind: "route", value: "/api/rooms/join" },
+  { kind: "route", value: "/api/rooms/:roomId" },
+  { kind: "route", value: "/api/rooms/:roomId/messages" },
+  { kind: "route", value: "/api/rooms/:roomId/messages/:seq/close" },
+  { kind: "route", value: "/api/rooms/:roomId/files" },
   { kind: "route", value: "/api/apps/:appId/diagnostics" },
   // Read-only: prices a recompute without changing anything.
   { kind: "route", value: "/api/llm-models/:id/cost-backfill/preview" },

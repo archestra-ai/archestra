@@ -11,6 +11,7 @@ import {
   getEmailDomain,
   OAUTH_PAGES,
   OAUTH_SCOPES,
+  OWNER_ROLE_NAME,
 } from "@archestra/shared";
 import {
   allAvailableActions,
@@ -76,15 +77,15 @@ import { devAutoLoginPlugin } from "./dev-auto-login";
 // SSO config is always loaded. The middleware in src/middleware.ts and the
 // runtime checks below gate access via enterpriseTier so the small-team free
 // tier can enable SSO without the license env var.
-// biome-ignore lint/style/noRestrictedImports: dual-licensed at request time
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed at request time
 import { ssoConfig, syncSsoRole, syncSsoTeams } from "./idp.ee";
 import { linkedIdentityProviderPlugin } from "./linked-idp";
 import { hashOauthClientSecret } from "./oauth-client-secret";
-// biome-ignore lint/style/noRestrictedImports: runtime-gated EE callback adapter
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE callback adapter
 import { withSsoEmailReconciliation } from "./sso-email-reconciliation.ee";
-// biome-ignore lint/style/noRestrictedImports: runtime-gated EE callback adapter
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE callback adapter
 import { withSsoSoftDeletedBlock } from "./sso-soft-deleted.ee";
-// biome-ignore lint/style/noRestrictedImports: runtime-gated EE callback adapter
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE callback adapter
 import { withSsoSubjectBinding } from "./sso-subject-binding.ee";
 
 // SPDX-SnippetEnd
@@ -1085,8 +1086,13 @@ async function assertCallerCanUseAdminEndpoints(
  * `invitation:create`) alone would be enough to grant admin, read what a
  * deliberately-restricted role withholds, and switch back.
  *
- * An unauthenticated caller and an unresolvable role are both left for
- * better-auth to reject so error shapes stay consistent.
+ * better-auth also accepts its own default creator role, `owner`, which
+ * means Admin while no custom role has taken the name, so granting it takes
+ * what granting Admin takes. A role that resolves to nothing is refused
+ * here: better-auth validates names against its own list, not ours.
+ *
+ * An unauthenticated caller is left for better-auth to reject so error
+ * shapes stay consistent.
  */
 async function assertCallerCanGrantMemberRole(
   ctx: HookEndpointContext,
@@ -1128,11 +1134,20 @@ async function assertCallerCanGrantMemberRole(
     });
   }
 
-  const targetRole = await OrganizationRoleModel.getByIdentifier(
-    roleName,
-    userRecord.organizationId,
-  );
-  if (!targetRole) return;
+  const targetRole =
+    (await OrganizationRoleModel.getByIdentifier(
+      roleName,
+      userRecord.organizationId,
+    )) ??
+    (roleName === OWNER_ROLE_NAME
+      ? await OrganizationRoleModel.getByIdentifier(
+          ADMIN_ROLE_NAME,
+          userRecord.organizationId,
+        )
+      : null);
+  if (!targetRole) {
+    throw new APIError("BAD_REQUEST", { message: "Role not found" });
+  }
 
   try {
     // SPDX-SnippetBegin
@@ -1346,10 +1361,9 @@ export async function handleBeforeHook(ctx: HookEndpointContext) {
       requestUrl: beforeRequest?.url,
     });
     if (providerId) {
-      const { default: IdentityProviderModel } = await import(
-        // biome-ignore lint/style/noRestrictedImports: runtime-gated EE model import
-        "@/models/identity-provider.ee"
-      );
+      const { default: IdentityProviderModel } =
+        // oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
+        await import("@/models/identity-provider.ee");
       const provider = await IdentityProviderModel.findByProviderId(providerId);
       if (provider && !provider.organizationId) {
         throw new APIError("FORBIDDEN", {
@@ -2725,10 +2739,9 @@ async function assertSsoEmailDomainAllowed(params: {
   userId: string;
   sessionId: string;
 }) {
-  const { default: IdentityProviderModel } = await import(
-    // biome-ignore lint/style/noRestrictedImports: runtime-gated EE model import
-    "@/models/identity-provider.ee"
-  );
+  const { default: IdentityProviderModel } =
+    // oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
+    await import("@/models/identity-provider.ee");
   const provider = await IdentityProviderModel.findByProviderId(
     params.providerId,
   );

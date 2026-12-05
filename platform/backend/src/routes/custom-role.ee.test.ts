@@ -54,9 +54,8 @@ describe("custom role routes", () => {
       async () => ({ user: { id: authenticatedUser.id } }) as never,
     );
 
-    const { default: organizationRoleRoutes } = await import(
-      "./organization-role"
-    );
+    const { default: organizationRoleRoutes } =
+      await import("./organization-role");
     const { default: customRoleRoutes } = await import("./custom-role.ee");
     await app.register(organizationRoleRoutes);
     await app.register(customRoleRoutes);
@@ -294,65 +293,61 @@ describe("custom role routes", () => {
     ).toBeNull();
   });
 
-  test.for([
-    "direct",
-    "inherited",
-  ])("permission edits resync %s holders' system-level user.role", async (assignment, {
-    makeCustomRole,
-    makeUser,
-    makeMember,
-  }) => {
-    const role = await makeCustomRole(organizationId, {
-      role: "sec_auditor",
-      name: "Security Auditor",
-      permission: { member: ["read"] },
-    });
-    const holder = await makeUser();
-    await makeMember(holder.id, organizationId, {
-      role: assignment === "direct" ? `member,${role.role}` : "member",
-    });
-    if (assignment === "inherited") {
-      const parent = await TeamModel.create({
-        name: "Security",
-        organizationId,
-        createdBy: user.id,
-        roles: [role.role],
+  test.for(["direct", "inherited"])(
+    "permission edits resync %s holders' system-level user.role",
+    async (assignment, { makeCustomRole, makeUser, makeMember }) => {
+      const role = await makeCustomRole(organizationId, {
+        role: "sec_auditor",
+        name: "Security Auditor",
+        permission: { member: ["read"] },
       });
-      const child = await TeamModel.create({
-        name: "Audit",
-        organizationId,
-        createdBy: user.id,
-        parentId: parent.id,
+      const holder = await makeUser();
+      await makeMember(holder.id, organizationId, {
+        role: assignment === "direct" ? `member,${role.role}` : "member",
       });
-      await TeamModel.addMember(child.id, holder.id);
-    }
+      if (assignment === "inherited") {
+        const parent = await TeamModel.create({
+          name: "Security",
+          organizationId,
+          createdBy: user.id,
+          roles: [role.role],
+        });
+        const child = await TeamModel.create({
+          name: "Audit",
+          organizationId,
+          createdBy: user.id,
+          parentId: parent.id,
+        });
+        await TeamModel.addMember(child.id, holder.id);
+      }
 
-    const grantResponse = await app.inject({
-      method: "PUT",
-      url: `/api/roles/${role.id}`,
-      payload: { permission: { member: ["read", "impersonate"] } },
-    });
-    expect(grantResponse.statusCode).toBe(200);
+      const grantResponse = await app.inject({
+        method: "PUT",
+        url: `/api/roles/${role.id}`,
+        payload: { permission: { member: ["read", "impersonate"] } },
+      });
+      expect(grantResponse.statusCode).toBe(200);
 
-    const [afterGrant] = await db
-      .select({ role: schema.usersTable.role })
-      .from(schema.usersTable)
-      .where(eq(schema.usersTable.id, holder.id));
-    expect(afterGrant.role).toBe("admin");
+      const [afterGrant] = await db
+        .select({ role: schema.usersTable.role })
+        .from(schema.usersTable)
+        .where(eq(schema.usersTable.id, holder.id));
+      expect(afterGrant.role).toBe("admin");
 
-    const revokeResponse = await app.inject({
-      method: "PUT",
-      url: `/api/roles/${role.id}`,
-      payload: { permission: { member: ["read"] } },
-    });
-    expect(revokeResponse.statusCode).toBe(200);
+      const revokeResponse = await app.inject({
+        method: "PUT",
+        url: `/api/roles/${role.id}`,
+        payload: { permission: { member: ["read"] } },
+      });
+      expect(revokeResponse.statusCode).toBe(200);
 
-    const [afterRevoke] = await db
-      .select({ role: schema.usersTable.role })
-      .from(schema.usersTable)
-      .where(eq(schema.usersTable.id, holder.id));
-    expect(afterRevoke.role).toBeNull();
-  });
+      const [afterRevoke] = await db
+        .select({ role: schema.usersTable.role })
+        .from(schema.usersTable)
+        .where(eq(schema.usersTable.id, holder.id));
+      expect(afterRevoke.role).toBeNull();
+    },
+  );
 
   test("update invalidates cached permissions so the latest role data is visible immediately", async ({
     makeCustomRole,
@@ -463,6 +458,31 @@ describe("custom role routes", () => {
     expect(found).toBeDefined();
     expect(found.name).toBe("Viewer");
     expect(found.predefined).toBe(false);
+  });
+
+  test("GET /api/roles shows custom roles to a caller who can read roles but not create them", async ({
+    makeCustomRole,
+    makeMember,
+    makeUser,
+  }) => {
+    const listed = await makeCustomRole(organizationId, {
+      permission: { agent: ["read"] },
+    });
+    const reader = await makeUser();
+    const readerRole = await makeCustomRole(organizationId, {
+      permission: { ac: ["read"] },
+    });
+    await makeMember(reader.id, organizationId, { role: readerRole.role });
+    authenticatedUser = reader;
+
+    const response = await app.inject({ method: "GET", url: "/api/roles" });
+
+    expect(response.statusCode).toBe(200);
+    const roles = response.json().data as { id: string; predefined: boolean }[];
+    expect(roles.some((role) => role.predefined)).toBe(true);
+    expect(roles.map((role) => role.id)).toEqual(
+      expect.arrayContaining([listed.id, readerRole.id]),
+    );
   });
 
   // === GET /api/roles/:roleId - Get by ID ===
@@ -595,6 +615,22 @@ describe("custom role routes", () => {
 
     expect(response.statusCode).toBe(400);
     expect(response.json().error.message).toContain("already taken");
+  });
+
+  test("POST /api/roles rejects better-auth's legacy owner name, which means Admin to members who hold it", async () => {
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/roles",
+      payload: {
+        name: "Owner",
+        permission: { agent: ["read"] },
+      },
+    });
+
+    expect(response.statusCode, response.body).toBe(400);
+    expect(
+      await OrganizationRoleModel.getByIdentifier("owner", organizationId),
+    ).toBeNull();
   });
 
   test("POST /api/roles rejects a reserved predefined name", async () => {

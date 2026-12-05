@@ -136,24 +136,6 @@ vi.mock("@/components/ai-elements/prompt-input", () => ({
       {children}
     </form>
   ),
-  PromptInputActionAddAttachments: ({ label }: { label: string }) => (
-    <span>{label}</span>
-  ),
-  PromptInputActionMenu: ({ children }: { children: React.ReactNode }) => (
-    <div data-testid="action-menu">{children}</div>
-  ),
-  PromptInputActionMenuContent: ({
-    children,
-  }: {
-    children: React.ReactNode;
-  }) => <div>{children}</div>,
-  PromptInputActionMenuTrigger: ({
-    children,
-    "data-testid": testId,
-  }: {
-    children: React.ReactNode;
-    "data-testid"?: string;
-  }) => <span data-testid={testId}>{children}</span>,
   PromptInputAttachment: () => <div />,
   PromptInputAttachments: () => <div />,
   PromptInputBody: ({ children }: { children: React.ReactNode }) => (
@@ -194,9 +176,6 @@ vi.mock("@/components/ai-elements/prompt-input", () => ({
     <div>{children}</div>
   ),
   PromptInputFooter: ({ children }: { children: React.ReactNode }) => (
-    <div>{children}</div>
-  ),
-  PromptInputHeader: ({ children }: { children: React.ReactNode }) => (
     <div>{children}</div>
   ),
   PromptInputProvider: ({
@@ -1853,17 +1832,17 @@ describe("ArchestraPromptInput", () => {
     // an agent switch); the agentId prop below no longer affects the key.
     const draftKey = NEW_CHAT_DRAFT_STORAGE_KEY;
 
-    it.each([
-      "null",
-      "undefined",
-    ])("discards a serialized %s sentinel instead of painting it into the composer", (sentinel) => {
-      localStorage.setItem(draftKey, sentinel);
+    it.each(["null", "undefined"])(
+      "discards a serialized %s sentinel instead of painting it into the composer",
+      (sentinel) => {
+        localStorage.setItem(draftKey, sentinel);
 
-      render(<ArchestraPromptInput {...defaultProps} agentId={agentId} />);
+        render(<ArchestraPromptInput {...defaultProps} agentId={agentId} />);
 
-      expect(mockTextInputSetInput).toHaveBeenCalledWith("");
-      expect(localStorage.getItem(draftKey)).toBeNull();
-    });
+        expect(mockTextInputSetInput).toHaveBeenCalledWith("");
+        expect(localStorage.getItem(draftKey)).toBeNull();
+      },
+    );
 
     it("keeps the saved draft when the consumer rejects the submit", () => {
       const text = "draft text the user typed";

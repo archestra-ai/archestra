@@ -179,7 +179,8 @@ fn config_failure(error: &ConfigError) -> BindingFailure {
         | ConfigError::CredentialVariable { .. }
         | ConfigError::CredentialValue { .. }
         | ConfigError::UneditableDocument { .. }
-        | ConfigError::UngrantedBatteryCredential { .. } => BindingFailure::PolicyRefused,
+        | ConfigError::UngrantedBatteryCredential { .. }
+        | ConfigError::ReservedRuleKey => BindingFailure::PolicyRefused,
     }
 }
 

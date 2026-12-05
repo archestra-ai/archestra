@@ -1,4 +1,8 @@
-import type { ModelInputModality, SupportedProvider } from "@archestra/shared";
+import type {
+  ModelInputModality,
+  ReasoningEffortLevel,
+  SupportedProvider,
+} from "@archestra/shared";
 import type {
   ConnectionSetupClientId,
   ConnectionSetupPlatform,
@@ -45,6 +49,12 @@ export interface SetupScriptProxySection {
        * value turns every image into an error.
        */
       inputModalities?: ModelInputModality[] | null;
+      /**
+       * The reasoning levels the model accepts through the Unified Model API,
+       * as its `/models` entry lists them; null or empty when it takes none or
+       * they are unknown. The client offers one variant per level.
+       */
+      reasoningEfforts?: ReasoningEffortLevel[] | null;
     }>;
   }>;
   /**

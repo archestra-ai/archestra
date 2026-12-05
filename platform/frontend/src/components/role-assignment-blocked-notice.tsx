@@ -6,8 +6,8 @@ import type {
   ScopedResource,
 } from "@archestra/shared";
 import { ShieldX } from "lucide-react";
-import Link from "next/link";
 import { Fragment, type ReactNode } from "react";
+import Link from "@/components/link";
 import { resourcePluralNames } from "@/components/resource-permissions";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import {
@@ -101,8 +101,9 @@ function Notice({
 }
 
 function Item({ item }: { item: BlockedItem }) {
-  const label = item.name ?? `All ${resourcePluralNames[item.resource]}`;
-  const href = item.scope === "*" ? null : itemHref(item);
+  const name = item.name ?? `All ${resourcePluralNames[item.resource]}`;
+  const label = item.trashed ? `${name} (in trash)` : name;
+  const href = item.scope === "*" || item.trashed ? null : itemHref(item);
   const className =
     "rounded-sm font-medium underline decoration-current/30 decoration-dotted underline-offset-2 outline-none hover:decoration-current focus-visible:ring-2 focus-visible:ring-current/40";
   const trigger = href ? (
@@ -110,7 +111,7 @@ function Item({ item }: { item: BlockedItem }) {
       {label}
     </Link>
   ) : (
-    // biome-ignore lint/a11y/noNoninteractiveTabindex: focus opens the tooltip naming the missing permissions.
+    // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- focus opens the tooltip naming the missing permissions.
     <span tabIndex={0} className={className}>
       {label}
     </span>

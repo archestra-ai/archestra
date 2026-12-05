@@ -139,7 +139,7 @@ describe("plugin tool execution", () => {
       { ...context, userId: undefined },
     );
     expect(result.isError).toBe(true);
-    expect(textOf(result)).toContain("requires an acting user");
+    expect(textOf(result)).toContain("carries neither");
   });
 
   test("plugin tools are denied without plugin permissions", async ({
@@ -261,7 +261,7 @@ describe("plugin tool execution", () => {
     ).toBe(true);
     const unseen = await run(TOOL_GET_PLUGIN_FULL_NAME, { id: hidden.id });
     expect(unseen.isError).toBe(true);
-    expect(textOf(unseen)).toContain("No plugin with id");
+    expect(textOf(unseen)).toContain("Plugin not found");
   });
 
   test("create_plugin, list_plugins, and get_plugin round-trip exact bytes", async () => {
@@ -457,7 +457,7 @@ describe("plugin tool execution", () => {
       context,
     );
     expect(stale.isError).toBe(true);
-    expect(textOf(stale)).toContain("changed since you read it");
+    expect(textOf(stale)).toContain("changed since its files were read");
     const stored = await PluginModel.findById({
       id: plugin.id,
       organizationId,
@@ -509,7 +509,7 @@ describe("plugin tool execution", () => {
       context,
     );
     expect(stale.isError).toBe(true);
-    expect(textOf(stale)).toContain("changed since you read it");
+    expect(textOf(stale)).toContain("changed since its files were read");
   });
 
   test("edit_plugin refuses a GitHub-sourced plugin", async () => {

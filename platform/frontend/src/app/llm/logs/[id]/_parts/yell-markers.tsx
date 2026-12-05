@@ -12,11 +12,11 @@ import {
   MessageCircle,
   ShieldOff,
 } from "lucide-react";
-import Link from "next/link";
 import type { ReactNode } from "react";
 import { GuardrailTerm } from "@/app/consults/logs/_parts/guardrail-terms";
 import { useYellInvestigation } from "@/app/openappa/_parts/use-yell-investigation";
 import { yellHref } from "@/app/openappa/_parts/yell-row";
+import Link from "@/components/link";
 import {
   Tooltip,
   TooltipContent,

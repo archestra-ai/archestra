@@ -1,7 +1,6 @@
 "use client";
 
 import { type AgentType, MCP_GATEWAY_OAUTH_SCOPE } from "@archestra/shared";
-import Link from "next/link";
 import { useCallback, useMemo, useState } from "react";
 import { useSettingsAreaAccess } from "@/app/_parts/use-settings-area-access";
 import {
@@ -24,6 +23,7 @@ import {
   OauthTokenRequest,
 } from "@/components/connect-rail";
 import { CreateManagedOAuthClientDialog } from "@/components/create-managed-oauth-client-dialog";
+import Link from "@/components/link";
 import {
   type CreatedCredentials,
   OAuthClientCreatedDialog,

@@ -15,12 +15,12 @@ import {
   vi,
 } from "vitest";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/hooks/use-app-name");
 
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { ImportSkillsDialog } from "./import-skills-dialog";
 
 const API = "http://localhost:9000";

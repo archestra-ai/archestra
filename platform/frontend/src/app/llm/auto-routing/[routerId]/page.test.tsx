@@ -73,7 +73,6 @@ function makeState(
     decisionProviders: [
       {
         provider: "jev",
-        models: [{ id: "jev-1.13.0", displayName: "Jev 1.13" }],
         apiKeys: [],
       },
     ],
@@ -653,22 +652,25 @@ describe("AutoRoutingOverviewPage", () => {
     [0, "waiting"],
     [12, "learning"],
     [100, "building"],
-  ] as const)("with %i of 100 sessions and no plan, the notice says the router is %s", async (sessions, state) => {
-    const base = makeSettings();
-    settings = makeSettings({
-      status: {
-        ...base.status,
-        coldStart: { ...base.status.coldStart, sessions },
-      },
-    });
-    renderPage();
+  ] as const)(
+    "with %i of 100 sessions and no plan, the notice says the router is %s",
+    async (sessions, state) => {
+      const base = makeSettings();
+      settings = makeSettings({
+        status: {
+          ...base.status,
+          coldStart: { ...base.status.coldStart, sessions },
+        },
+      });
+      renderPage();
 
-    const notice = await screen.findByTestId("auto-routing-evaluating");
-    expect(notice).toHaveAttribute("data-state", state);
-    expect(within(notice).queryByRole("progressbar") !== null).toBe(
-      state === "learning",
-    );
-  });
+      const notice = await screen.findByTestId("auto-routing-evaluating");
+      expect(notice).toHaveAttribute("data-state", state);
+      expect(within(notice).queryByRole("progressbar") !== null).toBe(
+        state === "learning",
+      );
+    },
+  );
 
   it("counts toward the first plan the past sessions among a learning router's sessions", async () => {
     const base = makeSettings();
@@ -1552,52 +1554,55 @@ describe("past sessions", () => {
   it.each([
     [240, false],
     [241, true],
-  ])("with %i past sessions needed, warns that scoring a sample yielding at most 240 of its 250 will not start routers sooner: %s", async (needed, warned) => {
-    serveBackfill({
-      backfill: scanned(),
-      scoreOffer: { ...offer, sessions: 250, remaining: 230 },
-      payer: "ready",
-      pastSessionsNeeded: needed,
-      history: [],
-    });
-    const user = userEvent.setup();
-    renderPage();
+  ])(
+    "with %i past sessions needed, warns that scoring a sample yielding at most 240 of its 250 will not start routers sooner: %s",
+    async (needed, warned) => {
+      serveBackfill({
+        backfill: scanned(),
+        scoreOffer: { ...offer, sessions: 250, remaining: 230 },
+        payer: "ready",
+        pastSessionsNeeded: needed,
+        history: [],
+      });
+      const user = userEvent.setup();
+      renderPage();
 
-    const dialog = await openScore(user);
+      const dialog = await openScore(user);
 
-    expect(
-      within(dialog).queryByTestId("auto-routing-score-too-few") !== null,
-    ).toBe(warned);
-    // Named after the router the page shows.
-    expect(
-      within(dialog).getByText(settings.name, { selector: "code" }),
-    ).toBeInTheDocument();
-  });
+      expect(
+        within(dialog).queryByTestId("auto-routing-score-too-few") !== null,
+      ).toBe(warned);
+      // Named after the router the page shows.
+      expect(
+        within(dialog).getByText(settings.name, { selector: "code" }),
+      ).toBeInTheDocument();
+    },
+  );
 
-  it.each([
-    "cancelled",
-    "failed",
-  ] as const)("offers Score, and counts again, after a count was %s", async (status) => {
-    serveBackfill({
-      backfill: scanned({ status }),
-      scoreOffer: null,
-      payer: "ready",
-      pastSessionsNeeded: 0,
-      history: [job({ status })],
-    });
-    const scans = serveScan();
-    const user = userEvent.setup();
-    renderPage();
+  it.each(["cancelled", "failed"] as const)(
+    "offers Score, and counts again, after a count was %s",
+    async (status) => {
+      serveBackfill({
+        backfill: scanned({ status }),
+        scoreOffer: null,
+        payer: "ready",
+        pastSessionsNeeded: 0,
+        history: [job({ status })],
+      });
+      const scans = serveScan();
+      const user = userEvent.setup();
+      renderPage();
 
-    const dialog = await openScore(user);
+      const dialog = await openScore(user);
 
-    expect(
-      await within(dialog).findByText(
-        "Looking for past sessions in the interaction log…",
-      ),
-    ).toBeInTheDocument();
-    await waitFor(() => expect(scans.count).toBe(1));
-  });
+      expect(
+        await within(dialog).findByText(
+          "Looking for past sessions in the interaction log…",
+        ),
+      ).toBeInTheDocument();
+      await waitFor(() => expect(scans.count).toBe(1));
+    },
+  );
 
   it("totals sessions per client in the dialog, folding agents and the tail", async () => {
     const chain = `${randomUUID()}:${randomUUID()}`;

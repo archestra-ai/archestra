@@ -15,29 +15,28 @@ import {
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { userHasPermission } from "@/auth/utils";
-import { enterpriseTier } from "@/enterprise-tier";
 import logger from "@/logging";
-import { MemberModel, TeamLabelModel, TeamModel } from "@/models";
+import { TeamLabelModel, TeamModel } from "@/models";
 import {
-  validateInheritedTeamRoles,
-  validateNewTeamMembership,
-  validateTeamRoles,
-} from "@/services/role-assignment";
-import {
-  canManageTeamMembers,
-  canReadTeam,
-  checkLastAdminInvariant,
-  cleanupCredentialSourcesAfterMemberRemoval,
-  getTeamForOrg,
-  validateTeamParent,
-} from "@/services/team-authorization";
+  addTeamExternalGroup,
+  addTeamMember,
+  createTeam,
+  deleteTeam,
+  getTeam,
+  listTeamExternalGroups,
+  listTeamMembers,
+  removeTeamExternalGroup,
+  removeTeamMember,
+  updateTeam,
+  updateTeamMemberRole,
+} from "@/services/team";
 import type {
   Team,
   TeamExternalGroup,
   TeamMember,
   TeamMemberListItem,
 } from "@/types";
-import { TeamMemberRoleSchema, UuidIdSchema } from "@/types";
+import { ApiError, TeamMemberRoleSchema, UuidIdSchema } from "@/types";
 import { AgentLabelOutputSchema, LabelInputSchema } from "./agent-resources";
 import {
   catchError,
@@ -47,6 +46,7 @@ import {
   errorResult,
   structuredSuccessResult,
 } from "./helpers";
+import { callService, NO_CALLER_MESSAGE, toolCaller } from "./service-call";
 import type { ArchestraContext } from "./types";
 
 // === Constants ===
@@ -472,21 +472,6 @@ export const tools = registry.tools;
 // === Internal helpers ===
 
 /**
- * Fetch a team scoped to the caller's organization. Returns null when the team
- * does not exist or belongs to a different organization, so a caller can never
- * read or mutate teams outside their org.
- */
-async function findTeamInOrg(
-  teamId: string,
-  organizationId: string | undefined,
-): Promise<Team | null> {
-  if (!organizationId) {
-    return null;
-  }
-  return getTeamForOrg({ teamId, organizationId });
-}
-
-/**
  * Whether the caller can manage every team in the org. Mirrors the REST route:
  * the org-level `team:update` permission is the "team manager" signal (held by
  * admins and custom roles granted it). MCP sessions carry no request headers,
@@ -501,65 +486,6 @@ async function isOrgTeamManager(context: ArchestraContext): Promise<boolean> {
     context.organizationId,
     "team",
     "update",
-  );
-}
-
-/**
- * Read access to a specific team, mapped to an MCP result: allowed → null;
- * denied → a not-found error (never disclosing the team's existence, matching
- * the REST route). Authorization itself lives in the shared service.
- */
-async function assertCanReadTeam(
-  context: ArchestraContext,
-  teamId: string,
-): Promise<CallToolResult | null> {
-  if (!context.userId) {
-    return errorResult(`Team with ID ${teamId} not found.`);
-  }
-  const allowed = await canReadTeam({
-    isOrgTeamManager: await isOrgTeamManager(context),
-    userId: context.userId,
-    teamId,
-  });
-  return allowed ? null : errorResult(`Team with ID ${teamId} not found.`);
-}
-
-/**
- * Team-management access (memberships, Team Sync), mapped to an MCP
- * result: allowed → null; denied → a permission error naming the attempted
- * action. Authorization itself lives in the shared service (org-level team
- * manager OR admin of that specific team).
- */
-async function assertCanManageTeam(params: {
-  context: ArchestraContext;
-  teamId: string;
-  action: string;
-}): Promise<CallToolResult | null> {
-  const { context, teamId, action } = params;
-  const allowed =
-    !!context.userId &&
-    (await canManageTeamMembers({
-      isOrgTeamManager: await isOrgTeamManager(context),
-      userId: context.userId,
-      teamId,
-    }));
-  return allowed
-    ? null
-    : errorResult(
-        `You must be a team admin or have organization-level team management permission to ${action}.`,
-      );
-}
-
-/**
- * SSO team sync is an enterprise feature; mirror the REST routes' gate.
- * Allowed → null; unlicensed → an error result.
- */
-function checkTeamSyncLicense(): CallToolResult | null {
-  if (enterpriseTier.isCoreActive()) {
-    return null;
-  }
-  return errorResult(
-    "Team Sync is an enterprise feature. Please contact sales@archestra.ai to enable it.",
   );
 }
 
@@ -629,53 +555,19 @@ async function handleCreateTeam(params: {
     { agentId: context.agent.id, createTeamArgs: args },
     "create_team tool called",
   );
-
-  if (!context.organizationId || !context.userId) {
-    return errorResult("User context not available.");
-  }
-
-  try {
-    const parentValidation = await validateTeamParent({
-      parentId: args.parent_id ?? null,
-      organizationId: context.organizationId,
+  const caller = toolCaller(context);
+  if (!caller) return errorResult(NO_CALLER_MESSAGE);
+  return callService("creating team", async () => {
+    const team = await createTeam({
+      ...caller,
+      body: {
+        name: args.name,
+        description: args.description,
+        parentId: args.parent_id,
+        labels: args.labels ? deduplicateLabels(args.labels) : undefined,
+        roles: args.roles,
+      },
     });
-    if (!parentValidation.ok) {
-      return teamParentValidationError(parentValidation.reason);
-    }
-    if (
-      args.parent_id &&
-      !(await userHasPermission(
-        context.userId,
-        context.organizationId,
-        "team",
-        "update",
-      )) &&
-      !(await TeamModel.isUserTeamAdmin(args.parent_id, context.userId))
-    ) {
-      return errorResult(
-        "You can only create a child under a team you can manage.",
-      );
-    }
-    await validateTeamRoles({
-      roles: args.roles,
-      organizationId: context.organizationId,
-      userId: context.userId,
-    });
-    await validateInheritedTeamRoles({
-      teamId: args.parent_id,
-      organizationId: context.organizationId,
-      userId: context.userId,
-    });
-    const team = await TeamModel.create({
-      name: args.name,
-      roles: args.roles,
-      description: args.description,
-      organizationId: context.organizationId,
-      createdBy: context.userId,
-      parentId: args.parent_id,
-      labels: args.labels ? deduplicateLabels(args.labels) : undefined,
-    });
-
     // A freshly created team has exactly one member: its creator, added as a
     // team admin by TeamModel.create.
     const serialized = serializeTeam(team, team.members?.length ?? 0);
@@ -685,9 +577,7 @@ async function handleCreateTeam(params: {
         serialized.description ? `\nDescription: ${serialized.description}` : ""
       }${formatLabelsLine(serialized.labels)}`,
     );
-  } catch (error) {
-    return catchError(error, "creating team");
-  }
+  });
 }
 
 async function handleGetTeam(params: {
@@ -699,47 +589,26 @@ async function handleGetTeam(params: {
     { agentId: context.agent.id, getTeamArgs: args },
     "get_team tool called",
   );
-
-  if (!context.organizationId) {
-    return errorResult("Organization context not available.");
-  }
-
-  try {
-    const team = args.id
-      ? await findTeamInOrg(args.id, context.organizationId)
-      : args.name
-        ? await TeamModel.findByName(args.name, context.organizationId)
-        : null;
-
-    if (!team) {
-      return errorResult(
-        args.id
-          ? `Team with ID ${args.id} not found.`
-          : `Team named "${args.name}" not found.`,
-      );
-    }
-
-    const readDenied = await assertCanReadTeam(context, team.id);
-    if (readDenied) {
-      return readDenied;
-    }
-
-    // findByName/getTeamForOrg do not hydrate members or labels; fetch both
-    // explicitly.
-    const [members, labels] = await Promise.all([
-      TeamModel.getTeamMembers(team.id),
-      TeamLabelModel.getLabelsForTeam(team.id),
-    ]);
-    const serialized = serializeTeam({ ...team, labels }, members.length);
+  const caller = toolCaller(context);
+  if (!caller) return errorResult(NO_CALLER_MESSAGE);
+  return callService("getting team", async () => {
+    // A name is looked up first; a team the caller cannot read then answers
+    // the same as one that does not exist.
+    const id =
+      args.id ??
+      (args.name
+        ? (await TeamModel.findByName(args.name, caller.organizationId))?.id
+        : undefined);
+    if (!id) throw new ApiError(404, "Team not found");
+    const team = await getTeam({ ...caller, id, includeMembers: true });
+    const serialized = serializeTeam(team, team.members?.length ?? 0);
     return structuredSuccessResult(
       { team: serialized },
       `Team ID: ${serialized.id}\nName: ${serialized.name}${
         serialized.description ? `\nDescription: ${serialized.description}` : ""
       }\nMembers: ${serialized.memberCount}${formatLabelsLine(serialized.labels)}`,
     );
-  } catch (error) {
-    return catchError(error, "getting team");
-  }
+  });
 }
 
 async function handleListTeams(params: {
@@ -819,65 +688,33 @@ async function handleEditTeam(params: {
     { agentId: context.agent.id, editTeamArgs: args },
     "edit_team tool called",
   );
-
-  if (!context.organizationId) {
-    return errorResult("Organization context not available.");
+  const caller = toolCaller(context);
+  if (!caller) return errorResult(NO_CALLER_MESSAGE);
+  if (
+    args.name === undefined &&
+    args.description === undefined &&
+    args.parent_id === undefined &&
+    args.labels === undefined &&
+    args.roles === undefined
+  ) {
+    return errorResult("No fields provided to update.");
   }
-
-  try {
-    if (
-      args.name === undefined &&
-      args.description === undefined &&
-      args.parent_id === undefined &&
-      args.labels === undefined &&
-      args.roles === undefined
-    ) {
-      return errorResult("No fields provided to update.");
-    }
-
-    const existing = await findTeamInOrg(args.id, context.organizationId);
-    if (!existing) {
-      return errorResult(`Team with ID ${args.id} not found.`);
-    }
-
-    if (args.parent_id !== undefined) {
-      const parentValidation = await validateTeamParent({
-        teamId: args.id,
-        parentId: args.parent_id,
-        organizationId: context.organizationId,
-      });
-      if (!parentValidation.ok) {
-        return teamParentValidationError(parentValidation.reason);
-      }
-    }
-
-    if (!context.userId) return errorResult("User context not available.");
-    await validateTeamRoles({
-      roles: args.roles,
-      organizationId: context.organizationId,
-      userId: context.userId,
+  return callService("updating team", async () => {
+    const updated = await updateTeam({
+      ...caller,
+      id: args.id,
+      body: {
+        ...(args.roles !== undefined ? { roles: args.roles } : {}),
+        ...(args.name !== undefined ? { name: args.name } : {}),
+        ...(args.description !== undefined
+          ? { description: args.description }
+          : {}),
+        ...(args.parent_id !== undefined ? { parentId: args.parent_id } : {}),
+        ...(args.labels !== undefined
+          ? { labels: deduplicateLabels(args.labels) }
+          : {}),
+      },
     });
-    await validateInheritedTeamRoles({
-      teamId: args.parent_id,
-      organizationId: context.organizationId,
-      userId: context.userId,
-    });
-    const updated = await TeamModel.update(args.id, {
-      ...(args.roles !== undefined ? { roles: args.roles } : {}),
-      ...(args.name !== undefined ? { name: args.name } : {}),
-      ...(args.description !== undefined
-        ? { description: args.description }
-        : {}),
-      ...(args.parent_id !== undefined ? { parentId: args.parent_id } : {}),
-      ...(args.labels !== undefined
-        ? { labels: deduplicateLabels(args.labels) }
-        : {}),
-    });
-
-    if (!updated) {
-      return errorResult(`Team with ID ${args.id} not found.`);
-    }
-
     const serialized = serializeTeam(updated, updated.members?.length ?? 0);
     return structuredSuccessResult(
       { team: serialized },
@@ -885,20 +722,7 @@ async function handleEditTeam(params: {
         serialized.description ? `\nDescription: ${serialized.description}` : ""
       }${formatLabelsLine(serialized.labels)}`,
     );
-  } catch (error) {
-    return catchError(error, "updating team");
-  }
-}
-
-function teamParentValidationError(
-  reason: "parent_not_found" | "self_parent" | "cycle",
-): CallToolResult {
-  const messages = {
-    parent_not_found: "Parent team not found.",
-    self_parent: "A team cannot be its own parent.",
-    cycle: "A team cannot be moved under one of its descendants.",
-  } as const;
-  return errorResult(messages[reason]);
+  });
 }
 
 async function handleDeleteTeam(params: {
@@ -910,29 +734,15 @@ async function handleDeleteTeam(params: {
     { agentId: context.agent.id, deleteTeamArgs: args },
     "delete_team tool called",
   );
-
-  if (!context.organizationId) {
-    return errorResult("Organization context not available.");
-  }
-
-  try {
-    const existing = await findTeamInOrg(args.id, context.organizationId);
-    if (!existing) {
-      return errorResult(`Team with ID ${args.id} not found.`);
-    }
-
-    const deleted = await TeamModel.delete(args.id);
-    if (!deleted) {
-      return errorResult(`Team with ID ${args.id} not found.`);
-    }
-
+  const caller = toolCaller(context);
+  if (!caller) return errorResult(NO_CALLER_MESSAGE);
+  return callService("deleting team", async () => {
+    await deleteTeam({ ...caller, id: args.id });
     return structuredSuccessResult(
       { success: true, id: args.id },
       `Successfully deleted team with ID: ${args.id}`,
     );
-  } catch (error) {
-    return catchError(error, "deleting team");
-  }
+  });
 }
 
 async function handleListTeamMembers(params: {
@@ -944,46 +754,33 @@ async function handleListTeamMembers(params: {
     { agentId: context.agent.id, listTeamMembersArgs: args },
     "list_team_members tool called",
   );
-
-  if (!context.organizationId) {
-    return errorResult("Organization context not available.");
-  }
-
-  try {
-    const team = await findTeamInOrg(args.team_id, context.organizationId);
-    if (!team) {
-      return errorResult(`Team with ID ${args.team_id} not found.`);
-    }
-
-    const readDenied = await assertCanReadTeam(context, team.id);
-    if (readDenied) {
-      return readDenied;
-    }
-
-    const members = await TeamModel.getTeamMembersWithUsers(args.team_id);
+  const caller = toolCaller(context);
+  if (!caller) return errorResult(NO_CALLER_MESSAGE);
+  return callService("listing team members", async () => {
+    const team = await getTeam({
+      ...caller,
+      id: args.team_id,
+      includeMembers: false,
+    });
+    const members = await listTeamMembers({ ...caller, id: args.team_id });
     const serialized = members.map(serializeMember);
-
     if (serialized.length === 0) {
       return structuredSuccessResult(
         { members: [] },
         `Team "${team.name}" has no members.`,
       );
     }
-
     const formatted = serialized
       .map(
         (member) =>
           `- ${member.name ?? member.email ?? member.userId} (${member.userId}) — ${member.role}`,
       )
       .join("\n");
-
     return structuredSuccessResult(
       { members: serialized },
       `Team "${team.name}" has ${serialized.length} member(s):\n\n${formatted}`,
     );
-  } catch (error) {
-    return catchError(error, "listing team members");
-  }
+  });
 }
 
 async function handleAddTeamMember(params: {
@@ -995,66 +792,21 @@ async function handleAddTeamMember(params: {
     { agentId: context.agent.id, addTeamMemberArgs: args },
     "add_team_member tool called",
   );
-
-  if (!context.organizationId) {
-    return errorResult("Organization context not available.");
-  }
-
-  try {
-    const team = await findTeamInOrg(args.team_id, context.organizationId);
-    if (!team) {
-      return errorResult(`Team with ID ${args.team_id} not found.`);
-    }
-
-    const manageDenied = await assertCanManageTeam({
-      context,
-      teamId: team.id,
-      action: "manage this team's members",
+  const caller = toolCaller(context);
+  if (!caller) return errorResult(NO_CALLER_MESSAGE);
+  return callService("adding team member", async () => {
+    const { team, member } = await addTeamMember({
+      ...caller,
+      id: args.team_id,
+      member: { userIdOrEmail: args.user },
+      role: args.role,
     });
-    if (manageDenied) {
-      return manageDenied;
-    }
-
-    // Resolve the user by ID or email, scoped to the caller's org. This both
-    // maps an email to a user ID and ensures the user belongs to the org.
-    const orgUser = await MemberModel.findByIdOrEmail(
-      args.user,
-      context.organizationId,
-    );
-    if (!orgUser) {
-      return errorResult(
-        `No user matching "${args.user}" found in this organization.`,
-      );
-    }
-
-    const alreadyMember = await TeamModel.isUserInTeam(
-      args.team_id,
-      orgUser.id,
-    );
-    if (alreadyMember) {
-      return errorResult("User is already a member of this team.");
-    }
-
-    if (!context.userId) return errorResult("User context not available.");
-    await validateNewTeamMembership({
-      teamId: args.team_id,
-      organizationId: context.organizationId,
-      userId: context.userId,
-    });
-    const member = await TeamModel.addMember(
-      args.team_id,
-      orgUser.id,
-      args.role,
-    );
-
     const serialized = serializeMember(member);
     return structuredSuccessResult(
       { member: serialized },
-      `Successfully added ${orgUser.name ?? orgUser.email} to team "${team.name}" as ${serialized.role}.`,
+      `Successfully added ${args.user} to team "${team.name}" as ${serialized.role}.`,
     );
-  } catch (error) {
-    return catchError(error, "adding team member");
-  }
+  });
 }
 
 async function handleUpdateTeamMemberRole(params: {
@@ -1066,53 +818,21 @@ async function handleUpdateTeamMemberRole(params: {
     { agentId: context.agent.id, updateTeamMemberRoleArgs: args },
     "update_team_member_role tool called",
   );
-
-  if (!context.organizationId) {
-    return errorResult("Organization context not available.");
-  }
-
-  try {
-    const team = await findTeamInOrg(args.team_id, context.organizationId);
-    if (!team) {
-      return errorResult(`Team with ID ${args.team_id} not found.`);
-    }
-
-    const manageDenied = await assertCanManageTeam({
-      context,
-      teamId: team.id,
-      action: "manage this team's members",
-    });
-    if (manageDenied) {
-      return manageDenied;
-    }
-
-    const lastAdminError = await checkNotRemovingLastAdmin({
-      teamId: args.team_id,
-      userId: args.user_id,
-      nextRole: args.role,
-    });
-    if (lastAdminError) {
-      return lastAdminError;
-    }
-
-    const member = await TeamModel.updateMemberRole({
-      teamId: args.team_id,
-      userId: args.user_id,
+  const caller = toolCaller(context);
+  if (!caller) return errorResult(NO_CALLER_MESSAGE);
+  return callService("updating team member role", async () => {
+    const { team, member } = await updateTeamMemberRole({
+      ...caller,
+      id: args.team_id,
+      memberUserId: args.user_id,
       role: args.role,
     });
-
-    if (!member) {
-      return errorResult("Team member not found.");
-    }
-
     const serialized = serializeMember(member);
     return structuredSuccessResult(
       { member: serialized },
       `Successfully updated member ${args.user_id} in team "${team.name}" to ${serialized.role}.`,
     );
-  } catch (error) {
-    return catchError(error, "updating team member role");
-  }
+  });
 }
 
 async function handleRemoveTeamMember(params: {
@@ -1124,65 +844,19 @@ async function handleRemoveTeamMember(params: {
     { agentId: context.agent.id, removeTeamMemberArgs: args },
     "remove_team_member tool called",
   );
-
-  if (!context.organizationId) {
-    return errorResult("Organization context not available.");
-  }
-
-  try {
-    const team = await findTeamInOrg(args.team_id, context.organizationId);
-    if (!team) {
-      return errorResult(`Team with ID ${args.team_id} not found.`);
-    }
-
-    const manageDenied = await assertCanManageTeam({
-      context,
-      teamId: team.id,
-      action: "manage this team's members",
+  const caller = toolCaller(context);
+  if (!caller) return errorResult(NO_CALLER_MESSAGE);
+  return callService("removing team member", async () => {
+    const team = await removeTeamMember({
+      ...caller,
+      id: args.team_id,
+      memberUserId: args.user_id,
     });
-    if (manageDenied) {
-      return manageDenied;
-    }
-
-    const lastAdminError = await checkNotRemovingLastAdmin({
-      teamId: args.team_id,
-      userId: args.user_id,
-      nextRole: null,
-    });
-    if (lastAdminError) {
-      return lastAdminError;
-    }
-
-    const removed = await TeamModel.removeMember(args.team_id, args.user_id);
-    if (!removed) {
-      return errorResult("Team member not found.");
-    }
-
-    // Drop personal-credential assignments the removed user can no longer reach
-    // through any team. Best-effort — a cleanup failure must not fail the
-    // removal (same contract as the REST route).
-    if (context.userId) {
-      try {
-        await cleanupCredentialSourcesAfterMemberRemoval({
-          removedUserId: args.user_id,
-          teamId: args.team_id,
-          organizationId: context.organizationId,
-        });
-      } catch (cleanupError) {
-        logger.error(
-          { err: cleanupError, teamId: args.team_id, userId: args.user_id },
-          "Error cleaning up credential sources after team member removal",
-        );
-      }
-    }
-
     return structuredSuccessResult(
       { success: true, teamId: args.team_id, userId: args.user_id },
       `Successfully removed member ${args.user_id} from team "${team.name}".`,
     );
-  } catch (error) {
-    return catchError(error, "removing team member");
-  }
+  });
 }
 
 async function handleListTeamExternalGroups(params: {
@@ -1194,48 +868,28 @@ async function handleListTeamExternalGroups(params: {
     { agentId: context.agent.id, listTeamExternalGroupsArgs: args },
     "list_team_external_groups tool called",
   );
-
-  if (!context.organizationId) {
-    return errorResult("Organization context not available.");
-  }
-
-  try {
-    const licenseDenied = checkTeamSyncLicense();
-    if (licenseDenied) {
-      return licenseDenied;
-    }
-
-    const team = await findTeamInOrg(args.team_id, context.organizationId);
-    if (!team) {
-      return errorResult(`Team with ID ${args.team_id} not found.`);
-    }
-
-    const readDenied = await assertCanReadTeam(context, team.id);
-    if (readDenied) {
-      return readDenied;
-    }
-
-    const groups = await TeamModel.getExternalGroups(args.team_id);
+  const caller = toolCaller(context);
+  if (!caller) return errorResult(NO_CALLER_MESSAGE);
+  return callService("listing team external groups", async () => {
+    const groups = await listTeamExternalGroups({
+      ...caller,
+      id: args.team_id,
+    });
     const serialized = groups.map(serializeExternalGroup);
-
     if (serialized.length === 0) {
       return structuredSuccessResult(
         { externalGroups: [] },
-        `Team "${team.name}" has no Team Sync group links.`,
+        `Team ${args.team_id} has no Team Sync group links.`,
       );
     }
-
     const formatted = serialized
       .map((group) => `- ${group.groupIdentifier} (ID: ${group.id})`)
       .join("\n");
-
     return structuredSuccessResult(
       { externalGroups: serialized },
-      `Team "${team.name}" has ${serialized.length} Team Sync group link(s):\n\n${formatted}`,
+      `Team ${args.team_id} has ${serialized.length} Team Sync group link(s):\n\n${formatted}`,
     );
-  } catch (error) {
-    return catchError(error, "listing team external groups");
-  }
+  });
 }
 
 async function handleAddTeamExternalGroup(params: {
@@ -1247,75 +901,24 @@ async function handleAddTeamExternalGroup(params: {
     { agentId: context.agent.id, addTeamExternalGroupArgs: args },
     "add_team_external_group tool called",
   );
-
-  if (!context.organizationId) {
-    return errorResult("Organization context not available.");
-  }
-
-  try {
-    const licenseDenied = checkTeamSyncLicense();
-    if (licenseDenied) {
-      return licenseDenied;
-    }
-
-    const team = await findTeamInOrg(args.team_id, context.organizationId);
-    if (!team) {
-      return errorResult(`Team with ID ${args.team_id} not found.`);
-    }
-
-    const manageDenied = await assertCanManageTeam({
-      context,
-      teamId: team.id,
-      action: "manage this team's Team Sync",
+  const caller = toolCaller(context);
+  if (!caller) return errorResult(NO_CALLER_MESSAGE);
+  return callService("adding team external group", async () => {
+    const { team, externalGroup } = await addTeamExternalGroup({
+      ...caller,
+      id: args.team_id,
+      body: {
+        groupIdentifier: args.group_identifier,
+        identityProviderId: args.identity_provider_id ?? null,
+        role: args.role ?? "member",
+      },
     });
-    if (manageDenied) {
-      return manageDenied;
-    }
-
-    const identityProviderId = args.identity_provider_id ?? null;
-    if (identityProviderId) {
-      if (
-        !(await TeamModel.isIdentityProviderInOrganization({
-          identityProviderId,
-          organizationId: context.organizationId,
-        }))
-      ) {
-        return errorResult(
-          `Identity provider with ID ${identityProviderId} not found.`,
-        );
-      }
-    }
-
-    // Normalize the identifier to lowercase for case-insensitive matching,
-    // mirroring the REST route.
-    const normalizedGroupIdentifier = args.group_identifier.toLowerCase();
-
-    const existingGroups = await TeamModel.getExternalGroups(args.team_id);
-    if (
-      existingGroups.some(
-        (group) =>
-          group.groupIdentifier.toLowerCase() === normalizedGroupIdentifier &&
-          group.identityProviderId === identityProviderId,
-      )
-    ) {
-      return errorResult("This group is already linked to this team.");
-    }
-
-    const externalGroup = await TeamModel.addExternalGroup({
-      teamId: args.team_id,
-      groupIdentifier: normalizedGroupIdentifier,
-      identityProviderId,
-      role: args.role,
-    });
-
     const serialized = serializeExternalGroup(externalGroup);
     return structuredSuccessResult(
       { externalGroup: serialized },
       `Linked group "${serialized.groupIdentifier}" to team "${team.name}" as ${serialized.role}.\n\nLink ID: ${serialized.id}`,
     );
-  } catch (error) {
-    return catchError(error, "adding team external group");
-  }
+  });
 }
 
 async function handleRemoveTeamExternalGroup(params: {
@@ -1327,70 +930,20 @@ async function handleRemoveTeamExternalGroup(params: {
     { agentId: context.agent.id, removeTeamExternalGroupArgs: args },
     "remove_team_external_group tool called",
   );
-
-  if (!context.organizationId) {
-    return errorResult("Organization context not available.");
-  }
-
-  try {
-    const licenseDenied = checkTeamSyncLicense();
-    if (licenseDenied) {
-      return licenseDenied;
-    }
-
-    const team = await findTeamInOrg(args.team_id, context.organizationId);
-    if (!team) {
-      return errorResult(`Team with ID ${args.team_id} not found.`);
-    }
-
-    const manageDenied = await assertCanManageTeam({
-      context,
-      teamId: team.id,
-      action: "manage this team's Team Sync",
-    });
-    if (manageDenied) {
-      return manageDenied;
-    }
-
+  const caller = toolCaller(context);
+  if (!caller) return errorResult(NO_CALLER_MESSAGE);
+  return callService("removing team external group", async () => {
     // Schema validation guarantees one of group_id/group_identifier is set.
-    // Stored identifiers are lowercase-normalized on add; match that.
-    const removed = args.group_id
-      ? await TeamModel.removeExternalGroupById(args.team_id, args.group_id)
-      : args.group_identifier !== undefined &&
-        (await TeamModel.removeExternalGroup(
-          args.team_id,
-          args.group_identifier.toLowerCase(),
-        ));
-
-    if (!removed) {
-      return errorResult("Team Sync group link not found.");
-    }
-
+    const team = await removeTeamExternalGroup({
+      ...caller,
+      id: args.team_id,
+      group: args.group_id
+        ? { groupId: args.group_id }
+        : { groupIdentifier: args.group_identifier ?? "" },
+    });
     return structuredSuccessResult(
       { success: true, teamId: args.team_id },
       `Successfully unlinked the group from team "${team.name}".`,
     );
-  } catch (error) {
-    return catchError(error, "removing team external group");
-  }
-}
-
-/**
- * Map the shared last-admin invariant onto an MCP result: allowed → null;
- * denied → the corresponding error.
- */
-async function checkNotRemovingLastAdmin(params: {
-  teamId: string;
-  userId: string;
-  nextRole: z.infer<typeof TeamMemberRoleSchema> | null;
-}): Promise<CallToolResult | null> {
-  const check = await checkLastAdminInvariant(params);
-  if (check.ok) {
-    return null;
-  }
-  return errorResult(
-    check.reason === "last_admin"
-      ? "Cannot remove the last admin from a team."
-      : "Team member not found.",
-  );
+  });
 }

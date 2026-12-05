@@ -136,7 +136,6 @@ export function PanePicker({
 
   // Anchor on the current selection when the picker opens; carry focus with
   // the drill-in on phones.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only on open and drill
   useEffect(() => {
     if (!open) return;
     const frame = requestAnimationFrame(() => {
@@ -150,6 +149,7 @@ export function PanePicker({
         ?.scrollIntoView({ block: "nearest" });
     });
     return () => cancelAnimationFrame(frame);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- only on open and drill
   }, [open, drilled, compact]);
 
   useEffect(

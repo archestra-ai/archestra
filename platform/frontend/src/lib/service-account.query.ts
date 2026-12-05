@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { runBulkAction, toBulkOutcome } from "@/lib/bulk-action";
 import { parseRoleAssignmentBlocked } from "./role-assignment-blocked";
-import { handleApiError, throwOnApiError, toApiError } from "./utils";
+import { handleApiError, throwOnApiError, toApiError } from "./utils/api";
 
 export type ServiceAccount =
   archestraApiTypes.GetServiceAccountsResponses["200"][number];

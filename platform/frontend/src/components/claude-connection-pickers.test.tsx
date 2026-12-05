@@ -57,7 +57,7 @@ const { keys, models, pools } = vi.hoisted(() => ({
   ],
 }));
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/organization.query");
 vi.mock("@/lib/config/config.query");

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { Readable as NodeReadable } from "node:stream";
-import { followAgentCatalogImage } from "@archestra/shared";
+import { workspaceFollowsImage } from "@archestra/shared";
 import type * as k8s from "@kubernetes/client-node";
 import { PatchStrategy, setHeaderOptions } from "@kubernetes/client-node";
 import type WebSocket from "ws";
@@ -102,6 +102,7 @@ import {
   turnEndingKill,
 } from "./memory-kill";
 import {
+  AGENT_RUNTIME_CREDENTIALS_TASK_ANNOTATION,
   AGENT_RUNTIME_LEASE_SCOPE,
   AGENT_RUNTIME_TASK_LABEL,
   AGENT_RUNTIME_WORKSPACE_LABEL,
@@ -519,15 +520,17 @@ class AgentRuntimeManager {
     });
     let container = findAgentRuntimeContainer(sandbox);
     // A platform upgrade moves the maintained image tag under a retained
-    // workspace. Its old wrapper may no longer speak to this backend, so the
-    // next turn starts on the current image rather than refusing the workspace.
+    // workspace, and a release of an Agent's own image moves its tag or digest.
+    // The old wrapper may no longer speak to this backend, so the next turn
+    // starts on the current image rather than refusing the workspace.
     if (
       container &&
       container.image !== params.spec.image &&
-      followAgentCatalogImage({
-        image: container.image ?? "",
+      workspaceFollowsImage({
+        saved: container.image ?? "",
+        next: params.spec.image,
         catalogImages: config.agentRuntime.catalogImages,
-      }) === params.spec.image &&
+      }) &&
       Boolean(container.securityContext?.privileged) === params.spec.privileged
     ) {
       sandbox = await this.moveWorkspaceToImage({
@@ -682,6 +685,7 @@ class AgentRuntimeManager {
     });
     if (!podName) throw new Error("The Agent is not running");
     await this.projectWarmCredentials(session, podName);
+    await this.promptCredentialProjection(session, podName);
     const script = pending?.data?.request;
     if (!script) {
       const published = await this.execInPod({
@@ -849,7 +853,7 @@ class AgentRuntimeManager {
   ): Promise<void> {
     const retainCredentials = Boolean(
       options?.retainInteractiveSession &&
-        (await this.hasRetainedTerminal(session)),
+      (await this.hasRetainedTerminal(session)),
     );
     if (!retainCredentials) {
       await this.revokeRunCredentials(session);
@@ -1134,16 +1138,29 @@ class AgentRuntimeManager {
     steerMode: AgentRuntimeSteerMode;
     message: string;
   }): Promise<void> {
-    const podName = await this.findPodName(params.session);
-    if (!podName) {
-      throw new Error("This session has no running pod to steer");
-    }
     // A steer is one message. Newlines are stripped rather than escaped because
     // both delivery paths treat them as submit: send-keys passes them to the
     // pty as Enter, and the FIFO reader takes a line at a time.
     const message = params.message.replace(/[\r\n]+/g, " ").trim();
     if (!message) {
       throw new Error("A steer message cannot be only whitespace");
+    }
+    // A resumed run's pod exists before it can take a message: scheduling, the
+    // image pull and its init container can take tens of seconds. Wait for it
+    // the way attach does, rather than refusing a steer sent in that window.
+    // Only a run with no pod at all has nothing to steer.
+    if (!(await this.findPod(params.session))) {
+      throw new Error("This session has no running pod to steer");
+    }
+    const podName = await this.waitForRunningPod({
+      session: params.session,
+      timeoutMessage: "Timed out waiting for the Agent pod to accept a message",
+    });
+    if (!podName) {
+      throw new Error("This session has no running pod to steer");
+    }
+    if (params.steerMode === "tmux_keys") {
+      await this.waitForTmuxSession({ session: params.session, podName });
     }
 
     const command =
@@ -1827,6 +1844,39 @@ class AgentRuntimeManager {
         data ? Buffer.from(data, "base64") : Buffer.from("{}"),
       ]),
     });
+  }
+
+  /**
+   * The kubelet reloads a mounted Secret on its next periodic sync, which can
+   * be more than a minute away. A change to the Pod makes it sync now, so the
+   * turn's wait for its own credentials lasts a moment. Best-effort: without
+   * it the turn still starts once the periodic sync delivers them.
+   */
+  private async promptCredentialProjection(
+    session: AgentRunRecord,
+    podName: string,
+  ): Promise<void> {
+    try {
+      await this.requireClients().coreApi.patchNamespacedPod(
+        {
+          namespace: session.runtimeScope,
+          name: podName,
+          body: {
+            metadata: {
+              annotations: {
+                [AGENT_RUNTIME_CREDENTIALS_TASK_ANNOTATION]: session.taskId,
+              },
+            },
+          },
+        },
+        setHeaderOptions("Content-Type", PatchStrategy.MergePatch),
+      );
+    } catch (error) {
+      logger.warn(
+        { error, sessionId: session.id, taskId: session.taskId },
+        "Could not prompt the Agent Runtime Pod to load this turn's credentials",
+      );
+    }
   }
 
   private async refreshWorkspaceEgress(params: {

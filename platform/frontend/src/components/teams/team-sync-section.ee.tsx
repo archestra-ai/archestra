@@ -12,7 +12,6 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Check, Plus, Trash2, X } from "lucide-react";
-import Link from "next/link";
 import {
   createContext,
   useContext,
@@ -23,6 +22,7 @@ import {
 } from "react";
 import { toast } from "sonner";
 import { ExternalDocsLink } from "@/components/external-docs-link";
+import Link from "@/components/link";
 import { TableRowActions } from "@/components/table-row-actions";
 import { DataTable } from "@/components/ui/data-table";
 import { Input } from "@/components/ui/input";

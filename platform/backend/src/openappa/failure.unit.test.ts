@@ -40,15 +40,18 @@ describe("openappaFailure: storage", () => {
   test.each([
     "receipt storage failed: PostgreSQL ERROR (SQLSTATE 22P05)",
     'OpenAPPA processing interrupted: storage failure: receipt storage failed: PostgreSQL ERROR (SQLSTATE 22021); table="openappa_processed_results"',
-  ])("a NUL the database cannot store is the request's own fault and is not retried: %s", (message) => {
-    const cause = runtimeFailure("storage", message);
+  ])(
+    "a NUL the database cannot store is the request's own fault and is not retried: %s",
+    (message) => {
+      const cause = runtimeFailure("storage", message);
 
-    const failure = openappaFailure(cause);
+      const failure = openappaFailure(cause);
 
-    expectNoRetry(failure, 400);
-    expect(failure.message).toBe(NUL_TEXT);
-    expect(failure.cause).toBe(cause);
-  });
+      expectNoRetry(failure, 400);
+      expect(failure.message).toBe(NUL_TEXT);
+      expect(failure.cause).toBe(cause);
+    },
+  );
 
   test("logs a NUL failure as a warning with its SQLSTATE", () => {
     vi.mocked(logger.warn).mockClear();
@@ -113,39 +116,33 @@ describe("openappaFailure: storage", () => {
     expect(failure.message).toBe(STORAGE_TRANSIENT_TEXT);
   });
 
-  test.each([
-    "42P01",
-    "42501",
-    "28P01",
-    "3D000",
-    "23505",
-    "22003",
-    "XX000",
-  ])("any other SQLSTATE is not retried and is named: %s", (sqlstate) => {
-    const failure = openappaFailure(
-      runtimeFailure(
-        "storage",
-        `storage failure: postgresql://app:secret@db.internal/archestra PostgreSQL ERROR (SQLSTATE ${sqlstate})`,
-      ),
-    );
+  test.each(["42P01", "42501", "28P01", "3D000", "23505", "22003", "XX000"])(
+    "any other SQLSTATE is not retried and is named: %s",
+    (sqlstate) => {
+      const failure = openappaFailure(
+        runtimeFailure(
+          "storage",
+          `storage failure: postgresql://app:secret@db.internal/archestra PostgreSQL ERROR (SQLSTATE ${sqlstate})`,
+        ),
+      );
 
-    expectNoRetry(failure, 500);
-    expect(failure.message).toBe(
-      `Guardrails could not save its decision for this request because its database refused the write (SQLSTATE ${sqlstate}). Retrying will not help. Give this reference to your administrator. (code: storage)`,
-    );
-  });
+      expectNoRetry(failure, 500);
+      expect(failure.message).toBe(
+        `Guardrails could not save its decision for this request because its database refused the write (SQLSTATE ${sqlstate}). Retrying will not help. Give this reference to your administrator. (code: storage)`,
+      );
+    },
+  );
 
-  test.each([
-    "SQLSTATE 22P05",
-    "(SQLSTATE 22P0)",
-    "(sqlstate 22p05)",
-  ])("reads a SQLSTATE only in the runtime's own shape: %s", (text) => {
-    const failure = openappaFailure(
-      runtimeFailure("storage", `receipt storage failed: ${text}`),
-    );
+  test.each(["SQLSTATE 22P05", "(SQLSTATE 22P0)", "(sqlstate 22p05)"])(
+    "reads a SQLSTATE only in the runtime's own shape: %s",
+    (text) => {
+      const failure = openappaFailure(
+        runtimeFailure("storage", `receipt storage failed: ${text}`),
+      );
 
-    expectRetry(failure);
-  });
+      expectRetry(failure);
+    },
+  );
 
   test.each([
     "receipt storage failed: operation receipt has an invalid status",
@@ -249,20 +246,23 @@ describe("openappaFailure: annotators", () => {
     ["non_success status=429", "returned an error"],
     // A helper error that names no status may pass on a second attempt.
     ["non_success", "returned an error"],
-  ])("an annotator that can answer on a second attempt is retried: %s", (reason, phrase) => {
-    const failure = openappaFailure(
-      runtimeFailure(
-        "annotation_refused",
-        `OpenAPPA processing interrupted: annotator=bash-classifier error=${reason}`,
-      ),
-    );
+  ])(
+    "an annotator that can answer on a second attempt is retried: %s",
+    (reason, phrase) => {
+      const failure = openappaFailure(
+        runtimeFailure(
+          "annotation_refused",
+          `OpenAPPA processing interrupted: annotator=bash-classifier error=${reason}`,
+        ),
+      );
 
-    expectRetry(failure);
-    expect(failure.message).toBe(
-      `Guardrails could not check this request because its annotator "bash-classifier" ${phrase}. Retry the request in a few seconds.`,
-    );
-    expect(failure.message).not.toContain("upstream reset");
-  });
+      expectRetry(failure);
+      expect(failure.message).toBe(
+        `Guardrails could not check this request because its annotator "bash-classifier" ${phrase}. Retry the request in a few seconds.`,
+      );
+      expect(failure.message).not.toContain("upstream reset");
+    },
+  );
 
   test.each([
     ["unregistered", "is not set up in this deployment"],
@@ -276,20 +276,23 @@ describe("openappaFailure: annotators", () => {
       "non_success status=1; this tool has no exact policy contract; run /appa-guide to write rules for this tool",
       "returned an error",
     ],
-  ])("an annotator an administrator must fix is not retried: %s", (reason, phrase) => {
-    const failure = openappaFailure(
-      runtimeFailure(
-        "annotation_refused",
-        `OpenAPPA processing interrupted: annotator=claude-code.undeclared-tool error=${reason}`,
-      ),
-    );
+  ])(
+    "an annotator an administrator must fix is not retried: %s",
+    (reason, phrase) => {
+      const failure = openappaFailure(
+        runtimeFailure(
+          "annotation_refused",
+          `OpenAPPA processing interrupted: annotator=claude-code.undeclared-tool error=${reason}`,
+        ),
+      );
 
-    expectNoRetry(failure, 500);
-    expect(failure.message).toBe(
-      `Guardrails could not check this request because its annotator "claude-code.undeclared-tool" ${phrase}. An administrator can check the annotator on the Guardrails page. (code: annotation_refused)`,
-    );
-    expect(failure.message).not.toContain("API key");
-  });
+      expectNoRetry(failure, 500);
+      expect(failure.message).toBe(
+        `Guardrails could not check this request because its annotator "claude-code.undeclared-tool" ${phrase}. An administrator can check the annotator on the Guardrails page. (code: annotation_refused)`,
+      );
+      expect(failure.message).not.toContain("API key");
+    },
+  );
 
   test("a refusal of the model's own appa/do_something arguments is the request's fault", () => {
     const failure = openappaFailure(
@@ -430,17 +433,20 @@ describe("openappaFailure: defects", () => {
     "outstanding_call",
     "call_id_reused",
     "undeclared_spawn",
-  ])("%s is reported with its code and none of the runtime's detail", (code) => {
-    const failure = openappaFailure(
-      runtimeFailure(
-        code,
-        "tool mcp/crm/search_records for ada@example.com: postgresql://app:secret@db",
-      ),
-    );
+  ])(
+    "%s is reported with its code and none of the runtime's detail",
+    (code) => {
+      const failure = openappaFailure(
+        runtimeFailure(
+          code,
+          "tool mcp/crm/search_records for ada@example.com: postgresql://app:secret@db",
+        ),
+      );
 
-    expectNoRetry(failure, 500);
-    expect(failure.message).toBe(`${DEFECT_TEXT} (code: ${code})`);
-  });
+      expectNoRetry(failure, 500);
+      expect(failure.message).toBe(`${DEFECT_TEXT} (code: ${code})`);
+    },
+  );
 
   test.each([
     new Error("private native database error"),
@@ -459,12 +465,15 @@ describe("openappaFailure: defects", () => {
   test.each([
     new ApiError(502, "GitHub returned HTTP 503 for the App"),
     new ApiError(429, "rate limited"),
-  ])("an upstream's own outage, relayed by the host, is retried: %s", (cause) => {
-    const failure = openappaFailure(cause);
+  ])(
+    "an upstream's own outage, relayed by the host, is retried: %s",
+    (cause) => {
+      const failure = openappaFailure(cause);
 
-    expectRetry(failure);
-    expect(failure.message).toBe(SERVICE_UNREACHABLE_TEXT);
-  });
+      expectRetry(failure);
+      expect(failure.message).toBe(SERVICE_UNREACHABLE_TEXT);
+    },
+  );
 
   test.each([
     new Error("Failed query", {
@@ -485,18 +494,21 @@ describe("openappaFailure: defects", () => {
     "ETIMEDOUT",
     "ENOTFOUND",
     "UND_ERR_CONNECT_TIMEOUT",
-  ])("the host failing to reach another service is retried without blaming the database: %s", (code) => {
-    const failure = openappaFailure(
-      new Error("fetch failed", {
-        cause: Object.assign(new Error(`connect ${code} 10.0.0.1:8200`), {
-          code,
+  ])(
+    "the host failing to reach another service is retried without blaming the database: %s",
+    (code) => {
+      const failure = openappaFailure(
+        new Error("fetch failed", {
+          cause: Object.assign(new Error(`connect ${code} 10.0.0.1:8200`), {
+            code,
+          }),
         }),
-      }),
-    );
+      );
 
-    expectRetry(failure);
-    expect(failure.message).toBe(SERVICE_UNREACHABLE_TEXT);
-  });
+      expectRetry(failure);
+      expect(failure.message).toBe(SERVICE_UNREACHABLE_TEXT);
+    },
+  );
 
   test("a request the host gave up waiting on is retried", () => {
     const failure = openappaFailure(
@@ -553,12 +565,15 @@ describe("openappaFailure: conversations that cannot continue", () => {
       "OpenAPPA processing interrupted: the session already acts for another principal",
       "Guardrails opened this conversation for another user. Start a new conversation.",
     ],
-  ])("%s asks for a new conversation and is not retried", (code, message, text) => {
-    const failure = openappaFailure(runtimeFailure(code, message));
+  ])(
+    "%s asks for a new conversation and is not retried",
+    (code, message, text) => {
+      const failure = openappaFailure(runtimeFailure(code, message));
 
-    expectNoRetry(failure, 409);
-    expect(failure.message).toBe(text);
-  });
+      expectNoRetry(failure, 409);
+      expect(failure.message).toBe(text);
+    },
+  );
 
   test("records a failure the conversation's state caused without alarm", () => {
     vi.mocked(logger.error).mockClear();
@@ -622,12 +637,15 @@ describe("openappaFailure: the model's requests", () => {
       "OpenAPPA processing interrupted: no live offer with this id exists",
       "Guardrails could not complete this remedy: no live offer with this id exists. Change the request and try again.",
     ],
-  ])("a remedy refusal the runtime wrote for the model is shown once, without a retry: %s", (message, text) => {
-    const failure = openappaFailure(runtimeFailure("remedy", message));
+  ])(
+    "a remedy refusal the runtime wrote for the model is shown once, without a retry: %s",
+    (message, text) => {
+      const failure = openappaFailure(runtimeFailure("remedy", message));
 
-    expectNoRetry(failure, 400);
-    expect(failure.message).toBe(text);
-  });
+      expectNoRetry(failure, 400);
+      expect(failure.message).toBe(text);
+    },
+  );
 
   test("a long refusal is cut short once and an empty one still reads", () => {
     const long = openappaFailure(
@@ -660,14 +678,17 @@ describe("openappaFailure: the model's requests", () => {
   test.each([
     "OpenAPPA remedy interrupted: engine invariant breach: deciding an offer: this exact call already carries a current approval: propose it to release it",
     "OpenAPPA remedy interrupted: a remedy text this host does not know, for ada@example.com",
-  ])("any other remedy refusal is a defect and keeps its detail out: %s", (message) => {
-    const failure = openappaFailure(runtimeFailure("remedy", message));
+  ])(
+    "any other remedy refusal is a defect and keeps its detail out: %s",
+    (message) => {
+      const failure = openappaFailure(runtimeFailure("remedy", message));
 
-    expectNoRetry(failure, 500);
-    expect(failure.message).toMatch(
-      /^Guardrails failed unexpectedly while checking this request\. Retrying will not help\. Give this reference to your administrator\. \(code: (?:engine_invariant|remedy)\)$/,
-    );
-  });
+      expectNoRetry(failure, 500);
+      expect(failure.message).toMatch(
+        /^Guardrails failed unexpectedly while checking this request\. Retrying will not help\. Give this reference to your administrator\. \(code: (?:engine_invariant|remedy)\)$/,
+      );
+    },
+  );
 });
 
 describe("openappaFailure: failures reported under another class", () => {
@@ -708,11 +729,14 @@ describe("openappaFailure: failures reported under another class", () => {
       409,
     ],
     ["trajectory", "the parent trajectory is not open in its family", 409],
-  ])("%s carrying the runtime's own error is classified by that error: %s", (code, message, statusCode) => {
-    expect(openappaFailure(runtimeFailure(code, message)).statusCode).toBe(
-      statusCode,
-    );
-  });
+  ])(
+    "%s carrying the runtime's own error is classified by that error: %s",
+    (code, message, statusCode) => {
+      expect(openappaFailure(runtimeFailure(code, message)).statusCode).toBe(
+        statusCode,
+      );
+    },
+  );
 });
 
 describe("openappaFailure: wrapping", () => {
@@ -771,19 +795,22 @@ describe("unansweredAnnotationNotice", () => {
     ["unreachable", "could not be reached"],
     ['non_success status=502 detail="upstream reset"', "returned an error"],
     ["non_success status=429", "returned an error"],
-  ])("advises one retry when another attempt can succeed: %s", (reason, phrase) => {
-    const answer = unansweredAnnotationNotice(
-      new Error(
-        `OpenAPPA processing interrupted: annotator=github.repository-visibility error=${reason}`,
-      ),
-    );
-    const notice = answer?.notice;
+  ])(
+    "advises one retry when another attempt can succeed: %s",
+    (reason, phrase) => {
+      const answer = unansweredAnnotationNotice(
+        new Error(
+          `OpenAPPA processing interrupted: annotator=github.repository-visibility error=${reason}`,
+        ),
+      );
+      const notice = answer?.notice;
 
-    expect(answer?.retry).toBe("later");
-    expect(notice).toContain(`"github.repository-visibility" ${phrase}.`);
-    expect(notice).toContain("Make the same call again to retry.");
-    expect(notice).not.toContain("upstream reset");
-  });
+      expect(answer?.retry).toBe("later");
+      expect(notice).toContain(`"github.repository-visibility" ${phrase}.`);
+      expect(notice).toContain("Make the same call again to retry.");
+      expect(notice).not.toContain("upstream reset");
+    },
+  );
 
   test.each([
     ["unregistered", "is not set up in this deployment"],

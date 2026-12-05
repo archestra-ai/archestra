@@ -1,10 +1,10 @@
 "use client";
 
-import Link from "next/link";
 import type { ComponentProps, ReactNode } from "react";
 import { isSettingsAreaPath } from "@/app/_parts/settings-navigation";
 import { useCredentialsPage } from "@/app/_parts/use-credentials-page";
 import { useSettingsAreaAccess } from "@/app/_parts/use-settings-area-access";
+import Link from "@/components/link";
 
 /**
  * A link that may point into Settings. For a reader who cannot see the

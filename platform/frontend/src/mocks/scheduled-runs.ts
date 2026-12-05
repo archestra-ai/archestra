@@ -15,7 +15,6 @@ import {
 } from "./data/schedule-preview-store";
 import {
   AGENT_ID,
-  PROJECT_ID,
   SECOND_AGENT_ID,
   SYNTHETIC_SCHEDULES,
   syntheticRun,

@@ -26,7 +26,7 @@ export function validateProjectName(raw: string): string | null {
 
 // === internal ===
 
-// biome-ignore-start lint/suspicious/noControlCharactersInRegex: rejecting control characters is the point
+// oxlint-disable no-control-regex -- rejecting control characters is the point
 // C0 controls, DEL, C1 controls.
 const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F-\u009F]/;
-// biome-ignore-end lint/suspicious/noControlCharactersInRegex: see above
+// oxlint-enable no-control-regex

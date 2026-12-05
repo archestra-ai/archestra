@@ -7,7 +7,6 @@ import {
   VIRTUAL_KEY_HEADER,
 } from "@archestra/shared";
 import { Check, ChevronDown, Eye, EyeOff, Layers, Loader2 } from "lucide-react";
-import Link from "next/link";
 import { Fragment, type ReactNode, useId, useState } from "react";
 import type { ProxyEndpointProvider } from "@/app/connection/connection-flow.utils";
 import {
@@ -23,6 +22,7 @@ import { CreateVirtualKeyDialogWithData } from "@/components/create-virtual-key-
 import { KeyAutoRouters } from "@/components/credential-billing/key-auto-routers";
 import { ExternalDocsLink } from "@/components/external-docs-link";
 import { IdentityProviderSelect } from "@/components/identity-provider-select";
+import Link from "@/components/link";
 import {
   type CreatedCredentials,
   OAuthClientCreatedDialog,

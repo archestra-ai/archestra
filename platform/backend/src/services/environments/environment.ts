@@ -13,10 +13,15 @@ import {
   EnvironmentModel,
   EnvironmentResourceDefaultModel,
   InternalMcpCatalogModel,
+  LimitModel,
   OrganizationModel,
   PlaywrightRuntimeModel,
 } from "@/models";
 import { ResourcePermissions } from "@/services/resource-permissions";
+import {
+  SRE_ENVIRONMENT_ID,
+  SRE_ENVIRONMENT_NAME,
+} from "@/services/sre-agent/definition";
 import {
   ApiError,
   type CreateEnvironment,
@@ -24,6 +29,7 @@ import {
   type EnvironmentList,
   type EnvironmentResourceDefaults,
   type InternalMcpCatalogServerType,
+  type LocalConfig,
   type TrustedImageRegistries,
   type UpdateEnvironment,
   type UpdateEnvironmentResourceDefaults,
@@ -141,6 +147,7 @@ export async function listEnvironments(params: {
       ...environment,
       canDeploy: kinds.length === ENVIRONMENT_DEPLOY_KINDS.length,
       deployKinds: kinds,
+      builtIn: isBuiltInEnvironment(environment.id),
     };
   });
   // SPDX-SnippetEnd
@@ -425,11 +432,34 @@ export async function assertRemoteServerUrlAllowedByNetworkPolicy(params: {
   }
 }
 
+/**
+ * Environments the platform seeds and runs itself. Today that is the SRE
+ * agent's: it holds the agent's Kubernetes MCP server and the egress that
+ * lets it reach the API server, so deleting it would move the server to the
+ * Default environment and cut that access.
+ */
+function isBuiltInEnvironment(id: string): boolean {
+  return id === SRE_ENVIRONMENT_ID;
+}
+
+/** Refuses deleting a built-in environment (see {@link isBuiltInEnvironment}). */
+export function assertEnvironmentDeletable(id: string): void {
+  if (isBuiltInEnvironment(id)) {
+    throw new ApiError(
+      409,
+      `The ${SRE_ENVIRONMENT_NAME} environment runs the built-in SRE agent's Kubernetes MCP server, so it can't be deleted. To remove the SRE agent and its environment, turn the SRE agent off (ARCHESTRA_SRE_AGENT_ENABLED=false).`,
+    );
+  }
+}
+
 export async function deleteEnvironment(params: {
   id: string;
   organizationId: string;
+  /** Only the SRE agent's own teardown removes its built-in environment. */
+  allowBuiltIn?: boolean;
 }): Promise<void> {
   const { id, organizationId } = params;
+  if (!params.allowBuiltIn) assertEnvironmentDeletable(id);
 
   const environment = await EnvironmentModel.findByIdForOrganization(
     id,
@@ -459,6 +489,9 @@ export async function deleteEnvironment(params: {
   if (!deleted) {
     throw new ApiError(404, "Environment not found");
   }
+
+  // Limits on the environment itself have no foreign key; drop them with it.
+  await LimitModel.deleteForEntity({ entityType: "environment", entityId: id });
 
   teardownEnvironmentEngine(environment);
   // Its agents are now unbound, so their own engines move to the
@@ -540,4 +573,51 @@ async function canDeployToEnvironment(params: {
     userId: params.userId,
   });
   return hasScopedPermission({ grants, required });
+}
+
+/**
+ * Collect the admin-set static config values an environment's validation regex
+ * governs: plain-text, non-prompted env vars with a stored value. Secret,
+ * prompted, boolean, and number entries are excluded — secrets aren't policy
+ * targets, prompted values are validated at install, and the rule is meant for
+ * free-text values.
+ */
+export function collectStaticEnvValues(
+  environment: LocalConfig["environment"],
+): Record<string, string> {
+  const values: Record<string, string> = {};
+  for (const envVar of environment ?? []) {
+    if (
+      envVar.type === "plain_text" &&
+      !envVar.promptOnInstallation &&
+      typeof envVar.value === "string"
+    ) {
+      values[envVar.key] = envVar.value;
+    }
+  }
+  return values;
+}
+
+/**
+ * Collect the non-secret, free-text userConfig default values an environment's
+ * allowlist regex governs — the value a static header persists and the
+ * suggested value a prompted field carries (both stored in `default`). Secret
+ * and number/boolean fields are excluded; the rule targets free-text values.
+ */
+export function collectStaticUserConfigValues(
+  userConfig:
+    | Record<string, { type?: string; sensitive?: boolean; default?: unknown }>
+    | null
+    | undefined,
+): Record<string, string> {
+  const values: Record<string, string> = {};
+  for (const [key, def] of Object.entries(userConfig ?? {})) {
+    if (def.sensitive || def.type === "number" || def.type === "boolean") {
+      continue;
+    }
+    if (typeof def.default === "string" && def.default !== "") {
+      values[key] = def.default;
+    }
+  }
+  return values;
 }

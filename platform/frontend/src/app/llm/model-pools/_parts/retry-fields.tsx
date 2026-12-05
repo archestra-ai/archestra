@@ -257,7 +257,7 @@ export function MemberRetryOverrides({
               <li
                 // Members have no stable id before save; the index matches
                 // the form path each input writes to.
-                // biome-ignore lint/suspicious/noArrayIndexKey: see above
+                // oxlint-disable-next-line react/no-array-index-key -- see above
                 key={index}
                 className="grid gap-x-3 gap-y-2 px-3 py-2 @xl:grid-cols-[minmax(0,1.6fr)_repeat(3,minmax(0,1fr))] @xl:items-center"
               >

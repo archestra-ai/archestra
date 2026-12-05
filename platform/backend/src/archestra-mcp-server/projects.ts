@@ -1,4 +1,5 @@
 import {
+  PROJECT_DESCRIPTION_MAX_LENGTH,
   PROJECT_INSTRUCTIONS_FILENAME,
   TOOL_CREATE_PROJECT_FROM_CONVERSATION_SHORT_NAME,
   TOOL_GET_PROJECT_SHORT_NAME,
@@ -7,6 +8,7 @@ import {
   TOOL_UNLINK_APP_FROM_PROJECT_SHORT_NAME,
 } from "@archestra/shared";
 import { z } from "zod";
+import { userHasPermission } from "@/auth/utils";
 import logger from "@/logging";
 import { projectService } from "@/services/project";
 import { ResourcePermissions } from "@/services/resource-permissions";
@@ -28,6 +30,18 @@ import {
 
 const USER_CONTEXT_REQUIRED =
   "This tool requires an authenticated user context. Call it with a user token.";
+
+// The link routes also require app:read, a second gate a tool's single
+// permission cannot express, so the handlers check it.
+const APP_READ_REQUIRED =
+  "You need permission to read apps to link or unlink one.";
+
+async function canReadApps(
+  userId: string,
+  organizationId: string,
+): Promise<boolean> {
+  return userHasPermission(userId, organizationId, "app", "read");
+}
 
 const ProjectAppArgsSchema = z
   .object({
@@ -153,6 +167,7 @@ const registry = defineArchestraTools([
           .describe("Project name. Defaults to the chat's title when omitted."),
         description: z
           .string()
+          .max(PROJECT_DESCRIPTION_MAX_LENGTH)
           .optional()
           .describe("Optional project description."),
         labels: z
@@ -403,6 +418,9 @@ const registry = defineArchestraTools([
       if (!context.userId || !context.organizationId) {
         return errorResult(USER_CONTEXT_REQUIRED);
       }
+      if (!(await canReadApps(context.userId, context.organizationId))) {
+        return errorResult(APP_READ_REQUIRED);
+      }
       try {
         await projectService.linkApp({
           id: args.project_id,
@@ -431,6 +449,9 @@ const registry = defineArchestraTools([
     async handler({ args, context }) {
       if (!context.userId || !context.organizationId) {
         return errorResult(USER_CONTEXT_REQUIRED);
+      }
+      if (!(await canReadApps(context.userId, context.organizationId))) {
+        return errorResult(APP_READ_REQUIRED);
       }
       try {
         await projectService.unlinkApp({

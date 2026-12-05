@@ -2,7 +2,6 @@
 
 import { E2eTestId, GIT_PROVIDER_LABELS } from "@archestra/shared";
 import { History, Info, Loader2, MoreHorizontal, Trash2 } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   useCallback,
   useEffect,
@@ -41,10 +40,11 @@ import {
   notYoursToChange,
 } from "@/lib/design/resource-lexicon";
 import { useAppIconLogo } from "@/lib/hooks/use-app-name";
-import { parseManifestFields } from "@/lib/skills/manifest-compose";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import type { SkillManifestProblem } from "@/lib/skills/manifest-problem";
-import { useSkill, useUpdateSkill } from "@/lib/skills/skill.query";
+import { parseManifestFields } from "@/lib/skills/manifest-read";
 import { repositoryLabel } from "@/lib/skills/skill-source";
+import { useSkill, useUpdateSkill } from "@/lib/skills/skill.query";
 import { useSkillAccess } from "@/lib/skills/use-skill-access";
 import { ChatWithSkillButton } from "../_parts/chat-with-skill-button";
 import { DeleteSkillDialog } from "../_parts/delete-skill-dialog";

@@ -159,6 +159,19 @@ export const RouteId = {
   CreateDevFeedbackReply: "createDevFeedbackReply",
   ResolveDevFeedbackComment: "resolveDevFeedbackComment",
 
+  // Room Routes
+  CreateRoom: "createRoom",
+  GetRooms: "getRooms",
+  UpdateRoom: "updateRoom",
+  GetRoomsWaiting: "getRoomsWaiting",
+  GetAllRooms: "getAllRooms",
+  JoinRoom: "joinRoom",
+  PostRoomMessage: "postRoomMessage",
+  GetRoomMessages: "getRoomMessages",
+  CloseRoomMessageAsk: "closeRoomMessageAsk",
+  UploadRoomFile: "uploadRoomFile",
+  GetRoomFile: "getRoomFile",
+
   // Config Routes
   GetConfig: "getConfig",
   GetBootstrap: "getBootstrap",
@@ -838,6 +851,10 @@ export const RouteId = {
   DeleteBlobProvider: "deleteBlobProvider",
   TestBlobProvider: "testBlobProvider",
 
+  // Log archive (old LLM and MCP log content moved to a blob provider)
+  GetLogArchive: "getLogArchive",
+  UpdateLogArchive: "updateLogArchive",
+
   // Scheduled cost exports to blob providers
   ListCostExports: "listCostExports",
   CreateCostExport: "createCostExport",
@@ -901,6 +918,7 @@ export const RouteId = {
   GetAppUsage: "getAppUsage",
   GetSkillUsage: "getSkillUsage",
   GetLlmUsage: "getLlmUsage",
+  GetAgentUsage: "getAgentUsage",
 
   // Secrets Routes
   GetSecretsType: "getSecretsType",
@@ -1105,6 +1123,7 @@ export const RouteId = {
   UpdateOpenAppaYell: "updateOpenAppaYell",
   GetOpenappaExternalConsults: "getOpenappaExternalConsults",
   GetOpenappaGuardrailEvents: "getOpenappaGuardrailEvents",
+  GetOpenappaExternalConsultSources: "getOpenappaExternalConsultSources",
   GetOpenappaExternalConsult: "getOpenappaExternalConsult",
   GetOpenappaLabelChanges: "getOpenappaLabelChanges",
   GetOpenappaCoverageEntities: "getOpenappaCoverageEntities",
@@ -1246,10 +1265,6 @@ export const RouteId = {
   GetConnectedClients: "getConnectedClients",
   DisconnectConnectedClient: "disconnectConnectedClient",
   GetDisconnectReference: "getDisconnectReference",
-  GetConnectedClientLog: "getConnectedClientLog",
-  GetAgentAdoption: "getAgentAdoption",
-  GetAgentAdoptionUsage: "getAgentAdoptionUsage",
-  GetAgentAdoptionMembers: "getAgentAdoptionMembers",
 
   // MCP App Routes
   GetApps: "getApps",

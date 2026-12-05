@@ -36,13 +36,13 @@ import {
   VersionHistoryShell,
   VersionHistorySubtitle,
 } from "@/components/version-history/version-history-shell";
-import { useProfile } from "@/lib/agent.query";
 import {
   type AgentVersionDetail,
   useAgentVersion,
   useAgentVersions,
   useRestoreAgentVersion,
 } from "@/lib/agent-version.query";
+import { useProfile } from "@/lib/agent.query";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 
 /**

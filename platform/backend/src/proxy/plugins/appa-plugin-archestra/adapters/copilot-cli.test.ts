@@ -72,20 +72,17 @@ describe("Copilot CLI session identity", () => {
     }
   });
 
-  test.each([
-    "",
-    "key with spaces",
-    "x".repeat(513),
-    42,
-    { nested: true },
-  ])("refuses a prompt cache key it cannot use as a session id: %j", (key) => {
-    expect(() =>
-      adapter.extractSessionIdentity({
-        headers: copilotHeaders,
-        requestBody: { prompt_cache_key: key },
-      }),
-    ).toThrow("prompt_cache_key is not a valid session key");
-  });
+  test.each(["", "key with spaces", "x".repeat(513), 42, { nested: true }])(
+    "refuses a prompt cache key it cannot use as a session id: %j",
+    (key) => {
+      expect(() =>
+        adapter.extractSessionIdentity({
+          headers: copilotHeaders,
+          requestBody: { prompt_cache_key: key },
+        }),
+      ).toThrow("prompt_cache_key is not a valid session key");
+    },
+  );
 });
 
 describe("Copilot CLI native tool identity", () => {
@@ -346,19 +343,18 @@ describe("Copilot CLI subagent model", () => {
     expect(spawn({ model: "archestra/gpt-5.5" })).toBeUndefined();
   });
 
-  test.each([
-    "gpt-5.6-luna",
-    "gpt-6.1-sol",
-    "claude-opus-5",
-  ])("refuses %s, which Copilot would run outside the proxy, and names the models that keep the child governed", (model) => {
-    const pinned = spawn({ model });
-    expect(pinned && "refusal" in pinned && pinned.refusal).toContain(
-      `would start its subagent on ${JSON.stringify(model)}`,
-    );
-    expect(pinned && "refusal" in pinned && pinned.refusal).toContain(
-      "one of: archestra/gpt-6.1-sol, archestra/gpt-5.5.",
-    );
-  });
+  test.each(["gpt-5.6-luna", "gpt-6.1-sol", "claude-opus-5"])(
+    "refuses %s, which Copilot would run outside the proxy, and names the models that keep the child governed",
+    (model) => {
+      const pinned = spawn({ model });
+      expect(pinned && "refusal" in pinned && pinned.refusal).toContain(
+        `would start its subagent on ${JSON.stringify(model)}`,
+      );
+      expect(pinned && "refusal" in pinned && pinned.refusal).toContain(
+        "one of: archestra/gpt-6.1-sol, archestra/gpt-5.5.",
+      );
+    },
+  );
 
   test("leaves a task alone when Copilot lists no models or none names the session's", () => {
     expect(spawn({}, null)).toBeUndefined();

@@ -17,8 +17,10 @@ interactive=false
 [[ "${ARCHESTRA_AGENT_RUNTIME_MODE:-one_shot}" == "interactive" ]] && interactive=true
 plain=false
 [[ "${ARCHESTRA_AGENT_RUNTIME_PLAIN:-0}" == "1" ]] && plain=true
-# Kimi's own MCP startup timeout is 30 seconds.
-GATEWAY_WAIT_SECONDS=40
+# Kimi runs the prompt hook only once its first catalog request settled or hit
+# its own 30-second MCP startup timeout. The wait covers the bridge recording
+# the answer after it relayed it to Kimi.
+GATEWAY_WAIT_SECONDS=10
 
 main_session() {
   [[ -n "${session_id}" && -s "${session_file}" && "${session_id}" == "$(cat "${session_file}")" ]]
@@ -32,7 +34,7 @@ case "${event}" in
     "${attention}" clear
     ;;
   UserPromptSubmit)
-    # Kimi waits for its MCP catalog before the first model request but goes on
+    # Kimi waits for its MCP catalog before it runs this hook but goes on
     # without the gateway when the catalog fails. The bridge recorded what
     # Kimi's own request received; only a loaded catalog lets the prompt run.
     state="$("${script_dir}/archestra-kimi-gateway-state" --wait "${GATEWAY_WAIT_SECONDS}")"

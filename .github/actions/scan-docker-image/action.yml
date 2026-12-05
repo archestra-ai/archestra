@@ -37,6 +37,10 @@ inputs:
     description: "Our OpenVEX document; Scout leaves out the findings its statements about the scanned image cover. Skipped when the file is missing."
     required: false
     default: "vex/openvex.json"
+  vex-image:
+    description: "Short name our VEX document knows `image` by (e.g. sandbox-base), for a reference that does not end in it, such as a local image ID. Not applied to additional-images."
+    required: false
+    default: ""
   findings-file:
     description: "With exit-code, append each image whose scan found vulnerabilities (Scout's exit 2, not an outage or other error) to this file"
     required: false
@@ -90,6 +94,7 @@ runs:
         SCOUT_EXIT_CODE: ${{ inputs.exit-code }}
         SCOUT_FINDINGS_FILE: ${{ inputs.findings-file }}
         SCOUT_VEX_DOCUMENT: ${{ inputs.vex-document }}
+        SCOUT_VEX_IMAGE: ${{ inputs.vex-image }}
       run: |
         set -euo pipefail
 
@@ -116,9 +121,15 @@ runs:
           fi
 
           # Only the statements about this image, in the form Scout applies.
+          # A local image ID or scan tag does not name the image, so the
+          # caller names it for the VEX document.
+          vex_image="$image"
+          if [ "$index" -eq 0 ] && [ -n "${SCOUT_VEX_IMAGE:-}" ]; then
+            vex_image="$SCOUT_VEX_IMAGE"
+          fi
           vex_args=()
           if [ -n "${SCOUT_VEX_DOCUMENT:-}" ] && [ -f "${SCOUT_VEX_DOCUMENT}" ]; then
-            python3 .github/scripts/scout-vex.py --document "${SCOUT_VEX_DOCUMENT}" --image "$image" --output "${scan_dir}/vex"
+            python3 .github/scripts/scout-vex.py --document "${SCOUT_VEX_DOCUMENT}" --image "$vex_image" --output "${scan_dir}/vex"
             if [ -f "${scan_dir}/vex/openvex.json" ]; then
               vex_args=(--vex-location "${scan_dir}/vex" --vex-author '^Archestra')
             fi

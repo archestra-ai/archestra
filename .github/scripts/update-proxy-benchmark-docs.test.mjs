@@ -1,228 +1,13 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { comparisonProfile } from "../../platform/benchmarks/cross-proxy/profile.mjs";
 import {
-  benchmarkMarker,
-  benchmarkPayload,
-} from "./proxy-benchmark-baseline.mjs";
-import {
-  benchmarkDocsCommit,
   benchmarkDocsPath,
-  commitBenchmarkDocs,
+  comparisonProvenance,
   updateBenchmarkTable,
-  verifyBenchmarkDocs,
+  updateComparisonTable,
 } from "./update-proxy-benchmark-docs.mjs";
-
-function validationFixture() {
-  const f = fixture();
-  f.comments = [
-    {
-      user: { login: "github-actions[bot]" },
-      body: `${benchmarkMarker}\n${benchmarkPayload(f.summary, f.summary.gitCommit)}`,
-    },
-  ];
-  f.markdown = updateBenchmarkTable(markdown, f.summary);
-  f.changes = { status: "ahead", files: [{ filename: benchmarkDocsPath }] };
-  f.github.rest.issues = { listComments: () => {} };
-  f.github.paginate = async () => f.comments;
-  f.github.rest.repos.compareCommits = async () => ({ data: f.changes });
-  f.github.rest.repos.getContent = async () => ({
-    data: {
-      type: "file",
-      encoding: "base64",
-      size: Buffer.byteLength(f.markdown),
-      content: Buffer.from(f.markdown).toString("base64"),
-    },
-  });
-  return f;
-}
-
-test("release validation stays pending until both generated tables match the saved benchmark", async () => {
-  const f = validationFixture();
-  f.markdown = markdown;
-  assert.equal((await verifyBenchmarkDocs(f)).ready, false);
-  f.markdown = updateBenchmarkTable(markdown, f.summary);
-  f.markdown = f.markdown.replace(
-    "| 4 vCPU / ~16 GiB RAM | 50 | 5.00 ms",
-    "| 4 vCPU / ~16 GiB RAM | 50 | 500.00 ms",
-  );
-  assert.equal((await verifyBenchmarkDocs(f)).ready, false);
-  f.markdown = updateBenchmarkTable(markdown, f.summary);
-  assert.equal((await verifyBenchmarkDocs(f)).ready, true);
-  const mcpStart = f.markdown.indexOf(
-    "<!-- mcp-gateway-benchmark-results:start -->",
-  );
-  f.markdown =
-    f.markdown.slice(0, mcpStart) +
-    f.markdown.slice(mcpStart).replace("5.00 ms", "500.00 ms");
-  assert.equal((await verifyBenchmarkDocs(f)).ready, false);
-  assert.deepEqual(f.writes, []);
-});
-
-test("generated tables and screenshots may follow the measurement without another benchmark", async () => {
-  const f = validationFixture();
-  f.context.payload.pull_request.head.sha = "f".repeat(40);
-  f.changes.files.push({ filename: "docs/assets/screenshot.webp" });
-  assert.equal((await verifyBenchmarkDocs(f)).ready, true);
-  assert.deepEqual(f.writes, []);
-});
-
-test("changed code, benchmark configuration, renamed inputs and uncertain ancestry require a new measurement", async () => {
-  for (const changes of [
-    {
-      status: "ahead",
-      files: [{ filename: "platform/backend/src/server.ts" }],
-    },
-    {
-      status: "ahead",
-      files: [{ filename: ".github/workflows/llm-proxy-benchmark.yml" }],
-    },
-    {
-      status: "ahead",
-      files: [
-        {
-          filename: benchmarkDocsPath,
-          previous_filename: "platform/input.json",
-        },
-      ],
-    },
-    { status: "diverged", files: [{ filename: benchmarkDocsPath }] },
-    { status: "ahead", files: [] },
-    {
-      status: "ahead",
-      files: Array.from({ length: 300 }, () => ({
-        filename: benchmarkDocsPath,
-      })),
-    },
-  ]) {
-    const f = validationFixture();
-    f.context.payload.pull_request.head.sha = "f".repeat(40);
-    f.changes = changes;
-    assert.equal((await verifyBenchmarkDocs(f)).ready, false);
-  }
-});
-
-test("missing, failed, malformed, diagnostic and untrusted records cannot pass the release gate", async () => {
-  for (const change of [
-    (f) => {
-      f.comments = [];
-    },
-    (f) => {
-      f.comments[0].user.login = "human";
-    },
-    (f) => {
-      f.comments[0].user.login = "another[bot]";
-    },
-    (f) => {
-      f.comments[0].body = `${benchmarkMarker}\n<!-- archestra-llm-proxy-benchmark-data:v1:AAAA -->`;
-    },
-    (f) => {
-      f.summary.complete = false;
-    },
-    (f) => {
-      f.summary.diagnostic = "cpu-profile";
-    },
-    (f) => {
-      f.summary.webWorkers = 4;
-    },
-    (f) => {
-      f.summary.gitCommit = "e".repeat(40);
-    },
-    (f) => {
-      f.summary.platformTree = "invalid";
-    },
-    (f) => {
-      f.summary.rows[0].overheadMs = null;
-    },
-    (f) => {
-      f.github.rest.git.getTree = async () => ({ data: { tree: [] } });
-    },
-  ]) {
-    const f = validationFixture();
-    change(f);
-    if (
-      f.comments[0]?.body.startsWith(
-        `${benchmarkMarker}\n<!-- archestra-llm-proxy-benchmark-data:v1:ey`,
-      )
-    )
-      f.comments[0].body = `${benchmarkMarker}\n${benchmarkPayload(f.summary, "a".repeat(40))}`;
-    assert.equal((await verifyBenchmarkDocs(f)).ready, false);
-    assert.deepEqual(f.writes, []);
-  }
-});
-
-test("ordinary PRs, fork branches and manual or merge-group runs do not wait for release codegen", async () => {
-  for (const change of [
-    (f) => {
-      delete f.context.payload.pull_request;
-    },
-    (f) => {
-      f.context.payload.pull_request.user.login = "human";
-    },
-    (f) => {
-      f.context.payload.pull_request.head.ref = "feature/work";
-    },
-    (f) => {
-      f.context.payload.pull_request.head.repo.full_name = "fork/gateway";
-    },
-  ]) {
-    const f = validationFixture();
-    change(f);
-    f.github.paginate = async () => {
-      throw new Error("Must not read comments");
-    };
-    assert.equal((await verifyBenchmarkDocs(f)).ready, true);
-  }
-});
-
-test("the required workflow waits for publication and fails closed after its bounded wait", async () => {
-  const workflow = await readFile(
-    new URL("../workflows/docs.yml", import.meta.url),
-    "utf8",
-  );
-  const script = workflow
-    .split("const { verifyBenchmarkDocs } = await import(")[1]
-    .split("\n")
-    .slice(1)
-    .join("\n")
-    .split("\n  # Standalone")[0]
-    .split("\n")
-    .map((line) => line.slice(12))
-    .join("\n");
-  const execute = new (Object.getPrototypeOf(async () => {}).constructor)(
-    "verifyBenchmarkDocs",
-    "verifyGeneration",
-    "github",
-    "context",
-    "core",
-    "setTimeout",
-    script,
-  );
-  for (const becomesReady of [true, false]) {
-    let attempts = 0;
-    let failed = false;
-    let waits = 0;
-    await execute(
-      async () => ({ ready: ++attempts === 2 && becomesReady, reason: "test" }),
-      async () => ({ ready: true }),
-      {},
-      {},
-      {
-        info: () => {},
-        setFailed: () => {
-          failed = true;
-        },
-      },
-      (callback) => {
-        waits++;
-        callback();
-      },
-    );
-    assert.equal(failed, !becomesReady);
-    assert.equal(attempts, becomesReady ? 2 : 140);
-    assert.equal(waits, attempts - 1);
-  }
-});
 
 const markdown = `---\ntitle: Performance & Latency\n---
 <!-- Keep run dates in artifacts. -->
@@ -238,11 +23,10 @@ MCP setup.
 `;
 
 function fixture() {
-  const sha = "a".repeat(40);
   const summary = {
     schemaVersion: 1,
     complete: true,
-    gitCommit: sha,
+    gitCommit: "a".repeat(40),
     platformTree: "b".repeat(40),
     logicalCpus: 4,
     memoryGiB: 16,
@@ -264,66 +48,7 @@ function fixture() {
       firstContentP50Ms: scenario === "stream" ? 7 : null,
     })),
   };
-  const source = {
-    number: 12,
-    state: "open",
-    user: { login: "archestra-releaser[bot]" },
-    head: {
-      sha,
-      ref: "release-please--branches--main--components--platform",
-      repo: { full_name: "example/gateway" },
-    },
-  };
-  const current = structuredClone(source);
-  const context = {
-    repo: { owner: "example", repo: "gateway" },
-    payload: { pull_request: source },
-  };
-  const writes = [];
-  const github = {
-    rest: {
-      pulls: { get: async () => ({ data: current }) },
-      repos: {
-        getContent: async () => ({
-          data: {
-            type: "file",
-            encoding: "base64",
-            size: Buffer.byteLength(markdown),
-            content: Buffer.from(markdown).toString("base64"),
-          },
-        }),
-        getCommit: async () => ({
-          data: { commit: { tree: { sha: "c".repeat(40) } } },
-        }),
-      },
-      git: {
-        getTree: async () => ({
-          data: {
-            tree: [
-              { path: "platform", type: "tree", sha: summary.platformTree },
-            ],
-          },
-        }),
-        createTree: async (args) => {
-          writes.push(["tree", args]);
-          return { data: { sha: "d".repeat(40) } };
-        },
-        createCommit: async (args) => {
-          writes.push(["commit", args]);
-          return { data: { sha: "e".repeat(40) } };
-        },
-        updateRef: async (args) => writes.push(["ref", args]),
-      },
-    },
-  };
-  return {
-    github,
-    context,
-    summary,
-    benchmarkResult: "success",
-    current,
-    writes,
-  };
+  return { summary };
 }
 
 test("only the marked table changes; rendering is idempotent and has no dates or release deltas", () => {
@@ -394,26 +119,22 @@ test("a limited run states the backend's own resources instead of the runner's",
   assert.throws(() => updateBenchmarkTable(markdown, f.summary), /Only complete/);
 });
 
-test("diagnostic CPU profiles cannot replace release docs", async () => {
+test("diagnostic CPU profiles cannot replace the docs table", () => {
   const f = fixture();
   f.summary.diagnostic = "cpu-profile";
   assert.throws(
     () => updateBenchmarkTable(markdown, f.summary),
     /Only complete/,
   );
-  assert.equal(await commitBenchmarkDocs(f), "ineligible");
-  assert.equal(f.writes.length, 0);
 });
 
-test("manual worker scaling cannot replace the single-process release table", async () => {
+test("manual worker scaling cannot replace the single-process table", () => {
   const f = fixture();
   f.summary.webWorkers = 4;
   assert.throws(
     () => updateBenchmarkTable(markdown, f.summary),
     /Only complete/,
   );
-  assert.equal(await commitBenchmarkDocs(f), "ineligible");
-  assert.equal(f.writes.length, 0);
 });
 
 test("partial, unsuccessful, missing, duplicate or injected results cannot replace the docs table", () => {
@@ -474,211 +195,7 @@ test("partial, unsuccessful, missing, duplicate or injected results cannot repla
     assert.throws(() => updateBenchmarkTable(content, fixture().summary));
 });
 
-test("successful release measurement commits exactly one file on the measured parent without force", async () => {
-  const f = fixture();
-  assert.equal(await commitBenchmarkDocs(f), "updated");
-  assert.equal(f.writes[0][1].tree.length, 1);
-  assert.equal(f.writes[0][1].tree[0].path, benchmarkDocsPath);
-  assert.equal(f.writes[0][1].base_tree, "c".repeat(40));
-  assert.equal(
-    f.writes[0][1].tree[0].content,
-    updateBenchmarkTable(markdown, f.summary),
-  );
-  assert.equal(f.writes[1][1].message, benchmarkDocsCommit);
-  assert.deepEqual(f.writes[1][1].parents, [f.summary.gitCommit]);
-  assert.deepEqual(f.writes[2][1], {
-    ...f.context.repo,
-    ref: `heads/${f.context.payload.pull_request.head.ref}`,
-    sha: "e".repeat(40),
-    force: false,
-  });
-});
-
-test("the MCP table names the release version from the release PR title", async () => {
-  for (const [title, version] of [
-    ["chore(main): release platform 1.5.0-rc.42", "1.5.0-rc.42"],
-    ["chore(release/1.4): release platform 1.4.38", "1.4.38"],
-  ]) {
-    const f = fixture();
-    f.context.payload.pull_request.title = title;
-    assert.equal(await commitBenchmarkDocs(f), "updated");
-    assert.match(
-      f.writes[0][1].tree[0].content,
-      new RegExp(
-        `\\nArchestra ${version.replaceAll(".", "\\.")} on 4 vCPU / ~16 GiB RAM; one worker`,
-      ),
-    );
-  }
-
-  const f = validationFixture();
-  f.context.payload.pull_request.title =
-    "chore(main): release platform 1.5.0-rc.42";
-  assert.equal((await verifyBenchmarkDocs(f)).ready, false);
-  f.markdown = updateBenchmarkTable(markdown, f.summary, {
-    version: "1.5.0-rc.42",
-  });
-  assert.equal((await verifyBenchmarkDocs(f)).ready, true);
-
-  for (const title of [
-    undefined,
-    "chore(main): release platform 1.5.0-rc.42 <script>",
-    "chore: release main",
-  ]) {
-    const unnamed = fixture();
-    unnamed.context.payload.pull_request.title = title;
-    assert.equal(await commitBenchmarkDocs(unnamed), "updated");
-    assert.match(
-      unnamed.writes[0][1].tree[0].content,
-      /\n4 vCPU \/ ~16 GiB RAM; one worker/,
-    );
-  }
-});
-
-test("failure, partial data, wrong measured revision, forks, human and ordinary PRs never write", async () => {
-  for (const change of [
-    (f) => {
-      f.benchmarkResult = "failure";
-    },
-    (f) => {
-      f.summary.complete = false;
-    },
-    (f) => {
-      f.summary.gitCommit = "f".repeat(40);
-    },
-    (f) => {
-      f.context.payload.pull_request.head.repo.full_name = "fork/gateway";
-    },
-    (f) => {
-      f.context.payload.pull_request.user.login = "human";
-    },
-    (f) => {
-      f.context.payload.pull_request.head.ref = "feature/work";
-    },
-  ]) {
-    const f = fixture();
-    change(f);
-    assert.equal(await commitBenchmarkDocs(f), "ineligible");
-    assert.deepEqual(f.writes, []);
-  }
-});
-
-test("closed PRs and newer heads cannot be updated", async () => {
-  for (const change of [
-    (f) => {
-      f.current.state = "closed";
-    },
-    (f) => {
-      f.current.head.sha = "f".repeat(40);
-    },
-  ]) {
-    const f = fixture();
-    change(f);
-    assert.equal(await commitBenchmarkDocs(f), "superseded");
-    assert.deepEqual(f.writes, []);
-  }
-  const f = fixture();
-  const createCommit = f.github.rest.git.createCommit;
-  f.github.rest.git.createCommit = async (args) => {
-    const result = await createCommit(args);
-    f.current.head.sha = "f".repeat(40);
-    return result;
-  };
-  assert.equal(await commitBenchmarkDocs(f), "superseded");
-  assert.ok(f.writes.every(([action]) => action !== "ref"));
-});
-
-test("concurrent branch updates are not overwritten; permission failures remain visible", async () => {
-  for (const status of [409, 422, 403]) {
-    const f = fixture();
-    f.github.rest.git.updateRef = async ({ force }) => {
-      assert.equal(force, false);
-      if (status !== 403) f.current.head.sha = "f".repeat(40);
-      throw Object.assign(new Error("GitHub rejected the update"), { status });
-    };
-    if (status === 403)
-      await assert.rejects(commitBenchmarkDocs(f), /rejected/);
-    else assert.equal(await commitBenchmarkDocs(f), "superseded");
-  }
-});
-
-test("a rejected write at an unchanged head fails visibly instead of claiming a race", async () => {
-  for (const status of [409, 422]) {
-    const f = fixture();
-    f.github.rest.git.updateRef = async () => {
-      throw Object.assign(new Error("Write rejected without a newer head"), {
-        status,
-      });
-    };
-    await assert.rejects(commitBenchmarkDocs(f), /without a newer head/);
-  }
-});
-
-test("queue entry during publication retains the validated head without retrying the write", async () => {
-  const f = fixture();
-  let attempts = 0;
-  f.github.rest.git.updateRef = async ({ force }) => {
-    attempts++;
-    assert.equal(force, false);
-    throw Object.assign(
-      new Error(
-        "A pull request for this branch has been added to a merge queue. Branches that\n" +
-          "are queued for merging cannot be updated. To modify this branch, dequeue the\n" +
-          "associated pull request.",
-      ),
-      { status: 422 },
-    );
-  };
-  assert.equal(
-    await commitBenchmarkDocs(f),
-    "queued; retaining validated benchmark artifacts and the queued head",
-  );
-  assert.equal(attempts, 1);
-  assert.equal(f.current.head.sha, f.summary.gitCommit);
-});
-
-test("source mismatch, symlinks and invalid marker blocks cannot produce a docs commit", async () => {
-  for (const change of [
-    (f) => {
-      f.github.rest.git.getTree = async () => ({ data: { tree: [] } });
-    },
-    (f) => {
-      f.github.rest.repos.getContent = async () => ({
-        data: { type: "symlink" },
-      });
-    },
-    (f) => {
-      f.github.rest.repos.getContent = async () => ({
-        data: {
-          type: "file",
-          encoding: "base64",
-          content: Buffer.from("missing markers").toString("base64"),
-        },
-      });
-    },
-  ]) {
-    const f = fixture();
-    change(f);
-    await assert.rejects(commitBenchmarkDocs(f));
-    assert.deepEqual(f.writes, []);
-  }
-});
-
-test("already-current tables do not create empty commits", async () => {
-  const f = fixture();
-  f.github.rest.repos.getContent = async () => ({
-    data: {
-      type: "file",
-      encoding: "base64",
-      content: Buffer.from(updateBenchmarkTable(markdown, f.summary)).toString(
-        "base64",
-      ),
-    },
-  });
-  assert.equal(await commitBenchmarkDocs(f), "unchanged");
-  assert.deepEqual(f.writes, []);
-});
-
-test("release generation updates MCP throughput without replacing the pinned two-proxy comparison", async () => {
+test("an update rewrites MCP throughput without replacing the pinned two-proxy comparison", async () => {
   const page = await readFile(
     new URL("../../" + benchmarkDocsPath, import.meta.url),
     "utf8",
@@ -691,4 +208,121 @@ test("release generation updates MCP throughput without replacing the pinned two
   assert.match(result, /Archestra \| 123.5 \|/);
   assert.equal(updateBenchmarkTable(result, f.summary), result);
   assert.ok(!result.includes("<!-- proxy-benchmark-results:start -->"));
+});
+
+const evidence = new URL(
+  "../../platform/benchmarks/cross-proxy/evidence/2026-11-29/sensitivity/summary.json",
+  import.meta.url,
+);
+const measured = {
+  runUrl: "https://github.com/archestra-ai/archestra/actions/runs/46262094368",
+  date: "2026-11-29",
+  litellmVersion: "1.106.4",
+  cpu: "AMD EPYC 9B45",
+  ref: "main",
+  commit: "79b56ebd4c5c3331d590825d8132f8effd5ae36b",
+};
+async function comparison() {
+  return {
+    page: await readFile(
+      new URL("../../" + benchmarkDocsPath, import.meta.url),
+      "utf8",
+    ),
+    metrics: JSON.parse(await readFile(evidence, "utf8")),
+    profile: comparisonProfile("sensitivity"),
+  };
+}
+
+test("the comparison block shows the 2026-11-29 streaming results and leaves the rest of the page alone", async () => {
+  const { page, metrics, profile } = await comparison();
+  const result = updateComparisonTable(page, metrics, profile, measured);
+  const start = "<!-- llm-proxy-comparison-results:start -->";
+  const end = "<!-- llm-proxy-comparison-results:end -->";
+  assert.equal(result.split(start)[0], page.split(start)[0]);
+  assert.equal(result.split(end)[1], page.split(end)[1]);
+  const block = result.split(start)[1].split(end)[0];
+  assert.match(
+    block,
+    /^\nArchestra added a median of 1\.94 ms to a streamed response’s first token versus LiteLLM’s 354\.23 ms on the same machine\.\n/,
+  );
+  assert.ok(
+    block.includes(
+      "| Archestra | 1.94 ms | 30.84 ms | 5.50 ms | 65.48 ms | 85.92 ms |\n| LiteLLM | 354.23 ms | 1217.67 ms | 428.89 ms | 1225.52 ms | 1273.14 ms |",
+    ),
+  );
+  assert.ok(
+    block.includes(
+      "- Per proxy: 2,000 streaming requests over two repeats after warmup, zero errors.",
+    ),
+  );
+  assert.ok(!block.includes("Requests per Second"));
+  assert.ok(
+    block.includes(
+      "Measured 2026-11-29 on Archestra `main` at [`79b56eb`](https://github.com/archestra-ai/archestra/commit/79b56ebd4c5c3331d590825d8132f8effd5ae36b) against LiteLLM 1.106.4.",
+    ),
+  );
+  assert.equal(updateComparisonTable(result, metrics, profile, measured), result);
+});
+
+test("an errored, partial, primary-mode or wrongly sized comparison cannot replace the block", async () => {
+  const { page, metrics, profile } = await comparison();
+  for (const change of [
+    (m) => (m[0].errors = 1),
+    (m) => (m[3].errors = 2),
+    (m) => (m[3].repeats[1].errors = 1),
+    (m) => (m[1].samples -= 1),
+    (m) => m[1].repeats.pop(),
+    (m) => m.splice(2, 1),
+    (m) => (m[3].clientAddedMs.p99 = null),
+    (m) => (m[1].firstContentAddedMs.p50 = undefined),
+    (m, p) => (p.mode = "primary"),
+    (m, p) => (p.repeats = 4),
+  ]) {
+    const m = structuredClone(metrics);
+    const p = structuredClone(profile);
+    change(m, p);
+    assert.throws(
+      () => updateComparisonTable(page, m, p, measured),
+      /Only a complete/,
+    );
+  }
+});
+
+test("provenance that could inject markup or point elsewhere is refused", async () => {
+  const { page, metrics, profile } = await comparison();
+  for (const change of [
+    { runUrl: "https://example.com/actions/runs/1" },
+    { runUrl: measured.runUrl + ") [x](https://example.com" },
+    { cpu: "AMD](https://example.com)" },
+    { cpu: "" },
+    { litellmVersion: "latest" },
+    { ref: "main` <!-- llm-proxy-comparison-results:end -->" },
+    { commit: "79b56eb" },
+    { date: "today" },
+  ])
+    assert.throws(
+      () =>
+        updateComparisonTable(page, metrics, profile, { ...measured, ...change }),
+      /Invalid comparison provenance/,
+    );
+  assert.throws(
+    () => updateComparisonTable("no markers", metrics, profile, measured),
+    /exactly one comparison block/,
+  );
+});
+
+test("a results directory names its own LiteLLM release and CPU", () => {
+  assert.deepEqual(
+    comparisonProvenance({
+      versions:
+        "LiteLLM v1.106.4 source ea7ca16dbc3904d9e59a9505f379a2ca3091821f\nghcr.io/berriai/litellm-database@sha256:496c\nv24.22.1\n",
+      lscpu:
+        "Architecture:            x86_64\nModel name:              AMD EPYC 9B45 96-Core Processor\nThread(s) per core:      2\n",
+    }),
+    { litellmVersion: "1.106.4", cpu: "AMD EPYC 9B45" },
+  );
+  assert.deepEqual(comparisonProvenance({ versions: "", lscpu: "" }), {
+    litellmVersion: undefined,
+    cpu: undefined,
+  });
 });

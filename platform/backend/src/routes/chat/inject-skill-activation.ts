@@ -79,6 +79,7 @@ async function injectPendingUserMessages(
   const start =
     params.messages.findLastIndex((message) => message.role !== "user") + 1;
   let messages = params.messages;
+  // oxlint-disable-next-line oxc/no-accumulating-spread -- the loop copies the list only when an entry changes, so the caller's array is never mutated
   for (let index = start; index < messages.length; index++) {
     const activated = await inject({
       ...params,

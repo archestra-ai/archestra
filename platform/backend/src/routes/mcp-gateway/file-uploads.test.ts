@@ -910,7 +910,7 @@ function gatewayClient(app: FastifyInstance, agentId: string, token: string) {
         },
       }),
     });
-    // biome-ignore lint/suspicious/noExplicitAny: JSON-RPC bodies are asserted field by field
+    // oxlint-disable-next-line typescript/no-explicit-any -- JSON-RPC bodies are asserted field by field
     return { status: response.status, body: (await response.json()) as any };
   };
 
@@ -1071,7 +1071,7 @@ async function startUpstream(options: UpstreamOptions) {
     }
   });
 
-  // biome-ignore lint/suspicious/noExplicitAny: a hand-rolled JSON-RPC peer
+  // oxlint-disable-next-line typescript/no-explicit-any -- a hand-rolled JSON-RPC peer
   async function statelessAnswer(message: any, req: http.IncomingMessage) {
     const params = message.params ?? {};
     const declared =
@@ -1180,7 +1180,7 @@ async function startUpstream(options: UpstreamOptions) {
     }
   }
 
-  // biome-ignore lint/suspicious/noExplicitAny: a FileInput as sent
+  // oxlint-disable-next-line typescript/no-explicit-any -- a FileInput as sent
   function uploadRequired(file: any) {
     const requestState = `upstream-state-${randomUUID()}`;
     pending.set(requestState, {

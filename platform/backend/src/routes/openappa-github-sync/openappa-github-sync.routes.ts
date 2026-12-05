@@ -1,7 +1,6 @@
 import { RouteId } from "@archestra/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
-import logger from "@/logging";
 import { openappaGithubAppSetup } from "@/services/openappa-github-app-setup";
 import {
   configureAppaGithubSync,
@@ -15,6 +14,7 @@ import {
 } from "@/services/openappa-github-sync";
 import {
   ensureSelfServiceInclude,
+  withServersIncluded,
   listServerRulesFiles,
   readServerRulesFile,
   selfServiceIncludeState,
@@ -187,7 +187,12 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         userId: request.user.id,
         source: request.body,
       });
-      return reply.send(await withServersIncluded(request, status));
+      return reply.send(
+        await withServersIncluded(
+          { organizationId: request.organizationId, userId: request.user.id },
+          status,
+        ),
+      );
     },
   );
   app.post(
@@ -206,7 +211,12 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         userId: request.user.id,
         ...request.body,
       });
-      return reply.send(await withServersIncluded(request, status));
+      return reply.send(
+        await withServersIncluded(
+          { organizationId: request.organizationId, userId: request.user.id },
+          status,
+        ),
+      );
     },
   );
   app.post(
@@ -420,29 +430,3 @@ const routes: FastifyPluginAsyncZod = async (app) => {
   );
 };
 export default routes;
-
-/**
- * After a source change or a switch that turned self-service on: open the
- * pull request that includes the servers' folder when the policy file lacks
- * it, in the caller's name. A pull request that cannot open does not undo
- * what was saved; the Git sync card offers it again.
- */
-async function withServersIncluded<
-  T extends { selfService: { enabled: boolean }; source: unknown },
->(request: { organizationId: string; user: { id: string } }, status: T) {
-  if (!status.selfService.enabled) return status;
-  try {
-    const opened = await ensureSelfServiceInclude({
-      organizationId: request.organizationId,
-      userId: request.user.id,
-    });
-    if (!opened) return status;
-  } catch (error) {
-    logger.warn(
-      { organizationId: request.organizationId, error },
-      "OpenAPPA could not open the pull request that includes the self-service folder",
-    );
-    return status;
-  }
-  return getAppaGithubSync(request.organizationId);
-}

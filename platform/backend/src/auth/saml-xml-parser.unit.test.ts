@@ -25,13 +25,13 @@ function loadDomParser(consumer: "samlify" | "xml-crypto") {
 }
 
 describe("SAML XML parser dependencies", () => {
-  test.each([
-    "samlify",
-    "xml-crypto",
-  ] as const)("%s's xmldom parses XML without a mimeType", (consumer) => {
-    const { DOMParser } = loadDomParser(consumer);
-    expect(() =>
-      new DOMParser().parseFromString("<saml:Response/>"),
-    ).not.toThrow();
-  });
+  test.each(["samlify", "xml-crypto"] as const)(
+    "%s's xmldom parses XML without a mimeType",
+    (consumer) => {
+      const { DOMParser } = loadDomParser(consumer);
+      expect(() =>
+        new DOMParser().parseFromString("<saml:Response/>"),
+      ).not.toThrow();
+    },
+  );
 });

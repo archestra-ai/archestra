@@ -21,6 +21,11 @@ on:
         description: Optional configured release branch; otherwise use the PR's backport labels
         required: false
         type: string
+      restart_agent:
+        description: On a conflict, start a new Backport Fixer agent run even if one already ran for this PR
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -37,6 +42,8 @@ jobs:
     if: github.repository == 'archestra-ai/archestra' && (github.event_name != 'pull_request' || (github.event.pull_request.merged && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == github.event.repository.default_branch && startsWith(github.event.label.name, 'backport ')))
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      agent_requests: ${{ steps.backport.outputs.agent_requests }}
     steps:
       # Only run automation from the trusted default branch. Cherry-picked code
       # is never executed and no dependencies or repository hooks are installed.
@@ -66,10 +73,77 @@ jobs:
         uses: $/.github/actions/configure-git-identity
 
       - name: Open backport pull requests
+        id: backport
         working-directory: ./platform
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           GH_REPO: ${{ github.repository }}
           SOURCE_PR: ${{ inputs.pull_request }}
           TARGET_BRANCH: ${{ inputs.target_branch }}
+          RESTART_AGENT: ${{ inputs.restart_agent }}
+          # Conflicts go to the Backport Fixer agent (start-fixer below) only
+          # from runs that can sign in for it. Label events run on a pull
+          # request ref, which its credential refuses; the next scheduled scan
+          # hands their conflicts over.
+          BACKPORT_FIXER: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.BACKPORT_FIXER_GCP_SERVICE_ACCOUNT != '' }}
         run: python3 ../.github/scripts/backport.py
+
+  # Starts one Backport Fixer agent run (archestra-ai/infra,
+  # archestra/automation/backport-fixer.tf) per conflicting cherry-pick. The
+  # agent resolves the conflicts, opens the backport PR and keeps the status
+  # comment on the source PR up to date; it never merges.
+  #
+  # The job holds no Archestra API key. It trades its GitHub OIDC token for a
+  # one-hour token of an Archestra service account that can only run that
+  # agent, and that credential trusts this file on main only. The agent's own
+  # GitHub App token never leaves Archestra.
+  start-fixer:
+    name: Start the Backport Fixer agent
+    needs: backport
+    if: github.repository == 'archestra-ai/archestra' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.BACKPORT_FIXER_GCP_SERVICE_ACCOUNT != '' && needs.backport.outputs.agent_requests != '' && needs.backport.outputs.agent_requests != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read # Check out the scripts.
+      id-token: write # Sign in to Google Cloud (staging tunnel) and to Archestra.
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        request: ${{ fromJSON(needs.backport.outputs.agent_requests) }}
+    steps:
+      - name: Checkout trusted automation
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      # The status comment belongs to the releaser App, so the same App edits it.
+      - name: Generate a comment token
+        id: token
+        uses: actions/create-github-app-token@v3.4.0
+        with:
+          app-id: ${{ secrets.ARCHESTRA_RELEASER_GITHUB_APP_ID }}
+          private-key: ${{ secrets.ARCHESTRA_RELEASER_GITHUB_APP_PRIVATE_KEY }}
+          permission-pull-requests: write # edit the backport status comment
+
+      # The staging API is private: the action opens an IAP tunnel to it and
+      # starts the run, signing in to both with this job's OIDC token.
+      - name: Start the agent run
+        uses: archestra-ai/.github/actions/start-staging-agent-run@v1.47.0
+        with:
+          gcp-service-account: ${{ vars.BACKPORT_FIXER_GCP_SERVICE_ACCOUNT }}
+          workload-identity-provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
+          service-account-id: ${{ vars.BACKPORT_FIXER_SERVICE_ACCOUNT_ID }}
+          agent-id: ${{ vars.BACKPORT_FIXER_AGENT_ID }}
+          script: .github/scripts/backport-fixer.py
+        env:
+          PULL_REQUEST: ${{ matrix.request.pull_request }}
+          TARGET: ${{ matrix.request.target }}
+          COMMIT: ${{ matrix.request.commit }}
+          MERGE_COMMIT: ${{ matrix.request.merge_commit }}
+          COMMENT_ID: ${{ matrix.request.comment_id }}
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

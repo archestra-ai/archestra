@@ -103,7 +103,7 @@ export const IMPERSONATION_RETURN_MARGIN_MS = 2 * 60 * 1000;
 export function useStopImpersonating() {
   const queryClient = useQueryClient();
   return useMutation({
-    // biome-ignore lint/suspicious/noConfusingVoidType: void lets callers pass nothing
+    // oxlint-disable-next-line typescript/no-invalid-void-type -- void lets callers pass nothing
     mutationFn: async (_reason: "expiring" | void) => {
       const result = await authClient.$fetch("/admin/stop-impersonating", {
         method: "POST",

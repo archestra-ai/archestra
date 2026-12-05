@@ -11,7 +11,6 @@ import { useMswServer } from "@/test/msw";
 import { registerRoutePermissions } from "@/test/route-permissions";
 import routes from "./git-credential.routes";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle fixture, not a React hook
 const server = useMswServer();
 const GITLAB = "https://gitlab.example.test";
 const TOKEN = "glpat-credential-routes";

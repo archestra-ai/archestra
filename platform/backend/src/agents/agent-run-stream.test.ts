@@ -647,40 +647,47 @@ describe("runAgentStream", () => {
         },
       }),
     ],
-  ])("drops replayed reasoning and retries a %s rejection", async (_label, error) => {
-    const model = modelFor(errorChunks(error), renderableChunks());
-    const messages: ModelMessage[] = [
-      { role: "user", content: "first" },
-      {
-        role: "assistant",
-        content: [
-          {
-            type: "reasoning",
-            text: "thinking",
-            providerOptions: { bedrock: { signature: "sig" } },
-          },
-          { type: "text", text: "answer" },
-        ],
-      },
-      { role: "user", content: "second" },
-    ];
+  ])(
+    "drops replayed reasoning and retries a %s rejection",
+    async (_label, error) => {
+      const model = modelFor(errorChunks(error), renderableChunks());
+      const messages: ModelMessage[] = [
+        { role: "user", content: "first" },
+        {
+          role: "assistant",
+          content: [
+            {
+              type: "reasoning",
+              text: "thinking",
+              providerOptions: { bedrock: { signature: "sig" } },
+            },
+            { type: "text", text: "answer" },
+          ],
+        },
+        { role: "user", content: "second" },
+      ];
 
-    const originalMessages = structuredClone(messages);
-    const { result } = await runAgentStream({ config: { model, messages } });
-    await drain(result);
+      const originalMessages = structuredClone(messages);
+      const { result } = await runAgentStream({ config: { model, messages } });
+      await drain(result);
 
-    expect(messages).toEqual(originalMessages);
-    expect(model.doStreamCalls).toHaveLength(2);
-    const partTypes = (call: (typeof model.doStreamCalls)[number]) =>
-      call.prompt.flatMap((message) =>
-        typeof message.content === "string"
-          ? []
-          : message.content.map((part) => part.type),
-      );
-    expect(partTypes(model.doStreamCalls[0])).toContain("reasoning");
-    expect(partTypes(model.doStreamCalls[1])).toEqual(["text", "text", "text"]);
-    expect(await result.text).toBe("hi");
-  });
+      expect(messages).toEqual(originalMessages);
+      expect(model.doStreamCalls).toHaveLength(2);
+      const partTypes = (call: (typeof model.doStreamCalls)[number]) =>
+        call.prompt.flatMap((message) =>
+          typeof message.content === "string"
+            ? []
+            : message.content.map((part) => part.type),
+        );
+      expect(partTypes(model.doStreamCalls[0])).toContain("reasoning");
+      expect(partTypes(model.doStreamCalls[1])).toEqual([
+        "text",
+        "text",
+        "text",
+      ]);
+      expect(await result.text).toBe("hi");
+    },
+  );
 
   test.each([
     thinkingSignatureRejection(),
@@ -688,16 +695,19 @@ describe("runAgentStream", () => {
     new Error(
       "This model doesn't support the reasoningContent.reasoningText.text field for assistant messages.",
     ),
-  ])("does not retry a replayed-reasoning rejection when there is nothing to drop: %s", async (error) => {
-    const model = modelFor(errorChunks(error), renderableChunks());
+  ])(
+    "does not retry a replayed-reasoning rejection when there is nothing to drop: %s",
+    async (error) => {
+      const model = modelFor(errorChunks(error), renderableChunks());
 
-    const { result } = await runAgentStream({
-      config: { model, messages: [{ role: "user", content: "hello" }] },
-    });
-    await drain(result);
+      const { result } = await runAgentStream({
+        config: { model, messages: [{ role: "user", content: "hello" }] },
+      });
+      await drain(result);
 
-    expect(model.doStreamCalls).toHaveLength(1);
-  });
+      expect(model.doStreamCalls).toHaveLength(1);
+    },
+  );
 
   test("replayed reasoning recovery is bounded and preserves text and tool history", async () => {
     const error = new Error("Invalid `data` in `redacted_thinking` block");
@@ -754,29 +764,32 @@ describe("runAgentStream", () => {
     "This model doesn't support the reasoningConfig field",
     "Invalid data in content block",
     "Invalid signature in tool block",
-  ])("does not strip earlier reasoning for unrelated error: %s", async (message) => {
-    const error = new Error(message);
-    const model = modelFor(errorChunks(error));
-    const { result, getCapturedStreamError } = await runAgentStream({
-      config: {
-        model,
-        messages: [
-          { role: "user", content: "first" },
-          {
-            role: "assistant",
-            content: [
-              { type: "reasoning", text: "thinking" },
-              { type: "text", text: "answer" },
-            ],
-          },
-          { role: "user", content: "continue" },
-        ],
-      },
-    });
-    await drain(result);
-    expect(model.doStreamCalls).toHaveLength(1);
-    expect(getCapturedStreamError()).toBe(error);
-  });
+  ])(
+    "does not strip earlier reasoning for unrelated error: %s",
+    async (message) => {
+      const error = new Error(message);
+      const model = modelFor(errorChunks(error));
+      const { result, getCapturedStreamError } = await runAgentStream({
+        config: {
+          model,
+          messages: [
+            { role: "user", content: "first" },
+            {
+              role: "assistant",
+              content: [
+                { type: "reasoning", text: "thinking" },
+                { type: "text", text: "answer" },
+              ],
+            },
+            { role: "user", content: "continue" },
+          ],
+        },
+      });
+      await drain(result);
+      expect(model.doStreamCalls).toHaveLength(1);
+      expect(getCapturedStreamError()).toBe(error);
+    },
+  );
 
   test("does not strip-retry an unrelated provider error even with reasoningSummary set", async () => {
     const unrelatedError = new Error(

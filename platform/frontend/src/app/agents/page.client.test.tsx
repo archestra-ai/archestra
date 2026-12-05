@@ -4,7 +4,6 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   afterAll,
   afterEach,
@@ -19,6 +18,7 @@ import {
   agentCatalogListQuery,
   agentCatalogQueryKeys,
 } from "@/lib/agent-catalog.keys";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { makeAgent, makeAgentCatalog } from "@/mocks/data/agents";
 import { makeUserPermissions, sessionSeed } from "@/mocks/data/auth";
 import { configSeed, makeConfig } from "@/mocks/data/config";
@@ -30,10 +30,8 @@ import {
   pinnedAgentsQuery,
 } from "./catalog-queries";
 import AgentsPage from "./page.client";
-import { streamAgentCatalog } from "./stream-agent-catalog";
-import { StreamedQueries } from "./streamed-queries";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("sonner");
 
 Element.prototype.scrollIntoView = vi.fn();
@@ -137,6 +135,76 @@ it("loads the pinned agents and the list on the client, without an empty state w
   expect(requests.sort()).toEqual(["pinned=false", "pinned=true"]);
 });
 
+it.each([
+  {
+    case: "only pinned agents",
+    pinned: ["Pinned helper"],
+    listed: [],
+    expected: { allAgents: false, shown: ["Pinned helper"] },
+  },
+  {
+    case: "pinned and other agents",
+    pinned: ["Pinned helper"],
+    listed: ["Listed agent"],
+    expected: { allAgents: true, shown: ["Pinned helper", "Listed agent"] },
+  },
+  {
+    case: "no agents at all",
+    pinned: [],
+    listed: [],
+    expected: { allAgents: true, shown: ["No agents found"] },
+  },
+])(
+  "shows the All agents section for $case only when it has something to say",
+  async ({ pinned, listed, expected }) => {
+    serveCatalog({ pinned, listed });
+
+    renderPage({ defaultAgentId: null, personalChatAgentId: null });
+
+    for (const text of expected.shown) {
+      expect(await screen.findByText(text)).toBeInTheDocument();
+    }
+    await waitFor(() =>
+      expect(
+        screen.queryAllByRole("heading", { name: "All agents" }),
+      ).toHaveLength(expected.allAgents ? 1 : 0),
+    );
+    expect(screen.queryByText("No other agents yet")).not.toBeInTheDocument();
+  },
+);
+
+it.each([
+  {
+    case: "matches pinned agents alone",
+    pinned: ["Pinned helper"],
+    expected: { allAgents: false, shown: "Pinned helper" },
+  },
+  {
+    case: "matches no agent",
+    pinned: [],
+    expected: { allAgents: true, shown: "No agents match your filters" },
+  },
+])(
+  "shows the All agents section when a search $case only when it has something to say",
+  async ({ pinned, expected }) => {
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams("name=helper") as unknown as ReturnType<
+        typeof useSearchParams
+      >,
+    );
+    serveCatalog({ pinned, listed: [] });
+
+    renderPage({ defaultAgentId: null, personalChatAgentId: null });
+
+    expect(await screen.findByText(expected.shown)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        screen.queryAllByRole("heading", { name: "All agents" }),
+      ).toHaveLength(expected.allAgents ? 1 : 0),
+    );
+  },
+);
+
 it("requests the list once, leaving out the viewer's automatic pins that load after it mounts", async () => {
   const listRequests: URLSearchParams[] = [];
   server.use(
@@ -217,54 +285,6 @@ it("includes matching built-in agents when searching by name", async () => {
   await waitFor(() => expect(listRequests).toHaveLength(1));
   expect(listRequests[0].get("name")).toBe("Policy Assistant");
   expect(listRequests[0].get("includeBuiltIn")).toBe("true");
-});
-
-it("renders the catalog the server streamed without requesting it from the browser", async () => {
-  let releaseList!: () => void;
-  const listHeld = new Promise<void>((resolve) => {
-    releaseList = resolve;
-  });
-  const requests: string[] = [];
-  server.use(
-    http.get(`${origin}/api/members/default-agent`, () =>
-      HttpResponse.json({ defaultAgentId: null, personalChatAgentId: null }),
-    ),
-    http.get(`${origin}/api/agent-catalog`, async ({ request }) => {
-      const params = new URL(request.url).searchParams;
-      requests.push(`pinned=${params.get("pinned")}`);
-      if (params.get("pinned") === "true") {
-        return HttpResponse.json(
-          makeAgentCatalog({
-            agents: [makeAgent({ id: "pinned-1", name: "Pinned helper" })],
-          }),
-        );
-      }
-      await listHeld;
-      return HttpResponse.json(
-        makeAgentCatalog({
-          agents: [makeAgent({ id: "listed-1", name: "Streamed agent" })],
-        }),
-      );
-    }),
-  );
-  // What the server component does, against the same API.
-  const streamed = await streamAgentCatalog({});
-  expect(streamed).not.toBeNull();
-  await waitFor(() => expect(requests).toHaveLength(2));
-  const serverRequests = requests.splice(0);
-
-  renderPage(undefined, (page) => (
-    <StreamedQueries state={streamed as NonNullable<typeof streamed>}>
-      {page}
-    </StreamedQueries>
-  ));
-
-  expect(await screen.findByText("Pinned helper")).toBeInTheDocument();
-  expect(screen.queryByText("No agents found")).not.toBeInTheDocument();
-  releaseList();
-  expect(await screen.findByText("Streamed agent")).toBeInTheDocument();
-  expect(serverRequests.sort()).toEqual(["pinned=false", "pinned=true"]);
-  expect(requests).toEqual([]);
 });
 
 it("commits the header and the table's placeholder before rows already in the cache", async () => {
@@ -559,3 +579,26 @@ it("keeps the plain runtime mark in each row for someone who cannot open the run
   expect(requests.runtimes).toBe(0);
   expect(requests.perRuntime).toEqual([]);
 });
+
+function serveCatalog({
+  pinned,
+  listed,
+}: {
+  pinned: string[];
+  listed: string[];
+}) {
+  const agents = (names: string[], prefix: string) =>
+    names.map((name, index) => makeAgent({ id: `${prefix}-${index}`, name }));
+  server.use(
+    http.get(`${origin}/api/agent-catalog`, ({ request }) =>
+      HttpResponse.json(
+        makeAgentCatalog({
+          agents:
+            new URL(request.url).searchParams.get("pinned") === "true"
+              ? agents(pinned, "pinned")
+              : agents(listed, "listed"),
+        }),
+      ),
+    ),
+  );
+}

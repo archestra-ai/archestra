@@ -128,11 +128,14 @@ test.each([
   "https://user:secret@proxy.example/models",
   "https://proxy.example/other",
   "https://proxy.example/models?key=secret",
-])("refuses unapproved credential transports before fetching: %s", async (modelsUrl) => {
-  const current = fixture();
-  await expect(current.run({ modelsUrl })).rejects.toThrow("approved HTTPS");
-  expect(current.fetch).not.toHaveBeenCalled();
-});
+])(
+  "refuses unapproved credential transports before fetching: %s",
+  async (modelsUrl) => {
+    const current = fixture();
+    await expect(current.run({ modelsUrl })).rejects.toThrow("approved HTTPS");
+    expect(current.fetch).not.toHaveBeenCalled();
+  },
+);
 
 test("routes named localhost discovery to loopback while preserving the proxy host and credentials", async () => {
   const current = fixture();

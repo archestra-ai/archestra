@@ -2,7 +2,7 @@ import type {
   SubscriptionCredentialKind,
   SupportedProvider,
 } from "@archestra/shared";
-import Image from "next/image";
+import Image from "@/components/image";
 import { ProviderIcon } from "@/components/provider-icon";
 
 /**

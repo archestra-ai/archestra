@@ -13,6 +13,7 @@ import ModelModel from "@/models/model";
 import ModelTeamModel from "@/models/model-team";
 import OrganizationModel from "@/models/organization";
 import VirtualApiKeyModel from "@/models/virtual-api-key";
+import { withListedAzureEvidence } from "@/services/azure-model-capabilities";
 import {
   getSharedPrimaryProviderKeys,
   resolveVirtualKeyProviderMappings,
@@ -254,6 +255,13 @@ export async function getVirtualKeyProviderCatalog(
   const models = await LlmProviderApiKeyModelLinkModel.getModelsForApiKeyIds(
     selected.map((key) => key.id),
   );
+  // Azure reasoning levels follow each deployment's backing model, which
+  // lives on the key's link, as in the Unified Model API's `/models`.
+  const azureLinks = selected.some((key) => key.provider === "azure")
+    ? await LlmProviderApiKeyModelLinkModel.findCapabilitiesForApiKeyModels(
+        selected.filter((key) => key.provider === "azure").map((key) => key.id),
+      )
+    : [];
   // Match the model-router catalog's virtual-key grant check.
   const allowedModelIds = await ModelTeamModel.filterAllowedModelIds({
     modelIds: models.map(({ model }) => model.id),
@@ -290,6 +298,10 @@ export async function getVirtualKeyProviderCatalog(
           inputModalities: model.inputModalities?.length
             ? model.inputModalities
             : null,
+          reasoningEfforts:
+            ModelModel.toCapabilities(
+              withListedAzureEvidence({ model, links: azureLinks }),
+            ).supportedReasoningEfforts ?? null,
         })),
     }))
     .filter((entry) => entry.models.length > 0);

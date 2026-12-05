@@ -576,7 +576,7 @@ function gatewayClient(app: FastifyInstance, agentId: string, token: string) {
         },
       }),
     });
-    // biome-ignore lint/suspicious/noExplicitAny: JSON-RPC bodies are asserted field by field
+    // oxlint-disable-next-line typescript/no-explicit-any -- JSON-RPC bodies are asserted field by field
     return { status: response.status, body: (await response.json()) as any };
   };
 

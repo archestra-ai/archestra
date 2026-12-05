@@ -6,7 +6,6 @@ import { afterEach, beforeEach, expect, test } from "@/test";
 import { useMswServer } from "@/test/msw";
 import { McpServerRuntimeManager } from "./manager";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper.
 const server = useMswServer();
 
 const ORIGIN = "https://kubernetes.example.test";

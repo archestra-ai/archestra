@@ -213,7 +213,7 @@ async function logHandshake(params: {
         agentId: profileId,
         version: config.api.version,
         revision,
-        // biome-ignore lint/suspicious/noExplicitAny: toolResult structure varies by method type
+        // oxlint-disable-next-line typescript/no-explicit-any -- toolResult structure varies by method type
       }) as any,
       userId: tokenAuthContext?.userId ?? null,
       runId: runId ?? null,

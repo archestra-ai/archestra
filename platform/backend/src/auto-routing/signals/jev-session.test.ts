@@ -135,6 +135,200 @@ describe("JevSessionSource", () => {
     expect(result.inputTokens).toBe(420);
   });
 
+  describe("decision models of other providers, asked with the router's key", () => {
+    test("Azure Foundry takes the System One request with an api-key header", async ({
+      makeOrganization,
+      makeSecret,
+      makeLlmProviderApiKey,
+    }) => {
+      const endpoint =
+        "https://res.cognitiveservices.azure.com/providers/microsoft/v1/systemone";
+      const org = await makeOrganization();
+      const secret = await makeSecret({ secret: { apiKey: "azure-key" } });
+      const key = await makeLlmProviderApiKey(org.id, secret.id, {
+        provider: "azure",
+        baseUrl: "https://res.cognitiveservices.azure.com/openai/v1",
+      });
+      const ctx = { organizationId: org.id, apiKeyId: key.id };
+      const requests: { apiKey: string | null; body: unknown }[] = [];
+      server.use(
+        http.post(endpoint, async ({ request }) => {
+          requests.push({
+            apiKey: request.headers.get("api-key"),
+            body: await request.json(),
+          });
+          return HttpResponse.json({
+            model: "microsoft-decision-1.1",
+            answers: ANSWERS.answers,
+            usage: { input_tokens: 218, output_tokens: 2 },
+          });
+        }),
+      );
+
+      const result = await new JevSessionSource({
+        ...JEV_SESSION_SPEC,
+        model: "decision-1-1",
+      }).read(INPUT, ctx);
+
+      expect(result).toMatchObject({ pLong: 0.35, inputTokens: 218 });
+      expect(result.costUsd).toBeNull();
+      expect(requests).toEqual([
+        {
+          apiKey: "azure-key",
+          body: {
+            model: "decision-1-1",
+            state: { prompt: INPUT.firstUserText },
+            questions: JEV_SESSION_SPEC.questions,
+          },
+        },
+      ]);
+    });
+
+    test("Gemini takes the state as input text with an x-goog-api-key header", async ({
+      makeOrganization,
+      makeSecret,
+      makeLlmProviderApiKey,
+    }) => {
+      const org = await makeOrganization();
+      const secret = await makeSecret({ secret: { apiKey: "gemini-key" } });
+      const key = await makeLlmProviderApiKey(org.id, secret.id, {
+        provider: "gemini",
+      });
+      const ctx = { organizationId: org.id, apiKeyId: key.id };
+      const requests: { apiKey: string | null; body: unknown }[] = [];
+      server.use(
+        http.post(
+          "https://generativelanguage.googleapis.com/v1beta/decisions",
+          async ({ request }) => {
+            requests.push({
+              apiKey: request.headers.get("x-goog-api-key"),
+              body: await request.json(),
+            });
+            return HttpResponse.json({
+              answers: ANSWERS.answers,
+              usage: { total_input_tokens: 1000, total_output_tokens: 0 },
+            });
+          },
+        ),
+      );
+
+      const result = await new JevSessionSource({
+        ...JEV_SESSION_SPEC,
+        model: "gemini-decision-1",
+      }).read(INPUT, ctx);
+
+      expect(result).toMatchObject({
+        pLong: 0.35,
+        inputTokens: 1000,
+        outputTokens: 0,
+      });
+      expect(result.costUsd).toBeCloseTo(0.0001, 12);
+      expect(requests).toEqual([
+        {
+          apiKey: "gemini-key",
+          body: {
+            model: "gemini-decision-1",
+            input: JSON.stringify({ prompt: INPUT.firstUserText }),
+            questions: JEV_SESSION_SPEC.questions,
+          },
+        },
+      ]);
+    });
+
+    test("OpenAI's named answer list reads as the same tier distribution", async ({
+      makeOrganization,
+      makeSecret,
+      makeLlmProviderApiKey,
+    }) => {
+      const org = await makeOrganization();
+      const secret = await makeSecret({ secret: { apiKey: "openai-key" } });
+      const key = await makeLlmProviderApiKey(org.id, secret.id, {
+        provider: "openai",
+      });
+      const ctx = { organizationId: org.id, apiKeyId: key.id };
+      let body: unknown;
+      server.use(
+        http.post(
+          "https://api.openai.com/v1/decisions",
+          async ({ request }) => {
+            body = await request.json();
+            return HttpResponse.json({
+              model: "gpt-6-luna",
+              answers: [
+                {
+                  type: "score",
+                  name: "tier_needed",
+                  score: 1.1,
+                  probabilities: [
+                    { value: 0, label: "0", probability: 0.2 },
+                    { value: 1, label: "1", probability: 0.5 },
+                    { value: 2, label: "2", probability: 0.3 },
+                  ],
+                  confidence: 0.6,
+                },
+                { type: "predicate", name: "long_context", probability: 0.35 },
+              ],
+              usage: { input_tokens: 345, output_tokens: 0 },
+            });
+          },
+        ),
+      );
+
+      const result = await new JevSessionSource({
+        ...JEV_SESSION_SPEC,
+        model: "gpt-6-luna",
+      }).read(INPUT, ctx);
+
+      expect(result.tierNeeded[1]).toBeCloseTo(0.5, 12);
+      expect(result).toMatchObject({ pLong: 0.35, inputTokens: 345 });
+      expect(body).toMatchObject({
+        model: "gpt-6-luna",
+        input: [
+          {
+            role: "user",
+            content: [
+              { type: "input_json", data: { prompt: INPUT.firstUserText } },
+            ],
+          },
+        ],
+      });
+    });
+
+    test("OpenRouter is asked at its decisions path with the OpenRouter key", async ({
+      makeOrganization,
+      makeSecret,
+      makeLlmProviderApiKey,
+    }) => {
+      const org = await makeOrganization();
+      const secret = await makeSecret({ secret: { apiKey: "openrouter-key" } });
+      const key = await makeLlmProviderApiKey(org.id, secret.id, {
+        provider: "openrouter",
+      });
+      const ctx = { organizationId: org.id, apiKeyId: key.id };
+      let authorization: string | null = null;
+      server.use(
+        http.post(
+          "https://openrouter.ai/api/alpha/decisions",
+          ({ request }) => {
+            authorization = request.headers.get("authorization");
+            return HttpResponse.json({
+              ...ANSWERS,
+              usage: { ...ANSWERS.usage, cost: 0.00002 },
+            });
+          },
+        ),
+      );
+
+      const result = await new JevSessionSource({
+        ...JEV_SESSION_SPEC,
+        model: "typesafe/jev-1.14",
+      }).read(INPUT, ctx);
+
+      expect(authorization).toBe("Bearer openrouter-key");
+      expect(result.costUsd).toBe(0.00002);
+    });
+  });
+
   test("preserves a reported zero cost and unknown usage", async () => {
     server.use(
       http.post(TYPESAFE_ENDPOINT, () =>
@@ -170,18 +364,17 @@ describe("JevSessionSource", () => {
     await expectSourceError(source.read(INPUT, ctx()), "timeout");
   });
 
-  test.each([
-    { input_tokens: -1 },
-    { output_tokens: 1.5 },
-    { cost: -0.01 },
-  ])("rejects invalid usage metadata: %j", async (usage) => {
-    server.use(
-      http.post(TYPESAFE_ENDPOINT, () =>
-        HttpResponse.json({ ...ANSWERS, usage }),
-      ),
-    );
-    await expectSourceError(source.read(INPUT, ctx()), "invalid_response");
-  });
+  test.each([{ input_tokens: -1 }, { output_tokens: 1.5 }, { cost: -0.01 }])(
+    "rejects invalid usage metadata: %j",
+    async (usage) => {
+      server.use(
+        http.post(TYPESAFE_ENDPOINT, () =>
+          HttpResponse.json({ ...ANSWERS, usage }),
+        ),
+      );
+      await expectSourceError(source.read(INPUT, ctx()), "invalid_response");
+    },
+  );
 
   test("reports an HTTP error with its status", async () => {
     server.use(

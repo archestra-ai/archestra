@@ -1,6 +1,7 @@
 import type { IncomingHttpHeaders } from "node:http";
 import { hasPermission } from "@/auth";
 import { isMcpInstallationAdmin } from "@/auth/mcp-catalog-permissions";
+import { userHasPermission } from "@/auth/utils";
 import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
 import McpServerModel from "@/models/mcp-server";
 import TeamModel from "@/models/team";
@@ -66,7 +67,6 @@ export async function assertScopedLifecycleAuthorization(params: {
   };
   userId: string;
   organizationId: string;
-  headers: IncomingHttpHeaders;
   action:
     | "revoke"
     | "restore"
@@ -75,17 +75,21 @@ export async function assertScopedLifecycleAuthorization(params: {
     | "reload tools for";
   authorization?: { isAdmin: boolean; canUpdate: boolean; teamIds: string[] };
 }): Promise<void> {
-  const { mcpServer, userId, organizationId, headers, action } = params;
+  const { mcpServer, userId, organizationId, action } = params;
+  const canUpdateInstallations = async () =>
+    params.authorization?.canUpdate ??
+    (await userHasPermission(
+      userId,
+      organizationId,
+      "mcpServerInstallation",
+      "update",
+    ));
 
   switch (mcpServer.scope) {
     case "personal": {
       if (mcpServer.ownerId === userId) return;
       if (action === "revoke" || action === "restore") {
-        const hasMcpServerUpdate =
-          params.authorization?.canUpdate ??
-          (await hasPermission({ mcpServerInstallation: ["update"] }, headers))
-            .success;
-        if (hasMcpServerUpdate) return;
+        if (await canUpdateInstallations()) return;
         throw new ApiError(
           403,
           `Only the connection owner or an editor/admin can ${action} personal connections`,
@@ -125,11 +129,7 @@ export async function assertScopedLifecycleAuthorization(params: {
         );
       }
 
-      const hasMcpServerUpdate =
-        params.authorization?.canUpdate ??
-        (await hasPermission({ mcpServerInstallation: ["update"] }, headers))
-          .success;
-      if (!hasMcpServerUpdate) {
+      if (!(await canUpdateInstallations())) {
         throw new ApiError(
           403,
           `You don't have permission to ${action} team connections`,

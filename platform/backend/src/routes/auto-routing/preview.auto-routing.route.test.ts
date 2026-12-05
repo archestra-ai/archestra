@@ -153,22 +153,25 @@ describe("POST /api/auto-routing/routers/:id/preview", () => {
         },
       ],
     },
-  ])("scores request context through the live extractor without saving a decision (shape %#)", async (request) => {
-    await configureAutoRouting(ctx.organizationId);
+  ])(
+    "scores request context through the live extractor without saving a decision (shape %#)",
+    async (request) => {
+      await configureAutoRouting(ctx.organizationId);
 
-    const response = await preview({ request });
+      const response = await preview({ request });
 
-    expect(response.statusCode, response.body).toBe(200);
-    expect(jevStates).toEqual([
-      {
-        prompt: "Review this change.",
-        system_prompt: "Review migration locking.",
-        tools: "Available tools: 1\ninspect_schema",
-      },
-    ]);
-    expect(await db.$count(schema.routingDecisionsTable)).toBe(0);
-    expect(await db.$count(schema.routingUsageTable)).toBe(0);
-  });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(jevStates).toEqual([
+        {
+          prompt: "Review this change.",
+          system_prompt: "Review migration locking.",
+          tools: "Available tools: 1\ninspect_schema",
+        },
+      ]);
+      expect(await db.$count(schema.routingDecisionsTable)).toBe(0);
+      expect(await db.$count(schema.routingUsageTable)).toBe(0);
+    },
+  );
 
   test.each([
     {
@@ -179,12 +182,15 @@ describe("POST /api/auto-routing/routers/:id/preview", () => {
     { text: "Task", request: { input: "Ambiguous task" } },
     { request: [] },
     { request: { input: "Task" }, client: "   " },
-  ])("rejects invalid request previews before scoring (case %#)", async (payload) => {
-    await configureAutoRouting(ctx.organizationId);
-    const response = await preview(payload);
-    expect(response.statusCode, response.body).toBe(400);
-    expect(jevStates).toEqual([]);
-  });
+  ])(
+    "rejects invalid request previews before scoring (case %#)",
+    async (payload) => {
+      await configureAutoRouting(ctx.organizationId);
+      const response = await preview(payload);
+      expect(response.statusCode, response.body).toBe(400);
+      expect(jevStates).toEqual([]);
+    },
+  );
 
   test("rejects request previews above the body limit before scoring", async () => {
     await configureAutoRouting(ctx.organizationId);

@@ -107,74 +107,73 @@ test("reports a failed OpenAPPA status read", async () => {
   expect(statusRead).toHaveBeenCalledOnce();
 });
 
-test.each([
-  "environment flag",
-  "deployment switch",
-])("hides status when the %s is off", async (switchName) => {
-  if (switchName === "environment flag") config.openappa.enabled = false;
-  else await GuardrailsDeploymentModel.setEnabled(false);
-  const response = await app.inject({ method: "GET", url: statusUrl() });
-  expect(response.statusCode).toBe(200);
-  expect(response.json()).toBeNull();
-  expect(statusRead).not.toHaveBeenCalled();
-});
-
-test.each([
-  "missing",
-  "wrong",
-  "valid",
-])("encrypted status requires the matching browser key: %s", async (keyState) => {
-  const dek = randomBytes(32);
-  conversationId = randomUUID();
-  await ConversationModel.create({
-    id: conversationId,
-    organizationId,
-    userId: user.id,
-    agentId,
-    encryptedChat: true,
-    encryptedChatDekFingerprint: encryptedChatDekFingerprint(
-      conversationId,
-      dek,
-    ),
-    encryptedChatEscrow: {
-      v: 1,
-      alg: "RSA-OAEP-256",
-      escrowKeyFingerprint: "test",
-      wrappedDek: "test",
-    },
-  });
-  statusRead.mockImplementation(async () => {
-    expect(
-      openappaEncryptedChat(organizationId, conversationId)?.audit.dek,
-    ).toEqual(dek);
-    return { trust: "suspicious", audience: "internal", policyRevision: 1 };
-  });
-  const response = await app.inject({
-    method: "GET",
-    url: statusUrl(),
-    headers:
-      keyState === "missing"
-        ? {}
-        : {
-            "x-archestra-encrypted-chat-key": (keyState === "valid"
-              ? dek
-              : randomBytes(32)
-            ).toString("base64url"),
-          },
-  });
-  expect(response.statusCode).toBe(keyState === "wrong" ? 409 : 200);
-  if (keyState === "valid") {
-    expect(response.json()).toEqual({
-      trust: "suspicious",
-      audience: "internal",
-      policyRevision: 1,
-    });
-    expect(statusRead).toHaveBeenCalledOnce();
-  } else {
-    if (keyState === "missing") expect(response.json()).toBeNull();
+test.each(["environment flag", "deployment switch"])(
+  "hides status when the %s is off",
+  async (switchName) => {
+    if (switchName === "environment flag") config.openappa.enabled = false;
+    else await GuardrailsDeploymentModel.setEnabled(false);
+    const response = await app.inject({ method: "GET", url: statusUrl() });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toBeNull();
     expect(statusRead).not.toHaveBeenCalled();
-  }
-});
+  },
+);
+
+test.each(["missing", "wrong", "valid"])(
+  "encrypted status requires the matching browser key: %s",
+  async (keyState) => {
+    const dek = randomBytes(32);
+    conversationId = randomUUID();
+    await ConversationModel.create({
+      id: conversationId,
+      organizationId,
+      userId: user.id,
+      agentId,
+      encryptedChat: true,
+      encryptedChatDekFingerprint: encryptedChatDekFingerprint(
+        conversationId,
+        dek,
+      ),
+      encryptedChatEscrow: {
+        v: 1,
+        alg: "RSA-OAEP-256",
+        escrowKeyFingerprint: "test",
+        wrappedDek: "test",
+      },
+    });
+    statusRead.mockImplementation(async () => {
+      expect(
+        openappaEncryptedChat(organizationId, conversationId)?.audit.dek,
+      ).toEqual(dek);
+      return { trust: "suspicious", audience: "internal", policyRevision: 1 };
+    });
+    const response = await app.inject({
+      method: "GET",
+      url: statusUrl(),
+      headers:
+        keyState === "missing"
+          ? {}
+          : {
+              "x-archestra-encrypted-chat-key": (keyState === "valid"
+                ? dek
+                : randomBytes(32)
+              ).toString("base64url"),
+            },
+    });
+    expect(response.statusCode).toBe(keyState === "wrong" ? 409 : 200);
+    if (keyState === "valid") {
+      expect(response.json()).toEqual({
+        trust: "suspicious",
+        audience: "internal",
+        policyRevision: 1,
+      });
+      expect(statusRead).toHaveBeenCalledOnce();
+    } else {
+      if (keyState === "missing") expect(response.json()).toBeNull();
+      expect(statusRead).not.toHaveBeenCalled();
+    }
+  },
+);
 
 test("does not read status across organization boundaries", async ({
   makeOrganization,

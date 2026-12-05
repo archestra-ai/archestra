@@ -7,7 +7,7 @@ order: 6
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
 <!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
-Connect your organization's bucket once, and Archestra features that write files send them there. A [scheduled cost export](/docs/llm-proxy/cost-controls/exports#schedule-exports-to-object-storage) picks the provider by name and never sees its credentials, so nobody pastes cloud keys into each feature. On AWS, Google Cloud, and Azure, Archestra can sign in as its own pod identity, so there is no key to store or rotate.
+Connect your organization's bucket once, and Archestra features that write files send them there: [scheduled cost exports](/docs/llm-proxy/cost-controls/exports#schedule-exports-to-object-storage) and the [log archive](/docs/insights/logs#archive-old-logs). A feature picks the provider by name and never sees its credentials, so nobody pastes cloud keys into each feature. On AWS, Google Cloud, and Azure, Archestra can sign in as its own pod identity, so there is no key to store or rotate.
 
 A blob provider writes to one of three stores:
 
@@ -41,7 +41,7 @@ What to know:
 
 - Secrets go to Archestra's [secret storage](/docs/admin/deployment/secret-storage) and are never shown again. When you edit a provider, leave a secret field empty to keep the stored value.
 - A provider's type cannot change after it is created. Add a new provider instead.
-- A provider that a cost export uses cannot be deleted. Delete the export, or move it to another provider, first.
+- Deleting a provider that a cost export or the log archive uses asks for another provider to move them to. With no other provider, it cannot be deleted. Logs already archived to it stay in the bucket, but Logs can no longer open them.
 
 ## Test a Provider
 
@@ -99,7 +99,7 @@ The source identity also needs `sts:AssumeRole` on the role ARN in its own permi
 
 ### Grant Bucket Access
 
-The identity needs to write objects under the provider's key prefix, and nothing else. Scheduled exports use `s3:PutObject`. The connection test also deletes its test object, so it needs `s3:DeleteObject`:
+The identity needs to write objects under the provider's key prefix. Scheduled exports use `s3:PutObject`, and the log archive also reads its files back with `s3:GetObject`. The connection test also deletes its test object, so it needs `s3:DeleteObject`:
 
 ```json
 {
@@ -107,7 +107,7 @@ The identity needs to write objects under the provider's key prefix, and nothing
   "Statement": [
     {
       "Effect": "Allow",
-      "Action": ["s3:PutObject", "s3:DeleteObject"],
+      "Action": ["s3:PutObject", "s3:GetObject", "s3:DeleteObject"],
       "Resource": "arn:aws:s3:::example-finops-bucket/archestra/*"
     }
   ]
@@ -155,7 +155,7 @@ gcloud storage buckets add-iam-policy-binding gs://example-finops-bucket \
 
 What to know:
 
-- The identity needs `storage.objects.create` and `storage.objects.delete`. `roles/storage.objectUser` holds both. For less access, grant a custom role with only those two.
+- The identity needs `storage.objects.create` and `storage.objects.delete`, plus `storage.objects.get` for the log archive. `roles/storage.objectUser` holds all three. For less access, grant a custom role with only those.
 - Cloud Storage also checks `storage.objects.delete` when a write replaces a file, so an export that rewrites a period fails without it.
 
 ## Set Up Azure Blob Storage
@@ -188,13 +188,13 @@ A new role assignment can take a few minutes to apply. A test right after it can
 
 ### Create a SAS Token
 
-A SAS token limits Archestra to one container until the token expires. Issue it with create, write, and delete permissions (`cwd`):
+A SAS token limits Archestra to one container until the token expires. Issue it with read, create, write, and delete permissions (`rcwd`); the log archive reads its files back:
 
 ```bash
 az storage container generate-sas \
   --account-name finopsexports \
   --name cost-exports \
-  --permissions cwd \
+  --permissions rcwd \
   --expiry 2027-11-10T00:00Z \
   --https-only \
   --output tsv
@@ -241,5 +241,5 @@ A failed test names what went wrong and, where the error makes it clear, what to
 
 What to know:
 
-- A failed scheduled export shows the same message on its row in **Costs & Limits → FinOps Export**.
+- A failed scheduled export shows the same message on its row in **Cost Management → FinOps Export**.
 - A test runs on a web pod and exports run on a worker pod. When tests pass and exports fail, check that the worker pods sign in as the same identity.

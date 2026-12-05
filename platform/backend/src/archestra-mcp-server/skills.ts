@@ -7,6 +7,7 @@ import {
   TOOL_LIST_SKILLS_SHORT_NAME,
   TOOL_LOAD_SKILL_SHORT_NAME,
   TOOL_UPDATE_SKILL_SHORT_NAME,
+  TOOL_DELETE_SKILL_SHORT_NAME,
 } from "@archestra/shared";
 import { z } from "zod";
 import { getMcpCatalogPermissionChecker } from "@/auth/mcp-catalog-permissions";
@@ -34,6 +35,11 @@ import {
 import { skillVisibleInEnvironment } from "@/services/environments/environment-isolation";
 import { getExternalMcpSkill } from "@/services/external-mcp-skills";
 import { ResourcePermissions } from "@/services/resource-permissions";
+import {
+  assertSkillEnvironmentsAssignable,
+  authorizeSkillModify,
+  deleteSkill,
+} from "@/services/skill-access";
 import {
   formatExternalSkillActivation,
   formatExternalSkillName,
@@ -87,9 +93,11 @@ import {
   errorResult,
   structuredToolErrorResult,
   successResult,
+  structuredSuccessResult,
 } from "./helpers";
 import { prepareSearchQuery, rankByKeyword } from "./search-ranking";
 import { normalizeSearchText } from "./search-text";
+import { callService, NO_CALLER_MESSAGE, toolCaller } from "./service-call";
 import {
   type AppliedEditSpan,
   applyStrReplaceEdits,
@@ -536,6 +544,15 @@ const registry = defineArchestraTools([
       const agentEnvironmentId = await AgentModel.findEnvironmentId(
         context.agent.id,
       );
+      const environmentIds = agentEnvironmentId ? [agentEnvironmentId] : [];
+      // As on POST /api/skills: the caller must be able to assign the skill to
+      // these environments.
+      try {
+        await assertSkillEnvironmentsAssignable({ ...ctx, environmentIds });
+      } catch (error) {
+        if (error instanceof ApiError) return errorResult(error.message);
+        throw error;
+      }
       const resourceId = crypto.randomUUID();
       if (args.initialGrants?.length) {
         // SPDX-SnippetBegin
@@ -579,7 +596,7 @@ const registry = defineArchestraTools([
           sourceType: "manual",
         },
         files: toSkillFiles(args.files ?? []),
-        environmentIds: agentEnvironmentId ? [agentEnvironmentId] : [],
+        environmentIds,
       });
       if (!skill) {
         return errorResult(`A skill named "${parsed.name}" already exists.`);
@@ -599,6 +616,21 @@ const registry = defineArchestraTools([
               "agent's skill policy does not allow it. Add it to the agent's " +
               "Manual skill list before using it here.",
       );
+    },
+  }),
+  defineArchestraTool({
+    shortName: TOOL_DELETE_SKILL_SHORT_NAME,
+    title: "Delete Skill",
+    description:
+      "Delete a skill by its ID. It moves to the trash with its versions and files, where it can be restored. Requires delete access to the skill.",
+    schema: z.object({ id: z.string().uuid() }).strict(),
+    async handler({ args, context }) {
+      const caller = toolCaller(context);
+      if (!caller) return errorResult(NO_CALLER_MESSAGE);
+      return callService("deleting the skill", async () => {
+        await deleteSkill({ id: args.id, ...caller });
+        return structuredSuccessResult({ success: true, id: args.id });
+      });
     },
   }),
   defineArchestraTool({
@@ -668,10 +700,7 @@ const registry = defineArchestraTools([
       try {
         updated = await SkillModel.updateWithFiles({
           id: skill.id,
-          skill: {
-            ...toSkillInsertFields(parsed),
-            scope: skill.scope,
-          },
+          skill: toSkillInsertFields(parsed),
           files:
             args.files === undefined ? undefined : toSkillFiles(args.files),
         });
@@ -1065,16 +1094,8 @@ async function checkSkillModifyPermission(
   skill: Skill,
 ): Promise<string | null> {
   try {
-    // SPDX-SnippetBegin
-    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-    await ResourcePermissions.require({
-      ...ctx,
-      resource: "skill",
-      scope: skill.id,
-      action: "update",
-    });
-    // SPDX-SnippetEnd
+    // The check PUT /api/skills/:id makes.
+    await authorizeSkillModify({ ...ctx, skill });
     return null;
   } catch (error) {
     if (error instanceof ApiError) return error.message;

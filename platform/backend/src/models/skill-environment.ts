@@ -1,5 +1,5 @@
-import { eq, inArray } from "drizzle-orm";
-import db, { schema } from "@/database";
+import { and, eq, inArray } from "drizzle-orm";
+import db, { schema, withDbTransaction } from "@/database";
 
 /**
  * Environment assignments for skills. A skill with no assignments is available
@@ -64,6 +64,39 @@ class SkillEnvironmentModel {
       map.get(skillId)?.push({ id: environmentId, name: environmentName });
     }
     return map;
+  }
+
+  /**
+   * Moves skills limited to `from` over to `to`, for an environment being
+   * deleted. With `to` null (Default, which cannot be assigned) the `from`
+   * assignment is just removed, so a skill limited to `from` alone becomes
+   * available in every environment.
+   */
+  static async moveSkills(params: {
+    skillIds: string[];
+    from: string;
+    to: string | null;
+  }): Promise<void> {
+    if (params.skillIds.length === 0) return;
+    await withDbTransaction(async (tx) => {
+      await tx
+        .delete(schema.skillEnvironmentsTable)
+        .where(
+          and(
+            inArray(schema.skillEnvironmentsTable.skillId, params.skillIds),
+            eq(schema.skillEnvironmentsTable.environmentId, params.from),
+          ),
+        );
+      if (params.to) {
+        const to = params.to;
+        await tx
+          .insert(schema.skillEnvironmentsTable)
+          .values(
+            params.skillIds.map((skillId) => ({ skillId, environmentId: to })),
+          )
+          .onConflictDoNothing();
+      }
+    });
   }
 }
 

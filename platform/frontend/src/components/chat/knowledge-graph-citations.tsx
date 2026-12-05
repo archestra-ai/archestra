@@ -329,7 +329,6 @@ export function KnowledgeGraphCitations({
       {retrievedImages.length > 0 && (
         <div className="flex flex-wrap gap-2 pb-1">
           {retrievedImages.map((image) => (
-            // biome-ignore lint/performance/noImgElement: the payload is an
             // inline data URI from the tool result, not a served asset.
             <img
               key={image.key}

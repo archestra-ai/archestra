@@ -65,9 +65,9 @@ test("picked agents lead in their own strip while All-tools agents page below", 
   renderTab([{ assignedAgents: picked }]);
 
   expect(await screen.findByText("Auto 01")).toBeInTheDocument();
-  expect(
-    screen.getByText(/agents and MCP gateways can reach this server/),
-  ).toHaveTextContent("28 agents and MCP gateways can reach this server");
+  expect(screen.getByText(/entries can reach this server/)).toHaveTextContent(
+    "28 entries can reach this server",
+  );
   const strip = within(
     screen
       .getByRole("heading", { name: "Picked tools from this server" })
@@ -104,6 +104,55 @@ test("each agent's name opens its detail page", async () => {
     "href",
     agentDetailHref(agentPageKindForType("mcp_gateway"), uuid(1)),
   );
+});
+
+test("labels each resource type in both access groups, including legacy gateways and proxies", async () => {
+  const types = ["agent", "mcp_gateway", "profile", "llm_proxy"] as const;
+  autoModeServes(
+    types.map((agentType, index) =>
+      agent({
+        id: uuid(100 + index),
+        name: `Automatic ${agentType}`,
+        agentType,
+      }),
+    ),
+  );
+  renderTab([
+    {
+      assignedAgents: types.map((agentType, index) =>
+        agent({
+          id: uuid(index),
+          name: `Picked ${agentType}`,
+          agentType,
+          accessAllTools: false,
+        }),
+      ),
+    },
+  ]);
+
+  await screen.findByRole("link", { name: "Automatic llm_proxy" });
+  for (const agentType of types) {
+    const label =
+      agentType === "llm_proxy"
+        ? "LLM proxy"
+        : agentType === "agent"
+          ? "Agent"
+          : "MCP gateway";
+    expect(card(`Picked ${agentType}`).getByText(label)).toBeVisible();
+    const row = screen
+      .getByRole("link", { name: `Automatic ${agentType}` })
+      .closest("li") as HTMLElement;
+    expect(within(row).getByText(label)).toBeVisible();
+  }
+  expect(
+    screen.getByText(
+      "Tools from this server were explicitly selected for the entries below.",
+    ),
+  ).toBeVisible();
+  expect(screen.getByText("All tools (auto mode)")).toBeVisible();
+  expect(
+    screen.getByText("These entries automatically reach every server."),
+  ).toBeVisible();
 });
 
 test("says whose each agent is, in words rather than enums", async () => {
@@ -154,15 +203,14 @@ test("explains the empty case instead of rendering an empty list", async () => {
   renderTab([]);
 
   expect(
-    await screen.findByText("No agents or MCP gateways use this server yet"),
+    await screen.findByText("Nothing uses this server yet"),
   ).toBeInTheDocument();
   expect(screen.queryByRole("list")).not.toBeInTheDocument();
 });
 
 test("catalog cards share one global preview and only a dense catalog needs a fallback", async () => {
-  const { useMcpUsageSummary } = await import(
-    "@/lib/mcp/mcp-agent-usage.query"
-  );
+  const { useMcpUsageSummary } =
+    await import("@/lib/mcp/mcp-agent-usage.query");
   const all = Array.from({ length: 105 }, (_, i) => ({
     id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
     name: `Auto ${String(i).padStart(3, "0")}`,
@@ -315,7 +363,7 @@ function agent(
   overrides: Partial<{
     id: string;
     name: string;
-    agentType: "agent" | "mcp_gateway";
+    agentType: "agent" | "mcp_gateway" | "profile" | "llm_proxy";
     scope: "org" | "team" | "personal";
     ownerId: string | null;
     ownerEmail: string | null;

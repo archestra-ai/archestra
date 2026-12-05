@@ -1,8 +1,8 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useRouter } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import { useRouter } from "@/lib/navigation";
 
 const queryState = vi.hoisted(() => ({
   value: {
@@ -37,7 +37,7 @@ const terminalState = vi.hoisted(() => ({
 
 vi.mock("@/lib/auth/auth.query");
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 vi.mock("@/lib/agent-runtime.query", () => ({
   useCancelAgentRun: () => cancelState,

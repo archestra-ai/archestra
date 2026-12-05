@@ -191,7 +191,6 @@ export function ImportSkillsDialog({
     }
   };
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only fire on open
   useEffect(() => {
     if (!open || !initialRepoUrl) return;
     // The skill index lists public github.com repositories: skip straight
@@ -214,6 +213,7 @@ export function ImportSkillsDialog({
       repoUrl: initial.ok ? initial.repoUrl : initialRepoUrl,
       ...gitAuthFields({ provider: "github", access: { kind: "public" } }),
     });
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- only fire on open
   }, [open]);
 
   const handleImport = async () => {

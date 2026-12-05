@@ -1,6 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
-import { useRouter, useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   useAllPermissions,
@@ -12,12 +11,13 @@ import {
   useEnterpriseFeature,
   usePublicConfig,
 } from "@/lib/config/config.query";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import { useActiveMemberRole, useOrganization } from "@/lib/organization.query";
 import { useMyTeams } from "@/lib/teams/team.query";
 import { useRotateUserToken, useUserToken } from "@/lib/user-token.query";
 import AccountProfilePage from "./page";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/auth/permission-sources.query");
 vi.mock("@/lib/config/config.query");

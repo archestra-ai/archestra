@@ -64,21 +64,21 @@ describe("settings navigation", () => {
   it.each([
     { openappa: true, hidden: null },
     { openappa: false, hidden: "/settings/guardrails" },
-  ])("lists the same tabs, in the same order, as the settings page renders (openappa=%j)", ({
-    openappa,
-    hidden,
-  }) => {
-    openappaEnabled = openappa;
-    const { result } = renderHook(() => useSettingsTabs());
+  ])(
+    "lists the same tabs, in the same order, as the settings page renders (openappa=%j)",
+    ({ openappa, hidden }) => {
+      openappaEnabled = openappa;
+      const { result } = renderHook(() => useSettingsTabs());
 
-    // The sidebar picks the first entry of this list; if a tab is added to
-    // the rendered tabs but not here, the sidebar would skip past it and open
-    // a page further down than the one the user actually lands on via
-    // /settings.
-    expect(result.current.map((tab) => tab.href)).toEqual(
-      SETTINGS_TAB_HREFS.filter((href) => href !== hidden),
-    );
-  });
+      // The sidebar picks the first entry of this list; if a tab is added to
+      // the rendered tabs but not here, the sidebar would skip past it and open
+      // a page further down than the one the user actually lands on via
+      // /settings.
+      expect(result.current.map((tab) => tab.href)).toEqual(
+        SETTINGS_TAB_HREFS.filter((href) => href !== hidden),
+      );
+    },
+  );
 
   it("sends the sidebar to the first tab the reader may open", () => {
     expect(getSettingsNavigationUrl(allPermitted)).toBe("/settings/appearance");

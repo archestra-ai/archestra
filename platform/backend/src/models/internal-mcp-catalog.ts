@@ -812,9 +812,8 @@ class InternalMcpCatalogModel {
         .orderBy(desc(schema.internalMcpCatalogTable.createdAt));
     } else {
       const baseQuery = db.select().from(schema.internalMcpCatalogTable);
-      dbItems = await (baseListCondition
-        ? baseQuery.where(baseListCondition)
-        : baseQuery
+      dbItems = await (
+        baseListCondition ? baseQuery.where(baseListCondition) : baseQuery
       ).orderBy(desc(schema.internalMcpCatalogTable.createdAt));
     }
 
@@ -1767,9 +1766,21 @@ class InternalMcpCatalogModel {
        */
       scope?: ResourceVisibilityScope;
       teams?: CatalogTeamInput[];
+      expectedEnvironmentId?: string | null;
     },
   ): Promise<InternalMcpCatalog | null> {
-    const { labels, teams, ...dbValues } = catalogItem;
+    const { labels, teams, expectedEnvironmentId, ...dbValues } = catalogItem;
+    const condition = and(
+      eq(schema.internalMcpCatalogTable.id, id),
+      expectedEnvironmentId === undefined
+        ? undefined
+        : expectedEnvironmentId === null
+          ? isNull(schema.internalMcpCatalogTable.environmentId)
+          : eq(
+              schema.internalMcpCatalogTable.environmentId,
+              expectedEnvironmentId,
+            ),
+    );
 
     // Name immutability at the generic-update layer: renames flow
     // EXCLUSIVELY through `renameCascade`, which also renames install rows,
@@ -1868,7 +1879,7 @@ class InternalMcpCatalogModel {
           const [updated] = await tx
             .update(schema.internalMcpCatalogTable)
             .set(setValues)
-            .where(eq(schema.internalMcpCatalogTable.id, id))
+            .where(condition)
             .returning();
           return updated;
         });
@@ -1876,14 +1887,14 @@ class InternalMcpCatalogModel {
         [dbItem] = await db
           .update(schema.internalMcpCatalogTable)
           .set(setValues)
-          .where(eq(schema.internalMcpCatalogTable.id, id))
+          .where(condition)
           .returning();
       }
     } else {
       [dbItem] = await db
         .select()
         .from(schema.internalMcpCatalogTable)
-        .where(eq(schema.internalMcpCatalogTable.id, id));
+        .where(condition);
     }
 
     if (!dbItem) {

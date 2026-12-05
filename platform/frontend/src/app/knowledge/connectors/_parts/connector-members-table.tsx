@@ -5,7 +5,6 @@
 
 import type { ColumnDef } from "@tanstack/react-table";
 import { UserCog } from "lucide-react";
-import { useSearchParams } from "next/navigation";
 import { useCallback, useMemo, useState } from "react";
 import {
   CollectionFilters,
@@ -49,6 +48,7 @@ import {
   useDeleteConnectorMemberOverride,
   useUpsertConnectorMemberOverride,
 } from "@/lib/knowledge/connector.query";
+import { useSearchParams } from "@/lib/navigation";
 import { CollapsedBadgeList } from "./collapsed-badge-list";
 import { MembershipTruncationNotice } from "./connector-membership-truncation-notice";
 import {

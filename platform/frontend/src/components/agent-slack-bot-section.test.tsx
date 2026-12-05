@@ -16,16 +16,16 @@ import {
 } from "vitest";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import {
-  useAllChatOpsBindings,
-  useUpdateChatOpsBinding,
-} from "@/lib/chatops/chatops.query";
-import {
   useJoinSlackAgentBotChannel,
   useJoinSlackRouterBotChannel,
   useSlackAgentBotChannels,
   useSlackAgentBots,
   useSlackRouterBotChannels,
 } from "@/lib/chatops/chatops-config.query";
+import {
+  useAllChatOpsBindings,
+  useUpdateChatOpsBinding,
+} from "@/lib/chatops/chatops.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { AgentSlackBotSection } from "./agent-slack-bot-section";
 import { SlackBotEditDialog } from "./slack-bot-edit-dialog";

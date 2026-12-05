@@ -13,7 +13,6 @@ import {
   UserCog,
   Users,
 } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { ErrorBoundary } from "@/app/_parts/error-boundary";
 import { AssignedRoles } from "@/components/assigned-roles";
@@ -25,7 +24,7 @@ import {
 } from "@/components/filter-bar";
 import { FormDialog } from "@/components/form-dialog";
 import { InviteByLinkCard } from "@/components/invite-by-link-card";
-import { LoadingWrapper } from "@/components/loading";
+import { LoadingState, LoadingWrapper } from "@/components/loading";
 import { RoleAssignmentBlockedNotice } from "@/components/role-assignment-blocked-notice";
 import { SearchInput } from "@/components/search-input";
 import { SmallTeamTierBanner } from "@/components/small-team-tier-banner";
@@ -60,6 +59,7 @@ import {
   useMembersPaginated,
   useUpdateMemberRole,
 } from "@/lib/member.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import {
   useActiveOrganizationId,
   useDeletePendingSignupMember,
@@ -618,7 +618,12 @@ function MembersTab({
         </FilterBar>
       </CollectionFilters>
 
-      <LoadingWrapper isPending={isPending} loadingFallback={null}>
+      <LoadingWrapper
+        isPending={isPending}
+        loadingFallback={
+          <LoadingState variant="content" label="Loading users…" />
+        }
+      >
         <BulkActions
           count={selectedMembers.length}
           noun="user"

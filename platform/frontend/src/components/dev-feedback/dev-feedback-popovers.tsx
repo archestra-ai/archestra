@@ -49,11 +49,14 @@ export function DraftPopover(props: {
   route: string;
   /** The clip recorded before this comment, if any. */
   clip: RecordedClip | null;
+  /** The agent the comment can be handed to, if the channel has one. */
+  agentName: string | null;
   onDone: (params: { clipAttached: boolean }) => void;
 }) {
   const { draft, route, onDone } = props;
   const [text, setText] = useState("");
   const [attachClip, setAttachClip] = useState(true);
+  const [startAgentSession, setStartAgentSession] = useState(true);
   const [sending, setSending] = useState(false);
   const createComment = useCreateDevFeedbackComment();
   const willAttachClip = attachClip && props.clip !== null;
@@ -92,6 +95,7 @@ export function DraftPopover(props: {
         text: text.trim(),
         screenshot: screenshot ?? undefined,
         clip,
+        startAgentSession: props.agentName !== null && startAgentSession,
       });
       onDone({ clipAttached: clip !== undefined });
     } catch {
@@ -121,6 +125,22 @@ export function DraftPopover(props: {
         }}
       />
       {props.clip && attachClip && <ClipPreview blob={props.clip.blob} />}
+      {props.agentName && (
+        <label
+          htmlFor="dev-feedback-start-agent-session"
+          className="mt-2 flex items-center gap-2 text-sm"
+        >
+          <Checkbox
+            id="dev-feedback-start-agent-session"
+            checked={startAgentSession}
+            disabled={sending}
+            onCheckedChange={(checked) =>
+              setStartAgentSession(checked === true)
+            }
+          />
+          <span className="truncate">{`Ask ${props.agentName} to fix it`}</span>
+        </label>
+      )}
       <div className="mt-2 flex items-center justify-between gap-2">
         {props.clip ? (
           <label

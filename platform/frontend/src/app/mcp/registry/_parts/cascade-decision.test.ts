@@ -29,33 +29,34 @@ import {
 } from "./cascade-decision";
 
 describe("cascade scenarios — frontend full-outcome sweep", () => {
-  test.each(
-    CASCADE_SCENARIOS,
-  )("$id full cascade decision ($expected): $userAction", (scenario) => {
-    const prev = CATALOG_SHAPES[scenario.shape] as unknown as CascadeSnapshot;
-    const next = scenario.edit(
-      CATALOG_SHAPES[scenario.shape],
-    ) as unknown as CascadeSnapshot;
+  test.each(CASCADE_SCENARIOS)(
+    "$id full cascade decision ($expected): $userAction",
+    (scenario) => {
+      const prev = CATALOG_SHAPES[scenario.shape] as unknown as CascadeSnapshot;
+      const next = scenario.edit(
+        CATALOG_SHAPES[scenario.shape],
+      ) as unknown as CascadeSnapshot;
 
-    // The form passes `affectedServerCount > 0` for any non-empty
-    // install set; the exact count doesn't influence the decision
-    // (it only feeds the bar's copy). All scenarios assume at least
-    // one install — there's no point cascading otherwise.
-    const outcome = computeCascadeOutcome(prev, next, {
-      affectedServerCount: 1,
-    });
+      // The form passes `affectedServerCount > 0` for any non-empty
+      // install set; the exact count doesn't influence the decision
+      // (it only feeds the bar's copy). All scenarios assume at least
+      // one install — there's no point cascading otherwise.
+      const outcome = computeCascadeOutcome(prev, next, {
+        affectedServerCount: 1,
+      });
 
-    // `frontendBar` is a permanent, by-design divergence from the
-    // backend path; `knownFrontendOverride` is a temporary bug marker.
-    const frontendExpected =
-      scenario.frontendBar ??
-      scenario.knownFrontendOverride?.actual ??
-      scenario.expected;
-    expect(outcome.mode).toBe(frontendExpected);
-    // None of the matrix scenarios rename — the rename decisions have
-    // their own describe below.
-    expect(outcome.renamed).toBe(false);
-  });
+      // `frontendBar` is a permanent, by-design divergence from the
+      // backend path; `knownFrontendOverride` is a temporary bug marker.
+      const frontendExpected =
+        scenario.frontendBar ??
+        scenario.knownFrontendOverride?.actual ??
+        scenario.expected;
+      expect(outcome.mode).toBe(frontendExpected);
+      // None of the matrix scenarios rename — the rename decisions have
+      // their own describe below.
+      expect(outcome.renamed).toBe(false);
+    },
+  );
 });
 
 describe("computeCascadeOutcome — rename decisions", () => {
@@ -857,38 +858,38 @@ describe("API-shape prev vs transform-shape next — shape-mismatch regression",
 });
 
 describe("MCP resource rollout", () => {
-  test.each([
-    false,
-    true,
-  ])("resource changes require reinstall (multitenant=%s)", (multitenant) => {
-    const prev: CascadeSnapshot = {
-      name: "Resource server",
-      serverType: "local",
-      multitenant,
-      localConfig: { dockerImage: "example/server:1" },
-    };
-    const next = {
-      ...prev,
-      localConfig: {
-        ...prev.localConfig,
-        runtimeTier: "Small",
-      },
-    };
-    expect(
-      computeCascadeOutcome(prev, next, { affectedServerCount: 1 }).mode,
-    ).toBe(multitenant ? "auto" : "manual");
-    expect(
-      computeCascadeOutcome(next, prev, { affectedServerCount: 1 }).mode,
-    ).toBe(multitenant ? "auto" : "manual");
-    expect(
-      computeCascadeOutcome(
-        prev,
-        {
-          ...prev,
-          localConfig: { ...prev.localConfig, runtimeTier: undefined },
+  test.each([false, true])(
+    "resource changes require reinstall (multitenant=%s)",
+    (multitenant) => {
+      const prev: CascadeSnapshot = {
+        name: "Resource server",
+        serverType: "local",
+        multitenant,
+        localConfig: { dockerImage: "example/server:1" },
+      };
+      const next = {
+        ...prev,
+        localConfig: {
+          ...prev.localConfig,
+          runtimeTier: "Small",
         },
-        { affectedServerCount: 1 },
-      ).mode,
-    ).toBe("skip");
-  });
+      };
+      expect(
+        computeCascadeOutcome(prev, next, { affectedServerCount: 1 }).mode,
+      ).toBe(multitenant ? "auto" : "manual");
+      expect(
+        computeCascadeOutcome(next, prev, { affectedServerCount: 1 }).mode,
+      ).toBe(multitenant ? "auto" : "manual");
+      expect(
+        computeCascadeOutcome(
+          prev,
+          {
+            ...prev,
+            localConfig: { ...prev.localConfig, runtimeTier: undefined },
+          },
+          { affectedServerCount: 1 },
+        ).mode,
+      ).toBe("skip");
+    },
+  );
 });

@@ -1,8 +1,8 @@
 "use client";
 
 import { Check, Minus, X } from "lucide-react";
-import Link from "next/link";
 import { shortModelName } from "@/app/llm/logs/_parts/logs-table-format";
+import Link from "@/components/link";
 import {
   Tooltip,
   TooltipContent,
@@ -253,16 +253,14 @@ function PoolSection({
     ...(complete ? members : [])
       .filter((m) => m.enabled && !tried.has(m.providerApiKeyId))
       .sort((a, b) => a.priority - b.priority || b.weight - a.weight)
-      .map(
-        (m): Rung => ({
-          key: m.id,
-          keyName: m.providerApiKeyName,
-          meta: `priority ${m.priority} · weight ${m.weight}`,
-          state: "not_tried",
-          outcome: "not needed",
-          current: false,
-        }),
-      ),
+      .map((m): Rung => ({
+        key: m.id,
+        keyName: m.providerApiKeyName,
+        meta: `priority ${m.priority} · weight ${m.weight}`,
+        state: "not_tried",
+        outcome: "not needed",
+        current: false,
+      })),
   ];
 
   return (

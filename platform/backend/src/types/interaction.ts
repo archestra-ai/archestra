@@ -3,6 +3,7 @@ import {
   ENCRYPTED_CHAT_REDACTED_VALUES,
   InteractionSourceSchema,
   isEncryptedChatUnavailableContent,
+  LogArchivedSchema,
   LogContentNotStoredSchema,
   SupportedProvidersDiscriminatorSchema,
 } from "@archestra/shared";
@@ -298,8 +299,9 @@ export const InteractionResponseSchema = z.union([
  * interactions list rather than rendering as unavailable.
  */
 const EncryptedChatUnavailableContentSchema = z.union([
-  // First, so the outcome it carries is not stripped by the generic
-  // `__redacted` arm below, which also admits its value.
+  // First, so the outcome and the pointer they carry are not stripped by the
+  // generic `__redacted` arm below, which also admits their values.
+  LogArchivedSchema,
   LogContentNotStoredSchema,
   z.object({ __encryptedChatSealed: z.string() }),
   z.object({ __redacted: z.enum(ENCRYPTED_CHAT_REDACTED_VALUES) }),

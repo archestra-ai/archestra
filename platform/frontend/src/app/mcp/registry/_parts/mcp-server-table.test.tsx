@@ -10,7 +10,7 @@ vi.mock("@/lib/organization.query");
 
 const { routerPush } = vi.hoisted(() => ({ routerPush: vi.fn() }));
 
-vi.mock("next/navigation", () => ({
+vi.mock("@/lib/navigation", () => ({
   useRouter: () => ({ push: routerPush, replace: vi.fn() }),
 }));
 

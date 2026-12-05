@@ -1,5 +1,4 @@
 import { render, screen } from "@testing-library/react";
-import { useRouter } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import {
@@ -9,6 +8,7 @@ import {
 } from "@/lib/auth/auth.query";
 import { useDisableBasicAuth, useFeature } from "@/lib/config/config.query";
 import { useK8sCapabilities } from "@/lib/environment.query";
+import { useRouter } from "@/lib/navigation";
 import { SidebarWarningsAccordion } from "./sidebar-warnings-accordion";
 
 // The shell's deferral gate is released here unless a test holds it.
@@ -30,7 +30,7 @@ vi.mock("@/lib/guardrails-deployment.query", () => ({
     data: { enabled: guardrailsEnabled },
   }),
 }));
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 beforeEach(() => {
   vi.mocked(useRouter).mockReturnValue({

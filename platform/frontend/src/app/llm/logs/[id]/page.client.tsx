@@ -10,10 +10,9 @@ import {
   LockKeyhole,
   TriangleAlert,
 } from "lucide-react";
-import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
-import { use, useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { sessionTitleOf } from "@/app/llm/logs/_parts/logs-table-format";
+import Link from "@/components/link";
 import { PageBackLink } from "@/components/page-back-link";
 import { PageLayout } from "@/components/page-layout";
 import { QueryLoadError } from "@/components/query-load-error";
@@ -48,6 +47,7 @@ import {
 } from "@/lib/interactions/llm-log-links";
 import { useMcpServerDisplayByName } from "@/lib/mcp-logs/use-mcp-server-display";
 import { useModelPools } from "@/lib/model-pools.query";
+import { useParams, useRouter, useSearchParams } from "@/lib/navigation";
 import {
   GuardrailsProvider,
   TraceDetails,
@@ -74,13 +74,9 @@ import { DETAILS_PANE_DEFAULT_HEIGHT } from "./_parts/split-handle";
 import { useLinkedRequest } from "./_parts/use-linked-request";
 import { useSessionToolCalls } from "./_parts/use-session-tool-calls";
 
-export default function SessionDetailPage({
-  paramsPromise,
-}: {
-  paramsPromise: Promise<{ id: string }>;
-}) {
+export default function SessionDetailPage() {
   // The session key: a session id, or a sessionless request's own id.
-  const sessionId = decodeURIComponent(use(paramsPromise).id);
+  const { id: sessionId } = useParams<{ id: string }>();
   const appName = useAppName();
   const openappaEnabled = useFeature("openappaEnabled") === true;
   const { pageIndex, pageSize, offset, setPagination } =

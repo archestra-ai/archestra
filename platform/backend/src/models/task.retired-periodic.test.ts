@@ -14,7 +14,7 @@ async function seedPeriodic(taskType: string, periodic = true) {
   const [row] = await db
     .insert(schema.tasksTable)
     .values({
-      // biome-ignore lint/suspicious/noExplicitAny: a retired type is by definition not in TaskType
+      // oxlint-disable-next-line typescript/no-explicit-any -- a retired type is by definition not in TaskType
       taskType: taskType as any,
       payload: {},
       status: "pending",

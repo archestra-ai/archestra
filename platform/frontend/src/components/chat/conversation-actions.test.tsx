@@ -6,7 +6,7 @@ import {
   useConversationActions,
 } from "./conversation-actions";
 
-vi.mock("next/navigation", () => ({
+vi.mock("@/lib/navigation", () => ({
   usePathname: () => "/chat",
   useRouter: () => ({ push: vi.fn() }),
 }));

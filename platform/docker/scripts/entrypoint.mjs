@@ -6,8 +6,8 @@
 //   image
 // - exports the resolved DATABASE_URL and a validated keep-alive timeout for
 //   the processes it starts
-// - runs supervisor.mjs's programs in this process: the backend, the
-//   frontend and the startup banner; SIGTERM or SIGINT stops them and exits 0
+// - runs supervisor.mjs's programs in this process: the backend and the
+//   startup banner; SIGTERM or SIGINT stops them and exits 0
 
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -68,10 +68,8 @@ export function prepare(input, { dataDir = "/app/data" } = {}) {
     }
   }
 
-  // The backend falls back to the default on a bad value itself, but the
-  // Next.js server gets the raw string as KEEP_ALIVE_TIMEOUT and treats an
-  // unparsable one as unset, dropping to Node's 5s. Validating once keeps both
-  // servers on the same window.
+  // The backend falls back to the default on a bad value itself; validating
+  // here says so in the container's first log lines.
   const keepAlive = env.ARCHESTRA_HTTP_KEEP_ALIVE_TIMEOUT_MS;
   if (keepAlive === undefined || keepAlive === "") {
     env.ARCHESTRA_HTTP_KEEP_ALIVE_TIMEOUT_MS = String(KEEP_ALIVE_DEFAULT_MS);

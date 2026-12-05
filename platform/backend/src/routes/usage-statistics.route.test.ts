@@ -35,7 +35,7 @@ describe("grouped usage authorization", () => {
       user = await makeUser();
       role = (
         await makeCustomRole(organizationId, {
-          permission: { llmCost: ["read"], app: ["read"], skill: ["read"] },
+          permission: { usage: ["read"], app: ["read"], skill: ["read"] },
         })
       ).role;
       await makeMember(user.id, organizationId, { role });
@@ -57,19 +57,20 @@ describe("grouped usage authorization", () => {
     vi.restoreAllMocks();
   });
 
-  test.each(
-    endpoints,
-  )("%s rejects unauthenticated requests", async (endpoint) => {
-    vi.mocked(betterAuth.api.getSession).mockResolvedValue({
-      response: null,
-      headers: new Headers(),
-    } as never);
-    const response = await app.inject({
-      method: "GET",
-      url: `/api/statistics/${endpoint}`,
-    });
-    expect(response.statusCode, response.body).toBe(401);
-  });
+  test.each(endpoints)(
+    "%s rejects unauthenticated requests",
+    async (endpoint) => {
+      vi.mocked(betterAuth.api.getSession).mockResolvedValue({
+        response: null,
+        headers: new Headers(),
+      } as never);
+      const response = await app.inject({
+        method: "GET",
+        url: `/api/statistics/${endpoint}`,
+      });
+      expect(response.statusCode, response.body).toBe(401);
+    },
+  );
 
   test.each(endpoints)("%s requires cost read permission", async (endpoint) => {
     await db
@@ -83,20 +84,20 @@ describe("grouped usage authorization", () => {
     expect(response.statusCode, response.body).toBe(403);
   });
 
-  test.each([
-    "app-usage",
-    "skill-usage",
-  ] as const)("%s requires its resource read permission", async (endpoint) => {
-    await db
-      .update(schema.organizationRolesTable)
-      .set({ permission: JSON.stringify({ llmCost: ["read"] }) })
-      .where(eq(schema.organizationRolesTable.role, role));
-    const response = await app.inject({
-      method: "GET",
-      url: `/api/statistics/${endpoint}`,
-    });
-    expect(response.statusCode, response.body).toBe(403);
-  });
+  test.each(["app-usage", "skill-usage"] as const)(
+    "%s requires its resource read permission",
+    async (endpoint) => {
+      await db
+        .update(schema.organizationRolesTable)
+        .set({ permission: JSON.stringify({ usage: ["read"] }) })
+        .where(eq(schema.organizationRolesTable.role, role));
+      const response = await app.inject({
+        method: "GET",
+        url: `/api/statistics/${endpoint}`,
+      });
+      expect(response.statusCode, response.body).toBe(403);
+    },
+  );
 
   test("resource visibility and member permission narrow rows and totals", async ({
     makeUser,

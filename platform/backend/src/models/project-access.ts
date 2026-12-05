@@ -10,6 +10,7 @@ import {
   or,
   sql,
 } from "drizzle-orm";
+import { serviceAccountUserId } from "@/auth/service-account-user-id";
 import db, { schema } from "@/database";
 import { notDeleted } from "@/database/schemas/soft-deletable-table";
 import type {
@@ -227,7 +228,10 @@ class ProjectAccessModel {
     if (params.offset) page.offset(params.offset);
     const [rows, [{ total }]] = await Promise.all([
       page,
-      db.select({ total: sql<number>`count(*)::int` }).from(table).where(where),
+      db
+        .select({ total: sql<number>`count(*)::int` })
+        .from(table)
+        .where(where),
     ]);
     return {
       rows: rows.map((row) => ({
@@ -287,9 +291,13 @@ class ProjectAccessModel {
         (policy?.grants ?? []).filter(
           (grant) =>
             grant.actions.includes("read") &&
+            // The owner's own grant is not sharing, whether a person or a
+            // service account owns the project.
             !(
-              grant.subject.type === "user" &&
-              grant.subject.id === project.userId
+              (grant.subject.type === "user" &&
+                grant.subject.id === project.userId) ||
+              (grant.subject.type === "serviceAccount" &&
+                serviceAccountUserId(grant.subject.id) === project.userId)
             ),
         ),
       );

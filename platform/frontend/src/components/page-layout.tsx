@@ -1,9 +1,8 @@
 "use client";
 
 import { ChevronDown } from "lucide-react";
-import Link from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import Link from "@/components/link";
 import { PageHeaderBannerSlotContext } from "@/components/page-header-banner";
 import { Button } from "@/components/ui/button";
 import {
@@ -12,6 +11,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { usePageTitle } from "@/lib/hooks/use-page-title";
+import { usePathname, useSearchParams } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
 
 // Helper to determine if a tab's href matches the current URL
@@ -46,6 +46,7 @@ export function PageLayout({
   documentTitle,
   icon,
   backLink,
+  breadcrumb,
   description,
   status,
   children,
@@ -107,6 +108,11 @@ export function PageLayout({
    * of the header without spending a row of its own.
    */
   backLink?: React.ReactNode;
+  /**
+   * The trail to this page, on a row of its own above the title: for a page
+   * that has left its section's menu, so nothing else says where it sits.
+   */
+  breadcrumb?: React.ReactNode;
   /** Omit on pages whose title needs no gloss — nothing is rendered. */
   description?: React.ReactNode;
   /**
@@ -259,6 +265,11 @@ export function PageLayout({
               headerSpacing.top,
             )}
           >
+            {breadcrumb && (
+              <div data-page-breadcrumb className="mb-2">
+                {breadcrumb}
+              </div>
+            )}
             {/* On phones, the title and actions share a row while the
                 description uses the full width below them. An icon adds a
                 leading column; from `sm` up the title and description stack

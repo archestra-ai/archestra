@@ -1,0 +1,83 @@
+name: Issue Fixer PR State
+
+# Shows the state of each pull request the Issue Fixer agent opened as a
+# reaction on the bug's message in #approvals: open, merged, or closed without
+# merging (.github/scripts/issue_fixer_pr_state.py). Issue Triage posts that
+# message and hands the bug to Issue Fixer (issue-triage.yml; archestra-ai/infra,
+# archestra/automation/issue-triage.tf).
+#
+# Scheduled polling instead of a pull request trigger: `pull_request` runs the
+# pull request's own copy of this file, which the account below does not
+# trust, and `pull_request_target` is the privileged trigger this repository
+# keeps away from (close-external-prs.yml). Polling runs main's copy only. The
+# script keeps no state and repeats safely.
+#
+# The job holds no Slack credential of its own. It reads the Kesha Great
+# Success bot token from GCP Secret Manager as an account that can read that
+# one secret and trusts this file on main only (archestra-ai/infra,
+# gcp/workload_identity/issue-pr-state.tf), and only when a pull request
+# changed.
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: issue-fixer-pr-state
+  cancel-in-progress: false
+
+jobs:
+  react:
+    name: React to pull request states
+    # Until both repository variables are set, the job skips quietly.
+    if: >-
+      github.repository == 'archestra-ai/archestra' && github.ref == 'refs/heads/main' &&
+      vars.ISSUE_FIXER_PR_STATE_GCP_SERVICE_ACCOUNT != '' && vars.ISSUE_FIXER_SLACK_CHANNEL_ID != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read # Check out the script.
+      pull-requests: read # List the pull requests.
+      id-token: write # Sign in to Google Cloud to read the bot token.
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Find the pull requests that changed
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          pulls="$(python3 .github/scripts/issue_fixer_pr_state.py select)"
+          echo "$pulls"
+          echo "pulls=$pulls" >> "$GITHUB_OUTPUT"
+
+      - name: Authenticate to read the bot token
+        if: steps.select.outputs.pulls != '[]'
+        uses: archestra-ai/.github/actions/google-auth@v1.45.6
+        with:
+          service_account: ${{ vars.ISSUE_FIXER_PR_STATE_GCP_SERVICE_ACCOUNT }}
+          workload_identity_provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
+
+      - name: Read the bot token
+        id: bot
+        if: steps.select.outputs.pulls != '[]'
+        uses: google-github-actions/get-secretmanager-secrets@v3.0.0
+        with:
+          secrets: |-
+            bot_token:friendly-path-465518-r6/kesha-great-success-slack-bot-token
+
+      - name: Set the reactions
+        if: steps.select.outputs.pulls != '[]'
+        env:
+          PULL_REQUESTS: ${{ steps.select.outputs.pulls }}
+          SLACK_BOT_TOKEN: ${{ steps.bot.outputs.bot_token }}
+          SLACK_CHANNEL: ${{ vars.ISSUE_FIXER_SLACK_CHANNEL_ID }}
+        run: python3 .github/scripts/issue_fixer_pr_state.py react

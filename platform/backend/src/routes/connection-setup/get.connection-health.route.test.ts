@@ -35,9 +35,8 @@ describe("GET /v1/health", () => {
 
   beforeEach(async () => {
     app = createFastifyInstance();
-    const { default: connectionSetupRoutes } = await import(
-      "./connection-setup.routes"
-    );
+    const { default: connectionSetupRoutes } =
+      await import("./connection-setup.routes");
     await app.register(connectionSetupRoutes);
     await app.ready();
   });

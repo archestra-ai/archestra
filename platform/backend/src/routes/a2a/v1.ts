@@ -6,6 +6,7 @@ import { executeA2AMessage } from "@/agents/a2a-executor";
 import { serviceAccountUserId } from "@/auth/service-account-user-id";
 import config from "@/config";
 import { AgentModel, AgentTeamModel, TeamModel, UserModel } from "@/models";
+import { productAnalytics } from "@/observability/product-analytics";
 import { RouteCategory, startActiveChatSpan } from "@/observability/tracing";
 import { ProviderError } from "@/routes/chat/errors";
 import {
@@ -139,7 +140,7 @@ const a2aRoutes: FastifyPluginAsyncZod = async (fastify) => {
 
       // Construct base URL from request
       const protocol = request.headers["x-forwarded-proto"] || "http";
-      const host = request.headers.host || "localhost:9000";
+      const host = request.headers.host || "localhost:3000";
       const baseUrl = `${protocol}://${host}`;
 
       // Build skills array with a single skill representing the agent
@@ -282,6 +283,19 @@ const a2aRoutes: FastifyPluginAsyncZod = async (fastify) => {
         // The LLM client will work without user-specific API key resolution
         userId = "system";
       }
+
+      productAnalytics.capture("a2a_message_received", {
+        userId: tokenAuth.userId,
+        properties: {
+          api_version: "v1",
+          streaming: false,
+          actor_kind: tokenAuth.userId
+            ? "user"
+            : tokenAuth.serviceAccountId
+              ? "serviceAccount"
+              : "system",
+        },
+      });
 
       // Extract user message: from JSON-RPC message parts when enveloped,
       // otherwise stringify the raw payload and pass it through to the agent.

@@ -2,7 +2,6 @@
 
 import { OAUTH_SCOPE_DESCRIPTIONS, OAUTH_SCOPES } from "@archestra/shared";
 import { CircleAlert, Clock, Shield } from "lucide-react";
-import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -24,6 +23,7 @@ import {
   useSubmitOAuthConsent,
 } from "@/lib/auth/oauth.query";
 import { postConnected } from "@/lib/connect-signal";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 
 export function ConsentForm() {
   const searchParams = useSearchParams();

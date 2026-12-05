@@ -6,9 +6,9 @@ import {
 } from "@archestra/shared";
 import { AppWindow } from "lucide-react";
 import type { ReactNode } from "react";
+import { McpCallChip } from "@/app/llm/logs/[id]/_parts/request-waterfall";
 import { AgentIdenticon } from "@/app/llm/logs/_parts/hue-avatar";
 import { sourceLabel } from "@/app/llm/logs/_parts/logs-table-format";
-import { McpCallChip } from "@/app/llm/logs/[id]/_parts/request-waterfall";
 import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
 import { SourceIcon } from "@/components/source-badge";
 import {
@@ -17,11 +17,11 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
+import type { McpServerDisplay } from "@/lib/mcp-logs/use-mcp-server-display";
 import {
   formatAuthMethod,
   formatCallerIdentity,
 } from "@/lib/mcp/mcp-tool-call.query";
-import type { McpServerDisplay } from "@/lib/mcp-logs/use-mcp-server-display";
 import { cn } from "@/lib/utils/tailwind";
 
 type McpToolCallRecord = archestraApiTypes.GetMcpToolCallResponses["200"];

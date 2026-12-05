@@ -2,10 +2,9 @@
 
 import { MCP_CATALOG_CLONE_QUERY_PARAM } from "@archestra/shared";
 import { ArrowLeft, Copy, PencilRuler, Search } from "lucide-react";
-import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import type { UseFormReturn } from "react-hook-form";
+import Link from "@/components/link";
 import { PageBackLink } from "@/components/page-back-link";
 import { PageLayout } from "@/components/page-layout";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -25,6 +24,7 @@ import {
   useCreateInternalMcpCatalogItem,
 } from "@/lib/mcp/internal-mcp-catalog.query";
 import { useInternalMcpCatalogItem } from "@/lib/mcp/mcp-registry.query";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
 import { ArchestraCatalogTab } from "../_parts/archestra-catalog-tab";
 import { SetupStepper } from "../_parts/catalog-setup-wizard";
@@ -189,15 +189,6 @@ export default function NewMcpCatalogItemPage() {
 
             {catalogEnabled && step === "source" && browsingCatalog && (
               <div className="space-y-3">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setBrowsingCatalog(false)}
-                >
-                  <ArrowLeft className="h-4 w-4" />
-                  Back
-                </Button>
                 <ArchestraCatalogTab onSelectServer={handleSelectFromCatalog} />
               </div>
             )}

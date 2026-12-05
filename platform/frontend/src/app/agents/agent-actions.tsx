@@ -264,7 +264,6 @@ export function AgentActions({
 
   if (variant === "menu") {
     return (
-      // biome-ignore lint/a11y/noStaticElementInteractions: it only notices the pointer or the focus arriving, to start the run check; the controls inside take the interaction
       <span className="contents" onPointerOver={reach} onFocus={reach}>
         <TableRowActions
           permissionScope={agent.id}
@@ -277,7 +276,6 @@ export function AgentActions({
   }
 
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: it only notices the pointer or the focus arriving, to start the run check; the controls inside take the interaction
     <div
       className="flex items-center gap-1.5"
       onPointerOver={reach}

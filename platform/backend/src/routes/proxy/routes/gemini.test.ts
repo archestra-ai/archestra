@@ -687,115 +687,123 @@ describe("Gemini streaming mode", () => {
     expect(typeof interaction.baselineCost).toBe("string");
   });
 
-  test("streaming mode interrupted handles gracefully", {
-    timeout: 10000,
-  }, async ({ makeAgent, makeUser, makeMember }) => {
-    const app = createFastifyInstance();
+  test(
+    "streaming mode interrupted handles gracefully",
+    {
+      timeout: 10000,
+    },
+    async ({ makeAgent, makeUser, makeMember }) => {
+      const app = createFastifyInstance();
 
-    // Configure stub to interrupt at chunk 2 (before final usage chunk).
-    geminiStubOptions.interruptAtChunk = 2;
+      // Configure stub to interrupt at chunk 2 (before final usage chunk).
+      geminiStubOptions.interruptAtChunk = 2;
 
-    await app.register(geminiProxyRoutes);
+      await app.register(geminiProxyRoutes);
 
-    await ModelModel.upsert({
-      externalId: "gemini/gemini-2.5-pro",
-      provider: "gemini",
-      modelId: "gemini-2.5-pro",
-      inputModalities: null,
-      outputModalities: null,
-      customPricePerMillionInput: "1.25",
-      customPricePerMillionOutput: "5.00",
-      lastSyncedAt: new Date(),
-    });
+      await ModelModel.upsert({
+        externalId: "gemini/gemini-2.5-pro",
+        provider: "gemini",
+        modelId: "gemini-2.5-pro",
+        inputModalities: null,
+        outputModalities: null,
+        customPricePerMillionInput: "1.25",
+        customPricePerMillionOutput: "5.00",
+        lastSyncedAt: new Date(),
+      });
 
-    const agent = await makeAgent({
-      name: "Test Interrupted Streaming Agent",
-    });
-    const owner = await makeUser();
-    await makeMember(owner.id, agent.organizationId);
+      const agent = await makeAgent({
+        name: "Test Interrupted Streaming Agent",
+      });
+      const owner = await makeUser();
+      await makeMember(owner.id, agent.organizationId);
 
-    const response = await app.inject({
-      method: "POST",
-      url: `/v1/gemini/${agent.id}/v1beta/models/gemini-2.5-pro:streamGenerateContent`,
-      headers: {
-        "content-type": "application/json",
-        "x-goog-api-key": "test-key",
-        "x-archestra-virtual-key": await makePassthroughCredential({
-          organizationId: agent.organizationId,
-          ownerId: owner.id,
-        }),
-      },
-      payload: {
-        contents: [
-          {
-            role: "user",
-            parts: [{ text: "Hello!" }],
-          },
-        ],
-      },
-    });
+      const response = await app.inject({
+        method: "POST",
+        url: `/v1/gemini/${agent.id}/v1beta/models/gemini-2.5-pro:streamGenerateContent`,
+        headers: {
+          "content-type": "application/json",
+          "x-goog-api-key": "test-key",
+          "x-archestra-virtual-key": await makePassthroughCredential({
+            organizationId: agent.organizationId,
+            ownerId: owner.id,
+          }),
+        },
+        payload: {
+          contents: [
+            {
+              role: "user",
+              parts: [{ text: "Hello!" }],
+            },
+          ],
+        },
+      });
 
-    // Request should complete without error even when stream is interrupted
-    expect(response.statusCode).toBe(200);
+      // Request should complete without error even when stream is interrupted
+      expect(response.statusCode).toBe(200);
 
-    // Response should have partial SSE data
-    expect(response.body).toContain("data: ");
-  });
+      // Response should have partial SSE data
+      expect(response.body).toContain("data: ");
+    },
+  );
 
-  test("streaming mode interrupted before usage handles gracefully", {
-    timeout: 10000,
-  }, async ({ makeAgent, makeUser, makeMember }) => {
-    const app = createFastifyInstance();
+  test(
+    "streaming mode interrupted before usage handles gracefully",
+    {
+      timeout: 10000,
+    },
+    async ({ makeAgent, makeUser, makeMember }) => {
+      const app = createFastifyInstance();
 
-    // Configure stub to interrupt at chunk 1 (before any usage data).
-    geminiStubOptions.interruptAtChunk = 1;
+      // Configure stub to interrupt at chunk 1 (before any usage data).
+      geminiStubOptions.interruptAtChunk = 1;
 
-    await app.register(geminiProxyRoutes);
+      await app.register(geminiProxyRoutes);
 
-    await ModelModel.upsert({
-      externalId: "gemini/gemini-2.5-pro",
-      provider: "gemini",
-      modelId: "gemini-2.5-pro",
-      inputModalities: null,
-      outputModalities: null,
-      customPricePerMillionInput: "1.25",
-      customPricePerMillionOutput: "5.00",
-      lastSyncedAt: new Date(),
-    });
+      await ModelModel.upsert({
+        externalId: "gemini/gemini-2.5-pro",
+        provider: "gemini",
+        modelId: "gemini-2.5-pro",
+        inputModalities: null,
+        outputModalities: null,
+        customPricePerMillionInput: "1.25",
+        customPricePerMillionOutput: "5.00",
+        lastSyncedAt: new Date(),
+      });
 
-    const agent = await makeAgent({
-      name: "Test Interrupted Before Usage Agent",
-    });
-    const owner = await makeUser();
-    await makeMember(owner.id, agent.organizationId);
+      const agent = await makeAgent({
+        name: "Test Interrupted Before Usage Agent",
+      });
+      const owner = await makeUser();
+      await makeMember(owner.id, agent.organizationId);
 
-    const response = await app.inject({
-      method: "POST",
-      url: `/v1/gemini/${agent.id}/v1beta/models/gemini-2.5-pro:streamGenerateContent`,
-      headers: {
-        "content-type": "application/json",
-        "x-goog-api-key": "test-key",
-        "x-archestra-virtual-key": await makePassthroughCredential({
-          organizationId: agent.organizationId,
-          ownerId: owner.id,
-        }),
-      },
-      payload: {
-        contents: [
-          {
-            role: "user",
-            parts: [{ text: "Hello!" }],
-          },
-        ],
-      },
-    });
+      const response = await app.inject({
+        method: "POST",
+        url: `/v1/gemini/${agent.id}/v1beta/models/gemini-2.5-pro:streamGenerateContent`,
+        headers: {
+          "content-type": "application/json",
+          "x-goog-api-key": "test-key",
+          "x-archestra-virtual-key": await makePassthroughCredential({
+            organizationId: agent.organizationId,
+            ownerId: owner.id,
+          }),
+        },
+        payload: {
+          contents: [
+            {
+              role: "user",
+              parts: [{ text: "Hello!" }],
+            },
+          ],
+        },
+      });
 
-    // Request should complete without error even when stream is interrupted
-    expect(response.statusCode).toBe(200);
+      // Request should complete without error even when stream is interrupted
+      expect(response.statusCode).toBe(200);
 
-    // Response should have partial SSE data
-    expect(response.body).toContain("data: ");
-  });
+      // Response should have partial SSE data
+      expect(response.body).toContain("data: ");
+    },
+  );
 });
 
 describe("Gemini proxy routing", () => {
@@ -1405,67 +1413,64 @@ describe("Gemini pass-through with a Google SDK credential", () => {
     await upstream.close();
   });
 
-  test.for([
-    "x-goog-api-key",
-    "key query parameter",
-    "bearer",
-  ] as const)("creates a v1beta cache with a virtual key sent as %s, forwarding the mapped key in x-goog-api-key", async (placement, {
-    makeAgent,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    const agent = await makeAgent();
-    const secret = await makeSecret({
-      secret: { apiKey: "mapped-gemini-key" },
-    });
-    const providerKey = await makeLlmProviderApiKey(
-      agent.organizationId,
-      secret.id,
-      { provider: "gemini" },
-    );
-    const { value: virtualKey } = await VirtualApiKeyModel.create({
-      organizationId: agent.organizationId,
-      name: "google-sdk",
-      ...accessGrants("org"),
-      providerApiKeys: [
-        { provider: "gemini", providerApiKeyId: providerKey.id },
-      ],
-    });
-    const app = createGeminiProxyTestApp();
-    await app.register(geminiProxyRoutes);
-
-    try {
-      const response = await app.inject({
-        method: "POST",
-        url:
-          placement === "key query parameter"
-            ? `/v1/gemini/v1beta/cachedContents?alt=json&key=${virtualKey}`
-            : "/v1/gemini/v1beta/cachedContents?alt=json",
-        headers: {
-          "content-type": "application/json",
-          ...(placement === "x-goog-api-key"
-            ? { "x-goog-api-key": virtualKey }
-            : placement === "bearer"
-              ? { authorization: `Bearer ${virtualKey}` }
-              : {}),
-        },
-        payload: {
-          model: "models/gemini-2.5-flash",
-          systemInstruction: { parts: [{ text: "You are a test assistant." }] },
-          ttl: "60s",
-        },
+  test.for(["x-goog-api-key", "key query parameter", "bearer"] as const)(
+    "creates a v1beta cache with a virtual key sent as %s, forwarding the mapped key in x-goog-api-key",
+    async (placement, { makeAgent, makeSecret, makeLlmProviderApiKey }) => {
+      const agent = await makeAgent();
+      const secret = await makeSecret({
+        secret: { apiKey: "mapped-gemini-key" },
       });
+      const providerKey = await makeLlmProviderApiKey(
+        agent.organizationId,
+        secret.id,
+        { provider: "gemini" },
+      );
+      const { value: virtualKey } = await VirtualApiKeyModel.create({
+        organizationId: agent.organizationId,
+        name: "google-sdk",
+        ...accessGrants("org"),
+        providerApiKeys: [
+          { provider: "gemini", providerApiKeyId: providerKey.id },
+        ],
+      });
+      const app = createGeminiProxyTestApp();
+      await app.register(geminiProxyRoutes);
 
-      expect(response.statusCode).toBe(200);
-      expect(response.json()).toEqual({ name: "cachedContents/synthetic" });
-    } finally {
-      await app.close();
-    }
-    expect(forwarded).toHaveLength(1);
-    expect(forwarded[0].url).toBe("/v1beta/cachedContents?alt=json");
-    expect(forwarded[0].headers["x-goog-api-key"]).toBe("mapped-gemini-key");
-    expect(forwarded[0].headers).not.toHaveProperty("authorization");
-  });
+      try {
+        const response = await app.inject({
+          method: "POST",
+          url:
+            placement === "key query parameter"
+              ? `/v1/gemini/v1beta/cachedContents?alt=json&key=${virtualKey}`
+              : "/v1/gemini/v1beta/cachedContents?alt=json",
+          headers: {
+            "content-type": "application/json",
+            ...(placement === "x-goog-api-key"
+              ? { "x-goog-api-key": virtualKey }
+              : placement === "bearer"
+                ? { authorization: `Bearer ${virtualKey}` }
+                : {}),
+          },
+          payload: {
+            model: "models/gemini-2.5-flash",
+            systemInstruction: {
+              parts: [{ text: "You are a test assistant." }],
+            },
+            ttl: "60s",
+          },
+        });
+
+        expect(response.statusCode).toBe(200);
+        expect(response.json()).toEqual({ name: "cachedContents/synthetic" });
+      } finally {
+        await app.close();
+      }
+      expect(forwarded).toHaveLength(1);
+      expect(forwarded[0].url).toBe("/v1beta/cachedContents?alt=json");
+      expect(forwarded[0].headers["x-goog-api-key"]).toBe("mapped-gemini-key");
+      expect(forwarded[0].headers).not.toHaveProperty("authorization");
+    },
+  );
 
   test("rejects an unknown platform-shaped key in x-goog-api-key before it reaches Gemini", async ({
     makeAgent,
@@ -1666,142 +1671,143 @@ describe("native Gemini model execution availability", () => {
     "predict",
     "predictLongRunning",
     "batchGenerateContent",
-  ] as const)("checks the selected model before forwarding %s", async (method, {
-    makeAgent,
-    makeUser,
-    makeMember,
-  }) => {
-    const upstream = Fastify();
-    const forwarded: string[] = [];
-    upstream.post("/v1beta/models/*", async (request) => {
-      forwarded.push(request.url);
-      return {
-        embedding: { values: [0.1, 0.2] },
-        embeddings: [{ values: [0.1, 0.2] }],
-        name: "batches/synthetic",
+  ] as const)(
+    "checks the selected model before forwarding %s",
+    async (method, { makeAgent, makeUser, makeMember }) => {
+      const upstream = Fastify();
+      const forwarded: string[] = [];
+      upstream.post("/v1beta/models/*", async (request) => {
+        forwarded.push(request.url);
+        return {
+          embedding: { values: [0.1, 0.2] },
+          embeddings: [{ values: [0.1, 0.2] }],
+          name: "batches/synthetic",
+        };
+      });
+      upstream.get("/v1beta/models/*", async () => ({
+        name: "models/gemini-embedding-001",
+      }));
+      const address = await upstream.listen({ port: 0, host: "127.0.0.1" });
+      const previous = config.llm.gemini.baseUrl;
+      config.llm.gemini.baseUrl = address;
+      const agent = await makeAgent({ agentType: "llm_proxy" });
+      const owner = await makeUser();
+      await makeMember(owner.id, agent.organizationId, { role: "admin" });
+      const token = await makePassthroughCredential({
+        organizationId: agent.organizationId,
+        ownerId: owner.id,
+      });
+      const modelId =
+        method === "predict"
+          ? "imagen-4.0-generate-001"
+          : method === "predictLongRunning"
+            ? "veo-3.1-generate-preview"
+            : method === "batchGenerateContent"
+              ? "gemini-2.5-flash"
+              : "gemini-embedding-001";
+      const row = await ModelModel.create({
+        provider: "gemini",
+        modelId,
+        externalId: `gemini/${modelId}`,
+        inputModalities: ["text"],
+        outputModalities: ["text"],
+        ignored: true,
+      });
+      const app = createFastifyInstance();
+      await app.register(geminiProxyRoutes);
+      const headers = {
+        "x-goog-api-key": "synthetic-provider-key",
+        "x-archestra-virtual-key": token,
       };
-    });
-    upstream.get("/v1beta/models/*", async () => ({
-      name: "models/gemini-embedding-001",
-    }));
-    const address = await upstream.listen({ port: 0, host: "127.0.0.1" });
-    const previous = config.llm.gemini.baseUrl;
-    config.llm.gemini.baseUrl = address;
-    const agent = await makeAgent({ agentType: "llm_proxy" });
-    const owner = await makeUser();
-    await makeMember(owner.id, agent.organizationId, { role: "admin" });
-    const token = await makePassthroughCredential({
-      organizationId: agent.organizationId,
-      ownerId: owner.id,
-    });
-    const modelId =
-      method === "predict"
-        ? "imagen-4.0-generate-001"
-        : method === "predictLongRunning"
-          ? "veo-3.1-generate-preview"
-          : method === "batchGenerateContent"
-            ? "gemini-2.5-flash"
-            : "gemini-embedding-001";
-    const row = await ModelModel.create({
-      provider: "gemini",
-      modelId,
-      externalId: `gemini/${modelId}`,
-      inputModalities: ["text"],
-      outputModalities: ["text"],
-      ignored: true,
-    });
-    const app = createFastifyInstance();
-    await app.register(geminiProxyRoutes);
-    const headers = {
-      "x-goog-api-key": "synthetic-provider-key",
-      "x-archestra-virtual-key": token,
-    };
-    const ask = (model = row.modelId, encoded = false) => {
-      const embedRequest = {
-        model: `models/${model}`,
-        content: { parts: [{ text: "fixture" }] },
-      };
-      const resource = `${model}:${method}`;
-      return app.inject({
-        method: "POST",
-        url: `/v1/gemini/${agent.id}/v1beta/models/${encoded ? encodeURIComponent(resource) : resource}`,
-        headers,
-        payload:
-          method === "embedContent"
-            ? { content: embedRequest.content }
-            : method === "batchEmbedContents"
-              ? { requests: [embedRequest] }
-              : method === "predict" || method === "predictLongRunning"
-                ? { instances: [{ prompt: "synthetic image" }] }
-                : method === "batchGenerateContent"
-                  ? {
-                      batch: {
-                        displayName: "synthetic",
-                        inputConfig: {
-                          requests: {
-                            requests: [
-                              {
-                                request: {
-                                  contents: [{ parts: [{ text: "fixture" }] }],
+      const ask = (model = row.modelId, encoded = false) => {
+        const embedRequest = {
+          model: `models/${model}`,
+          content: { parts: [{ text: "fixture" }] },
+        };
+        const resource = `${model}:${method}`;
+        return app.inject({
+          method: "POST",
+          url: `/v1/gemini/${agent.id}/v1beta/models/${encoded ? encodeURIComponent(resource) : resource}`,
+          headers,
+          payload:
+            method === "embedContent"
+              ? { content: embedRequest.content }
+              : method === "batchEmbedContents"
+                ? { requests: [embedRequest] }
+                : method === "predict" || method === "predictLongRunning"
+                  ? { instances: [{ prompt: "synthetic image" }] }
+                  : method === "batchGenerateContent"
+                    ? {
+                        batch: {
+                          displayName: "synthetic",
+                          inputConfig: {
+                            requests: {
+                              requests: [
+                                {
+                                  request: {
+                                    contents: [
+                                      { parts: [{ text: "fixture" }] },
+                                    ],
+                                  },
                                 },
-                              },
-                            ],
+                              ],
+                            },
+                          },
+                        },
+                      }
+                    : {
+                        batch: {
+                          displayName: "synthetic",
+                          inputConfig: {
+                            requests: { requests: [{ request: embedRequest }] },
                           },
                         },
                       },
-                    }
-                  : {
-                      batch: {
-                        displayName: "synthetic",
-                        inputConfig: {
-                          requests: { requests: [{ request: embedRequest }] },
-                        },
-                      },
-                    },
-      });
-    };
-    try {
-      for (const encoded of [false, true]) {
-        const hidden = await ask(row.modelId, encoded);
-        expect(hidden.statusCode, hidden.body).toBe(403);
-      }
-      expect(forwarded).toEqual([]);
-      if (method === "embedContent") {
-        const metadata = await app.inject({
-          method: "GET",
-          url: `/v1/gemini/${agent.id}/v1beta/models/${row.modelId}`,
-          headers,
         });
-        expect(metadata.statusCode, metadata.body).toBe(200);
-        const count = await app.inject({
-          method: "POST",
-          url: `/v1/gemini/${agent.id}/v1beta/models/${row.modelId}:countTokens`,
-          headers,
-          payload: { contents: [{ parts: [{ text: "fixture" }] }] },
-        });
-        expect(count.statusCode, count.body).toBe(200);
-        forwarded.length = 0;
+      };
+      try {
+        for (const encoded of [false, true]) {
+          const hidden = await ask(row.modelId, encoded);
+          expect(hidden.statusCode, hidden.body).toBe(403);
+        }
+        expect(forwarded).toEqual([]);
+        if (method === "embedContent") {
+          const metadata = await app.inject({
+            method: "GET",
+            url: `/v1/gemini/${agent.id}/v1beta/models/${row.modelId}`,
+            headers,
+          });
+          expect(metadata.statusCode, metadata.body).toBe(200);
+          const count = await app.inject({
+            method: "POST",
+            url: `/v1/gemini/${agent.id}/v1beta/models/${row.modelId}:countTokens`,
+            headers,
+            payload: { contents: [{ parts: [{ text: "fixture" }] }] },
+          });
+          expect(count.statusCode, count.body).toBe(200);
+          forwarded.length = 0;
+        }
+        if (method === "predictLongRunning") {
+          const poll = await app.inject({
+            method: "POST",
+            url: `/v1/gemini/${agent.id}/v1beta/models/${row.modelId}:fetchPredictOperation`,
+            headers,
+            payload: { operationName: "operations/synthetic" },
+          });
+          expect(poll.statusCode, poll.body).toBe(200);
+          forwarded.length = 0;
+        }
+        await ModelModel.update(row.id, { ignored: false });
+        const visible = await ask();
+        expect(visible.statusCode, visible.body).toBe(200);
+        const custom = await ask("uncatalogued-custom-model");
+        expect(custom.statusCode, custom.body).toBe(200);
+        expect(forwarded).toHaveLength(2);
+      } finally {
+        config.llm.gemini.baseUrl = previous;
+        await app.close();
+        await upstream.close();
       }
-      if (method === "predictLongRunning") {
-        const poll = await app.inject({
-          method: "POST",
-          url: `/v1/gemini/${agent.id}/v1beta/models/${row.modelId}:fetchPredictOperation`,
-          headers,
-          payload: { operationName: "operations/synthetic" },
-        });
-        expect(poll.statusCode, poll.body).toBe(200);
-        forwarded.length = 0;
-      }
-      await ModelModel.update(row.id, { ignored: false });
-      const visible = await ask();
-      expect(visible.statusCode, visible.body).toBe(200);
-      const custom = await ask("uncatalogued-custom-model");
-      expect(custom.statusCode, custom.body).toBe(200);
-      expect(forwarded).toHaveLength(2);
-    } finally {
-      config.llm.gemini.baseUrl = previous;
-      await app.close();
-      await upstream.close();
-    }
-  });
+    },
+  );
 });

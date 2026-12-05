@@ -1,7 +1,7 @@
 "use client";
 
 import { Settings } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useHasPermissions } from "@/lib/auth/auth.query";

@@ -2,11 +2,11 @@
 
 import type { archestraApiTypes } from "@archestra/shared";
 import { Info, Unlink, Waypoints } from "lucide-react";
-import Link from "next/link";
 import type { ReactNode } from "react";
 import { CopyButton } from "@/components/copy-button";
 import { EncryptedChatContentUnavailableLabel } from "@/components/encrypted-chat-content-unavailable";
 import { ExecutedAsBadge } from "@/components/executed-as-badge";
+import Link from "@/components/link";
 import {
   Fact,
   FactSub,
@@ -21,12 +21,12 @@ import {
 } from "@/components/ui/tooltip";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { llmSessionHref } from "@/lib/interactions/llm-log-links";
+import { credentialClientLabel } from "@/lib/mcp-logs/credential-client";
+import type { readMcpToolCall } from "@/lib/mcp-logs/tool-call-content";
 import {
   formatAuthMethod,
   formatCallerIdentity,
 } from "@/lib/mcp/mcp-tool-call.query";
-import { credentialClientLabel } from "@/lib/mcp-logs/credential-client";
-import type { readMcpToolCall } from "@/lib/mcp-logs/tool-call-content";
 import { formatCompactRelativeTime, formatDate } from "@/lib/utils/date-time";
 import { formatLatency } from "@/lib/utils/format-duration";
 import { useLinkedSession } from "./use-linked-session";

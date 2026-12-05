@@ -55,6 +55,14 @@ Runtime workspaces use dynamically provisioned `ReadWriteOnce` volumes. Set [`AR
 
 To keep runs off the node's kernel, use a [sandboxed runtime](#sandboxed-runtime).
 
+## Spot Nodes and Node Loss
+
+A run's pod can disappear while the agent is working: a spot or preemptible node is reclaimed, the cluster autoscaler removes a node, an upgrade drains one, or Kubernetes evicts the pod. The run's files survive, because they live on its volume, and so does the agent's conversation. The command that was running does not. Archestra won't repeat it on its own, because it may already have finished. So by default the run stops as failed, with [`turn.interrupted` or `pod.evicted`](/docs/agents/runtime#read-why-a-run-failed), until someone continues it.
+
+Set [`ARCHESTRA_AGENT_RUNTIME_AUTO_CONTINUE_INTERRUPTED_TURNS=true`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_AUTO_CONTINUE_INTERRUPTED_TURNS) to continue those runs automatically. Archestra starts a new turn in the same workspace, as the same person and with the same agent, and tells the agent what happened: its files and conversation are intact, and the last command may or may not have finished, so it should check before going on. If a workspace's turns are interrupted more than three times in an hour, Archestra stops continuing it, so a node that keeps dying doesn't cause a loop.
+
+Turn it on when your runtime nodes can disappear, and especially when they are spot or preemptible nodes, which cost much less but can be reclaimed at any time. Leave it off if your agents run commands that a person should check before they run twice, such as deploys or database migrations.
+
 ## Sandboxed Runtime
 
 A run executes code an agent wrote, so give it a kernel of its own. With a sandboxed runtime, each run gets a user-space kernel (gVisor) or a lightweight VM (Kata Containers) instead of sharing the node's kernel, so an escape from the container does not reach the node. Use one in production.
@@ -78,7 +86,15 @@ archestra:
     ARCHESTRA_AGENT_RUNTIME_RUNTIME_CLASS_NAME: gvisor
 ```
 
-New runs then start on the sandboxed runtime. To check, list the runtime pods in their namespace. Each shows its RuntimeClass. With gVisor, `kubectl exec <pod> -- uname -r` also reports a different kernel version than the node's:
+For Kata Containers, use its RuntimeClass name instead, such as `kata-qemu` from a [kata-deploy](https://github.com/kata-containers/kata-containers/tree/main/tools/packaging/kata-deploy) install or `kata-vm-isolation` on AKS:
+
+```yaml
+archestra:
+  env:
+    ARCHESTRA_AGENT_RUNTIME_RUNTIME_CLASS_NAME: kata-qemu
+```
+
+New runs then start on the sandboxed runtime. To check, list the runtime pods in their namespace. Each shows its RuntimeClass. With gVisor or Kata, `kubectl exec <pod> -- uname -r` also reports a different kernel version than the node's:
 
 ```bash
 kubectl get pods -n <namespace> -l archestra.io/agent-workspace \
@@ -87,7 +103,7 @@ kubectl get pods -n <namespace> -l archestra.io/agent-workspace \
 
 - Archestra checks that the RuntimeClass exists, at startup and before each run, by asking Kubernetes to admit a test pod as a dry run (nothing is created). If the class is missing, the platform logs an error and runs fail at once with a reason that names it. If the test pod is rejected for another reason, such as an admission policy, Archestra logs that it cannot check and runs start unchecked.
 - With [`ARCHESTRA_AGENT_RUNTIME_NODE_SELECTOR`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_NODE_SELECTOR) set, give the sandbox nodes that label too.
-- [Privileged runs](#privileged-containers) ignore the RuntimeClass and share the node's kernel. Keep [`ARCHESTRA_AGENT_RUNTIME_ALLOW_PRIVILEGED`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_ALLOW_PRIVILEGED) off unless runs need Docker.
+- [Privileged runs](#privileged-containers) keep a Kata RuntimeClass, so their Docker runs inside the VM. On gVisor they drop it and share the node's kernel. Keep [`ARCHESTRA_AGENT_RUNTIME_ALLOW_PRIVILEGED`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_ALLOW_PRIVILEGED) off unless runs need Docker.
 
 ## EKS With Fargate
 
@@ -137,7 +153,9 @@ Archestra maintains the configured pool replica count. An HPA targeting these po
 
 Ordinary coding agents do not need privilege. Docker-in-Docker and nested Kubernetes workloads may need it. Set [`ARCHESTRA_AGENT_RUNTIME_ALLOW_PRIVILEGED=true`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_ALLOW_PRIVILEGED), enable elevated permissions on the agent, and use nodes whose runtime and admission policy permit privileged containers. Use a dedicated namespace, and put privileged runs on their own tainted node pool with [`ARCHESTRA_AGENT_RUNTIME_PRIVILEGED_NODE_SELECTOR`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_PRIVILEGED_NODE_SELECTOR).
 
-Privileged runs ignore the [sandboxed runtime](#sandboxed-runtime). After resuming a run, restart Docker and development services. The deployment setting does not override cloud-provider restrictions.
+With Kata Containers as the [sandboxed runtime](#sandboxed-runtime), a privileged run stays in its own VM. gVisor cannot run privileged containers, so there a privileged run uses the node's default runtime and shares the node's kernel. Archestra treats a RuntimeClass as gVisor when its name contains `gvisor` or `runsc`.
+
+After resuming a run, restart Docker and development services. The deployment setting does not override cloud-provider restrictions.
 
 <!-- SPDX-SnippetBegin -->
 <!-- SPDX-SnippetCopyrightText: 2026 Archestra Inc. -->

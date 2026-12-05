@@ -37,7 +37,7 @@ import {
 } from "@/components/ui/tooltip";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { getFrontendDocsUrl } from "@/lib/docs/docs";
-import { parseManifestFields } from "@/lib/skills/manifest-compose";
+import { parseManifestFields } from "@/lib/skills/manifest-read";
 import { formatBytes } from "@/lib/utils/format-bytes";
 import { cn } from "@/lib/utils/tailwind";
 import { contentFilePathProblem } from "./content-file-path";
@@ -230,16 +230,14 @@ export function SkillContentEditor({
             title: "Trash",
             count: trash.length,
             flat: true,
-            files: trash.map(
-              (entry): ExplorerItem => ({
-                key: `trash:${entry.id}`,
-                path: entry.file.path,
-                name: entry.file.path,
-                kind: "trash",
-                trashId: entry.id,
-                disabled: true,
-              }),
-            ),
+            files: trash.map((entry): ExplorerItem => ({
+              key: `trash:${entry.id}`,
+              path: entry.file.path,
+              name: entry.file.path,
+              kind: "trash",
+              trashId: entry.id,
+              disabled: true,
+            })),
           },
         ]
       : []),
@@ -297,16 +295,14 @@ export function SkillContentEditor({
         readOnly
           ? undefined
           : (folder) => (
-              <>
-                <RowAction
-                  label="Delete"
-                  name={`Delete folder ${folder}`}
-                  destructive
-                  onClick={() => removeFolder(folder)}
-                >
-                  <Trash2 aria-hidden />
-                </RowAction>
-              </>
+              <RowAction
+                label="Delete"
+                name={`Delete folder ${folder}`}
+                destructive
+                onClick={() => removeFolder(folder)}
+              >
+                <Trash2 aria-hidden />
+              </RowAction>
             )
       }
     />

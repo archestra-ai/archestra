@@ -15,14 +15,14 @@ RUN apt-get update -qq \
  && apt-get install -y --no-install-recommends pkg-config libssl-dev \
  && rm -rf /var/lib/apt/lists/* \
  && cargo install --git https://github.com/arsenyinfo/nitpicker.git \
-      --rev 3530f2e0a2c2678f892f43b938a4f2516d94e8b9 \
+      --rev bdd883e16d2b9ef7d2dce2a9f9a502f9d265a1b6 \
       nitpicker --locked --features otel
 
 # Upstream gh 2.103.2 and 2.103.3 embed x/net 0.60.0 (CVE-2026-78661).
 # Rebuild the existing CLI release with the fixed module until upstream ships it.
 # Docker's hardened Go image has no curl or gzip: BuildKit fetches and checks the
 # source, and apt adds gzip to unpack it.
-FROM dhi.io/golang:1.27.4-debian13-dev@sha256:121afb8b390b1d6babba8cd0a93eaf2ffa3735f835d388b9d79c2be38b41ee4f AS gh-build
+FROM dhi.io/golang:1.27.4-debian13-dev@sha256:9a8a57d2e4e8b8539d502f819a8fd9d2827b2fe9da344b0d9a10ecff708165cf AS gh-build
 WORKDIR /src
 ADD --checksum=sha256:0eda9a553f1e191d7d63214dd1373f184a8f922b221387af510e63252c1d5419 \
     https://codeload.github.com/cli/cli/tar.gz/4f2cfe92e3499f8581bf39db77e0a1431fa7b55c \
@@ -51,23 +51,34 @@ RUN printf '%s\n' 'Acquire::http::No-Cache "true";' > /etc/apt/apt.conf.d/99dhi-
 
 # Require fixed apt, OpenSSL and Cyrus SASL packages and refresh cached apt layers.
 # CVE-2026-109518 (apt), CVE-2026-84782 (OpenSSL), CVE-2026-107161 (Cyrus SASL).
-# Keep already-installed hardened packages; libssl-dev still pulls in its
-# matching fixed OpenSSL libraries, and the version checks below enforce them.
+# Keep already-installed hardened packages, except OpenSSL: the base ships
+# 3.5.9-1~deb13u1+dhi2 and DHI's mirror has nothing newer, while
+# CVE-2026-84786, CVE-2026-107493 and CVE-2026-107496 are fixed in Debian's
+# 3.5.10-1~deb13u1 (trixie-security). Upgrade every binary of the openssl
+# source package to it, and let the version checks below enforce the floor.
 RUN apt-get update -qq \
  && apt-get install -y --no-upgrade --no-install-recommends \
       apt libapt-pkg7.0 build-essential ca-certificates curl ffmpeg fonts-dejavu-core git jq less \
-      libsasl2-2 libsasl2-modules-db libssl-dev libssl3t64 \
-      openssh-client openssl pkg-config procps python3 python3-venv ripgrep tmux ncurses-term gzip hostname bsdutils \
+      libsasl2-2 libsasl2-modules-db \
+      openssh-client pkg-config procps python3 python3-venv ripgrep tmux ncurses-term gzip hostname bsdutils \
+ && apt-get install -y --no-install-recommends \
+      libssl-dev libssl3t64 openssl openssl-provider-legacy \
  && for package in apt libapt-pkg7.0; do \
       dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '3.0.4' || exit 1; \
     done \
- && for package in openssl libssl3t64 libssl-dev; do \
-      dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '3.5.9-1~deb13u1' || exit 1; \
+ && for package in openssl libssl3t64 libssl-dev openssl-provider-legacy; do \
+      dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '3.5.10-1~deb13u1' || exit 1; \
     done \
  && for package in libsasl2-2 libsasl2-modules-db; do \
       dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '2.1.28+dfsg1-9' || exit 1; \
     done \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /var/lib/apt/lists/* \
+ && for record in /var/lib/dpkg/status.d/*; do \
+      package=$(sed -n 's/^Package: //p' "$record" | head -n 1); \
+      [ -n "$package" ] || continue; \
+      version=$(sed -n 's/^Version: //p' "$record" | head -n 1); \
+      [ "$(dpkg-query -W -f='${Version}' "$package" 2>/dev/null)" = "$version" ] || rm -f "$record"; \
+    done
 
 # A local PostgreSQL with pgvector for projects that need a database. Debian's
 # own postgresql-common enables the PGDG repository: Debian's pgvector
@@ -159,8 +170,12 @@ ENV COREPACK_HOME=/usr/local/share/corepack \
     COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
     COREPACK_ENABLE_AUTO_PIN=0 \
     COREPACK_DEFAULT_TO_LATEST=0
+# The base image keeps its own npm under /usr/lib/nodejs, linked from /usr/bin.
+# /usr/local/bin comes first on PATH, so nothing runs it once the npm below is
+# installed; remove it with its bundled dependencies (tar 7.5.21 among them).
 RUN corepack disable \
  && rm -rf /usr/local/lib/node_modules/corepack /usr/local/lib/node_modules/npm \
+      /usr/lib/nodejs/npm /usr/bin/npm /usr/bin/npx \
  && curl -fsSL https://registry.npmjs.org/npm/-/npm-11.21.1.tgz -o /tmp/npm.tgz \
  && echo 'dd77c48eb845f4856c2cdba347cfb52bd877a2655a1ea48ff0c4796e3df9dd7b  /tmp/npm.tgz' | sha256sum -c - \
  && mkdir -p /usr/local/lib/node_modules/npm \
@@ -225,12 +240,12 @@ RUN --network=none \
 
 FROM agent-base AS agent-claude-code
 USER root
-RUN pnpm --config.ignore-scripts=false add --global @anthropic-ai/claude-code@2.1.326 \
+RUN pnpm --config.ignore-scripts=false add --global @anthropic-ai/claude-code@2.1.332 \
  && CLAUDE_PACKAGE_DIR=$(pnpm list --global --json @anthropic-ai/claude-code | jq -r '.[0].dependencies["@anthropic-ai/claude-code"].path') \
  && node "$CLAUDE_PACKAGE_DIR/install.cjs" \
  && claude --version \
  && mkdir -p /home/node/.claude \
- && printf '%s\n' '{"hasCompletedOnboarding":true,"lastOnboardingVersion":"2.1.326","theme":"dark","shiftEnterKeyBindingInstalled":true,"projects":{"/home/node/workspace":{"allowedTools":[],"hasTrustDialogAccepted":true}}}' > /home/node/.claude.json \
+ && printf '%s\n' '{"hasCompletedOnboarding":true,"lastOnboardingVersion":"2.1.332","theme":"dark","shiftEnterKeyBindingInstalled":true,"projects":{"/home/node/workspace":{"allowedTools":[],"hasTrustDialogAccepted":true}}}' > /home/node/.claude.json \
  && printf '%s\n' '{"skipDangerousModePermissionPrompt":true}' > /home/node/.claude/settings.json \
  && chmod 0600 /home/node/.claude.json /home/node/.claude/settings.json \
  && chown -R 1000:1000 /home/node
@@ -253,7 +268,7 @@ RUN --network=none \
 
 FROM agent-base AS agent-codex
 USER root
-RUN pnpm add --global @openai/codex@0.171.0 \
+RUN pnpm add --global @openai/codex@0.172.0 \
  && codex --version \
  && chown -R 1000:1000 /home/node
 USER 1000:1000
@@ -294,8 +309,8 @@ USER root
 # required MCP startup guard and refreshes runtime bindings on session resume.
 COPY --from=uv-hermes /uv /usr/local/bin/uv-hermes
 RUN --mount=type=bind,source=docker_images/agent/patches,target=/tmp/agent-image-patches \
-    hermes_version=0.23.3 \
- && hermes_commit=caafe5389ae585ef77387a962aee05b1bcf17029 \
+    hermes_version=0.23.4 \
+ && hermes_commit=8fc0374447313e276f6b9a2764bfc750190c966a \
  && git clone --quiet --depth 1 --branch "v${hermes_version}" https://github.com/NousResearch/hermes-agent /opt/hermes \
  && test "$(git -C /opt/hermes rev-parse HEAD)" = "${hermes_commit}" \
  && case "${TARGETARCH}" in amd64) python_target=linux-x64 ;; arm64) python_target=linux-arm64 ;; *) exit 1 ;; esac \
@@ -313,9 +328,15 @@ RUN --mount=type=bind,source=docker_images/agent/patches,target=/tmp/agent-image
  && mkdir -p /opt/hermes-python \
  && tar -xzf /tmp/hermes-python.tgz -C /opt/hermes-python --strip-components=1 \
  && rm /tmp/hermes-python.tgz \
- # Hermes builds and runs its TUI on the Node and pnpm its lock pins, which
- # are newer than the image's own; both stay private to Hermes.
- && set -- $(python3 -c 'import json, sys; a = json.load(open("/opt/hermes/pm/lock.json"))["packages"]["node"]["artifacts"][sys.argv[1]]; print(a["url"], a["sha256"])' "${python_target}") \
+ # Hermes builds and runs its TUI on the Node major and pnpm its lock pins,
+ # which are newer than the image's own; both stay private to Hermes. Node is
+ # pinned here to a newer 26.x patch release than the lock's 26.12.1, the same
+ # way as Python above. Digests from its SHASUMS256.txt.
+ && case "${TARGETARCH}" in \
+      amd64) set -- x64 5c063e46bab0fbc1c17cc445d7ff129cbdcd0471be6ed83b6ab864f8143bc864 ;; \
+      arm64) set -- arm64 89e1853138db51e8b82d3e98ba9c0d3f2956a28e5e55ea1b7e12d25aae92d5dd ;; \
+    esac \
+ && set -- "https://nodejs.org/dist/v26.13.1/node-v26.13.1-linux-$1.tar.xz" "$2" \
  && curl -fsSL "$1" -o /tmp/hermes-node.tar.xz \
  && echo "$2  /tmp/hermes-node.tar.xz" | sha256sum -c - \
  && mkdir -p /opt/hermes-node \
@@ -413,14 +434,14 @@ ARG TARGETARCH
 ENV GROK_DISABLE_AUTOUPDATER=1
 USER root
 RUN case "$TARGETARCH" in \
-      amd64) grok_arch=x64; checksum=a48046c1f40190d31ae0dfd0fc90d2bea2174d06962f732c6b333584c5b1134c ;; \
-      arm64) grok_arch=arm64; checksum=85a35cecea774d2d1c4d09553eee02f9c16e3cfdf0ad31e65ee29b1e9d438861 ;; \
+      amd64) grok_arch=x64; checksum=c53e99b3744f364737093355cae4000154e6c106a272f2e8caa3ccc818c03c21 ;; \
+      arm64) grok_arch=arm64; checksum=78dd775d0832583fa5a611336d7c469cb679a5f4fd60e20edbb0c94370ff4909 ;; \
       *) echo "Unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac \
  && mkdir -p /tmp/grok /opt/grok/bin \
  && cd /tmp/grok \
- && npm pack --silent "@xai-official/grok-linux-${grok_arch}@1.0.92" \
- && tar -xzf "xai-official-grok-linux-${grok_arch}-1.0.92.tgz" \
+ && npm pack --silent "@xai-official/grok-linux-${grok_arch}@1.0.94" \
+ && tar -xzf "xai-official-grok-linux-${grok_arch}-1.0.94.tgz" \
  && echo "$checksum  package/bin/grok.br" | sha256sum -c - \
  && node -e 'const fs = require("fs"), zlib = require("zlib"); fs.writeFileSync("/opt/grok/bin/grok", zlib.brotliDecompressSync(fs.readFileSync("package/bin/grok.br")));' \
  && chmod 0755 /opt/grok/bin/grok \
@@ -448,8 +469,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /tmp/kimi \
  && cd /tmp/kimi \
- && mv "$(npm pack --silent @moonshot-ai/kimi-code@2.7.1)" kimi-code.tgz \
- && echo "0492b83030550fa31af30f132b829349c3bbd688f66a97f1a3f359d30dea46aa24a185d2056635dee5973071e9760f2f34ca22852b308c651253817143aebc4e  kimi-code.tgz" | sha512sum -c - \
+ && mv "$(npm pack --silent @moonshot-ai/kimi-code@2.8.1)" kimi-code.tgz \
+ && echo "bfae2d77b22f669e0a77b2d3343b3f2af4d3ff84044642cda76a99a498580cec9be99c100d08257a8deabd329b020ee79166635b1fd934b86e85ed80f962d9ab  kimi-code.tgz" | sha512sum -c - \
  && npm install --global --prefix /opt/kimi --ignore-scripts --no-audit --no-fund ./kimi-code.tgz \
  && ln -s /opt/kimi/bin/kimi /usr/local/bin/kimi \
  && cd / && rm -rf /tmp/kimi /root/.npm \
@@ -459,8 +480,7 @@ RUN apt-get update \
 RUN --network=none \
     --mount=type=bind,source=docker_images/agent/patches,target=/tmp/agent-image-patches \
     python3 /tmp/agent-image-patches/kimi-user-mcp-only.py \
- && python3 /tmp/agent-image-patches/kimi-long-tool-call-ids.py \
- && python3 /tmp/agent-image-patches/kimi-late-mcp-tools.py
+ && python3 /tmp/agent-image-patches/kimi-long-tool-call-ids.py
 USER 1000:1000
 
 RUN --network=none \
@@ -474,13 +494,13 @@ FROM agent-base AS agent-copilot
 USER root
 ENV COPILOT_AUTO_UPDATE=false
 RUN case "$TARGETARCH" in \
-      amd64) copilot_arch=x64; copilot_checksum=8079c8366f5f7c5ab3f86d7d71052a45ede5b130103b74db763eebec1c7592d66f0b95fa89777f9dfa350d14e3f666a06f9d9a1918aec01df2bc3d65916ebcc5 ;; \
-      arm64) copilot_arch=arm64; copilot_checksum=e30ab66a503e3d7fe101c64c41ea6e2e496b9f6c26388bcd80fbd7db1d10b4e5a89d7adf8b1c4aff1e4088d8a1c81104abe62a523a36f60d1f1f04dd369b47c1 ;; \
+      amd64) copilot_arch=x64; copilot_checksum=879760f25fb5f27b6887f0faedbd92e381b3692b7a8738547749938ab7b4e614e65c1a92f10b6c8cc7b08012f4d414dd4875e21b3361524493f4ab11f7030312 ;; \
+      arm64) copilot_arch=arm64; copilot_checksum=3608b49c4bcdbb9a7c6c99273720d937996dec409b2a68e245a0b1f8ad264e765690f8afea15701f4733f5aafd8e2ca302a48d417becf1cb35bbf3d2daa519e3 ;; \
       *) echo "Unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac \
  && mkdir -p /opt/copilot \
  && cd /tmp \
- && mv "$(npm pack --silent @github/copilot-linux-${copilot_arch}@1.0.114)" copilot.tgz \
+ && mv "$(npm pack --silent @github/copilot-linux-${copilot_arch}@1.0.116)" copilot.tgz \
  && echo "$copilot_checksum  copilot.tgz" | sha512sum -c - \
  && tar -xzf copilot.tgz --strip-components=1 -C /opt/copilot \
  && test -s /opt/copilot/LICENSE.md \

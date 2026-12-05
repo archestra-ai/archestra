@@ -257,7 +257,7 @@ class ConnectorSyncService {
     }
 
     // Get the connector implementation
-    const connectorImpl = getConnector(connector.connectorType);
+    const connectorImpl = await getConnector(connector.connectorType);
     if (connectorImpl instanceof BaseConnector) {
       connectorImpl.setLogger(runLog);
     }

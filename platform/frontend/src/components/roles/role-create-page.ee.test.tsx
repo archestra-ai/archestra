@@ -10,7 +10,6 @@ import {
 } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { useRouter, useSearchParams } from "next/navigation";
 import type { ReactNode } from "react";
 import {
   afterAll,
@@ -23,14 +22,19 @@ import {
   vi,
 } from "vitest";
 import { useAllPermissions } from "@/lib/auth/auth.query";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import { RoleCreatePage } from "./role-create-page.ee";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("sonner");
 vi.mock("@/lib/auth/auth.query");
+const layout = vi.hoisted(() => ({
+  setPageHeader: vi.fn(),
+  setActionButton: vi.fn(),
+}));
 vi.mock("@/app/settings/layout", () => ({
-  useSetSettingsPageHeader: () => vi.fn(),
-  useSetSettingsAction: () => vi.fn(),
+  useSetSettingsPageHeader: () => layout.setPageHeader,
+  useSetSettingsAction: () => layout.setActionButton,
 }));
 
 const API_ORIGIN = "http://localhost:9000";
@@ -130,8 +134,8 @@ describe("RoleCreatePage", () => {
     ).toBeChecked();
     expect(screen.getByText(/starts with 2 of \d+ permissions/)).toBeVisible();
 
-    fireEvent.click(screen.getByRole("button", { name: "Permissions" }));
-    const agents = await screen.findByRole("region", { name: "Agents" });
+    // The copied permissions are on the same page, ready to change.
+    const agents = screen.getByRole("region", { name: "Agents" });
     expect(
       within(agents).getByRole("checkbox", { name: "View agents" }),
     ).toBeChecked();
@@ -150,20 +154,39 @@ describe("RoleCreatePage", () => {
     expect(push).toHaveBeenCalledWith("/settings/roles/role-2");
   });
 
-  it("will not create a role without a name or without any permission", async () => {
+  it("is one page with no steps: identity, start from and permissions together", async () => {
     renderPage();
     await screen.findByRole("radiogroup", { name: "How to start" });
-    fireEvent.click(screen.getByRole("button", { name: "Permissions" }));
-    // The name is checked before the step changes.
-    expect(await screen.findByText("Name is required")).toBeVisible();
-    expect(screen.queryByRole("region", { name: "Agents" })).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Name" })).toBeVisible();
+    expect(screen.getByRole("region", { name: "Agents" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Permissions" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Details" })).toBeNull();
+    // No stepper in the header either.
+    expect(layout.setActionButton).toHaveBeenLastCalledWith(null);
+  });
 
-    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
-      target: { value: "QA" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Permissions" }));
-    await screen.findByRole("region", { name: "Agents" });
-    expect(screen.getByRole("button", { name: "Create role" })).toBeDisabled();
+  it("will not create a role without a name or without any permission", async () => {
+    let posted = false;
+    server.use(
+      http.post(`${API_ORIGIN}/api/roles`, () => {
+        posted = true;
+        return HttpResponse.json(roles[1]);
+      }),
+    );
+    renderPage();
+    const create = screen.getByRole("button", { name: "Create role" });
+    // Nothing granted yet: there is no role to create.
+    expect(create).toBeDisabled();
+
+    const agents = await screen.findByRole("region", { name: "Agents" });
+    fireEvent.click(
+      within(agents).getByRole("checkbox", { name: "View agents" }),
+    );
+    expect(create).toBeEnabled();
+    // The missing name is said on its field, and nothing is sent.
+    fireEvent.click(create);
+    expect(await screen.findByText("Name is required")).toBeVisible();
+    expect(posted).toBe(false);
   });
 
   it("opens on the preset a deep link names", async () => {

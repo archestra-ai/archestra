@@ -3,7 +3,7 @@
 import { ARCHESTRA_MCP_CATALOG_ID } from "@archestra/shared";
 import type { LucideIcon } from "lucide-react";
 import { Server } from "lucide-react";
-import Image from "next/image";
+import Image from "@/components/image";
 import { useAppIconLogo } from "@/lib/hooks/use-app-name";
 import { imageToneClassName, useImageTone } from "@/lib/hooks/use-image-tone";
 import { cn } from "@/lib/utils/tailwind";
@@ -71,7 +71,6 @@ export function McpCatalogIcon({
         onLoad={onImageLoad}
         src={icon}
         alt=""
-        unoptimized
         width={size}
         height={size}
         className={cn(

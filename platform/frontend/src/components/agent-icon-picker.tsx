@@ -15,15 +15,14 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import dynamic from "next/dynamic";
-import Image from "next/image";
 import { useCallback, useRef, useState } from "react";
-import { toast } from "sonner";
 import { AgentIcon, type AgentIconVariant } from "@/components/agent-icon";
 import {
   isAgentImageIcon,
   isBuiltInServiceIcon,
 } from "@/components/agent-icon.utils";
+import { FileDropZone } from "@/components/files/file-drop-zone";
+import Image from "@/components/image";
 import { Button } from "@/components/ui/button";
 import {
   Popover,
@@ -32,6 +31,8 @@ import {
 } from "@/components/ui/popover";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
+import dynamic from "@/lib/dynamic";
+import { formatBytes } from "@/lib/utils/format-bytes";
 import { cn } from "@/lib/utils/tailwind";
 import { ServiceLogoPicker } from "./service-logo-picker";
 
@@ -74,6 +75,7 @@ export function AgentIconPicker({
   fallbackType = "agent",
 }: AgentIconPickerProps) {
   const [open, setOpen] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const isImage = isAgentImageIcon(value);
@@ -95,20 +97,22 @@ export function AgentIconPicker({
   );
 
   const handleFileUpload = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      const file = e.target.files?.[0];
+    (file: File | undefined) => {
       if (!file) return;
 
       if (!file.type.startsWith("image/")) {
-        toast.error("Please upload an image file");
+        setUploadError("Not an image file.");
         return;
       }
 
       if (file.size > MAX_IMAGE_SIZE) {
-        toast.error("Image must be smaller than 512 KB");
+        setUploadError(
+          `${formatBytes(file.size)} is too large. Max ${MAX_IMAGE_SIZE / 1024} KB.`,
+        );
         return;
       }
 
+      setUploadError(null);
       const reader = new FileReader();
       reader.onload = (event) => {
         const base64 = event.target?.result as string;
@@ -116,9 +120,6 @@ export function AgentIconPicker({
         setOpen(false);
       };
       reader.readAsDataURL(file);
-
-      // Reset input so same file can be selected again
-      e.target.value = "";
     },
     [onChange],
   );
@@ -153,7 +154,9 @@ export function AgentIconPicker({
     <Popover
       open={disabled ? false : open}
       onOpenChange={(next) => {
-        if (!disabled) setOpen(next);
+        if (disabled) return;
+        setOpen(next);
+        if (!next) setUploadError(null);
       }}
     >
       <PopoverTrigger asChild>
@@ -188,8 +191,8 @@ export function AgentIconPicker({
             <FallbackIcon className="h-5 w-5 text-muted-foreground" />
           )}
           {value && !disabled && (
-            // biome-ignore lint/a11y/useSemanticElements: can't use <button> here as it's nested inside PopoverTrigger's <button>
             <div
+              // oxlint-disable-next-line archestra/use-semantic-elements -- can't use <button> here as it's nested inside PopoverTrigger's <button>
               role="button"
               tabIndex={0}
               onClick={handleRemove}
@@ -252,40 +255,65 @@ export function AgentIconPicker({
           >
             {open && <AgentEmojiPicker onEmojiSelect={handleEmojiSelect} />}
           </TabsContent>
-          <TabsContent value="upload" className="m-0 p-4">
-            <div className="flex flex-col items-center gap-3 py-6">
-              <div className="flex h-16 w-16 items-center justify-center rounded-lg border-2 border-dashed">
-                {value && isImage ? (
-                  <Image
-                    src={value}
-                    alt="Preview"
-                    width={48}
-                    height={48}
-                    className="rounded-md object-contain"
-                  />
+          <TabsContent value="upload" className="m-0">
+            <FileDropZone
+              className="p-4"
+              onDropFiles={(files) => handleFileUpload(files[0])}
+            >
+              <div className="flex flex-col items-center gap-3 py-6">
+                <div
+                  className={cn(
+                    "flex h-16 w-16 items-center justify-center rounded-lg border-2 border-dashed",
+                    uploadError && "border-destructive",
+                  )}
+                >
+                  {value && isImage ? (
+                    <Image
+                      src={value}
+                      alt="Preview"
+                      width={48}
+                      height={48}
+                      className="rounded-md object-contain"
+                    />
+                  ) : (
+                    <Upload className="h-6 w-6 text-muted-foreground" />
+                  )}
+                </div>
+                {/* A refused file takes the hint's place, so nothing moves. */}
+                {uploadError ? (
+                  <p
+                    role="alert"
+                    className="text-center text-sm font-medium text-destructive"
+                  >
+                    {uploadError}
+                  </p>
                 ) : (
-                  <Upload className="h-6 w-6 text-muted-foreground" />
+                  <p className="text-sm text-muted-foreground text-center">
+                    PNG, JPG, SVG or GIF. Max 512 KB.
+                  </p>
                 )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  Choose image
+                </Button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    // Reset input so same file can be selected again
+                    event.target.value = "";
+                    handleFileUpload(file);
+                  }}
+                />
               </div>
-              <p className="text-sm text-muted-foreground text-center">
-                PNG, JPG, SVG or GIF. Max 512 KB.
-              </p>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => fileInputRef.current?.click()}
-              >
-                Choose image
-              </Button>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={handleFileUpload}
-              />
-            </div>
+            </FileDropZone>
           </TabsContent>
         </Tabs>
       </PopoverContent>

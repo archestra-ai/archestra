@@ -824,9 +824,8 @@ describe("MCP Gateway (stateless mode)", () => {
     });
     await makeAgentTool(agent.id, excludedTool.id);
 
-    const { agentToolExclusionsService } = await import(
-      "@/services/agent-tool-exclusions"
-    );
+    const { agentToolExclusionsService } =
+      await import("@/services/agent-tool-exclusions");
     await agentToolExclusionsService.replaceExclusions({
       agentId: agent.id,
       organizationId: org.id,
@@ -878,9 +877,8 @@ describe("MCP Gateway (stateless mode)", () => {
       throw new Error("Expected seeded load_skill tool");
     }
 
-    const { agentToolExclusionsService } = await import(
-      "@/services/agent-tool-exclusions"
-    );
+    const { agentToolExclusionsService } =
+      await import("@/services/agent-tool-exclusions");
     await agentToolExclusionsService.replaceExclusions({
       agentId: agent.id,
       organizationId: org.id,

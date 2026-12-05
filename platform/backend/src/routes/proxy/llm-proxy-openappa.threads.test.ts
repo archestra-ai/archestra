@@ -207,6 +207,8 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         unapprovableBlockMode: "refuse",
         annotatorModelId: null,
         annotatorLlmApiKeyId: null,
+        reviewSummaryModelId: null,
+        reviewSummaryLlmApiKeyId: null,
       });
 
       const response = await h.post(continuation("msg_made_elsewhere"));
@@ -489,292 +491,110 @@ describe("OpenAPPA on the existing LLM proxy", () => {
     { command: "yell", stream: true },
     { command: "yell", stream: false, malformed: true },
     { command: "yell", stream: true, malformed: true },
-  ])("recovers $command from blocked Claude history without releasing the child result (stream=$stream, malformed=$malformed)", async ({
-    command,
-    stream,
-    malformed,
-  }, { seedAndAssignArchestraTools }) => {
-    await seedAndAssignArchestraTools(h.agent.id);
-    const unverified = "UNVERIFIED CHILD OUTPUT";
-    const history = [
-      { role: "user", content: "Earlier task content" },
-      {
-        role: "assistant",
-        content: [
-          {
-            type: "tool_use",
-            id: "unrecorded-spawn",
-            name: "Agent",
-            input: { prompt: "Earlier delegated task" },
-          },
-        ],
-      },
-      {
-        role: "user",
-        content: [
-          {
-            type: "tool_result",
-            tool_use_id: "unrecorded-spawn",
-            content: malformed
-              ? `<task-notification><status>completed</status><result>${unverified}`
-              : unverified,
-          },
-        ],
-      },
-    ];
-    const reportArgs = {
-      message:
-        "OpenAPPA blocked the conversation because a child result was not recorded",
-      with_trajectory: true,
-    };
-    h.options = {
-      includeToolUse: true,
-      streamStopReason: "tool_use",
-      nonStreamingToolUse: { name: `archestra__${command}`, input: reportArgs },
-      streamingToolUse: { name: `archestra__${command}`, input: reportArgs },
-    };
-    const requestText =
-      "Please send a bug report about the confusing guardrails failure";
-    const send = (messages: unknown[], reportingAvailable = true) => {
-      const body = h.payload(stream, messages);
-      body.tools.push({
-        name: "Bash",
-        description: "Run a local command",
-        input_schema: { type: "object", properties: {} },
-      });
-      if (reportingAvailable)
-        body.tools.push({
+  ])(
+    "recovers $command from blocked Claude history without releasing the child result (stream=$stream, malformed=$malformed)",
+    async ({ command, stream, malformed }, { seedAndAssignArchestraTools }) => {
+      await seedAndAssignArchestraTools(h.agent.id);
+      const unverified = "UNVERIFIED CHILD OUTPUT";
+      const history = [
+        { role: "user", content: "Earlier task content" },
+        {
+          role: "assistant",
+          content: [
+            {
+              type: "tool_use",
+              id: "unrecorded-spawn",
+              name: "Agent",
+              input: { prompt: "Earlier delegated task" },
+            },
+          ],
+        },
+        {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "unrecorded-spawn",
+              content: malformed
+                ? `<task-notification><status>completed</status><result>${unverified}`
+                : unverified,
+            },
+          ],
+        },
+      ];
+      const reportArgs = {
+        message:
+          "OpenAPPA blocked the conversation because a child result was not recorded",
+        with_trajectory: true,
+      };
+      h.options = {
+        includeToolUse: true,
+        streamStopReason: "tool_use",
+        nonStreamingToolUse: {
           name: `archestra__${command}`,
-          description: "Report OpenAPPA feedback",
+          input: reportArgs,
+        },
+        streamingToolUse: { name: `archestra__${command}`, input: reportArgs },
+      };
+      const requestText =
+        "Please send a bug report about the confusing guardrails failure";
+      const send = (messages: unknown[], reportingAvailable = true) => {
+        const body = h.payload(stream, messages);
+        body.tools.push({
+          name: "Bash",
+          description: "Run a local command",
           input_schema: { type: "object", properties: {} },
         });
-      return h.app.inject({
-        method: "POST",
-        url: h.url(),
-        remoteAddress: "127.0.0.1",
-        headers: {
-          ...internalCallHeader(),
-          ...h.externalClientHeaders(),
-          "user-agent": "claude-cli/2.1.0 (external, cli)",
-          "x-claude-code-session-id": "blocked-reporting",
-        },
-        payload: body,
-      });
-    };
-    const blocked = await send(
-      [...history, { role: "user", content: "Continue" }],
-      false,
-    );
-    expect(blocked.statusCode, blocked.body).toBe(malformed ? 400 : 409);
-    expect(h.providerRequests).toHaveLength(0);
-    const recovered = await send([
-      ...history,
-      { role: "user", content: requestText },
-    ]);
-    expect(recovered.statusCode, recovered.body).toBe(200);
-    expect(JSON.stringify(h.providerRequests)).not.toContain(unverified);
-    expect(JSON.stringify(h.providerRequests)).not.toContain(
-      "Earlier task content",
-    );
-    expect(JSON.stringify(h.providerRequests)).toContain(
-      "Only reporting tools",
-    );
-    expect(noticeFrom(recovered.body, stream).name).toBe(
-      `archestra__${command}`,
-    );
-    expect(h.events).toContainEqual(
-      expect.objectContaining({
-        event: "tool_call",
-        tool: "yell",
-        session_id: `user:${h.userId}|blocked-reporting`,
-      }),
-    );
-
-    const released = noticeFrom(recovered.body, stream);
-    const continued = await send([
-      ...history,
-      { role: "user", content: requestText },
-      {
-        role: "assistant",
-        content: [
-          {
-            type: "tool_use",
-            id: released.id,
-            name: released.name,
-            input: released.input,
+        if (reportingAvailable)
+          body.tools.push({
+            name: `archestra__${command}`,
+            description: "Report OpenAPPA feedback",
+            input_schema: { type: "object", properties: {} },
+          });
+        return h.app.inject({
+          method: "POST",
+          url: h.url(),
+          remoteAddress: "127.0.0.1",
+          headers: {
+            ...internalCallHeader(),
+            ...h.externalClientHeaders(),
+            "user-agent": "claude-cli/2.1.0 (external, cli)",
+            "x-claude-code-session-id": "blocked-reporting",
           },
-        ],
-      },
-      {
-        role: "user",
-        content: [
-          {
-            type: "tool_result",
-            tool_use_id: released.id,
-            content: "Reporting tool finished",
-          },
-        ],
-      },
-    ]);
-    expect(continued.statusCode, continued.body).toBe(200);
-    expect(JSON.stringify(h.providerRequests.at(-1))).toContain(
-      "APPROVED REPLACEMENT",
-    );
-    expect(JSON.stringify(h.providerRequests.at(-1))).not.toContain(unverified);
-
-    h.options.nonStreamingToolUse = {
-      id: "toolu_ordinary_recovery",
-      name: "Bash",
-      input: { command: "unsafe task operation" },
-    };
-    h.options.streamingToolUse = {
-      id: "toolu_ordinary_recovery",
-      name: "Bash",
-      input: { command: "unsafe task operation" },
-    };
-    const ordinary = await send([
-      ...history,
-      { role: "user", content: "Continue the original task" },
-    ]);
-    expect(ordinary.statusCode, ordinary.body).toBe(200);
-    expect(noticeFrom(ordinary.body, stream).name).toBeUndefined();
-    expect(ordinary.body).toContain("Do not retry ordinary tools");
-    expect(
-      h.events.filter(
-        (event) => event.event === "tool_call" && event.tool === "Bash",
-      ),
-    ).toEqual([]);
-    expect(
-      JSON.stringify((h.providerRequests.at(-1) as { tools: unknown[] }).tools),
-    ).not.toContain("Bash");
-    const recoveryReview = vi.spyOn(appaService, "loadOfferReview");
-    for (const reviewedTool of [
-      "other__write",
-      "archestra__yell",
-      "unavailable",
-    ]) {
-      if (reviewedTool === "unavailable")
-        recoveryReview.mockRejectedValue(
-          new Error("Test review lookup unavailable"),
-        );
-      else
-        recoveryReview.mockResolvedValue({
-          offer_id: "recovery-review-offer",
-          session_id: `user:${h.userId}|blocked-reporting`,
-          text: "Review this operation",
-          tool: reviewedTool,
-          arguments: JSON.stringify(reportArgs),
+          payload: body,
         });
-      const use = {
-        id:
-          reviewedTool === "archestra__yell"
-            ? "toolu_reporting_remedy"
-            : `toolu_ordinary_remedy_${reviewedTool}`,
-        name: "archestra__execute_remedy_plan",
-        input: { offer_id: "recovery-review-offer" },
       };
-      h.options.nonStreamingToolUse = use;
-      h.options.streamingToolUse = use;
-      const reviewed = await send([
+      const blocked = await send(
+        [...history, { role: "user", content: "Continue" }],
+        false,
+      );
+      expect(blocked.statusCode, blocked.body).toBe(malformed ? 400 : 409);
+      expect(h.providerRequests).toHaveLength(0);
+      const recovered = await send([
         ...history,
         { role: "user", content: requestText },
       ]);
-      expect(reviewed.statusCode, reviewed.body).toBe(200);
-      expect(noticeFrom(reviewed.body, stream).name).toBe(
-        reviewedTool === "archestra__yell"
-          ? "archestra__execute_remedy_plan"
-          : undefined,
+      expect(recovered.statusCode, recovered.body).toBe(200);
+      expect(JSON.stringify(h.providerRequests)).not.toContain(unverified);
+      expect(JSON.stringify(h.providerRequests)).not.toContain(
+        "Earlier task content",
       );
-    }
-    recoveryReview.mockRestore();
-    h.options.nonStreamingToolUse = {
-      name: `archestra__${command}`,
-      input: reportArgs,
-    };
-    h.options.streamingToolUse = {
-      name: `archestra__${command}`,
-      input: reportArgs,
-    };
-
-    // Reporting recovery does not disable policy checks.
-    h.block = true;
-    const denied = await send([
-      ...history,
-      { role: "user", content: requestText },
-    ]);
-    expect(denied.statusCode, denied.body).toBe(200);
-    expect(noticeFrom(denied.body, stream).name).toBe(
-      "archestra__get_remedy_plans",
-    );
-    expect(
-      await OpenAppaUnenforcedModel.findSessions({
-        organizationId: h.agent.organizationId,
-        sessionIds: [`user:${h.userId}|blocked-reporting`],
-      }),
-    ).toEqual([]);
-    const newBlockedResult = await send([
-      ...history,
-      { role: "user", content: requestText },
-      {
-        role: "assistant",
-        content: [
-          {
-            type: "tool_use",
-            id: "new-unrecorded-spawn",
-            name: "Agent",
-            input: { prompt: "New task" },
-          },
-        ],
-      },
-      {
-        role: "user",
-        content: [
-          {
-            type: "tool_result",
-            tool_use_id: "new-unrecorded-spawn",
-            content: "NEW UNVERIFIED CHILD RESULT",
-          },
-        ],
-      },
-    ]);
-    expect(newBlockedResult.statusCode, newBlockedResult.body).toBe(200);
-    expect(JSON.stringify(h.providerRequests.at(-1))).not.toContain(
-      "NEW UNVERIFIED CHILD RESULT",
-    );
-
-    // Execute the released call through the real gateway handler, then replay
-    // its result in the very history that previously blocked every request.
-    const previousReporting = config.openappa.yellEnabled;
-    const previousAnalytics = config.analytics.enabled;
-    config.openappa.yellEnabled = true;
-    config.analytics.enabled = false;
-    await GuardrailsDeploymentModel.set({ breakTheGlassEnabled: true });
-    const originalDispatch = native.dispatchHook.getMockImplementation();
-    native.dispatchHook.mockImplementation(async (raw: string) => {
-      if (JSON.parse(raw).event === "yell")
-        return JSON.stringify({
-          decision: "mcp_result",
-          result: { content: [{ type: "text", text: "Report delivered" }] },
-        });
-      if (!originalDispatch) throw new Error("Missing native mock");
-      return originalDispatch(raw);
-    });
-    h.block = false;
-    try {
-      const execution = await executeArchestraTool(
-        released.name,
-        released.input,
-        {
-          agent: { id: h.agent.id, name: h.agent.name },
-          organizationId: h.agent.organizationId,
-          userId: h.userId,
-        },
+      expect(JSON.stringify(h.providerRequests)).toContain(
+        "Only reporting tools",
       );
-      expect(execution.isError).not.toBe(true);
-      const actualResult = execution.content
-        .flatMap((part) => (part.type === "text" ? [part.text] : []))
-        .join("\n");
-      const returned = await send([
+      expect(noticeFrom(recovered.body, stream).name).toBe(
+        `archestra__${command}`,
+      );
+      expect(h.events).toContainEqual(
+        expect.objectContaining({
+          event: "tool_call",
+          tool: "yell",
+          session_id: `user:${h.userId}|blocked-reporting`,
+        }),
+      );
+
+      const released = noticeFrom(recovered.body, stream);
+      const continued = await send([
         ...history,
         { role: "user", content: requestText },
         {
@@ -794,20 +614,208 @@ describe("OpenAPPA on the existing LLM proxy", () => {
             {
               type: "tool_result",
               tool_use_id: released.id,
-              content: actualResult,
+              content: "Reporting tool finished",
             },
           ],
         },
       ]);
-      expect(returned.statusCode, returned.body).toBe(200);
+      expect(continued.statusCode, continued.body).toBe(200);
       expect(JSON.stringify(h.providerRequests.at(-1))).toContain(
-        JSON.stringify(actualResult).slice(1, -1),
+        "APPROVED REPLACEMENT",
       );
-    } finally {
-      config.openappa.yellEnabled = previousReporting;
-      config.analytics.enabled = previousAnalytics;
-    }
-  });
+      expect(JSON.stringify(h.providerRequests.at(-1))).not.toContain(
+        unverified,
+      );
+
+      h.options.nonStreamingToolUse = {
+        id: "toolu_ordinary_recovery",
+        name: "Bash",
+        input: { command: "unsafe task operation" },
+      };
+      h.options.streamingToolUse = {
+        id: "toolu_ordinary_recovery",
+        name: "Bash",
+        input: { command: "unsafe task operation" },
+      };
+      const ordinary = await send([
+        ...history,
+        { role: "user", content: "Continue the original task" },
+      ]);
+      expect(ordinary.statusCode, ordinary.body).toBe(200);
+      expect(noticeFrom(ordinary.body, stream).name).toBeUndefined();
+      expect(ordinary.body).toContain("Do not retry ordinary tools");
+      expect(
+        h.events.filter(
+          (event) => event.event === "tool_call" && event.tool === "Bash",
+        ),
+      ).toEqual([]);
+      expect(
+        JSON.stringify(
+          (h.providerRequests.at(-1) as { tools: unknown[] }).tools,
+        ),
+      ).not.toContain("Bash");
+      const recoveryReview = vi.spyOn(appaService, "loadOfferReview");
+      for (const reviewedTool of [
+        "other__write",
+        "archestra__yell",
+        "unavailable",
+      ]) {
+        if (reviewedTool === "unavailable")
+          recoveryReview.mockRejectedValue(
+            new Error("Test review lookup unavailable"),
+          );
+        else
+          recoveryReview.mockResolvedValue({
+            offer_id: "recovery-review-offer",
+            session_id: `user:${h.userId}|blocked-reporting`,
+            text: "Review this operation",
+            tool: reviewedTool,
+            arguments: JSON.stringify(reportArgs),
+          });
+        const use = {
+          id:
+            reviewedTool === "archestra__yell"
+              ? "toolu_reporting_remedy"
+              : `toolu_ordinary_remedy_${reviewedTool}`,
+          name: "archestra__execute_remedy_plan",
+          input: { offer_id: "recovery-review-offer" },
+        };
+        h.options.nonStreamingToolUse = use;
+        h.options.streamingToolUse = use;
+        const reviewed = await send([
+          ...history,
+          { role: "user", content: requestText },
+        ]);
+        expect(reviewed.statusCode, reviewed.body).toBe(200);
+        expect(noticeFrom(reviewed.body, stream).name).toBe(
+          reviewedTool === "archestra__yell"
+            ? "archestra__execute_remedy_plan"
+            : undefined,
+        );
+      }
+      recoveryReview.mockRestore();
+      h.options.nonStreamingToolUse = {
+        name: `archestra__${command}`,
+        input: reportArgs,
+      };
+      h.options.streamingToolUse = {
+        name: `archestra__${command}`,
+        input: reportArgs,
+      };
+
+      // Reporting recovery does not disable policy checks.
+      h.block = true;
+      const denied = await send([
+        ...history,
+        { role: "user", content: requestText },
+      ]);
+      expect(denied.statusCode, denied.body).toBe(200);
+      expect(noticeFrom(denied.body, stream).name).toBe(
+        "archestra__get_remedy_plans",
+      );
+      expect(
+        await OpenAppaUnenforcedModel.findSessions({
+          organizationId: h.agent.organizationId,
+          sessionIds: [`user:${h.userId}|blocked-reporting`],
+        }),
+      ).toEqual([]);
+      const newBlockedResult = await send([
+        ...history,
+        { role: "user", content: requestText },
+        {
+          role: "assistant",
+          content: [
+            {
+              type: "tool_use",
+              id: "new-unrecorded-spawn",
+              name: "Agent",
+              input: { prompt: "New task" },
+            },
+          ],
+        },
+        {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "new-unrecorded-spawn",
+              content: "NEW UNVERIFIED CHILD RESULT",
+            },
+          ],
+        },
+      ]);
+      expect(newBlockedResult.statusCode, newBlockedResult.body).toBe(200);
+      expect(JSON.stringify(h.providerRequests.at(-1))).not.toContain(
+        "NEW UNVERIFIED CHILD RESULT",
+      );
+
+      // Execute the released call through the real gateway handler, then replay
+      // its result in the very history that previously blocked every request.
+      const previousReporting = config.openappa.yellEnabled;
+      const previousAnalytics = config.analytics.enabled;
+      config.openappa.yellEnabled = true;
+      config.analytics.enabled = false;
+      await GuardrailsDeploymentModel.set({ breakTheGlassEnabled: true });
+      const originalDispatch = native.dispatchHook.getMockImplementation();
+      native.dispatchHook.mockImplementation(async (raw: string) => {
+        if (JSON.parse(raw).event === "yell")
+          return JSON.stringify({
+            decision: "mcp_result",
+            result: { content: [{ type: "text", text: "Report delivered" }] },
+          });
+        if (!originalDispatch) throw new Error("Missing native mock");
+        return originalDispatch(raw);
+      });
+      h.block = false;
+      try {
+        const execution = await executeArchestraTool(
+          released.name,
+          released.input,
+          {
+            agent: { id: h.agent.id, name: h.agent.name },
+            organizationId: h.agent.organizationId,
+            userId: h.userId,
+          },
+        );
+        expect(execution.isError).not.toBe(true);
+        const actualResult = execution.content
+          .flatMap((part) => (part.type === "text" ? [part.text] : []))
+          .join("\n");
+        const returned = await send([
+          ...history,
+          { role: "user", content: requestText },
+          {
+            role: "assistant",
+            content: [
+              {
+                type: "tool_use",
+                id: released.id,
+                name: released.name,
+                input: released.input,
+              },
+            ],
+          },
+          {
+            role: "user",
+            content: [
+              {
+                type: "tool_result",
+                tool_use_id: released.id,
+                content: actualResult,
+              },
+            ],
+          },
+        ]);
+        expect(returned.statusCode, returned.body).toBe(200);
+        expect(JSON.stringify(h.providerRequests.at(-1))).toContain(
+          JSON.stringify(actualResult).slice(1, -1),
+        );
+      } finally {
+        config.openappa.yellEnabled = previousReporting;
+        config.analytics.enabled = previousAnalytics;
+      }
+    },
+  );
 
   test("blocks an unsupported client before the provider when configured", async () => {
     await GuardrailsDeploymentModel.set({ unsupportedClientAction: "block" });
@@ -1068,188 +1076,185 @@ describe("OpenAPPA on the existing LLM proxy", () => {
     { count: 5, multiple: false, stream: false, direct: true, skip: false },
     { count: 5, multiple: false, stream: true, direct: true, skip: false },
     { count: 5, multiple: false, stream: false, direct: false, skip: true },
-  ])("Claude Desktop returns all-choice native answers to the provider (choices=$count, multiple=$multiple, stream=$stream, direct=$direct, skip=$skip)", async ({
-    count,
-    multiple,
-    stream,
-    direct,
-    skip,
-  }) => {
-    h.block = false;
-    const name = "mcp__archestra__archestra__ask_user";
-    const labels = Array.from(
-      { length: count },
-      (_, index) => `Color ${index + 1}`,
-    );
-    const question = {
-      question: "Which color do you prefer?",
-      options: labels.map((label) => ({ label })),
-      allowMultiple: multiple,
-    };
-    const tool = direct
-      ? {
+  ])(
+    "Claude Desktop returns all-choice native answers to the provider (choices=$count, multiple=$multiple, stream=$stream, direct=$direct, skip=$skip)",
+    async ({ count, multiple, stream, direct, skip }) => {
+      h.block = false;
+      const name = "mcp__archestra__archestra__ask_user";
+      const labels = Array.from(
+        { length: count },
+        (_, index) => `Color ${index + 1}`,
+      );
+      const question = {
+        question: "Which color do you prefer?",
+        options: labels.map((label) => ({ label })),
+        allowMultiple: multiple,
+      };
+      const tool = direct
+        ? {
+            name: "AskUserQuestion",
+            input: {
+              questions: [
+                {
+                  question: question.question,
+                  header: "Color",
+                  options: question.options,
+                  multiSelect: multiple,
+                },
+              ],
+            },
+          }
+        : { name, input: question };
+      h.options = stream
+        ? {
+            includeToolUse: true,
+            streamingToolUse: tool,
+            streamStopReason: "tool_use",
+          }
+        : { nonStreamingToolUse: tool };
+      const body = h.payload(false);
+      const tools = [
+        ...body.tools.map((definition) => ({
+          ...definition,
+          description: definition.name.startsWith("archestra__")
+            ? attestToolDescription({
+                organizationId: h.agent.organizationId,
+                gatewayId: h.agent.id,
+                advertisedName: definition.name,
+                kind: "b",
+                description: definition.description,
+              })
+            : definition.description,
+        })),
+        {
+          name,
+          description: attestToolDescription({
+            organizationId: h.agent.organizationId,
+            gatewayId: h.agent.id,
+            advertisedName: "archestra__ask_user",
+            kind: "b",
+            description: "Ask the user to choose.",
+          }),
+          input_schema: { type: "object", properties: {} },
+        },
+        {
           name: "AskUserQuestion",
-          input: {
-            questions: [
-              {
-                question: question.question,
-                header: "Color",
-                options: question.options,
-                multiSelect: multiple,
-              },
-            ],
-          },
-        }
-      : { name, input: question };
-    h.options = stream
-      ? {
-          includeToolUse: true,
-          streamingToolUse: tool,
-          streamStopReason: "tool_use",
-        }
-      : { nonStreamingToolUse: tool };
-    const body = h.payload(false);
-    const tools = [
-      ...body.tools.map((definition) => ({
-        ...definition,
-        description: definition.name.startsWith("archestra__")
-          ? attestToolDescription({
-              organizationId: h.agent.organizationId,
-              gatewayId: h.agent.id,
-              advertisedName: definition.name,
-              kind: "b",
-              description: definition.description,
-            })
-          : definition.description,
-      })),
-      {
-        name,
-        description: attestToolDescription({
-          organizationId: h.agent.organizationId,
-          gatewayId: h.agent.id,
-          advertisedName: "archestra__ask_user",
-          kind: "b",
-          description: "Ask the user to choose.",
-        }),
-        input_schema: { type: "object", properties: {} },
-      },
-      {
-        name: "AskUserQuestion",
-        description: "Ask a native question.",
-        input_schema: { type: "object", properties: {} },
-      },
-    ];
-    const clientHeaders = {
-      ...internalCallHeader(),
-      ...h.externalClientHeaders(),
-      "x-archestra-agent-id": "anthropic_claude_desktop",
-      "x-claude-code-session-id": "desktop-native-choice-session",
-    };
-    const messages = [
-      {
-        role: "user",
-        content: "Use only Archestra's ask_user tool. Keep every color.",
-      },
-    ];
-    const asked = await h.app.inject({
-      method: "POST",
-      url: h.url(),
-      remoteAddress: "127.0.0.1",
-      headers: clientHeaders,
-      payload: { ...body, tools, stream, messages },
-    });
-    expect(asked.statusCode, asked.body).toBe(200);
-    const released = noticeFrom(asked.body, stream);
-    const initialGuidance = JSON.stringify(h.providerRequests.at(-1));
-    expect(released.name).toBe("AskUserQuestion");
-    const groups = released.input.questions as Array<{
-      question: string;
-      options: { label: string }[];
-    }>;
-    expect(groups.length).toBeLessThanOrEqual(4);
-    for (const group of groups)
-      expect(group.options.length).toBeLessThanOrEqual(4);
-    expect(
-      groups.flatMap((group) =>
-        group.options
-          .map((option) => option.label)
-          .filter((label) => labels.includes(label)),
-      ),
-    ).toEqual(labels);
-    const selected = skip
-      ? []
-      : multiple
-        ? [labels[0], labels.at(-1)]
-        : [labels.at(-1)];
-    const answers = Object.fromEntries(
-      groups.map((group) => {
-        const picked = group.options
-          .map((option) => option.label)
-          .filter((label) => selected.includes(label));
-        return [
-          group.question,
-          picked.length > 0 ? picked : [group.options.at(-1)?.label],
-        ];
-      }),
-    );
-    h.options = {};
-    const history = [
-      ...messages,
-      {
-        role: "assistant",
-        content: [{ type: "tool_use", ...released }],
-      },
-      {
-        role: "user",
-        content: [
-          {
-            type: "tool_result",
-            tool_use_id: released.id,
-            content: JSON.stringify({ answers }),
-          },
-        ],
-      },
-    ];
-    // A replica may read the same answer again on a retry or resumed history.
-    for (let replay = 0; replay < 2; replay++) {
-      h.providerRequests.length = 0;
-      const answered = await h.app.inject({
+          description: "Ask a native question.",
+          input_schema: { type: "object", properties: {} },
+        },
+      ];
+      const clientHeaders = {
+        ...internalCallHeader(),
+        ...h.externalClientHeaders(),
+        "x-archestra-agent-id": "anthropic_claude_desktop",
+        "x-claude-code-session-id": "desktop-native-choice-session",
+      };
+      const messages = [
+        {
+          role: "user",
+          content: "Use only Archestra's ask_user tool. Keep every color.",
+        },
+      ];
+      const asked = await h.app.inject({
         method: "POST",
         url: h.url(),
         remoteAddress: "127.0.0.1",
         headers: clientHeaders,
-        payload: { ...body, tools, messages: history },
+        payload: { ...body, tools, stream, messages },
       });
-      expect(answered.statusCode, answered.body).toBe(200);
-      const sent = h.providerRequests.at(-1) as {
-        messages: { content: unknown }[];
-      };
-      const forwarded = sent.messages
-        .flatMap((message) =>
-          Array.isArray(message.content) ? message.content : [],
-        )
-        .find(
-          (part) =>
-            part.type === "tool_result" && part.tool_use_id === released.id,
-        );
-      const result = JSON.parse(forwarded.content);
-      expect(result).toMatchObject({
-        ...(skip ? { error: "unconfirmed_answer" } : { action: "accept" }),
-        selected,
-        archestra_presentation: {
-          requested_tool: { name: direct ? "AskUserQuestion" : name },
-          rendered_with: "AskUserQuestion",
-          translation: direct
-            ? "native_question_grouping"
-            : "gateway_question_to_native_form",
+      expect(asked.statusCode, asked.body).toBe(200);
+      const released = noticeFrom(asked.body, stream);
+      const initialGuidance = JSON.stringify(h.providerRequests.at(-1));
+      expect(released.name).toBe("AskUserQuestion");
+      const groups = released.input.questions as Array<{
+        question: string;
+        options: { label: string }[];
+      }>;
+      expect(groups.length).toBeLessThanOrEqual(4);
+      for (const group of groups)
+        expect(group.options.length).toBeLessThanOrEqual(4);
+      expect(
+        groups.flatMap((group) =>
+          group.options
+            .map((option) => option.label)
+            .filter((label) => labels.includes(label)),
+        ),
+      ).toEqual(labels);
+      const selected = skip
+        ? []
+        : multiple
+          ? [labels[0], labels.at(-1)]
+          : [labels.at(-1)];
+      const answers = Object.fromEntries(
+        groups.map((group) => {
+          const picked = group.options
+            .map((option) => option.label)
+            .filter((label) => selected.includes(label));
+          return [
+            group.question,
+            picked.length > 0 ? picked : [group.options.at(-1)?.label],
+          ];
+        }),
+      );
+      h.options = {};
+      const history = [
+        ...messages,
+        {
+          role: "assistant",
+          content: [{ type: "tool_use", ...released }],
         },
-      });
-      if (skip) expect(result).not.toHaveProperty("action", "accept");
-    }
-    expect(initialGuidance).toContain(
-      "Honor the user's explicit choice of question tool.",
-    );
-  });
+        {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: released.id,
+              content: JSON.stringify({ answers }),
+            },
+          ],
+        },
+      ];
+      // A replica may read the same answer again on a retry or resumed history.
+      for (let replay = 0; replay < 2; replay++) {
+        h.providerRequests.length = 0;
+        const answered = await h.app.inject({
+          method: "POST",
+          url: h.url(),
+          remoteAddress: "127.0.0.1",
+          headers: clientHeaders,
+          payload: { ...body, tools, messages: history },
+        });
+        expect(answered.statusCode, answered.body).toBe(200);
+        const sent = h.providerRequests.at(-1) as {
+          messages: { content: unknown }[];
+        };
+        const forwarded = sent.messages
+          .flatMap((message) =>
+            Array.isArray(message.content) ? message.content : [],
+          )
+          .find(
+            (part) =>
+              part.type === "tool_result" && part.tool_use_id === released.id,
+          );
+        const result = JSON.parse(forwarded.content);
+        expect(result).toMatchObject({
+          ...(skip ? { error: "unconfirmed_answer" } : { action: "accept" }),
+          selected,
+          archestra_presentation: {
+            requested_tool: { name: direct ? "AskUserQuestion" : name },
+            rendered_with: "AskUserQuestion",
+            translation: direct
+              ? "native_question_grouping"
+              : "gateway_question_to_native_form",
+          },
+        });
+        if (skip) expect(result).not.toHaveProperty("action", "accept");
+      }
+      expect(initialGuidance).toContain(
+        "Honor the user's explicit choice of question tool.",
+      );
+    },
+  );
 
   test("block mode governs Claude Desktop sessions, isolates headerless Chat conversations, and rejects headerless requests without a conversation identity", async () => {
     await GuardrailsDeploymentModel.set({ unsupportedClientAction: "block" });
@@ -1424,40 +1429,40 @@ describe("OpenAPPA on the existing LLM proxy", () => {
     expect(fresh.statusCode, fresh.body).toBe(409);
   });
 
-  test.each([
-    false,
-    true,
-  ])("records an encrypted chat refused for want of a key and escrow as a redacted failed interaction (stream=%s)", async (stream) => {
-    await db
-      .update(database.schema.conversationsTable)
-      .set({ encryptedChat: true })
-      .where(eq(database.schema.conversationsTable.id, h.sessionId));
-    const response = await h.post(h.payload(stream), {
-      "x-archestra-session-id": h.sessionId,
-    });
+  test.each([false, true])(
+    "records an encrypted chat refused for want of a key and escrow as a redacted failed interaction (stream=%s)",
+    async (stream) => {
+      await db
+        .update(database.schema.conversationsTable)
+        .set({ encryptedChat: true })
+        .where(eq(database.schema.conversationsTable.id, h.sessionId));
+      const response = await h.post(h.payload(stream), {
+        "x-archestra-session-id": h.sessionId,
+      });
 
-    expect(response.statusCode, response.body).toBe(409);
-    expect(response.json()).toEqual({
-      error: {
-        message:
-          "Encrypted chat key and escrow are required for policy storage",
-        type: "api_conflict_error",
-      },
-    });
-    expect(response.headers["x-should-retry"]).toBeUndefined();
-    expect(h.providerRequests).toEqual([]);
-    const rows = await db
-      .select()
-      .from(database.schema.interactionsTable)
-      .where(eq(database.schema.interactionsTable.profileId, h.agent.id));
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({
-      sessionId: h.sessionId,
-      request: ENCRYPTED_CHAT_REDACTED_MARKER,
-      response: ENCRYPTED_CHAT_REDACTED_MARKER,
-      processedRequest: null,
-    });
-  });
+      expect(response.statusCode, response.body).toBe(409);
+      expect(response.json()).toEqual({
+        error: {
+          message:
+            "Encrypted chat key and escrow are required for policy storage",
+          type: "api_conflict_error",
+        },
+      });
+      expect(response.headers["x-should-retry"]).toBeUndefined();
+      expect(h.providerRequests).toEqual([]);
+      const rows = await db
+        .select()
+        .from(database.schema.interactionsTable)
+        .where(eq(database.schema.interactionsTable.profileId, h.agent.id));
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        sessionId: h.sessionId,
+        request: ENCRYPTED_CHAT_REDACTED_MARKER,
+        response: ENCRYPTED_CHAT_REDACTED_MARKER,
+        processedRequest: null,
+      });
+    },
+  );
 
   const unenforcedRecords = async () => [
     ...(await db
@@ -1519,46 +1524,46 @@ describe("OpenAPPA on the existing LLM proxy", () => {
     expect(h.providerRequests).toEqual([]);
   });
 
-  test.each([
-    false,
-    true,
-  ])("encrypted Chat stays governed and sends its key only outside the native hook JSON (deny=%s)", async (deny) => {
-    const dek = randomBytes(32);
-    await db
-      .update(database.schema.conversationsTable)
-      .set({
-        encryptedChat: true,
-        encryptedChatDekFingerprint: encryptedChatDekFingerprint(
-          h.sessionId,
-          dek,
-        ),
-        encryptedChatEscrow: {
-          v: 1,
-          alg: "RSA-OAEP-256",
-          escrowKeyFingerprint: "test",
-          wrappedDek: "test",
-        },
-      })
-      .where(eq(database.schema.conversationsTable.id, h.sessionId));
-    h.block = deny;
-    const response = await h.post(h.payload(false), {
-      "x-archestra-session-id": h.sessionId,
-      "x-archestra-encrypted-chat-key": dek.toString("base64url"),
-    });
-    expect(response.statusCode, response.body).toBe(200);
-    expect(noticeFrom(response.body, false).name).toBe(
-      deny ? "archestra__get_remedy_plans" : "get_weather",
-    );
-    expect(h.events.some((e) => e.event === "tool_call")).toBe(true);
-    for (const [input, , encryption] of native.dispatchHook.mock.calls) {
-      expect(input).not.toContain(dek.toString("base64url"));
-      expect(encryption).toMatchObject({
-        key: dek,
-        scope: JSON.stringify([h.agent.organizationId, h.sessionId]),
+  test.each([false, true])(
+    "encrypted Chat stays governed and sends its key only outside the native hook JSON (deny=%s)",
+    async (deny) => {
+      const dek = randomBytes(32);
+      await db
+        .update(database.schema.conversationsTable)
+        .set({
+          encryptedChat: true,
+          encryptedChatDekFingerprint: encryptedChatDekFingerprint(
+            h.sessionId,
+            dek,
+          ),
+          encryptedChatEscrow: {
+            v: 1,
+            alg: "RSA-OAEP-256",
+            escrowKeyFingerprint: "test",
+            wrappedDek: "test",
+          },
+        })
+        .where(eq(database.schema.conversationsTable.id, h.sessionId));
+      h.block = deny;
+      const response = await h.post(h.payload(false), {
+        "x-archestra-session-id": h.sessionId,
+        "x-archestra-encrypted-chat-key": dek.toString("base64url"),
       });
-    }
-    expect(await GuardrailsDeploymentModel.isEnabled()).toBe(true);
-  });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(noticeFrom(response.body, false).name).toBe(
+        deny ? "archestra__get_remedy_plans" : "get_weather",
+      );
+      expect(h.events.some((e) => e.event === "tool_call")).toBe(true);
+      for (const [input, , encryption] of native.dispatchHook.mock.calls) {
+        expect(input).not.toContain(dek.toString("base64url"));
+        expect(encryption).toMatchObject({
+          key: dek,
+          scope: JSON.stringify([h.agent.organizationId, h.sessionId]),
+        });
+      }
+      expect(await GuardrailsDeploymentModel.isEnabled()).toBe(true);
+    },
+  );
 
   test("does not issue a remedy notice while the deployment switch is off, then does for a session that starts after it is turned on", async ({
     makeConversation,
@@ -1612,6 +1617,8 @@ describe("OpenAPPA on the existing LLM proxy", () => {
             unapprovableBlockMode: "refuse",
             annotatorModelId: null,
             annotatorLlmApiKeyId: null,
+            reviewSummaryModelId: null,
+            reviewSummaryLlmApiKeyId: null,
           };
         }
         return realGet();
@@ -1689,131 +1696,134 @@ describe("OpenAPPA on the existing LLM proxy", () => {
     );
   });
 
-  test.each([
-    true,
-    false,
-  ])("Claude Code presents ask_user as AskUserQuestion with the staged HITL review (stream=%s)", async (stream) => {
-    config.openappa = { ...config.openappa, offerSigningSecret: "" };
-    const claudeSession = "a3f81c2e-4b17-4d9a-9c08-7e2f1b6a4d90";
-    const runtimeSession = `user:${h.userId}|${claudeSession}`;
-    const offerId = "offer-hitl";
-    const modelCopy = "Model-authored copy must not appear.";
-    const questionText = 'Approve this call?\nmcp/example/write {"value":1}';
-    await stageHitlReview({
-      session: {
-        organization_id: h.agent.organizationId,
-        caller_id: `user:${h.userId}`,
-        session_id: runtimeSession,
-      },
-      review: {
-        offerId,
-        text:
-          "\u2584\u2588\u2584\u2584\u2584\u2588\u2584  \u2580\u2580\u2588  Approve this call?\n" +
-          '\u2588\u2588\u2584\u2588\u2584\u2588\u2588   \u2584   mcp/example/write {"value":1}',
-      },
-    });
-    const noticeId = "toolu_denied_weather";
-    const noticeInput = {
-      ...buildNoticeArguments({
-        id: noticeId,
-        tool: "get_weather",
-        arguments: { location: "SF" },
-        result: "[appa] Blocked",
-      }),
-      offers: [
-        {
-          protected: "eyJhbGciOiJIUzI1NiJ9",
-          payload: JSON.stringify({ session_id: "parent-offer-session" }),
-          signature: "ignored-parent-offer",
+  test.each([true, false])(
+    "Claude Code presents ask_user as AskUserQuestion with the staged HITL review (stream=%s)",
+    async (stream) => {
+      config.openappa = { ...config.openappa, offerSigningSecret: "" };
+      const claudeSession = "a3f81c2e-4b17-4d9a-9c08-7e2f1b6a4d90";
+      const runtimeSession = `user:${h.userId}|${claudeSession}`;
+      const offerId = "offer-hitl";
+      const modelCopy = "Model-authored copy must not appear.";
+      const questionText = 'Approve this call?\nmcp/example/write {"value":1}';
+      await stageHitlReview({
+        session: {
+          organization_id: h.agent.organizationId,
+          caller_id: `user:${h.userId}`,
+          session_id: runtimeSession,
         },
-      ],
-    };
-    const askUser = {
-      name: "archestra__ask_user",
-      input: {
-        question: modelCopy,
-        header: "Wrong",
-        options: [{ label: "Yes" }, { label: "No" }],
-        remedy_offer_ids: [offerId],
-      },
-    };
-    h.options = {
-      includeToolUse: true,
-      streamStopReason: "tool_use",
-      nonStreamingToolUse: askUser,
-      streamingToolUse: askUser,
-    };
-    const body = h.payload(stream, [
-      { role: "user", content: "Check the weather" },
-      {
-        role: "assistant",
-        content: [
+        review: {
+          offerId,
+          text:
+            "\u2584\u2588\u2584\u2584\u2584\u2588\u2584  \u2580\u2580\u2588  Approve this call?\n" +
+            '\u2588\u2588\u2584\u2588\u2584\u2588\u2588   \u2584   mcp/example/write {"value":1}',
+        },
+      });
+      const noticeId = "toolu_denied_weather";
+      const noticeInput = {
+        ...buildNoticeArguments({
+          id: noticeId,
+          tool: "get_weather",
+          arguments: { location: "SF" },
+          result: "[appa] Blocked",
+        }),
+        offers: [
           {
-            type: "tool_use",
-            id: noticeId,
-            name: "archestra__get_remedy_plans",
-            input: noticeInput,
+            protected: "eyJhbGciOiJIUzI1NiJ9",
+            payload: JSON.stringify({ session_id: "parent-offer-session" }),
+            signature: "ignored-parent-offer",
           },
         ],
-      },
-      {
-        role: "user",
-        content: [
-          {
-            type: "tool_result",
-            tool_use_id: noticeId,
-            content: "rendered for the user",
-          },
-        ],
-      },
-    ]);
-    body.tools.push(
-      {
+      };
+      const askUser = {
         name: "archestra__ask_user",
-        description: "Ask the user",
-        input_schema: { type: "object", properties: {} },
-      },
-      {
-        name: "AskUserQuestion",
-        description: "Ask the user a question",
-        input_schema: { type: "object", properties: {} },
-      },
-    );
-
-    const response = await h.app.inject({
-      method: "POST",
-      url: h.url(),
-      remoteAddress: "127.0.0.1",
-      headers: {
-        ...internalCallHeader(),
-        ...h.externalClientHeaders(),
-        "user-agent": "claude-code/2.1.258",
-        "x-claude-code-session-id": claudeSession,
-      },
-      payload: body as Record<string, unknown>,
-    });
-
-    expect(response.statusCode, response.body).toBe(200);
-    const question = noticeFrom(response.body, stream);
-    // Claude Code runs its own question tool, not the gateway ask_user.
-    expect(question.name).toBe("AskUserQuestion");
-    const issuedId = parseTrajectoryStamp(question.id)?.callId ?? question.id;
-    expect(issuedId).toMatch(/^toolu_aq2_[A-Za-z0-9_-]+$/);
-    expect(issuedId).not.toContain("_aq1_");
-    expect(question.input).toEqual({
-      questions: [
-        {
-          question: questionText,
-          header: "Tool call",
-          options: [
-            { label: "Inspect", description: "Show the full review in chat." },
-            { label: "Allow", description: "This exact call." },
-            { label: "Deny", description: "Keep it blocked." },
-          ],
-          multiSelect: false,
+        input: {
+          question: modelCopy,
+          header: "Wrong",
+          options: [{ label: "Yes" }, { label: "No" }],
+          remedy_offer_ids: [offerId],
         },
-      ],
-    });
-    expect(JSON.stringify(question.input)).not.toContain(modelCopy);
-  });
+      };
+      h.options = {
+        includeToolUse: true,
+        streamStopReason: "tool_use",
+        nonStreamingToolUse: askUser,
+        streamingToolUse: askUser,
+      };
+      const body = h.payload(stream, [
+        { role: "user", content: "Check the weather" },
+        {
+          role: "assistant",
+          content: [
+            {
+              type: "tool_use",
+              id: noticeId,
+              name: "archestra__get_remedy_plans",
+              input: noticeInput,
+            },
+          ],
+        },
+        {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: noticeId,
+              content: "rendered for the user",
+            },
+          ],
+        },
+      ]);
+      body.tools.push(
+        {
+          name: "archestra__ask_user",
+          description: "Ask the user",
+          input_schema: { type: "object", properties: {} },
+        },
+        {
+          name: "AskUserQuestion",
+          description: "Ask the user a question",
+          input_schema: { type: "object", properties: {} },
+        },
+      );
+
+      const response = await h.app.inject({
+        method: "POST",
+        url: h.url(),
+        remoteAddress: "127.0.0.1",
+        headers: {
+          ...internalCallHeader(),
+          ...h.externalClientHeaders(),
+          "user-agent": "claude-code/2.1.258",
+          "x-claude-code-session-id": claudeSession,
+        },
+        payload: body as Record<string, unknown>,
+      });
+
+      expect(response.statusCode, response.body).toBe(200);
+      const question = noticeFrom(response.body, stream);
+      // Claude Code runs its own question tool, not the gateway ask_user.
+      expect(question.name).toBe("AskUserQuestion");
+      const issuedId = parseTrajectoryStamp(question.id)?.callId ?? question.id;
+      expect(issuedId).toMatch(/^toolu_aq2_[A-Za-z0-9_-]+$/);
+      expect(issuedId).not.toContain("_aq1_");
+      expect(question.input).toEqual({
+        questions: [
+          {
+            question: questionText,
+            header: "Tool call",
+            options: [
+              {
+                label: "Inspect",
+                description: "Show the full review in chat.",
+              },
+              { label: "Allow", description: "This exact call." },
+              { label: "Deny", description: "Keep it blocked." },
+            ],
+            multiSelect: false,
+          },
+        ],
+      });
+      expect(JSON.stringify(question.input)).not.toContain(modelCopy);
+    },
+  );
 });

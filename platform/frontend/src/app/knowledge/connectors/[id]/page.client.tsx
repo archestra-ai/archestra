@@ -16,7 +16,6 @@ import {
   RotateCcw,
   Square,
 } from "lucide-react";
-import { useSearchParams } from "next/navigation";
 import { Fragment, useCallback, useMemo, useState } from "react";
 import { ErrorBoundary } from "@/app/_parts/error-boundary";
 import { ConnectorDocumentOcrNotice } from "@/app/knowledge/connectors/_parts/connector-document-ocr-notice";
@@ -93,6 +92,7 @@ import {
   useTestConnectorConnection,
   useTriggerPermissionSync,
 } from "@/lib/knowledge/connector.query";
+import { useSearchParams } from "@/lib/navigation";
 import { formatDate } from "@/lib/utils/date-time";
 import { formatCronSchedule } from "@/lib/utils/format-cron";
 

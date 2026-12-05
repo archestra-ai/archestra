@@ -4,9 +4,9 @@ import {
   DEFAULT_RESOURCE_ACCESS_RELATIONS,
   LLM_PROXY_OAUTH_SCOPE,
 } from "@archestra/shared";
-import Link from "next/link";
 import { useState } from "react";
 import { CreateVirtualKeyDialogWithData } from "@/components/create-virtual-key-dialog";
+import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useIdentityProviders } from "@/lib/auth/identity-provider-read.query";

@@ -65,7 +65,7 @@ describe("cost export routes", () => {
     const role = await makeCustomRole(organizationId, {
       permission: {
         costExport: ["read", "create", "update", "delete"],
-        llmCost: ["read"],
+        usage: ["read"],
       },
     });
     user = await makeUser();
@@ -103,7 +103,7 @@ describe("cost export routes", () => {
     makeMember,
     makeCustomRole,
   }) => {
-    // Without llmCost:read the export would ship spend its holder can't see.
+    // Without usage:read the export would ship spend its holder can't see.
     const role = await makeCustomRole(organizationId, {
       permission: { costExport: ["read", "create", "update", "delete"] },
     });
@@ -128,7 +128,7 @@ describe("cost export routes", () => {
     const role = await makeCustomRole(organizationId, {
       permission: {
         organizationSettings: ["read", "update"],
-        llmCost: ["read"],
+        usage: ["read"],
       },
     });
     user = await makeUser();

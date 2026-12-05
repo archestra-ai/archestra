@@ -3,7 +3,7 @@ import { ErrorBoundary } from "@/app/_parts/error-boundary";
 import { LoadingState } from "@/components/loading";
 import SessionDetailPage from "./page.client";
 
-export default function Page({ params }: { params: Promise<{ id: string }> }) {
+export default function Page() {
   return (
     <ErrorBoundary>
       <Suspense
@@ -11,7 +11,7 @@ export default function Page({ params }: { params: Promise<{ id: string }> }) {
           <LoadingState label="Loading session logs…" variant="viewport" />
         }
       >
-        <SessionDetailPage paramsPromise={params} />
+        <SessionDetailPage />
       </Suspense>
     </ErrorBoundary>
   );

@@ -48,7 +48,6 @@ let publicJwk: JWK;
 let issuerRequests: string[];
 let discoveredIssuer: string;
 
-// biome-ignore lint/correctness/useHookAtTopLevel: registers test lifecycle hooks, not a React hook
 useMswServer(
   http.get(`${ISSUER}/.well-known/openid-configuration`, ({ request }) => {
     issuerRequests.push(request.url);
@@ -209,26 +208,26 @@ describe("POST /api/workload-identity/token", () => {
       claims: { ref: "refs/heads/feature" },
       reason: "claim_mismatch:ref",
     },
-  ])("refuses a token whose $name does not match exactly", async ({
-    claims,
-    reason,
-  }) => {
-    const response = await exchange(await oidcToken(claims));
+  ])(
+    "refuses a token whose $name does not match exactly",
+    async ({ claims, reason }) => {
+      const response = await exchange(await oidcToken(claims));
 
-    expect(response.statusCode).toBe(400);
-    expect(response.json()).toEqual({
-      error: "invalid_grant",
-      error_description: UNTRUSTED,
-    });
-    const [row] = await exchangeAuditRows();
-    expect(row).toMatchObject({
-      outcome: "denied",
-      after: {
-        reason: "no_matching_credential",
-        mismatches: [{ federatedCredentialId: credentialId, reason }],
-      },
-    });
-  });
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toEqual({
+        error: "invalid_grant",
+        error_description: UNTRUSTED,
+      });
+      const [row] = await exchangeAuditRows();
+      expect(row).toMatchObject({
+        outcome: "denied",
+        after: {
+          reason: "no_matching_credential",
+          mismatches: [{ federatedCredentialId: credentialId, reason }],
+        },
+      });
+    },
+  );
 
   test.each([
     {

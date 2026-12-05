@@ -15,6 +15,7 @@ order: 2
 | [`list_skills`](#list_skills) | List the Agent Skills available in this organization — one line per skill (name and description). | [`skill:read`](/docs/reference/permissions#skill:read) |
 | [`load_skill`](#load_skill) | Load a specialized Agent Skill — a reusable SKILL.md instruction set. | [`skill:read`](/docs/reference/permissions#skill:read) |
 | [`create_skill`](#create_skill) | Create a new Agent Skill from a SKILL.md manifest. | [`skill:create`](/docs/reference/permissions#skill:create) |
+| [`delete_skill`](#delete_skill) | Delete a skill by its ID. | [`skill:delete`](/docs/reference/permissions#skill:delete) |
 | [`update_skill`](#update_skill) | Update an existing Agent Skill from a SKILL.md manifest. | `update` on the skill (granted per item) |
 | [`edit_skill`](#edit_skill) | Make a targeted edit to an existing Agent Skill without resending the whole SKILL.md. | `update` on the skill (granted per item) |
 
@@ -59,6 +60,17 @@ Required RBAC permission: [`skill:create`](/docs/reference/permissions#skill:cre
 | `files[].path` | `string` | Yes | Resource path, e.g. references/API.md or scripts/run.py |
 | `files[].content` | `string` | Yes | Text content of the file |
 | `files[].encoding` | `"utf8" \| "base64"` | No |  |
+
+
+### delete_skill
+
+Required RBAC permission: [`skill:delete`](/docs/reference/permissions#skill:delete)
+
+#### Input
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `id` | `string` | Yes |  |
 
 
 ### update_skill

@@ -72,10 +72,13 @@ describe("anthropicWorkloadIdentity", () => {
     test.each([
       ["ANTHROPIC_API_KEY", "sk-ant-static"],
       ["ANTHROPIC_AUTH_TOKEN", "auth-token"],
-    ])("shadowed by static SDK credential %s (documented precedence)", (envVar, value) => {
-      vi.stubEnv(envVar, value);
-      expect(anthropicWorkloadIdentity.isEnabled()).toBe(false);
-    });
+    ])(
+      "shadowed by static SDK credential %s (documented precedence)",
+      (envVar, value) => {
+        vi.stubEnv(envVar, value);
+        expect(anthropicWorkloadIdentity.isEnabled()).toBe(false);
+      },
+    );
   });
 
   describe("getAccessToken", () => {

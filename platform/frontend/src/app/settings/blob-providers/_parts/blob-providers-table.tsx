@@ -204,8 +204,6 @@ export function BlobProvidersTable({
                   label: "Delete",
                   permissions: MANAGE,
                   variant: "destructive",
-                  disabled: provider.usedBy.costExports.length > 0,
-                  disabledTooltip: inUseReason(provider.usedBy.costExports),
                   onClick: () => onDelete(provider),
                 },
               ]}
@@ -314,7 +312,7 @@ export function BlobProvidersTable({
           }
           emptyIcon={HardDrive}
           emptyMessage="No blob providers yet"
-          emptyDescription="Connect the bucket or container that features such as scheduled cost exports write files to."
+          emptyDescription="Connect the bucket or container that features such as scheduled cost exports and the log archive write files to."
           hasActiveFilters={hasActiveFilters}
           filteredEmptyMessage="No blob providers match your filters"
           onClearFilters={clearFilters}
@@ -353,20 +351,10 @@ export function BlobProvidersTable({
 const ALL = "all";
 
 /** Why a provider in use can't be deleted, naming what writes to it. */
-function inUseReason(costExports: string[]): string {
-  const one = costExports.length === 1;
-  const shown = costExports.slice(0, 2).map((name) => `"${name}"`);
-  const more = costExports.length - shown.length;
-  const names =
-    more > 0 ? `${shown.join(", ")} and ${more} more` : shown.join(" and ");
-  return one
-    ? `Cost export ${names} writes here. Delete it or move it to another provider first.`
-    : `Cost exports ${names} write here. Delete them or move them to another provider first.`;
-}
 const MANAGE = { organizationSettings: ["update"] } as const;
 const COST_EXPORT_EDIT = {
   costExport: ["create"],
-  llmCost: ["read"],
+  usage: ["read"],
 } as const;
 const PROVIDER_TYPES = Object.keys(
   BLOB_PROVIDER_TYPE_LABELS,

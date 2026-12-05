@@ -32,6 +32,7 @@ import type {
   UsageView,
 } from "@/types";
 import {
+  ApiError,
   extractCommonMessageText,
   extractCommonToolCallArguments,
 } from "@/types";
@@ -89,9 +90,10 @@ type AnthropicToolResultContentBlock =
 // REQUEST ADAPTER
 // =============================================================================
 
-class AnthropicRequestAdapter
-  implements LLMRequestAdapter<AnthropicRequest, AnthropicMessages>
-{
+class AnthropicRequestAdapter implements LLMRequestAdapter<
+  AnthropicRequest,
+  AnthropicMessages
+> {
   private request: AnthropicRequest;
   private modifiedModel: string | null = null;
   private toolResultUpdates: Record<string, string> = {};
@@ -536,15 +538,14 @@ function convertMcpImageBlocksToAnthropic(
 // RESPONSE ADAPTER
 // =============================================================================
 
-class AnthropicResponseAdapter
-  implements LLMResponseAdapter<AnthropicResponse>
-{
+class AnthropicResponseAdapter implements LLMResponseAdapter<AnthropicResponse> {
   private response: AnthropicResponse;
 
   constructor(
     response: AnthropicResponse,
     readonly provider: SupportedProvider = "anthropic",
   ) {
+    assertResponseHasContent(response, provider);
     this.response = response;
   }
 
@@ -673,9 +674,10 @@ class AnthropicResponseAdapter
 // STREAM ADAPTER
 // =============================================================================
 
-class AnthropicStreamAdapter
-  implements LLMStreamAdapter<AnthropicStreamChunk, AnthropicResponse>
-{
+class AnthropicStreamAdapter implements LLMStreamAdapter<
+  AnthropicStreamChunk,
+  AnthropicResponse
+> {
   readonly state: StreamAccumulatorState;
   /** Upstream content-block index → position in `state.toolCalls`. */
   private toolCallByBlockIndex = new Map<number, number>();
@@ -1994,4 +1996,25 @@ function replaceToolUseIds<T>(
     ) as T;
   }
   return value;
+}
+
+/**
+ * An Anthropic-compatible server can answer 200 with an error body and no
+ * `content`. Reading such an answer as a message would throw, so it becomes
+ * a provider error that carries the upstream message when there is one.
+ */
+function assertResponseHasContent(
+  response: AnthropicResponse,
+  provider: SupportedProvider,
+): void {
+  if (Array.isArray(response?.content)) return;
+  const embeddedError = (
+    response as unknown as { error?: { message?: unknown } }
+  )?.error;
+  throw new ApiError(
+    502,
+    typeof embeddedError?.message === "string" && embeddedError.message
+      ? embeddedError.message
+      : `Upstream ${provider} provider returned a response without content`,
+  );
 }

@@ -1,3 +1,5 @@
+import { isAzureAnthropicBackingModel } from "@archestra/shared/azure-models";
+
 export function buildAzureDeploymentsUrl(params: {
   baseUrl: string;
 }): string | null {
@@ -309,24 +311,24 @@ export function isAzureOpenAiFirstPartyModelName(
 }
 
 /**
- * Whether an Azure deployment name denotes a model that produces separate
- * thinking output when asked for it.
- *
- * Foundry serves open models on vLLM, and a reasoning model only splits its
- * thinking into `reasoning_content` when the request carries
- * `reasoning_effort` — without it the thinking is narrated inline in
- * `content`, indistinguishable from the answer. Archestra therefore defaults
- * the parameter for these deployments.
- *
- * Deliberately an allowlist rather than "every non-OpenAI deployment": a
- * deployment whose backend does not accept `reasoning_effort` rejects the
- * whole request, so a family belongs here only once it is known to accept it.
- * DeepSeek (including Microsoft's R1 derivative) is verified; add others as
- * they are confirmed.
+ * Whether chat reaches this Azure deployment over the Responses API rather
+ * than Chat Completions. OpenAI's own models use Responses (Chat Completions
+ * can reject function tools with reasoning on), and Claude deployments serve
+ * Responses but reject Chat Completions. Everything else — Foundry's open
+ * models — stays on Chat Completions.
  */
-export function isAzureThinkingModelName(deploymentName: string): boolean {
-  const name = deploymentName.toLowerCase();
-  return name.startsWith("deepseek") || name.startsWith("mai-ds");
+export function azureChatUsesResponsesApi(params: {
+  deploymentName: string;
+  underlyingModelName?: string | null;
+}): boolean {
+  return (
+    isAzureOpenAiFirstPartyModelName(
+      params.underlyingModelName ?? params.deploymentName,
+    ) ||
+    isAzureAnthropicBackingModel({
+      underlyingModelName: params.underlyingModelName,
+    })
+  );
 }
 
 function getRequestUrl(input: URL | RequestInfo): string {

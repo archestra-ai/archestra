@@ -1,15 +1,21 @@
 import { randomUUID } from "node:crypto";
+import type { BlobProviderType } from "@archestra/shared";
 
 /**
- * A configured object storage destination that features write files to.
+ * A configured object storage destination that features write files to and,
+ * for the log archive, read them back from.
  *
- * Each provider type implements {@link putObject} and {@link deleteObject};
+ * Each provider type implements {@link putObject}, {@link getObject} and
+ * {@link deleteObject};
  * everything else (key layout, connection tests) is shared here, so a new
  * provider type is one small subclass plus a registry entry
  * (`./registry.ts`). Keys passed in are relative: the provider adds its own
  * configured prefix.
  */
 export abstract class BlobProvider {
+  /** Which kind of object storage this is. */
+  abstract readonly type: BlobProviderType;
+
   constructor(protected readonly keyPrefix: string) {}
 
   /** Write (or overwrite) one object; returns its full key and a URI for it. */
@@ -21,6 +27,15 @@ export abstract class BlobProvider {
     const key = this.fullKey(params.key);
     await this.putObject({ ...params, key });
     return { key, location: this.locationOf(key) };
+  }
+
+  /**
+   * Read one object back by the full key {@link put} returned. Taking the full
+   * key, not a relative one, keeps an object readable after the provider's
+   * prefix is changed.
+   */
+  async get(fullKey: string): Promise<Buffer> {
+    return this.getObject(fullKey);
   }
 
   /**
@@ -45,12 +60,22 @@ export abstract class BlobProvider {
     return describeBlobProviderError(error);
   }
 
+  /**
+   * Whether a {@link get} failed because the object itself is gone (deleted,
+   * or expired by a lifecycle rule) while the bucket is still there and
+   * readable: a state that reading again will not change.
+   */
+  abstract isObjectMissing(error: unknown): boolean;
+
   /** Write one object at a full key (prefix already applied). */
   protected abstract putObject(params: {
     key: string;
     body: Buffer | string;
     contentType: string;
   }): Promise<void>;
+
+  /** Read one object at a full key (prefix already applied). */
+  protected abstract getObject(key: string): Promise<Buffer>;
 
   /** Delete one object at a full key (prefix already applied). */
   protected abstract deleteObject(key: string): Promise<void>;

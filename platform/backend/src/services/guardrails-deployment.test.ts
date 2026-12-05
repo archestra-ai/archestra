@@ -3,11 +3,17 @@ import config from "@/config";
 import db, { schema } from "@/database";
 import { enterpriseTier } from "@/enterprise-tier";
 import logger from "@/logging";
+import {
+  LlmProviderApiKeyModelLinkModel,
+  ModelModel,
+  OrganizationModel,
+} from "@/models";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
 import { describe, expect, test, vi } from "@/test";
 import { spyOnLogger } from "@/test/logging";
 import {
+  migrateReviewSummaryEnvSelection,
   readGuardrailsV2Activation,
   setGuardrailsDeployment,
   turnOnForFirstPolicy,
@@ -72,6 +78,109 @@ describe("readGuardrailsV2Activation", () => {
       setCore(previousCore);
       enterpriseTier.setUserCountForTesting(0);
     }
+  });
+});
+
+describe("migrateReviewSummaryEnvSelection", () => {
+  const withEnvPair = async (run: () => Promise<void>) => {
+    const previous = config.openappa.reviewSummary;
+    config.openappa.reviewSummary = {
+      provider: "openai",
+      model: "gpt-4o-mini",
+    };
+    try {
+      await run();
+    } finally {
+      if (previous === undefined) delete config.openappa.reviewSummary;
+      else config.openappa.reviewSummary = previous;
+    }
+  };
+
+  const makeOrgKeyServing = async (
+    fixtures: {
+      makeSecret: (params: {
+        secret: Record<string, string>;
+      }) => Promise<{ id: string }>;
+      makeLlmProviderApiKey: (
+        organizationId: string,
+        secretId: string,
+        overrides: { provider: "openai" },
+      ) => Promise<{ id: string }>;
+    },
+    modelId: string,
+  ) => {
+    const organization =
+      await OrganizationModel.getOrCreateDefaultOrganization();
+    const secret = await fixtures.makeSecret({ secret: { apiKey: "sk-env" } });
+    const key = await fixtures.makeLlmProviderApiKey(
+      organization.id,
+      secret.id,
+      { provider: "openai" },
+    );
+    const model = await ModelModel.create({
+      externalId: `openai/${modelId}`,
+      provider: "openai",
+      modelId,
+      contextLength: 128_000,
+      inputModalities: ["text"],
+      outputModalities: ["text"],
+      supportsToolCalling: true,
+      lastSyncedAt: new Date(),
+    });
+    await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(key.id, [
+      model.id,
+    ]);
+    return { keyId: key.id, modelId: model.id };
+  };
+
+  test("saves the environment pair as the Guardrails review summary model", async ({
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const served = await makeOrgKeyServing(
+      { makeSecret, makeLlmProviderApiKey },
+      "gpt-4o-mini",
+    );
+    await withEnvPair(migrateReviewSummaryEnvSelection);
+    expect(await GuardrailsDeploymentModel.get()).toMatchObject({
+      reviewSummaryModelId: served.modelId,
+      reviewSummaryLlmApiKeyId: served.keyId,
+    });
+  });
+
+  test("keeps a model already picked in Guardrails settings", async ({
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const picked = await makeOrgKeyServing(
+      { makeSecret, makeLlmProviderApiKey },
+      "gpt-5-mini",
+    );
+    await makeOrgKeyServing(
+      { makeSecret, makeLlmProviderApiKey },
+      "gpt-4o-mini",
+    );
+    await GuardrailsDeploymentModel.set({
+      reviewSummaryModelId: picked.modelId,
+      reviewSummaryLlmApiKeyId: picked.keyId,
+    });
+    await withEnvPair(migrateReviewSummaryEnvSelection);
+    expect(await GuardrailsDeploymentModel.get()).toMatchObject({
+      reviewSummaryModelId: picked.modelId,
+      reviewSummaryLlmApiKeyId: picked.keyId,
+    });
+  });
+
+  test("saves nothing when no organization key serves the model", async ({
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    await makeOrgKeyServing({ makeSecret, makeLlmProviderApiKey }, "gpt-5");
+    await withEnvPair(migrateReviewSummaryEnvSelection);
+    expect(await GuardrailsDeploymentModel.get()).toMatchObject({
+      reviewSummaryModelId: null,
+      reviewSummaryLlmApiKeyId: null,
+    });
   });
 });
 

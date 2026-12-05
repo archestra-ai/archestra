@@ -36,7 +36,7 @@ describe("CohereOpenaiResponseAdapter", () => {
       makeCohereOpenaiAdapterFactory(ctx).createResponseAdapter(response);
 
     expect(adapter.getLoggedResponse?.()).toBe(response);
-    // biome-ignore lint/suspicious/noExplicitAny: crossing typed boundary
+    // oxlint-disable-next-line typescript/no-explicit-any -- crossing typed boundary
     expect((adapter.getOriginalResponse() as any).object).toBe(
       "chat.completion",
     );
@@ -59,7 +59,7 @@ describe("CohereOpenaiResponseAdapter", () => {
     const refusal = adapter.toRefusalResponse(
       "blocked by policy",
       "Sorry, that tool is disabled.",
-      // biome-ignore lint/suspicious/noExplicitAny: crossing typed boundary
+      // oxlint-disable-next-line typescript/no-explicit-any -- crossing typed boundary
     ) as any;
     expect(refusal.object).toBe("chat.completion");
     expect(refusal.choices[0].finish_reason).toBe("stop");
@@ -69,7 +69,7 @@ describe("CohereOpenaiResponseAdapter", () => {
 
     // The interaction log must store the refusal in the inner Cohere shape,
     // not the blocked tool-call turn.
-    // biome-ignore lint/suspicious/noExplicitAny: crossing typed boundary
+    // oxlint-disable-next-line typescript/no-explicit-any -- crossing typed boundary
     const logged = adapter.getLoggedResponse?.() as any;
     expect(logged.message.content).toEqual([
       { type: "text", text: "Sorry, that tool is disabled." },

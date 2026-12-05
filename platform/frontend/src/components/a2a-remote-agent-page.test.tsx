@@ -4,7 +4,6 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { StrictMode } from "react";
 import {
   afterAll,
@@ -22,6 +21,7 @@ import {
   useSession,
 } from "@/lib/auth/auth.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useTeams } from "@/lib/teams/team.query";
 import {
   A2aRemoteAgentDetailPage,
@@ -87,7 +87,7 @@ const server = setupServer(
   ),
 );
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/hooks/use-app-name");
 vi.mock("@/lib/organization.query");
@@ -316,71 +316,70 @@ describe("external A2A agent routed pages", () => {
         credential: "api-key-secret",
       },
     },
-  ])("connects after checking the Agent Card with $method authentication", async ({
-    method,
-    credential,
-    expectedAuth,
-  }) => {
-    const user = userEvent.setup();
-    let inspectedBody: unknown;
-    let createdBody: unknown;
-    server.use(
-      http.post(`${REGISTRY_URL}/inspect`, async ({ request }) => {
-        inspectedBody = await request.json();
-        return HttpResponse.json({
-          name: "Fixture Agent",
-          description: null,
-          agentCard: remoteAgent.agentCard,
-          cardHash: remoteAgent.cardHash,
-          selectedInterface: remoteAgent.connection.selectedInterface,
-          supportedAuthTypes: [expectedAuth.type],
-          selectedSecurityRequirement: { fixtureAuth: [] },
+  ])(
+    "connects after checking the Agent Card with $method authentication",
+    async ({ method, credential, expectedAuth }) => {
+      const user = userEvent.setup();
+      let inspectedBody: unknown;
+      let createdBody: unknown;
+      server.use(
+        http.post(`${REGISTRY_URL}/inspect`, async ({ request }) => {
+          inspectedBody = await request.json();
+          return HttpResponse.json({
+            name: "Fixture Agent",
+            description: null,
+            agentCard: remoteAgent.agentCard,
+            cardHash: remoteAgent.cardHash,
+            selectedInterface: remoteAgent.connection.selectedInterface,
+            supportedAuthTypes: [expectedAuth.type],
+            selectedSecurityRequirement: { fixtureAuth: [] },
+          });
+        }),
+        http.post(REGISTRY_URL, async ({ request }) => {
+          createdBody = await request.json();
+          return HttpResponse.json(remoteAgent);
+        }),
+      );
+
+      renderPage(<CreateA2aRemoteAgentPage />);
+
+      const connectionSection = screen
+        .getByRole("heading", { name: "Connection" })
+        .closest("section");
+      expect(connectionSection).not.toBeNull();
+      expect(connectionSection).toContainElement(
+        screen.getByRole("radiogroup", { name: "Authentication" }),
+      );
+      expect(
+        screen.queryByRole("heading", { name: "Authentication" }),
+      ).toBeNull();
+
+      await user.type(
+        screen.getByLabelText("Agent base URL"),
+        remoteAgent.discoveryUrl,
+      );
+      await user.click(screen.getByRole("radio", { name: method }));
+      expect(
+        screen.getByRole("button", { name: "Check Agent Card" }),
+      ).toBeDisabled();
+
+      await user.type(screen.getByLabelText("Credential"), credential);
+      await user.click(screen.getByRole("button", { name: "Connect agent" }));
+
+      await waitFor(() => {
+        expect(inspectedBody).toEqual({
+          source: { type: "well_known", url: remoteAgent.discoveryUrl },
+          auth: expectedAuth,
         });
-      }),
-      http.post(REGISTRY_URL, async ({ request }) => {
-        createdBody = await request.json();
-        return HttpResponse.json(remoteAgent);
-      }),
-    );
-
-    renderPage(<CreateA2aRemoteAgentPage />);
-
-    const connectionSection = screen
-      .getByRole("heading", { name: "Connection" })
-      .closest("section");
-    expect(connectionSection).not.toBeNull();
-    expect(connectionSection).toContainElement(
-      screen.getByRole("radiogroup", { name: "Authentication" }),
-    );
-    expect(
-      screen.queryByRole("heading", { name: "Authentication" }),
-    ).toBeNull();
-
-    await user.type(
-      screen.getByLabelText("Agent base URL"),
-      remoteAgent.discoveryUrl,
-    );
-    await user.click(screen.getByRole("radio", { name: method }));
-    expect(
-      screen.getByRole("button", { name: "Check Agent Card" }),
-    ).toBeDisabled();
-
-    await user.type(screen.getByLabelText("Credential"), credential);
-    await user.click(screen.getByRole("button", { name: "Connect agent" }));
-
-    await waitFor(() => {
-      expect(inspectedBody).toEqual({
-        source: { type: "well_known", url: remoteAgent.discoveryUrl },
-        auth: expectedAuth,
+        expect(createdBody).toEqual({
+          source: { type: "well_known", url: remoteAgent.discoveryUrl },
+          auth: expectedAuth,
+          name: "Fixture Agent",
+          initialGrants: [],
+        });
       });
-      expect(createdBody).toEqual({
-        source: { type: "well_known", url: remoteAgent.discoveryUrl },
-        auth: expectedAuth,
-        name: "Fixture Agent",
-        initialGrants: [],
-      });
-    });
-  });
+    },
+  );
 
   it("rejects query parameters and discovers from a canonical path-prefixed base URL", async () => {
     const user = userEvent.setup();
@@ -807,34 +806,36 @@ describe("external A2A agent routed pages", () => {
       discoveryUrl: "https://agent.example.com/custom-card.json",
     },
     { discoveryMode: "inline_card" as const, discoveryUrl: null },
-  ])("preserves a legacy $discoveryMode source during an unrelated edit", async ({
-    discoveryMode,
-    discoveryUrl,
-  }) => {
-    const user = userEvent.setup();
-    let updatedBody: unknown;
-    const legacyAgent = { ...remoteAgent, discoveryMode, discoveryUrl };
-    server.use(
-      http.get(`${REGISTRY_URL}/:id`, () => HttpResponse.json(legacyAgent)),
-      http.put(`${REGISTRY_URL}/:id`, async ({ request }) => {
-        updatedBody = await request.json();
-        return HttpResponse.json({ ...legacyAgent, name: "Renamed Agent" });
-      }),
-    );
+  ])(
+    "preserves a legacy $discoveryMode source during an unrelated edit",
+    async ({ discoveryMode, discoveryUrl }) => {
+      const user = userEvent.setup();
+      let updatedBody: unknown;
+      const legacyAgent = { ...remoteAgent, discoveryMode, discoveryUrl };
+      server.use(
+        http.get(`${REGISTRY_URL}/:id`, () => HttpResponse.json(legacyAgent)),
+        http.put(`${REGISTRY_URL}/:id`, async ({ request }) => {
+          updatedBody = await request.json();
+          return HttpResponse.json({ ...legacyAgent, name: "Renamed Agent" });
+        }),
+      );
 
-    renderPage(<A2aRemoteAgentDetailPage id={remoteAgent.id} />);
+      renderPage(<A2aRemoteAgentDetailPage id={remoteAgent.id} />);
 
-    expect(await screen.findByLabelText("Agent base URL")).toHaveValue("");
-    expect(
-      screen.getByText(/uses a legacy Agent Card source/i),
-    ).toBeInTheDocument();
-    const nameInput = screen.getByLabelText("Display name (optional)");
-    await user.clear(nameInput);
-    await user.type(nameInput, "Renamed Agent");
-    await user.click(screen.getByRole("button", { name: "Save changes" }));
+      expect(await screen.findByLabelText("Agent base URL")).toHaveValue("");
+      expect(
+        screen.getByText(/uses a legacy Agent Card source/i),
+      ).toBeInTheDocument();
+      const nameInput = screen.getByLabelText("Display name (optional)");
+      await user.clear(nameInput);
+      await user.type(nameInput, "Renamed Agent");
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
 
-    await waitFor(() => expect(updatedBody).toEqual({ name: "Renamed Agent" }));
-  });
+      await waitFor(() =>
+        expect(updatedBody).toEqual({ name: "Renamed Agent" }),
+      );
+    },
+  );
 
   it("requires a credential when checking an edited base URL", async () => {
     const user = userEvent.setup();

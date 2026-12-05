@@ -61,6 +61,8 @@ for (const file of testFiles(sourceRoot)) {
         (element) =>
           (moduleName === "@/test/route-test-app" &&
             element.name.text === "useRouteTestApp") ||
+          (moduleName === "@/test/room-route-app" &&
+            element.name.text === "useRoomTestApp") ||
           (moduleName === "./skill.test-helpers" &&
             element.name.text === "useSkillRouteTestApp") ||
           (moduleName === "@/test/openappa-proxy-harness" &&

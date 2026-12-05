@@ -715,85 +715,86 @@ describe("a person's own account for their runs", () => {
       });
     });
 
-    test.for([
-      null,
-      "key",
-    ] as const)("with the connection set and no model, under %s lock, every person runs on it with the model they pick", async (accountLock, {
-      makeAgent,
-      makeUser,
-      makeMember,
-      makeServiceAccount,
-    }) => {
-      // The organization's default is another connection's: never used here.
-      await organizationDefault();
-      // Only administrators reach the connection the builder set.
-      const set = await makeKeyWithModel({
-        organizationId,
-        provider: "openai",
-        modelId: "gpt-5.4-mini",
-        adminsOnly: true,
-      });
-      const second = await makeKeyWithModel({
-        organizationId,
-        provider: "openai",
-        modelId: "gpt-5.4-nano",
-        adminsOnly: true,
-      });
-      await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(set.key.id, [
-        set.model.id,
-        second.model.id,
-      ]);
-      const agent = await makeAgent({
-        organizationId,
-        authorId: author.id,
-        agentType: "agent",
-        llmApiKeyId: set.key.id,
-      });
-      const runtime = { ...genericRuntime(agent, "openai_chat"), accountLock };
-      const chooser = await member(makeUser, makeMember);
-      const other = await member(makeUser, makeMember);
-      const runOf = async (actor: {
-        kind: "user" | "serviceAccount";
-        id: string;
-      }) => {
-        const run = await launch({ agent, runtime, actor });
-        return {
-          boundKeyIds: await boundKeyId(run.virtualApiKeyId),
-          model: run.spec.env.ARCHESTRA_AGENT_RUNTIME_NATIVE_MODEL,
+    test.for([null, "key"] as const)(
+      "with the connection set and no model, under %s lock, every person runs on it with the model they pick",
+      async (
+        accountLock,
+        { makeAgent, makeUser, makeMember, makeServiceAccount },
+      ) => {
+        // The organization's default is another connection's: never used here.
+        await organizationDefault();
+        // Only administrators reach the connection the builder set.
+        const set = await makeKeyWithModel({
+          organizationId,
+          provider: "openai",
+          modelId: "gpt-5.4-mini",
+          adminsOnly: true,
+        });
+        const second = await makeKeyWithModel({
+          organizationId,
+          provider: "openai",
+          modelId: "gpt-5.4-nano",
+          adminsOnly: true,
+        });
+        await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(set.key.id, [
+          set.model.id,
+          second.model.id,
+        ]);
+        const agent = await makeAgent({
+          organizationId,
+          authorId: author.id,
+          agentType: "agent",
+          llmApiKeyId: set.key.id,
+        });
+        const runtime = {
+          ...genericRuntime(agent, "openai_chat"),
+          accountLock,
         };
-      };
-      const needsModel = {
-        statusCode: 409,
-        message: "Choose a model on the agent's page to run this agent.",
-      };
-      await expect(
-        runOf({ kind: "user", id: chooser.id }),
-      ).rejects.toMatchObject(needsModel);
+        const chooser = await member(makeUser, makeMember);
+        const other = await member(makeUser, makeMember);
+        const runOf = async (actor: {
+          kind: "user" | "serviceAccount";
+          id: string;
+        }) => {
+          const run = await launch({ agent, runtime, actor });
+          return {
+            boundKeyIds: await boundKeyId(run.virtualApiKeyId),
+            model: run.spec.env.ARCHESTRA_AGENT_RUNTIME_NATIVE_MODEL,
+          };
+        };
+        const needsModel = {
+          statusCode: 409,
+          message: "Choose a model on the agent's page to run this agent.",
+        };
+        await expect(
+          runOf({ kind: "user", id: chooser.id }),
+        ).rejects.toMatchObject(needsModel);
 
-      await choose(agent, chooser.id, { modelId: second.model.id });
-      await choose(agent, other.id, { modelId: set.model.id });
+        await choose(agent, chooser.id, { modelId: second.model.id });
+        await choose(agent, other.id, { modelId: set.model.id });
 
-      expect(await runOf({ kind: "user", id: chooser.id })).toEqual({
-        boundKeyIds: [set.key.id],
-        model: "gpt-5.4-nano",
-      });
-      expect(await runOf({ kind: "user", id: other.id })).toEqual({
-        boundKeyIds: [set.key.id],
-        model: "gpt-5.4-mini",
-      });
-      // With no person there is nobody to pick a model: the run is told who
-      // can set one.
-      await expect(
-        runOf({
-          kind: "serviceAccount",
-          id: (await makeServiceAccount(organizationId)).id,
-        }),
-      ).rejects.toMatchObject({
-        statusCode: 409,
-        message:
-          "This agent leaves its model to each person, and this run has no person behind it. Someone who can edit the agent must set a model.",
-      });
-    });
+        expect(await runOf({ kind: "user", id: chooser.id })).toEqual({
+          boundKeyIds: [set.key.id],
+          model: "gpt-5.4-nano",
+        });
+        expect(await runOf({ kind: "user", id: other.id })).toEqual({
+          boundKeyIds: [set.key.id],
+          model: "gpt-5.4-mini",
+        });
+        // With no person there is nobody to pick a model: the run is told who
+        // can set one.
+        await expect(
+          runOf({
+            kind: "serviceAccount",
+            id: (await makeServiceAccount(organizationId)).id,
+          }),
+        ).rejects.toMatchObject({
+          statusCode: 409,
+          message:
+            "This agent leaves its model to each person, and this run has no person behind it. Someone who can edit the agent must set a model.",
+        });
+      },
+    );
 
     test("with the connection set and no model, the organization's default model runs where the connection serves it", async ({
       makeAgent,

@@ -70,6 +70,8 @@ export async function getGuardrailsDeploymentFromSnapshot(
     environmentOverrides: pinnedSettings(),
     annotatorModelId: row.annotatorModelId,
     annotatorLlmApiKeyId: row.annotatorLlmApiKeyId,
+    reviewSummaryModelId: row.reviewSummaryModelId,
+    reviewSummaryLlmApiKeyId: row.reviewSummaryLlmApiKeyId,
     featureEnabled: enterpriseTier.isOpenappaActive(),
     active: enterpriseTier.isOpenappaActive() && mode !== "off",
   };
@@ -145,10 +147,21 @@ export async function setGuardrailsDeployment(
     update.annotatorModelId !== undefined ||
     update.annotatorLlmApiKeyId !== undefined
   )
-    await assertAnnotatorModelSelection({
+    await assertModelSelection({
+      label: "annotator",
       organizationId: actor?.organizationId,
       modelId: update.annotatorModelId ?? null,
       apiKeyId: update.annotatorLlmApiKeyId ?? null,
+    });
+  if (
+    update.reviewSummaryModelId !== undefined ||
+    update.reviewSummaryLlmApiKeyId !== undefined
+  )
+    await assertModelSelection({
+      label: "review summary",
+      organizationId: actor?.organizationId,
+      modelId: update.reviewSummaryModelId ?? null,
+      apiKeyId: update.reviewSummaryLlmApiKeyId ?? null,
     });
   for (const { setting, variable } of pinnedSettings()) {
     if (update[setting] !== undefined)
@@ -381,6 +394,8 @@ function deploymentSettings(
     unapprovableBlockMode: deployment.unapprovableBlockMode,
     annotatorModelId: deployment.annotatorModelId,
     annotatorLlmApiKeyId: deployment.annotatorLlmApiKeyId,
+    reviewSummaryModelId: deployment.reviewSummaryModelId,
+    reviewSummaryLlmApiKeyId: deployment.reviewSummaryLlmApiKeyId,
   };
 }
 
@@ -499,21 +514,71 @@ export async function turnOnForFirstPolicy(params: {
 // ===
 
 /**
- * The annotator model and its key are a pair: both set, the key the
- * organization's and the model one it serves, or both null for the
- * organization's default model.
+ * Saves the deprecated ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_PROVIDER/_MODEL pair
+ * as the Guardrails review summary model, so it shows in settings and outlives
+ * the variables. Runs at startup, after keys are seeded from the environment:
+ * when the pair is set, no model is picked yet, and an organization-wide key
+ * of the default organization serves the model. Until the variables are
+ * removed, summaries keep falling back to them.
  */
-async function assertAnnotatorModelSelection(params: {
+export async function migrateReviewSummaryEnvSelection(): Promise<void> {
+  const legacy = config.openappa.reviewSummary;
+  if (!legacy) return;
+  const deprecation =
+    "ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_PROVIDER and ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_MODEL are deprecated and will be removed in 1.6.0.";
+  const row = await GuardrailsDeploymentModel.get();
+  if (row.reviewSummaryModelId || row.reviewSummaryLlmApiKeyId) {
+    logger.warn(
+      `${deprecation} The review summary model is picked in Guardrails settings; remove these variables.`,
+    );
+    return;
+  }
+  const organization = await OrganizationModel.getOrCreateDefaultOrganization();
+  const keys = await LlmProviderApiKeyModel.findOrganizationWideKeys(
+    organization.id,
+    legacy.provider,
+  );
+  const links = await LlmProviderApiKeyModelLinkModel.getModelsForApiKeyIds(
+    keys.map((key) => key.id),
+  );
+  const link = links.find(({ model }) => model.modelId === legacy.model);
+  if (!link) {
+    logger.warn(
+      { provider: legacy.provider, model: legacy.model },
+      `${deprecation} No organization-wide ${legacy.provider} key serves this model, so it could not be saved as the Guardrails review summary model. Pick one in Guardrails settings, then remove these variables.`,
+    );
+    return;
+  }
+  // The first key, in the order the organization's keys resolve, that serves it.
+  const keyId = keys.find((key) => link.apiKeyIds.includes(key.id))?.id;
+  if (!keyId) return;
+  await GuardrailsDeploymentModel.set({
+    reviewSummaryModelId: link.model.id,
+    reviewSummaryLlmApiKeyId: keyId,
+  });
+  logger.warn(
+    { provider: legacy.provider, model: legacy.model },
+    `${deprecation} Saved them as the Guardrails review summary model; remove these variables.`,
+  );
+}
+
+/**
+ * A model setting's model and key are a pair: both set, the key the
+ * organization's and the model one it serves, or both null (the annotator
+ * then uses the organization's default model; review summaries are off).
+ */
+async function assertModelSelection(params: {
+  label: "annotator" | "review summary";
   organizationId: string | undefined;
   modelId: string | null;
   apiKeyId: string | null;
 }): Promise<void> {
-  const { organizationId, modelId, apiKeyId } = params;
+  const { label, organizationId, modelId, apiKeyId } = params;
   if (!modelId && !apiKeyId) return;
   if (!modelId || !apiKeyId)
     throw new ApiError(
       400,
-      "The annotator model and API key must be set together",
+      `The ${label} model and API key must be set together`,
     );
   const apiKey = await LlmProviderApiKeyModel.findById(apiKeyId);
   if (!apiKey || apiKey.organizationId !== organizationId)
@@ -522,7 +587,7 @@ async function assertAnnotatorModelSelection(params: {
     await LlmProviderApiKeyModelLinkModel.getModelsForApiKeyIds([apiKey.id])
   ).some(({ model }) => model.id === modelId);
   if (!linked)
-    throw new ApiError(400, "The annotator model and API key must be linked");
+    throw new ApiError(400, `The ${label} model and API key must be linked`);
 }
 
 async function assertPoliciesOpen() {

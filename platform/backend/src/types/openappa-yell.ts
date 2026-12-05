@@ -2,6 +2,7 @@ import { CreatedByNullableSchema, CursorQuerySchema } from "@archestra/shared";
 import { createInsertSchema, createSelectSchema } from "drizzle-zod";
 import { z } from "zod";
 import { openappaYellsTable } from "@/database/schemas/openappa-yell";
+import { AgentTypeSchema } from "./agent";
 
 /**
  * Who raised a yell: the agent with its own `yell` call (`agent`). Earlier
@@ -22,6 +23,9 @@ export const OpenAppaYellSchema = createSelectSchema(openappaYellsTable)
     kind: OpenAppaYellKindSchema,
     hasArchive: z.boolean(),
     caller: CreatedByNullableSchema,
+    agent: z
+      .object({ id: z.uuid(), name: z.string(), agentType: AgentTypeSchema })
+      .nullable(),
     /** The app that sent the yell, when an app did (`callerId` `app:<id>`). */
     callerApp: z.object({ id: z.string(), name: z.string() }).nullable(),
     conversation: z
@@ -47,6 +51,7 @@ export const InsertOpenAppaYellSchema = createInsertSchema(
 ).pick({
   organizationId: true,
   callerId: true,
+  agentId: true,
   sessionId: true,
   toolCallId: true,
   message: true,
@@ -54,6 +59,8 @@ export const InsertOpenAppaYellSchema = createInsertSchema(
 });
 export type InsertOpenAppaYell = z.infer<typeof InsertOpenAppaYellSchema>;
 export const OpenAppaYellQuerySchema = CursorQuerySchema.extend({
+  agentId: z.uuid().optional(),
+  userId: z.string().min(1).optional(),
   search: z.string().max(200).optional(),
   status: z.enum(["unresolved", "resolved", "all"]).default("unresolved"),
   /** Only the yells raised in this LLM session (the trace's own session id). */

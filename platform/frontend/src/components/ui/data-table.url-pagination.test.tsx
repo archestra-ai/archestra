@@ -1,10 +1,10 @@
 import type { ColumnDef } from "@tanstack/react-table";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { DataTable } from "./data-table";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 type Row = { name: string };
 

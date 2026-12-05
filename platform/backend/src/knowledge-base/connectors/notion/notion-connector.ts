@@ -28,6 +28,7 @@ import {
   buildCheckpoint,
   extractErrorMessage,
 } from "../base-connector";
+import { type GroupedPassBatch, runGroupedPass } from "../grouped-pass";
 
 const NOTION_API_BASE = "https://api.notion.com/v1";
 const NOTION_API_VERSION = "2022-06-28";
@@ -116,29 +117,57 @@ export class NotionConnector extends BaseConnector {
       "Starting Notion sync",
     );
 
+    // Specific pages and databases are several independent listings under one
+    // cursor, which moves only once all of them are ingested; see
+    // runGroupedPass. A configured start time stands in for a missing cursor.
+    const passCheckpoint = { ...checkpoint, lastSyncedAt: syncFrom };
+    const flush = () => ({
+      failures: this.flushFailures(),
+      skipped: this.flushSkipped(),
+    });
+
     // Specific pages: always re-fetch the listed IDs, skip block content if
     // the page has not changed since the last sync.
     if (parsed.pageIds && parsed.pageIds.length > 0) {
-      yield* this.syncSpecificPages(
-        parsed,
-        params.credentials,
-        checkpoint,
-        syncFrom,
-        batchSize,
-      );
+      const chunks: { key: string; pageIds: string[] }[] = [];
+      for (let i = 0; i < parsed.pageIds.length; i += batchSize) {
+        const pageIds = parsed.pageIds.slice(i, i + batchSize);
+        chunks.push({ key: pageIds.join(","), pageIds });
+      }
+      yield* runGroupedPass({
+        type: "notion",
+        checkpoint: passCheckpoint,
+        groups: chunks,
+        syncGroup: (chunk, { updatedAfter }) =>
+          this.syncSpecificPages(
+            chunk.pageIds,
+            params.credentials,
+            updatedAfter,
+          ),
+        flush,
+      });
       return;
     }
 
     // Database IDs: use Notion's database query endpoint which supports
     // server-side filtering by last_edited_time — true incremental sync.
     if (parsed.databaseIds && parsed.databaseIds.length > 0) {
-      yield* this.syncFromDatabases(
-        parsed,
-        params.credentials,
-        checkpoint,
-        syncFrom,
-        batchSize,
-      );
+      yield* runGroupedPass({
+        type: "notion",
+        checkpoint: passCheckpoint,
+        groups: parsed.databaseIds.map((databaseId) => ({
+          key: databaseId,
+          databaseId,
+        })),
+        syncGroup: ({ databaseId }, { updatedAfter }) =>
+          this.queryDatabase({
+            databaseId,
+            credentials: params.credentials,
+            syncFrom: updatedAfter,
+            batchSize,
+          }),
+        flush,
+      });
       return;
     }
 
@@ -280,115 +309,57 @@ export class NotionConnector extends BaseConnector {
 
   // ===== Private methods =====
 
+  /** One chunk of the configured page IDs, as a single batch. */
   private async *syncSpecificPages(
-    config: NotionConfig,
+    pageIds: string[],
     credentials: ConnectorCredentials,
-    checkpoint: NotionCheckpoint,
-    syncFrom: string | undefined,
-    batchSize: number,
-  ): AsyncGenerator<ConnectorSyncBatch> {
-    const pageIds = config.pageIds ?? [];
-    const safetyBufferedSyncFrom = syncFrom
-      ? subtractSafetyBuffer(syncFrom)
-      : undefined;
-    let batchIndex = 0;
+    /** Pages last edited at or before this are unchanged (overlap already applied). */
+    updatedAfter: string | undefined,
+  ): AsyncGenerator<GroupedPassBatch> {
+    const documents: ConnectorDocument[] = [];
 
-    for (let i = 0; i < pageIds.length; i += batchSize) {
-      const batch = pageIds.slice(i, i + batchSize);
-      const documents: ConnectorDocument[] = [];
+    for (const pageId of pageIds) {
+      await this.rateLimit();
+      const result = await this.safeItemFetch({
+        fetch: async () => {
+          const page = await this.fetchPage(pageId, credentials);
+          if (!page) return null;
 
-      for (const pageId of batch) {
-        await this.rateLimit();
-        const result = await this.safeItemFetch({
-          fetch: async () => {
-            const page = await this.fetchPage(pageId, credentials);
-            if (!page) return null;
+          // Skip pages that haven't changed since the last sync entirely.
+          // Returning null avoids re-indexing the page with only its title
+          // (no body), which would overwrite the previously-stored full
+          // content in the knowledge base.
+          const isUnchanged =
+            updatedAfter && page.last_edited_time <= updatedAfter;
+          if (isUnchanged) return null;
 
-            // Skip pages that haven't changed since the last sync entirely.
-            // Returning null avoids re-indexing the page with only its title
-            // (no body), which would overwrite the previously-stored full
-            // content in the knowledge base.
-            const isUnchanged =
-              safetyBufferedSyncFrom &&
-              page.last_edited_time <= safetyBufferedSyncFrom;
-            if (isUnchanged) return null;
-
-            const content = await this.fetchPageContent(pageId, credentials);
-            return pageToDocument(page, content);
-          },
-          fallback: null,
-          itemId: pageId,
-          resource: "page",
-          itemUnavailable: true,
-        });
-        if (result) documents.push(result);
-      }
-
-      const hasMore = i + batchSize < pageIds.length;
-      const lastDoc = documents[documents.length - 1];
-
-      batchIndex++;
-      this.log.debug(
-        { batchIndex, documentCount: documents.length, hasMore },
-        "Specific pages batch done",
-      );
-
-      yield {
-        documents,
-        failures: this.flushFailures(),
-        checkpoint: buildCheckpoint({
-          type: "notion",
-          itemUpdatedAt: lastDoc?.updatedAt,
-          previousLastSyncedAt: checkpoint.lastSyncedAt,
-        }),
-        hasMore,
-      };
-    }
-  }
-
-  private async *syncFromDatabases(
-    config: NotionConfig,
-    credentials: ConnectorCredentials,
-    checkpoint: NotionCheckpoint,
-    syncFrom: string | undefined,
-    batchSize: number,
-  ): AsyncGenerator<ConnectorSyncBatch> {
-    const databaseIds = config.databaseIds ?? [];
-    const safetyBufferedSyncFrom = syncFrom
-      ? subtractSafetyBuffer(syncFrom)
-      : undefined;
-
-    for (let dbIndex = 0; dbIndex < databaseIds.length; dbIndex++) {
-      const databaseId = databaseIds[dbIndex];
-      const isLastDb = dbIndex === databaseIds.length - 1;
-
-      yield* this.queryDatabase({
-        databaseId,
-        credentials,
-        checkpoint,
-        syncFrom: safetyBufferedSyncFrom,
-        batchSize,
-        isLastDb,
+          const content = await this.fetchPageContent(pageId, credentials);
+          return pageToDocument(page, content);
+        },
+        fallback: null,
+        itemId: pageId,
+        resource: "page",
+        itemUnavailable: true,
       });
+      if (result) documents.push(result);
     }
+
+    this.log.debug(
+      { pageCount: pageIds.length, documentCount: documents.length },
+      "Specific pages batch done",
+    );
+
+    yield { documents, failures: this.flushFailures() };
   }
 
   private async *queryDatabase(params: {
     databaseId: string;
     credentials: ConnectorCredentials;
-    checkpoint: NotionCheckpoint;
+    /** Lower bound on `last_edited_time` (overlap already applied). */
     syncFrom: string | undefined;
     batchSize: number;
-    isLastDb: boolean;
-  }): AsyncGenerator<ConnectorSyncBatch> {
-    const {
-      databaseId,
-      credentials,
-      checkpoint,
-      syncFrom,
-      batchSize,
-      isLastDb,
-    } = params;
+  }): AsyncGenerator<GroupedPassBatch> {
+    const { databaseId, credentials, syncFrom, batchSize } = params;
     let cursor: string | undefined;
     let hasMore = true;
     let batchIndex = 0;
@@ -447,8 +418,6 @@ export class NotionConnector extends BaseConnector {
         }
 
         cursor = result.next_cursor ?? undefined;
-        // Only set hasMore=true when there are more pages AND it's this DB,
-        // so the outer loop can yield the final batch with hasMore=false.
         const dbHasMore = result.has_more === true && !!cursor;
         hasMore = dbHasMore;
 
@@ -473,13 +442,8 @@ export class NotionConnector extends BaseConnector {
         yield {
           documents,
           failures: this.flushFailures(),
-          checkpoint: buildCheckpoint({
-            type: "notion",
-            itemUpdatedAt: lastEditedAt,
-            previousLastSyncedAt: checkpoint.lastSyncedAt,
-            extra: { lastEditedAt: lastEditedAt ?? checkpoint.lastEditedAt },
-          }),
-          hasMore: dbHasMore || !isLastDb,
+          // Results ascend by last_edited_time (see buildDatabaseQueryBody).
+          lastItemUpdatedAt: lastEditedAt,
         };
       } catch (error) {
         this.log.error(

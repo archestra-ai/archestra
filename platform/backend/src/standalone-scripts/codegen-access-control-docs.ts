@@ -60,7 +60,7 @@ function generatePredefinedRolesSections(): string {
     } else if (role === PLATFORM_ADMIN_ROLE_NAME) {
       section +=
         "Platform Admin holds every permission except `log:admin`, " +
-        "`guardrailsLog:admin`, `clientConnection:admin`, `auditLog:admin`, " +
+        "`guardrailsLog:admin`, `auditLog:admin`, " +
         "and `member:impersonate`. It manages users, roles, settings, and " +
         "resources, but sees only its own logs, Guardrails records, client " +
         "connections, and audit records and cannot sign in as another member. " +
@@ -234,7 +234,7 @@ function generateMarkdownContent(): string {
   return `${generateFrontmatter()}${generateMarkdownBody()}`;
 }
 
-async function main() {
+export async function generateAccessControlDocs() {
   logger.info("📄 Generating access control documentation...");
 
   const docsFilePath = path.join(
@@ -264,7 +264,7 @@ async function main() {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().catch((error) => {
+  generateAccessControlDocs().catch((error) => {
     logger.error("❌ Error generating documentation:", error);
     logger.error({ error }, "Full error details:");
     process.exit(1);

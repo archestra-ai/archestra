@@ -4,7 +4,7 @@
 # Go toolchain is sourced from Docker's hardened golang image because Alpine's
 # community repo lags upstream Go patch releases. Stays binary-compatible since
 # both images share the Alpine 3.23 base.
-FROM dhi.io/golang:1.26.11-alpine3.23@sha256:3857aa9a4ecbb18be7627643dae4a8dcfa55cd0a93707d9dbe77e023cbbf420d AS go-bin
+FROM dhi.io/golang:1.26.11-alpine3.23@sha256:de3506af52d51868da5b25aa928902e6dd63961cb4cde580be793225d531c4c4 AS go-bin
 
 FROM ghcr.io/astral-sh/uv:0.9.30@sha256:538e0b39736e7feae937a65983e49d2ab75e1559d35041f9878b7b7e51de91e4 AS uv-bin
 

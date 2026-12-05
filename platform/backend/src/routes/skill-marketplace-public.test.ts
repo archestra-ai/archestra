@@ -54,9 +54,8 @@ async function seedSkill(params: {
 
 async function buildApp(): Promise<FastifyInstanceWithZod> {
   const app = createFastifyInstance();
-  const { default: skillMarketplacePublicRoutes } = await import(
-    "./skill-marketplace-public"
-  );
+  const { default: skillMarketplacePublicRoutes } =
+    await import("./skill-marketplace-public");
   await app.register(skillMarketplacePublicRoutes);
   return app;
 }

@@ -1,11 +1,11 @@
 import { archestraApiSdk, getAgentCatalogImages } from "@archestra/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
-import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
+import { useRouter } from "@/lib/navigation";
 import {
   AgentRuntimeBadge,
   AgentRuntimeChip,
@@ -14,7 +14,7 @@ import {
 
 vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/auth/auth.query");
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@archestra/shared/api-sdk", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@archestra/shared/api-sdk")>()),
   listAgentRuntimeTemplates: vi.fn(),
@@ -183,7 +183,6 @@ describe("AgentRuntimeBadge", () => {
     mount(
       <ul>
         {Array.from({ length: 12 }, (_, row) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: rows of a fixed test list
           <li key={row}>
             <AgentRuntimeBadge runtime={onTeamRuntime} fallback="pill" />
           </li>

@@ -515,7 +515,7 @@ export function generateMockInteraction(
   const toolArguments = generateToolArguments(selectedTool.name);
 
   // Create the messages array - start with system and initial user message
-  // biome-ignore lint/suspicious/noExplicitAny: Mock data generation requires flexible message structure
+  // oxlint-disable-next-line typescript/no-explicit-any -- Mock data generation requires flexible message structure
   const messages: Array<Record<string, any>> = [
     {
       role: "system",
@@ -589,7 +589,7 @@ export function generateMockInteraction(
       },
     })),
     stream: false,
-    // biome-ignore lint/suspicious/noExplicitAny: Messages array is dynamically constructed for mock data
+    // oxlint-disable-next-line typescript/no-explicit-any -- Messages array is dynamically constructed for mock data
     messages: messages as any,
     tool_choice: "auto" as const,
   };
@@ -665,7 +665,7 @@ export function generateMockInteractions(
     const agentId = randomElement(agentsWithTools);
 
     // Get tools for this agent (guaranteed to have at least one)
-    // biome-ignore lint/style/noNonNullAssertion: ok in seed script
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- ok in seed script
     const agentTools = toolsByAgent.get(agentId)!;
 
     interactions.push(generateMockInteraction(agentId, agentTools));

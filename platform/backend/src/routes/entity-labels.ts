@@ -38,6 +38,7 @@ export function registerEntityLabelRoutes(
     authorize?: (params: {
       organizationId: string;
       userId: string;
+      // oxlint-disable-next-line typescript/no-invalid-void-type -- lets a check that returns nothing be passed as-is
     }) => Promise<{ ownerIds?: string[] } | undefined | void>;
   },
 ): void {

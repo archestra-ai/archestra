@@ -31,7 +31,6 @@ import {
   Trash2,
   Zap,
 } from "lucide-react";
-import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { ErrorBoundary } from "@/app/_parts/error-boundary";
@@ -43,6 +42,7 @@ import { ConnectorTypeIcon } from "@/app/knowledge/knowledge-bases/_parts/connec
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { ExternalDocsLink } from "@/components/external-docs-link";
 import { FormDialog } from "@/components/form-dialog";
+import Link from "@/components/link";
 import { LlmModelSearchableSelect } from "@/components/llm-model-select";
 import { LlmProviderApiKeyDropdown } from "@/components/llm-provider-api-key-dropdown";
 import {
@@ -887,22 +887,18 @@ function KnowledgeSettingsContent() {
   // typed here in the meantime.
   const savedBm25K1 = organization?.kbBm25K1 ?? null;
   const savedBm25B = organization?.kbBm25B ?? null;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the saved values are the trigger, not a read
   useEffect(() => {
     setBm25K1Text(null);
     setBm25BText(null);
   }, [savedBm25K1, savedBm25B]);
 
   // Changing a section's key/model invalidates its last connection result.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset on config change only
   useEffect(() => {
     setEmbeddingStatus({ status: "untested", error: null });
   }, [embeddingChatApiKeyId, embeddingModel]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset on config change only
   useEffect(() => {
     setRerankerStatus({ status: "untested", error: null });
   }, [rerankerChatApiKeyId, rerankerModel]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset on config change only
   useEffect(() => {
     setOcrStatus({ status: "untested", error: null });
   }, [ocrChatApiKeyId, ocrModel]);

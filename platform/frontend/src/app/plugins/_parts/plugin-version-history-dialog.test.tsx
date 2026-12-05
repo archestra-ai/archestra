@@ -83,7 +83,7 @@ function mockPlugin(overrides: Record<string, unknown> = {}) {
     },
     isPending: false,
     refetch: vi.fn(),
-    // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+    // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
   } as any);
 }
 
@@ -109,7 +109,7 @@ describe("PluginVersionHistoryDialog", () => {
     vi.mocked(useHasPermissions).mockReturnValue({
       data: true,
       isPending: false,
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
     mockPlugin();
     vi.mocked(usePluginVersions).mockReturnValue({
@@ -130,7 +130,7 @@ describe("PluginVersionHistoryDialog", () => {
       hasNextPage: false,
       isFetchingNextPage: false,
       fetchNextPage: vi.fn(),
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
     vi.mocked(usePluginVersion).mockImplementation(((
       _id: string | null,
@@ -147,7 +147,7 @@ describe("PluginVersionHistoryDialog", () => {
     vi.mocked(useRestorePluginVersion).mockReturnValue({
       mutateAsync: restoreAsync,
       isPending: false,
-      // biome-ignore lint/suspicious/noExplicitAny: partial mutation is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial mutation is enough
     } as any);
   });
 
@@ -172,7 +172,7 @@ describe("PluginVersionHistoryDialog", () => {
       hasNextPage: false,
       isFetchingNextPage: false,
       fetchNextPage: vi.fn(),
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
 
     renderDialog();

@@ -28,32 +28,35 @@ describe("pluginStarterFiles", () => {
     ["codex", ".codex-plugin/plugin.json", "hooks/hooks.json"],
     ["cursor", ".cursor-plugin/plugin.json", "hooks/hooks.json"],
     ["copilot-cli", "plugin.json", "hooks.json"],
-  ] as const)("lays %s out the way that client reads it: manifest at %s, hooks at %s", (clientType, manifestPath, hooksPath) => {
-    const files = starter(clientType);
+  ] as const)(
+    "lays %s out the way that client reads it: manifest at %s, hooks at %s",
+    (clientType, manifestPath, hooksPath) => {
+      const files = starter(clientType);
 
-    // The README first: it is the file the editor opens.
-    expect(files[0].path).toBe("README.md");
-    expect(paths(files)).toEqual(
-      expect.arrayContaining([
-        manifestPath,
-        hooksPath,
-        "skills/hello/SKILL.md",
-      ]),
-    );
-    // Every file is there to edit from, so none is empty.
-    for (const file of files) expect(file.content.trim()).not.toBe("");
+      // The README first: it is the file the editor opens.
+      expect(files[0].path).toBe("README.md");
+      expect(paths(files)).toEqual(
+        expect.arrayContaining([
+          manifestPath,
+          hooksPath,
+          "skills/hello/SKILL.md",
+        ]),
+      );
+      // Every file is there to edit from, so none is empty.
+      for (const file of files) expect(file.content.trim()).not.toBe("");
 
-    const manifest = JSON.parse(read(files, manifestPath));
-    // The name a client installs by: lowercase with hyphens.
-    expect(manifest.name).toBe("session-guard");
-    expect(manifest.description).toBe("Checks each session.");
-    // Versioned where it is published, not pinned in the manifest.
-    expect(manifest.version).toBeUndefined();
-    // Valid JSON with one hook for the start of a session.
-    const hooks = JSON.parse(read(files, hooksPath)).hooks;
-    expect(Object.keys(hooks)).toHaveLength(1);
-    expect(Object.keys(hooks)[0].toLowerCase()).toBe("sessionstart");
-  });
+      const manifest = JSON.parse(read(files, manifestPath));
+      // The name a client installs by: lowercase with hyphens.
+      expect(manifest.name).toBe("session-guard");
+      expect(manifest.description).toBe("Checks each session.");
+      // Versioned where it is published, not pinned in the manifest.
+      expect(manifest.version).toBeUndefined();
+      // Valid JSON with one hook for the start of a session.
+      const hooks = JSON.parse(read(files, hooksPath)).hooks;
+      expect(Object.keys(hooks)).toHaveLength(1);
+      expect(Object.keys(hooks)[0].toLowerCase()).toBe("sessionstart");
+    },
+  );
 
   it("writes each client's hook in that client's own shape", () => {
     expect(
@@ -61,13 +64,13 @@ describe("pluginStarterFiles", () => {
         .SessionStart[0].hooks[0],
     ).toEqual({
       type: "command",
-      // biome-ignore lint/suspicious/noTemplateCurlyInString: the client substitutes this variable
+      // oxlint-disable-next-line no-template-curly-in-string -- the client substitutes this variable
       command: 'node "${CLAUDE_PLUGIN_ROOT}/scripts/session-start.mjs"',
     });
     expect(
       JSON.parse(read(starter("codex"), "hooks/hooks.json")).hooks
         .SessionStart[0].hooks[0].command,
-      // biome-ignore lint/suspicious/noTemplateCurlyInString: the client substitutes this variable
+      // oxlint-disable-next-line no-template-curly-in-string -- the client substitutes this variable
     ).toBe('node "${PLUGIN_ROOT}/scripts/session-start.mjs"');
     expect(
       JSON.parse(read(starter("cursor"), "hooks/hooks.json")).hooks
@@ -102,7 +105,7 @@ describe("pluginStarterFiles", () => {
       "scripts/session-start.sh",
     );
     expect(hookOf(["posix"]).command).toBe(
-      // biome-ignore lint/suspicious/noTemplateCurlyInString: the client substitutes this variable
+      // oxlint-disable-next-line no-template-curly-in-string -- the client substitutes this variable
       'sh "${CLAUDE_PLUGIN_ROOT}/scripts/session-start.sh"',
     );
     expect(paths(starter("claude-code", ["windows"]))).toContain(

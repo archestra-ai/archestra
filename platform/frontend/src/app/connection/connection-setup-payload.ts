@@ -23,12 +23,12 @@ import {
 } from "@archestra/shared/connection-setup";
 import { hasPermissions } from "@/lib/auth/auth.utils";
 import type { CreateConnectionSetupBody } from "@/lib/connection-setup.query";
-import type { PluginListItem } from "@/lib/plugins/plugin.query";
 import {
   canUseAnyPlugin,
   canUsePlugin,
   isDeliverablePlugin,
 } from "@/lib/plugins/plugin-eligibility";
+import type { PluginListItem } from "@/lib/plugins/plugin.query";
 import type { ConnectClient } from "./clients";
 
 type ConnectProxyAuth = NonNullable<CreateConnectionSetupBody["proxyAuth"]>;
@@ -483,9 +483,9 @@ export function firstConnectionSetupInputs(params: {
   // The page's gates for preparing at once.
   const hasRunnableAnything = Boolean(
     gateway ||
-      proxyActive ||
-      includeSkills ||
-      (pluginsEnabled && selectedPlugins.length),
+    proxyActive ||
+    includeSkills ||
+    (pluginsEnabled && selectedPlugins.length),
   );
   const selectionProblem =
     (pluginsEnabled && selectedPlugins.length > PLUGIN_DELIVERY_MAX_COUNT) ||

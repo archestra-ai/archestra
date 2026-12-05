@@ -4,7 +4,6 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { useRouter, useSearchParams } from "next/navigation";
 import {
   afterAll,
   afterEach,
@@ -17,13 +16,14 @@ import {
 } from "vitest";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import type { AutoRouter, AutoRoutingState } from "@/lib/auto-routing.query";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import {
   useAppearanceSettings,
   useOrganization,
 } from "@/lib/organization.query";
 import AutoRoutersPage from "./page";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("sonner");
 vi.mock("@/lib/organization.query");
 vi.mock("@/lib/auth/auth.query");

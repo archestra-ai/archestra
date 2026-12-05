@@ -9,9 +9,9 @@ import { cn } from "@/lib/utils/tailwind";
 
 function InputGroup({ className, ...props }: React.ComponentProps<"div">) {
   return (
-    // biome-ignore lint/a11y/useSemanticElements: codegen - ai elements
     <div
       data-slot="input-group"
+      // oxlint-disable-next-line archestra/use-semantic-elements -- codegen - ai elements
       role="group"
       className={cn(
         "group/input-group border-input dark:bg-input/30 relative flex w-full items-center rounded-md border transition-[color,box-shadow] outline-none",
@@ -63,9 +63,9 @@ function InputGroupAddon({
   ...props
 }: React.ComponentProps<"div"> & VariantProps<typeof inputGroupAddonVariants>) {
   return (
-    // biome-ignore lint/a11y/useKeyWithClickEvents: codegen - ai elements
-    // biome-ignore lint/a11y/useSemanticElements: codegen - ai elements
+    // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- codegen - ai elements
     <div
+      // oxlint-disable-next-line archestra/use-semantic-elements -- codegen - ai elements
       role="group"
       data-slot="input-group-addon"
       data-align={align}

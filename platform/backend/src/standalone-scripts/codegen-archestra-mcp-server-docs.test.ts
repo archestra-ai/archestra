@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import { z } from "zod";
 import {
   escapeTableCell,
+  formatToolPermission,
   generateDocsFiles,
   renderSchemaRows,
 } from "./codegen-archestra-mcp-server-docs";
@@ -166,5 +167,18 @@ describe("codegen-archestra-mcp-server-docs", () => {
         }),
       ]),
     );
+  });
+
+  test("plugin tools other than create_plugin have no role permission: the per-plugin grant is the check", () => {
+    for (const tool of [
+      "list_plugins",
+      "get_plugin",
+      "update_plugin",
+      "edit_plugin",
+      "delete_plugin",
+    ] as const) {
+      expect(formatToolPermission(tool), tool).toBe("None");
+    }
+    expect(formatToolPermission("create_plugin")).toBe("`plugin:create`");
   });
 });

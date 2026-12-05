@@ -19,7 +19,6 @@ const toolCall = {
   function: { name: "weather", arguments: '{"city":"Example City"}' },
 };
 
-// biome-ignore lint/correctness/useHookAtTopLevel: per-test MSW lifecycle helper
 const server = useMswServer();
 
 describe("vLLM proxy response serialization", () => {
@@ -28,7 +27,113 @@ describe("vLLM proxy response serialization", () => {
     { name: "omitted", toolCalls: undefined },
     { name: "empty", toolCalls: [] },
     { name: "populated", toolCalls: [toolCall] },
-  ])("round-trips $name tool calls", async ({ toolCalls }, {
+  ])(
+    "round-trips $name tool calls",
+    async ({ toolCalls }, { makeAgent, makeMember, makeUser }) => {
+      config.llm.vllm.enabled = true;
+      config.llm.vllm.baseUrl = upstreamUrl;
+      const agent = await makeAgent({ agentType: "llm_proxy" });
+      const owner = await makeUser();
+      await makeMember(owner.id, agent.organizationId);
+      const passthroughToken = await makePassthroughCredential({
+        organizationId: agent.organizationId,
+        ownerId: owner.id,
+      });
+      const app = createFastifyInstance();
+      await app.register(vllmProxyRoutes);
+
+      const message = {
+        role: "assistant",
+        content: toolCalls?.length ? null : "Hello from a synthetic model.",
+        ...(toolCalls === undefined ? {} : { tool_calls: toolCalls }),
+      };
+      let upstreamMessages: unknown;
+      server.use(
+        http.post(`${upstreamUrl}/chat/completions`, async ({ request }) => {
+          upstreamMessages = ((await request.json()) as { messages: unknown })
+            .messages;
+          return HttpResponse.json({
+            id: "chatcmpl-synthetic",
+            object: "chat.completion",
+            created: 1700000000,
+            model: "synthetic-model",
+            choices: [
+              {
+                index: 0,
+                finish_reason: toolCalls?.length ? "tool_calls" : "stop",
+                logprobs: null,
+                message,
+              },
+            ],
+            usage: { prompt_tokens: 5, completion_tokens: 4, total_tokens: 9 },
+          });
+        }),
+      );
+
+      try {
+        const messages: Record<string, unknown>[] = [
+          { role: "user", content: "Say hello." },
+        ];
+        const request = {
+          method: "POST",
+          url: `/v1/vllm/${agent.id}/chat/completions`,
+          headers: {
+            authorization: "Bearer synthetic-test-key",
+            "x-archestra-virtual-key": passthroughToken,
+          },
+          payload: {
+            model: "synthetic-model",
+            messages,
+            ...(toolCalls?.length
+              ? {
+                  tools: [
+                    {
+                      type: "function",
+                      function: {
+                        name: "weather",
+                        parameters: {
+                          type: "object",
+                          properties: { city: { type: "string" } },
+                        },
+                      },
+                    },
+                  ],
+                }
+              : {}),
+          },
+        } as const;
+        const response = await app.inject(request);
+
+        expect(response.statusCode, response.body).toBe(200);
+        expect(response.json().choices[0].message).toEqual(message);
+        expect(response.json().usage.total_tokens).toBe(9);
+        expect(upstreamMessages).toEqual(messages);
+
+        messages.push(response.json().choices[0].message);
+        if (toolCalls?.length) {
+          messages.push({
+            role: "tool",
+            tool_call_id: toolCall.id,
+            content: "Sunny.",
+          });
+        }
+        messages.push({ role: "user", content: "Please continue." });
+        const followUp = await app.inject(request);
+        expect(followUp.statusCode, followUp.body).toBe(200);
+        expect(upstreamMessages).toEqual(messages);
+        expect(followUp.json().choices[0].message).toEqual(message);
+      } finally {
+        await app.close();
+      }
+    },
+  );
+});
+
+describe("vLLM proxy answers without a model", () => {
+  // Some OpenAI-compatible servers leave `model` out of a completion. The
+  // proxy prices the call by its model, so it answers with the one the client
+  // asked for.
+  test("answers with the requested model", async ({
     makeAgent,
     makeMember,
     makeUser,
@@ -38,93 +143,49 @@ describe("vLLM proxy response serialization", () => {
     const agent = await makeAgent({ agentType: "llm_proxy" });
     const owner = await makeUser();
     await makeMember(owner.id, agent.organizationId);
-    const passthroughToken = await makePassthroughCredential({
-      organizationId: agent.organizationId,
-      ownerId: owner.id,
-    });
     const app = createFastifyInstance();
     await app.register(vllmProxyRoutes);
-
-    const message = {
-      role: "assistant",
-      content: toolCalls?.length ? null : "Hello from a synthetic model.",
-      ...(toolCalls === undefined ? {} : { tool_calls: toolCalls }),
-    };
-    let upstreamMessages: unknown;
     server.use(
-      http.post(`${upstreamUrl}/chat/completions`, async ({ request }) => {
-        upstreamMessages = ((await request.json()) as { messages: unknown })
-          .messages;
-        return HttpResponse.json({
-          id: "chatcmpl-synthetic",
+      http.post(`${upstreamUrl}/chat/completions`, () =>
+        HttpResponse.json({
+          id: "chatcmpl-no-model",
           object: "chat.completion",
           created: 1700000000,
-          model: "synthetic-model",
           choices: [
             {
               index: 0,
-              finish_reason: toolCalls?.length ? "tool_calls" : "stop",
+              finish_reason: "stop",
               logprobs: null,
-              message,
+              message: { role: "assistant", content: "Hello." },
             },
           ],
-          usage: { prompt_tokens: 5, completion_tokens: 4, total_tokens: 9 },
-        });
-      }),
+          usage: { prompt_tokens: 5, completion_tokens: 2, total_tokens: 7 },
+        }),
+      ),
     );
 
     try {
-      const messages: Record<string, unknown>[] = [
-        { role: "user", content: "Say hello." },
-      ];
-      const request = {
+      const response = await app.inject({
         method: "POST",
         url: `/v1/vllm/${agent.id}/chat/completions`,
         headers: {
           authorization: "Bearer synthetic-test-key",
-          "x-archestra-virtual-key": passthroughToken,
+          "x-archestra-virtual-key": await makePassthroughCredential({
+            organizationId: agent.organizationId,
+            ownerId: owner.id,
+          }),
         },
         payload: {
           model: "synthetic-model",
-          messages,
-          ...(toolCalls?.length
-            ? {
-                tools: [
-                  {
-                    type: "function",
-                    function: {
-                      name: "weather",
-                      parameters: {
-                        type: "object",
-                        properties: { city: { type: "string" } },
-                      },
-                    },
-                  },
-                ],
-              }
-            : {}),
+          messages: [{ role: "user", content: "Say hello." }],
         },
-      } as const;
-      const response = await app.inject(request);
+      });
 
       expect(response.statusCode, response.body).toBe(200);
-      expect(response.json().choices[0].message).toEqual(message);
-      expect(response.json().usage.total_tokens).toBe(9);
-      expect(upstreamMessages).toEqual(messages);
-
-      messages.push(response.json().choices[0].message);
-      if (toolCalls?.length) {
-        messages.push({
-          role: "tool",
-          tool_call_id: toolCall.id,
-          content: "Sunny.",
-        });
-      }
-      messages.push({ role: "user", content: "Please continue." });
-      const followUp = await app.inject(request);
-      expect(followUp.statusCode, followUp.body).toBe(200);
-      expect(upstreamMessages).toEqual(messages);
-      expect(followUp.json().choices[0].message).toEqual(message);
+      expect(response.json()).toMatchObject({
+        model: "synthetic-model",
+        choices: [{ message: { content: "Hello." } }],
+      });
     } finally {
       await app.close();
     }
@@ -149,158 +210,119 @@ describe("Fireworks through a vLLM-compatible endpoint", () => {
             })),
           ),
     ),
-  )("canonical and pinned alias share prices and access ($provider, restricted=$restricted, stream=$stream, shortBudget=$shortBudget)", async ({
-    provider,
-    restricted,
-    stream,
-    shortBudget,
-  }, { makeAgent, makeUser, makeMember }) => {
-    const baseUrl = "https://api.fireworks.ai/inference/v1";
-    const canonical = "accounts/fireworks/models/glm-5p3-flash";
-    config.llm.vllm.enabled = true;
-    config.llm[provider].baseUrl = baseUrl;
-    const agent = await makeAgent({ agentType: "llm_proxy" });
-    const owner = await makeUser();
-    await makeMember(owner.id, agent.organizationId);
-    const token = await makePassthroughCredential({
-      organizationId: agent.organizationId,
-      ownerId: owner.id,
-    });
-    const model = await ModelModel.create({
-      externalId: `${provider}/${canonical}`,
-      provider,
-      modelId: canonical,
-      inputModalities: ["text"],
-      outputModalities: ["text"],
-      customPricePerMillionInput: "1",
-      customPricePerMillionOutput: "5",
-      customPricePerMillionCacheRead: "0.25",
-    });
-    if (restricted) {
-      const key = {
+  )(
+    "canonical and pinned alias share prices and access ($provider, restricted=$restricted, stream=$stream, shortBudget=$shortBudget)",
+    async (
+      { provider, restricted, stream, shortBudget },
+      { makeAgent, makeUser, makeMember },
+    ) => {
+      const baseUrl = "https://api.fireworks.ai/inference/v1";
+      const canonical = "accounts/fireworks/models/glm-5p3-flash";
+      config.llm.vllm.enabled = true;
+      config.llm[provider].baseUrl = baseUrl;
+      const agent = await makeAgent({ agentType: "llm_proxy" });
+      const owner = await makeUser();
+      await makeMember(owner.id, agent.organizationId);
+      const token = await makePassthroughCredential({
         organizationId: agent.organizationId,
-        resource: "llmModel" as const,
-        scope: model.id,
-      };
-      const current = await ResourcePermissionPolicyModel.find(key);
-      await ResourcePermissionPolicyModel.replace({
-        ...key,
-        revision: current?.revision ?? 0,
-        grants: [],
+        ownerId: owner.id,
       });
-    }
-    const cap = await LimitModel.create({
-      entityType: "organization",
-      entityId: agent.organizationId,
-      limitType: "token_cost",
-      limitValue: 1,
-      model: [shortBudget ? "glm-5p3-flash" : canonical],
-    });
-    modelsDevClient.clearFetchCache();
-    let upstreamCalls = 0;
-    server.use(
-      http.get("https://models.dev/api.json", () => HttpResponse.json({})),
-      http.post(`${baseUrl}/chat/completions`, async ({ request }) => {
-        expect(((await request.json()) as { model: string }).model).toBe(
-          canonical,
-        );
-        upstreamCalls++;
-        if (stream) {
-          const usage = {
-            prompt_tokens: 1400,
-            completion_tokens: 500,
-            total_tokens: 1900,
-            prompt_tokens_details: { cached_tokens: 400 },
-          };
-          const events = [
-            {
-              choices: [
-                {
-                  index: 0,
-                  delta: { role: "assistant", content: "Fixture answer" },
-                  finish_reason: null,
-                },
-              ],
-            },
-            { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
-            { choices: [], usage },
-          ]
-            .map(
-              (event) =>
-                `data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", created: 1, model: canonical, ...event })}\n\n`,
-            )
-            .join("");
-          return new HttpResponse(`${events}data: [DONE]\n\n`, {
-            headers: { "Content-Type": "text/event-stream" },
-          });
-        }
-        return HttpResponse.json({
-          id: "fixture",
-          object: "chat.completion",
-          created: 1,
-          model: canonical,
-          choices: [
-            {
-              index: 0,
-              message: { role: "assistant", content: "Fixture answer" },
-              finish_reason: "stop",
-            },
-          ],
-          usage: {
-            prompt_tokens: 1400,
-            completion_tokens: 500,
-            total_tokens: 1900,
-            prompt_tokens_details: { cached_tokens: 400 },
-          },
+      const model = await ModelModel.create({
+        externalId: `${provider}/${canonical}`,
+        provider,
+        modelId: canonical,
+        inputModalities: ["text"],
+        outputModalities: ["text"],
+        customPricePerMillionInput: "1",
+        customPricePerMillionOutput: "5",
+        customPricePerMillionCacheRead: "0.25",
+      });
+      if (restricted) {
+        const key = {
+          organizationId: agent.organizationId,
+          resource: "llmModel" as const,
+          scope: model.id,
+        };
+        const current = await ResourcePermissionPolicyModel.find(key);
+        await ResourcePermissionPolicyModel.replace({
+          ...key,
+          revision: current?.revision ?? 0,
+          grants: [],
         });
-      }),
-    );
-    const app = createFastifyInstance();
-    await app.register(
-      provider === "vllm" ? vllmProxyRoutes : openaiProxyRoutes,
-    );
-    try {
-      for (const requested of [canonical, "glm-5p3-flash"]) {
-        const response = await app.inject({
-          method: "POST",
-          url: `/v1/${provider}/${agent.id}/chat/completions`,
-          headers: {
-            authorization: "Bearer synthetic-test-key",
-            "x-archestra-virtual-key": token,
-          },
-          payload: {
-            model: requested,
-            stream,
-            messages: [{ role: "user", content: "Fixture request" }],
-          },
-        });
-        expect(response.statusCode, response.body).toBe(restricted ? 403 : 200);
-        if (!restricted) {
-          const logged = await InteractionModel.findAllPaginated({
-            limit: 1,
-            offset: 0,
-          });
-          expect(logged.data[0].model).toBe(canonical);
-          expect(Number(logged.data[0].cost)).toBeCloseTo(0.0036, 10);
-        }
       }
-      expect(upstreamCalls).toBe(restricted ? 0 : 2);
-      if (!restricted) {
-        const usage = (await LimitModel.getModelUsageBreakdowns([cap.id])).get(
-          cap.id,
-        );
-        expect(
-          usage?.find((entry) => entry.model === canonical)?.cost,
-        ).toBeCloseTo(0.0072, 10);
-        await LimitModel.create({
-          entityType: "organization",
-          entityId: agent.organizationId,
-          limitType: "token_cost",
-          limitValue: 0,
-          model: [shortBudget ? "glm-5p3-flash" : canonical],
-        });
+      const cap = await LimitModel.create({
+        entityType: "organization",
+        entityId: agent.organizationId,
+        limitType: "token_cost",
+        limitValue: 1,
+        model: [shortBudget ? "glm-5p3-flash" : canonical],
+      });
+      modelsDevClient.clearFetchCache();
+      let upstreamCalls = 0;
+      server.use(
+        http.get("https://models.dev/api.json", () => HttpResponse.json({})),
+        http.post(`${baseUrl}/chat/completions`, async ({ request }) => {
+          expect(((await request.json()) as { model: string }).model).toBe(
+            canonical,
+          );
+          upstreamCalls++;
+          if (stream) {
+            const usage = {
+              prompt_tokens: 1400,
+              completion_tokens: 500,
+              total_tokens: 1900,
+              prompt_tokens_details: { cached_tokens: 400 },
+            };
+            const events = [
+              {
+                choices: [
+                  {
+                    index: 0,
+                    delta: { role: "assistant", content: "Fixture answer" },
+                    finish_reason: null,
+                  },
+                ],
+              },
+              { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
+              { choices: [], usage },
+            ]
+              .map(
+                (event) =>
+                  `data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", created: 1, model: canonical, ...event })}\n\n`,
+              )
+              .join("");
+            return new HttpResponse(`${events}data: [DONE]\n\n`, {
+              headers: { "Content-Type": "text/event-stream" },
+            });
+          }
+          return HttpResponse.json({
+            id: "fixture",
+            object: "chat.completion",
+            created: 1,
+            model: canonical,
+            choices: [
+              {
+                index: 0,
+                message: { role: "assistant", content: "Fixture answer" },
+                finish_reason: "stop",
+              },
+            ],
+            usage: {
+              prompt_tokens: 1400,
+              completion_tokens: 500,
+              total_tokens: 1900,
+              prompt_tokens_details: { cached_tokens: 400 },
+            },
+          });
+        }),
+      );
+      const app = createFastifyInstance();
+      await app.register(
+        provider === "vllm" ? vllmProxyRoutes : openaiProxyRoutes,
+      );
+      try {
         for (const requested of [canonical, "glm-5p3-flash"]) {
-          const refused = await app.inject({
+          const response = await app.inject({
             method: "POST",
             url: `/v1/${provider}/${agent.id}/chat/completions`,
             headers: {
@@ -313,121 +335,158 @@ describe("Fireworks through a vLLM-compatible endpoint", () => {
               messages: [{ role: "user", content: "Fixture request" }],
             },
           });
-          expect(refused.statusCode, refused.body).toBe(402);
+          expect(response.statusCode, response.body).toBe(
+            restricted ? 403 : 200,
+          );
+          if (!restricted) {
+            const logged = await InteractionModel.findAllPaginated({
+              limit: 1,
+              offset: 0,
+            });
+            expect(logged.data[0].model).toBe(canonical);
+            expect(Number(logged.data[0].cost)).toBeCloseTo(0.0036, 10);
+          }
         }
-        expect(upstreamCalls).toBe(2);
+        expect(upstreamCalls).toBe(restricted ? 0 : 2);
+        if (!restricted) {
+          const usage = (
+            await LimitModel.getModelUsageBreakdowns([cap.id])
+          ).get(cap.id);
+          expect(
+            usage?.find((entry) => entry.model === canonical)?.cost,
+          ).toBeCloseTo(0.0072, 10);
+          await LimitModel.create({
+            entityType: "organization",
+            entityId: agent.organizationId,
+            limitType: "token_cost",
+            limitValue: 0,
+            model: [shortBudget ? "glm-5p3-flash" : canonical],
+          });
+          for (const requested of [canonical, "glm-5p3-flash"]) {
+            const refused = await app.inject({
+              method: "POST",
+              url: `/v1/${provider}/${agent.id}/chat/completions`,
+              headers: {
+                authorization: "Bearer synthetic-test-key",
+                "x-archestra-virtual-key": token,
+              },
+              payload: {
+                model: requested,
+                stream,
+                messages: [{ role: "user", content: "Fixture request" }],
+              },
+            });
+            expect(refused.statusCode, refused.body).toBe(402);
+          }
+          expect(upstreamCalls).toBe(2);
+        }
+      } finally {
+        await app.close();
+        modelsDevClient.clearFetchCache();
       }
+    },
+  );
+});
+
+test.for(["none", "budget", "access"] as const)(
+  "opaque Fireworks router respects $0 controls",
+  async (control, { makeAgent, makeMember, makeUser }) => {
+    const baseUrl = "https://api.fireworks.ai/inference/v1";
+    config.llm.vllm.enabled = true;
+    config.llm.vllm.baseUrl = baseUrl;
+    const agent = await makeAgent({ agentType: "llm_proxy" });
+    const owner = await makeUser();
+    await makeMember(owner.id, agent.organizationId);
+    const token = await makePassthroughCredential({
+      organizationId: agent.organizationId,
+      ownerId: owner.id,
+    });
+    const canonical = "accounts/fireworks/models/glm-5p3-flash";
+    const model = await ModelModel.create({
+      externalId: `vllm/${canonical}`,
+      provider: "vllm",
+      modelId: canonical,
+      inputModalities: ["text"],
+      outputModalities: ["text"],
+    });
+    if (control === "budget")
+      await LimitModel.create({
+        entityType: "organization",
+        entityId: agent.organizationId,
+        limitType: "token_cost",
+        limitValue: 1,
+        model: [canonical],
+      });
+    if (control === "access") {
+      const key = {
+        organizationId: agent.organizationId,
+        resource: "llmModel" as const,
+        scope: model.id,
+      };
+      const current = await ResourcePermissionPolicyModel.find(key);
+      await ResourcePermissionPolicyModel.replace({
+        ...key,
+        revision: current?.revision ?? 0,
+        grants: [],
+      });
+    }
+    modelsDevClient.clearFetchCache();
+    let calls = 0;
+    server.use(
+      http.get("https://models.dev/api.json", () => HttpResponse.json({})),
+      http.post(`${baseUrl}/chat/completions`, () => {
+        calls++;
+        return HttpResponse.json({
+          id: "fixture",
+          object: "chat.completion",
+          created: 1,
+          model: canonical,
+          choices: [
+            {
+              index: 0,
+              message: { role: "assistant", content: "Fixture answer" },
+              finish_reason: "stop",
+            },
+          ],
+          usage: { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 },
+        });
+      }),
+    );
+    const app = createFastifyInstance();
+    await app.register(vllmProxyRoutes);
+    try {
+      for (const alias of [
+        "auto",
+        "firerouter/auto",
+        "accounts/fireworks/routers/auto",
+      ]) {
+        const response = await app.inject({
+          method: "POST",
+          url: `/v1/vllm/${agent.id}/chat/completions`,
+          headers: {
+            authorization: "Bearer synthetic-test-key",
+            "x-archestra-virtual-key": token,
+          },
+          payload: {
+            model: alias,
+            messages: [{ role: "user", content: "Fixture request" }],
+          },
+        });
+        expect(response.statusCode, response.body).toBe(
+          control === "none" ? 200 : 400,
+        );
+        if (control === "none") {
+          const logged = await InteractionModel.findAllPaginated({
+            limit: 1,
+            offset: 0,
+          });
+          expect(Number(logged.data[0].cost)).toBeGreaterThan(0);
+        }
+      }
+      expect(calls).toBe(control === "none" ? 3 : 0);
     } finally {
       await app.close();
       modelsDevClient.clearFetchCache();
     }
-  });
-});
-
-test.for([
-  "none",
-  "budget",
-  "access",
-] as const)("opaque Fireworks router respects $0 controls", async (control, {
-  makeAgent,
-  makeMember,
-  makeUser,
-}) => {
-  const baseUrl = "https://api.fireworks.ai/inference/v1";
-  config.llm.vllm.enabled = true;
-  config.llm.vllm.baseUrl = baseUrl;
-  const agent = await makeAgent({ agentType: "llm_proxy" });
-  const owner = await makeUser();
-  await makeMember(owner.id, agent.organizationId);
-  const token = await makePassthroughCredential({
-    organizationId: agent.organizationId,
-    ownerId: owner.id,
-  });
-  const canonical = "accounts/fireworks/models/glm-5p3-flash";
-  const model = await ModelModel.create({
-    externalId: `vllm/${canonical}`,
-    provider: "vllm",
-    modelId: canonical,
-    inputModalities: ["text"],
-    outputModalities: ["text"],
-  });
-  if (control === "budget")
-    await LimitModel.create({
-      entityType: "organization",
-      entityId: agent.organizationId,
-      limitType: "token_cost",
-      limitValue: 1,
-      model: [canonical],
-    });
-  if (control === "access") {
-    const key = {
-      organizationId: agent.organizationId,
-      resource: "llmModel" as const,
-      scope: model.id,
-    };
-    const current = await ResourcePermissionPolicyModel.find(key);
-    await ResourcePermissionPolicyModel.replace({
-      ...key,
-      revision: current?.revision ?? 0,
-      grants: [],
-    });
-  }
-  modelsDevClient.clearFetchCache();
-  let calls = 0;
-  server.use(
-    http.get("https://models.dev/api.json", () => HttpResponse.json({})),
-    http.post(`${baseUrl}/chat/completions`, () => {
-      calls++;
-      return HttpResponse.json({
-        id: "fixture",
-        object: "chat.completion",
-        created: 1,
-        model: canonical,
-        choices: [
-          {
-            index: 0,
-            message: { role: "assistant", content: "Fixture answer" },
-            finish_reason: "stop",
-          },
-        ],
-        usage: { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 },
-      });
-    }),
-  );
-  const app = createFastifyInstance();
-  await app.register(vllmProxyRoutes);
-  try {
-    for (const alias of [
-      "auto",
-      "firerouter/auto",
-      "accounts/fireworks/routers/auto",
-    ]) {
-      const response = await app.inject({
-        method: "POST",
-        url: `/v1/vllm/${agent.id}/chat/completions`,
-        headers: {
-          authorization: "Bearer synthetic-test-key",
-          "x-archestra-virtual-key": token,
-        },
-        payload: {
-          model: alias,
-          messages: [{ role: "user", content: "Fixture request" }],
-        },
-      });
-      expect(response.statusCode, response.body).toBe(
-        control === "none" ? 200 : 400,
-      );
-      if (control === "none") {
-        const logged = await InteractionModel.findAllPaginated({
-          limit: 1,
-          offset: 0,
-        });
-        expect(Number(logged.data[0].cost)).toBeGreaterThan(0);
-      }
-    }
-    expect(calls).toBe(control === "none" ? 3 : 0);
-  } finally {
-    await app.close();
-    modelsDevClient.clearFetchCache();
-  }
-});
+  },
+);

@@ -1,6 +1,6 @@
 import { DEFAULT_INTERNAL_API_BASE_URL } from "../../../consts";
-import { createQuerySerializer } from "./client/utils.gen";
 import type { CreateClientConfig } from "./client.gen";
+import { createQuerySerializer } from "./client/utils.gen";
 
 /**
  * Custom query serializer that uses comma-separated arrays instead of repeated params.
@@ -20,20 +20,22 @@ const querySerializer = createQuerySerializer({
 });
 
 /**
- * All requests go through Next.js rewrites (both local and production).
- * - Client-side: Use relative URLs (e.g., /api/agents)
- * - Server-side: Use absolute backend URL from ARCHESTRA_INTERNAL_API_BASE_URL env var
+ * - In the browser: relative URLs (e.g. /api/agents), answered by the server
+ *   that served the page.
+ * - On a server (the backend's own scripts and tests): the absolute URL from
+ *   ARCHESTRA_INTERNAL_API_BASE_URL.
  */
 export const createClientConfig: CreateClientConfig = (config) => {
   const isServer = typeof window === "undefined";
 
-  const backendUrl =
-    process.env.ARCHESTRA_INTERNAL_API_BASE_URL ||
-    DEFAULT_INTERNAL_API_BASE_URL;
+  const backendUrl = isServer
+    ? process.env.ARCHESTRA_INTERNAL_API_BASE_URL ||
+      DEFAULT_INTERNAL_API_BASE_URL
+    : "";
 
   return {
     ...config,
-    baseUrl: isServer ? backendUrl : "",
+    baseUrl: backendUrl,
     credentials: "include",
     // Set to false to let React Query handle errors gracefully instead of throwing exceptions
     // that crash the app (especially important for 403 errors during auth checks)

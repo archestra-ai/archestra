@@ -23,7 +23,7 @@ import {
 
 vi.mock("@/lib/auth/auth.query");
 // SearchInput reads the router; the canonical mock's hooks are vi.fn()s.
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 type UsageResponse = archestraApiTypes.ListUserLimitUsageResponses["200"];
 type UsageRow = UsageResponse["data"][number];

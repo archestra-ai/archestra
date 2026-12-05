@@ -107,7 +107,6 @@ export function FileWorkspace({
   const [paletteOpen, setPaletteOpen] = useState(false);
   const hasQuickOpen = quickOpen !== undefined;
   const [filesPanel, setFilesPanel] = useState(false);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: closes when the open file changes
   useEffect(() => setFilesPanel(false), [activeKey]);
   useEffect(() => {
     if (!filesPanel) return;

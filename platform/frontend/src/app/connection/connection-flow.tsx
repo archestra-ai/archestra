@@ -1,10 +1,9 @@
 "use client";
 
 import { isSupportedProvider, type SupportedProvider } from "@archestra/shared";
-import Link from "next/link";
-import { useSearchParams } from "next/navigation";
 import { type ReactNode, useMemo, useState } from "react";
 import { AgentSelector } from "@/components/agent-selector";
+import Link from "@/components/link";
 import { WizardStep } from "@/components/wizard-step";
 import {
   useAgentOptionsByIds,
@@ -16,6 +15,7 @@ import {
   CONNECTION_GATEWAY_PAGE_SIZE,
   CONNECTION_GATEWAY_REFERENCE_FILTERS,
 } from "@/lib/connection-approval-seed";
+import { useSearchParams } from "@/lib/navigation";
 import { isInstallerClientId, visibleClients } from "./clients";
 import { ConnectCommandPanel } from "./connect-command-panel";
 import {

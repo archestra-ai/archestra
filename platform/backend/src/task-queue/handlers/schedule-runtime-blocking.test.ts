@@ -17,109 +17,106 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test.for([
-  false,
-  true,
-])("a two-day unfinished task still blocks later ticks (prior success: %s)", async (withHistory, {
-  makeScheduleTrigger,
-  makeScheduleTriggerRun,
-}) => {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  const baseline = Date.parse("2030-01-01T00:00:00Z");
-  vi.setSystemTime(baseline);
-  const trigger = await makeScheduleTrigger({ enabled: false });
-  if (withHistory) {
-    const successful = await makeScheduleTriggerRun(trigger.id);
-    vi.setSystemTime(baseline + 30 * 60_000);
-    await ScheduleTriggerRunModel.markCompleted({
-      runId: successful.id,
-      status: "success",
+test.for([false, true])(
+  "a two-day unfinished task still blocks later ticks (prior success: %s)",
+  async (withHistory, { makeScheduleTrigger, makeScheduleTriggerRun }) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const baseline = Date.parse("2030-01-01T00:00:00Z");
+    vi.setSystemTime(baseline);
+    const trigger = await makeScheduleTrigger({ enabled: false });
+    if (withHistory) {
+      const successful = await makeScheduleTriggerRun(trigger.id);
+      vi.setSystemTime(baseline + 30 * 60_000);
+      await ScheduleTriggerRunModel.markCompleted({
+        runId: successful.id,
+        status: "success",
+      });
+    }
+    const started = Date.now();
+    const context = await A2AContextModel.create({
+      actorKind: "user",
+      actorId: trigger.actorUserId,
     });
-  }
-  const started = Date.now();
-  const context = await A2AContextModel.create({
-    actorKind: "user",
-    actorId: trigger.actorUserId,
-  });
-  const task = await A2ATaskModel.create({
-    contextId: context.id,
-    agentId: trigger.agentId,
-    state: "TASK_STATE_WORKING",
-  });
-  const run = await makeScheduleTriggerRun(trigger.id);
-  const runtime = await AgentRunModel.create({
-    organizationId: trigger.organizationId,
-    agentId: trigger.agentId,
-    taskId: task.id,
-    actorKind: "user",
-    actorId: trigger.actorUserId,
-    actorUserId: trigger.actorUserId,
-    backend: "kubernetes",
-    runtimeScope: "test-runtime",
-    workloadName: `long-run-${task.id}`,
-    activeDeadlineSeconds: 72 * 3600,
-  });
-  const deadline = new Date(started + 72 * 3_600_000);
-  await AgentWorkspaceModel.create({
-    organizationId: trigger.organizationId,
-    agentId: trigger.agentId,
-    actorKind: "user",
-    actorId: trigger.actorUserId,
-    backend: "kubernetes",
-    runtimeScope: "test-runtime",
-    workloadName: runtime.workloadName,
-    activeTaskId: task.id,
-    lastTaskId: task.id,
-    expiresAt: deadline,
-  });
-  await ScheduleTriggerRunModel.setRuntimeTaskId({
-    runId: run.id,
-    taskId: task.id,
-  });
+    const task = await A2ATaskModel.create({
+      contextId: context.id,
+      agentId: trigger.agentId,
+      state: "TASK_STATE_WORKING",
+    });
+    const run = await makeScheduleTriggerRun(trigger.id);
+    const runtime = await AgentRunModel.create({
+      organizationId: trigger.organizationId,
+      agentId: trigger.agentId,
+      taskId: task.id,
+      actorKind: "user",
+      actorId: trigger.actorUserId,
+      actorUserId: trigger.actorUserId,
+      backend: "kubernetes",
+      runtimeScope: "test-runtime",
+      workloadName: `long-run-${task.id}`,
+      activeDeadlineSeconds: 72 * 3600,
+    });
+    const deadline = new Date(started + 72 * 3_600_000);
+    await AgentWorkspaceModel.create({
+      organizationId: trigger.organizationId,
+      agentId: trigger.agentId,
+      actorKind: "user",
+      actorId: trigger.actorUserId,
+      backend: "kubernetes",
+      runtimeScope: "test-runtime",
+      workloadName: runtime.workloadName,
+      activeTaskId: task.id,
+      lastTaskId: task.id,
+      expiresAt: deadline,
+    });
+    await ScheduleTriggerRunModel.setRuntimeTaskId({
+      runId: run.id,
+      taskId: task.id,
+    });
 
-  for (const days of [1, 2]) {
-    vi.setSystemTime(started + days * 24 * 3_600_000);
-    await ScheduleTriggerModel.update(trigger.id, {
-      enabled: true,
-      lastExecutedAt: new Date(Date.now() - 120_000),
+    for (const days of [1, 2]) {
+      vi.setSystemTime(started + days * 24 * 3_600_000);
+      await ScheduleTriggerModel.update(trigger.id, {
+        enabled: true,
+        lastExecutedAt: new Date(Date.now() - 120_000),
+      });
+      await handleCheckDueScheduleTriggers();
+    }
+    expect(
+      await TaskModel.hasPendingOrProcessingByType(
+        "schedule_trigger_run_execute",
+      ),
+    ).toBe(false);
+    expect(await A2ATaskModel.findById(task.id)).toMatchObject({
+      state: "TASK_STATE_WORKING",
     });
-    await handleCheckDueScheduleTriggers();
-  }
-  expect(
-    await TaskModel.hasPendingOrProcessingByType(
-      "schedule_trigger_run_execute",
-    ),
-  ).toBe(false);
-  expect(await A2ATaskModel.findById(task.id)).toMatchObject({
-    state: "TASK_STATE_WORKING",
-  });
-  expect(await ScheduleTriggerRunModel.findById(run.id)).toMatchObject({
-    status: "running",
-    completedAt: null,
-  });
-  const runs = await ScheduleTriggerRunModel.listByTrigger({
-    organizationId: trigger.organizationId,
-    triggerId: trigger.id,
-  });
-  const skipped = runs.filter((candidate) => candidate.status === "failed");
-  expect(skipped).toHaveLength(2);
-  for (const skip of skipped)
-    expect(skip.blockedBy).toMatchObject({
-      phase: "running",
-      runtimeTaskId: task.id,
-      deadline: deadline.toISOString(),
-      maximumDurationSeconds: 72 * 3600,
-      elapsedSeconds: expect.any(Number),
+    expect(await ScheduleTriggerRunModel.findById(run.id)).toMatchObject({
+      status: "running",
+      completedAt: null,
     });
-  expect(
-    skipped.every(
-      (candidate) =>
-        candidate.error?.includes(
-          `Skipped: run ${run.id} was still in progress`,
-        ) && candidate.blockedBy?.runId === run.id,
-    ),
-  ).toBe(true);
-});
+    const runs = await ScheduleTriggerRunModel.listByTrigger({
+      organizationId: trigger.organizationId,
+      triggerId: trigger.id,
+    });
+    const skipped = runs.filter((candidate) => candidate.status === "failed");
+    expect(skipped).toHaveLength(2);
+    for (const skip of skipped)
+      expect(skip.blockedBy).toMatchObject({
+        phase: "running",
+        runtimeTaskId: task.id,
+        deadline: deadline.toISOString(),
+        maximumDurationSeconds: 72 * 3600,
+        elapsedSeconds: expect.any(Number),
+      });
+    expect(
+      skipped.every(
+        (candidate) =>
+          candidate.error?.includes(
+            `Skipped: run ${run.id} was still in progress`,
+          ) && candidate.blockedBy?.runId === run.id,
+      ),
+    ).toBe(true);
+  },
+);
 
 test("workspace expiry stops the task with a specific reason, and the schedule can resume", async ({
   makeScheduleTrigger,

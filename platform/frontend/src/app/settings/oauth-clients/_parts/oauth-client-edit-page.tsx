@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import {
@@ -45,6 +44,7 @@ import { WizardFooter } from "@/components/wizard-footer";
 import { useAgentOptionsByIds } from "@/lib/agent-options.query";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import {
   useOauthClient,
   useUpdateOauthClient,
@@ -113,9 +113,12 @@ export function OAuthClientEditPage({
           {fromList ? "Back to OAuth clients" : "Back to OAuth client"}
         </PageBackLink>
       ),
+      breadcrumb: client
+        ? [{ label: client.name, href: detailHref }, { label: "Edit" }]
+        : undefined,
     });
     return () => setPageHeader(null);
-  }, [setPageHeader, client, returnHref, fromList]);
+  }, [setPageHeader, client, returnHref, fromList, detailHref]);
 
   // The list page's Create button would otherwise stay in the header.
   useEffect(() => {

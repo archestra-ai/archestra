@@ -14,7 +14,6 @@ import type {
   SortingState,
 } from "@tanstack/react-table";
 import { Bot, Code, Plus, Trash2, Upload } from "lucide-react";
-import { useRouter } from "next/navigation";
 import {
   createContext,
   type ReactNode,
@@ -82,10 +81,7 @@ import {
 } from "@/components/resource-scope-filter";
 import { SearchInput } from "@/components/search-input";
 import { SortableHeader } from "@/components/sortable-header";
-import {
-  EmptyTableSection,
-  TableSectionHeading,
-} from "@/components/table-section-heading";
+import { TableSectionHeading } from "@/components/table-section-heading";
 import { Badge } from "@/components/ui/badge";
 import { BulkActions } from "@/components/ui/bulk-actions-bar";
 import { createSelectColumn } from "@/components/ui/bulk-select-column";
@@ -109,6 +105,10 @@ import {
   useExternalAgentCapabilities,
 } from "@/lib/a2a-remote-agents.query";
 import {
+  useAgentCatalog,
+  useAllMatchingAgentCatalog,
+} from "@/lib/agent-catalog.query";
+import {
   useBulkDeleteProfiles,
   useDefaultAgentId,
   useDeleteProfile,
@@ -119,10 +119,6 @@ import {
   useRestoreProfile,
   useUpdateDefaultAgentId,
 } from "@/lib/agent.query";
-import {
-  useAgentCatalog,
-  useAllMatchingAgentCatalog,
-} from "@/lib/agent-catalog.query";
 import {
   useHasPermissions,
   useScopedCapabilities,
@@ -140,6 +136,7 @@ import { useAppIconLogo, useAppName } from "@/lib/hooks/use-app-name";
 import { useControlledRowSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import { useQueryParamsAdapter } from "@/lib/hooks/use-query-params-adapter";
+import { useRouter } from "@/lib/navigation";
 import {
   useDefaultEnvironment,
   useOrganization,
@@ -615,6 +612,20 @@ function Agents() {
     providerApiKeyIdFilter ||
     runtimeFilter
   );
+  // Left out when every agent the viewer has, or every one matching the
+  // filters, is a pinned tile: an empty section would only say there is
+  // nothing else. With neither pins nor rows it stays, as the empty state.
+  const showAllAgentsSection =
+    unpinnedRows.length > 0 ||
+    isPending ||
+    areRowsDeferred ||
+    // A later page keeps its table, so its pagination can lead back.
+    pageIndex > 0 ||
+    (pinnedRows.length === 0 &&
+      pageRows.length === 0 &&
+      // The automatic pins ignore the filters, so only an unfiltered list
+      // can leave its table out for them.
+      (hasActiveFilters || pinnedForViewer.length === 0));
 
   const clearFilters = useCallback(() => {
     updateQueryParams({
@@ -1196,47 +1207,31 @@ function Agents() {
                     }
                   />
                 )}
-                {isDeletedView ? (
-                  renderAgentSection({
-                    title: "Deleted agents",
-                    sectionRows: unpinnedRows,
-                    sectionPagination: {
-                      pageIndex,
-                      pageSize,
-                      total: pagination.total,
-                    },
-                  })
-                ) : isPinnedForViewerLoading ? (
-                  // Held until the automatic pins are known, so none shows
-                  // as a row first; drawn as the loading table it becomes.
-                  renderLoadingSection("All agents")
-                ) : unpinnedRows.length > 0 ||
-                  isPending ||
-                  areRowsDeferred ||
-                  (pinnedRows.length === 0 &&
-                    pageRows.length === 0 &&
-                    // The automatic pins ignore the filters, so only an
-                    // unfiltered list can leave its table out for them.
-                    (hasActiveFilters || pinnedForViewer.length === 0)) ? (
-                  renderAgentSection({
-                    title: "All agents",
-                    sectionRows: unpinnedRows,
-                    sectionPagination: {
-                      pageIndex,
-                      pageSize,
-                      total: pagination.total,
-                    },
-                  })
-                ) : (
-                  <EmptyTableSection
-                    title="All agents"
-                    message={
-                      hasActiveFilters
-                        ? "No other agents match your filters"
-                        : "No other agents yet"
-                    }
-                  />
-                )}
+                {isDeletedView
+                  ? renderAgentSection({
+                      title: "Deleted agents",
+                      sectionRows: unpinnedRows,
+                      sectionPagination: {
+                        pageIndex,
+                        pageSize,
+                        total: pagination.total,
+                      },
+                    })
+                  : isPinnedForViewerLoading
+                    ? // Held until the automatic pins are known, so none shows
+                      // as a row first; drawn as the loading table it becomes.
+                      renderLoadingSection("All agents")
+                    : showAllAgentsSection
+                      ? renderAgentSection({
+                          title: "All agents",
+                          sectionRows: unpinnedRows,
+                          sectionPagination: {
+                            pageIndex,
+                            pageSize,
+                            total: pagination.total,
+                          },
+                        })
+                      : null}
               </div>
 
               {bulkDeleteOpen && (

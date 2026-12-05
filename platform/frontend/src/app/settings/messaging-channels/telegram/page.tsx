@@ -2,19 +2,19 @@
 
 import { MESSAGING_CHANNEL_LABELS } from "@archestra/shared";
 import { Info } from "lucide-react";
-import Image from "next/image";
 import { useState } from "react";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
+import Image from "@/components/image";
 import { TelegramSetupDialog } from "@/components/telegram-setup-dialog";
 import { Button } from "@/components/ui/button";
-import {
-  useChatOpsBindings,
-  useChatOpsStatus,
-} from "@/lib/chatops/chatops.query";
 import {
   useGenerateTelegramLinkCode,
   useUnlinkTelegramAccount,
 } from "@/lib/chatops/chatops-config.query";
+import {
+  useChatOpsBindings,
+  useChatOpsStatus,
+} from "@/lib/chatops/chatops.query";
 import { getFrontendDocsUrl } from "@/lib/docs/docs";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { CredentialField } from "../_parts/credential-field";

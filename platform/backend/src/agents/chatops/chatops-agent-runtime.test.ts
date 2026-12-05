@@ -44,7 +44,6 @@ import MSTeamsProvider from "./ms-teams-provider";
 const THREAD_ID = "1700000000.000100";
 setupTestCacheManager();
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper.
 const oauthServer = useMswServer(
   // A started run titles itself in the background; keep that off the network.
   http.post("http://127.0.0.1:9000/v1/openai/:agentId/chat/completions", () =>
@@ -158,90 +157,92 @@ test("a message to an Agent Runtime agent starts a run in its runtime and report
     .toBe(1);
 });
 
-test.each([
-  "mention",
-  "dm",
-] as const)("Slack acknowledges a %s with a usable chat link before runtime startup finishes", async (kind) => {
-  const launchGate = deferred();
-  const launch = vi.spyOn(backend, "launch").mockImplementation(async () => {
-    await launchGate.promise;
-    throw new Error("Startup stopped by test");
-  });
-  vi.spyOn(backend, "getWorkspaceConnection").mockResolvedValue(null);
-  vi.spyOn(backend, "getStartupProgress").mockRejectedValue(
-    new Error("No pod yet"),
-  );
-  const app = createFastifyInstance();
-  app.addHook("onRequest", async (request) => {
-    Object.assign(request, {
-      user: { id: userId },
-      organizationId: agent.organizationId,
+test.each(["mention", "dm"] as const)(
+  "Slack acknowledges a %s with a usable chat link before runtime startup finishes",
+  async (kind) => {
+    const launchGate = deferred();
+    const launch = vi.spyOn(backend, "launch").mockImplementation(async () => {
+      await launchGate.promise;
+      throw new Error("Startup stopped by test");
     });
-  });
-  await app.register(agentRuntimeRoutes);
-  const incoming = message("Investigate this issue");
-  incoming.metadata =
-    kind === "dm" ? { conversationType: "personal" } : { botMentioned: true };
-  try {
-    const result = await chatOpsManager.processMessage({
-      message: incoming,
-      provider,
-    });
-    expect(result.success).toBe(true);
-    await expect.poll(() => launch.mock.calls.length).toBe(1);
-    await expect.poll(() => replies.length).toBe(1);
-    const run = await latestRun();
-    const sessionId = run?.taskId;
-    expect(replies[0]).toMatchObject({
-      text: "I'm on it.",
-      conversationUrl: `https://platform.example.test/chat/runs/${sessionId}`,
-      originalMessage: { threadId: THREAD_ID },
-    });
-    const response = await app.inject({
-      method: "GET",
-      url: `/api/agent-runs/${sessionId}`,
-    });
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({
-      taskId: run?.taskId,
-      viewerRole: "owner",
-    });
-    const update = await executeArchestraTool(
-      TOOL_POST_AGENT_RUN_MESSAGE_FULL_NAME,
-      {
-        task_id: run?.taskId,
-        message: "I found the cause and am checking the fix.",
-      },
-      {
-        agent: { id: agent.id, name: agent.name },
-        agentId: agent.id,
-        userId,
+    vi.spyOn(backend, "getWorkspaceConnection").mockResolvedValue(null);
+    vi.spyOn(backend, "getStartupProgress").mockRejectedValue(
+      new Error("No pod yet"),
+    );
+    const app = createFastifyInstance();
+    app.addHook("onRequest", async (request) => {
+      Object.assign(request, {
+        user: { id: userId },
         organizationId: agent.organizationId,
-      },
-    );
-    expect(update.isError).toBeFalsy();
-    expect(update.structuredContent).toMatchObject({ sent: true });
-    expect(replies[1]).toMatchObject({
-      text: "I found the cause and am checking the fix.",
-      originalMessage: { channelId: "C-runtime", threadId: THREAD_ID },
+      });
     });
-    expect((await A2ATaskModel.findById(run?.taskId ?? ""))?.state).toBe(
-      "TASK_STATE_WORKING",
-    );
-    expect(provider.clearTypingStatus).not.toHaveBeenCalled();
-    await chatOpsManager.processMessage({ message: incoming, provider });
-    expect(replies).toHaveLength(2);
-    expect(launch).toHaveBeenCalledOnce();
-  } finally {
-    launchGate.resolve();
-    await expect
-      .poll(() =>
-        replies.some((reply) => reply.text.includes("Startup stopped by test")),
-      )
-      .toBe(true);
-    await app.close();
-  }
-});
+    await app.register(agentRuntimeRoutes);
+    const incoming = message("Investigate this issue");
+    incoming.metadata =
+      kind === "dm" ? { conversationType: "personal" } : { botMentioned: true };
+    try {
+      const result = await chatOpsManager.processMessage({
+        message: incoming,
+        provider,
+      });
+      expect(result.success).toBe(true);
+      await expect.poll(() => launch.mock.calls.length).toBe(1);
+      await expect.poll(() => replies.length).toBe(1);
+      const run = await latestRun();
+      const sessionId = run?.taskId;
+      expect(replies[0]).toMatchObject({
+        text: "I'm on it.",
+        conversationUrl: `https://platform.example.test/chat/runs/${sessionId}`,
+        originalMessage: { threadId: THREAD_ID },
+      });
+      const response = await app.inject({
+        method: "GET",
+        url: `/api/agent-runs/${sessionId}`,
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject({
+        taskId: run?.taskId,
+        viewerRole: "owner",
+      });
+      const update = await executeArchestraTool(
+        TOOL_POST_AGENT_RUN_MESSAGE_FULL_NAME,
+        {
+          task_id: run?.taskId,
+          message: "I found the cause and am checking the fix.",
+        },
+        {
+          agent: { id: agent.id, name: agent.name },
+          agentId: agent.id,
+          userId,
+          organizationId: agent.organizationId,
+        },
+      );
+      expect(update.isError).toBeFalsy();
+      expect(update.structuredContent).toMatchObject({ sent: true });
+      expect(replies[1]).toMatchObject({
+        text: "I found the cause and am checking the fix.",
+        originalMessage: { channelId: "C-runtime", threadId: THREAD_ID },
+      });
+      expect((await A2ATaskModel.findById(run?.taskId ?? ""))?.state).toBe(
+        "TASK_STATE_WORKING",
+      );
+      expect(provider.clearTypingStatus).not.toHaveBeenCalled();
+      await chatOpsManager.processMessage({ message: incoming, provider });
+      expect(replies).toHaveLength(2);
+      expect(launch).toHaveBeenCalledOnce();
+    } finally {
+      launchGate.resolve();
+      await expect
+        .poll(() =>
+          replies.some((reply) =>
+            reply.text.includes("Startup stopped by test"),
+          ),
+        )
+        .toBe(true);
+      await app.close();
+    }
+  },
+);
 
 test("a follow-up that continues the thread's workspace is not acknowledged again", async () => {
   const previous = await retainedRun({ state: "idle" });
@@ -362,300 +363,305 @@ test("an addressed request muted before its session exists does not send a start
   expect(replies).toHaveLength(0);
 });
 
-test.each([
-  false,
-  true,
-])("a slow Slack acknowledgment does not block startup or lose the final reply (delivery fails: %s)", async (failAcknowledgement) => {
-  // The thread holds an earlier answer, but its workspace has expired.
-  const previous = await retainedRun({ state: "idle", expired: true });
-  await chatOpsManager.notifyBindingThread({
-    taskId: previous.taskId,
-    bindingId: binding.id,
-    threadId: THREAD_ID,
-    text: "Previous answer",
-  });
-  replies.length = 0;
-  const ackGate = deferred();
-  const send = vi
-    .spyOn(provider, "sendReply")
-    .mockImplementation(async (options) => {
-      if (options.bestEffort) {
-        await ackGate.promise;
-        if (failAcknowledgement) throw new Error("Slack unavailable");
-      }
-      replies.push(options);
-      return "reply-id";
+test.each([false, true])(
+  "a slow Slack acknowledgment does not block startup or lose the final reply (delivery fails: %s)",
+  async (failAcknowledgement) => {
+    // The thread holds an earlier answer, but its workspace has expired.
+    const previous = await retainedRun({ state: "idle", expired: true });
+    await chatOpsManager.notifyBindingThread({
+      taskId: previous.taskId,
+      bindingId: binding.id,
+      threadId: THREAD_ID,
+      text: "Previous answer",
     });
-  const launch = vi
-    .spyOn(backend, "launch")
-    .mockRejectedValue(new Error("Runtime startup failed"));
-  const incoming = message("Continue the investigation");
-  incoming.metadata = { botMentioned: true };
-  try {
-    await chatOpsManager.processMessage({ message: incoming, provider });
-    await expect.poll(() => launch.mock.calls.length).toBe(1);
-    await expect
-      .poll(() => send.mock.calls.some(([options]) => options.bestEffort))
-      .toBe(true);
-    const run = await latestRun();
-    if (!run?.completionTarget)
-      throw new Error("Expected run completion target");
-    await expect
-      .poll(async () => (await A2ATaskModel.findById(run.taskId))?.state)
-      .toBe("TASK_STATE_FAILED");
-    // The reconciler can deliver on another replica, without the local promise gate.
-    await watchTaskCompletion({
-      taskId: run.taskId,
-      target: run.completionTarget,
-      agentName: agent.name,
-    });
-    expect(replies).toHaveLength(0);
-  } finally {
-    ackGate.resolve();
-  }
-  await expect.poll(() => replies.length).toBe(failAcknowledgement ? 1 : 2);
-  expect(replies.at(-1)?.text).toContain("Runtime startup failed");
-  if (!failAcknowledgement) {
-    expect(replies[0].conversationUrl).not.toContain(previous.taskId);
-    expect(replies[0].hint).toBeUndefined();
-  }
-});
+    replies.length = 0;
+    const ackGate = deferred();
+    const send = vi
+      .spyOn(provider, "sendReply")
+      .mockImplementation(async (options) => {
+        if (options.bestEffort) {
+          await ackGate.promise;
+          if (failAcknowledgement) throw new Error("Slack unavailable");
+        }
+        replies.push(options);
+        return "reply-id";
+      });
+    const launch = vi
+      .spyOn(backend, "launch")
+      .mockRejectedValue(new Error("Runtime startup failed"));
+    const incoming = message("Continue the investigation");
+    incoming.metadata = { botMentioned: true };
+    try {
+      await chatOpsManager.processMessage({ message: incoming, provider });
+      await expect.poll(() => launch.mock.calls.length).toBe(1);
+      await expect
+        .poll(() => send.mock.calls.some(([options]) => options.bestEffort))
+        .toBe(true);
+      const run = await latestRun();
+      if (!run?.completionTarget)
+        throw new Error("Expected run completion target");
+      await expect
+        .poll(async () => (await A2ATaskModel.findById(run.taskId))?.state)
+        .toBe("TASK_STATE_FAILED");
+      // The reconciler can deliver on another replica, without the local promise gate.
+      await watchTaskCompletion({
+        taskId: run.taskId,
+        target: run.completionTarget,
+        agentName: agent.name,
+      });
+      expect(replies).toHaveLength(0);
+    } finally {
+      ackGate.resolve();
+    }
+    await expect.poll(() => replies.length).toBe(failAcknowledgement ? 1 : 2);
+    expect(replies.at(-1)?.text).toContain("Runtime startup failed");
+    if (!failAcknowledgement) {
+      expect(replies[0].conversationUrl).not.toContain(previous.taskId);
+      expect(replies[0].hint).toBeUndefined();
+    }
+  },
+);
 
-test.each([
-  "slack",
-  "ms-teams",
-] as const)("%s continues with the latest request inline and earlier context in a readable attachment", async (providerId) => {
-  if (providerId === "ms-teams") {
+test.each(["slack", "ms-teams"] as const)(
+  "%s continues with the latest request inline and earlier context in a readable attachment",
+  async (providerId) => {
+    if (providerId === "ms-teams") {
+      binding = await ChatOpsChannelBindingModel.create({
+        organizationId: agent.organizationId,
+        provider: providerId,
+        channelId: "C-runtime",
+        workspaceId: "T-runtime",
+        agentId: agent.id,
+      });
+      provider = { ...provider, providerId };
+    }
+    await ChatOpsChannelBindingModel.update(binding.id, {
+      channelInstructions: "Use the incident checklist before proposing a fix.",
+    });
+    const previous = await retainedRun({ state: "idle" });
+    const title = "Investigate the cold cache failure";
+    await AgentRunModel.updateForActor({
+      taskId: previous.taskId,
+      actorUserId: userId,
+      organizationId: agent.organizationId,
+      title,
+    });
+    const historicBytes = Buffer.from("earlier diagnostic output");
+    const currentBytes = Buffer.from("new diagnostic output");
+    const historicalId = "1700000000.000150";
+    vi.spyOn(provider, "getThreadHistory").mockResolvedValue([
+      {
+        messageId: historicalId,
+        senderId: "U-colleague",
+        senderName: "A Colleague",
+        text: "The earlier failure only happens on a cold cache.",
+        timestamp: new Date("2026-01-01T10:00:00Z"),
+        isFromBot: false,
+        files: [
+          {
+            url: "https://files.example.test/earlier.txt",
+            mimetype: "text/plain",
+            name: "earlier.txt",
+          },
+        ],
+      },
+    ]);
+    vi.spyOn(provider, "downloadFiles").mockResolvedValue([
+      {
+        status: "delivered",
+        attachment: {
+          name: "earlier.txt",
+          contentType: "text/plain",
+          contentBase64: historicBytes.toString("base64"),
+        },
+      },
+    ]);
+    const incoming = {
+      ...message("Compare this output with the earlier failure."),
+      metadata: { conversationType: "channel" },
+      attachments: [
+        {
+          name: "latest.txt",
+          contentType: "text/plain",
+          contentBase64: currentBytes.toString("base64"),
+        },
+      ],
+    };
+    const launch = vi.spyOn(backend, "launch");
+    const continuation = vi
+      .spyOn(backend, "continueRun")
+      .mockRejectedValue(new Error("Runtime transport unavailable"));
+
+    const result = await chatOpsManager.processMessage({
+      message: incoming,
+      provider,
+    });
+
+    expect(result.success).toBe(true);
+    await expect.poll(() => continuation.mock.calls.length).toBe(1);
+    const { spec } = continuation.mock.calls[0][0];
+    expect(spec.frozenName).toBe(previous.workloadName);
+    expect(launch).not.toHaveBeenCalled();
+    expect(spec.taskId).not.toBe(previous.taskId);
+    expect((await AgentRunModel.findByTaskId(spec.taskId))?.title).toBe(title);
+    await drainBackgroundWork();
+    expect((await AgentRunModel.findByTaskId(spec.taskId))?.title).toBe(title);
+    expect(result.agentResponse).toBe("");
+    const prompt = JSON.stringify(spec);
+    expect(prompt).toContain(incoming.text);
+    expect(prompt).not.toContain("You are replying via");
+    expect(prompt.includes(TOOL_POST_AGENT_RUN_MESSAGE_FULL_NAME)).toBe(
+      providerId === "slack",
+    );
+    expect(prompt.includes("proactively send brief updates")).toBe(
+      providerId === "slack",
+    );
+    expect(prompt).not.toContain("Reply by default");
+    expect(prompt).toContain("Directly @mentioned: no");
+    expect(prompt).toContain("Thread reference:");
+    expect(prompt).toContain(
+      "Use the incident checklist before proposing a fix.",
+    );
+    expect(prompt).not.toContain(
+      "The earlier failure only happens on a cold cache.",
+    );
+    const inputs = await AgentRunInputModel.findByTaskId(spec.taskId);
+    const snapshot = inputs.find((input) =>
+      input.originalName.startsWith("archestra-thread-"),
+    );
+    expect(snapshot).toBeDefined();
+    const transcript = snapshot?.fileData.toString("utf8");
+    expect(transcript).toContain(
+      "The earlier failure only happens on a cold cache.",
+    );
+    expect(transcript).toContain("U-colleague");
+    expect(transcript).toContain(historicalId);
+    expect(transcript).toContain(incoming.messageId);
+    expect(transcript).toContain(incoming.senderId);
+    expect(transcript).toContain(incoming.channelId);
+    expect(transcript).toContain(THREAD_ID);
+    expect(prompt).toContain(snapshot?.runtimePath);
+    expect(
+      inputs.find((input) => input.originalName === "earlier.txt")?.fileData,
+    ).toEqual(historicBytes);
+    expect(
+      inputs.find((input) => input.originalName === "latest.txt")?.fileData,
+    ).toEqual(currentBytes);
+    await expect.poll(() => replies.length).toBe(1);
+    expect(replies[0].conversationUrl).toContain(
+      `/chat/runs/${previous.taskId}`,
+    );
+  },
+);
+
+test.each(["personal", "groupChat"] as const)(
+  "Teams %s runtime input does not fetch unsupported chat history or claim its snapshot is complete",
+  async (conversationType) => {
     binding = await ChatOpsChannelBindingModel.create({
       organizationId: agent.organizationId,
-      provider: providerId,
+      provider: "ms-teams",
       channelId: "C-runtime",
       workspaceId: "T-runtime",
       agentId: agent.id,
+      isDm: conversationType === "personal",
     });
-    provider = { ...provider, providerId };
-  }
-  await ChatOpsChannelBindingModel.update(binding.id, {
-    channelInstructions: "Use the incident checklist before proposing a fix.",
-  });
-  const previous = await retainedRun({ state: "idle" });
-  const title = "Investigate the cold cache failure";
-  await AgentRunModel.updateForActor({
-    taskId: previous.taskId,
-    actorUserId: userId,
-    organizationId: agent.organizationId,
-    title,
-  });
-  const historicBytes = Buffer.from("earlier diagnostic output");
-  const currentBytes = Buffer.from("new diagnostic output");
-  const historicalId = "1700000000.000150";
-  vi.spyOn(provider, "getThreadHistory").mockResolvedValue([
-    {
-      messageId: historicalId,
-      senderId: "U-colleague",
-      senderName: "A Colleague",
-      text: "The earlier failure only happens on a cold cache.",
-      timestamp: new Date("2026-01-01T10:00:00Z"),
-      isFromBot: false,
-      files: [
-        {
-          url: "https://files.example.test/earlier.txt",
-          mimetype: "text/plain",
-          name: "earlier.txt",
-        },
-      ],
-    },
-  ]);
-  vi.spyOn(provider, "downloadFiles").mockResolvedValue([
-    {
-      status: "delivered",
-      attachment: {
-        name: "earlier.txt",
-        contentType: "text/plain",
-        contentBase64: historicBytes.toString("base64"),
-      },
-    },
-  ]);
-  const incoming = {
-    ...message("Compare this output with the earlier failure."),
-    metadata: { conversationType: "channel" },
-    attachments: [
-      {
-        name: "latest.txt",
-        contentType: "text/plain",
-        contentBase64: currentBytes.toString("base64"),
-      },
-    ],
-  };
-  const launch = vi.spyOn(backend, "launch");
-  const continuation = vi
-    .spyOn(backend, "continueRun")
-    .mockRejectedValue(new Error("Runtime transport unavailable"));
+    provider = {
+      ...provider,
+      providerId: "ms-teams",
+      usesServerSideSessionsFor:
+        MSTeamsProvider.prototype.usesServerSideSessionsFor,
+    };
+    const history = vi.spyOn(provider, "getThreadHistory");
+    const launch = vi
+      .spyOn(backend, "launch")
+      .mockRejectedValue(new Error("Runtime transport unavailable"));
+    const incoming = {
+      ...message("Summarize the latest decision."),
+      metadata: { conversationType },
+    };
 
-  const result = await chatOpsManager.processMessage({
-    message: incoming,
-    provider,
-  });
+    const result = await chatOpsManager.processMessage({
+      message: incoming,
+      provider,
+    });
 
-  expect(result.success).toBe(true);
-  await expect.poll(() => continuation.mock.calls.length).toBe(1);
-  const { spec } = continuation.mock.calls[0][0];
-  expect(spec.frozenName).toBe(previous.workloadName);
-  expect(launch).not.toHaveBeenCalled();
-  expect(spec.taskId).not.toBe(previous.taskId);
-  expect((await AgentRunModel.findByTaskId(spec.taskId))?.title).toBe(title);
-  await drainBackgroundWork();
-  expect((await AgentRunModel.findByTaskId(spec.taskId))?.title).toBe(title);
-  expect(result.agentResponse).toBe("");
-  const prompt = JSON.stringify(spec);
-  expect(prompt).toContain(incoming.text);
-  expect(prompt).not.toContain("You are replying via");
-  expect(prompt.includes(TOOL_POST_AGENT_RUN_MESSAGE_FULL_NAME)).toBe(
-    providerId === "slack",
-  );
-  expect(prompt.includes("proactively send brief updates")).toBe(
-    providerId === "slack",
-  );
-  expect(prompt).not.toContain("Reply by default");
-  expect(prompt).toContain("Directly @mentioned: no");
-  expect(prompt).toContain("Thread reference:");
-  expect(prompt).toContain(
-    "Use the incident checklist before proposing a fix.",
-  );
-  expect(prompt).not.toContain(
-    "The earlier failure only happens on a cold cache.",
-  );
-  const inputs = await AgentRunInputModel.findByTaskId(spec.taskId);
-  const snapshot = inputs.find((input) =>
-    input.originalName.startsWith("archestra-thread-"),
-  );
-  expect(snapshot).toBeDefined();
-  const transcript = snapshot?.fileData.toString("utf8");
-  expect(transcript).toContain(
-    "The earlier failure only happens on a cold cache.",
-  );
-  expect(transcript).toContain("U-colleague");
-  expect(transcript).toContain(historicalId);
-  expect(transcript).toContain(incoming.messageId);
-  expect(transcript).toContain(incoming.senderId);
-  expect(transcript).toContain(incoming.channelId);
-  expect(transcript).toContain(THREAD_ID);
-  expect(prompt).toContain(snapshot?.runtimePath);
-  expect(
-    inputs.find((input) => input.originalName === "earlier.txt")?.fileData,
-  ).toEqual(historicBytes);
-  expect(
-    inputs.find((input) => input.originalName === "latest.txt")?.fileData,
-  ).toEqual(currentBytes);
-  await expect.poll(() => replies.length).toBe(1);
-  expect(replies[0].conversationUrl).toContain(`/chat/runs/${previous.taskId}`);
-});
-
-test.each([
-  "personal",
-  "groupChat",
-] as const)("Teams %s runtime input does not fetch unsupported chat history or claim its snapshot is complete", async (conversationType) => {
-  binding = await ChatOpsChannelBindingModel.create({
-    organizationId: agent.organizationId,
-    provider: "ms-teams",
-    channelId: "C-runtime",
-    workspaceId: "T-runtime",
-    agentId: agent.id,
-    isDm: conversationType === "personal",
-  });
-  provider = {
-    ...provider,
-    providerId: "ms-teams",
-    usesServerSideSessionsFor:
-      MSTeamsProvider.prototype.usesServerSideSessionsFor,
-  };
-  const history = vi.spyOn(provider, "getThreadHistory");
-  const launch = vi
-    .spyOn(backend, "launch")
-    .mockRejectedValue(new Error("Runtime transport unavailable"));
-  const incoming = {
-    ...message("Summarize the latest decision."),
-    metadata: { conversationType },
-  };
-
-  const result = await chatOpsManager.processMessage({
-    message: incoming,
-    provider,
-  });
-
-  expect(result.success).toBe(true);
-  await expect.poll(() => launch.mock.calls.length).toBe(1);
-  expect(history).not.toHaveBeenCalled();
-  const spec = launch.mock.calls[0][0];
-  expect(JSON.stringify(spec)).toContain(incoming.text);
-  const inputs = await AgentRunInputModel.findByTaskId(spec.taskId);
-  const snapshot = inputs.find((input) =>
-    input.originalName.startsWith("archestra-thread-"),
-  );
-  expect(snapshot).toBeDefined();
-  expect(snapshot?.fileData.toString("utf8")).toMatch(
-    /history is not fetched|bounded|incomplete|not.*complete/i,
-  );
-  await expect.poll(() => replies.length).toBe(1);
-});
+    expect(result.success).toBe(true);
+    await expect.poll(() => launch.mock.calls.length).toBe(1);
+    expect(history).not.toHaveBeenCalled();
+    const spec = launch.mock.calls[0][0];
+    expect(JSON.stringify(spec)).toContain(incoming.text);
+    const inputs = await AgentRunInputModel.findByTaskId(spec.taskId);
+    const snapshot = inputs.find((input) =>
+      input.originalName.startsWith("archestra-thread-"),
+    );
+    expect(snapshot).toBeDefined();
+    expect(snapshot?.fileData.toString("utf8")).toMatch(
+      /history is not fetched|bounded|incomplete|not.*complete/i,
+    );
+    await expect.poll(() => replies.length).toBe(1);
+  },
+);
 
 test.each([
   ["slack", false],
   ["slack", true],
   ["ms-teams", false],
   ["ms-teams", true],
-] as const)("%s initializes a fresh session (previous workspace deleted: %s)", async (providerId, deleted) => {
-  if (providerId === "ms-teams") {
-    binding = await ChatOpsChannelBindingModel.create({
-      organizationId: agent.organizationId,
-      provider: providerId,
-      channelId: "C-runtime",
-      workspaceId: "T-runtime",
-      agentId: agent.id,
-    });
-    provider = { ...provider, providerId };
-  }
-  if (deleted) {
-    const previous = await retainedRun({ state: "idle" });
-    await AgentWorkspaceModel.transition({
-      id: previous.taskId,
-      from: "idle",
-      to: "deleted",
-    });
-  }
-  const continuation = vi.spyOn(backend, "continueRun");
-  const launch = vi
-    .spyOn(backend, "launch")
-    .mockRejectedValue(new Error("Runtime transport unavailable"));
-  const incoming = {
-    ...message("Help me with this"),
-    metadata: { conversationType: "channel", botMentioned: true },
-  };
+] as const)(
+  "%s initializes a fresh session (previous workspace deleted: %s)",
+  async (providerId, deleted) => {
+    if (providerId === "ms-teams") {
+      binding = await ChatOpsChannelBindingModel.create({
+        organizationId: agent.organizationId,
+        provider: providerId,
+        channelId: "C-runtime",
+        workspaceId: "T-runtime",
+        agentId: agent.id,
+      });
+      provider = { ...provider, providerId };
+    }
+    if (deleted) {
+      const previous = await retainedRun({ state: "idle" });
+      await AgentWorkspaceModel.transition({
+        id: previous.taskId,
+        from: "idle",
+        to: "deleted",
+      });
+    }
+    const continuation = vi.spyOn(backend, "continueRun");
+    const launch = vi
+      .spyOn(backend, "launch")
+      .mockRejectedValue(new Error("Runtime transport unavailable"));
+    const incoming = {
+      ...message("Help me with this"),
+      metadata: { conversationType: "channel", botMentioned: true },
+    };
 
-  const result = await chatOpsManager.processMessage({
-    message: incoming,
-    provider,
-  });
+    const result = await chatOpsManager.processMessage({
+      message: incoming,
+      provider,
+    });
 
-  expect(result.success).toBe(true);
-  await expect.poll(() => launch.mock.calls.length).toBe(1);
-  expect(continuation).not.toHaveBeenCalled();
-  await drainBackgroundWork();
-  expect((await latestRun())?.title).toBe(
-    `${providerId === "slack" ? "Slack" : "MS Teams"}: Help me with this`,
-  );
-  const prompt = JSON.stringify(launch.mock.calls[0][0]);
-  expect(prompt.includes("proactively send brief updates")).toBe(
-    providerId === "slack",
-  );
-  expect(prompt).toContain("You are replying via");
-  expect(prompt).toContain("Your final answer is posted");
-  expect(prompt).toContain("Reply by default");
-  expect(prompt).toContain("Directly @mentioned: yes");
-  expect(prompt).toContain("Thread reference:");
-  expect(prompt).toContain(incoming.text);
-  await expect.poll(() => replies.length).toBe(1);
-});
+    expect(result.success).toBe(true);
+    await expect.poll(() => launch.mock.calls.length).toBe(1);
+    expect(continuation).not.toHaveBeenCalled();
+    await drainBackgroundWork();
+    expect((await latestRun())?.title).toBe(
+      `${providerId === "slack" ? "Slack" : "MS Teams"}: Help me with this`,
+    );
+    const prompt = JSON.stringify(launch.mock.calls[0][0]);
+    expect(prompt.includes("proactively send brief updates")).toBe(
+      providerId === "slack",
+    );
+    expect(prompt).toContain("You are replying via");
+    expect(prompt).toContain("Your final answer is posted");
+    expect(prompt).toContain("Reply by default");
+    expect(prompt).toContain("Directly @mentioned: yes");
+    expect(prompt).toContain("Thread reference:");
+    expect(prompt).toContain(incoming.text);
+    await expect.poll(() => replies.length).toBe(1);
+  },
+);
 
 test("a silent runtime completion clears its status without posting a link or answer", async () => {
   const previous = await retainedRun({ state: "idle" });
@@ -673,52 +679,52 @@ test("a silent runtime completion clears its status without posting a link or an
   );
 });
 
-test.each([
-  "slack",
-  "ms-teams",
-] as const)("%s puts conversation controls on the first delivered answer only, across runtime replacements", async (providerId) => {
-  if (providerId === "ms-teams") {
-    binding = await ChatOpsChannelBindingModel.create({
-      organizationId: agent.organizationId,
-      provider: providerId,
-      channelId: "C-runtime",
-      workspaceId: "T-runtime",
-      agentId: agent.id,
-    });
-    provider = { ...provider, providerId };
-  }
-  const first = await retainedRun({ state: "idle" });
-  const notify = (taskId: string, text: string) =>
-    chatOpsManager.notifyBindingThread({
-      taskId,
-      bindingId: binding.id,
-      threadId: THREAD_ID,
-      agentName: agent.name,
-      text,
-    });
-  await notify(first.taskId, "[NO_REPLY]");
-  await notify(first.taskId, "First answer");
-  const replacement = await retainedRun({ state: "idle" });
-  await notify(replacement.taskId, "Follow-up answer");
+test.each(["slack", "ms-teams"] as const)(
+  "%s puts conversation controls on the first delivered answer only, across runtime replacements",
+  async (providerId) => {
+    if (providerId === "ms-teams") {
+      binding = await ChatOpsChannelBindingModel.create({
+        organizationId: agent.organizationId,
+        provider: providerId,
+        channelId: "C-runtime",
+        workspaceId: "T-runtime",
+        agentId: agent.id,
+      });
+      provider = { ...provider, providerId };
+    }
+    const first = await retainedRun({ state: "idle" });
+    const notify = (taskId: string, text: string) =>
+      chatOpsManager.notifyBindingThread({
+        taskId,
+        bindingId: binding.id,
+        threadId: THREAD_ID,
+        agentName: agent.name,
+        text,
+      });
+    await notify(first.taskId, "[NO_REPLY]");
+    await notify(first.taskId, "First answer");
+    const replacement = await retainedRun({ state: "idle" });
+    await notify(replacement.taskId, "Follow-up answer");
 
-  expect(replies).toHaveLength(2);
-  expect(replies[0]).toMatchObject({
-    text: "First answer",
-    conversationUrl: expect.stringContaining(`/chat/runs/${first.taskId}`),
-  });
-  expect(replies[0].hint).toContain(THREAD_MUTE_HINT);
-  if (providerId === "slack") {
-    expect(replies[0].hint).toMatch(
-      /Press Stop to cancel only the current answer/,
-    );
-  } else {
-    expect(replies[0].hint).not.toContain("Stop");
-  }
-  expect(replies[1]).toMatchObject({ text: "Follow-up answer" });
-  expect(replies[1].conversationUrl).toBeUndefined();
-  expect(replies[1].hint).toBeUndefined();
-  expect(replies[1].footer).toBeUndefined();
-});
+    expect(replies).toHaveLength(2);
+    expect(replies[0]).toMatchObject({
+      text: "First answer",
+      conversationUrl: expect.stringContaining(`/chat/runs/${first.taskId}`),
+    });
+    expect(replies[0].hint).toContain(THREAD_MUTE_HINT);
+    if (providerId === "slack") {
+      expect(replies[0].hint).toMatch(
+        /Press Stop to cancel only the current answer/,
+      );
+    } else {
+      expect(replies[0].hint).not.toContain("Stop");
+    }
+    expect(replies[1]).toMatchObject({ text: "Follow-up answer" });
+    expect(replies[1].conversationUrl).toBeUndefined();
+    expect(replies[1].hint).toBeUndefined();
+    expect(replies[1].footer).toBeUndefined();
+  },
+);
 
 test("a rejected first post preserves the anchor for its retry", async () => {
   const run = await retainedRun({ state: "idle" });
@@ -832,26 +838,26 @@ test("concurrent first answers retry after anchor delivery instead of posting tw
   expect(replies[1].conversationUrl).toBeUndefined();
 });
 
-test.each([
-  "thread",
-  "bot",
-])("a different %s gets its own anchor", async (scope) => {
-  const run = await retainedRun({ state: "idle" });
-  const notify = (threadId: string) =>
-    chatOpsManager.notifyBindingThread({
-      taskId: run.taskId,
-      bindingId: binding.id,
-      threadId,
-      text: "Answer",
-    });
-  await notify(THREAD_ID);
-  if (scope === "bot") provider = { ...provider, stateScope: "another-bot" };
-  await notify(scope === "thread" ? "another-thread" : THREAD_ID);
-  expect(replies).toHaveLength(2);
-  expect(replies.every((reply) => reply.conversationUrl && reply.hint)).toBe(
-    true,
-  );
-});
+test.each(["thread", "bot"])(
+  "a different %s gets its own anchor",
+  async (scope) => {
+    const run = await retainedRun({ state: "idle" });
+    const notify = (threadId: string) =>
+      chatOpsManager.notifyBindingThread({
+        taskId: run.taskId,
+        bindingId: binding.id,
+        threadId,
+        text: "Answer",
+      });
+    await notify(THREAD_ID);
+    if (scope === "bot") provider = { ...provider, stateScope: "another-bot" };
+    await notify(scope === "thread" ? "another-thread" : THREAD_ID);
+    expect(replies).toHaveLength(2);
+    expect(replies.every((reply) => reply.conversationUrl && reply.hint)).toBe(
+      true,
+    );
+  },
+);
 
 test("a direct-message anchor has a conversation link without channel mute instructions", async () => {
   binding = await ChatOpsChannelBindingModel.create({
@@ -873,54 +879,54 @@ test("a direct-message anchor has a conversation link without channel mute instr
   expect(replies[0].hint).toBeUndefined();
 });
 
-test.each([
-  true,
-  false,
-])("Teams preserves detached reply routing without announcing startup (sendReply: %s)", async (sendReply) => {
-  binding = await ChatOpsChannelBindingModel.create({
-    organizationId: agent.organizationId,
-    provider: "ms-teams",
-    channelId: "C-runtime",
-    workspaceId: "T-runtime",
-    agentId: agent.id,
-  });
-  provider = { ...provider, providerId: "ms-teams", displayName: "Teams" };
-  const conversationReference = {
-    serviceUrl: "https://teams.example.test",
-    conversation: { id: THREAD_ID },
-  };
-  provider.setTypingStatus = vi.fn(async (_channel, _thread, metadata) => {
-    if (metadata) metadata.placeholderActivityId = "thinking-activity";
-  });
-  vi.spyOn(backend, "launch").mockRejectedValue(
-    new Error("Runtime transport unavailable"),
-  );
-  const incoming = message("Help me with this");
-  incoming.metadata = { conversationReference };
-  const result = await chatOpsManager.processMessage({
-    message: incoming,
-    provider,
-    sendReply,
-  });
-  expect(result).toEqual({ success: true, agentResponse: "" });
-  await expect.poll(() => replies.length).toBe(1);
-  const run = await latestRun();
-  expect(run?.completionTarget).toMatchObject({
-    conversationReference,
-    placeholderActivityId: "thinking-activity",
-  });
-  expect(replies[0]).toMatchObject({
-    conversationReference,
-    originalMessage: {
-      metadata: {
-        conversationReference,
-        placeholderActivityId: "thinking-activity",
+test.each([true, false])(
+  "Teams preserves detached reply routing without announcing startup (sendReply: %s)",
+  async (sendReply) => {
+    binding = await ChatOpsChannelBindingModel.create({
+      organizationId: agent.organizationId,
+      provider: "ms-teams",
+      channelId: "C-runtime",
+      workspaceId: "T-runtime",
+      agentId: agent.id,
+    });
+    provider = { ...provider, providerId: "ms-teams", displayName: "Teams" };
+    const conversationReference = {
+      serviceUrl: "https://teams.example.test",
+      conversation: { id: THREAD_ID },
+    };
+    provider.setTypingStatus = vi.fn(async (_channel, _thread, metadata) => {
+      if (metadata) metadata.placeholderActivityId = "thinking-activity";
+    });
+    vi.spyOn(backend, "launch").mockRejectedValue(
+      new Error("Runtime transport unavailable"),
+    );
+    const incoming = message("Help me with this");
+    incoming.metadata = { conversationReference };
+    const result = await chatOpsManager.processMessage({
+      message: incoming,
+      provider,
+      sendReply,
+    });
+    expect(result).toEqual({ success: true, agentResponse: "" });
+    await expect.poll(() => replies.length).toBe(1);
+    const run = await latestRun();
+    expect(run?.completionTarget).toMatchObject({
+      conversationReference,
+      placeholderActivityId: "thinking-activity",
+    });
+    expect(replies[0]).toMatchObject({
+      conversationReference,
+      originalMessage: {
+        metadata: {
+          conversationReference,
+          placeholderActivityId: "thinking-activity",
+        },
       },
-    },
-    conversationUrl: expect.stringContaining(`/chat/runs/${run?.taskId}`),
-    text: expect.stringContaining("Runtime transport unavailable"),
-  });
-});
+      conversationUrl: expect.stringContaining(`/chat/runs/${run?.taskId}`),
+      text: expect.stringContaining("Runtime transport unavailable"),
+    });
+  },
+);
 
 test("a Stop before completion suppresses the answer and clears the native status", async () => {
   const previous = await retainedRun({ state: "idle" });

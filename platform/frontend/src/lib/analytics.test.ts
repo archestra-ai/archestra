@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
-// biome-ignore lint/style/noRestrictedImports: asserts the dual-licensed RUM dual-emit; inert without the feature
+// oxlint-disable-next-line no-restricted-imports -- asserts the dual-licensed RUM dual-emit; inert without the feature
 import { rumClient } from "@/lib/rum.ee";
 import { clipErrorMessage, trackEvent } from "./analytics";
 
@@ -54,6 +54,22 @@ describe("trackEvent", () => {
       "archestra.message_sent",
       MESSAGE_SENT_PROPERTIES,
     );
+  });
+
+  test("leaves events the backend captures to the backend, but still feeds RUM", () => {
+    trackEvent("skill_created", { skillId: "skill-1" });
+    trackEvent("mcp_server_installed", { serverName: "github" });
+    trackEvent("mcp_server_uninstalled", {
+      serverId: "server-1",
+      serverName: "github",
+    });
+
+    expect(mockCapture).not.toHaveBeenCalled();
+    expect(trackProductEventSpy.mock.calls.map(([name]) => name)).toEqual([
+      "archestra.skill_created",
+      "archestra.mcp_server_installed",
+      "archestra.mcp_server_uninstalled",
+    ]);
   });
 });
 

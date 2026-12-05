@@ -45,16 +45,16 @@ const GITHUB_COPILOT_CHAT_VERSION = "0.26.7";
   );
 });
 
-test.each([
-  "v0.26.7",
-  "v0.26.6",
-])("leaves the source unchanged for %s", (tag) => {
-  const source = 'const GITHUB_COPILOT_CHAT_VERSION = "0.26.7";\n';
-  const result = runUpdater(source, tag);
+test.each(["v0.26.7", "v0.26.6"])(
+  "leaves the source unchanged for %s",
+  (tag) => {
+    const source = 'const GITHUB_COPILOT_CHAT_VERSION = "0.26.7";\n';
+    const result = runUpdater(source, tag);
 
-  expect(result.status).toBe(0);
-  expect(result.updatedSource).toBe(source);
-});
+    expect(result.status).toBe(0);
+    expect(result.updatedSource).toBe(source);
+  },
+);
 
 test("rejects syntax errors elsewhere in the source file", () => {
   const source =
@@ -66,18 +66,16 @@ test("rejects syntax errors elsewhere in the source file", () => {
   expect(result.updatedSource).toBe(source);
 });
 
-test.each([
-  "v0.27.0-alpha.1",
-  "v0.43.2026040705",
-  "0.27.0",
-  "v0.27.0\nnext",
-])("rejects an invalid stable release tag %s", (tag) => {
-  const source = 'const GITHUB_COPILOT_CHAT_VERSION = "0.26.7";\n';
-  const result = runUpdater(source, tag);
+test.each(["v0.27.0-alpha.1", "v0.43.2026040705", "0.27.0", "v0.27.0\nnext"])(
+  "rejects an invalid stable release tag %s",
+  (tag) => {
+    const source = 'const GITHUB_COPILOT_CHAT_VERSION = "0.26.7";\n';
+    const result = runUpdater(source, tag);
 
-  expect(result.status).not.toBe(0);
-  expect(result.updatedSource).toBe(source);
-});
+    expect(result.status).not.toBe(0);
+    expect(result.updatedSource).toBe(source);
+  },
+);
 
 test.each([
   'const OTHER_VERSION = "0.26.7";\n',

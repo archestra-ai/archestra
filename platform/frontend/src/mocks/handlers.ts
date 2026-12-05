@@ -47,6 +47,7 @@ import { findMcpToolCall, mcpToolCallsSeed } from "./data/mcp-tool-calls";
 import {
   agentRuntimeTiersSeed,
   appearanceSettingsSeed,
+  logArchiveSeed,
   organizationDefaultModelSeed,
   organizationSeed,
   teamsSeed,
@@ -75,6 +76,7 @@ import {
 } from "./data/skills";
 import {
   agentStatisticsFor,
+  agentUsageFor,
   appStatisticsFor,
   appUsageFor,
   costStatisticsFor,
@@ -186,7 +188,7 @@ export const handlers: HttpHandler[] = [
   // Detail pages for the events the unified Logs feed lists. Each answers
   // only for the feed's own ids and sessions and falls through otherwise.
   ...unifiedLogsDetailHandlers,
-  ...(process.env.NEXT_PUBLIC_SCHEDULE_REVIEW === "enabled"
+  ...(import.meta.env.VITE_SCHEDULE_REVIEW === "enabled"
     ? scheduledRunsHandlers
     : []),
   http.get("/api/skill-sandbox/artifacts/preview-fixture-wide.csv", () => {
@@ -340,6 +342,8 @@ export const handlers: HttpHandler[] = [
     data: [],
     pagination: { limit: 20, hasNext: false, nextCursor: null },
   }),
+  // The Guardrails log's Source filter options; none by default.
+  ...getJson("/api/openappa/external-consult-sources", { data: [] }),
   ...getJson("/api/openappa/label-changes", { data: [] }),
   ...getJson("/api/openappa/yells/summary", { unresolved: 0 }),
   ...getJson("/api/openappa/yells", {
@@ -439,6 +443,8 @@ export const handlers: HttpHandler[] = [
     environmentOverrides: [],
     annotatorModelId: null,
     annotatorLlmApiKeyId: null,
+    reviewSummaryModelId: null,
+    reviewSummaryLlmApiKeyId: null,
   } satisfies archestraApiTypes.GetGuardrailsDeploymentResponses[200]),
   ...getJson("/health", healthSeed),
   ...getJson("/ready", {
@@ -766,6 +772,9 @@ export const handlers: HttpHandler[] = [
     defaultDecisionModel: "jev-1.13.0",
   }),
   ...getJson("/api/organization/agent-runtime-tiers", agentRuntimeTiersSeed),
+  // The LLM settings page's "Archive old logs" section.
+  ...getJson("/api/organization/log-archive", logArchiveSeed),
+  ...getJson("/api/blob-providers", []),
   // The agent settings page checks which runtime agents run on the default.
   ...getJson("/api/organization/agent-settings/default-model-dependents", {
     agents: [],
@@ -1128,6 +1137,7 @@ export const handlers: HttpHandler[] = [
   ...statisticsJson("/api/statistics/users", userStatisticsFor),
   ...statisticsJson("/api/statistics/teams", teamStatisticsFor),
   ...statisticsJson("/api/statistics/agents", agentStatisticsFor),
+  ...statisticsJson("/api/statistics/agent-usage", agentUsageFor),
   ...statisticsJson("/api/statistics/app-usage", appUsageFor),
   ...statisticsJson("/api/statistics/skill-usage", skillUsageFor),
   ...statisticsJson("/api/statistics/mcp-tool-calls", toolCallUsageFor),

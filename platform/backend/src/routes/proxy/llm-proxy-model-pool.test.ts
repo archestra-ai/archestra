@@ -19,7 +19,9 @@ import {
 import type OpenAI from "openai";
 import { vi } from "vitest";
 import { internalCallHeader } from "@/clients/internal-call";
+import config from "@/config";
 import db, { schema } from "@/database";
+import { createFastifyInstance } from "@/fastify-instance";
 import {
   AgentModel,
   ModelModel,
@@ -31,14 +33,16 @@ import {
 import LimitModel from "@/models/limit";
 import LlmThroughputModel from "@/models/llm-throughput";
 import ModelPoolUsageModel from "@/models/model-pool-usage";
+import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import * as gatewayUtils from "@/routes/mcp-gateway/utils";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
 import { createOpenAiTestClient } from "@/test/llm-provider-stubs";
 import type { Agent } from "@/types";
-import { openaiAdapterFactory } from "./adapters";
+import { kimiCodeAdapterFactory, openaiAdapterFactory } from "./adapters";
 import { virtualKeyRateLimiter } from "./llm-proxy-auth";
 import anthropicProxyRoutes from "./routes/anthropic";
+import githubCopilotProxyRoutes from "./routes/github-copilot";
 import openAiProxyRoutes from "./routes/openai";
 
 setupTestCacheManager();
@@ -88,6 +92,7 @@ describe("Model pools - LLM Proxy", () => {
   });
 
   afterEach(async () => {
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
     await app.close();
   });
@@ -731,6 +736,298 @@ describe("Model pools - LLM Proxy", () => {
     });
   }
 
+  for (const route of ["anthropic", "github-copilot"] as const) {
+    for (const stream of [false, true]) {
+      test(`sends a ${route} Messages request to a Claude member on GitHub Copilot untranslated (stream: ${stream})`, async ({
+        makeSecret,
+        makeLlmProviderApiKey,
+        makeMember,
+        makeUser,
+      }) => {
+        await app.register(
+          route === "anthropic"
+            ? anthropicProxyRoutes
+            : githubCopilotProxyRoutes,
+        );
+        const reply = {
+          id: "msg_copilot",
+          type: "message",
+          role: "assistant",
+          model: "claude-sonnet-4.5",
+          content: [
+            { type: "thinking", thinking: "Greet back", signature: "sig_1" },
+            { type: "text", text: "Hi" },
+          ],
+          stop_reason: "end_turn",
+          stop_sequence: null,
+          usage: {
+            input_tokens: 4,
+            output_tokens: 6,
+            cache_read_input_tokens: 30,
+            cache_creation_input_tokens: 0,
+          },
+        };
+        const events = [
+          {
+            type: "message_start",
+            message: {
+              ...reply,
+              content: [],
+              usage: { ...reply.usage, output_tokens: 0 },
+            },
+          },
+          {
+            type: "content_block_start",
+            index: 0,
+            content_block: { type: "thinking", thinking: "" },
+          },
+          {
+            type: "content_block_delta",
+            index: 0,
+            delta: { type: "thinking_delta", thinking: "Greet back" },
+          },
+          {
+            type: "content_block_delta",
+            index: 0,
+            delta: { type: "signature_delta", signature: "sig_1" },
+          },
+          { type: "content_block_stop", index: 0 },
+          {
+            type: "content_block_start",
+            index: 1,
+            content_block: { type: "text", text: "" },
+          },
+          {
+            type: "content_block_delta",
+            index: 1,
+            delta: { type: "text_delta", text: "Hi" },
+          },
+          { type: "content_block_stop", index: 1 },
+          {
+            type: "message_delta",
+            delta: { stop_reason: "end_turn", stop_sequence: null },
+            usage: { output_tokens: 6 },
+          },
+          { type: "message_stop" },
+        ];
+        // Copilot itself is the stub: its token exchange, then its API.
+        const upstream: { url: string; beta: string | null; body: unknown }[] =
+          [];
+        const realFetch = globalThis.fetch;
+        vi.stubGlobal(
+          "fetch",
+          async (input: string | URL | Request, init?: RequestInit) => {
+            const url = String(input instanceof Request ? input.url : input);
+            if (url.includes("copilot_internal"))
+              return Response.json({
+                token: "copilot-bearer",
+                expires_at: Math.floor(Date.now() / 1000) + 1800,
+              });
+            if (new URL(url).origin !== "https://api.githubcopilot.com")
+              return realFetch(input, init);
+            upstream.push({
+              url,
+              beta: new Headers(init?.headers).get("anthropic-beta"),
+              body: JSON.parse(String(init?.body)),
+            });
+            return stream
+              ? new Response(
+                  events
+                    .map(
+                      (event) =>
+                        `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`,
+                    )
+                    .join(""),
+                  { headers: { "content-type": "text/event-stream" } },
+                )
+              : Response.json(reply);
+          },
+        );
+
+        // A Copilot subscription is its owner's alone, as is the key to it.
+        const user = await makeUser();
+        await makeMember(user.id, proxy.organizationId);
+        const copilot = await makeLlmProviderApiKey(
+          proxy.organizationId,
+          (await makeSecret({ secret: { apiKey: "gho_pool_member" } })).id,
+          { provider: "github-copilot", userId: user.id },
+        );
+        const { value: virtualKey, virtualKey: virtualKeyRow } =
+          await VirtualApiKeyModel.create({
+            organizationId: proxy.organizationId,
+            name: "claude-code",
+            authorId: user.id,
+            providerApiKeys: [
+              { provider: "github-copilot", providerApiKeyId: copilot.id },
+            ],
+          });
+        const pool = await ModelPoolModel.create({
+          organizationId: proxy.organizationId,
+          input: {
+            name: "claude-pool",
+            members: [
+              {
+                providerApiKeyId: copilot.id,
+                modelId: "claude-sonnet-4.5",
+                priority: 1,
+                weight: 1,
+                enabled: true,
+              },
+            ],
+          },
+        });
+        await ModelPoolModel.setPoolsForVirtualApiKey({
+          organizationId: proxy.organizationId,
+          virtualApiKeyId: virtualKeyRow.id,
+          poolIds: [pool.id],
+        });
+        const payload = {
+          model: "claude-pool",
+          max_tokens: 2048,
+          thinking: { type: "enabled", budget_tokens: 1024 },
+          system: [
+            {
+              type: "text",
+              text: "You are terse.",
+              cache_control: { type: "ephemeral" },
+            },
+          ],
+          messages: [
+            { role: "user", content: "hello" },
+            {
+              role: "assistant",
+              content: [
+                { type: "thinking", thinking: "Greet", signature: "sig_0" },
+                { type: "text", text: "Hello" },
+              ],
+            },
+            {
+              role: "user",
+              content: [
+                {
+                  type: "text",
+                  text: "again",
+                  cache_control: { type: "ephemeral" },
+                },
+              ],
+            },
+          ],
+          stream,
+        };
+
+        const response = await app.inject({
+          method: "POST",
+          url: `/v1/${route}/${proxy.id}/v1/messages`,
+          remoteAddress: "203.0.113.5",
+          headers: {
+            "content-type": "application/json",
+            "x-api-key": virtualKey,
+            "anthropic-version": "2023-06-01",
+            "anthropic-beta": "interleaved-thinking-2025-05-14",
+          },
+          payload,
+        });
+
+        expect(response.statusCode, response.body).toBe(200);
+        expect(response.headers["x-archestra-pool"]).toBe("claude-pool");
+        expect(response.headers["x-archestra-provider-key"]).toBe(copilot.id);
+        // Copilot's Messages endpoint, never its chat completions one.
+        expect(upstream).toEqual([
+          {
+            url: "https://api.githubcopilot.com/v1/messages",
+            beta: "interleaved-thinking-2025-05-14",
+            body: { ...payload, model: "claude-sonnet-4.5" },
+          },
+        ]);
+        if (stream) {
+          expect(response.body).toContain('"type":"thinking_delta"');
+          expect(response.body).toContain('"signature":"sig_1"');
+          expect(response.body).toContain('"type":"message_stop"');
+        } else {
+          expect(response.json()).toMatchObject({
+            content: reply.content,
+            usage: { cache_read_input_tokens: 30 },
+          });
+        }
+        const [row] = await db.select().from(schema.interactionsTable);
+        expect(row).toMatchObject({
+          providerApiKeyId: copilot.id,
+          modelPoolId: pool.id,
+          attemptOutcome: "answered",
+        });
+      });
+    }
+  }
+
+  for (const stream of [false, true]) {
+    test(`answers a caller that named the pool with the pool's name, not the member's model (stream: ${stream})`, async ({
+      makeSecret,
+      makeLlmProviderApiKey,
+    }) => {
+      const memberKey = await makeLlmProviderApiKey(
+        proxy.organizationId,
+        (await makeSecret({ secret: { apiKey: "sk-healthy" } })).id,
+        { provider: "openai" },
+      );
+      const { value: virtualKey, virtualKey: virtualKeyRow } =
+        await VirtualApiKeyModel.create({
+          organizationId: proxy.organizationId,
+          name: "pool-only",
+        });
+      const pool = await ModelPoolModel.create({
+        organizationId: proxy.organizationId,
+        input: {
+          name: "acme/coder",
+          members: [
+            {
+              providerApiKeyId: memberKey.id,
+              modelId: "gpt-4o-mini",
+              priority: 1,
+              weight: 1,
+              enabled: true,
+            },
+          ],
+        },
+      });
+      await ModelPoolModel.setPoolsForVirtualApiKey({
+        organizationId: proxy.organizationId,
+        virtualApiKeyId: virtualKeyRow.id,
+        poolIds: [pool.id],
+      });
+
+      const response = await app.inject({
+        method: "POST",
+        url: `/v1/openai/${proxy.id}/chat/completions`,
+        remoteAddress: "203.0.113.5",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${virtualKey}`,
+        },
+        payload: {
+          model: "acme/coder",
+          messages: [{ role: "user", content: "hello" }],
+          stream,
+        },
+      });
+
+      expect(response.statusCode, response.body).toBe(200);
+      const models = stream
+        ? response.body
+            .split("\n")
+            .filter(
+              (line) => line.startsWith("data: {") && line.includes('"model"'),
+            )
+            .map((line) => JSON.parse(line.slice(6)).model)
+        : [response.json().model];
+      expect(models.length).toBeGreaterThan(0);
+      expect(new Set(models)).toEqual(new Set(["acme/coder"]));
+
+      // Logs and costs keep the member's real model.
+      const [row] = await db.select().from(schema.interactionsTable);
+      expect(row.model).toMatch(/^gpt-4o/);
+    });
+  }
+
   test("logs the last member's failure at cost 0 with its reason", async ({
     makeSecret,
     makeLlmProviderApiKey,
@@ -906,4 +1203,345 @@ describe("Model pools - LLM Proxy", () => {
       attempt: null,
     });
   });
+
+  test("routes a model pool to a kimi-code subscription member and scopes device headers", async ({
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const previousAutodetect = config.usage.subscriptionAutodetect;
+    config.usage.subscriptionAutodetect = true;
+    try {
+      const receivedBodies: unknown[] = [];
+      const kimiHeaders: Array<Record<string, string> | undefined> = [];
+      const fallbackHeaders: Array<Record<string, string> | undefined> = [];
+      let failKimi = false;
+      vi.spyOn(kimiCodeAdapterFactory, "createClient").mockImplementation(
+        (_apiKey, options) => {
+          kimiHeaders.push(options?.defaultHeaders);
+          if (failKimi) {
+            return {
+              chat: {
+                completions: {
+                  create: async () => {
+                    throw Object.assign(new Error("Rate limit reached"), {
+                      status: 429,
+                    });
+                  },
+                },
+              },
+            } as never;
+          }
+          const stub = createOpenAiTestClient({});
+          return {
+            chat: {
+              completions: {
+                create: async (body: unknown) => {
+                  receivedBodies.push(body);
+                  return stub.chat.completions.create(body as never);
+                },
+              },
+            },
+          } as never;
+        },
+      );
+      vi.spyOn(openaiAdapterFactory, "createClient").mockImplementation(
+        (_apiKey, options) => {
+          fallbackHeaders.push(options?.defaultHeaders);
+          return createOpenAiTestClient({}) as never;
+        },
+      );
+      const anchor = await makeLlmProviderApiKey(
+        proxy.organizationId,
+        (await makeSecret({ secret: { apiKey: "sk-healthy" } })).id,
+        { provider: "openai" },
+      );
+      const kimiCodeKey = await makeLlmProviderApiKey(
+        proxy.organizationId,
+        (await makeSecret({ secret: { apiKey: "sk-kimi-member-key" } })).id,
+        { provider: "kimi-code" },
+      );
+      const pool = await ModelPoolModel.create({
+        organizationId: proxy.organizationId,
+        input: {
+          name: "mixed-subscriptions",
+          members: [
+            {
+              providerApiKeyId: kimiCodeKey.id,
+              modelId: "kimi-for-coding",
+              priority: 1,
+              weight: 1,
+              enabled: true,
+            },
+            {
+              providerApiKeyId: anchor.id,
+              modelId: "gpt-4o-mini",
+              priority: 2,
+              weight: 1,
+              enabled: true,
+            },
+          ],
+        },
+      });
+      const { virtualKey: vk, value: virtualKey } =
+        await VirtualApiKeyModel.create({
+          name: "kimi-pool-client",
+          providerApiKeys: [
+            { provider: "openai", providerApiKeyId: anchor.id },
+          ],
+        });
+      await ModelPoolModel.setPoolsForVirtualApiKey({
+        organizationId: proxy.organizationId,
+        virtualApiKeyId: vk.id,
+        poolIds: [pool.id],
+      });
+
+      const send = () =>
+        app.inject({
+          method: "POST",
+          url: `/v1/openai/${proxy.id}/chat/completions`,
+          remoteAddress: "203.0.113.5",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${virtualKey}`,
+            "user-agent": "kimi-code-cli/2.3.3",
+            "x-msh-device-id": "dev-123",
+          },
+          payload: {
+            model: "mixed-subscriptions",
+            messages: [
+              { role: "developer", content: "be concise" },
+              { role: "user", content: "hello" },
+            ],
+          },
+        });
+
+      const response = await send();
+
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.headers["x-archestra-pool"]).toBe("mixed-subscriptions");
+      expect(response.headers["x-archestra-provider-key"]).toBe(kimiCodeKey.id);
+      expect(receivedBodies).toHaveLength(1);
+      expect(
+        (receivedBodies[0] as { messages: { role: string }[] }).messages[0]
+          ?.role,
+      ).toBe("system");
+      expect(kimiHeaders[0]?.["x-msh-device-id"]).toBe("dev-123");
+      const [row] = await db.select().from(schema.interactionsTable);
+      expect(row).toMatchObject({
+        providerApiKeyId: kimiCodeKey.id,
+        modelPoolId: pool.id,
+        billingMode: "subscription",
+      });
+
+      // On failover to a non-kimi-code member, Kimi device headers must not leak.
+      failKimi = true;
+      const failedOver = await send();
+      expect(failedOver.statusCode, failedOver.body).toBe(200);
+      expect(failedOver.headers["x-archestra-provider-key"]).toBe(anchor.id);
+      expect(fallbackHeaders[0]?.["x-msh-device-id"]).toBeUndefined();
+    } finally {
+      config.usage.subscriptionAutodetect = previousAutodetect;
+    }
+  });
+
+  test("enforces the selected pool member model's team-use policy on uncatalogued pool aliases", async ({
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const createCompletion = vi.fn();
+    vi.spyOn(kimiCodeAdapterFactory, "createClient").mockReturnValue({
+      chat: { completions: { create: createCompletion } },
+    } as never);
+
+    const anchor = await makeLlmProviderApiKey(
+      proxy.organizationId,
+      (await makeSecret({ secret: { apiKey: "sk-healthy" } })).id,
+      { provider: "openai" },
+    );
+    const kimiCodeKey = await makeLlmProviderApiKey(
+      proxy.organizationId,
+      (await makeSecret({ secret: { apiKey: "sk-kimi-restricted" } })).id,
+      { provider: "kimi-code" },
+    );
+    const restrictedModel = await ModelModel.upsert({
+      externalId: "kimi-code/kimi-for-coding",
+      provider: "kimi-code",
+      modelId: "kimi-for-coding",
+      inputModalities: null,
+      outputModalities: null,
+      lastSyncedAt: new Date(),
+    });
+    const policyKey = {
+      organizationId: proxy.organizationId,
+      resource: "llmModel" as const,
+      scope: restrictedModel.id,
+    };
+    const current = await ResourcePermissionPolicyModel.find(policyKey);
+    await ResourcePermissionPolicyModel.replace({
+      ...policyKey,
+      revision: current?.revision ?? 0,
+      grants: [],
+    });
+
+    const pool = await ModelPoolModel.create({
+      organizationId: proxy.organizationId,
+      input: {
+        name: "uncatalogued-kimi-alias",
+        members: [
+          {
+            providerApiKeyId: kimiCodeKey.id,
+            modelId: "kimi-for-coding",
+            priority: 1,
+            weight: 1,
+            enabled: true,
+          },
+        ],
+      },
+    });
+    const { virtualKey: vk, value: virtualKey } =
+      await VirtualApiKeyModel.create({
+        name: "restricted-pool-client",
+        providerApiKeys: [{ provider: "openai", providerApiKeyId: anchor.id }],
+      });
+    await ModelPoolModel.setPoolsForVirtualApiKey({
+      organizationId: proxy.organizationId,
+      virtualApiKeyId: vk.id,
+      poolIds: [pool.id],
+    });
+
+    const fastify = createFastifyInstance();
+    await fastify.register(openAiProxyRoutes);
+    try {
+      const response = await fastify.inject({
+        method: "POST",
+        url: `/v1/openai/${proxy.id}/chat/completions`,
+        remoteAddress: "203.0.113.5",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${virtualKey}`,
+        },
+        payload: {
+          model: "uncatalogued-kimi-alias",
+          messages: [{ role: "user", content: "hello" }],
+        },
+      });
+
+      expect(response.statusCode, response.body).toBe(403);
+      expect(response.json()).toMatchObject({
+        error: {
+          type: "api_authorization_error",
+          message: expect.stringContaining("kimi-for-coding"),
+        },
+      });
+      expect(createCompletion).not.toHaveBeenCalled();
+    } finally {
+      await fastify.close();
+    }
+  });
+
+  for (const affinityHeader of [
+    "x-session-id",
+    "x-session-affinity",
+  ] as const) {
+    test(`keeps an unknown client sticky via ${affinityHeader} without changing log provenance`, async ({
+      makeSecret,
+      makeLlmProviderApiKey,
+    }) => {
+      const keys = await Promise.all(
+        ["sk-a", "sk-b", "sk-c", "sk-d"].map(async (apiKey) =>
+          makeLlmProviderApiKey(
+            proxy.organizationId,
+            (await makeSecret({ secret: { apiKey } })).id,
+            { provider: "openai", name: apiKey },
+          ),
+        ),
+      );
+      const pool = await ModelPoolModel.create({
+        organizationId: proxy.organizationId,
+        input: {
+          name: `sticky-pool-${affinityHeader}`,
+          members: keys.map((key) => ({
+            providerApiKeyId: key.id,
+            modelId: "gpt-4o-mini",
+            priority: 1,
+            weight: 1,
+            enabled: true,
+          })),
+        },
+      });
+      const { virtualKey: vk, value: virtualKey } =
+        await VirtualApiKeyModel.create({
+          name: `sticky-client-${affinityHeader}`,
+          providerApiKeys: [
+            { provider: "openai", providerApiKeyId: keys[0].id },
+          ],
+        });
+      await ModelPoolModel.setPoolsForVirtualApiKey({
+        organizationId: proxy.organizationId,
+        virtualApiKeyId: vk.id,
+        poolIds: [pool.id],
+      });
+
+      const send = (headerValue: string, bodyUser?: string) =>
+        app.inject({
+          method: "POST",
+          url: `/v1/openai/${proxy.id}/chat/completions`,
+          remoteAddress: "203.0.113.5",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${virtualKey}`,
+            "user-agent": "custom-reviewer/1.0",
+            [affinityHeader]: headerValue,
+          },
+          payload: {
+            model: `sticky-pool-${affinityHeader}`,
+            ...(bodyUser ? { user: bodyUser } : {}),
+            messages: [{ role: "user", content: "hello" }],
+          },
+        });
+
+      // Repeated turns with the same header always land on the same member.
+      const sameSessionKeys = new Set<string>();
+      for (let i = 0; i < 6; i++) {
+        const res = await send("review-run-1");
+        expect(res.statusCode, res.body).toBe(200);
+        sameSessionKeys.add(String(res.headers["x-archestra-provider-key"]));
+      }
+      expect(sameSessionKeys.size).toBe(1);
+
+      // Distinct header values override a shared OpenAI `user` field so
+      // separate sessions of the same end user still spread across the pool.
+      const distinctSessionKeys = new Set<string>();
+      for (let i = 0; i < 16; i++) {
+        const res = await send(`review-run-distinct-${i}`, "same-end-user");
+        expect(res.statusCode, res.body).toBe(200);
+        distinctSessionKeys.add(
+          String(res.headers["x-archestra-provider-key"]),
+        );
+      }
+      expect(distinctSessionKeys.size).toBeGreaterThan(1);
+
+      // Ambiguous comma-coalesced values are ignored (falling back to body.user).
+      const coalescedKeys = new Set<string>();
+      for (let i = 0; i < 6; i++) {
+        const res = await send(`sess-a-${i}, sess-b-${i}`, "same-end-user");
+        expect(res.statusCode, res.body).toBe(200);
+        coalescedKeys.add(String(res.headers["x-archestra-provider-key"]));
+      }
+      expect(coalescedKeys.size).toBe(1);
+
+      const rows = await db.select().from(schema.interactionsTable);
+      expect(rows).toHaveLength(28);
+      const headerOnlyRows = rows.filter(
+        (row) => row.sessionId === null && row.sessionSource === null,
+      );
+      const withUserRows = rows.filter(
+        (row) =>
+          row.sessionId === "same-end-user" &&
+          row.sessionSource === "openai_user",
+      );
+      expect(headerOnlyRows).toHaveLength(6);
+      expect(withUserRows).toHaveLength(22);
+    });
+  }
 });

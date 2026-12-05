@@ -4,7 +4,6 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { useRouter } from "next/navigation";
 import type { ComponentProps } from "react";
 import {
   afterAll,
@@ -17,10 +16,11 @@ import {
 } from "vitest";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
+import { useRouter } from "@/lib/navigation";
 import { makeAgent } from "@/mocks/data/agents";
 import { AgentActions } from "./agent-actions";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/organization.query");

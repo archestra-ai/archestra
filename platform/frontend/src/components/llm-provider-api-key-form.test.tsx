@@ -164,21 +164,24 @@ describe("LlmProviderApiKeyForm", () => {
     "github-copilot",
     "microsoft-365-copilot",
     "xai",
-  ] as const)("hides advanced settings and labels in the %s subscription dialog", (provider) => {
-    renderForm({
-      defaults: { provider, authMethod: "subscription" },
-      credentialMode: "subscription",
-      progressive: true,
-      withLabels: true,
-    });
+  ] as const)(
+    "hides advanced settings and labels in the %s subscription dialog",
+    (provider) => {
+      renderForm({
+        defaults: { provider, authMethod: "subscription" },
+        credentialMode: "subscription",
+        progressive: true,
+        withLabels: true,
+      });
 
-    expect(
-      screen.queryByRole("button", { name: "Advanced" }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByText("Labels", { exact: true }),
-    ).not.toBeInTheDocument();
-  });
+      expect(
+        screen.queryByRole("button", { name: "Advanced" }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByText("Labels", { exact: true }),
+      ).not.toBeInTheDocument();
+    },
+  );
 
   it("shows only sign-in content for a focused subscription flow", () => {
     renderForm({
@@ -685,23 +688,21 @@ describe("LlmProviderApiKeyForm", () => {
       });
       return Boolean(
         baseUrl.compareDocumentPosition(advanced) &
-          Node.DOCUMENT_POSITION_FOLLOWING,
+        Node.DOCUMENT_POSITION_FOLLOWING,
       );
     }
 
-    it.each([
-      "vllm",
-      "ollama",
-      "ollama-native",
-      "archestra",
-    ] as const)("shows the endpoint above Advanced for %s", async (provider) => {
-      renderForm({ defaults: { provider }, progressive: true });
+    it.each(["vllm", "ollama", "ollama-native", "archestra"] as const)(
+      "shows the endpoint above Advanced for %s",
+      async (provider) => {
+        renderForm({ defaults: { provider }, progressive: true });
 
-      await waitFor(() => {
-        expect(screen.getByText("Base URL")).toBeInTheDocument();
-      });
-      expect(baseUrlPrecedesAdvancedSettings()).toBe(true);
-    });
+        await waitFor(() => {
+          expect(screen.getByText("Base URL")).toBeInTheDocument();
+        });
+        expect(baseUrlPrecedesAdvancedSettings()).toBe(true);
+      },
+    );
 
     it("keeps the endpoint inside Advanced for a cloud provider", async () => {
       const user = userEvent.setup();

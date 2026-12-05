@@ -188,7 +188,7 @@ export function RequestWaterfall({
    */
   revealHighlighted?: boolean;
 }) {
-  const spans = timeline?.spans ?? [];
+  const spans = useMemo(() => timeline?.spans ?? [], [timeline?.spans]);
   const rowRefs = useRef(new Map<string, HTMLButtonElement>());
   const scrollerRef = useRef<HTMLDivElement>(null);
   const selected = spans.find((span) => span.key === selectedKey) ?? null;
@@ -1483,7 +1483,6 @@ function useAxisLabelsClear(
   ticks: Timeline["ticks"],
   breaks: Timeline["breaks"],
 ) {
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the labels and pills are read from the DOM, so a change to them must re-measure too.
   useLayoutEffect(() => {
     const axis = axisRef.current;
     if (!axis) return;

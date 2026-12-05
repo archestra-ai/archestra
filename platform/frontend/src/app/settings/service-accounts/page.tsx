@@ -11,7 +11,6 @@ import {
   StickyNote,
   Trash2,
 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AgentIcon } from "@/components/agent-icon";
 import { AgentNameCell } from "@/components/agent-name-cell";
@@ -56,6 +55,12 @@ import {
 } from "@/lib/entity-labels.query";
 import { useBulkSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
+import { useRouter } from "@/lib/navigation";
+import {
+  ACCOUNT_HEALTH_LABELS,
+  type AccountHealth,
+  getAccountHealth,
+} from "@/lib/service-account-status";
 import {
   type ServiceAccount,
   useBulkDeleteServiceAccounts,
@@ -63,11 +68,6 @@ import {
   useDeleteServiceAccount,
   useServiceAccounts,
 } from "@/lib/service-account.query";
-import {
-  ACCOUNT_HEALTH_LABELS,
-  type AccountHealth,
-  getAccountHealth,
-} from "@/lib/service-account-status";
 import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
 import { useSetSettingsAction } from "../layout";
 import { CreateServiceAccountDialog } from "./_parts/create-service-account-dialog";

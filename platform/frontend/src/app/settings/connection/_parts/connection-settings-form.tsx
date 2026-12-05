@@ -447,7 +447,7 @@ export function ConnectionSettingsForm() {
                     <>
                       Every URL from{" "}
                       <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11.5px]">
-                        NEXT_PUBLIC_ARCHESTRA_API_BASE_URL
+                        ARCHESTRA_API_BASE_URL
                       </code>{" "}
                       can reach this deployment. Describe each one, hide it, or
                       mark it as the pre-selected default.

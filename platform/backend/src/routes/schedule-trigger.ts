@@ -20,6 +20,7 @@ import {
 } from "@/services/schedule-trigger-access";
 import {
   createScheduleTrigger,
+  createScheduleTriggerWithProject,
   updateScheduleTrigger,
 } from "@/services/schedule-trigger-management";
 import {
@@ -39,7 +40,7 @@ import {
   UuidIdSchema,
 } from "@/types";
 import {
-  CreateScheduleTriggerBodySchema,
+  CreateScheduleTriggerRequestSchema,
   UpdateScheduleTriggerBodySchema,
 } from "@/types/schedule-trigger-input";
 
@@ -180,17 +181,30 @@ const scheduleTriggerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.CreateScheduleTrigger,
         description: "Create a scheduled agent trigger",
         tags: ["Schedule Triggers"],
-        body: CreateScheduleTriggerBodySchema,
+        body: CreateScheduleTriggerRequestSchema,
         response: constructResponseSchema(SelectScheduleTriggerSchema),
       },
     },
     async ({ body, user, organizationId }, reply) => {
-      const trigger = await createScheduleTrigger({
-        body,
+      const { projectId, agentId, ...rest } = body;
+      if (projectId) {
+        return reply.send(
+          await createScheduleTrigger({
+            body: { ...rest, agentId, projectId },
+            userId: user.id,
+            organizationId,
+          }),
+        );
+      }
+      // The schema requires an agent when there is no project.
+      if (!agentId) throw new ApiError(400, "agentId is required");
+      // A private project named after the schedule holds it, as when a
+      // schedule is made from a chat.
+      const { trigger } = await createScheduleTriggerWithProject({
+        body: { ...rest, agentId },
         userId: user.id,
         organizationId,
       });
-
       return reply.send(trigger);
     },
   );

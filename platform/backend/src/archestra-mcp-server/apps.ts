@@ -54,6 +54,10 @@ import {
   formatDiagnosticEntryLines,
 } from "@/services/apps/app-diagnostics";
 import {
+  assertEnvironmentAssignable,
+  resolveNewAppEnvironmentId,
+} from "@/services/apps/app-environment";
+import {
   createAppBacking,
   deleteAppBacking,
 } from "@/services/apps/app-mcp-backing";
@@ -76,7 +80,6 @@ import { mergeStaleBaseDocument } from "@/services/apps/app-version-merge";
 import { restoreAppVersion } from "@/services/apps/app-version-restore";
 import { resolveNewAppLifecycleDefaults } from "@/services/apps/new-app-defaults";
 import { loadConversationAttachmentSource } from "@/services/conversation-attachment-source";
-import { resolveDefaultEnvironmentForNewResource } from "@/services/environments/environment";
 import { projectService } from "@/services/project";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { FileBytesMissingError } from "@/skills-sandbox/file-storage";
@@ -605,13 +608,25 @@ const registry = defineArchestraTools([
       // apps decides instead, and only then the Default one. Resolution
       // additionally accepts the Default baseline
       // (toolInEnvironmentOrDefaultPredicate).
-      const environmentId =
-        (await AgentModel.findEnvironmentId(context.agent.id)) ??
-        (await resolveDefaultEnvironmentForNewResource({
-          organizationId,
-          resource: "app",
+      //
+      // As on POST /api/apps: an environment of the agent's the caller may not
+      // deploy to falls back to the default, and the result is checked.
+      const environmentId = await resolveNewAppEnvironmentId({
+        userId,
+        organizationId,
+        requested: undefined,
+        builderAgentId: context.agent.id,
+      });
+      try {
+        await assertEnvironmentAssignable({
           userId,
-        }));
+          organizationId,
+          environmentId,
+        });
+      } catch (error) {
+        if (error instanceof ApiError) return errorResult(error.message);
+        throw error;
+      }
       const toolsResolution = await resolveToolsParam({
         agentId: context.agent.id,
         userId,

@@ -46,12 +46,12 @@ export function useBlobProviderForm({
   } | null>(null);
 
   // A fresh form each time the dialog opens.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: provider is read when the dialog opens.
   useEffect(() => {
     if (!open) return;
     setValues(toForm(provider));
     setSubmitted(false);
     setFailure(null);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- provider is read when the dialog opens.
   }, [open]);
 
   const set = (patch: Partial<BlobProviderFormValues>) => {

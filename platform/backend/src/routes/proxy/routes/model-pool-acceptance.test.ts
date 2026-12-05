@@ -42,7 +42,6 @@ vi.mock("../model-pool-failover", async (importOriginal) => ({
   MODEL_POOL_MAX_RESPONSE_TIMEOUT_MS: 600,
 }));
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper.
 const server = useMswServer();
 setupTestCacheManager();
 
@@ -814,190 +813,193 @@ test.for([
   { provider: "vllm" as const, restricted: true },
   { provider: "openai" as const, restricted: false },
   { provider: "openai" as const, restricted: true },
-])("pool failover resolves and prices the selected Fireworks endpoint ($provider, restricted=$restricted)", async ({
-  provider,
-  restricted,
-}, { makeOrganization, makeAgent, makeSecret, makeLlmProviderApiKey }) => {
-  const canonical = "accounts/fireworks/models/glm-5p3-flash";
-  const short = "glm-5p3-flash";
-  const selfHosted = "https://self-hosted.example.test/v1";
-  const fireworks = "https://api.fireworks.ai/inference/v1";
-  config.llm.vllm.enabled = true;
-  config.llm[provider].baseUrl = selfHosted;
-  const org = await makeOrganization();
-  const agent = await makeAgent({
-    organizationId: org.id,
-    agentType: "agent",
-  });
-  const keys = [];
-  for (const [index, baseUrl] of [selfHosted, fireworks].entries()) {
-    keys.push(
-      await makeLlmProviderApiKey(
-        org.id,
-        (await makeSecret({ secret: { apiKey: `synthetic-pool-${index}` } }))
-          .id,
-        { provider, baseUrl },
-      ),
-    );
-  }
-  const virtual = await VirtualApiKeyModel.create({
-    organizationId: org.id,
-    name: "Fireworks pool client",
-    ...accessGrants("org"),
-    providerApiKeys: [{ provider, providerApiKeyId: keys[0].id }],
-  });
-  const pool = await ModelPoolModel.create({
-    organizationId: org.id,
-    input: {
-      name: "pooled-model",
-      members: keys.map((key, index) => ({
-        providerApiKeyId: key.id,
-        modelId: short,
-        priority: index + 1,
-        weight: 1,
-        enabled: true,
-      })),
-    },
-  });
-  await ModelPoolModel.setPoolsForVirtualApiKey({
-    organizationId: org.id,
-    virtualApiKeyId: virtual.virtualKey.id,
-    poolIds: [pool.id],
-  });
-  const model = await ModelModel.create({
-    externalId: `${provider}/${canonical}`,
-    provider,
-    modelId: canonical,
-    inputModalities: ["text"],
-    outputModalities: ["text"],
-    // A transport-wide catalog price must not replace the selected seller's.
-    promptPricePerToken: "0.00009",
-    completionPricePerToken: "0.00009",
-    cacheReadPricePerToken: "0.00009",
-  });
-  if (restricted) {
-    const policyKey = {
+])(
+  "pool failover resolves and prices the selected Fireworks endpoint ($provider, restricted=$restricted)",
+  async (
+    { provider, restricted },
+    { makeOrganization, makeAgent, makeSecret, makeLlmProviderApiKey },
+  ) => {
+    const canonical = "accounts/fireworks/models/glm-5p3-flash";
+    const short = "glm-5p3-flash";
+    const selfHosted = "https://self-hosted.example.test/v1";
+    const fireworks = "https://api.fireworks.ai/inference/v1";
+    config.llm.vllm.enabled = true;
+    config.llm[provider].baseUrl = selfHosted;
+    const org = await makeOrganization();
+    const agent = await makeAgent({
       organizationId: org.id,
-      resource: "llmModel" as const,
-      scope: model.id,
-    };
-    const current = await ResourcePermissionPolicyModel.find(policyKey);
-    await ResourcePermissionPolicyModel.replace({
-      ...policyKey,
-      revision: current?.revision ?? 0,
-      grants: [],
+      agentType: "agent",
     });
-  }
-  modelsDevClient.clearFetchCache();
-  const calls: Array<{ endpoint: string; model: string }> = [];
-  server.use(
-    http.get("https://models.dev/api.json", () =>
-      HttpResponse.json({
-        "other-seller": {
-          id: "other-seller",
-          name: "Other seller",
-          models: {
-            [canonical]: {
-              id: canonical,
-              name: "GLM fixture",
-              cost: { input: 90, output: 90, cache_read: 90 },
-            },
-          },
-        },
-        "fireworks-ai": {
-          id: "fireworks-ai",
-          name: "Fireworks",
-          models: {
-            [canonical]: {
-              id: canonical,
-              name: "GLM fixture",
-              cost: { input: 2, output: 8, cache_read: 0.5 },
-            },
-          },
-        },
-      }),
-    ),
-    http.post(`${selfHosted}/chat/completions`, async ({ request }) => {
-      const body = (await request.json()) as { model: string };
-      calls.push({ endpoint: selfHosted, model: body.model });
-      return HttpResponse.json(
-        { error: { message: "Fixture capacity exhausted" } },
-        { status: 429, headers: { "retry-after": "10" } },
+    const keys = [];
+    for (const [index, baseUrl] of [selfHosted, fireworks].entries()) {
+      keys.push(
+        await makeLlmProviderApiKey(
+          org.id,
+          (await makeSecret({ secret: { apiKey: `synthetic-pool-${index}` } }))
+            .id,
+          { provider, baseUrl },
+        ),
       );
-    }),
-    http.post(`${fireworks}/chat/completions`, async ({ request }) => {
-      const body = (await request.json()) as { model: string };
-      calls.push({ endpoint: fireworks, model: body.model });
-      return HttpResponse.json({
-        id: "chatcmpl-fireworks-pool",
-        object: "chat.completion",
-        created: 1,
-        model: canonical,
-        choices: [
-          {
-            index: 0,
-            message: { role: "assistant", content: "Fixture answer" },
-            finish_reason: "stop",
-          },
-        ],
-        usage: {
-          prompt_tokens: 1400,
-          completion_tokens: 500,
-          total_tokens: 1900,
-          prompt_tokens_details: { cached_tokens: 400 },
-        },
-      });
-    }),
-  );
-  const app = createFastifyInstance();
-  await app.register(modelRouterRoutes);
-  try {
-    const response = await app.inject({
-      method: "POST",
-      url: `/v1/model-router/${agent.id}/chat/completions`,
-      headers: { authorization: `Bearer ${virtual.value}` },
-      payload: {
-        model: "pooled-model",
-        messages: [{ role: "user", content: "Fixture request" }],
+    }
+    const virtual = await VirtualApiKeyModel.create({
+      organizationId: org.id,
+      name: "Fireworks pool client",
+      ...accessGrants("org"),
+      providerApiKeys: [{ provider, providerApiKeyId: keys[0].id }],
+    });
+    const pool = await ModelPoolModel.create({
+      organizationId: org.id,
+      input: {
+        name: "pooled-model",
+        members: keys.map((key, index) => ({
+          providerApiKeyId: key.id,
+          modelId: short,
+          priority: index + 1,
+          weight: 1,
+          enabled: true,
+        })),
       },
     });
-    expect(response.statusCode, response.body).toBe(restricted ? 403 : 200);
-    expect(calls).toEqual([
-      { endpoint: selfHosted, model: short },
-      ...(restricted ? [] : [{ endpoint: fireworks, model: canonical }]),
-    ]);
-    const rows = await db.select().from(schema.interactionsTable);
-    expect(
-      rows.filter((row) => row.attemptOutcome === "answered"),
-    ).toHaveLength(restricted ? 0 : 1);
+    await ModelPoolModel.setPoolsForVirtualApiKey({
+      organizationId: org.id,
+      virtualApiKeyId: virtual.virtualKey.id,
+      poolIds: [pool.id],
+    });
+    const model = await ModelModel.create({
+      externalId: `${provider}/${canonical}`,
+      provider,
+      modelId: canonical,
+      inputModalities: ["text"],
+      outputModalities: ["text"],
+      // A transport-wide catalog price must not replace the selected seller's.
+      promptPricePerToken: "0.00009",
+      completionPricePerToken: "0.00009",
+      cacheReadPricePerToken: "0.00009",
+    });
     if (restricted) {
-      expect(response.body).toContain(canonical);
-    } else {
-      expect(response.headers["x-archestra-provider-key"]).toBe(keys[1].id);
-      expect(response.headers["x-archestra-attempts"]).toBe("2");
-      expect(
-        rows.find((row) => row.attemptOutcome === "answered"),
-      ).toMatchObject({
-        providerApiKeyId: keys[1].id,
-        model: canonical,
-        inputTokens: 1000,
-        cacheReadTokens: 400,
-        outputTokens: 500,
-        cost: "0.0062000000",
-      });
-      expect(
-        rows.find((row) => row.attemptOutcome === "failed_over"),
-      ).toMatchObject({
-        providerApiKeyId: keys[0].id,
-        model: short,
-        cost: "0.0000000000",
+      const policyKey = {
+        organizationId: org.id,
+        resource: "llmModel" as const,
+        scope: model.id,
+      };
+      const current = await ResourcePermissionPolicyModel.find(policyKey);
+      await ResourcePermissionPolicyModel.replace({
+        ...policyKey,
+        revision: current?.revision ?? 0,
+        grants: [],
       });
     }
-  } finally {
-    await app.close();
     modelsDevClient.clearFetchCache();
-  }
-});
+    const calls: Array<{ endpoint: string; model: string }> = [];
+    server.use(
+      http.get("https://models.dev/api.json", () =>
+        HttpResponse.json({
+          "other-seller": {
+            id: "other-seller",
+            name: "Other seller",
+            models: {
+              [canonical]: {
+                id: canonical,
+                name: "GLM fixture",
+                cost: { input: 90, output: 90, cache_read: 90 },
+              },
+            },
+          },
+          "fireworks-ai": {
+            id: "fireworks-ai",
+            name: "Fireworks",
+            models: {
+              [canonical]: {
+                id: canonical,
+                name: "GLM fixture",
+                cost: { input: 2, output: 8, cache_read: 0.5 },
+              },
+            },
+          },
+        }),
+      ),
+      http.post(`${selfHosted}/chat/completions`, async ({ request }) => {
+        const body = (await request.json()) as { model: string };
+        calls.push({ endpoint: selfHosted, model: body.model });
+        return HttpResponse.json(
+          { error: { message: "Fixture capacity exhausted" } },
+          { status: 429, headers: { "retry-after": "10" } },
+        );
+      }),
+      http.post(`${fireworks}/chat/completions`, async ({ request }) => {
+        const body = (await request.json()) as { model: string };
+        calls.push({ endpoint: fireworks, model: body.model });
+        return HttpResponse.json({
+          id: "chatcmpl-fireworks-pool",
+          object: "chat.completion",
+          created: 1,
+          model: canonical,
+          choices: [
+            {
+              index: 0,
+              message: { role: "assistant", content: "Fixture answer" },
+              finish_reason: "stop",
+            },
+          ],
+          usage: {
+            prompt_tokens: 1400,
+            completion_tokens: 500,
+            total_tokens: 1900,
+            prompt_tokens_details: { cached_tokens: 400 },
+          },
+        });
+      }),
+    );
+    const app = createFastifyInstance();
+    await app.register(modelRouterRoutes);
+    try {
+      const response = await app.inject({
+        method: "POST",
+        url: `/v1/model-router/${agent.id}/chat/completions`,
+        headers: { authorization: `Bearer ${virtual.value}` },
+        payload: {
+          model: "pooled-model",
+          messages: [{ role: "user", content: "Fixture request" }],
+        },
+      });
+      expect(response.statusCode, response.body).toBe(restricted ? 403 : 200);
+      expect(calls).toEqual([
+        { endpoint: selfHosted, model: short },
+        ...(restricted ? [] : [{ endpoint: fireworks, model: canonical }]),
+      ]);
+      const rows = await db.select().from(schema.interactionsTable);
+      expect(
+        rows.filter((row) => row.attemptOutcome === "answered"),
+      ).toHaveLength(restricted ? 0 : 1);
+      if (restricted) {
+        expect(response.body).toContain(canonical);
+      } else {
+        expect(response.headers["x-archestra-provider-key"]).toBe(keys[1].id);
+        expect(response.headers["x-archestra-attempts"]).toBe("2");
+        expect(
+          rows.find((row) => row.attemptOutcome === "answered"),
+        ).toMatchObject({
+          providerApiKeyId: keys[1].id,
+          model: canonical,
+          inputTokens: 1000,
+          cacheReadTokens: 400,
+          outputTokens: 500,
+          cost: "0.0062000000",
+        });
+        expect(
+          rows.find((row) => row.attemptOutcome === "failed_over"),
+        ).toMatchObject({
+          providerApiKeyId: keys[0].id,
+          model: short,
+          cost: "0.0000000000",
+        });
+      }
+    } finally {
+      await app.close();
+      modelsDevClient.clearFetchCache();
+    }
+  },
+);
 
 test("a Fireworks-first named pool applies the canonical member's spend cap", async ({
   makeOrganization,
@@ -1142,136 +1144,138 @@ test.for([
   { memberModel: "unknown-deployment", status: 400, stream: true },
   { memberModel: "glm-5p3-flash", status: 403, stream: false },
   { memberModel: "glm-5p3-flash", status: 403, stream: true },
-])("a first Fireworks member rejected with $status releases its unsent request allowance (stream=$stream)", async ({
-  memberModel,
-  status,
-  stream,
-}, { makeOrganization, makeAgent, makeSecret, makeLlmProviderApiKey }) => {
-  const canonical = "accounts/fireworks/models/glm-5p3-flash";
-  const fireworks = "https://api.fireworks.ai/inference/v1";
-  config.llm.vllm.enabled = true;
-  config.llm.vllm.baseUrl = fireworks;
-  const org = await makeOrganization();
-  const agent = await makeAgent({
-    organizationId: org.id,
-    agentType: "llm_proxy",
-  });
-  const key = await makeLlmProviderApiKey(
-    org.id,
-    (await makeSecret({ secret: { apiKey: "synthetic-unsent-pool" } })).id,
-    { provider: "vllm", baseUrl: fireworks },
-  );
-  const virtual = await VirtualApiKeyModel.create({
-    organizationId: org.id,
-    name: "Unsent pool client",
-    ...accessGrants("org"),
-    providerApiKeys: [{ provider: "vllm", providerApiKeyId: key.id }],
-  });
-  const pool = await ModelPoolModel.create({
-    organizationId: org.id,
-    input: {
-      name: "guarded-fireworks-pool",
-      members: [
-        {
-          providerApiKeyId: key.id,
-          modelId: memberModel,
-          priority: 1,
-          weight: 1,
-          enabled: true,
-        },
-      ],
-    },
-  });
-  await ModelPoolModel.setPoolsForVirtualApiKey({
-    organizationId: org.id,
-    virtualApiKeyId: virtual.virtualKey.id,
-    poolIds: [pool.id],
-  });
-  const requestCap = await LimitModel.create({
-    entityType: "virtual_key",
-    entityId: virtual.virtualKey.id,
-    limitType: "requests",
-    cleanupInterval: "calendar_day",
-    limitValue: 1,
-  });
-  await LimitModel.create({
-    entityType: "organization",
-    entityId: org.id,
-    limitType: "token_cost",
-    limitValue: 1,
-    model: [canonical],
-  });
-  if (status === 403) {
-    const model = await ModelModel.create({
-      externalId: `vllm/${canonical}`,
-      provider: "vllm",
-      modelId: canonical,
-      inputModalities: ["text"],
-      outputModalities: ["text"],
-    });
-    const policyKey = {
+])(
+  "a first Fireworks member rejected with $status releases its unsent request allowance (stream=$stream)",
+  async (
+    { memberModel, status, stream },
+    { makeOrganization, makeAgent, makeSecret, makeLlmProviderApiKey },
+  ) => {
+    const canonical = "accounts/fireworks/models/glm-5p3-flash";
+    const fireworks = "https://api.fireworks.ai/inference/v1";
+    config.llm.vllm.enabled = true;
+    config.llm.vllm.baseUrl = fireworks;
+    const org = await makeOrganization();
+    const agent = await makeAgent({
       organizationId: org.id,
-      resource: "llmModel" as const,
-      scope: model.id,
-    };
-    const current = await ResourcePermissionPolicyModel.find(policyKey);
-    await ResourcePermissionPolicyModel.replace({
-      ...policyKey,
-      revision: current?.revision ?? 0,
-      grants: [],
+      agentType: "llm_proxy",
     });
-  }
-  modelsDevClient.clearFetchCache();
-  let dispatched = 0;
-  server.use(
-    http.get("https://models.dev/api.json", () =>
-      HttpResponse.json({
-        "fireworks-ai": {
-          id: "fireworks-ai",
-          name: "Fireworks",
-          models: {
-            [canonical]: {
-              id: canonical,
-              name: "GLM fixture",
-              cost: { input: 2, output: 8 },
+    const key = await makeLlmProviderApiKey(
+      org.id,
+      (await makeSecret({ secret: { apiKey: "synthetic-unsent-pool" } })).id,
+      { provider: "vllm", baseUrl: fireworks },
+    );
+    const virtual = await VirtualApiKeyModel.create({
+      organizationId: org.id,
+      name: "Unsent pool client",
+      ...accessGrants("org"),
+      providerApiKeys: [{ provider: "vllm", providerApiKeyId: key.id }],
+    });
+    const pool = await ModelPoolModel.create({
+      organizationId: org.id,
+      input: {
+        name: "guarded-fireworks-pool",
+        members: [
+          {
+            providerApiKeyId: key.id,
+            modelId: memberModel,
+            priority: 1,
+            weight: 1,
+            enabled: true,
+          },
+        ],
+      },
+    });
+    await ModelPoolModel.setPoolsForVirtualApiKey({
+      organizationId: org.id,
+      virtualApiKeyId: virtual.virtualKey.id,
+      poolIds: [pool.id],
+    });
+    const requestCap = await LimitModel.create({
+      entityType: "virtual_key",
+      entityId: virtual.virtualKey.id,
+      limitType: "requests",
+      cleanupInterval: "calendar_day",
+      limitValue: 1,
+    });
+    await LimitModel.create({
+      entityType: "organization",
+      entityId: org.id,
+      limitType: "token_cost",
+      limitValue: 1,
+      model: [canonical],
+    });
+    if (status === 403) {
+      const model = await ModelModel.create({
+        externalId: `vllm/${canonical}`,
+        provider: "vllm",
+        modelId: canonical,
+        inputModalities: ["text"],
+        outputModalities: ["text"],
+      });
+      const policyKey = {
+        organizationId: org.id,
+        resource: "llmModel" as const,
+        scope: model.id,
+      };
+      const current = await ResourcePermissionPolicyModel.find(policyKey);
+      await ResourcePermissionPolicyModel.replace({
+        ...policyKey,
+        revision: current?.revision ?? 0,
+        grants: [],
+      });
+    }
+    modelsDevClient.clearFetchCache();
+    let dispatched = 0;
+    server.use(
+      http.get("https://models.dev/api.json", () =>
+        HttpResponse.json({
+          "fireworks-ai": {
+            id: "fireworks-ai",
+            name: "Fireworks",
+            models: {
+              [canonical]: {
+                id: canonical,
+                name: "GLM fixture",
+                cost: { input: 2, output: 8 },
+              },
             },
           },
-        },
+        }),
+      ),
+      http.post(`${fireworks}/chat/completions`, () => {
+        dispatched++;
+        return HttpResponse.json(
+          { error: { message: "Unexpected dispatch" } },
+          { status: 500 },
+        );
       }),
-    ),
-    http.post(`${fireworks}/chat/completions`, () => {
-      dispatched++;
-      return HttpResponse.json(
-        { error: { message: "Unexpected dispatch" } },
-        { status: 500 },
-      );
-    }),
-  );
-  const app = createFastifyInstance();
-  await app.register(vllmProxyRoutes);
-  try {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const response = await app.inject({
-        method: "POST",
-        url: `/v1/vllm/${agent.id}/chat/completions`,
-        headers: { authorization: `Bearer ${virtual.value}` },
-        payload: {
-          model: "guarded-fireworks-pool",
-          stream,
-          messages: [{ role: "user", content: "Fixture request" }],
-        },
-      });
-      // A leaked reservation would turn the second rejection into quota 429.
-      expect(response.statusCode, response.body).toBe(status);
-      const usage = await LlmThroughputModel.usage([requestCap]);
-      expect(usage.get(requestCap.id)?.currentUsage ?? 0).toBe(0);
+    );
+    const app = createFastifyInstance();
+    await app.register(vllmProxyRoutes);
+    try {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const response = await app.inject({
+          method: "POST",
+          url: `/v1/vllm/${agent.id}/chat/completions`,
+          headers: { authorization: `Bearer ${virtual.value}` },
+          payload: {
+            model: "guarded-fireworks-pool",
+            stream,
+            messages: [{ role: "user", content: "Fixture request" }],
+          },
+        });
+        // A leaked reservation would turn the second rejection into quota 429.
+        expect(response.statusCode, response.body).toBe(status);
+        const usage = await LlmThroughputModel.usage([requestCap]);
+        expect(usage.get(requestCap.id)?.currentUsage ?? 0).toBe(0);
+      }
+      expect(dispatched).toBe(0);
+    } finally {
+      await app.close();
+      modelsDevClient.clearFetchCache();
     }
-    expect(dispatched).toBe(0);
-  } finally {
-    await app.close();
-    modelsDevClient.clearFetchCache();
-  }
-});
+  },
+);
 
 async function respond(
   deployment: Deployment,

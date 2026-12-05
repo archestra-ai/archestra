@@ -227,6 +227,22 @@ class FileStore {
   }
 
   /**
+   * Bytes of a file an A2A task delivered, without the owner/share check. The
+   * caller MUST already have authorized the read through the task (it may read
+   * the task, and the task produced this file); the org check here only keeps a
+   * row from another organization out.
+   */
+  async getDeliveredByA2ATask(params: {
+    fileId: string;
+    organizationId: string;
+  }): Promise<ResolvedFile | null> {
+    if (!UUID_RE.test(params.fileId)) return null;
+    const file = await FileModel.findById(params.fileId);
+    if (!file || file.organizationId !== params.organizationId) return null;
+    return this.rowToResolved(file);
+  }
+
+  /**
    * Delete a PROJECT-scoped file/object for a confirmed `project:admin`, without
    * the owner/share check — oversight delete of a foreign project's files. Never
    * touches personal (no-project) files. The route MUST verify `project:admin`

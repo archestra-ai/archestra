@@ -10,7 +10,6 @@ import {
   Trash2,
   Users,
 } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   useSetSettingsAction,
@@ -24,13 +23,13 @@ import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 import { FederatedCredentialsTab } from "@/components/federated-credentials-section";
-// SPDX-SnippetEnd
-import { OAuthClientApis } from "@/components/oauth-client/apis";
-import { OAuthClientIdentityFields } from "@/components/oauth-client/identity-fields";
 import {
   type CreatedCredentials,
   OAuthClientCreatedDialog,
 } from "@/components/oauth-client-created-dialog";
+// SPDX-SnippetEnd
+import { OAuthClientApis } from "@/components/oauth-client/apis";
+import { OAuthClientIdentityFields } from "@/components/oauth-client/identity-fields";
 import { OverviewSummary } from "@/components/overview-summary";
 import { PageBackLink } from "@/components/page-back-link";
 import { QueryLoadError } from "@/components/query-load-error";
@@ -53,6 +52,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useAgentOptionsByIds } from "@/lib/agent-options.query";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useEnterpriseFeature } from "@/lib/config/config.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import {
   useDeleteOauthClient,
   useOauthClient,
@@ -137,6 +137,7 @@ export function OAuthClientDetailPage({
       backLink: (
         <PageBackLink href={LIST_HREF}>Back to OAuth clients</PageBackLink>
       ),
+      breadcrumb: client ? [{ label: client.name }] : undefined,
       tabs: hasFederationTab
         ? DETAIL_TABS.map((tab) => ({
             label: tab.label,

@@ -1,6 +1,7 @@
-"use client";
+import { conversationIdOfPath } from "@archestra/shared/document-seed";
 
-import { usePathname } from "next/navigation";
+("use client");
+
 import {
   type CSSProperties,
   startTransition,
@@ -32,7 +33,6 @@ import { Version } from "@/components/version";
 import { afterNextPaint, appInteractive } from "@/lib/app-interactive";
 import { MAIN_CONTENT_ID } from "@/lib/app-shell-region";
 import { useSession } from "@/lib/auth/auth.query";
-import { seededConversationId } from "@/lib/auth/shell-seed";
 import {
   ConnectivityProvider,
   useConnectivity,
@@ -40,6 +40,7 @@ import {
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useIsAppLoading } from "@/lib/hooks/use-is-app-loading";
 import { useSidebarOpenState } from "@/lib/hooks/use-sidebar-open";
+import { usePathname, useScrollToTopOnNavigation } from "@/lib/navigation";
 import { useNavOnboarding } from "@/lib/onboarding/use-nav-onboarding";
 import { POLICY_WORKSPACE_PATH } from "@/lib/openappa-policy-views";
 import { useOrganization } from "@/lib/organization.query";
@@ -105,6 +106,7 @@ function AppShellSurface({
   initialSidebarOpen = null,
 }: AppShellProps) {
   const pathname = usePathname();
+  useScrollToTopOnNavigation("[data-page-scroll-container]");
   const isBrowserPreview = pathname.startsWith("/chat/browser-preview/");
   const isAuthPage = pathname.startsWith("/auth/");
   const isAuthCallback =
@@ -279,7 +281,7 @@ function AppShellSurface({
                   moving the centred composer. */}
               {/* The policy editor takes the whole height, so it has none. */}
               {pathname !== "/chat" &&
-                !seededConversationId(pathname) &&
+                !conversationIdOfPath(pathname) &&
                 !isPolicySource && <Version />}
             </div>
           </main>

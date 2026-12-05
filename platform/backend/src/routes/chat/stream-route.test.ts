@@ -240,9 +240,8 @@ describe("POST /api/chat slim error payload", () => {
   });
 
   test("returns only mapped message and correlation ids when slim mode is enabled", async () => {
-    const { default: OrganizationModel } = await import(
-      "@/models/organization"
-    );
+    const { default: OrganizationModel } =
+      await import("@/models/organization");
     await OrganizationModel.patch(organizationId, {
       slimChatErrorUi: true,
       chatErrorSupportMessage: "Contact support",
@@ -553,81 +552,81 @@ describe("POST /api/chat toUIMessageStream onError deduplication", () => {
     await app.close();
   });
 
-  test.for([
-    true,
-    false,
-  ])("an Auto selection follows changed normal tiers on the next turn (%s)", async (onAutoRouter, {
-    makeLlmProviderApiKey,
-    makeSecret,
-  }) => {
-    const {
-      autoRouterId,
-      configureAutoRouting,
-      setAutoRoutingEnabled,
-      setAutoRoutingTiers,
-    } = await import("@/test/auto-routing");
-    const { default: AutoRouterModel } = await import("@/models/auto-router");
-    const tiers = await configureAutoRouting(organizationId);
-    const routerId = await autoRouterId(organizationId);
-    const old = await AutoRouterModel.find(routerId);
-    await ConversationModel.update(conversationId, user.id, organizationId, {
-      autoRouterId: onAutoRouter ? routerId : null,
-      modelId: tiers[1].id,
-      chatApiKeyId: old?.normalApiKeyId,
-    });
-    await setAutoRoutingTiers(organizationId, { normal: tiers[2] }, routerId);
-    const replacementKey = await makeLlmProviderApiKey(
-      organizationId,
-      (await makeSecret({ secret: { apiKey: "synthetic-current-normal" } })).id,
-      { provider: "openai", access: "org" },
-    );
-    const current = await AutoRouterModel.find(routerId);
-    if (!current?.fastApiKeyId || !current.smartApiKeyId)
-      throw new Error("missing tier keys");
-    await setAutoRoutingEnabled(organizationId, false);
-    await AutoRouterModel.update(routerId, {
-      tiers: {
-        fast: { modelId: tiers[0].id, providerApiKeyId: current.fastApiKeyId },
-        normal: { modelId: tiers[2].id, providerApiKeyId: replacementKey.id },
-        smart: {
-          modelId: tiers[2].id,
-          providerApiKeyId: current.smartApiKeyId,
-        },
-      },
-    });
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/chat",
-      payload: {
-        id: conversationId,
-        messages: [
-          {
-            id: "auto-turn",
-            role: "user",
-            parts: [{ type: "text", text: "hello" }],
+  test.for([true, false])(
+    "an Auto selection follows changed normal tiers on the next turn (%s)",
+    async (onAutoRouter, { makeLlmProviderApiKey, makeSecret }) => {
+      const {
+        autoRouterId,
+        configureAutoRouting,
+        setAutoRoutingEnabled,
+        setAutoRoutingTiers,
+      } = await import("@/test/auto-routing");
+      const { default: AutoRouterModel } = await import("@/models/auto-router");
+      const tiers = await configureAutoRouting(organizationId);
+      const routerId = await autoRouterId(organizationId);
+      const old = await AutoRouterModel.find(routerId);
+      await ConversationModel.update(conversationId, user.id, organizationId, {
+        autoRouterId: onAutoRouter ? routerId : null,
+        modelId: tiers[1].id,
+        chatApiKeyId: old?.normalApiKeyId,
+      });
+      await setAutoRoutingTiers(organizationId, { normal: tiers[2] }, routerId);
+      const replacementKey = await makeLlmProviderApiKey(
+        organizationId,
+        (await makeSecret({ secret: { apiKey: "synthetic-current-normal" } }))
+          .id,
+        { provider: "openai", access: "org" },
+      );
+      const current = await AutoRouterModel.find(routerId);
+      if (!current?.fastApiKeyId || !current.smartApiKeyId)
+        throw new Error("missing tier keys");
+      await setAutoRoutingEnabled(organizationId, false);
+      await AutoRouterModel.update(routerId, {
+        tiers: {
+          fast: {
+            modelId: tiers[0].id,
+            providerApiKeyId: current.fastApiKeyId,
           },
-        ],
-      },
-    });
-    expect(response.statusCode, response.body).toBe(200);
-    await executionPromise;
-    expect(mockCreateLLMModelForAgent).toHaveBeenCalledWith(
-      expect.objectContaining({
-        model: tiers[onAutoRouter ? 2 : 1].modelId,
-        provider: "openai",
-        providerKeySelection: onAutoRouter
-          ? { providerApiKeyId: replacementKey.id }
-          : undefined,
-      }),
-    );
-  });
+          normal: { modelId: tiers[2].id, providerApiKeyId: replacementKey.id },
+          smart: {
+            modelId: tiers[2].id,
+            providerApiKeyId: current.smartApiKeyId,
+          },
+        },
+      });
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/chat",
+        payload: {
+          id: conversationId,
+          messages: [
+            {
+              id: "auto-turn",
+              role: "user",
+              parts: [{ type: "text", text: "hello" }],
+            },
+          ],
+        },
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      await executionPromise;
+      expect(mockCreateLLMModelForAgent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          model: tiers[onAutoRouter ? 2 : 1].modelId,
+          provider: "openai",
+          providerKeySelection: onAutoRouter
+            ? { providerApiKeyId: replacementKey.id }
+            : undefined,
+        }),
+      );
+    },
+  );
 
   test("double onError yields deterministic payload and fires side effects once", async ({
     expect,
   }) => {
-    const { default: ConversationChatErrorModel } = await import(
-      "@/models/conversation-chat-error"
-    );
+    const { default: ConversationChatErrorModel } =
+      await import("@/models/conversation-chat-error");
 
     const response = await app.inject({
       method: "POST",
@@ -678,9 +677,8 @@ describe("POST /api/chat toUIMessageStream onError deduplication", () => {
   test("formats unavailable tool calls as tool-level errors without persisting chat errors", async ({
     expect,
   }) => {
-    const { default: ConversationChatErrorModel } = await import(
-      "@/models/conversation-chat-error"
-    );
+    const { default: ConversationChatErrorModel } =
+      await import("@/models/conversation-chat-error");
 
     const response = await app.inject({
       method: "POST",
@@ -733,9 +731,8 @@ describe("POST /api/chat toUIMessageStream onError deduplication", () => {
   test("recovers when only the stringified unavailable-tool message reaches onError", async ({
     expect,
   }) => {
-    const { default: ConversationChatErrorModel } = await import(
-      "@/models/conversation-chat-error"
-    );
+    const { default: ConversationChatErrorModel } =
+      await import("@/models/conversation-chat-error");
 
     const response = await app.inject({
       method: "POST",
@@ -1941,73 +1938,70 @@ describe("POST /api/chat toUIMessageStream onError deduplication", () => {
     }
   });
 
-  test.for([
-    "environment",
-    "model",
-    "temperature",
-  ] as const)("shows actionable Nova High guidance for an explicit %s limit without calling the provider", async (conflict, {
-    makeConversation,
-  }) => {
-    const model = await ModelModel.create({
-      externalId: "bedrock/us.amazon.nova-2-lite-v1:0",
-      provider: "bedrock",
-      modelId: "us.amazon.nova-2-lite-v1:0",
-      inputModalities: ["text"],
-      outputModalities: ["text"],
-      outputLength: 32768,
-      customOutputLength: conflict === "model" ? 16000 : null,
-    });
-    config.chat.maxOutputTokensExplicitlyConfigured =
-      conflict === "environment";
-    const conversation = await makeConversation(agentId, {
-      userId: user.id,
-      organizationId,
-      modelId: model.id,
-      thinkingEffort: "high",
-    });
-    let errorPayload: string | undefined;
-    mockCreateUIMessageStream.mockImplementation(({ execute, onError }) => {
-      executionPromise = execute({
-        writer: { write: vi.fn(), merge: vi.fn() },
-      }).catch((error: unknown) => {
-        errorPayload = onError(error);
+  test.for(["environment", "model", "temperature"] as const)(
+    "shows actionable Nova High guidance for an explicit %s limit without calling the provider",
+    async (conflict, { makeConversation }) => {
+      const model = await ModelModel.create({
+        externalId: "bedrock/us.amazon.nova-2-lite-v1:0",
+        provider: "bedrock",
+        modelId: "us.amazon.nova-2-lite-v1:0",
+        inputModalities: ["text"],
+        outputModalities: ["text"],
+        outputLength: 32768,
+        customOutputLength: conflict === "model" ? 16000 : null,
       });
-      return new ReadableStream({
-        start(controller) {
-          controller.close();
+      config.chat.maxOutputTokensExplicitlyConfigured =
+        conflict === "environment";
+      const conversation = await makeConversation(agentId, {
+        userId: user.id,
+        organizationId,
+        modelId: model.id,
+        thinkingEffort: "high",
+      });
+      let errorPayload: string | undefined;
+      mockCreateUIMessageStream.mockImplementation(({ execute, onError }) => {
+        executionPromise = execute({
+          writer: { write: vi.fn(), merge: vi.fn() },
+        }).catch((error: unknown) => {
+          errorPayload = onError(error);
+        });
+        return new ReadableStream({
+          start(controller) {
+            controller.close();
+          },
+        });
+      });
+      mockStreamText.mockClear();
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/chat",
+        payload: {
+          id: conversation.id,
+          ...(conflict === "temperature" ? { temperature: 0 } : {}),
+          messages: [
+            {
+              id: "msg-1",
+              role: "user",
+              parts: [{ type: "text", text: "hi" }],
+            },
+          ],
         },
       });
-    });
-    mockStreamText.mockClear();
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/chat",
-      payload: {
-        id: conversation.id,
-        ...(conflict === "temperature" ? { temperature: 0 } : {}),
-        messages: [
-          {
-            id: "msg-1",
-            role: "user",
-            parts: [{ type: "text", text: "hi" }],
-          },
-        ],
-      },
-    });
-    expect(response.statusCode).toBe(200);
-    await executionPromise;
-    expect(mockStreamText).not.toHaveBeenCalled();
-    expect(JSON.parse(errorPayload ?? "{}")).toMatchObject({
-      code: "invalid_request",
-      isRetryable: false,
-      message: expect.stringContaining("Low or Medium"),
-    });
-    expect(JSON.parse(errorPayload ?? "{}").message).toContain(
-      conflict === "temperature"
-        ? "temperature override"
-        : "configured output-token limit",
-    );
-  });
+      expect(response.statusCode).toBe(200);
+      await executionPromise;
+      expect(mockStreamText).not.toHaveBeenCalled();
+      expect(JSON.parse(errorPayload ?? "{}")).toMatchObject({
+        code: "invalid_request",
+        isRetryable: false,
+        message: expect.stringContaining("Low or Medium"),
+      });
+      expect(JSON.parse(errorPayload ?? "{}").message).toContain(
+        conflict === "temperature"
+          ? "temperature override"
+          : "configured output-token limit",
+      );
+    },
+  );
 
   // Seeds a synced Anthropic model row.
   const makeAnthropicModelRow = (anthropicModelId: string) =>
@@ -3388,9 +3382,8 @@ describe("POST /api/chat handler composition", () => {
 
   test("injects slash-command skill activation into the model-bound messages but not the persisted ones", async () => {
     await MemberModel.updateRole(user.id, organizationId, ADMIN_ROLE_NAME);
-    const { default: OrganizationModel } = await import(
-      "@/models/organization"
-    );
+    const { default: OrganizationModel } =
+      await import("@/models/organization");
     await OrganizationModel.patch(organizationId, {
       skillToolsEnabled: true,
     });
@@ -3618,9 +3611,8 @@ describe("POST /api/chat handler composition", () => {
   });
 
   test("appends a retryable IncompleteToolCall error when a tool call never completes", async () => {
-    const { default: ConversationChatErrorModel } = await import(
-      "@/models/conversation-chat-error"
-    );
+    const { default: ConversationChatErrorModel } =
+      await import("@/models/conversation-chat-error");
     // Renderable first event so the probe commits the turn; the UI stream opens
     // with reasoning text then a tool call that never reaches tool-input-available.
     mockStreamText.mockImplementation(() =>
@@ -3669,9 +3661,8 @@ describe("POST /api/chat handler composition", () => {
   });
 
   test("does not flag a completed tool call", async () => {
-    const { default: ConversationChatErrorModel } = await import(
-      "@/models/conversation-chat-error"
-    );
+    const { default: ConversationChatErrorModel } =
+      await import("@/models/conversation-chat-error");
     mockStreamText.mockImplementation(() =>
       fakeStreamResult(RENDERABLE_STREAM_EVENTS, {
         uiChunks: [
@@ -3709,9 +3700,8 @@ describe("POST /api/chat handler composition", () => {
   });
 
   test("does not flag a tool call paused for approval (input completed first)", async () => {
-    const { default: ConversationChatErrorModel } = await import(
-      "@/models/conversation-chat-error"
-    );
+    const { default: ConversationChatErrorModel } =
+      await import("@/models/conversation-chat-error");
     mockStreamText.mockImplementation(() =>
       fakeStreamResult(RENDERABLE_STREAM_EVENTS, {
         uiChunks: [
@@ -3749,9 +3739,8 @@ describe("POST /api/chat handler composition", () => {
   });
 
   test("does not flag a tool call whose input errored (tool-input-error)", async () => {
-    const { default: ConversationChatErrorModel } = await import(
-      "@/models/conversation-chat-error"
-    );
+    const { default: ConversationChatErrorModel } =
+      await import("@/models/conversation-chat-error");
     mockStreamText.mockImplementation(() =>
       fakeStreamResult(RENDERABLE_STREAM_EVENTS, {
         uiChunks: [

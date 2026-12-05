@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noTemplateCurlyInString: asserts on emitted shell source, where `${VAR}` is shell parameter expansion
+// oxlint-disable no-template-curly-in-string -- asserts on emitted shell source, where `${VAR}` is shell parameter expansion
 
 import { execFile, spawnSync } from "node:child_process";
 import {
@@ -75,70 +75,71 @@ test.each([
   { guard: KILO_GUARD_CLIENT, client: KILO_CLIENT, orphan: true },
   { guard: OPENCODE_GUARD_CLIENT, client: OPENCODE_CLIENT, orphan: false },
   { guard: OPENCODE_GUARD_CLIENT, client: OPENCODE_CLIENT, orphan: true },
-])("$client.label disconnect accepts BOM and disables matching JSONC aliases and verifies both files (orphan: $orphan)", async ({
-  guard,
-  client,
-  orphan,
-}) => {
-  const ownedPath = `.config/${client.dir}/${client.configFile}`;
-  const siblingPath = `.config/${client.dir}/${client.commentedConfigFile}`;
-  const registration = {
-    type: "remote",
-    url: CTX.mcp?.url,
-    enabled: true,
-    oauth: false,
-    headers: { Authorization: "Bearer example-test-token" },
-  };
-  const result = await runGuardSnippet({
-    client: guard,
-    functions: ["disconnect_actions", "disconnect_verify"],
-    invoke: "disconnect_actions mcp\ndisconnect_verify mcp",
-    files: {
-      [ownedPath]:
-        "\uFEFF" +
-        JSON.stringify(orphan ? {} : { mcp: { prod_gateway: registration } }),
-      [siblingPath]: JSON.stringify({
-        mcp: {
-          ...(orphan ? {} : { prod_gateway: registration }),
-          my_gateway: registration,
-          other: { type: "remote", url: "https://other.example.com/mcp" },
-        },
-      }),
-    },
-    readFiles: [ownedPath, siblingPath],
-  });
-  expect(result.code).toBe(0);
-  expect(JSON.parse(result.files[ownedPath] ?? "{}").mcp).toBeUndefined();
-  const sibling = JSON.parse(result.files[siblingPath] ?? "{}");
-  expect(sibling.mcp.prod_gateway).toEqual(
-    orphan ? undefined : { ...registration, enabled: false },
-  );
-  expect(sibling.mcp.my_gateway).toEqual({ ...registration, enabled: false });
-  expect(sibling.mcp.other).toEqual({
-    type: "remote",
-    url: "https://other.example.com/mcp",
-  });
-});
+])(
+  "$client.label disconnect accepts BOM and disables matching JSONC aliases and verifies both files (orphan: $orphan)",
+  async ({ guard, client, orphan }) => {
+    const ownedPath = `.config/${client.dir}/${client.configFile}`;
+    const siblingPath = `.config/${client.dir}/${client.commentedConfigFile}`;
+    const registration = {
+      type: "remote",
+      url: CTX.mcp?.url,
+      enabled: true,
+      oauth: false,
+      headers: { Authorization: "Bearer example-test-token" },
+    };
+    const result = await runGuardSnippet({
+      client: guard,
+      functions: ["disconnect_actions", "disconnect_verify"],
+      invoke: "disconnect_actions mcp\ndisconnect_verify mcp",
+      files: {
+        [ownedPath]:
+          "\uFEFF" +
+          JSON.stringify(orphan ? {} : { mcp: { prod_gateway: registration } }),
+        [siblingPath]: JSON.stringify({
+          mcp: {
+            ...(orphan ? {} : { prod_gateway: registration }),
+            my_gateway: registration,
+            other: { type: "remote", url: "https://other.example.com/mcp" },
+          },
+        }),
+      },
+      readFiles: [ownedPath, siblingPath],
+    });
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.files[ownedPath] ?? "{}").mcp).toBeUndefined();
+    const sibling = JSON.parse(result.files[siblingPath] ?? "{}");
+    expect(sibling.mcp.prod_gateway).toEqual(
+      orphan ? undefined : { ...registration, enabled: false },
+    );
+    expect(sibling.mcp.my_gateway).toEqual({ ...registration, enabled: false });
+    expect(sibling.mcp.other).toEqual({
+      type: "remote",
+      url: "https://other.example.com/mcp",
+    });
+  },
+);
 
-test.each([
-  "kilo.json",
-  "kilo.jsonc",
-])("Kilo refuses to claim disconnect succeeded without a runtime to inspect %s", async (filename) => {
-  const configPath = `.config/kilo/${filename}`;
-  const config = JSON.stringify({
-    mcp: { prod_gateway: { type: "remote", url: CTX.mcp?.url, enabled: true } },
-  });
-  const result = await runGuardSnippet({
-    client: KILO_GUARD_CLIENT,
-    functions: ["disconnect_actions", "disconnect_verify"],
-    invoke: "disconnect_actions mcp\ndisconnect_verify mcp",
-    files: { [configPath]: config },
-    readFiles: [configPath],
-    isolatePath: true,
-  });
-  expect(result.code).toBe(1);
-  expect(result.files[configPath]).toBe(config);
-});
+test.each(["kilo.json", "kilo.jsonc"])(
+  "Kilo refuses to claim disconnect succeeded without a runtime to inspect %s",
+  async (filename) => {
+    const configPath = `.config/kilo/${filename}`;
+    const config = JSON.stringify({
+      mcp: {
+        prod_gateway: { type: "remote", url: CTX.mcp?.url, enabled: true },
+      },
+    });
+    const result = await runGuardSnippet({
+      client: KILO_GUARD_CLIENT,
+      functions: ["disconnect_actions", "disconnect_verify"],
+      invoke: "disconnect_actions mcp\ndisconnect_verify mcp",
+      files: { [configPath]: config },
+      readFiles: [configPath],
+      isolatePath: true,
+    });
+    expect(result.code).toBe(1);
+    expect(result.files[configPath]).toBe(config);
+  },
+);
 
 test("Kilo disconnect verification refuses malformed JSONC rather than reporting success", async () => {
   const result = await runGuardSnippet({
@@ -183,78 +184,85 @@ describe.each([
     client: KIMI_CODE_GUARD_CLIENT,
     mcpRemove: 'node "$HOME/.archestra/kimi-code/lifecycle.cjs" disconnect',
   },
-])("$name startup guard", ({
-  client,
-  mcpRemove,
-}: {
-  client: StartupGuardClient;
-  mcpRemove: string;
-}) => {
-  test("renders valid bash for the guard script and its install section", async () => {
-    await expectValidBash(renderStartupGuardScript(CTX, client));
-    await expectValidBash(
-      `set -euo pipefail\nsay() { :; }\nok() { :; }\nwarn() { :; }\n${buildStartupGuardInstallSection(CTX, client)}`,
-    );
-  });
+])(
+  "$name startup guard",
+  ({
+    client,
+    mcpRemove,
+  }: {
+    client: StartupGuardClient;
+    mcpRemove: string;
+  }) => {
+    test("renders valid bash for the guard script and its install section", async () => {
+      await expectValidBash(renderStartupGuardScript(CTX, client));
+      await expectValidBash(
+        `set -euo pipefail\nsay() { :; }\nok() { :; }\nwarn() { :; }\n${buildStartupGuardInstallSection(CTX, client)}`,
+      );
+    });
 
-  test("wraps the client's own binary behind its own disable flag and paths", () => {
-    const script = renderStartupGuardScript(CTX, client);
-    const install = buildStartupGuardInstallSection(CTX, client);
-    expect(script).toContain(`[ "\${${client.disableEnvVar}:-1}" = "0" ]`);
-    expect(script).toContain(`GUARD_PATH="$HOME/${client.scriptRelpath}"`);
-    // the profile wrapper re-execs the real binary after the guard
-    expect(install).toContain(`${client.binary}() {`);
-    expect(install).toContain(`command ${client.binary} "$@"`);
-    expect(install).toContain(client.markerStart);
-  });
+    test("wraps the client's own binary behind its own disable flag and paths", () => {
+      const script = renderStartupGuardScript(CTX, client);
+      const install = buildStartupGuardInstallSection(CTX, client);
+      expect(script).toContain(`[ "\${${client.disableEnvVar}:-1}" = "0" ]`);
+      expect(script).toContain(`GUARD_PATH="$HOME/${client.scriptRelpath}"`);
+      // the profile wrapper re-execs the real binary after the guard
+      expect(install).toContain(`${client.binary}() {`);
+      expect(install).toContain(`command ${client.binary} "$@"`);
+      expect(install).toContain(client.markerStart);
+    });
 
-  test("prompts name the client and disconnect mirrors its own CLI", () => {
-    const script = renderStartupGuardScript(CTX, client);
-    expect(script).toContain(`from ${client.promptName} now? (Y/n)`);
-    expect(script).toContain(mcpRemove);
-  });
+    test("prompts name the client and disconnect mirrors its own CLI", () => {
+      const script = renderStartupGuardScript(CTX, client);
+      expect(script).toContain(`from ${client.promptName} now? (Y/n)`);
+      expect(script).toContain(mcpRemove);
+    });
 
-  test("every user-facing message names this client, never a hardcoded 'Claude'", () => {
-    const script = renderStartupGuardScript(CTX, client);
-    // the "Skipped — … may fail to reach …" lines and the down-summary prompt
-    // must use the client's own promptName, not Claude's
-    expect(script).toContain(`${client.promptName} may fail to reach`);
-    expect(script).not.toContain("Claude may fail to reach");
-  });
+    test("every user-facing message names this client, never a hardcoded 'Claude'", () => {
+      const script = renderStartupGuardScript(CTX, client);
+      // the "Skipped — … may fail to reach …" lines and the down-summary prompt
+      // must use the client's own promptName, not Claude's
+      expect(script).toContain(`${client.promptName} may fail to reach`);
+      expect(script).not.toContain("Claude may fail to reach");
+    });
 
-  test("install hooks interactive and Bash login profiles", () => {
-    const install = buildStartupGuardInstallSection(CTX, client);
-    expect(install).toContain('archestra_install_guard_block "$HOME/.zshrc"');
-    expect(install).toContain('archestra_install_guard_block "$HOME/.bashrc"');
-    expect(install).toContain(
-      'archestra_bash_login_profile="$HOME/.bash_profile"',
-    );
-    expect(install).toContain(
-      'archestra_install_guard_block "$archestra_bash_login_profile"',
-    );
-    expect(install).toContain(
-      `Launch check added. It runs each time you start ${client.binary} in a new terminal.`,
-    );
-  });
+    test("install hooks interactive and Bash login profiles", () => {
+      const install = buildStartupGuardInstallSection(CTX, client);
+      expect(install).toContain('archestra_install_guard_block "$HOME/.zshrc"');
+      expect(install).toContain(
+        'archestra_install_guard_block "$HOME/.bashrc"',
+      );
+      expect(install).toContain(
+        'archestra_bash_login_profile="$HOME/.bash_profile"',
+      );
+      expect(install).toContain(
+        'archestra_install_guard_block "$archestra_bash_login_profile"',
+      );
+      expect(install).toContain(
+        `Launch check added. It runs each time you start ${client.binary} in a new terminal.`,
+      );
+    });
 
-  test("unshadow step drops the wrapper but is non-destructive, silent, and valid bash", async () => {
-    const unshadow = buildStartupGuardUnshadowSection(client);
-    // It drops the wrapper from the running shell so re-connect's CLI calls
-    // reach the real binary instead of recursing into an installed guard…
-    expect(unshadow).toContain(`unset -f ${client.binary} 2>/dev/null || true`);
-    // …and does NOTHING else. A connect step failing under `set -e` runs between
-    // this step and the install section, so this step must never delete the
-    // persisted guard or edit a profile — otherwise a mid-connect abort would
-    // strand the user with no startup screen (the regression this pins against).
-    expect(unshadow).not.toContain("rm ");
-    expect(unshadow).not.toContain("rm -f");
-    expect(unshadow).not.toContain(`$HOME/${client.scriptRelpath}`);
-    expect(unshadow).not.toContain(`$HOME/${client.skipRelpath}`);
-    expect(unshadow).not.toContain(client.markerStart);
-    expect(unshadow).not.toContain("awk");
-    await expectValidBash(`set -euo pipefail\n${unshadow}`);
-  });
-});
+    test("unshadow step drops the wrapper but is non-destructive, silent, and valid bash", async () => {
+      const unshadow = buildStartupGuardUnshadowSection(client);
+      // It drops the wrapper from the running shell so re-connect's CLI calls
+      // reach the real binary instead of recursing into an installed guard…
+      expect(unshadow).toContain(
+        `unset -f ${client.binary} 2>/dev/null || true`,
+      );
+      // …and does NOTHING else. A connect step failing under `set -e` runs between
+      // this step and the install section, so this step must never delete the
+      // persisted guard or edit a profile — otherwise a mid-connect abort would
+      // strand the user with no startup screen (the regression this pins against).
+      expect(unshadow).not.toContain("rm ");
+      expect(unshadow).not.toContain("rm -f");
+      expect(unshadow).not.toContain(`$HOME/${client.scriptRelpath}`);
+      expect(unshadow).not.toContain(`$HOME/${client.skipRelpath}`);
+      expect(unshadow).not.toContain(client.markerStart);
+      expect(unshadow).not.toContain("awk");
+      await expectValidBash(`set -euo pipefail\n${unshadow}`);
+    });
+  },
+);
 
 test("OpenCode startup guard is active in a fresh Bash login shell", async () => {
   const home = await mkdtemp(path.join(tmpdir(), "opencode-login-guard-"));
@@ -713,25 +721,24 @@ describe("Codex disconnect reports what it could not remove", () => {
 });
 
 describe("Codex disconnect reverses the credential it installed", () => {
-  test.each([
-    false,
-    true,
-  ])("proxy removal restores direct-mode settings with MCP disconnected first: %s", async (mcpFirst) => {
-    const helper = `${CODEX_GUARD_CLIENT.scriptRelpath}.handoff.cjs`;
-    const { code, stdout, stderr } = await runGuardSnippet({
-      client: CODEX_GUARD_CLIENT,
-      functions: [
-        "menu_disconnect_row",
-        "disconnect_actions",
-        "disconnect_proxy",
-        "codex_logout_if_ours",
-        "disconnect_verify",
-      ],
-      files: {
-        [helper]: CODEX_HANDOFF_HELPER,
-        "model-cli.cmd": "npm shim placeholder",
-        "node_modules/@openai/codex/bin/codex.js": `require('node:fs').writeFileSync(require('node:path').join(process.env.CODEX_HOME,'models_cache.json'),JSON.stringify({fetched_at:new Date().toISOString()})); console.log(JSON.stringify({models:[{slug:'model-a',tool_mode:'code_mode_only'}]}));`,
-        "config.toml": `model_provider = "acme_proxy"
+  test.each([false, true])(
+    "proxy removal restores direct-mode settings with MCP disconnected first: %s",
+    async (mcpFirst) => {
+      const helper = `${CODEX_GUARD_CLIENT.scriptRelpath}.handoff.cjs`;
+      const { code, stdout, stderr } = await runGuardSnippet({
+        client: CODEX_GUARD_CLIENT,
+        functions: [
+          "menu_disconnect_row",
+          "disconnect_actions",
+          "disconnect_proxy",
+          "codex_logout_if_ours",
+          "disconnect_verify",
+        ],
+        files: {
+          [helper]: CODEX_HANDOFF_HELPER,
+          "model-cli.cmd": "npm shim placeholder",
+          "node_modules/@openai/codex/bin/codex.js": `require('node:fs').writeFileSync(require('node:path').join(process.env.CODEX_HOME,'models_cache.json'),JSON.stringify({fetched_at:new Date().toISOString()})); console.log(JSON.stringify({models:[{slug:'model-a',tool_mode:'code_mode_only'}]}));`,
+          "config.toml": `model_provider = "acme_proxy"
 model = "model-a"
 web_search = "live"
 [features]
@@ -742,13 +749,13 @@ js_repl = true
 name = "acme_proxy"
 # <<< archestra:acme_proxy <<<
 ${GATEWAY_TABLE}`,
-        "config.toml.archestra-backup": 'model_provider = "openai"\n',
-      },
-      env: { CODEX_HOME: "{HOME}" },
-      cliBody: `if [ "$1 $2" = 'mcp remove' ]; then
+          "config.toml.archestra-backup": 'model_provider = "openai"\n',
+        },
+        env: { CODEX_HOME: "{HOME}" },
+        cliBody: `if [ "$1 $2" = 'mcp remove' ]; then
 node -e 'const fs=require("node:fs"); const p=process.env.CODEX_HOME+"/config.toml"; fs.writeFileSync(p,fs.readFileSync(p,"utf8").replace(/\\[mcp_servers\\.prod_gateway\\][\\s\\S]*$/,""));'
 fi`,
-      invoke: `set -e
+        invoke: `set -e
 node "$HOME/${helper}" --install-direct "$HOME/model-cli.cmd"
 test -f "$HOME/archestra-direct-model-catalog.json"
 ${MENU_ROW_PREAMBLE}
@@ -765,9 +772,10 @@ grep -Fx 'model_provider = "openai"' "$HOME/config.toml"
 test ! -f "$HOME/archestra-direct-model-catalog.json"
 ${mcpFirst ? '! grep -Fq "[mcp_servers.prod_gateway]" "$HOME/config.toml"' : 'grep -Fq "[mcp_servers.prod_gateway]" "$HOME/config.toml"'}
 `,
-    });
-    expect(code, stdout + stderr).toBe(0);
-  });
+      });
+      expect(code, stdout + stderr).toBe(0);
+    },
+  );
 
   test.each([
     {
@@ -785,20 +793,18 @@ ${mcpFirst ? '! grep -Fq "[mcp_servers.prod_gateway]" "$HOME/config.toml"' : 'gr
       selected: 'model_provider = "other_provider"',
       expected: 'model_provider = "other_provider"',
     },
-  ])("restores the prior provider without undoing a later user selection", async ({
-    previous,
-    selected,
-    expected,
-  }) => {
-    const { code } = await runGuardSnippet({
-      client: CODEX_GUARD_CLIENT,
-      functions: ["disconnect_proxy", "codex_logout_if_ours"],
-      files: {
-        "config.toml": `${selected}\n[tools]\nweb_search = true\n# >>> archestra:acme_proxy >>>\n[model_providers.acme_proxy]\nname = "acme_proxy"\n# <<< archestra:acme_proxy <<<\n`,
-        "config.toml.archestra-backup": previous,
-      },
-      env: { CODEX_HOME: "{HOME}" },
-      invoke: `disconnect_proxy
+  ])(
+    "restores the prior provider without undoing a later user selection",
+    async ({ previous, selected, expected }) => {
+      const { code } = await runGuardSnippet({
+        client: CODEX_GUARD_CLIENT,
+        functions: ["disconnect_proxy", "codex_logout_if_ours"],
+        files: {
+          "config.toml": `${selected}\n[tools]\nweb_search = true\n# >>> archestra:acme_proxy >>>\n[model_providers.acme_proxy]\nname = "acme_proxy"\n# <<< archestra:acme_proxy <<<\n`,
+          "config.toml.archestra-backup": previous,
+        },
+        env: { CODEX_HOME: "{HOME}" },
+        invoke: `disconnect_proxy
 if [ -n '${expected}' ]; then
   grep -Fx '${expected}' "$CODEX_HOME/config.toml" || exit 7
 else
@@ -807,10 +813,11 @@ fi
 grep -F '[tools]' "$CODEX_HOME/config.toml" || exit 9
 ! grep -F '[model_providers.acme_proxy]' "$CODEX_HOME/config.toml" || exit 10
 `,
-    });
+      });
 
-    expect(code).toBe(0);
-  });
+      expect(code).toBe(0);
+    },
+  );
 
   test("keeps a table Codex added inside the provider block", async () => {
     // Codex 0.162 writes a new table before the comments at the end of the
@@ -1439,24 +1446,22 @@ describe("Claude APPA permission cleanup on MCP disconnect", () => {
     expectOtherLedgerKept(files[LEDGER_REL] ?? "");
   });
 
-  test.each(
-    INVALID_CLAUDE_PERMISSION_FILES,
-  )("$name does not clobber settings or the ledger", async ({
-    settings,
-    ledger,
-  }) => {
-    const { code, files } = await runGuardSnippet({
-      client: CLAUDE_CODE_GUARD_CLIENT,
-      functions: ["disconnect_actions"],
-      invoke: "disconnect_actions mcp\n",
-      files: { [SETTINGS_REL]: settings, [LEDGER_REL]: ledger },
-      readFiles: [SETTINGS_REL, LEDGER_REL],
-    });
+  test.each(INVALID_CLAUDE_PERMISSION_FILES)(
+    "$name does not clobber settings or the ledger",
+    async ({ settings, ledger }) => {
+      const { code, files } = await runGuardSnippet({
+        client: CLAUDE_CODE_GUARD_CLIENT,
+        functions: ["disconnect_actions"],
+        invoke: "disconnect_actions mcp\n",
+        files: { [SETTINGS_REL]: settings, [LEDGER_REL]: ledger },
+        readFiles: [SETTINGS_REL, LEDGER_REL],
+      });
 
-    expect(code).toBe(0);
-    expect(files[SETTINGS_REL]).toBe(settings);
-    expect(files[LEDGER_REL]).toBe(ledger);
-  });
+      expect(code).toBe(0);
+      expect(files[SETTINGS_REL]).toBe(settings);
+      expect(files[LEDGER_REL]).toBe(ledger);
+    },
+  );
 
   test("a server name containing quotes is cleaned only as that ledger key", async () => {
     const tricky = `acme's_"gw"`;
@@ -1633,27 +1638,33 @@ describe("Claude APPA permission prefix sync at launch", () => {
     expect(files[LEDGER_REL]).toBe(ledger);
   });
 
-  test.each([
-    "ask",
-    "deny",
-  ] as const)("keeps an owned rule the user's %s rule names under its old name", async (kind) => {
-    const guards = { ...UNGUARDED, [kind]: [OWNED_ALLOW[1]] };
-    const { files } = await runGuardSnippet({
-      client: CLAUDE_CODE_GUARD_CLIENT,
-      functions: ["sync_tool_prefix"],
-      invoke: syncInvoke('{"mcpToolPrefix":"acme__"}'),
-      files: {
-        [SETTINGS_REL]: claudeSettings(OWNED_ALLOW, guards),
-        [LEDGER_REL]: claudeLedger({ prod_gateway: OWNED_ALLOW }),
-      },
-      readFiles: [SETTINGS_REL, LEDGER_REL],
-    });
+  test.each(["ask", "deny"] as const)(
+    "keeps an owned rule the user's %s rule names under its old name",
+    async (kind) => {
+      const guards = { ...UNGUARDED, [kind]: [OWNED_ALLOW[1]] };
+      const { files } = await runGuardSnippet({
+        client: CLAUDE_CODE_GUARD_CLIENT,
+        functions: ["sync_tool_prefix"],
+        invoke: syncInvoke('{"mcpToolPrefix":"acme__"}'),
+        files: {
+          [SETTINGS_REL]: claudeSettings(OWNED_ALLOW, guards),
+          [LEDGER_REL]: claudeLedger({ prod_gateway: OWNED_ALLOW }),
+        },
+        readFiles: [SETTINGS_REL, LEDGER_REL],
+      });
 
-    // Moved, the allow rule would let through the calls the user's rule no longer matches.
-    const kept = [BRANDED_ALLOW[0], OWNED_ALLOW[1], ...BRANDED_ALLOW.slice(2)];
-    expectOwnedRulesRemoved(files[SETTINGS_REL] ?? "", kept, guards);
-    expect(JSON.parse(files[LEDGER_REL] ?? "")).toEqual({ prod_gateway: kept });
-  });
+      // Moved, the allow rule would let through the calls the user's rule no longer matches.
+      const kept = [
+        BRANDED_ALLOW[0],
+        OWNED_ALLOW[1],
+        ...BRANDED_ALLOW.slice(2),
+      ];
+      expectOwnedRulesRemoved(files[SETTINGS_REL] ?? "", kept, guards);
+      expect(JSON.parse(files[LEDGER_REL] ?? "")).toEqual({
+        prod_gateway: kept,
+      });
+    },
+  );
 
   test.each([
     {
@@ -1752,42 +1763,45 @@ describe("Claude APPA permission prefix sync at launch", () => {
       owned: OWNED_ALLOW,
       started: true,
     },
-  ])("starts python only when a rule moves: $name", async ({
-    owned,
-    started,
-  }) => {
-    const bin = await mkdtemp(path.join(tmpdir(), "archestra-fake-python-"));
-    try {
-      const marker = path.join(bin, "started");
-      await writeFile(
-        path.join(bin, "python3"),
-        `#!/bin/sh\nprintf started > ${JSON.stringify(marker)}\n`,
-        "utf8",
-      );
-      await chmod(path.join(bin, "python3"), 0o755);
-      await runGuardSnippet({
-        client: CLAUDE_CODE_GUARD_CLIENT,
-        functions: ["sync_tool_prefix"],
-        invoke: syncInvoke('{"mcpToolPrefix":"acme__"}'),
-        env: { PATH: `${bin}:${process.env.PATH ?? ""}` },
-        files: {
-          [SETTINGS_REL]: claudeSettings([...owned, ...OTHER_ALLOW], UNGUARDED),
-          // Another gateway's rules under the old prefix start nothing.
-          [LEDGER_REL]: claudeLedger({
-            prod_gateway: owned,
-            other_gateway: OTHER_ALLOW,
-          }),
-        },
-      });
-      const ran = await readFile(marker, "utf8").then(
-        () => true,
-        () => false,
-      );
-      expect(ran).toBe(started);
-    } finally {
-      await rm(bin, { recursive: true, force: true });
-    }
-  });
+  ])(
+    "starts python only when a rule moves: $name",
+    async ({ owned, started }) => {
+      const bin = await mkdtemp(path.join(tmpdir(), "archestra-fake-python-"));
+      try {
+        const marker = path.join(bin, "started");
+        await writeFile(
+          path.join(bin, "python3"),
+          `#!/bin/sh\nprintf started > ${JSON.stringify(marker)}\n`,
+          "utf8",
+        );
+        await chmod(path.join(bin, "python3"), 0o755);
+        await runGuardSnippet({
+          client: CLAUDE_CODE_GUARD_CLIENT,
+          functions: ["sync_tool_prefix"],
+          invoke: syncInvoke('{"mcpToolPrefix":"acme__"}'),
+          env: { PATH: `${bin}:${process.env.PATH ?? ""}` },
+          files: {
+            [SETTINGS_REL]: claudeSettings(
+              [...owned, ...OTHER_ALLOW],
+              UNGUARDED,
+            ),
+            // Another gateway's rules under the old prefix start nothing.
+            [LEDGER_REL]: claudeLedger({
+              prod_gateway: owned,
+              other_gateway: OTHER_ALLOW,
+            }),
+          },
+        });
+        const ran = await readFile(marker, "utf8").then(
+          () => true,
+          () => false,
+        );
+        expect(ran).toBe(started);
+      } finally {
+        await rm(bin, { recursive: true, force: true });
+      }
+    },
+  );
 
   test("writes nothing while the instance is unreachable", async () => {
     const settings = claudeSettings();
@@ -2016,30 +2030,30 @@ describe.skipIf(!powershellBin)(
       });
     });
 
-    test.each([
-      "ask",
-      "deny",
-    ] as const)("keeps an owned rule the user's %s rule names under its old name", async (kind) => {
-      const guards = { ...UNGUARDED, [kind]: [OWNED_ALLOW[1]] };
-      const files = await runWindowsPrefixSync({
-        files: {
-          [SETTINGS_REL]: claudeSettings(OWNED_ALLOW, guards),
-          [LEDGER_REL]: claudeLedger({ prod_gateway: OWNED_ALLOW }),
-        },
-        readFiles: [SETTINGS_REL, LEDGER_REL],
-        toolPrefix: "acme__",
-      });
+    test.each(["ask", "deny"] as const)(
+      "keeps an owned rule the user's %s rule names under its old name",
+      async (kind) => {
+        const guards = { ...UNGUARDED, [kind]: [OWNED_ALLOW[1]] };
+        const files = await runWindowsPrefixSync({
+          files: {
+            [SETTINGS_REL]: claudeSettings(OWNED_ALLOW, guards),
+            [LEDGER_REL]: claudeLedger({ prod_gateway: OWNED_ALLOW }),
+          },
+          readFiles: [SETTINGS_REL, LEDGER_REL],
+          toolPrefix: "acme__",
+        });
 
-      const kept = [
-        BRANDED_ALLOW[0],
-        OWNED_ALLOW[1],
-        ...BRANDED_ALLOW.slice(2),
-      ];
-      expectOwnedRulesRemoved(files[SETTINGS_REL] ?? "", kept, guards);
-      expect(JSON.parse(files[LEDGER_REL] ?? "")).toEqual({
-        prod_gateway: kept,
-      });
-    });
+        const kept = [
+          BRANDED_ALLOW[0],
+          OWNED_ALLOW[1],
+          ...BRANDED_ALLOW.slice(2),
+        ];
+        expectOwnedRulesRemoved(files[SETTINGS_REL] ?? "", kept, guards);
+        expect(JSON.parse(files[LEDGER_REL] ?? "")).toEqual({
+          prod_gateway: kept,
+        });
+      },
+    );
 
     test("a wildcard ask rule on the old prefix keeps every rule", async () => {
       const guards = { ...UNGUARDED, ask: ["mcp__prod_gateway__archestra__*"] };
@@ -2091,21 +2105,21 @@ describe.skipIf(!powershellBin)(
       });
     });
 
-    test.each([
-      "archestra__",
-      "acme__run_tool,Bash(*)__",
-    ])("writes nothing for the prefix %j", async (toolPrefix) => {
-      const settings = claudeSettings();
-      const ledger = claudeLedger();
-      const files = await runWindowsPrefixSync({
-        files: { [SETTINGS_REL]: settings, [LEDGER_REL]: ledger },
-        readFiles: [SETTINGS_REL, LEDGER_REL],
-        toolPrefix,
-      });
+    test.each(["archestra__", "acme__run_tool,Bash(*)__"])(
+      "writes nothing for the prefix %j",
+      async (toolPrefix) => {
+        const settings = claudeSettings();
+        const ledger = claudeLedger();
+        const files = await runWindowsPrefixSync({
+          files: { [SETTINGS_REL]: settings, [LEDGER_REL]: ledger },
+          readFiles: [SETTINGS_REL, LEDGER_REL],
+          toolPrefix,
+        });
 
-      expect(files[SETTINGS_REL]).toBe(settings);
-      expect(files[LEDGER_REL]).toBe(ledger);
-    });
+        expect(files[SETTINGS_REL]).toBe(settings);
+        expect(files[LEDGER_REL]).toBe(ledger);
+      },
+    );
   },
 );
 
@@ -2231,19 +2245,17 @@ ConvertTo-ArchClaudeJson ([psobject]::AsPSObject($value))`,
       expectOtherLedgerKept(missing[LEDGER_REL] ?? "");
     });
 
-    test.each(
-      INVALID_CLAUDE_PERMISSION_FILES,
-    )("$name does not clobber settings or the ledger", async ({
-      settings,
-      ledger,
-    }) => {
-      const invalid = await runWindowsMcpCleanup({
-        files: { [SETTINGS_REL]: settings, [LEDGER_REL]: ledger },
-        readFiles: [SETTINGS_REL, LEDGER_REL],
-      });
-      expect(invalid[SETTINGS_REL]).toBe(settings);
-      expect(invalid[LEDGER_REL]).toBe(ledger);
-    });
+    test.each(INVALID_CLAUDE_PERMISSION_FILES)(
+      "$name does not clobber settings or the ledger",
+      async ({ settings, ledger }) => {
+        const invalid = await runWindowsMcpCleanup({
+          files: { [SETTINGS_REL]: settings, [LEDGER_REL]: ledger },
+          readFiles: [SETTINGS_REL, LEDGER_REL],
+        });
+        expect(invalid[SETTINGS_REL]).toBe(settings);
+        expect(invalid[LEDGER_REL]).toBe(ledger);
+      },
+    );
 
     test("the rendered guard parses", async () => {
       const dir = await mkdtemp(
@@ -2281,37 +2293,34 @@ exit 0
 );
 
 describe("ChatGPT plugin disconnect verification", () => {
-  test.for([
-    "bash",
-    "powershell",
-  ] as const)("%s retries partial plugin cleanup and keeps it disconnected across refresh", async (platform, {
-    skip,
-  }) => {
-    skip(platform === "powershell" && !powershellBin);
-    const dir = await mkdtemp(path.join(tmpdir(), "chatgpt-plugin-cleanup-"));
-    try {
-      const home = path.join(dir, "home");
-      const bin = path.join(dir, "bin");
-      const configDir = path.join(home, ".codex");
-      await mkdir(configDir, { recursive: true });
-      await mkdir(path.join(home, ".archestra"), { recursive: true });
-      await mkdir(bin);
-      const configFile = path.join(configDir, "config.toml");
-      const logFile = path.join(dir, "calls.jsonl");
-      const owned = [
-        '[plugins."acme-skills@acme-skills"]',
-        "enabled = true",
-        '[marketplaces."acme-skills"]',
-        'source_type = "git"',
-        '[mcp_servers."prod_gateway"]',
-        'url = "https://example.test/mcp"',
-        "",
-      ].join("\n");
-      await writeFile(configFile, `${FOREIGN_TABLES}\n${owned}`);
-      const cli = path.join(bin, "codex");
-      await writeFile(
-        cli,
-        `#!/usr/bin/env node
+  test.for(["bash", "powershell"] as const)(
+    "%s retries partial plugin cleanup and keeps it disconnected across refresh",
+    async (platform, { skip }) => {
+      skip(platform === "powershell" && !powershellBin);
+      const dir = await mkdtemp(path.join(tmpdir(), "chatgpt-plugin-cleanup-"));
+      try {
+        const home = path.join(dir, "home");
+        const bin = path.join(dir, "bin");
+        const configDir = path.join(home, ".codex");
+        await mkdir(configDir, { recursive: true });
+        await mkdir(path.join(home, ".archestra"), { recursive: true });
+        await mkdir(bin);
+        const configFile = path.join(configDir, "config.toml");
+        const logFile = path.join(dir, "calls.jsonl");
+        const owned = [
+          '[plugins."acme-skills@acme-skills"]',
+          "enabled = true",
+          '[marketplaces."acme-skills"]',
+          'source_type = "git"',
+          '[mcp_servers."prod_gateway"]',
+          'url = "https://example.test/mcp"',
+          "",
+        ].join("\n");
+        await writeFile(configFile, `${FOREIGN_TABLES}\n${owned}`);
+        const cli = path.join(bin, "codex");
+        await writeFile(
+          cli,
+          `#!/usr/bin/env node
 const fs = require('node:fs');
 const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(logFile)}, JSON.stringify(args) + '\\n');
@@ -2336,35 +2345,35 @@ if (section) {
   fs.writeFileSync(file, blocks.filter(block => !block.startsWith(section)).join(''));
 }
 `,
-      );
-      await chmod(cli, 0o755);
-      const client = codexGuardClient(true);
-      const ctx: StartupGuardContext = {
-        ...CTX,
-        proxy: null,
-        skills: {
-          marketplaceName: "acme-skills",
-          cloneUrl: "https://example.test/marketplace.git",
-          connectionPlugin: true,
-          pluginNames: ["acme-skills"],
-        },
-      };
-      const guard = path.join(
-        home,
-        platform === "bash" ? client.scriptRelpath : client.psScriptRelpath,
-      );
-      await writeFile(
-        guard,
-        platform === "bash"
-          ? renderStartupGuardScript(ctx, client)
-          : renderStartupGuardPowerShell(ctx, client),
-      );
-      const driver = path.join(dir, "disconnect.ps1");
-      await writeFile(
-        driver,
-        // PowerShell can derive real profile paths outside USERPROFILE.
-        // Hide those externally owned files; fixture files use the real cmdlet.
-        `function Test-Path {
+        );
+        await chmod(cli, 0o755);
+        const client = codexGuardClient(true);
+        const ctx: StartupGuardContext = {
+          ...CTX,
+          proxy: null,
+          skills: {
+            marketplaceName: "acme-skills",
+            cloneUrl: "https://example.test/marketplace.git",
+            connectionPlugin: true,
+            pluginNames: ["acme-skills"],
+          },
+        };
+        const guard = path.join(
+          home,
+          platform === "bash" ? client.scriptRelpath : client.psScriptRelpath,
+        );
+        await writeFile(
+          guard,
+          platform === "bash"
+            ? renderStartupGuardScript(ctx, client)
+            : renderStartupGuardPowerShell(ctx, client),
+        );
+        const driver = path.join(dir, "disconnect.ps1");
+        await writeFile(
+          driver,
+          // PowerShell can derive real profile paths outside USERPROFILE.
+          // Hide those externally owned files; fixture files use the real cmdlet.
+          `function Test-Path {
   param([Parameter(Position=0)][string]$Path, [string]$LiteralPath)
   $target = if ($LiteralPath) { $LiteralPath } else { $Path }
   $root = [IO.Path]::GetFullPath($env:USERPROFILE) + [IO.Path]::DirectorySeparatorChar
@@ -2374,80 +2383,80 @@ if (section) {
 & ${psSingleQuote(guard)}
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 `,
-      );
-      const run = (fail: boolean) =>
-        spawnSync(
-          platform === "bash" ? "bash" : (powershellBin ?? "pwsh"),
-          platform === "bash"
-            ? [guard]
-            : ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", driver],
-          {
-            env: {
-              ...process.env,
-              HOME: home,
-              USERPROFILE: home,
-              CODEX_HOME: configDir,
-              XDG_STATE_HOME: path.join(home, "state"),
-              XDG_DATA_HOME: path.join(home, "data"),
-              PATH: `${bin}:${process.env.PATH ?? ""}`,
-              ARCHESTRA_GUARD_ACTION: "disconnect",
-              FAIL_MARKETPLACE: fail ? "1" : "0",
-            },
-            encoding: "utf8",
-            timeout: 30_000,
-          },
         );
-      const failed = run(true);
-      expect(failed.error).toBeUndefined();
-      expect(failed.status).toBe(1);
-      expect(failed.stdout.match(/^Could not disconnect /gm)).toHaveLength(1);
-      expect(await readFile(configFile, "utf8")).toContain(
-        '[marketplaces."acme-skills"]',
-      );
-      expect(
-        await readFile(path.join(home, client.skipRelpath), "utf8").catch(
-          () => "",
-        ),
-      ).not.toMatch(/^(mcp|skills)$/m);
-      expect(await readFile(guard, "utf8").catch(() => null)).not.toBeNull();
-      const retried = run(false);
-      expect(retried.error).toBeUndefined();
-      expect(retried.status).toBe(0);
-      expect(retried.stdout.match(/^Disconnected /gm)).toHaveLength(1);
-      expect((await readFile(configFile, "utf8")).trim()).toBe(
-        FOREIGN_TABLES.trim(),
-      );
-      expect(await readFile(guard, "utf8").catch(() => null)).toBeNull();
+        const run = (fail: boolean) =>
+          spawnSync(
+            platform === "bash" ? "bash" : (powershellBin ?? "pwsh"),
+            platform === "bash"
+              ? [guard]
+              : ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", driver],
+            {
+              env: {
+                ...process.env,
+                HOME: home,
+                USERPROFILE: home,
+                CODEX_HOME: configDir,
+                XDG_STATE_HOME: path.join(home, "state"),
+                XDG_DATA_HOME: path.join(home, "data"),
+                PATH: `${bin}:${process.env.PATH ?? ""}`,
+                ARCHESTRA_GUARD_ACTION: "disconnect",
+                FAIL_MARKETPLACE: fail ? "1" : "0",
+              },
+              encoding: "utf8",
+              timeout: 30_000,
+            },
+          );
+        const failed = run(true);
+        expect(failed.error).toBeUndefined();
+        expect(failed.status).toBe(1);
+        expect(failed.stdout.match(/^Could not disconnect /gm)).toHaveLength(1);
+        expect(await readFile(configFile, "utf8")).toContain(
+          '[marketplaces."acme-skills"]',
+        );
+        expect(
+          await readFile(path.join(home, client.skipRelpath), "utf8").catch(
+            () => "",
+          ),
+        ).not.toMatch(/^(mcp|skills)$/m);
+        expect(await readFile(guard, "utf8").catch(() => null)).not.toBeNull();
+        const retried = run(false);
+        expect(retried.error).toBeUndefined();
+        expect(retried.status).toBe(0);
+        expect(retried.stdout.match(/^Disconnected /gm)).toHaveLength(1);
+        expect((await readFile(configFile, "utf8")).trim()).toBe(
+          FOREIGN_TABLES.trim(),
+        );
+        expect(await readFile(guard, "utf8").catch(() => null)).toBeNull();
 
-      // Disconnect only the plugin, keeping the proxy and its launcher.
-      const withProxy = { ...ctx, proxy: CTX.proxy };
-      const proxyBlock =
-        '# >>> archestra:acme_proxy >>>\n[model_providers.acme_proxy]\nname = "acme_proxy"\n# <<< archestra:acme_proxy <<<\n';
-      const lifecycleGuard =
-        platform === "bash"
-          ? renderStartupGuardScript(withProxy, client)
-          : renderStartupGuardPowerShell(withProxy, client);
-      await writeFile(guard, lifecycleGuard);
-      await writeFile(configFile, `${FOREIGN_TABLES}\n${proxyBlock}${owned}`);
-      const skipFile = path.join(home, client.skipRelpath);
-      const refresh =
-        platform === "bash"
-          ? extractShellFunction(
-              buildStartupGuardInstallSection(withProxy, client),
-              "archestra_refresh_codex_marketplace",
-            )
-          : extractPowerShellFunction(
-              buildWindowsStartupGuardInstallSection(withProxy, client),
-              "Invoke-ArchestracodexMarketplaceRefresh",
-            );
-      const lifecycle = path.join(
-        dir,
-        platform === "bash" ? "lifecycle.sh" : "lifecycle.ps1",
-      );
-      await mkdir(path.join(home, "data"));
-      const prelude =
-        platform === "bash"
-          ? `SKIP_FILE=${JSON.stringify(skipFile)}
+        // Disconnect only the plugin, keeping the proxy and its launcher.
+        const withProxy = { ...ctx, proxy: CTX.proxy };
+        const proxyBlock =
+          '# >>> archestra:acme_proxy >>>\n[model_providers.acme_proxy]\nname = "acme_proxy"\n# <<< archestra:acme_proxy <<<\n';
+        const lifecycleGuard =
+          platform === "bash"
+            ? renderStartupGuardScript(withProxy, client)
+            : renderStartupGuardPowerShell(withProxy, client);
+        await writeFile(guard, lifecycleGuard);
+        await writeFile(configFile, `${FOREIGN_TABLES}\n${proxyBlock}${owned}`);
+        const skipFile = path.join(home, client.skipRelpath);
+        const refresh =
+          platform === "bash"
+            ? extractShellFunction(
+                buildStartupGuardInstallSection(withProxy, client),
+                "archestra_refresh_codex_marketplace",
+              )
+            : extractPowerShellFunction(
+                buildWindowsStartupGuardInstallSection(withProxy, client),
+                "Invoke-ArchestracodexMarketplaceRefresh",
+              );
+        const lifecycle = path.join(
+          dir,
+          platform === "bash" ? "lifecycle.sh" : "lifecycle.ps1",
+        );
+        await mkdir(path.join(home, "data"));
+        const prelude =
+          platform === "bash"
+            ? `SKIP_FILE=${JSON.stringify(skipFile)}
 MCP_SERVER_NAME=prod_gateway
 SKILLS_MARKETPLACE_NAME=acme-skills
 PLUGIN_NAMES=acme-skills
@@ -2460,7 +2469,7 @@ GUARD_KINDS=(mcp)
 GUARD_LABELS=('Connection plugin')
 ${["disconnect_actions", "disconnect_verify", "disconnect_resource", "remember_disconnected", "disconnect_and_forget"].map((name) => extractShellFunction(lifecycleGuard, name)).join("\n")}
 `
-          : `$SkipFile = ${psSingleQuote(skipFile)}
+            : `$SkipFile = ${psSingleQuote(skipFile)}
 if (-not ([Environment]::GetFolderPath('LocalApplicationData')).StartsWith($env:USERPROFILE + [IO.Path]::DirectorySeparatorChar)) { throw 'Fixture data directory was not selected' }
 $McpServerName = 'prod_gateway'
 $SkillsMarketplaceName = 'acme-skills'
@@ -2472,78 +2481,79 @@ function Clear-ArchLine { }
 function Write-Arch { }
 ${["Get-ArchRealExe", "Invoke-ArchDisconnectActions", "Test-ArchDisconnected", "Disconnect-ArchRemote", "Add-ArchDisconnected", "Disconnect-ArchRemotes"].map((name) => extractPowerShellFunction(lifecycleGuard, name)).join("\n")}
 `;
-      const invokeLifecycle = async (body: string) => {
-        await writeFile(lifecycle, prelude + body);
-        const result = spawnSync(
-          platform === "bash" ? "bash" : (powershellBin ?? "pwsh"),
-          platform === "bash"
-            ? [lifecycle]
-            : ["-NoProfile", "-NonInteractive", "-File", lifecycle],
-          {
-            env: {
-              ...process.env,
-              HOME: home,
-              USERPROFILE: home,
-              CODEX_HOME: configDir,
-              XDG_STATE_HOME: path.join(home, "state"),
-              XDG_DATA_HOME: path.join(home, "data"),
-              PATH: `${bin}:${process.env.PATH ?? ""}`,
+        const invokeLifecycle = async (body: string) => {
+          await writeFile(lifecycle, prelude + body);
+          const result = spawnSync(
+            platform === "bash" ? "bash" : (powershellBin ?? "pwsh"),
+            platform === "bash"
+              ? [lifecycle]
+              : ["-NoProfile", "-NonInteractive", "-File", lifecycle],
+            {
+              env: {
+                ...process.env,
+                HOME: home,
+                USERPROFILE: home,
+                CODEX_HOME: configDir,
+                XDG_STATE_HOME: path.join(home, "state"),
+                XDG_DATA_HOME: path.join(home, "data"),
+                PATH: `${bin}:${process.env.PATH ?? ""}`,
+              },
+              encoding: "utf8",
+              timeout: 30_000,
             },
-            encoding: "utf8",
-            timeout: 30_000,
-          },
+          );
+          expect(result.error).toBeUndefined();
+          expect(result.status, result.stdout + result.stderr).toBe(0);
+        };
+        await invokeLifecycle(
+          platform === "bash"
+            ? "disconnect_and_forget 0"
+            : "Disconnect-ArchRemotes @(@{ Kind = 'mcp'; Label = 'Connection plugin' })",
         );
-        expect(result.error).toBeUndefined();
-        expect(result.status, result.stdout + result.stderr).toBe(0);
-      };
-      await invokeLifecycle(
-        platform === "bash"
-          ? "disconnect_and_forget 0"
-          : "Disconnect-ArchRemotes @(@{ Kind = 'mcp'; Label = 'Connection plugin' })",
-      );
-      expect(await readFile(skipFile, "utf8")).toMatch(/^mcp\r?$/m);
-      expect(await readFile(configFile, "utf8")).toContain(proxyBlock.trim());
-      expect(await readFile(configFile, "utf8")).not.toContain(
-        '[marketplaces."acme-skills"]',
-      );
-      const refreshCall =
-        refresh +
-        (platform === "bash"
-          ? "\narchestra_refresh_codex_marketplace"
-          : "\nInvoke-ArchestracodexMarketplaceRefresh -ClientArgs @() | Out-Null");
-      const callsAfterDisconnect = await readFile(logFile, "utf8");
-      await invokeLifecycle(refreshCall);
-      expect(await readFile(logFile, "utf8")).toBe(callsAfterDisconnect);
+        expect(await readFile(skipFile, "utf8")).toMatch(/^mcp\r?$/m);
+        expect(await readFile(configFile, "utf8")).toContain(proxyBlock.trim());
+        expect(await readFile(configFile, "utf8")).not.toContain(
+          '[marketplaces."acme-skills"]',
+        );
+        const refreshCall =
+          refresh +
+          (platform === "bash"
+            ? "\narchestra_refresh_codex_marketplace"
+            : "\nInvoke-ArchestracodexMarketplaceRefresh -ClientArgs @() | Out-Null");
+        const callsAfterDisconnect = await readFile(logFile, "utf8");
+        await invokeLifecycle(refreshCall);
+        expect(await readFile(logFile, "utf8")).toBe(callsAfterDisconnect);
 
-      // An older loaded launcher may already have restored owned entries.
-      await writeFile(configFile, `${FOREIGN_TABLES}\n${proxyBlock}${owned}`);
-      const cleanedAgain = run(false);
-      expect(
-        cleanedAgain.status,
-        cleanedAgain.stdout + cleanedAgain.stderr,
-      ).toBe(0);
-      expect(cleanedAgain.stdout).toContain("Disconnected Connection plugin");
-      expect((await readFile(configFile, "utf8")).trim()).toBe(
-        FOREIGN_TABLES.trim(),
-      );
-      expect(await readFile(guard, "utf8").catch(() => null)).toBeNull();
-      const callsAfterCleanup = await readFile(logFile, "utf8");
-      await invokeLifecycle(refreshCall);
-      expect(await readFile(logFile, "utf8")).toBe(callsAfterCleanup);
+        // An older loaded launcher may already have restored owned entries.
+        await writeFile(configFile, `${FOREIGN_TABLES}\n${proxyBlock}${owned}`);
+        const cleanedAgain = run(false);
+        expect(
+          cleanedAgain.status,
+          cleanedAgain.stdout + cleanedAgain.stderr,
+        ).toBe(0);
+        expect(cleanedAgain.stdout).toContain("Disconnected Connection plugin");
+        expect((await readFile(configFile, "utf8")).trim()).toBe(
+          FOREIGN_TABLES.trim(),
+        );
+        expect(await readFile(guard, "utf8").catch(() => null)).toBeNull();
+        const callsAfterCleanup = await readFile(logFile, "utf8");
+        await invokeLifecycle(refreshCall);
+        expect(await readFile(logFile, "utf8")).toBe(callsAfterCleanup);
 
-      // Refresh still runs for a connected plugin with its guard installed.
-      await writeFile(guard, lifecycleGuard);
-      await invokeLifecycle(refreshCall);
-      expect(
-        (await readFile(logFile, "utf8")).slice(callsAfterCleanup.length),
-      ).toContain('["plugin","marketplace","upgrade","acme-skills"]');
-      expect(await readFile(configFile, "utf8")).toContain(
-        '[plugins."acme-skills@acme-skills"]',
-      );
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
-  });
+        // Refresh still runs for a connected plugin with its guard installed.
+        await writeFile(guard, lifecycleGuard);
+        await invokeLifecycle(refreshCall);
+        expect(
+          (await readFile(logFile, "utf8")).slice(callsAfterCleanup.length),
+        ).toContain('["plugin","marketplace","upgrade","acme-skills"]');
+        expect(await readFile(configFile, "utf8")).toContain(
+          '[plugins."acme-skills@acme-skills"]',
+        );
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
+  );
 
   const entries = [
     ['[plugins."acme-skills@acme-skills"]\nenabled = true\n', 7],
@@ -2556,17 +2566,18 @@ ${["Get-ArchRealExe", "Invoke-ArchDisconnectActions", "Test-ArchDisconnected", "
     [FOREIGN_TABLES, 0],
   ] as const;
 
-  test.each(
-    entries,
-  )("does not claim cleanup succeeded while an owned entry remains: %s", async (configToml, expected) => {
-    const result = await runGuardSnippet({
-      client: codexGuardClient(true),
-      functions: [],
-      files: { ".codex/config.toml": configToml },
-      invoke: `verify() {\n${codexGuardClient(true).mcpDisconnectVerify}\n}\nPLUGIN_NAMES='acme-skills'\nverify || exit 7\n`,
-    });
-    expect(result.code).toBe(expected);
-  });
+  test.each(entries)(
+    "does not claim cleanup succeeded while an owned entry remains: %s",
+    async (configToml, expected) => {
+      const result = await runGuardSnippet({
+        client: codexGuardClient(true),
+        functions: [],
+        files: { ".codex/config.toml": configToml },
+        invoke: `verify() {\n${codexGuardClient(true).mcpDisconnectVerify}\n}\nPLUGIN_NAMES='acme-skills'\nverify || exit 7\n`,
+      });
+      expect(result.code).toBe(expected);
+    },
+  );
 
   test.skipIf(!powershellBin).each(entries)(
     "PowerShell refuses cleanup while an owned entry remains: %s",

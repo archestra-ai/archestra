@@ -88,6 +88,7 @@ export function makeInteraction(
 ): OpenAiInteraction {
   return {
     id: "test-interaction-id",
+    reasoningEffort: null,
     profileId: "test-profile-id",
     connectorId: null,
     appId: null,

@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noExplicitAny: test
+// oxlint-disable typescript/no-explicit-any -- test
 
 import {
   ADMIN_ROLE_NAME,
@@ -16,10 +16,12 @@ import {
   EnvironmentModel,
   EnvironmentResourceDefaultModel,
   InternalMcpCatalogModel,
+  McpServerModel,
   OrganizationModel,
 } from "@/models";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import SecretModel from "@/models/secret";
+import { createEnvironment } from "@/services/environments/environment";
 import { beforeEach, describe, expect, test } from "@/test";
 import { createRestrictedEnvironment } from "@/test/environments";
 import type { Agent } from "@/types";
@@ -622,7 +624,7 @@ spec:
     makeOrganization,
     makeUser,
   }) => {
-    const { context, organizationId, userId } = await makeContext("editor", {
+    const { context, organizationId } = await makeContext("editor", {
       makeAgent,
       makeMember,
       makeOrganization,
@@ -685,52 +687,105 @@ spec:
     ).toBeFalsy();
   });
 
-  test.for([
-    "create",
-    "edit",
-  ])("an editor cannot inject Secret references through the %s tool", async (operation, {
+  test.for(["create", "edit"])(
+    "an editor cannot inject Secret references through the %s tool",
+    async (
+      operation,
+      {
+        makeAgent,
+        makeMember,
+        makeOrganization,
+        makeUser,
+        makeInternalMcpCatalog,
+      },
+    ) => {
+      const { context, organizationId } = await makeContext("editor", {
+        makeAgent,
+        makeMember,
+        makeOrganization,
+        makeUser,
+      });
+      const catalog = await makeInternalMcpCatalog({
+        organizationId,
+        serverType: "local",
+        // A valid local config, so the edit reaches the deployment gate.
+        localConfig: { command: "node" },
+      });
+      const result = await executeArchestraTool(
+        operation === "create" ? CREATE_TOOL : EDIT_TOOL,
+        {
+          ...(operation === "create"
+            ? {
+                name: "Secret Reference Attempt",
+                serverType: "local",
+                command: "node",
+              }
+            : { id: catalog.id }),
+          envFrom: [{ type: "secret", name: "platform-secret", prefix: "" }],
+        },
+        context,
+      );
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result.content)).toContain(
+        "configure-deployment-spec",
+      );
+      expect(
+        (await InternalMcpCatalogModel.findById(catalog.id))?.localConfig
+          ?.envFrom ?? [],
+      ).toEqual([]);
+      expect(
+        await InternalMcpCatalogModel.findRootByNameInOrg({
+          name: "Secret Reference Attempt",
+          organizationId,
+        }),
+      ).toBeFalsy();
+    },
+  );
+
+  test("create_mcp_server holds static values to the environment's regex, as the route does", async ({
     makeAgent,
     makeMember,
     makeOrganization,
     makeUser,
-    makeInternalMcpCatalog,
   }) => {
-    const { context, organizationId, userId } = await makeContext("editor", {
+    const { context, organizationId } = await makeContext(ADMIN_ROLE_NAME, {
       makeAgent,
       makeMember,
       makeOrganization,
       makeUser,
     });
-    const catalog = await makeInternalMcpCatalog({
+    const staging = await createEnvironment({
       organizationId,
-
-      serverType: "local",
+      data: {
+        name: "staging",
+        validationRegex: "^(?!.*(prod|production)).*$",
+      },
     });
+
     const result = await executeArchestraTool(
-      operation === "create" ? CREATE_TOOL : EDIT_TOOL,
+      CREATE_TOOL,
       {
-        ...(operation === "create"
-          ? {
-              name: "Secret Reference Attempt",
-              serverType: "local",
-              command: "node",
-            }
-          : { id: catalog.id }),
-        envFrom: [{ type: "secret", name: "platform-secret", prefix: "" }],
+        name: "Regex Checked Server",
+        serverType: "local",
+        command: "node",
+        environmentId: staging.id,
+        environment: [
+          {
+            key: "HOST",
+            type: "plain_text",
+            value: "prod-host",
+            promptOnInstallation: false,
+          },
+        ],
       },
       context,
     );
+
     expect(result.isError).toBe(true);
-    expect(JSON.stringify(result.content)).toContain(
-      "configure-deployment-spec",
-    );
-    expect(
-      (await InternalMcpCatalogModel.findById(catalog.id))?.localConfig
-        ?.envFrom ?? [],
-    ).toEqual([]);
+    expect(JSON.stringify(result.content)).toContain("staging");
     expect(
       await InternalMcpCatalogModel.findRootByNameInOrg({
-        name: "Secret Reference Attempt",
+        name: "Regex Checked Server",
         organizationId,
       }),
     ).toBeFalsy();
@@ -841,6 +896,68 @@ describe("deploy_mcp_server", () => {
     );
 
     expect(result.isError).toBe(false);
+  });
+
+  test("refuses to add tools to another organization's agent, as the install route does", async ({
+    makeAgent,
+    makeInternalMcpCatalog,
+    makeMember,
+    makeOrganization,
+    makeUser,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, org.id, { role: "admin" });
+    const agent = await makeAgent({ organizationId: org.id });
+    const foreign = await makeAgent({
+      organizationId: (await makeOrganization()).id,
+    });
+    const catalog = await makeInternalMcpCatalog({ organizationId: org.id });
+
+    const result = await executeArchestraTool(
+      DEPLOY_TOOL,
+      { catalogId: catalog.id, scope: "personal", agentIds: [foreign.id] },
+      {
+        agent: { id: agent.id, name: agent.name },
+        userId: user.id,
+        organizationId: org.id,
+      },
+    );
+
+    expect(result.isError).toBe(true);
+    expect((result.content[0] as any).text).toContain("Agent not found");
+    expect(await McpServerModel.findByCatalogId(catalog.id)).toEqual([]);
+  });
+
+  test("refuses an app catalog, as the install route does", async ({
+    makeAgent,
+    makeInternalMcpCatalog,
+    makeMember,
+    makeOrganization,
+    makeUser,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, org.id, { role: "admin" });
+    const agent = await makeAgent({ organizationId: org.id });
+    const catalog = await makeInternalMcpCatalog({
+      organizationId: org.id,
+      serverType: "app",
+    });
+
+    const result = await executeArchestraTool(
+      DEPLOY_TOOL,
+      { catalogId: catalog.id, scope: "personal" },
+      {
+        agent: { id: agent.id, name: agent.name },
+        userId: user.id,
+        organizationId: org.id,
+      },
+    );
+
+    expect(result.isError).toBe(true);
+    expect((result.content[0] as any).text).toContain("Apps API");
+    expect(await McpServerModel.findByCatalogId(catalog.id)).toEqual([]);
   });
 
   test("personal install: non-admin with create succeeds", async ({

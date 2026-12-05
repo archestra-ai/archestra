@@ -5,7 +5,11 @@ import {
   MAX_CUSTOM_MODEL_TOKEN_LIMIT,
 } from "@archestra/shared";
 
-export type ModelsPageModelTypeFilter = "all" | "chat" | "embedding";
+export type ModelsPageModelTypeFilter =
+  | "all"
+  | "chat"
+  | "embedding"
+  | "decisions";
 
 /** The generated update-route payload shape — never re-declared by hand. */
 type ConfiguredParametersBody =
@@ -312,6 +316,7 @@ export type ModelsPageFilterableModel = {
   provider: string;
   apiKeys: readonly { id: string }[];
   embeddingDimensions: number | null;
+  outputModalities?: readonly string[] | null;
   isFree: boolean;
   isBest?: boolean | null;
 };
@@ -394,10 +399,20 @@ export function filterModelsForPage<
       model.apiKeys.some((key) => key.id === apiKeyFilter),
     );
   }
+  // A decision model answers typed questions with probabilities (the
+  // `decisions` output); one with no text output is not a chat model.
+  const decides = (model: T) =>
+    model.outputModalities?.includes("decisions") ?? false;
+  const decidesOnly = (model: T) =>
+    decides(model) && !model.outputModalities?.includes("text");
   if (modelTypeFilter === "embedding") {
     result = result.filter((model) => model.embeddingDimensions !== null);
   } else if (modelTypeFilter === "chat") {
-    result = result.filter((model) => model.embeddingDimensions === null);
+    result = result.filter(
+      (model) => model.embeddingDimensions === null && !decidesOnly(model),
+    );
+  } else if (modelTypeFilter === "decisions") {
+    result = result.filter(decides);
   }
   if (freeOnly && canFilterFreeModels) {
     result = result.filter((model) => model.isFree);

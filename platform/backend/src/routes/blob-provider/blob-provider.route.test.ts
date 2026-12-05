@@ -10,6 +10,7 @@ import {
 import { registerAuditLogHook } from "@/middleware/audit-log-hook";
 import AuditLogModel from "@/models/audit-log";
 import BlobProviderModel from "@/models/blob-provider";
+import CostExportModel from "@/models/cost-export";
 import { secretManager } from "@/secrets-manager";
 import { costExportService } from "@/services/cost-export";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
@@ -169,7 +170,7 @@ describe("blob provider routes", () => {
     expect(response.json()).toEqual({
       success: false,
       message:
-        "AccessDenied: the identity can't write to s3://finops/archestra/. It needs s3:PutObject and s3:DeleteObject on arn:aws:s3:::finops/archestra/*.",
+        "AccessDenied: the identity can't use s3://finops/archestra/. It needs s3:PutObject, s3:GetObject and s3:DeleteObject on arn:aws:s3:::finops/archestra/*.",
     });
   });
 
@@ -311,11 +312,41 @@ describe("blob provider routes", () => {
       url: `/api/blob-providers/${id}`,
     });
 
-    expect(listed.json()[0].usedBy).toEqual({ costExports: ["daily"] });
+    expect(listed.json()[0].usedBy).toEqual({
+      costExports: ["daily"],
+      logArchive: false,
+      archivedLogs: { interactions: 0, mcpToolCalls: 0 },
+    });
     expect(response.statusCode).toBe(409);
     expect(
       await BlobProviderModel.findById({ id, organizationId }),
     ).not.toBeNull();
+
+    // Naming a provider to move to moves the export, then deletes.
+    const target = await BlobProviderModel.create({
+      organizationId,
+      name: "target",
+      config: {
+        type: "s3",
+        bucket: "other",
+        region: "us-east-1",
+        keyPrefix: "",
+        endpoint: null,
+        forcePathStyle: false,
+        authMethod: "default_chain",
+        roleArn: null,
+        externalId: null,
+      },
+      secretId: null,
+    });
+    const moved = await app.inject({
+      method: "DELETE",
+      url: `/api/blob-providers/${id}?moveTo=${target.id}`,
+    });
+
+    expect(moved.statusCode).toBe(200);
+    expect(await BlobProviderModel.findById({ id, organizationId })).toBeNull();
+    expect(await CostExportModel.countByBlobProvider(target.id)).toBe(1);
   });
 
   test("another organization's provider is not found", async ({
@@ -373,7 +404,7 @@ describe("blob provider routes", () => {
       config: s3Config({ authMethod: "default_chain" }),
     });
     const role = await makeCustomRole(organizationId, {
-      permission: { costExport: ["read", "create"], llmCost: ["read"] },
+      permission: { costExport: ["read", "create"], usage: ["read"] },
     });
     user = await makeUser();
     await makeMember(user.id, organizationId, { role: role.role });

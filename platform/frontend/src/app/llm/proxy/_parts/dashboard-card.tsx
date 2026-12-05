@@ -1,8 +1,8 @@
 "use client";
 
 import type { SupportedProvider } from "@archestra/shared";
-import Link from "next/link";
 import type { ComponentProps, ReactNode } from "react";
+import Link from "@/components/link";
 import { PROVIDER_CONFIG } from "@/components/llm-provider-api-key-form";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { cn } from "@/lib/utils/tailwind";

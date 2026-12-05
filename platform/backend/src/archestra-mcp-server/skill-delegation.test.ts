@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noExplicitAny: test
+// oxlint-disable typescript/no-explicit-any -- test
 import { SKILL_TOOL_PREFIX, TOOL_RUN_TOOL_FULL_NAME } from "@archestra/shared";
 import { vi } from "vitest";
 import config from "@/config";

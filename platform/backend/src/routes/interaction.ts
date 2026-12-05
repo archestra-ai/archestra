@@ -10,14 +10,9 @@ import {
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { userHasPermission } from "@/auth";
-import {
-  InteractionModel,
-  KnowledgeBaseConnectorModel,
-  LlmProviderApiKeyModel,
-  OpenAppaSessionModel,
-  VirtualApiKeyModel,
-} from "@/models";
+import { InteractionModel, OpenAppaSessionModel } from "@/models";
 import RoutingDecisionModel from "@/models/routing-decision";
+import { getLlmProxyLog } from "@/services/llm-proxy-log";
 import { getSessionHandoffs } from "@/services/session-handoffs";
 import {
   ApiError,
@@ -620,67 +615,13 @@ const interactionRoutes: FastifyPluginAsyncZod = async (fastify) => {
       { params: { logId: interactionId }, user, organizationId },
       reply,
     ) => {
-      const interaction = await InteractionModel.findById({
-        id: interactionId,
-        organizationId,
-      });
-
-      if (!interaction) {
-        throw new ApiError(404, "Interaction not found");
-      }
-
-      // Own-logs view: a row attributed to someone else (or to nobody — no
-      // X-Archestra-User-Id) does not exist for this caller. 404, not 403,
-      // so existence is not disclosed.
-      const canSeeAllLogs = await userHasPermission(
-        user.id,
-        organizationId,
-        "log",
-        "admin",
+      return reply.send(
+        await getLlmProxyLog({
+          id: interactionId,
+          userId: user.id,
+          organizationId,
+        }),
       );
-      if (!canSeeAllLogs && interaction.userId !== user.id) {
-        throw new ApiError(404, "Interaction not found");
-      }
-
-      // Enrich knowledge-base interactions with their connector metadata.
-      const connector = interaction.connectorId
-        ? await KnowledgeBaseConnectorModel.findById(interaction.connectorId)
-        : null;
-
-      // Name the virtual key(s) this request authenticated with. `auth_method`
-      // alone says only that *a* virtual key was used, which is the least
-      // useful half of the answer when per-user attribution is the reason the
-      // key exists. Scoped to the caller's organization so a stale id can
-      // never surface a name across a tenant boundary.
-      const virtualKeys = await VirtualApiKeyModel.findSummariesByIds({
-        ids: [
-          interaction.virtualKeyId,
-          interaction.passthroughVirtualKeyId,
-        ].filter((id): id is string => id !== null),
-        organizationId,
-      });
-
-      const copilotCredentialSource =
-        interaction.providerApiKeyId &&
-        interaction.type.startsWith("github-copilot:")
-          ? ((
-              await LlmProviderApiKeyModel.findCopilotCredentialSources([
-                interaction.providerApiKeyId,
-              ])
-            ).get(interaction.providerApiKeyId) ?? null)
-          : null;
-
-      return reply.send({
-        ...interaction,
-        copilotCredentialSource,
-        connectorName: connector?.name ?? null,
-        virtualKey: interaction.virtualKeyId
-          ? (virtualKeys.get(interaction.virtualKeyId) ?? null)
-          : null,
-        passthroughVirtualKey: interaction.passthroughVirtualKeyId
-          ? (virtualKeys.get(interaction.passthroughVirtualKeyId) ?? null)
-          : null,
-      });
     },
   );
 

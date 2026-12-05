@@ -2,6 +2,7 @@
 title: "Okta"
 description: "Configure Okta for SSO sign-in and RFC 8693 token exchange for MCP tools"
 order: 4
+enterprise: "identity providers"
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->

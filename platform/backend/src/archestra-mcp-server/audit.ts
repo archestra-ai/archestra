@@ -5,6 +5,7 @@ import {
   extractAuditResourceName,
   sanitizeAuditSnapshot,
 } from "@/middleware/audit-log-hook";
+import A2aRemoteAgentModel from "@/models/a2a-remote-agent";
 import A2ATaskModel from "@/models/a2a/task";
 import AgentModel from "@/models/agent";
 import AgentRunModel from "@/models/agent-run";
@@ -12,20 +13,33 @@ import AgentToolModel from "@/models/agent-tool";
 import AgentWorkspaceModel from "@/models/agent-workspace";
 import AppModel from "@/models/app";
 import AuditLogModel from "@/models/audit-log";
+import EnvironmentModel from "@/models/environment";
 import GuardrailsPolicyModel from "@/models/guardrails-policy";
+import HookFileModel from "@/models/hook-file";
 import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
 import KnowledgeBaseModel from "@/models/knowledge-base";
 import KnowledgeBaseConnectorModel from "@/models/knowledge-base-connector";
 import LimitModel from "@/models/limit";
+import LlmProviderApiKeyModel from "@/models/llm-provider-api-key";
+import ManagedOauthClientModel from "@/models/managed-oauth-client";
 import McpServerModel from "@/models/mcp-server";
+import ModelModel from "@/models/model";
+import ModelPoolModel from "@/models/model-pool";
 import OpenAppaCredentialBindingModel from "@/models/openappa-credential-binding";
 import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
 import OpenAppaYellModel from "@/models/openappa-yell";
+import OrganizationModel from "@/models/organization";
+import OrganizationRoleModel from "@/models/organization-role";
 import PluginModel from "@/models/plugin";
+import ProjectModel from "@/models/project";
+import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
+import RuntimeCredentialDefinitionModel from "@/models/runtime-credential-definition";
 import ScheduleTriggerModel from "@/models/schedule-trigger";
+import ServiceAccountModel from "@/models/service-account";
 import SkillModel from "@/models/skill";
 import TeamModel from "@/models/team";
 import UserModel from "@/models/user";
+import VirtualApiKeyModel from "@/models/virtual-api-key";
 import { reportAuditWriteFailure } from "@/observability/metrics/audit";
 import { parseSkillManifest, SkillParseError } from "@/skills/parser";
 import type { AuditEventName } from "@/types/audit-log";
@@ -54,6 +68,13 @@ type ArchestraToolAuditSpec = {
   afterFromResult?: (
     result: Record<string, unknown>,
   ) => Record<string, unknown>;
+  /**
+   * The `before` snapshot from the tool's result, for a batch whose changed
+   * targets are known only once it ran. Applies on success.
+   */
+  beforeFromResult?: (
+    result: Record<string, unknown>,
+  ) => Record<string, unknown>;
   /** Pick the target id straight from validated tool args (edits/deletes). */
   idFromArgs?: (args: Record<string, unknown>) => string | null;
   /** Pick the created id from the tool's structuredContent on success. */
@@ -75,9 +96,11 @@ type ArchestraToolAuditSpec = {
    * HTTP registry's `resourceIdSource: "organizationContext"`.
    */
   useOrganizationAsResource?: boolean;
+  /** `args` are the tool's arguments, for a target the id alone does not name. */
   fetchById?: (
     id: string,
     organizationId: string,
+    args: Record<string, unknown>,
   ) => Promise<Record<string, unknown> | null>;
 };
 
@@ -91,16 +114,31 @@ type ArchestraToolAuditCapture = {
 };
 
 /**
- * Spec for a tool by its full (`archestra__x`) or short name; undefined for
- * read-only tools and for mutations whose HTTP twins are deliberately
- * unaudited (hooks, projects, app data store, sandbox files) — parity with
- * `AUDIT_DECISIONS` is the contract.
+ * Whether a tool writes an audit row.
+ * @public — the coverage test uses it to find mutating tools that write none.
  */
-function getToolAuditSpec(
-  toolName: string,
-): ArchestraToolAuditSpec | undefined {
+export function isToolAudited(toolName: string): boolean {
+  return getToolAuditSpec(toolName) !== undefined;
+}
+
+/**
+ * Spec for a tool by its full (`archestra__x`) or short name; undefined for
+ * read-only tools and for the mutations `UNAUDITED_MUTATING_TOOLS` lists with
+ * a reason. Each spec carries the event and snapshot of the tool's route in
+ * `AUDITABLE_ROUTES`.
+ */
+function getToolAuditSpec(toolName: string): ToolAuditSpecEntry | undefined {
   return TOOL_AUDIT_SPECS[toolName.replace(/^archestra__/, "")];
 }
+
+/**
+ * A spec, or a choice of spec by the call's arguments: one tool over several
+ * kinds of resource records the event each kind's route records. Null means
+ * this call writes no row.
+ */
+type ToolAuditSpecEntry =
+  | ArchestraToolAuditSpec
+  | ((args: Record<string, unknown>) => ArchestraToolAuditSpec | null);
 
 /**
  * Resolve the audited target id and `before` snapshot ahead of the tool's
@@ -113,7 +151,8 @@ export async function captureToolAuditBefore(params: {
   organizationId: string | undefined;
   userId: string | undefined;
 }): Promise<ArchestraToolAuditCapture | null> {
-  const spec = getToolAuditSpec(params.toolName);
+  const entry = getToolAuditSpec(params.toolName);
+  const spec = typeof entry === "function" ? entry(params.args) : entry;
   if (!spec || !params.organizationId || !params.userId) return null;
 
   const ctx: ArchestraToolAuditContext = {
@@ -144,7 +183,7 @@ export async function captureToolAuditBefore(params: {
       !spec.action.endsWith(".created")
     ) {
       capture.before = sanitizeAuditSnapshot(
-        await spec.fetchById(capture.targetId, ctx.organizationId),
+        await spec.fetchById(capture.targetId, ctx.organizationId, params.args),
       );
     }
   } catch (err) {
@@ -183,6 +222,12 @@ export async function recordToolAudit(params: {
         null;
     }
 
+    const before =
+      outcome === "success" && spec.beforeFromResult
+        ? sanitizeAuditSnapshot(
+            spec.beforeFromResult(result.structuredContent ?? {}),
+          )
+        : capture.before;
     const after =
       outcome === "success" && spec.afterFromResult
         ? sanitizeAuditSnapshot(
@@ -193,14 +238,14 @@ export async function recordToolAudit(params: {
             resourceId &&
             spec.fetchById
           ? sanitizeAuditSnapshot(
-              await spec.fetchById(resourceId, ctx.organizationId),
+              await spec.fetchById(resourceId, ctx.organizationId, args),
             )
           : null;
 
     if (
       outcome === "success" &&
       spec.skipUnchanged &&
-      isDeepStrictEqual(capture.before, after)
+      isDeepStrictEqual(before, after)
     )
       return;
 
@@ -215,8 +260,8 @@ export async function recordToolAudit(params: {
       outcome,
       resourceType: spec.resourceType,
       resourceId,
-      resourceName: extractAuditResourceName(after, capture.before),
-      before: capture.before,
+      resourceName: extractAuditResourceName(after, before),
+      before,
       after,
       httpMethod: null,
       // Not an HTTP path, but the column is the log's searchable "where" —
@@ -298,16 +343,20 @@ const connectorFetch = (id: string, orgId: string) =>
 const assignmentCountFetch = (id: string, _orgId: string) =>
   AgentToolModel.countAssignmentsForOrganization(id);
 
-/**
- * agent-resources' create handlers return plain text (no structured id), and
- * agent names are not unique — creates record actor + action with a null
- * resource id rather than guessing.
- */
 const agentCreateSpec: ArchestraToolAuditSpec = {
   resourceType: "agent",
   action: "agent.created",
+  idFromResult: (s) => str(s?.id),
   fetchById: agentFetch,
 };
+/** A settings group's PATCH, as the routes record it under /api/organization. */
+const organizationSettingsSpec: ArchestraToolAuditSpec = {
+  resourceType: "organization",
+  action: "organization.updated",
+  useOrganizationAsResource: true,
+  fetchById: (id, orgId) => OrganizationModel.findByIdForAudit(id, orgId),
+};
+
 const agentEditSpec: ArchestraToolAuditSpec = {
   resourceType: "agent",
   action: "agent.updated",
@@ -315,7 +364,7 @@ const agentEditSpec: ArchestraToolAuditSpec = {
   fetchById: agentFetch,
 };
 
-const TOOL_AUDIT_SPECS: Record<string, ArchestraToolAuditSpec> = {
+const TOOL_AUDIT_SPECS: Record<string, ToolAuditSpecEntry> = {
   create_schedule_trigger: {
     resourceType: "scheduleTrigger",
     action: "scheduleTrigger.created",
@@ -456,8 +505,299 @@ const TOOL_AUDIT_SPECS: Record<string, ArchestraToolAuditSpec> = {
   create_agent: agentCreateSpec,
   create_mcp_gateway: agentCreateSpec,
   edit_agent: agentEditSpec,
+  delete_agent: {
+    resourceType: "agent",
+    action: "agent.deleted",
+    idFromArgs: (a) => str(a.id),
+    fetchById: agentFetch,
+  },
   edit_mcp_gateway: agentEditSpec,
   patch_agent_skill_policy: { ...agentEditSpec, skipUnchanged: true },
+
+  // One tool over several kinds: each call records its route's event.
+  transfer_ownership: (args) => {
+    const fetchers: Record<
+      string,
+      [
+        string,
+        AuditEventName,
+        (id: string, orgId: string) => Promise<Record<string, unknown> | null>,
+      ]
+    > = {
+      agent: ["agent", "agent.updated", AgentModel.findByIdForAudit],
+      skill: ["skill", "skill.updated", SkillModel.findByIdForAudit],
+      plugin: ["plugin", "plugin.updated", PluginModel.findByIdForAudit],
+      project: ["project", "project.updated", ProjectModel.findByIdForAudit],
+      app: ["app", "app.updated", AppModel.findByIdForAudit],
+      mcp_registry_entry: [
+        "internalMcpCatalog",
+        "internalMcpCatalog.updated",
+        InternalMcpCatalogModel.findByIdForAudit,
+      ],
+      remote_agent: [
+        "agent",
+        "agent.updated",
+        A2aRemoteAgentModel.findByIdForAudit,
+      ],
+    };
+    const chosen = fetchers[str(args.kind) ?? ""];
+    if (!chosen) return null;
+    const [resourceType, action, fetch] = chosen;
+    return {
+      resourceType,
+      action,
+      idFromArgs: (a) => str(a.id),
+      fetchById: (id, orgId) => fetch(id, orgId),
+      skipUnchanged: true,
+    };
+  },
+
+  // Roles
+  create_role: {
+    resourceType: "role",
+    action: "role.created",
+    idFromResult: (s) => str(s?.id),
+    fetchById: (id, orgId) => OrganizationRoleModel.findByIdForAudit(id, orgId),
+  },
+  update_role: {
+    resourceType: "role",
+    action: "role.updated",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) => OrganizationRoleModel.findByIdForAudit(id, orgId),
+  },
+  delete_role: {
+    resourceType: "role",
+    action: "role.deleted",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) => OrganizationRoleModel.findByIdForAudit(id, orgId),
+  },
+
+  // Service accounts
+  create_service_account: {
+    resourceType: "serviceAccount",
+    action: "serviceAccount.created",
+    idFromResult: (s) => str(s?.id),
+    fetchById: (id, orgId) => ServiceAccountModel.findByIdForAudit(id, orgId),
+  },
+  update_service_account: {
+    resourceType: "serviceAccount",
+    action: "serviceAccount.updated",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) => ServiceAccountModel.findByIdForAudit(id, orgId),
+  },
+  delete_service_account: {
+    resourceType: "serviceAccount",
+    action: "serviceAccount.deleted",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) => ServiceAccountModel.findByIdForAudit(id, orgId),
+  },
+
+  // Environments
+  create_environment: {
+    resourceType: "environment",
+    action: "environment.created",
+    idFromResult: (s) => str(s?.id),
+    fetchById: (id, orgId) => EnvironmentModel.findByIdForAudit(id, orgId),
+  },
+  update_environment: {
+    resourceType: "environment",
+    action: "environment.updated",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) => EnvironmentModel.findByIdForAudit(id, orgId),
+  },
+  delete_environment: {
+    resourceType: "environment",
+    action: "environment.deleted",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) => EnvironmentModel.findByIdForAudit(id, orgId),
+  },
+
+  // Organization settings
+  update_skills_settings: organizationSettingsSpec,
+  update_connection_settings: organizationSettingsSpec,
+  update_knowledge_settings: organizationSettingsSpec,
+  update_mcp_settings: organizationSettingsSpec,
+  update_security_settings: organizationSettingsSpec,
+  update_auth_settings: organizationSettingsSpec,
+  update_agent_settings: organizationSettingsSpec,
+  update_integration_settings: organizationSettingsSpec,
+  update_default_environment: organizationSettingsSpec,
+
+  // OAuth clients
+  update_oauth_client: {
+    resourceType: "oauthClient",
+    action: "oauthClient.updated",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) =>
+      ManagedOauthClientModel.findByIdForAudit(id, orgId),
+  },
+  delete_oauth_client: {
+    resourceType: "oauthClient",
+    action: "oauthClient.deleted",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) =>
+      ManagedOauthClientModel.findByIdForAudit(id, orgId),
+  },
+
+  // Members: one row for the batch, naming only the removed targets, as the
+  // bulk route records.
+  remove_members: {
+    resourceType: "member",
+    action: "member.bulk_deleted",
+    useOrganizationAsResource: true,
+    recordWhen: (result) =>
+      !result.isError &&
+      Array.isArray(result.structuredContent?.succeeded) &&
+      result.structuredContent.succeeded.length > 0,
+    beforeFromResult: (result) => ({ members: result.succeeded }),
+    afterFromResult: () => ({ members: [] }),
+  },
+
+  // Models
+  update_llm_model: {
+    resourceType: "llmModel",
+    action: "llmModel.updated",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) => ModelModel.findByIdForAudit(id, orgId),
+  },
+  delete_llm_model: {
+    resourceType: "llmModel",
+    action: "llmModel.deleted",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) => ModelModel.findByIdForAudit(id, orgId),
+  },
+
+  // Provider keys
+  update_llm_provider_key: {
+    resourceType: "llmProviderApiKey",
+    action: "llmProviderApiKey.updated",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) =>
+      LlmProviderApiKeyModel.findByIdForAudit(id, orgId),
+  },
+  delete_llm_provider_key: {
+    resourceType: "llmProviderApiKey",
+    action: "llmProviderApiKey.deleted",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) =>
+      LlmProviderApiKeyModel.findByIdForAudit(id, orgId),
+  },
+
+  // Virtual keys
+  create_virtual_key: {
+    resourceType: "virtualApiKey",
+    action: "virtualApiKey.created",
+    idFromResult: (s) => str(s?.id),
+    fetchById: (id, orgId) => VirtualApiKeyModel.findByIdForAudit(id, orgId),
+  },
+  update_virtual_key: {
+    resourceType: "virtualApiKey",
+    action: "virtualApiKey.updated",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) => VirtualApiKeyModel.findByIdForAudit(id, orgId),
+  },
+  delete_virtual_key: {
+    resourceType: "virtualApiKey",
+    action: "virtualApiKey.deleted",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) => VirtualApiKeyModel.findByIdForAudit(id, orgId),
+  },
+
+  // Model pools
+  create_model_pool: {
+    resourceType: "modelPool",
+    action: "modelPool.created",
+    idFromResult: (s) => str(s?.id),
+    fetchById: (id, orgId) => ModelPoolModel.findByIdForAudit(id, orgId),
+  },
+  update_model_pool: {
+    resourceType: "modelPool",
+    action: "modelPool.updated",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) => ModelPoolModel.findByIdForAudit(id, orgId),
+  },
+  delete_model_pool: {
+    resourceType: "modelPool",
+    action: "modelPool.deleted",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) => ModelPoolModel.findByIdForAudit(id, orgId),
+  },
+
+  // Hooks
+  create_hook: {
+    resourceType: "hook",
+    action: "hook.created",
+    idFromResult: (s) =>
+      str((s?.hook as Record<string, unknown> | undefined)?.id),
+    fetchById: (id, orgId) => HookFileModel.findByIdForAudit(id, orgId),
+  },
+  update_hook: {
+    resourceType: "hook",
+    action: "hook.updated",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) => HookFileModel.findByIdForAudit(id, orgId),
+  },
+  delete_hook: {
+    resourceType: "hook",
+    action: "hook.deleted",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) => HookFileModel.findByIdForAudit(id, orgId),
+  },
+
+  // Projects
+  create_project_from_conversation: {
+    resourceType: "project",
+    action: "project.created",
+    idFromResult: (s) => str(s?.project_id),
+    fetchById: (id, orgId) => ProjectModel.findByIdForAudit(id, orgId),
+  },
+  link_app_to_project: {
+    resourceType: "project",
+    action: "project.updated",
+    idFromArgs: (a) => str(a.project_id),
+    fetchById: (id, orgId) => ProjectModel.findByIdForAudit(id, orgId),
+    skipUnchanged: true,
+  },
+  unlink_app_from_project: {
+    resourceType: "project",
+    action: "project.updated",
+    idFromArgs: (a) => str(a.project_id),
+    fetchById: (id, orgId) => ProjectModel.findByIdForAudit(id, orgId),
+    skipUnchanged: true,
+  },
+
+  // Runtime credentials, named by key as on the `/api/credentials/:key` routes.
+  create_runtime_credential: {
+    resourceType: "credential",
+    action: "credential.created",
+    idFromResult: (s) => str(s?.key),
+    fetchById: (key, orgId) =>
+      RuntimeCredentialDefinitionModel.findByKeyForAudit(key, orgId),
+  },
+  update_runtime_credential: {
+    resourceType: "credential",
+    action: "credential.updated",
+    idFromArgs: (a) => str(a.key),
+    fetchById: (key, orgId) =>
+      RuntimeCredentialDefinitionModel.findByKeyForAudit(key, orgId),
+  },
+  delete_runtime_credential: {
+    resourceType: "credential",
+    action: "credential.deleted",
+    idFromArgs: (a) => str(a.key),
+    fetchById: (key, orgId) =>
+      RuntimeCredentialDefinitionModel.findByKeyForAudit(key, orgId),
+  },
+
+  // The policy is named by its scope and the resource type together.
+  update_resource_permissions: {
+    resourceType: "resourcePermissions",
+    action: "resourcePermissions.updated",
+    idFromArgs: (args) => str(args.scope),
+    fetchById: (scope, orgId, args) =>
+      ResourcePermissionPolicyModel.findByIdForAudit(scope, orgId, args),
+    skipUnchanged: true,
+  },
 
   // Teams (incl. membership and external-group mutations — team.updated with
   // the members/externalGroups diff, same as the HTTP child routes).
@@ -516,6 +856,25 @@ const TOOL_AUDIT_SPECS: Record<string, ArchestraToolAuditSpec> = {
     resourceType: "skill",
     action: "skill.created",
     lookupIdAfter: createdSkillId,
+    fetchById: skillFetch,
+  },
+  uninstall_mcp_server: {
+    resourceType: "mcpServer",
+    action: "mcpServer.deleted",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) => McpServerModel.findByIdForAudit(id, orgId),
+  },
+  delete_mcp_registry_entry: {
+    resourceType: "internalMcpCatalog",
+    action: "internalMcpCatalog.deleted",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) =>
+      InternalMcpCatalogModel.findByIdForAudit(id, orgId),
+  },
+  delete_skill: {
+    resourceType: "skill",
+    action: "skill.deleted",
+    idFromArgs: (a) => str(a.id),
     fetchById: skillFetch,
   },
   update_skill: {
@@ -615,11 +974,23 @@ const TOOL_AUDIT_SPECS: Record<string, ArchestraToolAuditSpec> = {
     idFromArgs: (a) => str(a.appId),
     fetchById: appFetch,
   },
-  publish_app: {
+  set_app_labels: {
     resourceType: "app",
     action: "app.updated",
     idFromArgs: (a) => str(a.appId),
     fetchById: appFetch,
+  },
+  // Publishing rewrites the app's permission policy, as the permissions route
+  // does, and is recorded the same way.
+  publish_app: {
+    resourceType: "resourcePermissions",
+    action: "resourcePermissions.updated",
+    idFromArgs: (a) => str(a.appId),
+    fetchById: (scope, orgId) =>
+      ResourcePermissionPolicyModel.findByIdForAudit(scope, orgId, {
+        resource: "app",
+      }),
+    skipUnchanged: true,
   },
   delete_app: {
     resourceType: "app",
@@ -650,6 +1021,8 @@ const TOOL_AUDIT_SPECS: Record<string, ArchestraToolAuditSpec> = {
   deploy_mcp_server: {
     resourceType: "mcpServer",
     action: "mcpServer.created",
+    // A repeat call returns the existing personal install.
+    recordWhen: (result) => result.structuredContent?.created !== false,
     idFromResult: (s) => str(s?.id ?? s?.serverId),
     fetchById: (id, orgId) => McpServerModel.findByIdForAudit(id, orgId),
   },

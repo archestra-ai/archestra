@@ -124,7 +124,9 @@ export function useChatSetupOptions(params: {
     ids: [params.agentId],
     enabled: agentsEnabled || !!params.agentId,
   });
-  const { data: pinnedIds } = usePinnedAgentIds({ enabled: agentsEnabled });
+  const { data: pinnedIds, icons: pinnedIcons } = usePinnedAgentIds({
+    enabled: agentsEnabled,
+  });
   const { data: pinnedAgents = [] } = useChatAgentReferences(
     pinnedIds ?? [],
     agentsEnabled,
@@ -134,15 +136,20 @@ export function useChatSetupOptions(params: {
     [agentPages.data],
   );
   const allAgents = useMemo(
-    () => [
-      ...new Map(
-        [...roster, ...pinnedAgents, ...pagedAgents].map((agent) => [
-          agent.id,
-          agent,
-        ]),
-      ).values(),
-    ],
-    [roster, pinnedAgents, pagedAgents],
+    () =>
+      [
+        ...new Map(
+          [...roster, ...pinnedAgents, ...pagedAgents].map((agent) => [
+            agent.id,
+            agent,
+          ]),
+        ).values(),
+      ].map((agent) =>
+        pinnedIcons?.has(agent.id)
+          ? { ...agent, icon: pinnedIcons.get(agent.id) ?? null }
+          : agent,
+      ),
+    [roster, pinnedAgents, pagedAgents, pinnedIcons],
   );
   const { data: readiness } = useAgentCredentialReadinessPages({
     enabled: agentsEnabled,
@@ -334,6 +341,8 @@ export function useChatSetupOptions(params: {
       modelId: activeModel.id,
       supportsReasoningEffort:
         activeModel.capabilities?.supportsReasoningEffort,
+      supportedReasoningEfforts:
+        activeModel.capabilities?.supportedReasoningEfforts,
     });
 
   // ---- actions

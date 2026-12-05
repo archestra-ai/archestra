@@ -205,6 +205,14 @@ Grok Build differs from the other clients in three ways:
   shows earlier `use_tool` calls as the gateway calls they made, and turns the
   model's gateway calls back into `use_tool` calls for Grok to run. The proxy
   sees the same wire as from Hermes; Grok runs the same tools as before.
+- Grok retries a refused model request once and then fails the turn, so the
+  adapter waits out the proxy's own refusals before Grok sees them: a
+  per-minute quota (429 `archestra_quota_exceeded`, unless the request alone
+  exceeds the quota), a replica draining for a rollout (503 with
+  `Retry-After`), and a proxy that does not answer. It honors `Retry-After`
+  (at most 60 s per wait) and gives up after 300 s in total
+  (`ARCHESTRA_GROK_LLM_RETRY_BUDGET_SECONDS`), then relays the refusal as
+  before. A provider's own 429 still goes straight to Grok.
 - Title, summary and suggestion calls use the Agent's model through the proxy.
   Telemetry, auto-update, remote configuration and xAI-hosted tools are off.
 - A turn the model itself ended early (output limit, request limit, refusal,
@@ -219,9 +227,10 @@ Kimi Code differs from the other clients in these ways:
   whose initialize or tools/list fails is only logged, and the turn runs
   without the gateway's tools. `archestra-kimi-mcp` connects Kimi to the
   gateway over stdio, relays every message unchanged, and records the answer
-  Kimi's own catalog request received. The task is sent, and each prompt runs
-  (a `UserPromptSubmit` hook), only when that record shows the catalog loaded;
-  otherwise the run fails with `mcp_startup`.
+  Kimi's own catalog request received. Kimi opens a new session's MCP servers
+  only when the first prompt is sent, so the task is sent once the input box
+  shows, and each prompt runs (a `UserPromptSubmit` hook) only when that record
+  shows the catalog loaded; otherwise the run fails with `mcp_startup`.
 - Kimi shows the model a gateway tool as `mcp__archestra__<tool>`, with each
   run of underscores in a name part shortened to one (`archestra_yell`), and
   shortens names longer than 64 characters with a hash. Descriptions reach the

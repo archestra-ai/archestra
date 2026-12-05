@@ -1,9 +1,9 @@
 "use client";
 
-import { usePathname } from "next/navigation";
 import { useMemo, useState } from "react";
 import { LlmProxyLayoutContext } from "@/app/llm/proxy/_parts/llm-proxy-action-context";
 import { PageLayout } from "@/components/page-layout";
+import { usePathname } from "@/lib/navigation";
 
 const PAGE_CONFIG: Record<string, { title: string; description?: string }> = {
   "/llm/proxy": {

@@ -1,8 +1,8 @@
 "use client";
 
 import { Gauge, ShieldCheck } from "lucide-react";
-import Link from "next/link";
 import type { ReactNode } from "react";
+import Link from "@/components/link";
 import {
   type GuardrailsMode,
   useGuardrailsDeployment,
@@ -75,7 +75,7 @@ export function SummaryTiles() {
         title="Budgets and limits"
         text="Spend and rate limits per org, team, user or key"
         href="/llm/limits"
-        linkLabel="Cost Controls"
+        linkLabel="Cost Management"
       />
     </div>
   );

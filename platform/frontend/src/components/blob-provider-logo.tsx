@@ -5,7 +5,7 @@ import {
   GCS_AUTH_METHOD_LABELS,
   S3_AUTH_METHOD_LABELS,
 } from "@archestra/shared";
-import Image from "next/image";
+import Image from "@/components/image";
 import type { BlobProvider } from "@/lib/blob-provider.query";
 import { cn } from "@/lib/utils/tailwind";
 

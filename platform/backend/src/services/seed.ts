@@ -57,6 +57,7 @@ import { secretManager } from "@/secrets-manager";
 import { verifySecretsEncryptionKey } from "@/secrets-manager/encryption-key-guard";
 import { createAppBacking } from "@/services/apps/app-mcp-backing";
 import { DEFAULT_APPS, loadDefaultAppHtml } from "@/services/apps/default-apps";
+import { migrateReviewSummaryEnvSelection } from "@/services/guardrails-deployment";
 import { modelSyncService } from "@/services/model-sync";
 import { sreAgentService } from "@/services/sre-agent";
 import { migrateTeamTokensToServiceAccounts } from "@/services/team-token-migration";
@@ -1219,6 +1220,8 @@ export async function seedRequiredStartingData(): Promise<void> {
   await seedTestMcpServer();
   await migrateTeamTokensToServiceAccounts();
   await seedChatApiKeysFromEnv();
+  // After the env keys and their models exist.
+  await migrateReviewSummaryEnvSelection();
   // Ensure all existing members have a personal default chat agent
   await ensureExistingUsersHavePersonalChatAgents();
   // Ensure all existing members have a personal MCP gateway

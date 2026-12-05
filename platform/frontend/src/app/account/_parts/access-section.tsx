@@ -6,7 +6,6 @@ import {
   PredefinedRoleNameSchema,
 } from "@archestra/shared";
 import { ShieldCheck } from "lucide-react";
-import dynamic from "next/dynamic";
 import {
   AccountRow,
   AccountRowMuted,
@@ -24,12 +23,13 @@ import {
 } from "@/components/ui/tooltip";
 import { useSession } from "@/lib/auth/auth.query";
 import { usePermissionSources } from "@/lib/auth/permission-sources.query";
+import dynamic from "@/lib/dynamic";
 import { useActiveMemberRole } from "@/lib/organization.query";
 import { useMyTeams } from "@/lib/teams/team.query";
 
 const PermissionsRows = dynamic(
   () =>
-    // biome-ignore lint/style/noRestrictedImports: dual-licensed at request time
+    // oxlint-disable-next-line no-restricted-imports -- dual-licensed at request time
     import("@/app/account/_parts/permissions-rows.ee").then((m) => ({
       default: m.PermissionsRows,
     })),

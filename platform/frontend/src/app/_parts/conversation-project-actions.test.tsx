@@ -262,7 +262,7 @@ describe("inline project creation", () => {
     await screen.findByText((_, el) =>
       Boolean(
         el?.getAttribute("role") === "option" &&
-          listRequests.at(-1)?.searchParams.get("search") === "research",
+        listRequests.at(-1)?.searchParams.get("search") === "research",
       ),
     );
     expect(
@@ -295,27 +295,27 @@ describe("inline project creation", () => {
     expect(onCreateProject).toHaveBeenCalledExactlyOnceWith("Invoices");
   });
 
-  it.each([
-    "   ",
-    "x".repeat(PROJECT_NAME_MAX_LENGTH + 1),
-  ])("rejects invalid project names", async (name) => {
-    serverProjects = [];
-    const user = userEvent.setup();
-    const onCreateProject = vi.fn();
-    await render(
-      <ConversationProjectActions
-        projectId={null}
-        isPending={false}
-        onProjectChange={vi.fn()}
-        onCreateProject={onCreateProject}
-      />,
-    );
-    await user.type(screen.getByRole("combobox"), name);
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    await user.keyboard("{Enter}");
-    expect(screen.queryByRole("option")).not.toBeInTheDocument();
-    expect(onCreateProject).not.toHaveBeenCalled();
-  });
+  it.each(["   ", "x".repeat(PROJECT_NAME_MAX_LENGTH + 1)])(
+    "rejects invalid project names",
+    async (name) => {
+      serverProjects = [];
+      const user = userEvent.setup();
+      const onCreateProject = vi.fn();
+      await render(
+        <ConversationProjectActions
+          projectId={null}
+          isPending={false}
+          onProjectChange={vi.fn()}
+          onCreateProject={onCreateProject}
+        />,
+      );
+      await user.type(screen.getByRole("combobox"), name);
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      await user.keyboard("{Enter}");
+      expect(screen.queryByRole("option")).not.toBeInTheDocument();
+      expect(onCreateProject).not.toHaveBeenCalled();
+    },
+  );
 
   it("does not offer creation without permission", async () => {
     serverProjects = [];

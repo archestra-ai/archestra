@@ -40,7 +40,7 @@ export function AgentProviderIndicator({
         <TooltipTrigger asChild>
           <span
             role="img"
-            // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard focus reveals the same tooltip as hover without implying a click action
+            // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- keyboard focus reveals the same tooltip as hover without implying a click action
             tabIndex={0}
             className="inline-flex size-8 cursor-help items-center justify-center rounded-md"
             aria-label="Provider and model details"

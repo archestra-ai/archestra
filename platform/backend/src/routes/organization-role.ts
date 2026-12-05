@@ -2,26 +2,16 @@ import {
   calculatePaginationMeta,
   createPaginatedResponseSchema,
   PaginationQuerySchema,
-  PredefinedRoleNameSchema,
   RouteId,
 } from "@archestra/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
-import { hasPermission } from "@/auth";
-import { OrganizationRoleModel } from "@/models";
 import {
-  ApiError,
-  constructResponseSchema,
-  SelectOrganizationRoleSchema,
-} from "@/types";
-
-const CustomRoleIdSchema = z
-  .string()
-  .min(1)
-  .describe("Custom role ID (base62)");
-const PredefinedRoleNameOrCustomRoleIdSchema = z
-  .union([PredefinedRoleNameSchema, CustomRoleIdSchema])
-  .describe("Predefined role name or custom role ID");
+  getRole,
+  listRoles,
+  PredefinedRoleNameOrCustomRoleIdSchema,
+} from "@/services/organization-role";
+import { constructResponseSchema, SelectOrganizationRoleSchema } from "@/types";
 
 const organizationRoleRoutes: FastifyPluginAsyncZod = async (fastify) => {
   fastify.get(
@@ -45,20 +35,14 @@ const organizationRoleRoutes: FastifyPluginAsyncZod = async (fastify) => {
         ),
       },
     },
-    async ({ organizationId, headers, query }, reply) => {
-      const { success: canManageRoles } = await hasPermission(
-        { ac: ["create"] },
-        headers,
-      );
+    async ({ organizationId, user, query }, reply) => {
       const { limit, offset, name, kind } = query;
-
-      const result = await OrganizationRoleModel.getAllPaginated({
-        organizationId,
+      const result = await listRoles({
+        caller: { userId: user.id, organizationId },
         limit,
         offset,
         name,
         customOnly: kind === "custom",
-        isAdmin: canManageRoles,
       });
 
       return reply.send({
@@ -82,16 +66,7 @@ const organizationRoleRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ params: { roleId }, organizationId }, reply) => {
-      const result = await OrganizationRoleModel.getById(
-        roleId,
-        organizationId,
-      );
-
-      if (!result) {
-        throw new ApiError(404, "Role not found");
-      }
-
-      return reply.send(result);
+      return reply.send(await getRole({ roleId, organizationId }));
     },
   );
 };

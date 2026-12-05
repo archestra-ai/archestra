@@ -6,7 +6,7 @@ const mockShellReady = vi.fn(() => true);
 vi.mock("@/lib/shell-deferral", () => ({
   useShellReady: () => mockShellReady(),
 }));
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/organization.query");
 
@@ -25,8 +25,8 @@ vi.mock("@/lib/onboarding/onboarding.query", () => ({
   useMarkNavItemsSeen: () => ({ mutate: markMutate }),
 }));
 
-import { usePathname } from "next/navigation";
 import { useHasPermissions, usePermissionMap } from "@/lib/auth/auth.query";
+import { usePathname } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
 import { useNavOnboarding } from "./use-nav-onboarding";
 
@@ -65,33 +65,33 @@ describe("useNavOnboarding", () => {
     expect(result.current.showStudioDot).toBe(true);
   });
 
-  it.each([
-    "pending",
-    "error",
-  ] as const)("keeps unrelated dots when organization settings are %s", (status) => {
-    vi.mocked(useOrganization).mockReturnValue({
-      data: undefined,
-      status,
-      isPending: status === "pending",
-      isError: status === "error",
-      error: status === "error" ? new Error("Settings unavailable") : null,
-    } as ReturnType<typeof useOrganization>);
+  it.each(["pending", "error"] as const)(
+    "keeps unrelated dots when organization settings are %s",
+    (status) => {
+      vi.mocked(useOrganization).mockReturnValue({
+        data: undefined,
+        status,
+        isPending: status === "pending",
+        isError: status === "error",
+        error: status === "error" ? new Error("Settings unavailable") : null,
+      } as ReturnType<typeof useOrganization>);
 
-    const { result } = renderHook(() => useNavOnboarding());
+      const { result } = renderHook(() => useNavOnboarding());
 
-    expect(result.current.unseenKeys).toEqual(
-      new Set([
-        "nav:projects",
-        "nav:apps",
-        "nav:model-providers",
-        "nav:mcp-registry",
-        "nav:guardrails",
-      ]),
-    );
-    expect(result.current.showChatsDot).toBe(true);
-    expect(result.current.showStudioDot).toBe(true);
-    expect(result.current.showCollapsedToggleDot).toBe(true);
-  });
+      expect(result.current.unseenKeys).toEqual(
+        new Set([
+          "nav:projects",
+          "nav:apps",
+          "nav:model-providers",
+          "nav:mcp-registry",
+          "nav:guardrails",
+        ]),
+      );
+      expect(result.current.showChatsDot).toBe(true);
+      expect(result.current.showStudioDot).toBe(true);
+      expect(result.current.showCollapsedToggleDot).toBe(true);
+    },
+  );
 
   it("shows all dots for a fresh user, including the aggregates", () => {
     const { result } = renderHook(() => useNavOnboarding());

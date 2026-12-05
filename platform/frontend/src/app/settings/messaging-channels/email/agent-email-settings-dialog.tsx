@@ -80,15 +80,16 @@ export function AgentEmailSettingsDialog({
   const incomingEmailEnabled = form.watch("incomingEmailEnabled");
   const incomingEmailSecurityMode = form.watch("incomingEmailSecurityMode");
 
+  const { reset } = form;
   useEffect(() => {
     if (!agent || !open) return;
 
-    form.reset({
+    reset({
       incomingEmailEnabled: agent.incomingEmailEnabled,
       incomingEmailSecurityMode: agent.incomingEmailSecurityMode,
       incomingEmailAllowedDomain: agent.incomingEmailAllowedDomain ?? "",
     });
-  }, [agent, open, form.reset]);
+  }, [agent, open, reset]);
 
   const { data: emailAddress } = useAgentEmailAddress(
     providerEnabled && open && incomingEmailEnabled && agent ? agent.id : null,

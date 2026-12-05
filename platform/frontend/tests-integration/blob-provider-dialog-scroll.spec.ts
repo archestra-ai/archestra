@@ -54,7 +54,11 @@ const providers: BlobProvider[] = [
   createdAt: "2026-01-01T00:00:00.000Z",
   updatedAt: "2026-01-01T00:00:00.000Z",
   hasCredentials: false,
-  usedBy: { costExports: [] },
+  usedBy: {
+    costExports: [],
+    logArchive: false,
+    archivedLogs: { interactions: 0, mcpToolCalls: 0 },
+  },
 })) as BlobProvider[];
 
 const labels = {

@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import {
   parseLabelsParam,
   ResourcePermissionGrantSchema,
@@ -6,16 +5,19 @@ import {
 } from "@archestra/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
-import { getPermissionsForUserContext, userHasPermission } from "@/auth/utils";
-import { ServiceAccountLabelModel, TeamModel } from "@/models";
-import OrganizationRoleModel from "@/models/organization-role";
+import { ServiceAccountLabelModel } from "@/models";
 import ServiceAccountModel from "@/models/service-account";
-import { ResourcePermissions } from "@/services/resource-permissions";
+import {
+  createServiceAccount,
+  deleteServiceAccount,
+  getServiceAccount,
+  listServiceAccounts,
+  updateServiceAccount,
+} from "@/services/service-account";
 import {
   filterReachableServiceAccounts,
   requireServiceAccountAccess,
 } from "@/services/service-account-access";
-import { canManageTeamMembers } from "@/services/team-authorization";
 import {
   ApiError,
   CreateServiceAccountBodySchema,
@@ -68,16 +70,12 @@ const serviceAccountRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async (request, reply) => {
-      const serviceAccounts = await ServiceAccountModel.listByOrganizationId(
-        request.organizationId,
-        parseLabelsParam(request.query.labels),
-        // SPDX-SnippetBegin
-        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-        { userId: request.user.id },
-        // SPDX-SnippetEnd
+      return reply.send(
+        await listServiceAccounts({
+          caller: callerOf(request),
+          labels: parseLabelsParam(request.query.labels),
+        }),
       );
-      return reply.send(serviceAccounts);
     },
   );
 
@@ -93,21 +91,12 @@ const serviceAccountRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async (request, reply) => {
-      await requireServiceAccountAccess({
-        organizationId: request.organizationId,
-        userId: request.user.id,
-        id: request.params.id,
-        action: "read",
-      });
-      const serviceAccount = await ServiceAccountModel.findById(
-        request.params.id,
-        request.organizationId,
+      return reply.send(
+        await getServiceAccount({
+          caller: callerOf(request),
+          id: request.params.id,
+        }),
       );
-      if (!serviceAccount) {
-        throw new ApiError(404, "Service account not found");
-      }
-
-      return reply.send(serviceAccount);
     },
   );
 
@@ -128,50 +117,12 @@ const serviceAccountRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async (request, reply) => {
-      await validateRoleOrThrow({
-        role: request.body.role,
-        organizationId: request.organizationId,
-        userId: request.user.id,
-      });
-      await validateTeamLinkOrThrow({
-        teamId: request.body.teamId,
-        organizationId: request.organizationId,
-        userId: request.user.id,
-      });
-      if (request.body.initialGrants?.length) {
-        // SPDX-SnippetBegin
-        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-        await ResourcePermissions.validateInitialGrants({
-          organizationId: request.organizationId,
-          userId: request.user.id,
-          resource: "serviceAccount",
-          grants: request.body.initialGrants,
-          target: {
-            id: randomUUID(),
-            name: request.body.name,
-            authorId: request.user.id,
-          },
-        });
-        // SPDX-SnippetEnd
-      }
-      const serviceAccount = await ServiceAccountModel.create({
-        organizationId: request.organizationId,
-        name: request.body.name,
-        description: request.body.description,
-        icon: request.body.icon,
-        role: request.body.role,
-        teamId: request.body.teamId,
-        labels: request.body.labels,
-        createdBy: request.user.id,
-        // SPDX-SnippetBegin
-        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-        initialPermissionGrants: request.body.initialGrants,
-        // SPDX-SnippetEnd
-      });
-
-      return reply.send(serviceAccount);
+      return reply.send(
+        await createServiceAccount({
+          caller: callerOf(request),
+          input: request.body,
+        }),
+      );
     },
   );
 
@@ -188,35 +139,13 @@ const serviceAccountRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async (request, reply) => {
-      await requireServiceAccountAccess({
-        organizationId: request.organizationId,
-        userId: request.user.id,
-        id: request.params.id,
-        action: "update",
-      });
-      if (request.body.role) {
-        await validateRoleOrThrow({
-          role: request.body.role,
-          organizationId: request.organizationId,
-          userId: request.user.id,
-        });
-      }
-      await validateTeamLinkOrThrow({
-        teamId: request.body.teamId,
-        organizationId: request.organizationId,
-        userId: request.user.id,
-      });
-
-      const serviceAccount = await ServiceAccountModel.update(
-        request.params.id,
-        request.organizationId,
-        request.body,
+      return reply.send(
+        await updateServiceAccount({
+          caller: callerOf(request),
+          id: request.params.id,
+          input: request.body,
+        }),
       );
-      if (!serviceAccount) {
-        throw new ApiError(404, "Service account not found");
-      }
-
-      return reply.send(serviceAccount);
     },
   );
 
@@ -396,21 +325,11 @@ const serviceAccountRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async (request, reply) => {
-      await requireServiceAccountAccess({
-        organizationId: request.organizationId,
-        userId: request.user.id,
+      await deleteServiceAccount({
+        caller: callerOf(request),
         id: request.params.id,
-        action: "delete",
       });
-      const success = await ServiceAccountModel.delete(
-        request.params.id,
-        request.organizationId,
-      );
-      if (!success) {
-        throw new ApiError(404, "Service account not found");
-      }
-
-      return reply.send({ success });
+      return reply.send({ success: true });
     },
   );
 
@@ -531,99 +450,6 @@ export default serviceAccountRoutes;
 
 // === Internal helpers
 
-/**
- * A service-account token authenticates with the full permission set of the
- * role stored on the account, so assigning a role is granting those
- * permissions to anyone holding a token. Existence alone is therefore not
- * enough to check: predefined roles resolve here too, so without the subset
- * rule below `serviceAccount:create` / `serviceAccount:update` would be enough
- * to mint a token that outranks the caller. The comparison uses the same
- * `validateRolePermissions` rule custom-role authoring uses, and resolves the
- * caller through `getPermissionsForUserContext` so a service-account caller is
- * measured against its own role rather than a synthetic user.
- */
-async function validateRoleOrThrow(params: {
-  role: string;
-  organizationId: string;
-  userId: string;
-}) {
-  if (params.role.includes(",")) {
-    for (const role of new Set(
-      params.role.split(",").map((role) => role.trim()),
-    )) {
-      await validateRoleOrThrow({ ...params, role });
-    }
-    return;
-  }
-  const resolvedRole = await OrganizationRoleModel.getByIdentifier(
-    params.role,
-    params.organizationId,
-  );
-  if (!resolvedRole) {
-    throw new ApiError(400, "Role not found");
-  }
-
-  // SPDX-SnippetBegin
-  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-  await ResourcePermissions.validateSubjectAssignment({
-    organizationId: params.organizationId,
-    userId: params.userId,
-    subjects: [{ type: "role", id: resolvedRole.id }],
-  });
-  // SPDX-SnippetEnd
-  const callerPermissions = await getPermissionsForUserContext({
-    userId: params.userId,
-    organizationId: params.organizationId,
-  });
-  const { valid, missingPermissions } =
-    OrganizationRoleModel.validateRolePermissions(
-      callerPermissions,
-      resolvedRole.permission,
-    );
-  if (!valid) {
-    throw new ApiError(
-      403,
-      `You cannot grant permissions you don't have: ${missingPermissions.join(", ")}`,
-    );
-  }
-}
-
-/**
- * Linking an account to a team hands every holder of its keys the team's
- * grants and the team's MCP connections, so it takes the same standing that
- * managing the team's membership does: an organization-level team manager, or
- * an admin of that team. Unlinking (`null`) takes nothing beyond the update
- * permission already checked.
- */
-async function validateTeamLinkOrThrow(params: {
-  teamId: string | null | undefined;
-  organizationId: string;
-  userId: string;
-}) {
-  if (!params.teamId) return;
-  const team = await TeamModel.findById(params.teamId, {
-    includeMembers: false,
-  });
-  if (!team || team.organizationId !== params.organizationId) {
-    throw new ApiError(400, "Team not found");
-  }
-  const isOrgTeamManager = await userHasPermission(
-    params.userId,
-    params.organizationId,
-    "team",
-    "update",
-  );
-  if (
-    !(await canManageTeamMembers({
-      isOrgTeamManager,
-      userId: params.userId,
-      teamId: params.teamId,
-    }))
-  ) {
-    throw new ApiError(
-      403,
-      "You must be a team admin to link a service account to this team",
-    );
-  }
+function callerOf(request: { user: { id: string }; organizationId: string }) {
+  return { userId: request.user.id, organizationId: request.organizationId };
 }

@@ -79,8 +79,8 @@ import {
   generateInContextSummary,
 } from "@/services/context-compaction";
 import { ResourcePermissions } from "@/services/resource-permissions";
-import { isSkillSandboxAvailableForAgent } from "@/skills/skill-sandbox-availability";
 import { executionSandboxRegistry } from "@/skills-sandbox/execution-sandbox-registry";
+import { isSkillSandboxAvailableForAgent } from "@/skills/skill-sandbox-availability";
 import type { ChatMessage } from "@/types";
 import type { A2AAttachment } from "@/types/a2a-attachment";
 import {
@@ -1436,9 +1436,8 @@ async function cleanupBrowserTab(params: {
 
   try {
     // Close the browser tab via the feature service
-    const { browserStreamFeature } = await import(
-      "@/features/browser-stream/services/browser-stream.feature"
-    );
+    const { browserStreamFeature } =
+      await import("@/features/browser-stream/services/browser-stream.feature");
 
     if (browserStreamFeature.isEnabled()) {
       await browserStreamFeature.closeTab(agentId, isolationKey, {

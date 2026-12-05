@@ -36,15 +36,15 @@ order: 6
 | [`get_guardrails_policy_change_status`](#get_guardrails_policy_change_status) | Check the review state of an OpenAPPA policy pull request, and once it merges whether Git sync applied it (`applied`), with an `instruction` for what to tell the user. | [`guardrailsPolicy:read`](/docs/reference/permissions#guardrailsPolicy:read) |
 | [`get_remedy_plans`](#get_remedy_plans) | Read why the organization's guardrails policy blocked a tool call, and which remedy plans the policy offers. | None |
 | [`execute_remedy_plan`](#execute_remedy_plan) | Apply a remedy plan that the organization's guardrails policy offers for a blocked call. | None |
-| [`get_guardrails_server_rules`](#get_guardrails_server_rules) | Read one MCP server's own Guardrails rules: its file in the Git sync policy repository's self-service folder (`path`, e.g. | None |
+| [`get_guardrails_server_rules`](#get_guardrails_server_rules) | Read one MCP server's own Guardrails rules: its file in the Git sync policy repository's self-service folder (`path`, e.g. | [`mcpRegistry:read`](/docs/reference/permissions#mcpRegistry:read) |
 | [`preview_guardrails_server_rules_change`](#preview_guardrails_server_rules_change) | Check a proposed rules file for one MCP server, or attaching or detaching a bundled battery for it (`battery` instead of `content`), and return its `diff`, plus `rootChange` when appa.toml does not... | None |
 | [`propose_guardrails_server_rules_change`](#propose_guardrails_server_rules_change) | Open a pull request on the policy repository that changes one MCP server's rules file, which governs every server whose tools carry its prefix, and adds the self-service folder's `<folder>/*.toml` ... | None |
 | [`get_guardrails_server_rules_change_status`](#get_guardrails_server_rules_change_status) | Where a pull request propose_guardrails_server_rules_change opened for this server stands: `phase` (check_pending, check_failed, check_passed, merge_pending, merge_refused, merged, applied or close... | None |
 | [`list_runtime_credentials`](#list_runtime_credentials) | List reusable credential definitions visible to the caller, including whether a personal or organization connection is configured. | [`credential:read`](/docs/reference/permissions#credential:read) |
-| [`get_runtime_credential`](#get_runtime_credential) | Read one reusable credential definition and its usage. | [`credential:read`](/docs/reference/permissions#credential:read) |
-| [`create_runtime_credential`](#create_runtime_credential) | Create credential metadata. | [`credential:create`](/docs/reference/permissions#credential:create) |
-| [`update_runtime_credential`](#update_runtime_credential) | Update metadata for an existing credential. | `update` on the credential (granted per item) |
-| [`delete_runtime_credential`](#delete_runtime_credential) | Delete an unused credential and its connection. | `delete` on the credential (granted per item) |
+| [`get_runtime_credential`](#get_runtime_credential) | Read one reusable credential definition and its usage. | None |
+| [`create_runtime_credential`](#create_runtime_credential) | Create credential metadata. | None |
+| [`update_runtime_credential`](#update_runtime_credential) | Update metadata for an existing credential. | None |
+| [`delete_runtime_credential`](#delete_runtime_credential) | Delete an unused credential and its connection. | None |
 | [`request_runtime_credential_setup`](#request_runtime_credential_setup) | Ask the person to create and connect a GitHub App through the native chat dialog. | [`credential:create`](/docs/reference/permissions#credential:create) |
 | [`request_battery_credentials`](#request_battery_credentials) | Show the person one card in Archestra chat for the tokens these batteries need: what each battery adds, how to make its token, and a picker of the organization's credentials with an option to add a... | [`credential:create`](/docs/reference/permissions#credential:create) |
 
@@ -97,6 +97,8 @@ Required RBAC permission: [`guardrailsLog:read`](/docs/reference/permissions#gua
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
+| `agentId` | `string` | No |  |
+| `userId` | `string` | No |  |
 | `status` | `"unresolved" \| "resolved" \| "all"` | No | Only unresolved or resolved yells; all by default. |
 | `sessionId` | `string` | No | Only the yells of this session. |
 | `search` | `string` | No | Only yells whose message contains this text. |
@@ -365,7 +367,7 @@ Required RBAC permission: None
 
 ### get_guardrails_server_rules
 
-Required RBAC permission: None
+Required RBAC permission: [`mcpRegistry:read`](/docs/reference/permissions#mcpRegistry:read)
 
 #### Input
 
@@ -436,7 +438,7 @@ This tool takes no arguments.
 
 ### get_runtime_credential
 
-Required RBAC permission: [`credential:read`](/docs/reference/permissions#credential:read)
+Required RBAC permission: None
 
 #### Input
 
@@ -447,7 +449,7 @@ Required RBAC permission: [`credential:read`](/docs/reference/permissions#creden
 
 ### create_runtime_credential
 
-Required RBAC permission: [`credential:create`](/docs/reference/permissions#credential:create)
+Required RBAC permission: None
 
 #### Input
 
@@ -466,11 +468,16 @@ Required RBAC permission: [`credential:create`](/docs/reference/permissions#cred
 | `icon` | `string \| null` | No |  |
 | `allowPersonal` | `boolean` | No |  |
 | `allowOrganization` | `boolean` | No |  |
+| `initialGrants` | `object[]` | No |  |
+| `initialGrants[].subject` | `object` | Yes |  |
+| `initialGrants[].subject.type` | `"user" \| "team" \| "serviceAccount" \| "oauthClient" \| "role" \| "organization"` | Yes |  |
+| `initialGrants[].subject.id` | `string \| "*"` | Yes |  |
+| `initialGrants[].actions` | `string[]` | Yes |  |
 
 
 ### update_runtime_credential
 
-Required RBAC permission: `update` on the credential (granted per item)
+Required RBAC permission: None
 
 #### Input
 
@@ -491,7 +498,7 @@ Required RBAC permission: `update` on the credential (granted per item)
 
 ### delete_runtime_credential
 
-Required RBAC permission: `delete` on the credential (granted per item)
+Required RBAC permission: None
 
 #### Input
 

@@ -47,6 +47,8 @@ export const TOOL_PERMISSIONS: Record<
   get_guardrails_policy: { resource: "guardrailsPolicy", action: "read" },
   get_openappa_policy_tests: { resource: "guardrailsPolicy", action: "read" },
   run_openappa_policy_tests: { resource: "guardrailsPolicy", action: "update" },
+  // A reader's replay runs no live battery helper: those checks report
+  // cannot_run unless the caller may change the policy.
   preview_guardrails_validation_change: {
     resource: "guardrailsPolicy",
     action: "read",
@@ -88,43 +90,52 @@ export const TOOL_PERMISSIONS: Record<
     resource: "organizationSettings",
     action: "update",
   },
-  // A server's own rules take no Guardrails permission: the handlers allow
-  // whoever may open the server in the MCP registry to read them, and whoever
-  // may edit it there to propose a change.
-  get_guardrails_server_rules: null,
+  // A server's own rules take no Guardrails permission. Reading them takes
+  // mcpRegistry:read, as on the server rules routes, and the handler then
+  // allows only servers the caller may open. Proposing a change needs edit
+  // access to the server, which the handlers check.
+  get_guardrails_server_rules: { resource: "mcpRegistry", action: "read" },
   preview_guardrails_server_rules_change: null,
   propose_guardrails_server_rules_change: null,
   get_guardrails_server_rules_change_status: null,
   list_runtime_credentials: { resource: "credential", action: "read" },
-  get_runtime_credential: { resource: "credential", action: "read" },
-  create_runtime_credential: { resource: "credential", action: "create" },
-  update_runtime_credential: { resource: "credential", action: "update" },
-  delete_runtime_credential: { resource: "credential", action: "delete" },
+  // As on the REST routes, the credential service decides: a credential just
+  // for the caller is self-service, and the rest are checked per credential.
+  get_runtime_credential: null,
+  create_runtime_credential: null,
+  update_runtime_credential: null,
+  delete_runtime_credential: null,
   request_runtime_credential_setup: {
     resource: "credential",
     action: "create",
   },
   request_battery_credentials: { resource: "credential", action: "create" },
 
-  // Agents
-  create_agent: { resource: "agent", action: "create" },
-  get_agent: { resource: "agent", action: "read" },
-  list_agents: { resource: "agent", action: "read" },
-  list_llm_models: { resource: "llmModel", action: "read" },
-  edit_agent: { resource: "agent", action: "update" },
-  get_agent_skill_policy: { resource: "agent", action: "read" },
-  patch_agent_skill_policy: { resource: "agent", action: "update" },
+  // Agents — as on the REST routes, no fixed permission: the handlers check
+  // the agent type's create, read or update permission, or a grant on the
+  // agent named.
+  create_agent: null,
+  get_agent: null,
+  list_agents: null,
+  list_llm_models: null,
+  // The service checks the delete grant on the agent or gateway it names.
+  delete_agent: null,
+  edit_agent: null,
+  // As on the routes: skill:read, then the handler checks the agent.
+  get_agent_skill_policy: { resource: "skill", action: "read" },
+  patch_agent_skill_policy: { resource: "skill", action: "read" },
 
-  // Agent lifecycle hooks — mirror the REST hook routes' permissions
-  list_hooks: { resource: "agent", action: "read" },
-  create_hook: { resource: "agent", action: "update" },
-  update_hook: { resource: "agent", action: "update" },
-  delete_hook: { resource: "agent", action: "update" },
+  // As on the hook routes, which any member may call: the hook service
+  // checks read or update on the agent or MCP gateway named.
+  list_hooks: null,
+  create_hook: null,
+  update_hook: null,
+  delete_hook: null,
 
-  // MCP Gateways
-  create_mcp_gateway: { resource: "mcpGateway", action: "create" },
-  get_mcp_gateway: { resource: "mcpGateway", action: "read" },
-  edit_mcp_gateway: { resource: "mcpGateway", action: "update" },
+  // MCP Gateways — checked in the handlers, as for agents.
+  create_mcp_gateway: null,
+  get_mcp_gateway: null,
+  edit_mcp_gateway: null,
 
   // MCP Servers
   search_private_mcp_registry: { resource: "mcpRegistry", action: "read" },
@@ -133,8 +144,16 @@ export const TOOL_PERMISSIONS: Record<
   edit_mcp_description: { resource: "mcpRegistry", action: "update" },
   edit_mcp_config: { resource: "mcpRegistry", action: "update" },
   create_mcp_server: { resource: "mcpRegistry", action: "create" },
-  deploy_mcp_server: { resource: "mcpRegistry", action: "update" },
-  list_mcp_server_deployments: { resource: "mcpRegistry", action: "read" },
+  uninstall_mcp_server: { resource: "mcpServerInstallation", action: "delete" },
+  // The service checks the delete grant on the entry it names.
+  delete_mcp_registry_entry: null,
+  // As on the install route; the handler also needs the use grant on the
+  // catalog item.
+  deploy_mcp_server: { resource: "mcpServerInstallation", action: "create" },
+  list_mcp_server_deployments: {
+    resource: "mcpServerInstallation",
+    action: "read",
+  },
   get_mcp_server_logs: { resource: "mcpRegistry", action: "read" },
   // Same gate as the ReloadMcpServerTools route: a subset of reinstalling.
   reload_mcp_server_tools: {
@@ -146,7 +165,9 @@ export const TOOL_PERMISSIONS: Record<
   create_team: { resource: "team", action: "create" },
   get_team: { resource: "team", action: "read" },
   list_teams: { resource: "team", action: "read" },
-  edit_team: { resource: "team", action: "update" },
+  // As on the REST route: team managers and the team's own admins; the team
+  // service decides.
+  edit_team: null,
   delete_team: { resource: "team", action: "delete" },
   list_team_members: { resource: "team", action: "read" },
   // Membership mutations use team:read as the coarse gate and then enforce a
@@ -165,25 +186,118 @@ export const TOOL_PERMISSIONS: Record<
   add_team_external_group: { resource: "team", action: "read" },
   remove_team_external_group: { resource: "team", action: "read" },
 
+  // Permissions. No role gate here, as on the REST routes: the service
+  // checks accessPolicies for an organization default and the caller's grants
+  // for one object.
+  get_resource_permissions: null,
+  update_resource_permissions: null,
+  // The service checks the permission of the transfer route for the kind,
+  // then the grant on the object, as each route does.
+  transfer_ownership: null,
+  // Roles
+  // Organization settings
+  get_organization_settings: null,
+  update_skills_settings: {
+    resource: "organizationSettings",
+    action: "update",
+  },
+  update_connection_settings: {
+    resource: "organizationSettings",
+    action: "update",
+  },
+  update_knowledge_settings: {
+    resource: "organizationSettings",
+    action: "update",
+  },
+  update_security_settings: {
+    resource: "organizationSettings",
+    action: "update",
+  },
+  update_auth_settings: { resource: "organizationSettings", action: "update" },
+  update_mcp_settings: { resource: "organizationSettings", action: "update" },
+  update_agent_settings: { resource: "organizationSettings", action: "update" },
+  update_integration_settings: {
+    resource: "organizationSettings",
+    action: "update",
+  },
+  update_default_environment: { resource: "environment", action: "update" },
+  // Identity providers (read only; secrets removed)
+  list_identity_providers: { resource: "identityProvider", action: "read" },
+  get_identity_provider: { resource: "identityProvider", action: "read" },
+  // OAuth clients. The service checks the grant on each client, as the
+  // routes do.
+  list_oauth_clients: null,
+  get_oauth_client: null,
+  update_oauth_client: null,
+  delete_oauth_client: null,
+  // Members
+  list_members: { resource: "member", action: "read" },
+  get_member: { resource: "member", action: "read" },
+  get_member_owned_resources: { resource: "member", action: "delete" },
+  remove_members: { resource: "member", action: "delete" },
+  list_roles: { resource: "ac", action: "read" },
+  get_role: { resource: "ac", action: "read" },
+  create_role: { resource: "ac", action: "create" },
+  update_role: { resource: "ac", action: "update" },
+  delete_role: { resource: "ac", action: "delete" },
+  // Service accounts. The service decides which accounts the caller reaches,
+  // from grants on each one, as the routes do.
+  list_service_accounts: null,
+  get_service_account: null,
+  create_service_account: { resource: "serviceAccount", action: "create" },
+  update_service_account: null,
+  delete_service_account: null,
   // Limits
-  create_limit: { resource: "llmLimit", action: "create" },
-  get_limits: { resource: "llmLimit", action: "read" },
-  update_limit: { resource: "llmLimit", action: "update" },
-  delete_limit: { resource: "llmLimit", action: "delete" },
+  // The routes are open to any member: the limit service checks llmLimit, or
+  // team administration from a signed-in session, which a tool call is not.
+  create_limit: null,
+  get_limits: null,
+  update_limit: null,
+  delete_limit: null,
   get_agent_token_usage: { resource: "llmLimit", action: "read" },
   get_llm_proxy_token_usage: { resource: "llmLimit", action: "read" },
+  // Environments
+  list_environments: { resource: "environment", action: "read" },
+  get_environment: { resource: "environment", action: "read" },
+  create_environment: { resource: "environment", action: "create" },
+  update_environment: { resource: "environment", action: "update" },
+  delete_environment: { resource: "environment", action: "delete" },
+  // Models. Editing one is decided per model by the service; removing one
+  // needs organization-wide llmModel:update, as the route does.
+  update_llm_model: null,
+  delete_llm_model: { resource: "llmModel", action: "update" },
+  // Provider keys. The service decides which keys the caller sees and may
+  // change, from scope and grants, as the routes do.
+  list_llm_provider_keys: null,
+  get_llm_provider_key: null,
+  update_llm_provider_key: null,
+  delete_llm_provider_key: null,
+  // Virtual keys. The service decides which keys the caller sees and may
+  // change, from grants on each one, as the routes do.
+  list_virtual_keys: null,
+  get_virtual_key: null,
+  create_virtual_key: { resource: "llmVirtualKey", action: "create" },
+  update_virtual_key: null,
+  delete_virtual_key: null,
+  // Model pools
+  list_model_pools: { resource: "llmModel", action: "read" },
+  create_model_pool: { resource: "llmModel", action: "update" },
+  update_model_pool: { resource: "llmModel", action: "update" },
+  delete_model_pool: { resource: "llmModel", action: "update" },
+  // auditLog:read shows the caller their own actions; the service widens
+  // the view for auditLog:admin, as the routes do.
+  list_audit_logs: { resource: "auditLog", action: "read" },
+  get_audit_log: { resource: "auditLog", action: "read" },
   list_llm_interactions: { resource: "log", action: "read" },
   get_llm_interaction: { resource: "log", action: "read" },
   list_llm_sessions: { resource: "log", action: "read" },
   get_llm_session_logs: { resource: "log", action: "read" },
 
-  // Tool Assignment
-  bulk_assign_tools_to_agents: { resource: "agent", action: "update" },
-  bulk_remove_tools_from_agents: { resource: "agent", action: "update" },
-  bulk_assign_tools_to_mcp_gateways: {
-    resource: "mcpGateway",
-    action: "update",
-  },
+  // Tool Assignment — as on the REST routes, each agent or gateway named is
+  // checked for update in the handler; there is no fixed permission.
+  bulk_assign_tools_to_agents: null,
+  bulk_remove_tools_from_agents: null,
+  bulk_assign_tools_to_mcp_gateways: null,
 
   // Knowledge Management
   query_knowledge_sources: { resource: "knowledgeSource", action: "query" },
@@ -205,22 +319,12 @@ export const TOOL_PERMISSIONS: Record<
     resource: "knowledgeSource",
     action: "update",
   },
-  assign_knowledge_base_to_agent: {
-    resource: "knowledgeSource",
-    action: "update",
-  },
-  unassign_knowledge_base_from_agent: {
-    resource: "knowledgeSource",
-    action: "update",
-  },
-  assign_knowledge_connector_to_agent: {
-    resource: "knowledgeSource",
-    action: "update",
-  },
-  unassign_knowledge_connector_from_agent: {
-    resource: "knowledgeSource",
-    action: "update",
-  },
+  // Linking a knowledge source to an agent is an agent update, as on the agent
+  // routes: the handler checks update on the agent and access to the source.
+  assign_knowledge_base_to_agent: null,
+  unassign_knowledge_base_from_agent: null,
+  assign_knowledge_connector_to_agent: null,
+  unassign_knowledge_connector_from_agent: null,
 
   // Chat — available to all (operate within user's own chat session)
   todo_write: null,
@@ -261,20 +365,23 @@ export const TOOL_PERMISSIONS: Record<
   // skills — require skill:read; handlers further filter by per-skill scope.
   list_skills: { resource: "skill", action: "read" },
   load_skill: { resource: "skill", action: "read" },
-  // Skill authoring — writes need skill:create/update; create_skill always
-  // makes a personal skill, update_skill re-checks the target skill's scope.
+  // Skill authoring — creating needs skill:create and always makes a personal
+  // skill; changing one is checked on the skill itself.
   create_skill: { resource: "skill", action: "create" },
+  // As on the skill routes, the service checks the skill named. A grant on
+  // any skill also opens these (SCOPED_RESOURCE_TOOLS), so a caller who can
+  // change no skill is not offered them.
+  delete_skill: { resource: "skill", action: "delete" },
   update_skill: { resource: "skill", action: "update" },
   edit_skill: { resource: "skill", action: "update" },
-  // Plugins — the role action is a floor that a grant on any plugin also
-  // meets (SCOPED_RESOURCE_TOOLS); each handler checks the action on the
-  // plugin itself, matching the REST routes (plugin.routes.ts).
-  list_plugins: { resource: "plugin", action: "read" },
-  get_plugin: { resource: "plugin", action: "read" },
+  // Plugins — as on the REST routes, only creating one is a role action; the
+  // plugin service checks the grant on each plugin a call names.
+  list_plugins: null,
+  get_plugin: null,
   create_plugin: { resource: "plugin", action: "create" },
-  update_plugin: { resource: "plugin", action: "update" },
-  edit_plugin: { resource: "plugin", action: "update" },
-  delete_plugin: { resource: "plugin", action: "delete" },
+  update_plugin: null,
+  edit_plugin: null,
+  delete_plugin: null,
   // Code execution sandbox — part of using an agent (`agent:read`) plus
   // per-agent tool assignment. The implicit per-conversation sandbox is
   // created lazily; the create step is not a tool. load_skill (skill:read)
@@ -283,19 +390,22 @@ export const TOOL_PERMISSIONS: Record<
   download_file: { resource: "agent", action: "read" },
   upload_file: { resource: "agent", action: "read" },
 
-  // Runs are an Agent capability, including when an Agent opts into
-  // Agent Runtime. Per-run ownership stays in the handlers.
+  // The agent run routes are open to any member and the handlers decide,
+  // from access to the Agent and ownership of the run. A grant to use any
+  // Agent also opens these (SCOPED_RESOURCE_TOOLS), so a caller who can run
+  // no Agent is not offered them.
   start_agent_run: { resource: "agent", action: "read" },
   get_agent_run: { resource: "agent", action: "read" },
   list_agent_runs: { resource: "agent", action: "read" },
   steer_agent_run: { resource: "agent", action: "read" },
   cancel_agent_run: { resource: "agent", action: "read" },
-  post_agent_run_file: { resource: "agent", action: "read" },
-  post_agent_run_message: { resource: "agent", action: "read" },
   read_workspace_file: { resource: "agent", action: "read" },
   write_workspace_file: { resource: "agent", action: "read" },
   transfer_workspace_file: { resource: "agent", action: "read" },
   delete_workspace: { resource: "agent", action: "read" },
+  // No route posts into a run's chat thread. Runs are an Agent capability.
+  post_agent_run_file: { resource: "agent", action: "read" },
+  post_agent_run_message: { resource: "agent", action: "read" },
   // Writes only the caller's own personal credential, so it needs no elevated
   // permission; the handler additionally requires access to the target Agent
   // and refuses keys declared at organization scope.
@@ -622,7 +732,6 @@ const SCOPED_CATALOG_TOOLS: Partial<
 > = {
   edit_mcp_description: "update",
   edit_mcp_config: "update",
-  deploy_mcp_server: "use",
   search_private_mcp_registry: "read",
   get_mcp_servers: "read",
   get_mcp_server_tools: "read",
@@ -634,10 +743,6 @@ const SCOPED_RESOURCE_TOOLS: Partial<
     { resource: ScopedResource; action: ResourcePermissionAction }
   >
 > = {
-  list_hooks: { resource: "agent", action: "read" },
-  create_hook: { resource: "agent", action: "update" },
-  update_hook: { resource: "agent", action: "update" },
-  delete_hook: { resource: "agent", action: "update" },
   app_data_get: { resource: "app", action: "use" },
   app_data_set: { resource: "app", action: "use" },
   app_data_list: { resource: "app", action: "use" },
@@ -660,28 +765,18 @@ const SCOPED_RESOURCE_TOOLS: Partial<
   delete_app: { resource: "app", action: "delete" },
   list_skills: { resource: "skill", action: "read" },
   load_skill: { resource: "skill", action: "use" },
+  delete_skill: { resource: "skill", action: "delete" },
   update_skill: { resource: "skill", action: "update" },
   edit_skill: { resource: "skill", action: "update" },
-  list_plugins: { resource: "plugin", action: "read" },
-  get_plugin: { resource: "plugin", action: "read" },
-  update_plugin: { resource: "plugin", action: "update" },
-  edit_plugin: { resource: "plugin", action: "update" },
-  delete_plugin: { resource: "plugin", action: "delete" },
-  bulk_assign_tools_to_agents: { resource: "agent", action: "update" },
-  bulk_remove_tools_from_agents: { resource: "agent", action: "update" },
-  bulk_assign_tools_to_mcp_gateways: {
-    resource: "mcpGateway",
-    action: "update",
-  },
-  get_agent: { resource: "agent", action: "read" },
-  list_agents: { resource: "agent", action: "read" },
-  edit_agent: { resource: "agent", action: "update" },
-  get_agent_skill_policy: { resource: "agent", action: "read" },
-  patch_agent_skill_policy: { resource: "agent", action: "update" },
-  get_mcp_gateway: { resource: "mcpGateway", action: "read" },
-  edit_mcp_gateway: { resource: "mcpGateway", action: "update" },
-  update_runtime_credential: { resource: "credential", action: "update" },
-  delete_runtime_credential: { resource: "credential", action: "delete" },
+  start_agent_run: { resource: "agent", action: "use" },
+  get_agent_run: { resource: "agent", action: "use" },
+  list_agent_runs: { resource: "agent", action: "use" },
+  steer_agent_run: { resource: "agent", action: "use" },
+  cancel_agent_run: { resource: "agent", action: "use" },
+  read_workspace_file: { resource: "agent", action: "use" },
+  write_workspace_file: { resource: "agent", action: "use" },
+  transfer_workspace_file: { resource: "agent", action: "use" },
+  delete_workspace: { resource: "agent", action: "use" },
 };
 
 /** Actions only a stored grant confers: no role holds them. */

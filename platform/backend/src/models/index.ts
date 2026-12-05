@@ -5,6 +5,7 @@ export { default as A2AMessageModel } from "./a2a/message";
 export { default as A2APushNotificationConfigModel } from "./a2a/push-notification-config";
 export { default as A2ATaskModel } from "./a2a/task";
 export { default as A2ATaskApprovalRequestModel } from "./a2a/task-approval-request";
+export { default as A2ATaskFileModel } from "./a2a/task-file";
 export { default as A2aOutboundRunModel } from "./a2a-outbound-run";
 export {
   A2aConnectionModel,
@@ -176,6 +177,7 @@ export { default as SkillUserModel } from "./skill-user";
 export { default as SkillVersionModel } from "./skill-version";
 export { default as SpiffeSigningKeyModel } from "./spiffe-signing-key";
 export { default as SreRuntimeModel } from "./sre-runtime";
+export { default as AgentUsageStatisticsModel } from "./agent-usage-statistics";
 export { default as StatisticsModel } from "./statistics";
 export { default as TaskModel } from "./task";
 export { default as TeamModel } from "./team";

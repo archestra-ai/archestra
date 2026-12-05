@@ -10,10 +10,12 @@
 # Debian mirror.
 # TODO: move to python 3.15 (lazy imports) once ML wheels such as torch and
 # onnxruntime ship cp315 on PyPI.
-FROM dhi.io/node:24.22.3-debian13@sha256:4f76f8507955f0cd1700b532da30629030ef44cd15691d1df6146d405be29fa5 AS node-runtime
+FROM dhi.io/node:24.22.3-debian13@sha256:873f89d5345578fe721ce9329924aea5e76028930eb18fa9cd59d036468fc693 AS node-runtime
 
 FROM ghcr.io/astral-sh/uv:0.13.8-python3.14-trixie-slim@sha256:81a1340fea1e72ad4a8e9a016128b0c61041cf182ea49fd788023e52842bc147 AS uv-bin
 
+# Held at this digest: the tag's later build (sha256:7bf1aa8d…) ships apt
+# 3.0.4+deb13u0+dhi0, which the release scan fails on (CVE-2026-109518).
 FROM dhi.io/python:3.14.10-9-debian13-dev@sha256:325d239e42b972d31d0dc0ac878591c2d86262222e43fbb6de90e7f12c6fca44
 COPY --from=uv-bin /usr/local/bin/uv /usr/local/bin/uv
 COPY --from=uv-bin /usr/local/bin/uvx /usr/local/bin/uvx
@@ -27,11 +29,15 @@ RUN ln -s /usr/bin/python3 /usr/local/bin/python3
 # ships it, and the floor fails the build without the CVE-2026-85091 and
 # CVE-2026-76844 fix. libc6 and libc-bin are listed for the same reason: the
 # base's glibc build predates Debian's CVE-2026-5435 and CVE-2026-19499 fix
-# (2.41-12+deb13u5).
+# (2.41-12+deb13u5). libssl3t64, openssl and openssl-provider-legacy are listed
+# for the same reason: the base ships 3.5.9-1~deb13u1+dhi2, and the floor fails
+# the build without Debian's CVE-2026-84786, CVE-2026-107493 and CVE-2026-107496
+# fix (3.5.10-1~deb13u1).
 # Upgrade inherited apt packages too; CVE-2026-109518 is fixed in 3.0.4.
 RUN apt-get update -qq \
  && apt-get install -y --no-install-recommends \
       apt libapt-pkg7.0 bash coreutils curl git jq ca-certificates build-essential nodejs npm libbrotli1 zlib1g libc6 libc-bin gzip unzip zip \
+      libssl3t64 openssl openssl-provider-legacy \
  && for package in apt libapt-pkg7.0; do \
       dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge 3.0.4 || exit 1; \
     done \
@@ -39,6 +45,9 @@ RUN apt-get update -qq \
  && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' zlib1g)" ge 1:1.3.dfsg+really1.3.1-1+deb13u1 \
  && for package in libc6 libc-bin; do \
       dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge 2.41-12+deb13u5 || exit 1; \
+    done \
+ && for package in libssl3t64 openssl openssl-provider-legacy; do \
+      dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge 3.5.10-1~deb13u1 || exit 1; \
     done \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /home/sandbox /skills \

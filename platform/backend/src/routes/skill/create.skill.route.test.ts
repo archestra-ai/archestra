@@ -358,19 +358,22 @@ describe("POST /api/skills", () => {
     ["no description at all", ["---", "name: release-notes", "---", ""], 1],
     ["no frontmatter at all", ["# Release notes", ""], 1],
     ["frontmatter that is a list", ["---", "- name", "---", ""], 2],
-  ])("a manifest with %s is refused with the line to fix", async (_label, lines, line) => {
-    const response = await ctx.app.inject({
-      method: "POST",
-      url: "/api/skills",
-      payload: { content: lines.join("\n") },
-    });
+  ])(
+    "a manifest with %s is refused with the line to fix",
+    async (_label, lines, line) => {
+      const response = await ctx.app.inject({
+        method: "POST",
+        url: "/api/skills",
+        payload: { content: lines.join("\n") },
+      });
 
-    expect(response.statusCode).toBe(400);
-    expect(response.json().error).toMatchObject({
-      internal_code: "skill_manifest_invalid",
-      details: { line },
-    });
-  });
+      expect(response.statusCode).toBe(400);
+      expect(response.json().error).toMatchObject({
+        internal_code: "skill_manifest_invalid",
+        details: { line },
+      });
+    },
+  );
 
   test("a name YAML reads as a number is told to be text", async () => {
     const response = await ctx.app.inject({

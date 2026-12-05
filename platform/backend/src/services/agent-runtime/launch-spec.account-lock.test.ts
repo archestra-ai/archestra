@@ -1082,29 +1082,29 @@ describe("an agent's account lock at run time", () => {
     test.for([
       ["a ChatGPT subscription", CHATGPT],
       ["an API key", undefined],
-    ] as const)("a person whose only key is %s of their own is told to choose a connection", async ([
-      ,
-      ownApiKeyValue,
-    ], { makeAgent }) => {
-      await makeKeyWithModel({
-        organizationId,
-        provider: "openai",
-        modelId: "gpt-5.4",
-        userId: author.id,
-        apiKeyValue: ownApiKeyValue,
-      });
-      const agent = await agentThatStoresNone(makeAgent);
-      const runtime = { ...codexRuntime(agent), accountLock: "key" as const };
+    ] as const)(
+      "a person whose only key is %s of their own is told to choose a connection",
+      async ([, ownApiKeyValue], { makeAgent }) => {
+        await makeKeyWithModel({
+          organizationId,
+          provider: "openai",
+          modelId: "gpt-5.4",
+          userId: author.id,
+          apiKeyValue: ownApiKeyValue,
+        });
+        const agent = await agentThatStoresNone(makeAgent);
+        const runtime = { ...codexRuntime(agent), accountLock: "key" as const };
 
-      await expect(launch({ agent, runtime })).rejects.toMatchObject({
-        statusCode: 409,
-        message: CHOOSE_CONNECTION,
-      });
-      await expect(ready({ agent, runtime })).rejects.toMatchObject({
-        statusCode: 409,
-        message: CHOOSE_CONNECTION,
-      });
-    });
+        await expect(launch({ agent, runtime })).rejects.toMatchObject({
+          statusCode: 409,
+          message: CHOOSE_CONNECTION,
+        });
+        await expect(ready({ agent, runtime })).rejects.toMatchObject({
+          statusCode: 409,
+          message: CHOOSE_CONNECTION,
+        });
+      },
+    );
 
     test("a person runs on their own API key once they pick it themselves", async ({
       makeAgent,

@@ -17,7 +17,7 @@ import {
   vi,
 } from "vitest";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/plugins/plugin.query");
 vi.mock("@/lib/auth/auth.query");
@@ -29,9 +29,9 @@ vi.mock("../_parts/plugin-platforms", () => ({
   ),
 }));
 
-import { useRouter, useSearchParams } from "next/navigation";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import { useAppearanceSettings } from "@/lib/organization.query";
 import {
   useCreatePlugin,

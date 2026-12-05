@@ -92,52 +92,50 @@ describe("agent activation-skill policy routes", () => {
     return skill;
   }
 
-  test.for([
-    "all",
-    "manual",
-  ] as const)("reads an empty %s policy even while the plugin permission provider is unavailable", async (mode, {
-    makeAgent,
-  }) => {
-    const agent = await makeAgent({
-      agentType: "agent",
-      organizationId,
-    });
-    await AgentModel.setActivationSkillPolicyState({
-      id: agent.id,
-      mode,
-      revision: 7,
-    });
-    const realResolveAll =
-      ResourcePermissions.resolveAll.bind(ResourcePermissions);
-    vi.spyOn(ResourcePermissions, "resolveAll").mockImplementation(
-      async (params) => {
-        if (params.resources?.includes("plugin")) {
-          throw new Error("Plugin permission provider unavailable");
-        }
-        return realResolveAll(params);
-      },
-    );
-    const response = await app.inject({
-      method: "GET",
-      url: `/api/agents/${agent.id}/activation-skill-policy`,
-    });
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({
-      mode,
-      revision: 7,
-      allowedReferences: [],
-      excludedReferences: [],
-      allowedSkills: [],
-      excludedSkills: [],
-      hiddenAllowedCount: 0,
-      hiddenExcludedCount: 0,
-    });
-    const eligible = await app.inject({
-      method: "GET",
-      url: "/api/agents/activation-skills?view=eligible&limit=1",
-    });
-    expect(eligible.statusCode).toBe(500);
-  });
+  test.for(["all", "manual"] as const)(
+    "reads an empty %s policy even while the plugin permission provider is unavailable",
+    async (mode, { makeAgent }) => {
+      const agent = await makeAgent({
+        agentType: "agent",
+        organizationId,
+      });
+      await AgentModel.setActivationSkillPolicyState({
+        id: agent.id,
+        mode,
+        revision: 7,
+      });
+      const realResolveAll =
+        ResourcePermissions.resolveAll.bind(ResourcePermissions);
+      vi.spyOn(ResourcePermissions, "resolveAll").mockImplementation(
+        async (params) => {
+          if (params.resources?.includes("plugin")) {
+            throw new Error("Plugin permission provider unavailable");
+          }
+          return realResolveAll(params);
+        },
+      );
+      const response = await app.inject({
+        method: "GET",
+        url: `/api/agents/${agent.id}/activation-skill-policy`,
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({
+        mode,
+        revision: 7,
+        allowedReferences: [],
+        excludedReferences: [],
+        allowedSkills: [],
+        excludedSkills: [],
+        hiddenAllowedCount: 0,
+        hiddenExcludedCount: 0,
+      });
+      const eligible = await app.inject({
+        method: "GET",
+        url: "/api/agents/activation-skills?view=eligible&limit=1",
+      });
+      expect(eligible.statusCode).toBe(500);
+    },
+  );
 
   test("defaults to All and round-trips independent allow and exclusion rules", async ({
     makeAgent,

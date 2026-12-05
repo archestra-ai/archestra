@@ -136,7 +136,7 @@ export function ServiceAccountFormSections({
         </div>
         <RoleAssignmentBlockedNotice
           error={error}
-          name={formatRoleName(role)}
+          name={{ role: formatRoleName(role) }}
         />
         <ServiceAccountTeamSelect
           id="service-account-team"

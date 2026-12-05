@@ -108,9 +108,12 @@ describe("runtime tool origin proofs", () => {
     { secret: "another-key" },
     { arguments: { ...request.arguments, agent_id: "another-worker" } },
     { proof: "malformed" },
-  ])("refuses a proof replayed with different authority or data: %j", (change) => {
-    expect(verify(change)).toBeNull();
-  });
+  ])(
+    "refuses a proof replayed with different authority or data: %j",
+    (change) => {
+      expect(verify(change)).toBeNull();
+    },
+  );
 
   it("cannot authorize modified arguments beyond a log truncation boundary", () => {
     const prefix = "x".repeat(200_000);

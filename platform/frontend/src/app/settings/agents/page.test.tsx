@@ -35,7 +35,7 @@ vi.mock("@/components/settings/runtime-template-section", () => ({
   RuntimeTemplateSection: () => <div>Runtime templates</div>,
 }));
 
-vi.mock("next/link", () => ({
+vi.mock("@/components/link", () => ({
   default: ({
     children,
     href,
@@ -170,6 +170,10 @@ const mutateAsync = vi.fn();
 const saveTiers = vi.fn();
 
 vi.mock("@/lib/organization.query");
+vi.mock("@/lib/auth/auth.query", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/auth/auth.query")>()),
+  useHasPermissions: vi.fn(),
+}));
 
 let mockAutoRouters: Array<{
   id: string;
@@ -188,6 +192,7 @@ vi.mock("@/lib/hooks/use-organization-default-model", () => ({
   }),
 }));
 
+import { useHasPermissions } from "@/lib/auth/auth.query";
 import {
   useAgentRuntimeTiers,
   useAppearanceSettings,
@@ -261,6 +266,9 @@ beforeEach(() => {
     isGlobalAdmin: true,
     isLoading: false,
   });
+  vi.mocked(useHasPermissions).mockReturnValue({
+    data: true,
+  } as ReturnType<typeof useHasPermissions>);
   vi.mocked(useOrganization).mockReturnValue({
     data: mockOrganization,
   } as unknown as ReturnType<typeof useOrganization>);
@@ -870,21 +878,25 @@ describe("Runtime tiers", () => {
   });
 
   it("keeps edit validation stable during the dialog exit animation", async () => {
-    // jsdom has no live computed styles. Model the browser's exit animation
-    // so Radix keeps the real dialog mounted after its open state changes.
+    // The test DOM has no live computed styles. Model the browser's exit
+    // animation so Radix keeps the real dialog mounted after its open state
+    // changes.
     const computedStyle = window.getComputedStyle.bind(window);
     const styles = vi
       .spyOn(window, "getComputedStyle")
       .mockImplementation((element, pseudo) => {
         const result = computedStyle(element, pseudo);
-        if (element.getAttribute("role") === "dialog")
-          Object.defineProperty(result, "animationName", {
+        if (element.getAttribute("role") !== "dialog") return result;
+        // The computed style takes no new properties; one that inherits
+        // from it does.
+        return Object.create(result, {
+          animationName: {
             get: () =>
               element.getAttribute("data-state") === "closed"
                 ? "dialog-exit"
                 : "none",
-          });
-        return result;
+          },
+        });
       });
     try {
       enableRuntime();
@@ -982,12 +994,11 @@ describe("Runtime tiers", () => {
     expect(saveTiers).toHaveBeenCalledTimes(2);
   });
 
-  it("locks the table for anyone but an administrator", () => {
+  it("locks the table without the permission to update organization settings", () => {
     enableRuntime();
-    vi.mocked(useIsGlobalAdmin).mockReturnValue({
-      isGlobalAdmin: false,
-      isLoading: false,
-    });
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: false,
+    } as ReturnType<typeof useHasPermissions>);
     renderRuntimesPage();
 
     expect(
@@ -997,7 +1008,9 @@ describe("Runtime tiers", () => {
       within(block()).queryByRole("button", { name: "Edit L" }),
     ).not.toBeInTheDocument();
     expect(
-      screen.getByText("Only administrators can change the tiers."),
+      screen.getByText(
+        "Changing the tiers needs permission to update organization settings.",
+      ),
     ).toBeVisible();
   });
 });

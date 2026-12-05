@@ -63,7 +63,6 @@ export function RuntimeTierEditor({
   );
 
   // A fresh form each time the dialog opens, for whichever tier it is for.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: initial values and names are captured when the dialog opens; refetches must not discard edits.
   useEffect(() => {
     if (!open) return;
     setValues(initialValues);
@@ -71,6 +70,7 @@ export function RuntimeTierEditor({
     setTouched(new Set());
     setSubmitted(false);
     setFailure(null);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- initial values and names are captured when the dialog opens; refetches must not discard edits.
   }, [open]);
 
   const otherNames = existingNames.filter((name) => name !== originalName);

@@ -3,7 +3,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   afterAll,
   afterEach,
@@ -17,6 +16,7 @@ import { authQueryKeys } from "@/lib/auth/auth.query";
 import { useChatSession, useGlobalChat } from "@/lib/chat/global-chat.context";
 import { authClient } from "@/lib/clients/auth/auth-client";
 import { ConnectivityProvider } from "@/lib/config/connectivity";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { makeAgent, makeAgentsList } from "@/mocks/data/agents";
 import { makeSession, makeUserPermissions } from "@/mocks/data/auth";
 import { configSeed } from "@/mocks/data/config";
@@ -27,7 +27,7 @@ import {
 } from "@/mocks/data/organization";
 import { ChatPageContent } from "./page.client";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("sonner");
 vi.mock("@/lib/clients/auth/auth-client");
 // The streaming chat session is the transport boundary.

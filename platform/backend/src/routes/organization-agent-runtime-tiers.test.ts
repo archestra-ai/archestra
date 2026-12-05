@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { vi } from "vitest";
+import { serviceAccountUserId } from "@/auth/service-account-user-id";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
 import { registerAuditLogHook } from "@/middleware/audit-log-hook";
@@ -625,12 +626,37 @@ describe("Agent Runtime tiers: GET /api/organization/agent-runtime-tiers and PAT
     ).toEqual(["Small", "Large"]);
   });
 
-  test("members who may update other agent settings cannot change the tiers", async ({
+  // The route's own permission (organizationSettings:update) is the whole
+  // gate: no built-in role is needed on top of it, so a custom role and a
+  // service account (Terraform) manage the tiers like any other setting.
+  test("whoever may update organization settings changes the tiers, a service account included", async ({
     makeUser,
     makeMember,
+    makeServiceAccount,
   }) => {
     user = await makeUser();
     await makeMember(user.id, organizationId, { role: "member" });
+    const asMember = await patch({
+      agentRuntimeTiers: { tiers: [tier("S", 1)], defaultTier: "S" },
+    });
+    expect(asMember.statusCode, asMember.body).toBe(200);
+
+    const serviceAccount = await makeServiceAccount(organizationId);
+    user = { ...user, id: serviceAccountUserId(serviceAccount.id) };
+    const asServiceAccount = await patch({
+      agentRuntimeTiers: { tiers: [tier("M", 2)], defaultTier: "M" },
+    });
+    expect(asServiceAccount.statusCode, asServiceAccount.body).toBe(200);
+    expect(
+      (await read()).tiers.map((entry: { name: string }) => entry.name),
+    ).toEqual(["M"]);
+  });
+
+  test("without that permission the tiers are refused", async () => {
+    vi.mocked(hasPermission).mockResolvedValue({
+      success: false,
+      error: new Error("Forbidden"),
+    });
     const response = await patch({
       agentRuntimeTiers: { tiers: [tier("S", 1)], defaultTier: "S" },
     });

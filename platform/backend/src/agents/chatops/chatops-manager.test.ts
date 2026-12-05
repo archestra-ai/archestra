@@ -29,8 +29,8 @@ import {
   SupportedProvidersSchema,
 } from "@archestra/shared";
 import { eq } from "drizzle-orm";
-import { A2AManager } from "@/agents/a2a/a2a-manager";
 import * as a2aExecutor from "@/agents/a2a-executor";
+import { A2AManager } from "@/agents/a2a/a2a-manager";
 import { type AllowedCacheKey, CacheKey, cacheManager } from "@/cache-manager";
 import db, { schema } from "@/database";
 import {
@@ -42,6 +42,7 @@ import {
   AgentTeamModel,
   ChatOpsChannelBindingModel,
   ChatOpsConfigModel,
+  ChatOpsProcessedMessageModel,
   ChatOpsThreadContextModel,
   LlmProviderApiKeyModelLinkModel,
   ModelModel,
@@ -49,6 +50,7 @@ import {
 } from "@/models";
 import { RouteCategory } from "@/observability/tracing";
 import { ProviderError, SubagentProviderError } from "@/routes/chat/errors";
+import { taskQueueService } from "@/task-queue";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
 import type {
@@ -673,153 +675,163 @@ describe("ChatOpsManager security validation", () => {
     );
   });
 
-  test.for(
-    SUBSCRIPTION_CREDENTIAL_KINDS,
-  )("expired %s sign-in links to its reconnect dialog", async (kind, {
-    makeUser,
-    makeOrganization,
-    makeTeam,
-    makeTeamMember,
-    makeInternalAgent,
-  }) => {
-    const definition = SUBSCRIPTION_CREDENTIALS[kind];
-    vi.spyOn(a2aExecutor, "executeA2AMessage").mockRejectedValue(
-      new ProviderError({
-        code: ChatErrorCode.ProviderAuthRequired,
-        message: "Account sign-in expired. Reconnect to continue.",
-        isRetryable: false,
-        authAction: {
-          provider: definition.provider,
-          providerLabel: definition.label,
-        },
-      }),
-    );
+  test.for(SUBSCRIPTION_CREDENTIAL_KINDS)(
+    "expired %s sign-in links to its reconnect dialog",
+    async (
+      kind,
+      {
+        makeUser,
+        makeOrganization,
+        makeTeam,
+        makeTeamMember,
+        makeInternalAgent,
+      },
+    ) => {
+      const definition = SUBSCRIPTION_CREDENTIALS[kind];
+      vi.spyOn(a2aExecutor, "executeA2AMessage").mockRejectedValue(
+        new ProviderError({
+          code: ChatErrorCode.ProviderAuthRequired,
+          message: "Account sign-in expired. Reconnect to continue.",
+          isRetryable: false,
+          authAction: {
+            provider: definition.provider,
+            providerLabel: definition.label,
+          },
+        }),
+      );
 
-    const user = await makeUser({ email: "copilot@example.com" });
-    const org = await makeOrganization();
-    const team = await makeTeam(org.id, user.id);
-    await makeTeamMember(team.id, user.id);
-    const agent = await makeInternalAgent({
-      organizationId: org.id,
-    });
-    await AgentTeamModel.assignTeamsToAgent(agent.id, [team.id]);
+      const user = await makeUser({ email: "copilot@example.com" });
+      const org = await makeOrganization();
+      const team = await makeTeam(org.id, user.id);
+      await makeTeamMember(team.id, user.id);
+      const agent = await makeInternalAgent({
+        organizationId: org.id,
+      });
+      await AgentTeamModel.assignTeamsToAgent(agent.id, [team.id]);
 
-    await ChatOpsChannelBindingModel.create({
-      organizationId: org.id,
-      provider: "ms-teams",
-      channelId: "test-channel-id",
-      workspaceId: "test-workspace-id",
-      agentId: agent.id,
-    });
+      await ChatOpsChannelBindingModel.create({
+        organizationId: org.id,
+        provider: "ms-teams",
+        channelId: "test-channel-id",
+        workspaceId: "test-workspace-id",
+        agentId: agent.id,
+      });
 
-    const sendReplySpy = vi.fn().mockResolvedValue("reply-id");
-    const mockProvider = createMockProvider({
-      getUserEmail: async () => "copilot@example.com",
-      sendReply: sendReplySpy,
-    });
+      const sendReplySpy = vi.fn().mockResolvedValue("reply-id");
+      const mockProvider = createMockProvider({
+        getUserEmail: async () => "copilot@example.com",
+        sendReply: sendReplySpy,
+      });
 
-    const manager = new ChatOpsManager();
-    (
-      manager as unknown as { msTeamsProvider: ChatOpsProvider }
-    ).msTeamsProvider = mockProvider;
+      const manager = new ChatOpsManager();
+      (
+        manager as unknown as { msTeamsProvider: ChatOpsProvider }
+      ).msTeamsProvider = mockProvider;
 
-    const result = await manager.processMessage({
-      message: createMockMessage(),
-      provider: mockProvider,
-    });
+      const result = await manager.processMessage({
+        message: createMockMessage(),
+        provider: mockProvider,
+      });
 
-    expect(result.success).toBe(false);
-    // The reply names the provider and links the user to connect their account.
-    expect(sendReplySpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        text: expect.stringContaining("Account sign-in expired."),
-      }),
-    );
-    expect(sendReplySpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        text: expect.stringContaining(`/llm/model-providers?reconnect=${kind}`),
-      }),
-    );
-    // Even the connect-prompt reply carries the agent footer.
-    expect(sendReplySpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        footer: `🤖 ${agent.name}`,
-      }),
-    );
-  });
+      expect(result.success).toBe(false);
+      // The reply names the provider and links the user to connect their account.
+      expect(sendReplySpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          text: expect.stringContaining("Account sign-in expired."),
+        }),
+      );
+      expect(sendReplySpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          text: expect.stringContaining(
+            `/llm/model-providers?reconnect=${kind}`,
+          ),
+        }),
+      );
+      // Even the connect-prompt reply carries the agent footer.
+      expect(sendReplySpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          footer: `🤖 ${agent.name}`,
+        }),
+      );
+    },
+  );
 
-  test.for(
-    SupportedProvidersSchema.options,
-  )("rejected %s key links to its setup dialog", async (providerId, {
-    makeUser,
-    makeOrganization,
-    makeTeam,
-    makeTeamMember,
-    makeInternalAgent,
-  }) => {
-    vi.spyOn(a2aExecutor, "executeA2AMessage").mockRejectedValue(
-      new ProviderError({
-        code: ChatErrorCode.Authentication,
-        message: "Provider credential rejected.",
-        isRetryable: false,
-        originalError: { provider: providerId },
-      }),
-    );
+  test.for(SupportedProvidersSchema.options)(
+    "rejected %s key links to its setup dialog",
+    async (
+      providerId,
+      {
+        makeUser,
+        makeOrganization,
+        makeTeam,
+        makeTeamMember,
+        makeInternalAgent,
+      },
+    ) => {
+      vi.spyOn(a2aExecutor, "executeA2AMessage").mockRejectedValue(
+        new ProviderError({
+          code: ChatErrorCode.Authentication,
+          message: "Provider credential rejected.",
+          isRetryable: false,
+          originalError: { provider: providerId },
+        }),
+      );
 
-    const user = await makeUser({ email: "copilot@example.com" });
-    const org = await makeOrganization();
-    const team = await makeTeam(org.id, user.id);
-    await makeTeamMember(team.id, user.id);
-    const agent = await makeInternalAgent({
-      organizationId: org.id,
-    });
-    await AgentTeamModel.assignTeamsToAgent(agent.id, [team.id]);
+      const user = await makeUser({ email: "copilot@example.com" });
+      const org = await makeOrganization();
+      const team = await makeTeam(org.id, user.id);
+      await makeTeamMember(team.id, user.id);
+      const agent = await makeInternalAgent({
+        organizationId: org.id,
+      });
+      await AgentTeamModel.assignTeamsToAgent(agent.id, [team.id]);
 
-    await ChatOpsChannelBindingModel.create({
-      organizationId: org.id,
-      provider: "ms-teams",
-      channelId: "test-channel-id",
-      workspaceId: "test-workspace-id",
-      agentId: agent.id,
-    });
+      await ChatOpsChannelBindingModel.create({
+        organizationId: org.id,
+        provider: "ms-teams",
+        channelId: "test-channel-id",
+        workspaceId: "test-workspace-id",
+        agentId: agent.id,
+      });
 
-    const sendReplySpy = vi.fn().mockResolvedValue("reply-id");
-    const mockProvider = createMockProvider({
-      getUserEmail: async () => "copilot@example.com",
-      sendReply: sendReplySpy,
-    });
+      const sendReplySpy = vi.fn().mockResolvedValue("reply-id");
+      const mockProvider = createMockProvider({
+        getUserEmail: async () => "copilot@example.com",
+        sendReply: sendReplySpy,
+      });
 
-    const manager = new ChatOpsManager();
-    (
-      manager as unknown as { msTeamsProvider: ChatOpsProvider }
-    ).msTeamsProvider = mockProvider;
+      const manager = new ChatOpsManager();
+      (
+        manager as unknown as { msTeamsProvider: ChatOpsProvider }
+      ).msTeamsProvider = mockProvider;
 
-    const result = await manager.processMessage({
-      message: createMockMessage(),
-      provider: mockProvider,
-    });
+      const result = await manager.processMessage({
+        message: createMockMessage(),
+        provider: mockProvider,
+      });
 
-    expect(result.success).toBe(false);
-    // The reply names the provider and links the user to connect their account.
-    expect(sendReplySpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        text: expect.stringContaining("LLM provider rejected the API key"),
-      }),
-    );
-    expect(sendReplySpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        text: expect.stringContaining(
-          `/llm/model-providers?create=${providerId}`,
-        ),
-      }),
-    );
-    // Even the connect-prompt reply carries the agent footer.
-    expect(sendReplySpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        footer: expect.stringContaining(`🤖 ${agent.name}`),
-      }),
-    );
-  });
+      expect(result.success).toBe(false);
+      // The reply names the provider and links the user to connect their account.
+      expect(sendReplySpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          text: expect.stringContaining("LLM provider rejected the API key"),
+        }),
+      );
+      expect(sendReplySpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          text: expect.stringContaining(
+            `/llm/model-providers?create=${providerId}`,
+          ),
+        }),
+      );
+      // Even the connect-prompt reply carries the agent footer.
+      expect(sendReplySpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          footer: expect.stringContaining(`🤖 ${agent.name}`),
+        }),
+      );
+    },
+  );
 
   // ===========================================================================
   // Transient provider failure auto-retry: web chat renders a retry button for
@@ -846,15 +858,18 @@ describe("ChatOpsManager security validation", () => {
       },
     });
 
-    async function setupBoundAgent(fx: {
-      makeUser: (overrides?: { email: string }) => Promise<{ id: string }>;
-      makeOrganization: () => Promise<{ id: string }>;
-      makeTeam: (orgId: string, userId: string) => Promise<{ id: string }>;
-      makeTeamMember: (teamId: string, userId: string) => Promise<unknown>;
-      makeInternalAgent: (overrides: {
-        organizationId: string;
-      }) => Promise<{ id: string; name: string }>;
-    }) {
+    async function setupBoundAgent(
+      fx: {
+        makeUser: (overrides?: { email: string }) => Promise<{ id: string }>;
+        makeOrganization: () => Promise<{ id: string }>;
+        makeTeam: (orgId: string, userId: string) => Promise<{ id: string }>;
+        makeTeamMember: (teamId: string, userId: string) => Promise<unknown>;
+        makeInternalAgent: (overrides: {
+          organizationId: string;
+        }) => Promise<{ id: string; name: string }>;
+      },
+      providerId: "ms-teams" | "slack" = "ms-teams",
+    ) {
       const user = await fx.makeUser({ email: "retry@example.com" });
       const org = await fx.makeOrganization();
       const team = await fx.makeTeam(org.id, user.id);
@@ -865,17 +880,20 @@ describe("ChatOpsManager security validation", () => {
       await AgentTeamModel.assignTeamsToAgent(agent.id, [team.id]);
       await ChatOpsChannelBindingModel.create({
         organizationId: org.id,
-        provider: "ms-teams",
+        provider: providerId,
         channelId: "test-channel-id",
         workspaceId: "test-workspace-id",
         agentId: agent.id,
       });
 
       const sendReplySpy = vi.fn().mockResolvedValue("reply-id");
-      const mockProvider = createMockProvider({
-        getUserEmail: async () => "retry@example.com",
-        sendReply: sendReplySpy,
-      });
+      const mockProvider: ChatOpsProvider = {
+        ...createMockProvider({
+          getUserEmail: async () => "retry@example.com",
+          sendReply: sendReplySpy,
+        }),
+        providerId,
+      };
       return {
         manager: makeManagerWith(mockProvider),
         mockProvider,
@@ -950,6 +968,195 @@ describe("ChatOpsManager security validation", () => {
           text: expect.stringContaining("Sorry, I encountered an error"),
         }),
       );
+    });
+
+    test.for([
+      ["a transient provider failure", () => transientProviderError()],
+      [
+        "an unreachable MCP Gateway",
+        () =>
+          new Error("MCP tools unavailable: could not connect to MCP Gateway"),
+      ],
+    ] as const)(
+      "asks to resend, without retrying, when the pod shuts down mid-turn (%s)",
+      async (
+        [, failure],
+        {
+          makeUser,
+          makeOrganization,
+          makeTeam,
+          makeTeamMember,
+          makeInternalAgent,
+        },
+      ) => {
+        const { manager, mockProvider, sendReplySpy } = await setupBoundAgent({
+          makeUser,
+          makeOrganization,
+          makeTeam,
+          makeTeamMember,
+          makeInternalAgent,
+        });
+        // The pod receives SIGTERM while the turn runs; once its drain window
+        // ends, its own loopback calls are refused and the turn fails.
+        const executeSpy = vi
+          .spyOn(a2aExecutor, "executeA2AMessage")
+          .mockImplementation(async () => {
+            await manager.beginShutdown();
+            throw failure();
+          });
+
+        const result = await manager.processMessage({
+          message: createMockMessage(),
+          provider: mockProvider,
+        });
+
+        expect(result.success).toBe(false);
+        expect(executeSpy).toHaveBeenCalledTimes(1);
+        expect(sendReplySpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            text: "I was restarted before I could finish replying. Please send your message again.",
+          }),
+        );
+        expect(sendReplySpy).not.toHaveBeenCalledWith(
+          expect.objectContaining({
+            text: expect.stringContaining("Sorry, I encountered an error"),
+          }),
+        );
+      },
+    );
+
+    test("hands a Slack turn cut short by shutdown to another replica instead of asking to resend", async ({
+      makeUser,
+      makeOrganization,
+      makeTeam,
+      makeTeamMember,
+      makeInternalAgent,
+    }) => {
+      const { manager, mockProvider, sendReplySpy } = await setupBoundAgent(
+        {
+          makeUser,
+          makeOrganization,
+          makeTeam,
+          makeTeamMember,
+          makeInternalAgent,
+        },
+        "slack",
+      );
+      const enqueueSpy = vi
+        .spyOn(taskQueueService, "enqueue")
+        .mockClear()
+        .mockResolvedValue("replay-task-id");
+      // The turn starts a tool, then the pod is told to stop and the turn's
+      // loopback calls are refused once the drain window ends.
+      vi.spyOn(a2aExecutor, "executeA2AMessage").mockImplementation(
+        async (params) => {
+          await params.onUiMessageChunk?.({
+            type: "tool-input-available",
+            toolCallId: "call-1",
+            toolName: "github__create_pull_request",
+            input: {},
+          });
+          await manager.beginShutdown();
+          throw transientProviderError();
+        },
+      );
+
+      const result = await manager.processMessage({
+        message: createMockMessage({ messageId: "1796310100.605629" }),
+        provider: mockProvider,
+      });
+
+      expect(result.success).toBe(false);
+      expect(enqueueSpy).toHaveBeenCalledTimes(1);
+      const [{ taskType, payload }] = enqueueSpy.mock.calls[0];
+      expect(taskType).toBe("chatops_message_replay");
+      expect(payload).toMatchObject({
+        message: { messageId: "1796310100.605629", text: "Hello agent" },
+        replay: { attempt: 1, toolNames: ["github__create_pull_request"] },
+      });
+      expect(sendReplySpy).not.toHaveBeenCalled();
+      enqueueSpy.mockRestore();
+    });
+
+    test("asks to resend once a message was replayed as often as allowed", async ({
+      makeUser,
+      makeOrganization,
+      makeTeam,
+      makeTeamMember,
+      makeInternalAgent,
+    }) => {
+      const { manager, mockProvider, sendReplySpy } = await setupBoundAgent(
+        {
+          makeUser,
+          makeOrganization,
+          makeTeam,
+          makeTeamMember,
+          makeInternalAgent,
+        },
+        "slack",
+      );
+      const enqueueSpy = vi
+        .spyOn(taskQueueService, "enqueue")
+        .mockClear()
+        .mockResolvedValue("replay-task-id");
+      vi.spyOn(a2aExecutor, "executeA2AMessage").mockImplementation(
+        async () => {
+          await manager.beginShutdown();
+          throw transientProviderError();
+        },
+      );
+
+      await manager.processMessage({
+        message: createMockMessage({ messageId: "1796310100.605630" }),
+        provider: mockProvider,
+        replay: { attempt: 2, toolNames: [] },
+      });
+
+      expect(enqueueSpy).not.toHaveBeenCalled();
+      expect(sendReplySpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          text: "I was restarted before I could finish replying. Please send your message again.",
+        }),
+      );
+      enqueueSpy.mockRestore();
+    });
+
+    test("a replay answers its already claimed message and is told what the cut-off attempt started", async ({
+      makeUser,
+      makeOrganization,
+      makeTeam,
+      makeTeamMember,
+      makeInternalAgent,
+    }) => {
+      const { manager, mockProvider } = await setupBoundAgent(
+        {
+          makeUser,
+          makeOrganization,
+          makeTeam,
+          makeTeamMember,
+          makeInternalAgent,
+        },
+        "slack",
+      );
+      const message = createMockMessage({ messageId: "1796310100.605631" });
+      // The pod that was shut down claimed the message when it arrived.
+      await ChatOpsProcessedMessageModel.tryMarkAsProcessed(message.messageId);
+      const executeSpy = vi
+        .spyOn(a2aExecutor, "executeA2AMessage")
+        .mockResolvedValue(successfulExecution());
+
+      const result = await manager.processMessage({
+        message,
+        provider: mockProvider,
+        replay: { attempt: 1, toolNames: ["github__create_pull_request"] },
+      });
+
+      expect(result.success).toBe(true);
+      expect(executeSpy).toHaveBeenCalledTimes(1);
+      const sent = executeSpy.mock.calls[0][0].message;
+      expect(sent).toContain("Hello agent");
+      expect(sent).toContain("cut short by a platform restart");
+      expect(sent).toContain("github__create_pull_request");
     });
 
     test("does not retry a non-retryable provider failure", async ({
@@ -3358,10 +3565,10 @@ describe("ChatOpsManager Slack quoted report replay", () => {
       signingSecret: "test-secret",
       appId: "AQUOTE",
     });
-    // biome-ignore lint/suspicious/noExplicitAny: establish the test bot identity
+    // oxlint-disable-next-line typescript/no-explicit-any -- establish the test bot identity
     (provider as any).botUserId = "UBOT123";
     // Only Slack API calls are stubbed; parsing, routing and history replay are real.
-    // biome-ignore lint/suspicious/noExplicitAny: inject the external Slack boundary
+    // oxlint-disable-next-line typescript/no-explicit-any -- inject the external Slack boundary
     (provider as any).client = {
       users: {
         info: vi.fn().mockResolvedValue({
@@ -3463,107 +3670,110 @@ describe("ChatOpsManager Slack quoted report replay", () => {
 });
 
 describe("ChatOpsManager.handleIncomingMessage empty Slack mention", () => {
-  test.for([
-    "app_mention",
-    "message",
-  ])("sends an empty %s to the agent once, even when Slack retries", async (eventType, {
-    makeUser,
-    makeOrganization,
-    makeTeam,
-    makeTeamMember,
-    makeInternalAgent,
-  }) => {
-    const user = await makeUser({ email: "slackuser@example.com" });
-    const org = await makeOrganization();
-    const team = await makeTeam(org.id, user.id);
-    await makeTeamMember(team.id, user.id);
-    const agent = await makeInternalAgent({
-      organizationId: org.id,
-      name: "Slack Agent",
-    });
-    await AgentTeamModel.assignTeamsToAgent(agent.id, [team.id]);
+  test.for(["app_mention", "message"])(
+    "sends an empty %s to the agent once, even when Slack retries",
+    async (
+      eventType,
+      {
+        makeUser,
+        makeOrganization,
+        makeTeam,
+        makeTeamMember,
+        makeInternalAgent,
+      },
+    ) => {
+      const user = await makeUser({ email: "slackuser@example.com" });
+      const org = await makeOrganization();
+      const team = await makeTeam(org.id, user.id);
+      await makeTeamMember(team.id, user.id);
+      const agent = await makeInternalAgent({
+        organizationId: org.id,
+        name: "Slack Agent",
+      });
+      await AgentTeamModel.assignTeamsToAgent(agent.id, [team.id]);
 
-    await ChatOpsChannelBindingModel.create({
-      organizationId: org.id,
-      provider: "slack",
-      channelId: "C_TEST",
-      workspaceId: "T_TEST",
-      agentId: agent.id,
-    });
-
-    const sendReplySpy = vi.fn().mockResolvedValue("reply-id");
-    const provider: ChatOpsProvider = {
-      providerId: "slack",
-      displayName: "Slack",
-      isConfigured: () => true,
-      initialize: async () => {},
-      cleanup: async () => {},
-      validateWebhookRequest: async () => true,
-      handleValidationChallenge: () => null,
-      parseWebhookNotification: async (payload) =>
-        payload as IncomingChatMessage,
-      sendReply: sendReplySpy,
-      parseInteractivePayload: () => null,
-      sendAgentSelectionCard: async () => {},
-      getThreadHistory: async () => [],
-      getUserEmail: async () => user.email,
-      getChannelName: async () => "test-channel",
-      getWorkspaceId: () => "T_TEST",
-      getWorkspaceName: () => "Test Workspace",
-      hasMissingScopes: () => false,
-      notifyMissingScopes: async () => {},
-      downloadFiles: async () => [],
-      discoverChannels: async () => [],
-      addApprovalRequestForm: async () => {},
-      updateApprovalRequest: async () => {},
-    };
-
-    const manager = new ChatOpsManager();
-    const executeSpy = vi
-      .spyOn(a2aExecutor, "executeA2AMessage")
-      .mockResolvedValue({
-        text: "Hi! What can I do for you?",
-        messageId: "agent-greeting",
-        finishReason: "stop",
-        responseUiMessage: {
-          id: "agent-greeting",
-          role: "assistant",
-          parts: [{ type: "text", text: "Hi! What can I do for you?" }],
-        },
+      await ChatOpsChannelBindingModel.create({
+        organizationId: org.id,
+        provider: "slack",
+        channelId: "C_TEST",
+        workspaceId: "T_TEST",
+        agentId: agent.id,
       });
 
-    const message: IncomingChatMessage = {
-      messageId: "slack-empty-mention-1",
-      channelId: "C_TEST",
-      workspaceId: "T_TEST",
-      threadId: "1772498106.893979",
-      senderId: "U_TEST",
-      senderName: "Slack User",
-      text: "",
-      rawText: "<@UBOT123>",
-      timestamp: new Date(),
-      isThreadReply: false,
-      metadata: {
-        eventType,
-        botMentioned: true,
-        channelType: "channel",
-      },
-    };
+      const sendReplySpy = vi.fn().mockResolvedValue("reply-id");
+      const provider: ChatOpsProvider = {
+        providerId: "slack",
+        displayName: "Slack",
+        isConfigured: () => true,
+        initialize: async () => {},
+        cleanup: async () => {},
+        validateWebhookRequest: async () => true,
+        handleValidationChallenge: () => null,
+        parseWebhookNotification: async (payload) =>
+          payload as IncomingChatMessage,
+        sendReply: sendReplySpy,
+        parseInteractivePayload: () => null,
+        sendAgentSelectionCard: async () => {},
+        getThreadHistory: async () => [],
+        getUserEmail: async () => user.email,
+        getChannelName: async () => "test-channel",
+        getWorkspaceId: () => "T_TEST",
+        getWorkspaceName: () => "Test Workspace",
+        hasMissingScopes: () => false,
+        notifyMissingScopes: async () => {},
+        downloadFiles: async () => [],
+        discoverChannels: async () => [],
+        addApprovalRequestForm: async () => {},
+        updateApprovalRequest: async () => {},
+      };
 
-    // Initial event + retry with same messageId
-    await manager.handleIncomingMessage(provider, message);
-    await manager.handleIncomingMessage(provider, message);
+      const manager = new ChatOpsManager();
+      const executeSpy = vi
+        .spyOn(a2aExecutor, "executeA2AMessage")
+        .mockResolvedValue({
+          text: "Hi! What can I do for you?",
+          messageId: "agent-greeting",
+          finishReason: "stop",
+          responseUiMessage: {
+            id: "agent-greeting",
+            role: "assistant",
+            parts: [{ type: "text", text: "Hi! What can I do for you?" }],
+          },
+        });
 
-    // The agent answers in its own voice, told it was mentioned without text.
-    expect(executeSpy).toHaveBeenCalledTimes(1);
-    expect(executeSpy.mock.calls[0][0].message).toContain(
-      "mentioned you without a message",
-    );
-    expect(sendReplySpy).toHaveBeenCalledTimes(1);
-    expect(sendReplySpy).toHaveBeenCalledWith(
-      expect.objectContaining({ text: "Hi! What can I do for you?" }),
-    );
-  });
+      const message: IncomingChatMessage = {
+        messageId: "slack-empty-mention-1",
+        channelId: "C_TEST",
+        workspaceId: "T_TEST",
+        threadId: "1772498106.893979",
+        senderId: "U_TEST",
+        senderName: "Slack User",
+        text: "",
+        rawText: "<@UBOT123>",
+        timestamp: new Date(),
+        isThreadReply: false,
+        metadata: {
+          eventType,
+          botMentioned: true,
+          channelType: "channel",
+        },
+      };
+
+      // Initial event + retry with same messageId
+      await manager.handleIncomingMessage(provider, message);
+      await manager.handleIncomingMessage(provider, message);
+
+      // The agent answers in its own voice, told it was mentioned without text.
+      expect(executeSpy).toHaveBeenCalledTimes(1);
+      expect(executeSpy.mock.calls[0][0].message).toContain(
+        "mentioned you without a message",
+      );
+      expect(sendReplySpy).toHaveBeenCalledTimes(1);
+      expect(sendReplySpy).toHaveBeenCalledWith(
+        expect.objectContaining({ text: "Hi! What can I do for you?" }),
+      );
+    },
+  );
 });
 
 describe("ChatOpsManager.handleIncomingMessage missing scope notification", () => {
@@ -3799,7 +4009,7 @@ describe("ChatOpsManager.seedConfigFromEnvVars", () => {
     vi.stubEnv("ARCHESTRA_CHATOPS_MS_TEAMS_TENANT_ID", "env-tenant-id");
 
     const manager = new ChatOpsManager();
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — invoke private method
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — invoke private method
     await (manager as any).seedConfigFromEnvVars();
 
     const config = await ChatOpsConfigModel.getMsTeamsConfig();
@@ -3817,7 +4027,7 @@ describe("ChatOpsManager.seedConfigFromEnvVars", () => {
     vi.stubEnv("ARCHESTRA_CHATOPS_SLACK_APP_ID", "A12345");
 
     const manager = new ChatOpsManager();
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — invoke private method
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — invoke private method
     await (manager as any).seedConfigFromEnvVars();
 
     const config = await ChatOpsConfigModel.getSlackConfig();
@@ -3846,7 +4056,7 @@ describe("ChatOpsManager.seedConfigFromEnvVars", () => {
     vi.stubEnv("ARCHESTRA_CHATOPS_MS_TEAMS_APP_SECRET", "env-app-secret");
 
     const manager = new ChatOpsManager();
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — invoke private method
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — invoke private method
     await (manager as any).seedConfigFromEnvVars();
 
     // DB config should be unchanged
@@ -3867,7 +4077,7 @@ describe("ChatOpsManager.seedConfigFromEnvVars", () => {
     vi.stubEnv("ARCHESTRA_CHATOPS_SLACK_SIGNING_SECRET", "env-signing-secret");
 
     const manager = new ChatOpsManager();
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — invoke private method
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — invoke private method
     await (manager as any).seedConfigFromEnvVars();
 
     const config = await ChatOpsConfigModel.getSlackConfig();
@@ -3876,7 +4086,7 @@ describe("ChatOpsManager.seedConfigFromEnvVars", () => {
 
   test("no-op when no DB config and no env vars", async () => {
     const manager = new ChatOpsManager();
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — invoke private method
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — invoke private method
     await (manager as any).seedConfigFromEnvVars();
 
     const msTeams = await ChatOpsConfigModel.getMsTeamsConfig();
@@ -3893,7 +4103,7 @@ describe("ChatOpsManager.seedConfigFromEnvVars", () => {
     // Graph env vars NOT set — should fall back to bot values
 
     const manager = new ChatOpsManager();
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — invoke private method
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — invoke private method
     await (manager as any).seedConfigFromEnvVars();
 
     const config = await ChatOpsConfigModel.getMsTeamsConfig();
@@ -3907,7 +4117,7 @@ describe("ChatOpsManager.seedConfigFromEnvVars", () => {
     // appSecret not set
 
     const manager = new ChatOpsManager();
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — invoke private method
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — invoke private method
     await (manager as any).seedConfigFromEnvVars();
 
     const config = await ChatOpsConfigModel.getMsTeamsConfig();
@@ -3922,7 +4132,7 @@ describe("ChatOpsManager.seedConfigFromEnvVars", () => {
     vi.stubEnv("ARCHESTRA_CHATOPS_SLACK_APP_ID", "A_SOCKET");
 
     const manager = new ChatOpsManager();
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — invoke private method
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — invoke private method
     await (manager as any).seedConfigFromEnvVars();
 
     const config = await ChatOpsConfigModel.getSlackConfig();
@@ -3940,7 +4150,7 @@ describe("ChatOpsManager.seedConfigFromEnvVars", () => {
     // No signing secret and no app-level token
 
     const manager = new ChatOpsManager();
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — invoke private method
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — invoke private method
     await (manager as any).seedConfigFromEnvVars();
 
     const config = await ChatOpsConfigModel.getSlackConfig();
@@ -6739,7 +6949,7 @@ describe("ChatOpsManager with a Microsoft Teams group chat", () => {
       graphClientId: "app-id-123",
       graphClientSecret: "test-secret",
     });
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — parsing only checks the adapter exists
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — parsing only checks the adapter exists
     (provider as any).adapter = {};
     const replies: ChatReplyOptions[] = [];
     vi.spyOn(provider, "sendReply").mockImplementation(async (options) => {

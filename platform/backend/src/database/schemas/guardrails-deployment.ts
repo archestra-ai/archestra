@@ -63,5 +63,16 @@ const guardrailsDeploymentTable = pgTable("guardrails_deployment", {
     () => llmProviderApiKeysTable.id,
     { onDelete: "set null" },
   ),
+  // The model and key that write review summaries on approval cards, set
+  // together. Both null: no summaries. Never the organization's default model,
+  // because a summary sends the call's arguments to the model.
+  reviewSummaryModelId: uuid("review_summary_model_id").references(
+    () => modelsTable.id,
+    { onDelete: "set null" },
+  ),
+  reviewSummaryLlmApiKeyId: uuid("review_summary_llm_api_key_id").references(
+    () => llmProviderApiKeysTable.id,
+    { onDelete: "set null" },
+  ),
 });
 export default guardrailsDeploymentTable;

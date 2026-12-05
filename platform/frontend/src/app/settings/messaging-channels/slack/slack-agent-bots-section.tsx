@@ -14,14 +14,13 @@ import {
   MoreHorizontal,
   Plus,
 } from "lucide-react";
-import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AgentIcon } from "@/components/agent-icon";
 import { AgentSelector } from "@/components/agent-selector";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { FormDialog } from "@/components/form-dialog";
+import Link from "@/components/link";
 import { SlackBotEditDialog } from "@/components/slack-bot-edit-dialog";
 import { SlackSetupDialog } from "@/components/slack-setup-dialog";
 import { Button } from "@/components/ui/button";
@@ -56,7 +55,6 @@ import {
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { useAgentOptionsByIds } from "@/lib/agent-options.query";
 import { useSession } from "@/lib/auth/auth.query";
-import { useAllChatOpsBindings } from "@/lib/chatops/chatops.query";
 import {
   useConvertSlackAppToAgentBot,
   useCreateSlackAgentBotApp,
@@ -69,7 +67,9 @@ import {
   useUpdateSlackAgentBot,
   useUpdateSlackChatOpsConfig,
 } from "@/lib/chatops/chatops-config.query";
+import { useAllChatOpsBindings } from "@/lib/chatops/chatops.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
 
 type ConnectionMode = "socket" | "webhook";
@@ -192,7 +192,7 @@ export function SlackAgentBotsSection({
   const excludedAgentIds = bots.map((bot) => bot.agentId);
   // The router bot answers as whichever agent each DM or channel picks.
   const routerBot = data?.unassignedApp ?? null;
-  const isEmpty = !isLoading && bots.length === 0 && !routerBot;
+  const isEmpty = !isLoading && !!data && bots.length === 0 && !routerBot;
 
   const openRouterFinish = (bot: UnassignedApp) =>
     setFinishBot({
@@ -219,7 +219,7 @@ export function SlackAgentBotsSection({
     <section className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
-          {bots.length > 0 || routerBot ? (
+          {isLoading || !data ? null : bots.length > 0 || routerBot ? (
             <span>
               {data?.workspaceName ? (
                 <span>
@@ -236,7 +236,7 @@ export function SlackAgentBotsSection({
           ) : (
             <span>Not connected yet</span>
           )}
-          {!isLoading && (
+          {!isLoading && data && (
             <span className="inline-flex items-center gap-1.5">
               Your Slack token
               <span
@@ -260,7 +260,7 @@ export function SlackAgentBotsSection({
         )}
       </div>
 
-      {!isLoading && !isEmpty && (
+      {!isLoading && data && !isEmpty && (
         <RouterBotCard
           bot={routerBot}
           userId={userId}

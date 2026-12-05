@@ -1,7 +1,7 @@
 import type { ClientFamily, SupportedProvider } from "@archestra/shared";
 import { Key } from "lucide-react";
-import Image from "next/image";
 import { ClientMarkTile } from "@/components/client-mark-tile";
+import Image from "@/components/image";
 import { PROVIDER_CONFIG } from "@/components/llm-provider-api-key-form";
 
 /**

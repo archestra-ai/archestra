@@ -219,7 +219,7 @@ describe("AgentRuntimePicker", () => {
       modelSummary: "Model settings",
     };
     const view = render(
-      <AgentRuntimePicker {...props} onChangeTemplate={vi.fn()} />,
+      <AgentRuntimePicker {...props} runtimeSelectedFromCatalog />,
       { wrapper: QueryWrapper },
     );
     expect(await screen.findByText("🧰")).toBeVisible();
@@ -256,9 +256,7 @@ describe("AgentRuntimePicker", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows a runtime picked in the catalog as a summary, and sends Change back to the catalog", async () => {
-    const user = userEvent.setup();
-    const onChangeTemplate = vi.fn();
+  it("shows a runtime picked in the catalog without offering to change it", async () => {
     render(
       <AgentRuntimePicker
         selectedId="claude-code"
@@ -267,7 +265,7 @@ describe("AgentRuntimePicker", () => {
         onChange={vi.fn()}
         modelBlock={<div>Model settings content</div>}
         modelSummary="summary"
-        onChangeTemplate={onChangeTemplate}
+        runtimeSelectedFromCatalog
       />,
       { wrapper: QueryWrapper },
     );
@@ -277,8 +275,9 @@ describe("AgentRuntimePicker", () => {
     expect(
       screen.queryByRole("radiogroup", { name: "Runtime" }),
     ).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Change" }));
-    expect(onChangeTemplate).toHaveBeenCalledOnce();
+    expect(
+      screen.queryByRole("button", { name: "Change" }),
+    ).not.toBeInTheDocument();
   });
 
   it("locks Claude Code to Anthropic and limits Codex to the two OpenAI protocols", async () => {
@@ -575,84 +574,85 @@ function Harness({
 }
 
 describe("custom runtime catalog permission integration", () => {
-  it.each([
-    false,
-    true,
-  ])("offers a custom template only to people who may use it (%s)", async (allowed) => {
-    const id = CUSTOM_RUNTIME_ID;
-    const runtime = {
-      ...defaultAgentRuntime(),
-      image: "registry.example.com/team-agent:v2",
-      environment: [{ key: "TEAM_MODE", value: "review" }],
-    };
-    const summary = {
-      id,
-      name: "Team workspace",
-      description: "Team tools",
-      icon: null,
-      hidden: false,
-      position: 0,
-      image: runtime.image,
-    };
-    let resolutions = 0;
-    let catalogReads = 0;
-    server.use(
-      http.get("http://localhost:9000/api/agent-runtime-templates/access", () =>
-        HttpResponse.json(runtimeAccess(allowed)),
-      ),
-      http.get("http://localhost:9000/api/agent-runtime-templates", () => {
-        catalogReads++;
-        return HttpResponse.json([summary]);
-      }),
-      http.get(
-        `http://localhost:9000/api/agent-runtime-templates/${id}`,
-        () => {
-          resolutions++;
-          return HttpResponse.json({ ...summary, runtime });
-        },
-      ),
-    );
-    const onSelect = vi.fn();
-    render(
-      <AgentCatalog
-        canCreateAgent
-        runtimeAvailable
-        onStartFromScratch={vi.fn()}
-        onStartFromImage={vi.fn()}
-        onAddExternalAgent={vi.fn()}
-        onSelect={onSelect}
-      />,
-      { wrapper: QueryWrapper },
-    );
-    const user = userEvent.setup();
-    if (allowed) {
-      const choice = await screen.findByRole("button", {
-        name: /Team workspace/,
-      });
-      expect(choice).toBeEnabled();
-      await user.click(choice);
-      await waitFor(() =>
-        expect(onSelect).toHaveBeenCalledWith(
-          expect.objectContaining({
-            customTemplateId: id,
-            initialValues: expect.objectContaining({ runtime }),
-          }),
+  it.each([false, true])(
+    "offers a custom template only to people who may use it (%s)",
+    async (allowed) => {
+      const id = CUSTOM_RUNTIME_ID;
+      const runtime = {
+        ...defaultAgentRuntime(),
+        image: "registry.example.com/team-agent:v2",
+        environment: [{ key: "TEAM_MODE", value: "review" }],
+      };
+      const summary = {
+        id,
+        name: "Team workspace",
+        description: "Team tools",
+        icon: null,
+        hidden: false,
+        position: 0,
+        image: runtime.image,
+      };
+      let resolutions = 0;
+      let catalogReads = 0;
+      server.use(
+        http.get(
+          "http://localhost:9000/api/agent-runtime-templates/access",
+          () => HttpResponse.json(runtimeAccess(allowed)),
+        ),
+        http.get("http://localhost:9000/api/agent-runtime-templates", () => {
+          catalogReads++;
+          return HttpResponse.json([summary]);
+        }),
+        http.get(
+          `http://localhost:9000/api/agent-runtime-templates/${id}`,
+          () => {
+            resolutions++;
+            return HttpResponse.json({ ...summary, runtime });
+          },
         ),
       );
-      expect(resolutions).toBe(1);
-    } else {
-      await waitFor(() => expect(catalogReads).toBeGreaterThan(0));
-      expect(
-        screen.queryByRole("button", { name: /Team workspace/ }),
-      ).not.toBeInTheDocument();
-      expect(
-        screen.queryByRole("button", { name: /Custom image/ }),
-      ).not.toBeInTheDocument();
-      expect(resolutions).toBe(0);
-      expect(onSelect).not.toHaveBeenCalled();
-      expect(
-        screen.getByRole("button", { name: /^Test Platform Built into/ }),
-      ).toBeEnabled();
-    }
-  });
+      const onSelect = vi.fn();
+      render(
+        <AgentCatalog
+          canCreateAgent
+          runtimeAvailable
+          onStartFromScratch={vi.fn()}
+          onStartFromImage={vi.fn()}
+          onAddExternalAgent={vi.fn()}
+          onSelect={onSelect}
+        />,
+        { wrapper: QueryWrapper },
+      );
+      const user = userEvent.setup();
+      if (allowed) {
+        const choice = await screen.findByRole("button", {
+          name: /Team workspace/,
+        });
+        expect(choice).toBeEnabled();
+        await user.click(choice);
+        await waitFor(() =>
+          expect(onSelect).toHaveBeenCalledWith(
+            expect.objectContaining({
+              customTemplateId: id,
+              initialValues: expect.objectContaining({ runtime }),
+            }),
+          ),
+        );
+        expect(resolutions).toBe(1);
+      } else {
+        await waitFor(() => expect(catalogReads).toBeGreaterThan(0));
+        expect(
+          screen.queryByRole("button", { name: /Team workspace/ }),
+        ).not.toBeInTheDocument();
+        expect(
+          screen.queryByRole("button", { name: /Custom image/ }),
+        ).not.toBeInTheDocument();
+        expect(resolutions).toBe(0);
+        expect(onSelect).not.toHaveBeenCalled();
+        expect(
+          screen.getByRole("button", { name: /^Test Platform Built into/ }),
+        ).toBeEnabled();
+      }
+    },
+  );
 });

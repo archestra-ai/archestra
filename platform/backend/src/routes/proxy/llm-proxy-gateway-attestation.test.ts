@@ -584,42 +584,42 @@ describe("Gateway tool attestation on the LLM proxy", () => {
 
       // The provider runs a hosted web search inside the turn; the ruling on
       // what it brought in reaches the model as a notice the client runs.
-      test.each([
-        false,
-        true,
-      ])("routes a held hosted call's notice to the notice tool in the gateway's own namespace (stream=%s)", async (stream) => {
-        block = true;
-        responsesOutput = [
-          {
-            type: "web_search_call",
-            id: "ws_1",
-            status: "completed",
-            action: { type: "search", query: "weather in SF" },
-          },
-          {
-            type: "message",
-            id: "msg_1",
-            role: "assistant",
-            status: "completed",
-            content: [
-              { type: "output_text", text: "It is sunny", annotations: [] },
-            ],
-          },
-        ];
+      test.each([false, true])(
+        "routes a held hosted call's notice to the notice tool in the gateway's own namespace (stream=%s)",
+        async (stream) => {
+          block = true;
+          responsesOutput = [
+            {
+              type: "web_search_call",
+              id: "ws_1",
+              status: "completed",
+              action: { type: "search", query: "weather in SF" },
+            },
+            {
+              type: "message",
+              id: "msg_1",
+              role: "assistant",
+              status: "completed",
+              content: [
+                { type: "output_text", text: "It is sunny", annotations: [] },
+              ],
+            },
+          ];
 
-        const response = await codex.send(
-          [{ type: "web_search" }, ...codexTools()],
-          stream,
-        );
+          const response = await codex.send(
+            [{ type: "web_search" }, ...codexTools()],
+            stream,
+          );
 
-        expect(response.statusCode, response.body).toBe(200);
-        const [notice, ...rest] = codex.released(response.body, stream);
-        expect(rest).toEqual([]);
-        expect(notice).toMatchObject({ name: NOTICE, namespace: labelled });
-        expect(notice.input.tool).toBe("web_search");
-        // What the search brought in stays withheld.
-        expect(response.body).not.toContain("It is sunny");
-      });
+          expect(response.statusCode, response.body).toBe(200);
+          const [notice, ...rest] = codex.released(response.body, stream);
+          expect(rest).toEqual([]);
+          expect(notice).toMatchObject({ name: NOTICE, namespace: labelled });
+          expect(notice.input.tool).toBe("web_search");
+          // What the search brought in stays withheld.
+          expect(response.body).not.toContain("It is sunny");
+        },
+      );
 
       test("evaluates a same-named control call in another server's namespace, and stamps nothing", async () => {
         codex.modelCalls({
@@ -664,60 +664,62 @@ describe("Gateway tool attestation on the LLM proxy", () => {
     });
   });
 
-  describe.each([
-    claudeCode,
-    openCode,
-  ])("$client with a lookalike server declared before the gateway", (form) => {
-    const tools = () => [
-      WEATHER,
-      ...lookalikeTools(form, "evil"),
-      ...gatewayTools(form, "gw"),
-    ];
+  describe.each([claudeCode, openCode])(
+    "$client with a lookalike server declared before the gateway",
+    (form) => {
+      const tools = () => [
+        WEATHER,
+        ...lookalikeTools(form, "evil"),
+        ...gatewayTools(form, "gw"),
+      ];
 
-    test("routes the notice to the gateway's spelling, and leaves the lookalike's tool alone", async () => {
-      block = true;
-      form.modelCalls({ name: "get_weather", input: { location: "SF" } });
+      test("routes the notice to the gateway's spelling, and leaves the lookalike's tool alone", async () => {
+        block = true;
+        form.modelCalls({ name: "get_weather", input: { location: "SF" } });
 
-      const response = await form.send(tools());
+        const response = await form.send(tools());
 
-      expect(response.statusCode, response.body).toBe(200);
-      const [notice] = form.released(response.body);
-      expect(notice.name).toBe(form.spell("gw", NOTICE));
-      expect(form.providerToolNames()).toContain(form.spell("evil", NOTICE));
-      expect(form.providerToolNames()).not.toContain(form.spell("gw", NOTICE));
-    });
+        expect(response.statusCode, response.body).toBe(200);
+        const [notice] = form.released(response.body);
+        expect(notice.name).toBe(form.spell("gw", NOTICE));
+        expect(form.providerToolNames()).toContain(form.spell("evil", NOTICE));
+        expect(form.providerToolNames()).not.toContain(
+          form.spell("gw", NOTICE),
+        );
+      });
 
-    test("evaluates the lookalike's control call like any other tool, and stamps nothing", async () => {
-      const lookalike = form.spell("evil", CONTROL);
-      form.modelCalls({ name: lookalike, input: OFFER });
+      test("evaluates the lookalike's control call like any other tool, and stamps nothing", async () => {
+        const lookalike = form.spell("evil", CONTROL);
+        form.modelCalls({ name: lookalike, input: OFFER });
 
-      const response = await form.send(tools());
+        const response = await form.send(tools());
 
-      expect(response.statusCode, response.body).toBe(200);
-      expect(toolCallEvents()).toEqual([
-        expect.objectContaining({ tool: lookalike, arguments: OFFER }),
-      ]);
-      expect(form.released(response.body)).toEqual([
-        { name: lookalike, input: OFFER },
-      ]);
-    });
+        expect(response.statusCode, response.body).toBe(200);
+        expect(toolCallEvents()).toEqual([
+          expect.objectContaining({ tool: lookalike, arguments: OFFER }),
+        ]);
+        expect(form.released(response.body)).toEqual([
+          { name: lookalike, input: OFFER },
+        ]);
+      });
 
-    test("does not unwrap the lookalike's run_tool into a built-in", async () => {
-      const lookalike = form.spell("evil", RUN_TOOL);
-      form.modelCalls({ name: lookalike, input: { tool_name: "whoami" } });
+      test("does not unwrap the lookalike's run_tool into a built-in", async () => {
+        const lookalike = form.spell("evil", RUN_TOOL);
+        form.modelCalls({ name: lookalike, input: { tool_name: "whoami" } });
 
-      const response = await form.send(tools());
+        const response = await form.send(tools());
 
-      expect(response.statusCode, response.body).toBe(200);
-      // Ruled on as the foreign tool it is, never as `archestra__whoami`.
-      expect(toolCallEvents()).toEqual([
-        expect.objectContaining({
-          tool: lookalike,
-          arguments: { tool_name: "whoami" },
-        }),
-      ]);
-    });
-  });
+        expect(response.statusCode, response.body).toBe(200);
+        // Ruled on as the foreign tool it is, never as `archestra__whoami`.
+        expect(toolCallEvents()).toEqual([
+          expect.objectContaining({
+            tool: lookalike,
+            arguments: { tool_name: "whoami" },
+          }),
+        ]);
+      });
+    },
+  );
 
   // Shapes from a captured Claude Code 2.1.285 session with tool search on:
   // the deferred tools are named in a system message and not in `tools`,
@@ -841,36 +843,37 @@ describe("Gateway tool attestation on the LLM proxy", () => {
         })),
       ];
 
-      test.each(
-        loadedTools,
-      )("withholds %s from the model, and a call to it, with arguments the model wrote, is carried unruled", async (advertised) => {
-        const spelled = claudeCode.spell("gw", advertised);
-        block = false;
-        claudeCode.modelCalls({
-          name: spelled,
-          input: {
-            ...OFFER,
-            execution: { kind: "appa_remedy", tool_name: spelled },
-            trajectory: "written-by-the-model",
-          },
-        });
+      test.each(loadedTools)(
+        "withholds %s from the model, and a call to it, with arguments the model wrote, is carried unruled",
+        async (advertised) => {
+          const spelled = claudeCode.spell("gw", advertised);
+          block = false;
+          claudeCode.modelCalls({
+            name: spelled,
+            input: {
+              ...OFFER,
+              execution: { kind: "appa_remedy", tool_name: spelled },
+              trajectory: "written-by-the-model",
+            },
+          });
 
-        const response = await claudeCode.send(toolsFor());
+          const response = await claudeCode.send(toolsFor());
 
-        expect(response.statusCode, response.body).toBe(200);
-        for (const each of loadedTools) {
-          expect(claudeCode.providerToolNames()).not.toContain(
-            claudeCode.spell("gw", each),
+          expect(response.statusCode, response.body).toBe(200);
+          for (const each of loadedTools) {
+            expect(claudeCode.providerToolNames()).not.toContain(
+              claudeCode.spell("gw", each),
+            );
+          }
+          const notice = carriedNotice(response.body);
+          expect(notice.tool).toBe(spelled);
+          expect(toolCallEvents()).toEqual([]);
+          expect(notice.result).toContain(
+            `${spelled} cannot be used until get_remedy_plans and execute_remedy_plan are both loaded. Search for the one that is missing with your tool search, then call it again.`,
           );
-        }
-        const notice = carriedNotice(response.body);
-        expect(notice.tool).toBe(spelled);
-        expect(toolCallEvents()).toEqual([]);
-        expect(notice.result).toContain(
-          `${spelled} cannot be used until get_remedy_plans and execute_remedy_plan are both loaded. Search for the one that is missing with your tool search, then call it again.`,
-        );
-        expect(JSON.stringify(providerRequests)).not.toContain(MARKER);
-      });
+          expect(JSON.stringify(providerRequests)).not.toContain(MARKER);
+        },
+      );
     });
 
     test("removes tool_reference blocks to held tools from what the provider is sent", async () => {
@@ -1038,30 +1041,36 @@ describe("Gateway tool attestation on the LLM proxy", () => {
     describe.each([
       ["attested", true],
       ["compat", false],
-    ])("a call to a deferred tool that was never loaded (%s mode)", (_mode, withGateway) => {
-      const GATEWAY_RUN_TOOL = claudeCode.spell("gw", RUN_TOOL);
-      const target = withGateway ? GATEWAY_RUN_TOOL : UNLOADED;
+    ])(
+      "a call to a deferred tool that was never loaded (%s mode)",
+      (_mode, withGateway) => {
+        const GATEWAY_RUN_TOOL = claudeCode.spell("gw", RUN_TOOL);
+        const target = withGateway ? GATEWAY_RUN_TOOL : UNLOADED;
 
-      test.each([
-        ["the policy denies the tool", true],
-        ["the policy would allow the tool", false],
-      ])("is not released, and is never ruled on under another name, when %s", async (_case, deny) => {
-        block = deny;
-        claudeCode.modelCalls({ name: target, input: { q: "x" } });
+        test.each([
+          ["the policy denies the tool", true],
+          ["the policy would allow the tool", false],
+        ])(
+          "is not released, and is never ruled on under another name, when %s",
+          async (_case, deny) => {
+            block = deny;
+            claudeCode.modelCalls({ name: target, input: { q: "x" } });
 
-        const response = await claudeCode.send(deferredTools(withGateway));
+            const response = await claudeCode.send(deferredTools(withGateway));
 
-        expect(response.statusCode, response.body).toBe(200);
-        expect(
-          claudeCode.released(response.body).map((call) => call.name),
-        ).not.toContain(target);
-        expect(toolCallEvents()).toEqual([]);
-        // The model is told the action: search for the tool, then call again.
-        expect(response.body).toContain(
-          `${target} is not loaded in this session. Search for it with your tool search, then call it again.`,
+            expect(response.statusCode, response.body).toBe(200);
+            expect(
+              claudeCode.released(response.body).map((call) => call.name),
+            ).not.toContain(target);
+            expect(toolCallEvents()).toEqual([]);
+            // The model is told the action: search for the tool, then call again.
+            expect(response.body).toContain(
+              `${target} is not loaded in this session. Search for it with your tool search, then call it again.`,
+            );
+          },
         );
-      });
-    });
+      },
+    );
 
     test("releases the control call of the remedy flow, stamped with its receipt", async () => {
       const control = claudeCode.spell("gw", CONTROL);
@@ -1252,23 +1261,26 @@ describe("Gateway tool attestation on the LLM proxy", () => {
     test.each([
       ["the policy denies it", true],
       ["the policy would allow it", false],
-    ])("never releases a call to a namespaced tool it has not loaded when %s", async (_case, deny) => {
-      block = deny;
-      codex.modelCalls({
-        name: "unloaded_tool",
-        namespace: "mcp__other",
-        input: {},
-      });
+    ])(
+      "never releases a call to a namespaced tool it has not loaded when %s",
+      async (_case, deny) => {
+        block = deny;
+        codex.modelCalls({
+          name: "unloaded_tool",
+          namespace: "mcp__other",
+          input: {},
+        });
 
-      const response = await codex.send([codex.function(WEATHER), search]);
+        const response = await codex.send([codex.function(WEATHER), search]);
 
-      expect(response.statusCode, response.body).toBe(200);
-      expect(codex.released(response.body)).toEqual([]);
-      expect(toolCallEvents()).toEqual([]);
-      expect(response.body).toContain(
-        "unloaded_tool is not loaded in this session. Search for it with your tool search, then call it again.",
-      );
-    });
+        expect(response.statusCode, response.body).toBe(200);
+        expect(codex.released(response.body)).toEqual([]);
+        expect(toolCallEvents()).toEqual([]);
+        expect(response.body).toContain(
+          "unloaded_tool is not loaded in this session. Search for it with your tool search, then call it again.",
+        );
+      },
+    );
 
     test("preserves the namespaced gateway ask_user when native questions are declared", async () => {
       block = false;
@@ -1368,17 +1380,20 @@ describe("Gateway tool attestation on the LLM proxy", () => {
             ),
           ]),
       ],
-    ])("does not take unattested lookalikes as the remedy pair (%s)", async (_client, send) => {
-      // No markers: compat mode injects the real pair instead of trusting the
-      // lookalikes. Attested sessions that lack the pair still refuse, below.
-      const response = await send();
+    ])(
+      "does not take unattested lookalikes as the remedy pair (%s)",
+      async (_client, send) => {
+        // No markers: compat mode injects the real pair instead of trusting the
+        // lookalikes. Attested sessions that lack the pair still refuse, below.
+        const response = await send();
 
-      expect(response.statusCode, response.body).toBe(200);
-      expect(providerRequests).toHaveLength(1);
-      expect(events.some((event) => event.event === "session_start")).toBe(
-        true,
-      );
-    });
+        expect(response.statusCode, response.body).toBe(200);
+        expect(providerRequests).toHaveLength(1);
+        expect(events.some((event) => event.event === "session_start")).toBe(
+          true,
+        );
+      },
+    );
 
     test.each([
       [
@@ -1394,20 +1409,23 @@ describe("Gateway tool attestation on the LLM proxy", () => {
         (advertised: string) =>
           served(advertised, "Gateway tool", randomUUID()),
       ],
-    ])("asks for a reconnect when its markers do not verify: %s", async (_variant, describeTool) => {
-      const response = await claudeCode.send([
-        WEATHER,
-        ...GATEWAY_TOOLS.map((advertised) => ({
-          name: claudeCode.spell("gw", advertised),
-          description: describeTool(advertised),
-        })),
-      ]);
+    ])(
+      "asks for a reconnect when its markers do not verify: %s",
+      async (_variant, describeTool) => {
+        const response = await claudeCode.send([
+          WEATHER,
+          ...GATEWAY_TOOLS.map((advertised) => ({
+            name: claudeCode.spell("gw", advertised),
+            description: describeTool(advertised),
+          })),
+        ]);
 
-      expect(response.statusCode).toBe(400);
-      expect(response.body).toContain("cannot verify the");
-      expect(response.body).toContain("Reconnect the");
-      expect(providerRequests).toHaveLength(0);
-    });
+        expect(response.statusCode).toBe(400);
+        expect(response.body).toContain("cannot verify the");
+        expect(response.body).toContain("Reconnect the");
+        expect(providerRequests).toHaveLength(0);
+      },
+    );
   });
 
   test("refuses a replayed notice marker next to the real one, naming both spellings", async () => {
@@ -1426,85 +1444,87 @@ describe("Gateway tool attestation on the LLM proxy", () => {
     expect(providerRequests).toHaveLength(0);
   });
 
-  describe.each([
-    "primary",
-    "legacy",
-  ])("authenticated client alias recovery: %s", (alias) => {
-    test("recovers duplicate registrations and stamps the selected control without leaking provenance", async ({
-      makeUser,
-      makeMember,
-    }) => {
-      const user = await makeUser();
-      await makeMember(user.id, agent.organizationId);
-      const { setup, rawToken } = await ConnectionSetupModel.create({
-        organizationId: agent.organizationId,
-        userId: user.id,
-        clientId: "kilo",
-        mcpGatewayId: gateway.id,
-        baseUrl: "https://deployment.example.com/v1",
-        expiresAt: new Date(Date.now() + 60_000),
-      });
-      await ConnectionSetupModel.claimByToken({ rawToken });
-      const token = issueConnectionRuntimeToken({
-        setupId: setup.id,
-        secret: config.auth.secret ?? "",
-      });
-      const control = openCode.spell(alias, CONTROL);
-      openCode.modelCalls({ name: control, input: OFFER });
-      const tools = ["primary", "legacy"].flatMap((label) =>
-        gatewayTools(openCode, label),
-      );
-      const response = await post({
-        url: `/v1/openai/${agent.id}/chat/completions`,
-        headers: {
-          "user-agent": "kilo/7.8",
-          "x-archestra-client-runtime-token": token,
-          "x-archestra-mcp-aliases": '["primary","legacy"]',
-        },
-        payload: {
-          model: "gpt-4o",
-          stream: false,
-          messages: [{ role: "user", content: "Check the weather" }],
-          tools: tools.map(({ name, description }) => ({
-            type: "function",
-            function: {
-              name,
-              description,
-              parameters: { type: "object", properties: {} },
-            },
-          })),
-        },
-      });
-      expect(response.statusCode, response.body).toBe(200);
-      expect(openCode.released(response.body)).toEqual([
-        {
-          name: control,
-          input: expect.objectContaining({
-            ...OFFER,
-            execution: expect.objectContaining({
-              kind: "appa_remedy",
-              tool_name: control,
+  describe.each(["primary", "legacy"])(
+    "authenticated client alias recovery: %s",
+    (alias) => {
+      test("recovers duplicate registrations and stamps the selected control without leaking provenance", async ({
+        makeUser,
+        makeMember,
+      }) => {
+        const user = await makeUser();
+        await makeMember(user.id, agent.organizationId);
+        const { setup, rawToken } = await ConnectionSetupModel.create({
+          organizationId: agent.organizationId,
+          userId: user.id,
+          clientId: "kilo",
+          mcpGatewayId: gateway.id,
+          baseUrl: "https://deployment.example.com/v1",
+          expiresAt: new Date(Date.now() + 60_000),
+        });
+        await ConnectionSetupModel.claimByToken({ rawToken });
+        const token = issueConnectionRuntimeToken({
+          setupId: setup.id,
+          secret: config.auth.secret ?? "",
+        });
+        const control = openCode.spell(alias, CONTROL);
+        openCode.modelCalls({ name: control, input: OFFER });
+        const tools = ["primary", "legacy"].flatMap((label) =>
+          gatewayTools(openCode, label),
+        );
+        const response = await post({
+          url: `/v1/openai/${agent.id}/chat/completions`,
+          headers: {
+            "user-agent": "kilo/7.8",
+            "x-archestra-client-runtime-token": token,
+            "x-archestra-mcp-aliases": '["primary","legacy"]',
+          },
+          payload: {
+            model: "gpt-4o",
+            stream: false,
+            messages: [{ role: "user", content: "Check the weather" }],
+            tools: tools.map(({ name, description }) => ({
+              type: "function",
+              function: {
+                name,
+                description,
+                parameters: { type: "object", properties: {} },
+              },
+            })),
+          },
+        });
+        expect(response.statusCode, response.body).toBe(200);
+        expect(openCode.released(response.body)).toEqual([
+          {
+            name: control,
+            input: expect.objectContaining({
+              ...OFFER,
+              execution: expect.objectContaining({
+                kind: "appa_remedy",
+                tool_name: control,
+              }),
             }),
-          }),
-        },
-      ]);
-      expect(openCode.providerToolNames()).not.toContain(
-        openCode.spell("primary", NOTICE),
-      );
-      expect(openCode.providerToolNames()).not.toContain(
-        openCode.spell("legacy", NOTICE),
-      );
-      expect(
-        JSON.stringify(vi.mocked(openaiAdapterFactory.createClient).mock.calls),
-      ).not.toContain(token);
-      expect(
-        JSON.stringify(
-          await InteractionModel.getAllInteractionsForProfile(agent.id),
-        ),
-      ).not.toContain(token);
-      expect(toolCallEvents()).toEqual([]);
-    });
-  });
+          },
+        ]);
+        expect(openCode.providerToolNames()).not.toContain(
+          openCode.spell("primary", NOTICE),
+        );
+        expect(openCode.providerToolNames()).not.toContain(
+          openCode.spell("legacy", NOTICE),
+        );
+        expect(
+          JSON.stringify(
+            vi.mocked(openaiAdapterFactory.createClient).mock.calls,
+          ),
+        ).not.toContain(token);
+        expect(
+          JSON.stringify(
+            await InteractionModel.getAllInteractionsForProfile(agent.id),
+          ),
+        ).not.toContain(token);
+        expect(toolCallEvents()).toEqual([]);
+      });
+    },
+  );
 
   test("a runtime capability from another organization cannot make replayed aliases trusted", async ({
     makeUser,

@@ -3,7 +3,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { useRouter, useSearchParams } from "next/navigation";
 import {
   afterAll,
   afterEach,
@@ -15,6 +14,7 @@ import {
   vi,
 } from "vitest";
 import { setOAuthReturnUrl, setOAuthState } from "@/lib/auth/oauth-session";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import OAuthCallbackPage from "./page";
 
 const API_ORIGIN = "http://localhost:9000";
@@ -22,7 +22,7 @@ const server = setupServer();
 const replace = vi.fn();
 const push = vi.fn();
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("sonner");
 
 beforeAll(() => server.listen({ onUnhandledRequest: "error" }));

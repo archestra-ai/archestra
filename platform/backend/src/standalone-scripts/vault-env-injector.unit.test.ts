@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-// biome-ignore lint/style/noRestrictedImports: test file for .ee module
+// oxlint-disable-next-line no-restricted-imports -- test file for .ee module
 import { escapeForShell } from "./vault-env-injector.ee";
 
 describe("escapeForShell", () => {

@@ -110,15 +110,15 @@ export function RuntimeAccountsField({
     model?.provider ??
     (isSupportedProvider(accounts?.keyProvider) ? accounts.keyProvider : null);
   const { inferenceProtocol } = runtime;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the runtime is read by what decides the answer, its command and protocol
   const runsOn = useCallback(
     (provider: SupportedProvider) =>
       runtimeCompanyProviderFits(runtime, provider),
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- the runtime is read by what decides the answer, its command and protocol
     [command, inferenceProtocol],
   );
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the same
   const modelFits = useCallback(
     (item: LlmModel) => runtimeModelFits(runtime, item),
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- the same
     [command, inferenceProtocol],
   );
   const ways = noneSelected

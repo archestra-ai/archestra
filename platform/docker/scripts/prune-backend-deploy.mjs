@@ -1,18 +1,24 @@
 // Trims the backend tree that `pnpm deploy --prod` writes (Dockerfile builder
 // stage) down to what the server can load at runtime.
 //
-// 1. Cuts optional-peer links the server never follows. better-auth and
-//    drizzle-orm declare next, vitest and PGlite as optional peers, and pnpm
-//    resolves those peers from the backend's dev dependencies and the
-//    frontend. `pnpm deploy --prod` keeps every resolved peer, so the server
-//    image used to carry Next.js with its SWC binary, Vitest (with msw, vite
-//    and TypeScript behind it) and PGlite. Only store entries that become
-//    unreachable from the backend's own dependencies are deleted, so a package
-//    a production dependency still reaches stays.
+// 1. Cuts optional-peer links the server never follows. better-auth,
+//    drizzle-orm and @modelcontextprotocol/ext-apps declare next, vitest,
+//    PGlite, react and react-dom as optional peers, and pnpm resolves those
+//    peers from the backend's dev dependencies and the frontend. `pnpm deploy
+//    --prod` keeps every resolved peer, so the server image used to carry
+//    Next.js with its SWC binary, Vitest (with msw, vite and TypeScript behind
+//    it), PGlite and React. Only store entries that become unreachable from
+//    the backend's own dependencies are deleted, so a package a production
+//    dependency still reaches stays.
 // 2. Deletes third-party source maps and type declarations. Node never reads
 //    declarations. The server keeps its own dist/*.map for when
 //    ARCHESTRA_NODE_SOURCE_MAPS=true turns on --enable-source-maps; frames
 //    inside dependencies print compiled line numbers.
+// 3. Deletes what third-party packages publish for their readers and
+//    maintainers: Markdown other than licence files, and a package's own
+//    tests, docs, examples and benchmarks folders. A folder stays when the
+//    package's package.json or code names a path inside it (pdf-parse reads
+//    a file from its test folder). Workspace packages are left whole.
 //
 // Fails, leaving the tree untouched, when the bundle in dist imports a package
 // this script cuts.
@@ -31,8 +37,28 @@ import {
 } from "node:fs";
 import path from "node:path";
 
-const UNUSED_OPTIONAL_PEERS = ["next", "vitest", "@electric-sql/pglite"];
+const UNUSED_OPTIONAL_PEERS = [
+  "next",
+  "vitest",
+  "@electric-sql/pglite",
+  "react",
+  "react-dom",
+];
 const STRIPPED_FILE = /\.(?:map|d\.ts|d\.mts|d\.cts)$/;
+const MARKDOWN_FILE = /\.(?:md|markdown)$/i;
+// Licences and the notices they require stay with the code they cover.
+const LICENCE_FILE = /licen[sc]e|notice|copying|patents|authors|copyright/i;
+const READER_FOLDERS = [
+  "test",
+  "tests",
+  "__tests__",
+  "docs",
+  "example",
+  "examples",
+  "benchmark",
+  "benchmarks",
+];
+const WORKSPACE_ENTRY = /^@archestra\+/;
 
 const deployDir = process.argv[2];
 if (!deployDir) {
@@ -89,10 +115,28 @@ for (const file of walkFiles(nodeModules)) {
   strippedFiles++;
 }
 
+let removedFolders = 0;
+let removedMarkdown = 0;
+for (const pkg of thirdPartyPackages()) {
+  for (const folder of unreferencedReaderFolders(pkg)) {
+    freedBytes += sizeOf(folder);
+    rmSync(folder, { recursive: true, force: true });
+    removedFolders++;
+  }
+  for (const file of walkFiles(pkg, { skip: "node_modules" })) {
+    const name = path.basename(file);
+    if (!MARKDOWN_FILE.test(name) || LICENCE_FILE.test(name)) continue;
+    freedBytes += statSync(file).size;
+    unlinkSync(file);
+    removedMarkdown++;
+  }
+}
+
 console.log(
   `prune-backend-deploy: cut ${cutLinks} optional-peer links, removed ` +
-    `${removedEntries} store entries and ${strippedFiles} maps/declarations, ` +
-    `freed ${(freedBytes / 1e6).toFixed(1)} MB`,
+    `${removedEntries} store entries, ${strippedFiles} maps/declarations, ` +
+    `${removedFolders} test/docs/example folders and ${removedMarkdown} ` +
+    `Markdown files, freed ${(freedBytes / 1e6).toFixed(1)} MB`,
 );
 
 // === Internal helpers
@@ -164,12 +208,65 @@ function findBundleImport(distDir) {
   return null;
 }
 
-function* walkFiles(dir) {
+function* walkFiles(dir, { skip } = {}) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) yield* walkFiles(full);
-    else if (entry.isFile()) yield full;
+    if (entry.isDirectory()) {
+      if (entry.name !== skip) yield* walkFiles(full, { skip });
+    } else if (entry.isFile()) yield full;
   }
+}
+
+/** The directory of every third-party package in the store. */
+function thirdPartyPackages() {
+  const dirs = [];
+  for (const entry of readdirSync(store)) {
+    if (entry === "node_modules" || WORKSPACE_ENTRY.test(entry)) continue;
+    for (const dir of packageEntries(path.join(store, entry, "node_modules"))) {
+      if (!isSymlink(dir) && lstatSync(dir).isDirectory()) dirs.push(dir);
+    }
+  }
+  return dirs;
+}
+
+/**
+ * A package's top-level tests, docs, examples and benchmarks folders that
+ * neither its package.json nor its code outside them names a path into.
+ */
+function unreferencedReaderFolders(pkg) {
+  const present = READER_FOLDERS.filter((name) => {
+    const dir = path.join(pkg, name);
+    return existsSync(dir) && lstatSync(dir).isDirectory();
+  });
+  if (present.length === 0) return [];
+
+  const named = new Set();
+  const pathInto = new RegExp(
+    `["'\`](?:\\.{0,2}/)?(?:[^"'\`\\n]*/)?(${present.join("|")})/`,
+    "g",
+  );
+  const scan = (text) => {
+    for (const match of text.matchAll(pathInto)) named.add(match[1]);
+  };
+  const manifest = path.join(pkg, "package.json");
+  if (existsSync(manifest)) scan(readFileSync(manifest, "utf8"));
+  for (const entry of readdirSync(pkg, { withFileTypes: true })) {
+    if (present.includes(entry.name) || entry.name === "node_modules") continue;
+    const full = path.join(pkg, entry.name);
+    const files = entry.isDirectory()
+      ? walkFiles(full, { skip: "node_modules" })
+      : entry.isFile()
+        ? [full]
+        : [];
+    for (const file of files) {
+      if (/\.(?:mjs|cjs|js|json)$/.test(file) && file !== manifest) {
+        scan(readFileSync(file, "utf8"));
+      }
+    }
+  }
+  return present
+    .filter((name) => !named.has(name))
+    .map((name) => path.join(pkg, name));
 }
 
 /** TypeScript reads its own lib.*.d.ts when something compiles at runtime. */

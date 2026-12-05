@@ -133,6 +133,23 @@ runs:
           KUBE_ARGS+=("-e" "KUBECONFIG=/root/.kube/config")
         fi
 
+        # Pull the image before the run, with retries: a connection the
+        # registry resets mid-download would otherwise fail the step before
+        # any test starts. This also keeps the download out of the run's
+        # timeout below. An image a job pre-pulled is a no-op here.
+        PLAYWRIGHT_IMAGE="mcr.microsoft.com/playwright:v${PLAYWRIGHT_VERSION}-noble"
+        for attempt in 1 2 3; do
+          if docker pull --quiet "${PLAYWRIGHT_IMAGE}"; then
+            break
+          fi
+          if [ "${attempt}" -eq 3 ]; then
+            echo "::error::Could not pull ${PLAYWRIGHT_IMAGE} after 3 attempts"
+            exit 1
+          fi
+          echo "Pull of ${PLAYWRIGHT_IMAGE} failed (attempt ${attempt} of 3); retrying in $((attempt * 10))s"
+          sleep "$((attempt * 10))"
+        done
+
         # Bound the Playwright run itself so a hung test can't hold the runner
         # until the job-level timeout. `timeout` exits 124 on expiry, which
         # pipefail turns into a step failure handled by the caller.
@@ -146,7 +163,7 @@ runs:
           -e "PLAYWRIGHT_BLOB_OUTPUT_DIR=${BLOB_OUTPUT_DIR}" \
           "${KUBE_ARGS[@]}" \
           "${ENV_ARGS[@]}" \
-          "mcr.microsoft.com/playwright:v${PLAYWRIGHT_VERSION}-noble" \
+          "${PLAYWRIGHT_IMAGE}" \
           /bin/bash -c "corepack enable && corepack prepare pnpm@11.9.0 --activate && pnpm test:e2e -- --project=${PROJECTS} ${SHARD} ${EXTRA_ARGS}" \
           2>&1 | tee "${WORKING_DIRECTORY}/playwright-output.txt"
 

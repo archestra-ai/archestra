@@ -1,7 +1,4 @@
-/**
- * biome-ignore-all lint/correctness/noEmptyPattern: Playwright requires the
- * destructuring pattern as a fixture's first parameter
- */
+/* oxlint-disable no-empty-pattern -- Playwright requires the destructuring pattern as a fixture's first parameter */
 import { type TestInfo, test } from "@playwright/test";
 
 /**

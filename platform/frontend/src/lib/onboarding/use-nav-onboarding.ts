@@ -1,10 +1,10 @@
 "use client";
 
 import { requiredPagePermissionsMap } from "@archestra/shared/access-control";
-import { usePathname } from "next/navigation";
 import React from "react";
 import { usePermissionMap } from "@/lib/auth/auth.query";
 import { useConnectNavigation } from "@/lib/hooks/use-connect-navigation";
+import { usePathname } from "@/lib/navigation";
 import {
   DOTTED_NAV_ITEMS,
   type NavDotKey,

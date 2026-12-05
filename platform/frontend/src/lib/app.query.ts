@@ -3,6 +3,7 @@ import {
   type archestraApiTypes,
   type Permissions,
 } from "@archestra/shared";
+import { SIDEBAR_PINNED_APPS_QUERY as SEEDED_PINNED_APPS_QUERY } from "@archestra/shared/document-seed";
 import {
   type QueryClient,
   queryOptions,
@@ -90,11 +91,8 @@ export function prefetchApps(queryClient: QueryClient) {
  * The sidebar's read of the pinned apps. The server seeds a full page load of
  * a shell-seeded route with it, under the same key.
  */
-export const SIDEBAR_PINNED_APPS_QUERY = {
-  limit: 100,
-  offset: 0,
-  pinned: true,
-} as const satisfies AppsParams;
+export const SIDEBAR_PINNED_APPS_QUERY =
+  SEEDED_PINNED_APPS_QUERY satisfies AppsParams;
 
 /** The cache key of one page of the apps list. */
 export function appsQueryKey(params: AppsParams) {

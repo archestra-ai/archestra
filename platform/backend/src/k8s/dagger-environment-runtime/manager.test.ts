@@ -213,9 +213,8 @@ describe("organizationDefaultTarget", () => {
   });
 
   it("derives a canonical UUID engine id from the non-UUID org id", () => {
-    const target = daggerEnvironmentRuntimeManager.organizationDefaultTarget(
-      makeOrg(),
-    );
+    const target =
+      daggerEnvironmentRuntimeManager.organizationDefaultTarget(makeOrg());
     expect(target?.environmentId).toBeDefined();
     // The org id ("default-org") is not a UUID, but the engine id must be one so
     // the kube-pod:// address passes its NAPI UUID validation.
@@ -274,13 +273,16 @@ describe("organizationDefaultTarget", () => {
     ["x".repeat(64), "over 63 characters"],
     ["-leading-hyphen", "leading hyphen"],
     ["under_score", "underscore"],
-  ])("falls back to the release namespace for a stored %s namespace (%s)", (namespace) => {
-    expect(
-      daggerEnvironmentRuntimeManager.organizationDefaultTarget(
-        makeOrg({ defaultEnvironmentNamespace: namespace }),
-      )?.namespace,
-    ).toBe("archestra-release");
-  });
+  ])(
+    "falls back to the release namespace for a stored %s namespace (%s)",
+    (namespace) => {
+      expect(
+        daggerEnvironmentRuntimeManager.organizationDefaultTarget(
+          makeOrg({ defaultEnvironmentNamespace: namespace }),
+        )?.namespace,
+      ).toBe("archestra-release");
+    },
+  );
 });
 
 describe("buildEngineStatefulSet", () => {

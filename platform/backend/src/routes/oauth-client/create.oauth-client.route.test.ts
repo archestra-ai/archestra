@@ -11,7 +11,6 @@ import { useRouteTestApp } from "@/test/route-test-app";
 import { grantRoleEverywhere } from "@/test/wildcard-grants";
 import routes from "./oauth-client.routes";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest route fixture registration, not a React hook.
 const ctx = useRouteTestApp(routes);
 
 test("current and future provider access requires a wildcard use grant and accepts no fixed mappings", async ({
@@ -65,18 +64,21 @@ test.each([
     redirectUris: ["https://app.example.com/callback"],
   },
   { grantType: "client_credentials", scopes: ["mcp"] },
-])("rejects automatic providers for incompatible configuration %j", async (configuration) => {
-  const response = await ctx.app.inject({
-    method: "POST",
-    url: "/api/oauth-clients",
-    payload: {
-      name: "Invalid automatic access",
-      ...configuration,
-      includeFutureProviders: true,
-    },
-  });
-  expect(response.statusCode).toBe(400);
-});
+])(
+  "rejects automatic providers for incompatible configuration %j",
+  async (configuration) => {
+    const response = await ctx.app.inject({
+      method: "POST",
+      url: "/api/oauth-clients",
+      payload: {
+        name: "Invalid automatic access",
+        ...configuration,
+        includeFutureProviders: true,
+      },
+    });
+    expect(response.statusCode).toBe(400);
+  },
+);
 
 test("unified bindings require account management and changing principal revokes issued tokens", async ({
   makeMember,
@@ -306,21 +308,20 @@ test("validates capability-specific targets and refuses foreign organization bin
   }
 });
 
-test.each([
-  [[]],
-  [["unknown"]],
-  [["mcp", "mcp"]],
-])("rejects invalid scope grants %j", async (scopes) => {
-  expect(
-    (
-      await ctx.app.inject({
-        method: "POST",
-        url: "/api/oauth-clients",
-        payload: { name: "Invalid scopes", scopes },
-      })
-    ).statusCode,
-  ).toBe(400);
-});
+test.each([[[]], [["unknown"]], [["mcp", "mcp"]]])(
+  "rejects invalid scope grants %j",
+  async (scopes) => {
+    expect(
+      (
+        await ctx.app.inject({
+          method: "POST",
+          url: "/api/oauth-clients",
+          payload: { name: "Invalid scopes", scopes },
+        })
+      ).statusCode,
+    ).toBe(400);
+  },
+);
 
 test("edits scopes without changing client identity, sign-in mode or secret", async ({
   makeMember,

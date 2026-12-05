@@ -17,11 +17,11 @@ Each process serves its own registry, so scrape every pod:
 | Process | Endpoint | Emits |
 | --- | --- | --- |
 | Web | `http://<pod>:9050/metrics` | Requests served by the web tier: LLM, MCP, Guardrails, chat, coding agents, HTTP |
-| Worker | `http://<pod>:9000/metrics` | Knowledge Base syncs and embeddings, the task queue, scheduled tasks, and the LLM and MCP calls they make |
+| Worker | `http://<pod>:3000/metrics` | Knowledge Base syncs and embeddings, the task queue, scheduled tasks, and the LLM and MCP calls they make |
 
 The Helm chart runs the worker as its own Deployment by default. Sum counters across web and worker pods: an agent run from a schedule reports its LLM metrics from a worker pod.
 
-[`ARCHESTRA_METRICS_PORT`](/docs/admin/deployment/configuration#ARCHESTRA_METRICS_PORT) changes the web port. Worker pods serve metrics on their API port, `9000`.
+[`ARCHESTRA_METRICS_PORT`](/docs/admin/deployment/configuration#ARCHESTRA_METRICS_PORT) changes the web port. Worker pods serve metrics on their API port, `3000`.
 
 ### Authentication
 
@@ -49,7 +49,7 @@ archestra:
     prometheus.io/path: /metrics
 ```
 
-The chart rewrites `prometheus.io/port` to `9000` on worker pods.
+The chart rewrites `prometheus.io/port` to `3000` on worker pods.
 
 To check a pod, run `curl -s http://<pod>:9050/metrics | grep "# HELP llm_"`. Add `-H "Authorization: Bearer <secret>"` when a secret is set.
 
@@ -75,8 +75,8 @@ Go to an agent's **Advanced** tab and add a key and value under **Labels**. Each
 
 LLM and MCP request metrics do not carry user, skill, app, or client-supplied identity labels, except where noted below. [Limit metrics](/docs/admin/observability/metrics/limits) separately identify the configured budget target. Use these sources for request attribution:
 
-- **Users:** [per-user statistics](/docs/insights/costs#per-user-usage), or the `archestra.user.*` [span attributes](/docs/admin/observability/tracing#identity-attributes).
-- **Skills and apps:** [per-skill](/docs/insights/costs#per-skill-cost) and [per-app](/docs/insights/costs#per-app-cost) statistics. App LLM spend shows in the LLM metrics as `source="app:llm_complete"`.
+- **Users:** [per-user statistics](/docs/insights/usage#slice-usage-in-the-cost-explorer), or the `archestra.user.*` [span attributes](/docs/admin/observability/tracing#identity-attributes).
+- **Skills and apps:** [per-skill](/docs/insights/usage#slice-usage-in-the-cost-explorer) and [per-app](/docs/insights/usage#slice-usage-in-the-cost-explorer) statistics. App LLM spend shows in the LLM metrics as `source="app:llm_complete"`.
 - **Client-supplied agent IDs** from the [`X-Archestra-Agent-Id`](/docs/llm-proxy#custom-headers) header: the `archestra.external_agent_id` span attribute. Only [`agent_runs_total`](/docs/admin/observability/metrics/llm#agent_runs_total) carries it as a label.
 - **Credentials:** the `archestra.virtual_key.id` span attribute.
 

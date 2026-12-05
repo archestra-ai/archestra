@@ -26,7 +26,7 @@ import { organizationSeed } from "@/mocks/data/organization";
 import { handlers } from "@/mocks/handlers";
 import { InitialAgentSelector } from "./initial-agent-selector";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("sonner");
 const origin = window.location.origin;
 const server = setupServer(...handlers);

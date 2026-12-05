@@ -2,8 +2,8 @@
 
 import { getArchestraToolShortName } from "@archestra/shared";
 import { ArrowUpRight } from "lucide-react";
-import Link from "next/link";
 import { memo, type ReactNode, useEffect, useRef, useState } from "react";
+import Link from "@/components/link";
 import {
   OpenAppaAsleepIcon,
   OpenAppaCalmIcon,

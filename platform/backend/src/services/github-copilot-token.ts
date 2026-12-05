@@ -30,8 +30,8 @@ import {
 
 // Copilot endpoints require a recognized VS Code and Copilot Chat identity.
 // An hourly workflow proposes updates from stable upstream releases.
-const GITHUB_COPILOT_VSCODE_VERSION = "1.148.0";
-const GITHUB_COPILOT_CHAT_VERSION = "0.76.0";
+const GITHUB_COPILOT_VSCODE_VERSION = "1.149.0";
+const GITHUB_COPILOT_CHAT_VERSION = "0.77.0";
 
 /**
  * Editor-identity headers the Copilot endpoints require on every request.
@@ -266,9 +266,8 @@ export function createGithubCopilotFetch(params: {
 
     const recordFailure = async () => {
       if (!providerApiKeyId) return;
-      const { recordSubscriptionAuthenticationFailure } = await import(
-        "./subscription-authentication-status"
-      );
+      const { recordSubscriptionAuthenticationFailure } =
+        await import("./subscription-authentication-status");
       await recordSubscriptionAuthenticationFailure({
         providerApiKeyId,
         provider: "github-copilot",
@@ -613,9 +612,8 @@ async function recordAppKeyRejected(params: {
   storedValue: string | null;
 }) {
   if (!params.storedValue) return;
-  const { recordSubscriptionAuthenticationFailure } = await import(
-    "./subscription-authentication-status"
-  );
+  const { recordSubscriptionAuthenticationFailure } =
+    await import("./subscription-authentication-status");
   await recordSubscriptionAuthenticationFailure({
     providerApiKeyId: params.providerApiKeyId,
     provider: "github-copilot",

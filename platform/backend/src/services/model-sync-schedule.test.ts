@@ -557,7 +557,12 @@ describe("scheduled LLM model sync", () => {
     const counter = { hits: 0 };
     const modelIds = options.models ?? [`${host}-small`, `${host}-large`];
     server.use(
-      http.get(`http://${host}/v1/models`, () => {
+      http.get(`http://${host}/v1/models`, ({ request }) => {
+        // OpenRouter's decision-model listing is the same path with a query;
+        // it is part of one sync, not another one.
+        if (new URL(request.url).searchParams.has("output_modalities")) {
+          return HttpResponse.json({ data: [] });
+        }
         counter.hits += 1;
         if (options.status) {
           return new HttpResponse("unavailable", { status: options.status });

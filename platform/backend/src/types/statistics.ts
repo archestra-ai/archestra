@@ -259,6 +259,8 @@ export const UserStatisticsSchema = z.object({
   billedCost: z.number(),
   /** Would-be list-price cost of subscription-covered rows — not billed. */
   subscriptionCost: z.number(),
+  /** Requests a subscription covered, whether or not their model has a price. */
+  subscriptionRequests: z.number(),
   /** Distinct UTC days with at least one request in the timeframe. */
   activeDays: z.number(),
   lastActiveAt: z.string().nullable(),

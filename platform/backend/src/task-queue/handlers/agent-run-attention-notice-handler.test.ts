@@ -17,7 +17,6 @@ import { handleAgentRunAttentionNotice } from "./agent-run-attention-notice-hand
 
 const THREAD = "1700000000.000100";
 const MESSAGE = "1700000001.000200";
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper.
 const server = useMswServer();
 let run: AgentRunRecord;
 let bindingId: string;
@@ -333,29 +332,27 @@ test.each([
   expect(await TaskModel.dequeue(["agent_run_attention_notice"])).toBeNull();
 });
 
-test.each([
-  "deleted",
-  "retargeted",
-  "foreign-org",
-  "other-provider",
-])("revalidates a %s binding before delivery", async (kind) => {
-  await attention("input_required");
-  if (kind === "deleted")
-    await db
-      .delete(schema.chatopsChannelBindingsTable)
-      .where(eq(schema.chatopsChannelBindingsTable.id, bindingId));
-  else
-    await db
-      .update(schema.chatopsChannelBindingsTable)
-      .set({
-        ...(kind === "retargeted" && { channelId: "COTHER" }),
-        ...(kind === "foreign-org" && { organizationId: "different-org" }),
-        ...(kind === "other-provider" && { provider: "ms-teams" as const }),
-      })
-      .where(eq(schema.chatopsChannelBindingsTable.id, bindingId));
-  await deliverNext();
-  expect(posts).toHaveLength(0);
-});
+test.each(["deleted", "retargeted", "foreign-org", "other-provider"])(
+  "revalidates a %s binding before delivery",
+  async (kind) => {
+    await attention("input_required");
+    if (kind === "deleted")
+      await db
+        .delete(schema.chatopsChannelBindingsTable)
+        .where(eq(schema.chatopsChannelBindingsTable.id, bindingId));
+    else
+      await db
+        .update(schema.chatopsChannelBindingsTable)
+        .set({
+          ...(kind === "retargeted" && { channelId: "COTHER" }),
+          ...(kind === "foreign-org" && { organizationId: "different-org" }),
+          ...(kind === "other-provider" && { provider: "ms-teams" as const }),
+        })
+        .where(eq(schema.chatopsChannelBindingsTable.id, bindingId));
+    await deliverNext();
+    expect(posts).toHaveLength(0);
+  },
+);
 
 test("uses the stored pinned bot in a worker without inbound Slack initialization", async () => {
   await setTarget({

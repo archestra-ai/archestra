@@ -361,24 +361,29 @@ test.each([
   "cached",
   "cached-revoked",
   "refresh-rejected",
-])("installer-owned OAuth verifies and persists native credentials: %s", async (mode) => {
-  const result = await fixture(mode);
-  expect(result.exit, result.output).toBe(0);
-  const entries = JSON.parse(readFileSync(result.cache, "utf8"));
-  expect(entries["other:https://other.example/mcp"]).toEqual(result.unrelated);
-  expect(entries["gateway:" + result.origin + "/mcp"]).toMatchObject({
-    client_id: "synthetic-public-client",
-    issuer: result.origin,
-    token_response: { access_token: "synthetic-access" },
-  });
-  expect(result.initializes).toBe(1);
-  expect(result.lists).toBe(1);
-  expect(result.exchanges).toBe(
-    mode === "cached" ? 0 : mode === "refresh-rejected" ? 2 : 1,
-  );
-  if (mode !== "cached")
-    expect(statSync(result.cache).mode & 0o777).toBe(0o600);
-});
+])(
+  "installer-owned OAuth verifies and persists native credentials: %s",
+  async (mode) => {
+    const result = await fixture(mode);
+    expect(result.exit, result.output).toBe(0);
+    const entries = JSON.parse(readFileSync(result.cache, "utf8"));
+    expect(entries["other:https://other.example/mcp"]).toEqual(
+      result.unrelated,
+    );
+    expect(entries["gateway:" + result.origin + "/mcp"]).toMatchObject({
+      client_id: "synthetic-public-client",
+      issuer: result.origin,
+      token_response: { access_token: "synthetic-access" },
+    });
+    expect(result.initializes).toBe(1);
+    expect(result.lists).toBe(1);
+    expect(result.exchanges).toBe(
+      mode === "cached" ? 0 : mode === "refresh-rejected" ? 2 : 1,
+    );
+    if (mode !== "cached")
+      expect(statSync(result.cache).mode & 0o777).toBe(0o600);
+  },
+);
 
 test("explicit fresh authorization does not reuse a valid cached login", async () => {
   const result = await fixture("cached", true);
@@ -404,13 +409,16 @@ test.each([
   "pkce-rejected",
   "state-mismatch",
   "verification-denied",
-])("fresh authorization %s preserves the already valid native cache byte-for-byte", async (mode) => {
-  const result = await fixture(mode, true);
-  expect(result.exit).not.toBe(0);
-  expect(readFileSync(result.cache, "utf8")).toBe(result.before);
-  expect(result.output).not.toContain("synthetic-access");
-  expect(result.output).not.toContain("synthetic-refresh");
-});
+])(
+  "fresh authorization %s preserves the already valid native cache byte-for-byte",
+  async (mode) => {
+    const result = await fixture(mode, true);
+    expect(result.exit).not.toBe(0);
+    expect(readFileSync(result.cache, "utf8")).toBe(result.before);
+    expect(result.output).not.toContain("synthetic-access");
+    expect(result.output).not.toContain("synthetic-refresh");
+  },
+);
 
 test("fresh authorization never overwrites a concurrently changed valid native cache", async () => {
   const result = await fixture("concurrent-cache", true);
@@ -442,28 +450,35 @@ test.each([
   "linked-cache",
   "verification-denied",
   "concurrent-cache",
-])("OAuth refuses unsafe or unfinished flow and preserves cache: %s", async (mode) => {
-  const result = await fixture(mode);
-  expect(result.exit, result.output).not.toBe(0);
-  if (mode !== "concurrent-cache")
-    expect(readFileSync(result.cache, "utf8")).toBe(result.before);
-  else
-    expect(JSON.parse(readFileSync(result.cache, "utf8"))).toHaveProperty(
-      "changedByNative",
-      true,
+])(
+  "OAuth refuses unsafe or unfinished flow and preserves cache: %s",
+  async (mode) => {
+    const result = await fixture(mode);
+    expect(result.exit, result.output).not.toBe(0);
+    if (mode !== "concurrent-cache")
+      expect(readFileSync(result.cache, "utf8")).toBe(result.before);
+    else
+      expect(JSON.parse(readFileSync(result.cache, "utf8"))).toHaveProperty(
+        "changedByNative",
+        true,
+      );
+    expect(result.output).not.toContain(
+      "synthetic-private-error-not-for-output",
     );
-  expect(result.output).not.toContain("synthetic-private-error-not-for-output");
-  expect(result.output).not.toContain("synthetic-access");
-  if (
-    !["pkce-rejected", "verification-denied", "concurrent-cache"].includes(mode)
-  )
-    expect(result.exchanges).toBe(0);
-});
+    expect(result.output).not.toContain("synthetic-access");
+    if (
+      !["pkce-rejected", "verification-denied", "concurrent-cache"].includes(
+        mode,
+      )
+    )
+      expect(result.exchanges).toBe(0);
+  },
+);
 
 test("Windows browser dispatch treats an ampersand-bearing consent URL as one argv and no shell", async () => {
   const calls: unknown[] = [];
   const exported: {
-    value?: { new (options: unknown): { open(url: string): Promise<void> } };
+    value?: new (options: unknown) => { open(url: string): Promise<void> };
   } = {};
   runInNewContext(`${GROK_MCP_SIGN_IN}\nexported.value = GrokMcpSignIn;`, {
     exported,
@@ -502,85 +517,85 @@ test("Windows browser dispatch treats an ampersand-bearing consent URL as one ar
   ]);
 });
 
-test.each([
-  "success",
-  "acl-failure",
-  "acl-failure-absent",
-])("Windows private native cache replacement preserves unrelated entries: %s", (mode) => {
-  const home = mkdtempSync(path.join(tmpdir(), "grok windows cache "));
-  try {
-    const cache = path.join(home, "mcp_credentials.json");
-    const before =
-      mode === "acl-failure-absent"
-        ? null
-        : JSON.stringify({ unrelated: { setting: "synthetic-user-value" } });
-    if (before !== null) writeFileSync(cache, before);
-    const calls: { command: string; args: string[] }[] = [];
-    const exported: {
-      value?: {
-        new (
-          options: unknown,
-        ): { before: string | null; save(cache: object, entry: object): void };
-      };
-    } = {};
-    runInNewContext(`${GROK_MCP_SIGN_IN}\nexported.value = GrokMcpSignIn;`, {
-      exported,
-      URL,
-      AbortController,
-      process: {
-        platform: "win32",
-        env: { GROK_HOME: home },
-        getuid: process.getuid,
-      },
-      require: (name: string) =>
-        name === "node:child_process"
-          ? {
-              execFileSync: (command: string, args: string[]) => {
-                calls.push({ command, args });
-                if (command === "whoami.exe")
-                  return '"fixture","S-1-5-21-100-200-300-400"';
-                if (mode !== "success")
-                  throw new Error("synthetic ACL failure");
-                return "";
-              },
-            }
-          : require(name),
-    });
-    const Constructor = exported.value as NonNullable<typeof exported.value>;
-    const instance = new Constructor({
-      serverName: "gateway",
-      url: "https://api.example/mcp",
-      issuer: "https://app.example",
-    });
-    instance.before = before;
-    const save = () =>
-      instance.save(before ? JSON.parse(before) : {}, {
-        client_id: "synthetic-client",
+test.each(["success", "acl-failure", "acl-failure-absent"])(
+  "Windows private native cache replacement preserves unrelated entries: %s",
+  (mode) => {
+    const home = mkdtempSync(path.join(tmpdir(), "grok windows cache "));
+    try {
+      const cache = path.join(home, "mcp_credentials.json");
+      const before =
+        mode === "acl-failure-absent"
+          ? null
+          : JSON.stringify({ unrelated: { setting: "synthetic-user-value" } });
+      if (before !== null) writeFileSync(cache, before);
+      const calls: { command: string; args: string[] }[] = [];
+      const exported: {
+        value?: new (options: unknown) => {
+          before: string | null;
+          save(cache: object, entry: object): void;
+        };
+      } = {};
+      runInNewContext(`${GROK_MCP_SIGN_IN}\nexported.value = GrokMcpSignIn;`, {
+        exported,
+        URL,
+        AbortController,
+        process: {
+          platform: "win32",
+          env: { GROK_HOME: home },
+          getuid: process.getuid,
+        },
+        require: (name: string) =>
+          name === "node:child_process"
+            ? {
+                execFileSync: (command: string, args: string[]) => {
+                  calls.push({ command, args });
+                  if (command === "whoami.exe")
+                    return '"fixture","S-1-5-21-100-200-300-400"';
+                  if (mode !== "success")
+                    throw new Error("synthetic ACL failure");
+                  return "";
+                },
+              }
+            : require(name),
       });
-    if (mode === "success") {
-      save();
-      expect(JSON.parse(readFileSync(cache, "utf8"))).toEqual({
-        unrelated: { setting: "synthetic-user-value" },
-        "gateway:https://api.example/mcp": { client_id: "synthetic-client" },
+      const Constructor = exported.value as NonNullable<typeof exported.value>;
+      const instance = new Constructor({
+        serverName: "gateway",
+        url: "https://api.example/mcp",
+        issuer: "https://app.example",
       });
-    } else {
-      expect(save).toThrow("could not be stored privately");
-      expect(existsSync(cache) ? readFileSync(cache, "utf8") : null).toBe(
-        before,
+      instance.before = before;
+      const save = () =>
+        instance.save(before ? JSON.parse(before) : {}, {
+          client_id: "synthetic-client",
+        });
+      if (mode === "success") {
+        save();
+        expect(JSON.parse(readFileSync(cache, "utf8"))).toEqual({
+          unrelated: { setting: "synthetic-user-value" },
+          "gateway:https://api.example/mcp": { client_id: "synthetic-client" },
+        });
+      } else {
+        expect(save).toThrow("could not be stored privately");
+        expect(existsSync(cache) ? readFileSync(cache, "utf8") : null).toBe(
+          before,
+        );
+      }
+      expect(calls[0]).toEqual({
+        command: "whoami.exe",
+        args: ["/user", "/fo", "csv", "/nh"],
+      });
+      expect(calls[1].command).toBe("icacls.exe");
+      expect(calls[1].args.slice(1)).toEqual([
+        "/inheritance:r",
+        "/grant:r",
+        "*S-1-5-21-100-200-300-400:F",
+      ]);
+      expect(readdirSync(home).some((name) => name.endsWith(".tmp"))).toBe(
+        false,
       );
+    } finally {
+      rmSync(home, { recursive: true, force: true });
     }
-    expect(calls[0]).toEqual({
-      command: "whoami.exe",
-      args: ["/user", "/fo", "csv", "/nh"],
-    });
-    expect(calls[1].command).toBe("icacls.exe");
-    expect(calls[1].args.slice(1)).toEqual([
-      "/inheritance:r",
-      "/grant:r",
-      "*S-1-5-21-100-200-300-400:F",
-    ]);
-    expect(readdirSync(home).some((name) => name.endsWith(".tmp"))).toBe(false);
-  } finally {
-    rmSync(home, { recursive: true, force: true });
-  }
-});
+  },
+);

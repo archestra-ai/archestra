@@ -6,6 +6,7 @@ import {
   OpenAppaEnforcedMarksSetting,
   OpenAppaEnforcementSetting,
   OpenAppaPersonApprovalSetting,
+  OpenAppaReviewSummaryModelSetting,
 } from "./openappa-settings-sections";
 
 export default function OpenAppaSettingsPage() {
@@ -15,6 +16,7 @@ export default function OpenAppaSettingsPage() {
       <OpenAppaPersonApprovalSetting />
       <OpenAppaEnforcedMarksSetting />
       <OpenAppaAnnotatorModelSetting />
+      <OpenAppaReviewSummaryModelSetting />
       <OpenAppaClientCoverageSetting />
       <AppaGithubSyncPanel />
     </SettingsSectionStack>

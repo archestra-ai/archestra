@@ -682,9 +682,16 @@ export const ModelInputModalitySchema = z.enum([
 ]);
 
 /**
- * Zod schema for output modalities.
+ * Zod schema for output modalities. `decisions` is a decision model's typed,
+ * probability-scored answers (OpenRouter's modality name for the same thing):
+ * no text, so chat pickers skip a decisions-only model.
  */
-export const ModelOutputModalitySchema = z.enum(["text", "image", "audio"]);
+export const ModelOutputModalitySchema = z.enum([
+  "text",
+  "image",
+  "audio",
+  "decisions",
+]);
 
 // ============================================================================
 // TypeScript Types
@@ -962,6 +969,11 @@ const OUTPUT_MODALITY_OPTION_MAP: Record<
     value: "audio",
     label: "Audio",
     description: "Generated audio responses",
+  },
+  decisions: {
+    value: "decisions",
+    label: "Decisions",
+    description: "Probability-scored answers to typed questions",
   },
 };
 

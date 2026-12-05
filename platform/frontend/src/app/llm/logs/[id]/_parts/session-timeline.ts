@@ -84,24 +84,20 @@ export function buildTimeline({
     return { start: end - Math.max(0, record.durationMs ?? 0), end };
   };
   const raw: Placed[] = [
-    ...requests.map(
-      (row): Placed => ({
-        type: "request",
-        key: requestSpanKey(row.id),
-        row,
-        kind: spanKind(row),
-        ...timing(row),
-      }),
-    ),
-    ...visibleToolCalls(toolCalls).map(
-      (call): Placed => ({
-        type: "tool",
-        key: toolCallSpanKey(call.id),
-        call,
-        kind: "tool",
-        ...timing(call),
-      }),
-    ),
+    ...requests.map((row): Placed => ({
+      type: "request",
+      key: requestSpanKey(row.id),
+      row,
+      kind: spanKind(row),
+      ...timing(row),
+    })),
+    ...visibleToolCalls(toolCalls).map((call): Placed => ({
+      type: "tool",
+      key: toolCallSpanKey(call.id),
+      call,
+      kind: "tool",
+      ...timing(call),
+    })),
   ].sort((a, b) => a.start - b.start || a.end - b.end);
   if (raw.length === 0) return null;
 

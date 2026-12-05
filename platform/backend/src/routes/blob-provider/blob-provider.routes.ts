@@ -96,14 +96,23 @@ const blobProviderRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.DeleteBlobProvider,
         description:
-          "Delete a blob provider and its credentials. Rejected while a cost export writes to it.",
+          "Delete a blob provider and its credentials. Cost exports and the log archive that write to it move to `moveTo` first; without it, a provider in use is rejected.",
         tags: ["Blob Providers"],
         params: z.object({ id: UuidIdSchema }),
+        querystring: z.object({
+          moveTo: UuidIdSchema.optional().describe(
+            "The blob provider that this provider's cost exports and log archive move to.",
+          ),
+        }),
         response: constructResponseSchema(DeleteObjectResponseSchema),
       },
     },
-    async ({ organizationId, params }, reply) => {
-      await blobProviderService.delete({ id: params.id, organizationId });
+    async ({ organizationId, params, query }, reply) => {
+      await blobProviderService.delete({
+        id: params.id,
+        organizationId,
+        moveTo: query.moveTo,
+      });
       return reply.send({ success: true });
     },
   );

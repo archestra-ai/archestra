@@ -48,6 +48,7 @@ class ImageReuseTests(unittest.TestCase):
             "#!/bin/bash\n"
             "if [[ \"$3\" == create ]]; then touch \"$FAKE_TAG_MARKER\"; [[ \"${FAKE_TAG_FAIL:-}\" == 1 ]] && exit 1; exit 0; fi\n"
             "if [[ \"$4\" == *\":${SOURCE_VERSION}\" && \"${FAKE_SOURCE_MISSING:-}\" == 1 ]]; then exit 1; fi\n"
+            "if [[ -n \"${FAKE_MISSING_TAGS:-}\" && \" ${FAKE_MISSING_TAGS} \" == *\" ${4##*:} \"* ]]; then exit 1; fi\n"
             "if [[ \"$4\" == *\":${VERSION}\" && \"${FAKE_TARGET_MISMATCH:-}\" == 1 ]]; then\n"
             "  printf '{\"digest\":\"sha256:%064d\"}\\n' 2\n"
             "else\n"
@@ -149,6 +150,52 @@ class ImageReuseTests(unittest.TestCase):
     def test_missing_source_image_builds_instead(self):
         self.reuse(FAKE_SOURCE_MISSING="1")
         self.assertFalse(self.marker.exists())
+        self.assertFalse(self.output.exists())
+
+    def commit(self, path, text, message):
+        file = self.repo / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text)
+        self.git("add", ".")
+        self.git("commit", "-qm", message)
+        return self.git("rev-parse", "HEAD").stdout.strip()
+
+    def test_cancelled_build_falls_back_to_the_newest_commit_with_an_image(self):
+        # current_sha has an image; the commit after it lost its build to a newer one.
+        cancelled = self.commit("elsewhere.txt", "no image built\n", "cancelled build")
+        head = self.commit("later.txt", "head\n", "head")
+        result = self.reuse(SOURCE_VERSION=cancelled, VERSION=head, FAKE_MISSING_TAGS=cancelled, SEARCH_DEPTH="5")
+        self.assertIn(f"comparing with {self.current_sha}", result.stdout)
+        self.assertEqual(self.output.read_text(), "reused=true\n")
+
+    def test_fallback_still_builds_when_inputs_changed_since_that_commit(self):
+        cancelled = self.commit("platform/docker_images/p4_shim/Dockerfile", "FROM scratch\nCOPY x /x\n", "change image")
+        self.commit("later.txt", "head\n", "head")
+        self.reuse(SOURCE_VERSION=cancelled, FAKE_MISSING_TAGS=cancelled, SEARCH_DEPTH="5")
+        self.assertFalse(self.output.exists())
+
+    def test_no_search_without_a_depth(self):
+        cancelled = self.commit("elsewhere.txt", "no image built\n", "cancelled build")
+        self.commit("later.txt", "head\n", "head")
+        self.reuse(SOURCE_VERSION=cancelled, FAKE_MISSING_TAGS=cancelled)
+        self.assertFalse(self.output.exists())
+
+    def test_agent_change_rebuilds_only_the_targets_it_reaches(self):
+        self.commit("platform/docker_images/agent/bin/archestra-kimi-hook", "#!/bin/sh\n", "change kimi")
+        paths = ["platform/docker_images/agent"]
+        self.reuse(paths=paths, REUSE_TARGET="agent-kimi")
+        self.assertFalse(self.output.exists())
+        result = self.reuse(paths=paths, REUSE_TARGET="agent-codex")
+        self.assertIn("not for agent-codex", result.stdout)
+        self.assertEqual(self.output.read_text(), "reused=true\n")
+
+    def test_shared_agent_input_rebuilds_every_target(self):
+        self.commit("platform/docker_images/agent/entrypoint.sh", "#!/bin/sh\n", "change shared agent file")
+        self.reuse(paths=["platform/docker_images/agent"], REUSE_TARGET="agent-codex")
+        self.assertFalse(self.output.exists())
+
+    def test_invalid_agent_target_builds_instead(self):
+        self.reuse(REUSE_TARGET="../agent")
         self.assertFalse(self.output.exists())
 
     def test_missing_metadata_or_stale_image_builds_instead(self):

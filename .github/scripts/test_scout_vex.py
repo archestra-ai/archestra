@@ -44,6 +44,26 @@ class ScoutVexTests(unittest.TestCase):
             self.assertEqual(scout_vex.image_product(reference), "pkg:oci/sandbox-base", reference)
         self.assertEqual(scout_vex.image_product("docker.io/archestra/platform:1.5.0-slim"), "pkg:oci/platform")
 
+    def test_a_short_name_names_its_product_where_a_local_reference_cannot(self):
+        # What the queue and nightly scans pass as the image: neither names it.
+        self.assertEqual(scout_vex.image_product("local://sha256:46875c1f3396"), "pkg:oci/sha256")
+        self.assertEqual(scout_vex.image_product("local://nightly-scan-sandbox-base:07cd67f"),
+                         "pkg:oci/nightly-scan-sandbox-base")
+        self.assertEqual(scout_vex.image_product("sandbox-base"), "pkg:oci/sandbox-base")
+
+    def test_scans_of_local_images_name_the_image_for_the_vex_document(self):
+        workflows = SCRIPT.parent.parent / "workflows"
+        name = "vex-image: ${{ matrix.image == 'platform-slim' && 'platform' || matrix.image }}"
+        for workflow, image in (("docker-image-scanning.yml", "image: ${{ steps.image.outputs.reference }}"),
+                                ("nightly-release-image-scan.yml", "image: local://${{ env.IMAGE_REFERENCE }}")):
+            lines = [line.strip() for line in (workflows / workflow).read_text().splitlines()]
+            # The inputs of the step that scans `image`, up to the next step or job.
+            inputs = lines[lines.index(image) + 1:]
+            inputs = inputs[:next((at for at, line in enumerate(inputs) if not line or line.startswith("- ")), len(inputs))]
+            self.assertIn(name, inputs, workflow)
+        action = (SCRIPT.parent.parent / "actions/scan-docker-image/action.yml").read_text()
+        self.assertIn('--image "$vex_image"', action)
+
     def test_keeps_only_this_images_packages_as_products(self):
         result = scout_vex.scoped(DOCUMENT, "pkg:oci/sandbox-base")
         self.assertEqual(len(result["statements"]), 1)

@@ -12,38 +12,38 @@ function translate(messages: unknown[], extra = {}) {
 }
 
 describe("caller cache boundaries", () => {
-  test.each([
-    "system",
-    "developer",
-  ])("keeps a %s breakpoint before later unmarked text", (role) => {
-    const messages = [
-      {
-        role,
-        content: [
-          { type: "text", text: "stable", cache_control: marker },
-          { type: "text", text: "changing" },
-        ],
-      },
-    ];
-    const original = structuredClone(messages);
-    expect(translate(messages).system).toEqual([
-      { type: "text", text: "stable", cache_control: marker },
-      { type: "text", text: "changing" },
-    ]);
-    expect(messages).toEqual(original);
-  });
+  test.each(["system", "developer"])(
+    "keeps a %s breakpoint before later unmarked text",
+    (role) => {
+      const messages = [
+        {
+          role,
+          content: [
+            { type: "text", text: "stable", cache_control: marker },
+            { type: "text", text: "changing" },
+          ],
+        },
+      ];
+      const original = structuredClone(messages);
+      expect(translate(messages).system).toEqual([
+        { type: "text", text: "stable", cache_control: marker },
+        { type: "text", text: "changing" },
+      ]);
+      expect(messages).toEqual(original);
+    },
+  );
 
-  test.each([
-    "user",
-    "assistant",
-  ])("places a %s message marker on its final block", (role) => {
-    const result = translate([
-      { role, content: "answer", cache_control: marker },
-    ]);
-    expect(result.messages[0].content).toEqual([
-      { type: "text", text: "answer", cache_control: marker },
-    ]);
-  });
+  test.each(["user", "assistant"])(
+    "places a %s message marker on its final block",
+    (role) => {
+      const result = translate([
+        { role, content: "answer", cache_control: marker },
+      ]);
+      expect(result.messages[0].content).toEqual([
+        { type: "text", text: "answer", cache_control: marker },
+      ]);
+    },
+  );
 
   test("marks the tool-use boundary when the assistant has no text", () => {
     const result = translate([

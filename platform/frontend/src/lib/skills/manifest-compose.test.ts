@@ -2,10 +2,9 @@
 import { describe, expect, it } from "vitest";
 import {
   composeManifest,
-  findFrontmatterNotKept,
-  parseManifestFields,
   setManifestFrontmatterField,
 } from "./manifest-compose";
+import { findFrontmatterNotKept, parseManifestFields } from "./manifest-read";
 
 describe("composeManifest", () => {
   it("quotes frontmatter values containing YAML special characters", () => {

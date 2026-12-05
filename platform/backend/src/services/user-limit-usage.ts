@@ -465,19 +465,17 @@ function closestCustomLimit(params: {
   totals: Map<string, Usage>;
   now: Date;
 }) {
-  const candidates = params.limits.map(
-    (limit): Candidate => ({
-      source: "custom",
-      limitValue: limit.limitValue,
-      cleanupInterval: limit.cleanupInterval ?? "calendar_month",
-      models: limit.model ?? null,
-      usage: params.totals.get(limit.id) ?? { cost: 0, estimated: false },
-      environmentId: null,
-      environmentName: null,
-      customLimitId: limit.id,
-      customReason: limit.reason ?? null,
-    }),
-  );
+  const candidates = params.limits.map((limit): Candidate => ({
+    source: "custom",
+    limitValue: limit.limitValue,
+    cleanupInterval: limit.cleanupInterval ?? "calendar_month",
+    models: limit.model ?? null,
+    usage: params.totals.get(limit.id) ?? { cost: 0, estimated: false },
+    environmentId: null,
+    environmentName: null,
+    customLimitId: limit.id,
+    customReason: limit.reason ?? null,
+  }));
   return describeLimit({
     ...candidates.sort(byPercentDesc)[0],
     now: params.now,

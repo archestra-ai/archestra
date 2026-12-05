@@ -13,17 +13,17 @@ describe("LogTime", () => {
     { durationMs: 0, expected: "0ms" },
     { durationMs: 386, expected: "386ms" },
     { durationMs: 1240, expected: "1.24s" },
-  ])("retains request timing including zero ($expected)", ({
-    durationMs,
-    expected,
-  }) => {
-    render(
-      <LogTime timestamp="2026-08-27T15:55:11Z" durationMs={durationMs} />,
-    );
-    expect(
-      screen.getByRole("img", { name: `Request duration: ${expected}` }),
-    ).toBeVisible();
-  });
+  ])(
+    "retains request timing including zero ($expected)",
+    ({ durationMs, expected }) => {
+      render(
+        <LogTime timestamp="2026-08-27T15:55:11Z" durationMs={durationMs} />,
+      );
+      expect(
+        screen.getByRole("img", { name: `Request duration: ${expected}` }),
+      ).toBeVisible();
+    },
+  );
 
   it("distinguishes a session span from request duration on focus", async () => {
     const user = userEvent.setup();

@@ -24,12 +24,7 @@ import {
   PluginVersionModel,
   TaskModel,
 } from "@/models";
-import ResourcePermissionSubjectModel from "@/models/resource-permission-subject";
-import {
-  importPluginFromGithub,
-  normalizePluginRepoUrl,
-  PluginImportError,
-} from "@/plugins/github-import";
+import { importPluginFromGithub } from "@/plugins/github-import";
 import {
   discoverGithubMarketplace,
   MarketplaceDiscoveryError,
@@ -43,11 +38,19 @@ import {
   assertPluginSourceHost,
   hasSinglePluginGitAuth,
   type PluginGitAuth,
-  pluginSourceGitHost,
   resolvePluginImportAccess,
   resolvePluginSourceAccess,
   storedCredentialId,
 } from "@/plugins/plugin-source-access";
+import {
+  createPlugin,
+  deletePlugin,
+  getPlugin,
+  listPlugins,
+  requirePluginAction,
+  runGithubImport,
+  updatePlugin,
+} from "@/services/plugin";
 import { transferResourceOwnership } from "@/services/resource-ownership";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { taskQueueService } from "@/task-queue";
@@ -291,43 +294,19 @@ const pluginRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ organizationId, user, query }, reply) => {
-      const checker = await getPluginPermissionChecker({
-        userId: user.id,
-        organizationId,
-      });
-      if (!checker.canRead) {
-        throw new ApiError(403, "You do not have permission to view plugins");
-      }
-      // The trash is an admin surface, as it is for skills: it takes `update`
-      // on every plugin. Restore itself is still authorized per plugin.
-      if (query.status === "deleted" && !checker.canUpdateAll) {
-        throw new ApiError(403, "Forbidden");
-      }
-      // The trash is not narrowed to the plugins the caller can read. That
-      // lookup knows live plugins only, so it would empty the trash for a
-      // caller who manages every plugin without a read grant on every one.
-      // Managing every plugin is what opened the trash, as it is for skills.
-      const accessiblePluginIds =
-        checker.canReadAll || query.status === "deleted"
-          ? undefined
-          : await PluginTeamModel.getUserAccessiblePluginIds({
-              organizationId,
-              userId: user.id,
-            });
-      const plugins = await PluginModel.findByOrganization({
-        organizationId,
-        accessiblePluginIds,
-        labels: parseLabelsParam(query.labels),
-        status: query.status,
-        access: await ResourcePermissionSubjectModel.resolveAccessFilter({
+      return reply.send(
+        await listPlugins({
           userId: user.id,
           organizationId,
-          relations: query.access,
-          sharedWith: query.sharedWith,
-          ownerIds: query.owner,
+          labels: parseLabelsParam(query.labels),
+          status: query.status,
+          access: {
+            relations: query.access,
+            sharedWith: query.sharedWith,
+            ownerIds: query.owner,
+          },
         }),
-      });
-      return reply.send(plugins);
+      );
     },
   );
 
@@ -476,6 +455,8 @@ const pluginRoutes: FastifyPluginAsyncZod = async (fastify) => {
           id: plugin.id,
           displayName: plugin.displayName,
           sourceSha: plugin.sourceSha,
+          clientType: plugin.clientType,
+          scope: plugin.scope,
         })),
         failed,
       };
@@ -815,44 +796,9 @@ const pluginRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ organizationId, user, body }, reply) => {
-      const nameProblem = await findPluginNameProblem({
-        organizationId,
-        clientType: body.clientType,
-        displayName: body.displayName,
-        creatorUserId: user.id,
-      });
-      if (nameProblem) throw new ApiError(409, nameProblem);
-      if (body.initialGrants?.length) {
-        // SPDX-SnippetBegin
-        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-        await ResourcePermissions.validateInitialGrants({
-          organizationId,
-          userId: user.id,
-          resource: "plugin",
-          grants: body.initialGrants,
-          target: {
-            id: randomUUID(),
-            name: body.displayName,
-            authorId: user.id,
-          },
-        });
-        // SPDX-SnippetEnd
-      }
-      const plugin = await PluginModel.create({
-        organizationId,
-        userId: user.id,
-        input: body,
-        // SPDX-SnippetBegin
-        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-        initialPermissionGrants: body.initialGrants ?? [],
-        // SPDX-SnippetEnd
-      });
-      if (!plugin) {
-        throw new ApiError(409, "A plugin with this plugin identity exists");
-      }
-      return reply.send(plugin);
+      return reply.send(
+        await createPlugin({ userId: user.id, organizationId, body }),
+      );
     },
   );
 
@@ -868,18 +814,9 @@ const pluginRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ organizationId, user, params }, reply) => {
-      await requirePluginAction({
-        organizationId,
-        userId: user.id,
-        pluginId: params.id,
-        action: "read",
-      });
-      const plugin = await PluginModel.findById({
-        id: params.id,
-        organizationId,
-      });
-      if (!plugin) throw new ApiError(404, "Plugin not found");
-      return reply.send(plugin);
+      return reply.send(
+        await getPlugin({ userId: user.id, organizationId, id: params.id }),
+      );
     },
   );
 
@@ -897,113 +834,14 @@ const pluginRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ organizationId, user, params, body }, reply) => {
-      await requirePluginAction({
-        organizationId,
-        userId: user.id,
-        pluginId: params.id,
-        action: "update",
-      });
-      const existing = await PluginModel.findById({
-        id: params.id,
-        organizationId,
-      });
-      if (!existing) throw new ApiError(404, "Plugin not found");
-      if (body.files && existing.sourceKind === "github") {
-        throw new ApiError(
-          409,
-          "GitHub-sourced plugin files are read-only; preview and approve a source update instead",
-        );
-      }
-      if (body.githubSource && existing.sourceKind !== "github") {
-        throw new ApiError(
-          409,
-          "Only GitHub-sourced plugins have GitHub source settings",
-        );
-      }
-      const clientChanged =
-        body.clientType !== undefined &&
-        body.clientType !== existing.clientType;
-      if (clientChanged && existing.sourceKind === "github") {
-        throw new ApiError(
-          409,
-          "A Git plugin's client is the one its repository was imported for. Import the repository again for another client.",
-        );
-      }
-      // Asked of a rename and of a move to another client, and only of a
-      // manual plugin: a plugin stored under a name its owner holds twice
-      // keeps saving its other fields, and a Git plugin's name is its
-      // repository's. A name is unique per client, so a new client is a new
-      // place for the name to be taken in.
-      const displayName = body.displayName ?? existing.displayName;
-      if (
-        existing.sourceKind !== "github" &&
-        (clientChanged ||
-          displayName.toLowerCase() !== existing.displayName.toLowerCase())
-      ) {
-        const nameProblem = await findPluginNameProblem({
-          organizationId,
-          clientType: body.clientType ?? existing.clientType,
-          displayName,
-          existing,
-        });
-        if (nameProblem) throw new ApiError(409, nameProblem);
-      }
-      const githubSource = body.githubSource;
-      const authentication = githubSource?.authentication;
-      if (
-        authentication &&
-        (authentication.githubAppConfigId ||
-          authentication.githubPatId ||
-          authentication.gitlabTokenId)
-      ) {
-        const access = await resolvePluginImportAccess({
-          githubAppConfigId: authentication.githubAppConfigId ?? undefined,
-          githubPatId: authentication.githubPatId ?? undefined,
-          gitlabTokenId: authentication.gitlabTokenId ?? undefined,
-          organizationId,
+      return reply.send(
+        await updatePlugin({
           userId: user.id,
-        });
-        assertPluginSourceHost({ plugin: existing, access });
-      }
-      const input = githubSource
-        ? {
-            ...body,
-            githubSource: {
-              ...githubSource,
-              repoUrl: await runGithubImport(async () =>
-                normalizePluginRepoUrl({
-                  repoUrl: githubSource.repoUrl,
-                  // parsing only needs the source's host, never its token
-                  access: { host: pluginSourceGitHost(existing) },
-                }),
-              ),
-            },
-          }
-        : body;
-      // The hash guards the files, so it is only asked when files are sent.
-      const { baseContentHash, ...fields } = input;
-      const plugin = await PluginModel.update({
-        id: params.id,
-        organizationId,
-        userId: user.id,
-        input: fields,
-        expectedContentHash: fields.files ? baseContentHash : undefined,
-      });
-      if (!plugin) {
-        // The plugin was there a moment ago, so a guarded save that wrote
-        // nothing lost to another write, unless the plugin is gone.
-        const stillThere =
-          baseContentHash !== undefined &&
-          (await PluginModel.findById({ id: params.id, organizationId }));
-        if (stillThere) {
-          throw new ApiError(
-            409,
-            `Plugin "${existing.displayName}" changed since its files were read. Load it again and retry.`,
-          );
-        }
-        throw new ApiError(404, "Plugin not found");
-      }
-      return reply.send(plugin);
+          organizationId,
+          id: params.id,
+          body,
+        }),
+      );
     },
   );
 
@@ -1019,22 +857,7 @@ const pluginRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ organizationId, user, params }, reply) => {
-      await requirePluginAction({
-        organizationId,
-        userId: user.id,
-        pluginId: params.id,
-        action: "delete",
-      });
-      const existing = await PluginModel.findById({
-        id: params.id,
-        organizationId,
-      });
-      if (!existing) throw new ApiError(404, "Plugin not found");
-      const plugin = await PluginModel.delete({
-        id: params.id,
-        organizationId,
-      });
-      if (!plugin) throw new ApiError(404, "Plugin not found");
+      await deletePlugin({ userId: user.id, organizationId, id: params.id });
       return reply.send({ success: true });
     },
   );
@@ -1260,31 +1083,6 @@ function pluginSourceRecord(params: {
 }
 
 /**
- * Authorize one action on one plugin through its grants. A caller who cannot
- * even read the plugin gets 404, so its existence is not disclosed; one who
- * can see it but not act on it gets 403.
- */
-async function requirePluginAction(params: {
-  organizationId: string;
-  userId: string;
-  pluginId: string;
-  action: "read" | "update" | "delete";
-}): Promise<void> {
-  const checker = await getPluginPermissionChecker({
-    userId: params.userId,
-    organizationId: params.organizationId,
-  });
-  if (checker.allowsScoped(params.pluginId, params.action)) return;
-  if (!checker.allowsScoped(params.pluginId, "read")) {
-    throw new ApiError(404, "Plugin not found");
-  }
-  throw new ApiError(
-    403,
-    `You do not have permission to ${params.action} this plugin`,
-  );
-}
-
-/**
  * Refuse a plugin that is not live, as a plugin that is not there.
  *
  * A plugin's grants survive its deletion, so that restoring it brings its
@@ -1298,17 +1096,6 @@ async function requireLivePlugin(params: {
 }): Promise<void> {
   const plugin = await PluginModel.findById(params);
   if (!plugin) throw new ApiError(404, "Plugin not found");
-}
-
-async function runGithubImport<T>(fn: () => Promise<T>): Promise<T> {
-  try {
-    return await fn();
-  } catch (error) {
-    if (error instanceof PluginImportError) {
-      throw new ApiError(400, error.message);
-    }
-    throw error;
-  }
 }
 
 async function runMarketplaceDiscovery<T>(fn: () => Promise<T>): Promise<T> {

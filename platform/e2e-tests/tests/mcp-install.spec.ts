@@ -22,92 +22,96 @@ import {
  */
 
 test.describe("MCP Install", () => {
-  test("Self-hosted from catalog", { tag: "@quickstart" }, async ({
-    adminPage,
-    extractCookieHeaders,
-  }) => {
-    // The pod for this install runs `npx @upstash/context7-mcp`, which
-    // downloads the package from npm at container start — the pod is Ready
-    // long before the MCP process can answer. The backend's discovery loop
-    // (6 connect attempts, each with a 30s initialize timeout) tolerates up
-    // to ~3.5 minutes of that; the default 60s test timeout does not, and
-    // cut discovery short whenever npm was merely slow rather than down.
-    test.setTimeout(240_000);
-    const CONTEXT7_CATALOG_ITEM_NAME = "context7";
+  test(
+    "Self-hosted from catalog",
+    { tag: "@quickstart" },
+    async ({ adminPage, extractCookieHeaders }) => {
+      // The pod for this install runs `npx @upstash/context7-mcp`, which
+      // downloads the package from npm at container start — the pod is Ready
+      // long before the MCP process can answer. The backend's discovery loop
+      // (6 connect attempts, each with a 30s initialize timeout) tolerates up
+      // to ~3.5 minutes of that; the default 60s test timeout does not, and
+      // cut discovery short whenever npm was merely slow rather than down.
+      test.setTimeout(240_000);
+      const CONTEXT7_CATALOG_ITEM_NAME = "context7";
 
-    await deleteCatalogItem(
-      adminPage,
-      extractCookieHeaders,
-      CONTEXT7_CATALOG_ITEM_NAME,
-    );
+      await deleteCatalogItem(
+        adminPage,
+        extractCookieHeaders,
+        CONTEXT7_CATALOG_ITEM_NAME,
+      );
 
-    await goToMcpRegistry(adminPage);
+      await goToMcpRegistry(adminPage);
 
-    // "Add MCP Server" navigates to the routed setup wizard
-    await goToAddMcpServerPage(adminPage);
+      // "Add MCP Server" navigates to the routed setup wizard
+      await goToAddMcpServerPage(adminPage);
 
-    // Browse online catalog to search for context7
-    await adminPage
-      .getByRole("button", { name: "Select from Online Catalog" })
-      .click();
-    await adminPage.waitForLoadState("domcontentloaded");
-    await adminPage
-      .getByRole("textbox", { name: "Search servers by name..." })
-      .fill("context7");
-    await adminPage.waitForLoadState("domcontentloaded");
-    // Timeout needed so filter is applied on UI
-    await adminPage.waitForTimeout(3_000);
+      // Browse online catalog to search for context7
+      await adminPage
+        .getByRole("button", { name: "Select from Online Catalog" })
+        .click();
+      await adminPage.waitForLoadState("domcontentloaded");
+      await adminPage
+        .getByRole("textbox", { name: "Search servers by name..." })
+        .fill("context7");
+      await adminPage.waitForLoadState("domcontentloaded");
+      // Timeout needed so filter is applied on UI
+      await adminPage.waitForTimeout(3_000);
 
-    // Click "Use as Template" to pre-fill the create form
-    await adminPage.getByTestId(E2eTestId.AddCatalogItemButton).first().click();
-    await adminPage.waitForLoadState("domcontentloaded");
+      // Click "Use as Template" to pre-fill the create form
+      await adminPage
+        .getByTestId(E2eTestId.AddCatalogItemButton)
+        .first()
+        .click();
+      await adminPage.waitForLoadState("domcontentloaded");
 
-    // Submit the pre-filled form to add server to registry
-    await submitAddServer(adminPage);
+      // Submit the pre-filled form to add server to registry
+      await submitAddServer(adminPage);
 
-    // Creating the item continues the setup wizard on its "Test connection"
-    // step — kick off the install from there, which opens the install dialog
-    // to collect the prompted credentials. Wait for the step's exact-named
-    // Install button: until the wizard navigation lands, the create form is
-    // still on screen and its auth/env labels substring-match "Install",
-    // tripping strict mode.
-    const stepInstallButton = adminPage.getByRole("button", {
-      name: "Install",
-      exact: true,
-    });
-    await stepInstallButton.waitFor({ state: "visible", timeout: 30_000 });
-    await stepInstallButton.click();
-    await waitForInstallDialog(adminPage, { titlePattern: /Install -/ });
+      // Creating the item continues the setup wizard on its "Test connection"
+      // step — kick off the install from there, which opens the install dialog
+      // to collect the prompted credentials. Wait for the step's exact-named
+      // Install button: until the wizard navigation lands, the create form is
+      // still on screen and its auth/env labels substring-match "Install",
+      // tripping strict mode.
+      const stepInstallButton = adminPage.getByRole("button", {
+        name: "Install",
+        exact: true,
+      });
+      await stepInstallButton.waitFor({ state: "visible", timeout: 30_000 });
+      await stepInstallButton.click();
+      await waitForInstallDialog(adminPage, { titlePattern: /Install -/ });
 
-    // fill the api key (just fake value)
-    await adminPage
-      .getByRole("textbox", { name: "context7_api_key *" })
-      .fill("fake-api-key");
+      // fill the api key (just fake value)
+      await adminPage
+        .getByRole("textbox", { name: "context7_api_key *" })
+        .fill("fake-api-key");
 
-    // install the server
-    await installMcpServer(adminPage);
+      // install the server
+      await installMcpServer(adminPage);
 
-    // Wait for the card to appear in the registry after installation
-    await goToMcpRegistry(adminPage);
-    await waitForMcpServerCard(adminPage, CONTEXT7_CATALOG_ITEM_NAME);
+      // Wait for the card to appear in the registry after installation
+      await goToMcpRegistry(adminPage);
+      await waitForMcpServerCard(adminPage, CONTEXT7_CATALOG_ITEM_NAME);
 
-    // Check that tools are discovered. The wait must cover the backend's full
-    // discovery budget (see the timeout note at the top of this test).
-    await waitForMcpServerToolsDiscovered(
-      adminPage,
-      CONTEXT7_CATALOG_ITEM_NAME,
-      {
-        timeoutMs: 200_000,
-      },
-    );
+      // Check that tools are discovered. The wait must cover the backend's full
+      // discovery budget (see the timeout note at the top of this test).
+      await waitForMcpServerToolsDiscovered(
+        adminPage,
+        CONTEXT7_CATALOG_ITEM_NAME,
+        {
+          timeoutMs: 200_000,
+        },
+      );
 
-    // cleanup
-    await deleteCatalogItem(
-      adminPage,
-      extractCookieHeaders,
-      CONTEXT7_CATALOG_ITEM_NAME,
-    );
-  });
+      // cleanup
+      await deleteCatalogItem(
+        adminPage,
+        extractCookieHeaders,
+        CONTEXT7_CATALOG_ITEM_NAME,
+      );
+    },
+  );
 
   test("Local server with bogus image shows error, logs, and can be fixed @quickstart @k8s-recovery", async ({
     adminPage,

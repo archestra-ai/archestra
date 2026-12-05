@@ -39,12 +39,12 @@ const mockDeleteDefaultUserLimit = vi.fn();
 const mockDefaultUserLimits: never[] = [];
 
 // The ?edit= dialog deep-link syncs open state to the URL through
-// useDialogUrlParam, which reads next/navigation hooks. Bare vi.mock resolves
-// to the root-level __mocks__/next/navigation.ts (all hooks are vi.fn()s,
+// useDialogUrlParam, which reads the navigation hooks. Bare vi.mock resolves
+// to src/lib/__mocks__/navigation.ts (all hooks are vi.fn()s,
 // configured in beforeEach).
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
-vi.mock("next/link", () => ({
+vi.mock("@/components/link", () => ({
   default: ({
     href,
     children,
@@ -165,11 +165,11 @@ vi.mock("@/lib/hooks/use-data-table-query-params", () => ({
 
 vi.mock("@/lib/auth/auth.query");
 
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   useHasPermissions,
   useMissingPermissions,
 } from "@/lib/auth/auth.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
 import { useMyTeams, useTeams } from "@/lib/teams/team.query";
 
@@ -531,96 +531,96 @@ describe("LimitsPage", () => {
     ).not.toBeInTheDocument();
   });
 
-  it.each([
-    "read",
-    "create",
-  ] as const)("keeps descendant team names when a parent admin also has global Limits %s permission", (globalAction) => {
-    vi.mocked(useHasPermissions).mockImplementation(
-      (permissions) =>
-        ({
-          data:
-            Object.keys(permissions).length === 0 ||
-            permissions.llmLimit?.includes(globalAction),
-          isPending: false,
-        }) as ReturnType<typeof useHasPermissions>,
-    );
-    const parent = {
-      id: "team-parent",
-      name: "Department",
-      myRole: "admin",
-      descendantTeams: [
-        { id: "team-child", name: "Design" },
-        { id: "team-grandchild", name: "Research" },
-      ],
-    };
-    vi.mocked(useMyTeams).mockReturnValue({
-      data: [parent],
-      isPending: false,
-    } as unknown as ReturnType<typeof useMyTeams>);
-    // Limits permission does not grant organization-wide team access:
-    // this metadata request only returns direct memberships.
-    vi.mocked(useTeams).mockReturnValue({
-      data: [{ id: parent.id, name: parent.name }],
-    } as unknown as ReturnType<typeof useTeams>);
-    mockUseLimits.mockReturnValue({
-      data: [
-        {
-          ...limitRow({ id: "parent-limit", limitValue: 900 }),
-          entityType: "team",
-          entityId: parent.id,
-        },
-        {
-          ...limitRow({ id: "child-limit", limitValue: 300 }),
-          entityType: "team",
-          entityId: "team-child",
-        },
-        {
-          ...limitRow({ id: "grandchild-limit", limitValue: 100 }),
-          entityType: "team",
-          entityId: "team-grandchild",
-        },
-      ],
-      isPending: false,
-    });
+  it.each(["read", "create"] as const)(
+    "keeps descendant team names when a parent admin also has global Limits %s permission",
+    (globalAction) => {
+      vi.mocked(useHasPermissions).mockImplementation(
+        (permissions) =>
+          ({
+            data:
+              Object.keys(permissions).length === 0 ||
+              permissions.llmLimit?.includes(globalAction),
+            isPending: false,
+          }) as ReturnType<typeof useHasPermissions>,
+      );
+      const parent = {
+        id: "team-parent",
+        name: "Department",
+        myRole: "admin",
+        descendantTeams: [
+          { id: "team-child", name: "Design" },
+          { id: "team-grandchild", name: "Research" },
+        ],
+      };
+      vi.mocked(useMyTeams).mockReturnValue({
+        data: [parent],
+        isPending: false,
+      } as unknown as ReturnType<typeof useMyTeams>);
+      // Limits permission does not grant organization-wide team access:
+      // this metadata request only returns direct memberships.
+      vi.mocked(useTeams).mockReturnValue({
+        data: [{ id: parent.id, name: parent.name }],
+      } as unknown as ReturnType<typeof useTeams>);
+      mockUseLimits.mockReturnValue({
+        data: [
+          {
+            ...limitRow({ id: "parent-limit", limitValue: 900 }),
+            entityType: "team",
+            entityId: parent.id,
+          },
+          {
+            ...limitRow({ id: "child-limit", limitValue: 300 }),
+            entityType: "team",
+            entityId: "team-child",
+          },
+          {
+            ...limitRow({ id: "grandchild-limit", limitValue: 100 }),
+            entityType: "team",
+            entityId: "team-grandchild",
+          },
+        ],
+        isPending: false,
+      });
 
-    render(<LimitsPage />);
+      render(<LimitsPage />);
 
-    expect(screen.getByTestId("data-table-row-parent-limit")).toHaveTextContent(
-      "Department",
-    );
-    expect(screen.getByTestId("data-table-row-child-limit")).toHaveTextContent(
-      "Design",
-    );
-    expect(
-      screen.getByTestId("data-table-row-grandchild-limit"),
-    ).toHaveTextContent("Research");
-    expect(screen.queryByText("Unknown team")).not.toBeInTheDocument();
-    expect(
-      within(screen.getByTestId("data-table-row-parent-limit")).getByRole(
-        "button",
-        { name: /Edit limit/ },
-      ),
-    ).toHaveAttribute("aria-disabled", "true");
-    expect(
-      within(screen.getByTestId("data-table-row-child-limit")).getByRole(
-        "button",
-        { name: /Edit limit/ },
-      ),
-    ).not.toHaveAttribute("aria-disabled");
+      expect(
+        screen.getByTestId("data-table-row-parent-limit"),
+      ).toHaveTextContent("Department");
+      expect(
+        screen.getByTestId("data-table-row-child-limit"),
+      ).toHaveTextContent("Design");
+      expect(
+        screen.getByTestId("data-table-row-grandchild-limit"),
+      ).toHaveTextContent("Research");
+      expect(screen.queryByText("Unknown team")).not.toBeInTheDocument();
+      expect(
+        within(screen.getByTestId("data-table-row-parent-limit")).getByRole(
+          "button",
+          { name: /Edit limit/ },
+        ),
+      ).toHaveAttribute("aria-disabled", "true");
+      expect(
+        within(screen.getByTestId("data-table-row-child-limit")).getByRole(
+          "button",
+          { name: /Edit limit/ },
+        ),
+      ).not.toHaveAttribute("aria-disabled");
 
-    // The same names must remain available when assigning a new child limit,
-    // including when the viewer also has global create permission.
-    render(mockSetCostsAction.mock.calls.at(-1)?.[0]);
-    fireEvent.click(screen.getByRole("button", { name: "Add Limit" }));
-    fireEvent.click(screen.getByRole("combobox", { name: "Limit scope" }));
-    fireEvent.click(screen.getByRole("option", { name: /^Team/ }));
-    fireEvent.click(screen.getByRole("combobox", { name: "" }));
-    expect(screen.getByRole("option", { name: /Design/ })).toBeVisible();
-    expect(screen.getByRole("option", { name: /Research/ })).toBeVisible();
-    expect(
-      screen.queryAllByRole("option", { name: /Department/ }),
-    ).toHaveLength(globalAction === "create" ? 1 : 0);
-  });
+      // The same names must remain available when assigning a new child limit,
+      // including when the viewer also has global create permission.
+      render(mockSetCostsAction.mock.calls.at(-1)?.[0]);
+      fireEvent.click(screen.getByRole("button", { name: "Add Limit" }));
+      fireEvent.click(screen.getByRole("combobox", { name: "Limit scope" }));
+      fireEvent.click(screen.getByRole("option", { name: /^Team/ }));
+      fireEvent.click(screen.getByRole("combobox", { name: "" }));
+      expect(screen.getByRole("option", { name: /Design/ })).toBeVisible();
+      expect(screen.getByRole("option", { name: /Research/ })).toBeVisible();
+      expect(
+        screen.queryAllByRole("option", { name: /Department/ }),
+      ).toHaveLength(globalAction === "create" ? 1 : 0);
+    },
+  );
 
   it("shows a model carried from Costs even when it is absent from the provider catalog", () => {
     mockDataTableSearchParams.mockReturnValue(
@@ -717,71 +717,76 @@ describe("LimitsPage", () => {
     ["requests_per_minute", "Requests"],
     ["tokens", "Tokens"],
     ["tokens_per_minute", "Tokens"],
-  ])("shows a visible kind label for %s even when usage is unavailable", (limitType, label) => {
-    mockUseLimits.mockReturnValue({
-      data: [
-        {
-          ...limitRow({ id: "kind-row", limitValue: 100 }),
-          limitType,
-          throughputUsage: null,
-        },
-      ],
-      isPending: false,
-    });
-    render(<LimitsPage />);
-    const row = screen.getByTestId("data-table-row-kind-row");
-    expect(within(row).getByText(label, { exact: true })).toBeInTheDocument();
-    expect(
-      within(row).getByRole("button", { name: /^Edit limit/ }),
-    ).toBeInTheDocument();
-  });
+  ])(
+    "shows a visible kind label for %s even when usage is unavailable",
+    (limitType, label) => {
+      mockUseLimits.mockReturnValue({
+        data: [
+          {
+            ...limitRow({ id: "kind-row", limitValue: 100 }),
+            limitType,
+            throughputUsage: null,
+          },
+        ],
+        isPending: false,
+      });
+      render(<LimitsPage />);
+      const row = screen.getByTestId("data-table-row-kind-row");
+      expect(within(row).getByText(label, { exact: true })).toBeInTheDocument();
+      expect(
+        within(row).getByRole("button", { name: /^Edit limit/ }),
+      ).toBeInTheDocument();
+    },
+  );
 
-  it.each([
-    "",
-    "all",
-    "unknown-unit",
-  ])("shows every unit for the unfiltered or unknown URL value %s", (units) => {
-    mockDataTableSearchParams.mockReturnValue(new URLSearchParams({ units }));
-    mockUseLimits.mockReturnValue({
-      data: unitFilterRows(),
-      isPending: false,
-    });
-    render(<LimitsPage />);
-    expect(screen.getAllByTestId(/^data-table-row-/)).toHaveLength(32);
-    expect(
-      screen.getByRole("combobox", { name: "Filter by limit kind" }),
-    ).toHaveTextContent("All kinds");
-  });
+  it.each(["", "all", "unknown-unit"])(
+    "shows every unit for the unfiltered or unknown URL value %s",
+    (units) => {
+      mockDataTableSearchParams.mockReturnValue(new URLSearchParams({ units }));
+      mockUseLimits.mockReturnValue({
+        data: unitFilterRows(),
+        isPending: false,
+      });
+      render(<LimitsPage />);
+      expect(screen.getAllByTestId(/^data-table-row-/)).toHaveLength(32);
+      expect(
+        screen.getByRole("combobox", { name: "Filter by limit kind" }),
+      ).toHaveTextContent("All kinds");
+    },
+  );
 
   it.each([
     ["token_cost", "Spend", 10],
     ["requests", "Requests", 11],
     ["tokens", "Tokens", 11],
-  ] as const)("filters %s across every interval including its persisted aliases", (units, label, count) => {
-    mockDataTableSearchParams.mockReturnValue(new URLSearchParams({ units }));
-    mockUseLimits.mockReturnValue({
-      data: unitFilterRows(),
-      isPending: false,
-    });
-    render(<LimitsPage />);
-    const rows = screen.getAllByTestId(/^data-table-row-/);
-    expect(rows).toHaveLength(count);
-    for (const row of rows) {
-      expect(row.getAttribute("data-testid")).toContain(`row-${units}-`);
-    }
-    expect(
-      screen.getByRole("combobox", { name: "Filter by limit kind" }),
-    ).toHaveTextContent(label);
-    if (units === "token_cost") {
+  ] as const)(
+    "filters %s across every interval including its persisted aliases",
+    (units, label, count) => {
+      mockDataTableSearchParams.mockReturnValue(new URLSearchParams({ units }));
+      mockUseLimits.mockReturnValue({
+        data: unitFilterRows(),
+        isPending: false,
+      });
+      render(<LimitsPage />);
+      const rows = screen.getAllByTestId(/^data-table-row-/);
+      expect(rows).toHaveLength(count);
+      for (const row of rows) {
+        expect(row.getAttribute("data-testid")).toContain(`row-${units}-`);
+      }
       expect(
-        screen.getByTestId("data-table-row-token_cost-minute"),
-      ).toHaveTextContent("$0.00 of $100");
-    } else {
-      expect(
-        screen.getByTestId(`data-table-row-${units}-legacy`),
-      ).toHaveTextContent("Usage unavailable");
-    }
-  });
+        screen.getByRole("combobox", { name: "Filter by limit kind" }),
+      ).toHaveTextContent(label);
+      if (units === "token_cost") {
+        expect(
+          screen.getByTestId("data-table-row-token_cost-minute"),
+        ).toHaveTextContent("$0.00 of $100");
+      } else {
+        expect(
+          screen.getByTestId(`data-table-row-${units}-legacy`),
+        ).toHaveTextContent("Usage unavailable");
+      }
+    },
+  );
 
   it("combines units with status, scope and model instead of widening the match", () => {
     const matching = {
@@ -1095,27 +1100,33 @@ describe("LimitsPage", () => {
     ["Calendar week (Mon-Sun)", ["500", "50,000", "50,000,000"]],
     ["Rolling month", ["2,000", "200,000", "200,000,000"]],
     ["Calendar month", ["2,000", "200,000", "200,000,000"]],
-  ] as const)("uses unit-specific examples for %s without prefilling", (interval, examples) => {
-    render(<LimitsPage />);
-    fireEvent.keyDown(screen.getByRole("combobox", { name: "Interval" }), {
-      key: "Enter",
-    });
-    fireEvent.click(screen.getByRole("option", { name: interval }));
-    for (const [index, unit] of ["Spend", "Requests", "Tokens"].entries()) {
-      fireEvent.keyDown(screen.getByRole("combobox", { name: "Limit kind" }), {
+  ] as const)(
+    "uses unit-specific examples for %s without prefilling",
+    (interval, examples) => {
+      render(<LimitsPage />);
+      fireEvent.keyDown(screen.getByRole("combobox", { name: "Interval" }), {
         key: "Enter",
       });
-      fireEvent.click(screen.getByRole("option", { name: unit }));
-      expect(screen.getByLabelText("Limit value")).toHaveAttribute(
-        "placeholder",
-        `e.g. ${examples[index]}`,
-      );
-      expect(screen.getByLabelText("Limit value")).toHaveValue("");
-      expect(
-        screen.getByRole("button", { name: "Create limit" }),
-      ).toBeDisabled();
-    }
-  });
+      fireEvent.click(screen.getByRole("option", { name: interval }));
+      for (const [index, unit] of ["Spend", "Requests", "Tokens"].entries()) {
+        fireEvent.keyDown(
+          screen.getByRole("combobox", { name: "Limit kind" }),
+          {
+            key: "Enter",
+          },
+        );
+        fireEvent.click(screen.getByRole("option", { name: unit }));
+        expect(screen.getByLabelText("Limit value")).toHaveAttribute(
+          "placeholder",
+          `e.g. ${examples[index]}`,
+        );
+        expect(screen.getByLabelText("Limit value")).toHaveValue("");
+        expect(
+          screen.getByRole("button", { name: "Create limit" }),
+        ).toBeDisabled();
+      }
+    },
+  );
 
   it("changes interval examples without replacing an entered amount and clears only on unit change", () => {
     render(<LimitsPage />);
@@ -1182,24 +1193,31 @@ describe("LimitsPage", () => {
     ["Spend", "token_cost", "Per minute", "minute"],
     ["Tokens", "tokens", "Calendar day", "calendar_day"],
     ["Requests", "requests", "Calendar month", "calendar_month"],
-  ])("creates %s limits using their selected interval", (units, limitType, intervalLabel, cleanupInterval) => {
-    render(<LimitsPage />);
-    fireEvent.keyDown(screen.getByRole("combobox", { name: "Limit kind" }), {
-      key: "Enter",
-    });
-    fireEvent.click(screen.getByRole("option", { name: units }));
-    fireEvent.keyDown(screen.getByRole("combobox", { name: "Interval" }), {
-      key: "Enter",
-    });
-    fireEvent.click(screen.getByRole("option", { name: intervalLabel }));
-    fireEvent.change(screen.getByLabelText("Limit value"), {
-      target: { value: "250" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Create limit" }));
-    expect(mockCreateLimit).toHaveBeenCalledWith(
-      expect.objectContaining({ limitType, cleanupInterval, limitValue: 250 }),
-    );
-  });
+  ])(
+    "creates %s limits using their selected interval",
+    (units, limitType, intervalLabel, cleanupInterval) => {
+      render(<LimitsPage />);
+      fireEvent.keyDown(screen.getByRole("combobox", { name: "Limit kind" }), {
+        key: "Enter",
+      });
+      fireEvent.click(screen.getByRole("option", { name: units }));
+      fireEvent.keyDown(screen.getByRole("combobox", { name: "Interval" }), {
+        key: "Enter",
+      });
+      fireEvent.click(screen.getByRole("option", { name: intervalLabel }));
+      fireEvent.change(screen.getByLabelText("Limit value"), {
+        target: { value: "250" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Create limit" }));
+      expect(mockCreateLimit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          limitType,
+          cleanupInterval,
+          limitValue: 250,
+        }),
+      );
+    },
+  );
 
   it("shows 'All models' badge for limits with null model", () => {
     mockUseLimits.mockReturnValue({
@@ -1331,41 +1349,52 @@ describe("LimitsPage", () => {
       "Rolling month",
       "Resets",
     ],
-  ])("formats %s row values and recovery for %s", (limitType, cleanupInterval, used, limitValue, amount, interval, recovery) => {
-    mockUseLimits.mockReturnValue({
-      data: [
-        {
-          ...limitRow({ id: "units-row", limitValue }),
-          limitType,
-          cleanupInterval,
-          throughputUsage: {
-            currentUsage: used,
-            resetsAt: "2026-02-01T00:00:00.000Z",
+  ])(
+    "formats %s row values and recovery for %s",
+    (
+      limitType,
+      cleanupInterval,
+      used,
+      limitValue,
+      amount,
+      interval,
+      recovery,
+    ) => {
+      mockUseLimits.mockReturnValue({
+        data: [
+          {
+            ...limitRow({ id: "units-row", limitValue }),
+            limitType,
+            cleanupInterval,
+            throughputUsage: {
+              currentUsage: used,
+              resetsAt: "2026-02-01T00:00:00.000Z",
+            },
           },
-        },
-      ],
-      isPending: false,
-    });
-    render(<LimitsPage />);
-    const row = screen.getByTestId("data-table-row-units-row");
-    expect(row).toHaveTextContent(amount);
-    expect(row).toHaveTextContent(interval);
-    if (recovery) {
-      expect(row).toHaveTextContent(recovery);
-    } else {
-      expect(
-        within(row).getByText("Per minute", { exact: true }),
-      ).toBeVisible();
-      expect(row).not.toHaveTextContent("Resets");
-    }
-    expect(row).not.toHaveTextContent("Recovers continuously");
-    expect(row).not.toHaveTextContent("tokens/min");
-    expect(row).not.toHaveTextContent("requests/min");
-    expect(within(row).getByRole("progressbar")).toHaveAttribute(
-      "aria-valuenow",
-      String((used / limitValue) * 100),
-    );
-  });
+        ],
+        isPending: false,
+      });
+      render(<LimitsPage />);
+      const row = screen.getByTestId("data-table-row-units-row");
+      expect(row).toHaveTextContent(amount);
+      expect(row).toHaveTextContent(interval);
+      if (recovery) {
+        expect(row).toHaveTextContent(recovery);
+      } else {
+        expect(
+          within(row).getByText("Per minute", { exact: true }),
+        ).toBeVisible();
+        expect(row).not.toHaveTextContent("Resets");
+      }
+      expect(row).not.toHaveTextContent("Recovers continuously");
+      expect(row).not.toHaveTextContent("tokens/min");
+      expect(row).not.toHaveTextContent("requests/min");
+      expect(within(row).getByRole("progressbar")).toHaveAttribute(
+        "aria-valuenow",
+        String((used / limitValue) * 100),
+      );
+    },
+  );
 
   it("does not display unavailable token usage as zero or an empty progress bar", () => {
     mockUseLimits.mockReturnValue({

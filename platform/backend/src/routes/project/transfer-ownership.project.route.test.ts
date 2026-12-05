@@ -68,6 +68,7 @@ describe("POST /api/projects/:id/transfer-ownership", () => {
             ![
               "authorId",
               "userId",
+              "ownerUserId",
               "updatedAt",
               "createdByServiceAccountId",
               "createdBy",

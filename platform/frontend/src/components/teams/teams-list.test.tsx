@@ -2,9 +2,9 @@ import type { archestraApiTypes } from "@archestra/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import {
   useTeam,
   useTeamLabelKeys,
@@ -20,7 +20,7 @@ const { mockSetSettingsAction, queryParamsHolder } = vi.hoisted(() => ({
   queryParamsHolder: { current: new URLSearchParams() },
 }));
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 vi.mock("@/app/settings/layout", () => ({
   useSetSettingsAction: () => mockSetSettingsAction,

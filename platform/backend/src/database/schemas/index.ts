@@ -54,6 +54,7 @@ export { default as a2aRemoteAgentUsersTable } from "./a2a-remote-agent-user";
 export { default as a2aTasksTable } from "./a2a-task";
 export { default as a2aTaskApprovalRequestsTable } from "./a2a-task-approval-request";
 export { default as a2aTaskEventsTable } from "./a2a-task-event";
+export { default as a2aTaskFilesTable } from "./a2a-task-file";
 export { default as accountsTable } from "./account";
 export { default as agentsTable } from "./agent";
 export { default as agentActivationSkillRulesTable } from "./agent-activation-skill-rule";
@@ -119,7 +120,7 @@ export {
   default as connectionSetupsTable,
 } from "./connection-setup";
 export { default as connectorRunsTable } from "./connector-run";
-// biome-ignore lint/style/noRestrictedImports: dual-licensed schema; inert without the feature
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed schema; inert without the feature
 export { default as contentEncryptionStateTable } from "./content-encryption-state.ee";
 export { default as conversationsTable } from "./conversation";
 export { default as conversationAttachmentsTable } from "./conversation-attachment";
@@ -169,10 +170,7 @@ export {
 } from "./jira-chatops-event";
 export { default as jiraChatOpsIdentitiesTable } from "./jira-chatops-identity";
 export { default as jwksTable } from "./jwks";
-export {
-  kbBm25CorpusStatsTable,
-  kbBm25TermStatsTable,
-} from "./kb-bm25-stats";
+export { kbBm25CorpusStatsTable, kbBm25TermStatsTable } from "./kb-bm25-stats";
 export { default as kbChunksTable } from "./kb-chunk";
 export { default as kbConnectorDocumentCountsTable } from "./kb-connector-document-count";
 export { default as kbContainerAclsTable } from "./kb-container-acl";
@@ -204,11 +202,18 @@ export { default as llmProviderApiKeysTable } from "./llm-provider-api-key";
 export { default as llmProviderApiKeyLabelsTable } from "./llm-provider-api-key-label";
 export { default as llmProviderApiKeyModelsTable } from "./llm-provider-api-key-model";
 export {
+  agentUsageRollupDirtyTable,
+  llmSessionHourlyTable,
   llmUsageDailyTable,
   llmUsageHourlyTable,
   llmUsageRollupDirtyTable,
   llmUsageRollupStateTable,
+  mcpToolCallHourlyTable,
 } from "./llm-usage-hourly";
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed schema; inert without the feature
+export { default as logArchiveTable } from "./log-archive.ee";
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed schema; inert without the feature
+export { default as logArchiveLocationsTable } from "./log-archive-location.ee";
 export { default as mcpCatalogLabelsTable } from "./mcp-catalog-label";
 export { default as mcpCatalogSkillsTable } from "./mcp-catalog-skill";
 export { default as mcpCatalogTeamsTable } from "./mcp-catalog-team";
@@ -271,7 +276,12 @@ export { default as projectAppsTable } from "./project-app";
 export { default as projectLabelsTable } from "./project-label";
 export { default as projectPinsTable } from "./project-pin";
 export { default as proxyProviderFilesTable } from "./proxy-provider-file";
+export { default as resourceNameClaimsTable } from "./resource-name-claim";
 export { default as resourcePermissionPoliciesTable } from "./resource-permission-policy";
+export { default as roomsTable } from "./room";
+export { default as roomFilesTable } from "./room-file";
+export { default as roomMembersTable } from "./room-member";
+export { default as roomMessagesTable } from "./room-message";
 export { default as routingBackfillsTable } from "./routing-backfill";
 export { default as routingDecisionsTable } from "./routing-decision";
 export { default as routingHistoryScoresTable } from "./routing-history-score";

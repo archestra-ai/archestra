@@ -6,7 +6,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { handleApiError, throwOnApiError } from "./utils";
+import { handleApiError, throwOnApiError } from "./utils/api";
 
 export const siteNotificationKeys = {
   all: ["site-notification"] as const,

@@ -23,7 +23,7 @@ import { useRuntimeCredentials } from "@/lib/runtime-credentials.query";
 import { GithubRepositorySettings } from "./github-repository-settings";
 
 interface GithubConfigFieldsProps {
-  // biome-ignore lint/suspicious/noExplicitAny: form type is generic across different form schemas
+  // oxlint-disable-next-line typescript/no-explicit-any -- form type is generic across different form schemas
   form: UseFormReturn<any>;
   prefix?: string;
   hideUrl?: boolean;

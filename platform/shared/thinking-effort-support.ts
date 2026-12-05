@@ -5,6 +5,7 @@ import {
   type SupportedProvider,
 } from "./model-constants";
 import { supportsOpenAiThinkingEffort } from "./openai-models";
+import { THINKING_EFFORTS, type ThinkingEffort } from "./thinking-effort";
 
 /**
  * Whether a chosen reasoning depth reaches the provider for this model, and so
@@ -39,9 +40,10 @@ export function supportsThinkingEffort(
     case "anthropic":
       return anthropicSupportsThinkingEffort(modelId);
     default:
-      // Providers that reach the same models through another surface (azure,
-      // github-copilot, …) are deliberately out: each speaks its own
-      // reasoning dialect, and none is wired through the chat route yet.
+      // Azure and GitHub Copilot are answered from the model's level list
+      // instead (see {@link modelSupportsThinkingEffort}): the id alone cannot
+      // decide them. Every other provider has no reasoning dialect wired
+      // through the chat route yet.
       return false;
   }
 }
@@ -66,8 +68,17 @@ export function modelSupportsThinkingEffort(model: {
   provider: string;
   modelId: string;
   supportsReasoningEffort?: boolean | null;
+  supportedReasoningEfforts?: readonly string[] | null;
 }): boolean {
   const { provider, modelId, supportsReasoningEffort } = model;
+  if (isLevelListAnsweredThinkingEffortProvider(provider)) {
+    return (
+      closestAcceptedThinkingEffort(
+        "medium",
+        model.supportedReasoningEfforts,
+      ) !== null
+    );
+  }
   if (isRowAnsweredThinkingEffortProvider(provider)) {
     return supportsReasoningEffort === true;
   }
@@ -119,5 +130,58 @@ const ROW_ANSWERED_THINKING_EFFORT_PROVIDERS = new Set<SupportedProvider>([
 function isRowAnsweredThinkingEffortProvider(provider: string): boolean {
   return ROW_ANSWERED_THINKING_EFFORT_PROVIDERS.has(
     provider as SupportedProvider,
+  );
+}
+
+/**
+ * Providers that open the control only on the levels the model is known to
+ * accept — the `supportedReasoningEfforts` the backend resolves per model —
+ * and whose chat turns send the closest of those levels.
+ *
+ * - `azure`: a deployment is named whatever the operator chose, so the id says
+ *   nothing. The level list comes from the deployment's backing model (an
+ *   OpenAI reasoning model takes `low | medium | high`). Foundry's other
+ *   families each take their own subset — DeepSeek-V4.1-Flash rejects
+ *   `medium` — so a flag that only says "this model reasons" is not enough.
+ * - `github-copilot`: Copilot's catalog publishes `supports.reasoning_effort`
+ *   per model and answers any level it does not list with
+ *   `400 invalid_reasoning_effort`.
+ */
+const LEVEL_LIST_ANSWERED_THINKING_EFFORT_PROVIDERS =
+  new Set<SupportedProvider>(["azure", "github-copilot"]);
+
+export function isLevelListAnsweredThinkingEffortProvider(
+  provider: string,
+): boolean {
+  return LEVEL_LIST_ANSWERED_THINKING_EFFORT_PROVIDERS.has(
+    provider as SupportedProvider,
+  );
+}
+
+/**
+ * The level to send for a chosen depth, given the levels the model accepts:
+ * the chosen one when accepted, otherwise the nearest accepted one (the
+ * shallower on a tie, since it costs less). Null when the model accepts none
+ * of `low | medium | high`, or its levels are unknown.
+ *
+ * Nearest rather than nothing because the composer offers all three depths on
+ * every model it opens for; dropping an unaccepted pick would silently fall
+ * back to the model's default, which may be further from what was asked.
+ */
+export function closestAcceptedThinkingEffort(
+  requested: ThinkingEffort,
+  accepted: readonly string[] | null | undefined,
+): ThinkingEffort | null {
+  if (!accepted) return null;
+  const candidates = THINKING_EFFORTS.filter((level) =>
+    accepted.includes(level),
+  );
+  if (candidates.length === 0) return null;
+  const rank = (level: ThinkingEffort) => THINKING_EFFORTS.indexOf(level);
+  return candidates.reduce((best, level) =>
+    Math.abs(rank(level) - rank(requested)) <
+    Math.abs(rank(best) - rank(requested))
+      ? level
+      : best,
   );
 }

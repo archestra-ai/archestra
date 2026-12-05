@@ -1,10 +1,10 @@
 "use client";
 
 import { ArrowUpRight, Plus } from "lucide-react";
-import Link from "next/link";
 import { useState } from "react";
 import { runHref } from "@/app/projects/[id]/schedules/[triggerId]/run-row.utils";
 import { ButtonWithTooltip } from "@/components/button-with-tooltip";
+import Link from "@/components/link";
 import { QueryLoadError } from "@/components/query-load-error";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -18,6 +18,8 @@ import {
 import { formatCronSchedule } from "@/lib/utils/format-cron";
 import { AgentScheduleCreateDialog } from "./agent-schedule-create-dialog";
 import {
+  isManualSchedule,
+  MANUAL_SCHEDULE_DESCRIPTION,
   nextScheduleDate,
   nextScheduleTime,
   scheduleDateTime,
@@ -196,14 +198,12 @@ function AgentScheduleRow({ schedule }: { schedule: ScheduleTrigger }) {
             <span>Without a project</span>
           )}
           <span aria-hidden>·</span>
-          <span title={schedule.timezone}>
-            {formatCronSchedule(schedule.cronExpression)}
-          </span>
-          {!schedule.enabled && (
-            <>
-              <span aria-hidden>·</span>
-              <span>Paused</span>
-            </>
+          {isManualSchedule(schedule) ? (
+            <span>{MANUAL_SCHEDULE_DESCRIPTION}</span>
+          ) : (
+            <span title={schedule.timezone}>
+              {formatCronSchedule(schedule.cronExpression)}
+            </span>
           )}
           <span aria-hidden>·</span>
           <LatestScheduleExecution schedule={schedule} />

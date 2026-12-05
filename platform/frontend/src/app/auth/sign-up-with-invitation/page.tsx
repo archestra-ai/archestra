@@ -3,7 +3,6 @@
 import { AUTO_PROVISIONED_INVITATION_STATUS } from "@archestra/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { Eye, EyeOff } from "lucide-react";
-import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { ErrorBoundary } from "@/app/_parts/error-boundary";
@@ -18,6 +17,7 @@ import { authQueryKeys } from "@/lib/auth/auth.query";
 import { useInvitationCheck } from "@/lib/auth/invitation.query";
 import { authClient } from "@/lib/clients/auth/auth-client";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 
 type AuthClientError = {
   message?: string;

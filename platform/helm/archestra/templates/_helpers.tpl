@@ -1454,8 +1454,7 @@ shared mounts.
   (dict "name" "writable-tmp" "mountPath" "/tmp")
   (dict "name" "writable-run" "mountPath" "/run/archestra")
   (dict "name" "writable-data" "mountPath" "/app/data")
-  (dict "name" "writable-home" "mountPath" "/home/archestra")
-  (dict "name" "writable-next-cache" "mountPath" "/app/frontend/.next/cache") }}
+  (dict "name" "writable-home" "mountPath" "/home/archestra") }}
 {{- if not (has $dir.mountPath $normalized) }}
 {{- $dirs = append $dirs $dir }}
 {{- end }}
@@ -1548,7 +1547,7 @@ are covered by the pre-upgrade migration Job.
     - -c
     - |
       HOST={{ include "archestra-platform.fullname" . | quote }}
-      PORT=9000
+      PORT=3000
       echo "Waiting for migrations (platform web server at ${HOST}:${PORT})..."
       max_attempts={{ .Values.archestra.initContainers.waitForMigrations.timeoutSeconds | default 600 }}
       attempt=0
@@ -1810,6 +1809,19 @@ it treats empty collections as unset and would restore global constraints.
 {{- end -}}
 {{- end -}}
 {{- $unknown -}}
+{{- end -}}
+
+{{/*
+A GKE BackendConfig's connection draining timeout: an explicit
+drainingTimeoutSec (0 turns draining off), else the pods' request drain.
+*/}}
+{{- define "archestra-platform.gkeDrainingTimeoutSec" -}}
+{{- $draining := (.config.connectionDraining | default dict) -}}
+{{- if and (hasKey $draining "drainingTimeoutSec") (ne (toString $draining.drainingTimeoutSec) "<nil>") -}}
+{{- int $draining.drainingTimeoutSec -}}
+{{- else -}}
+{{- int (include "archestra-platform.shutdownDrain" .root) -}}
+{{- end -}}
 {{- end -}}
 
 {{- define "archestra-platform.shutdownPodGrace" -}}

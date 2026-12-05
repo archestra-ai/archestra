@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, isNotNull, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 import { lockGuardrailsPolicy } from "@/models/guardrails-policy";
 import type { AppaGithubSource } from "@/types/openappa-github-sync";

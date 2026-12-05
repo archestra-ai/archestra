@@ -665,32 +665,34 @@ for (const provider of [
     }
 
     if (provider === "gemini") {
-      test.for([
-        "added",
-        "duplicate",
-      ] as const)("discards unreleased calls when policy mapping fails (%s)", async (batch) => {
-        mode = "tool-stream";
-        invalidPolicyBatch = batch;
-        const response = await post(new AbortController().signal);
-        if (!upstreamResponse) throw new Error("Upstream request missing");
-        finish(upstreamResponse);
-        const delivered = await response.text();
-        expect(delivered).not.toContain("functionCall");
-        expect(delivered).not.toContain("held-call");
-        await vi.waitFor(async () => {
-          const rows =
-            await InteractionModel.getAllInteractionsForProfile(agentId);
-          expect(rows).toHaveLength(1);
-          expect(JSON.stringify(rows[0].response)).not.toContain("held-call");
-          expect(JSON.stringify(rows[0].response)).not.toContain("lookup");
-          expect(rows[0].inputTokens).toBe(12);
-          expect(rows[0].outputTokens).toBe(40);
-          const receipts = await InteractionBillingModel.findMany([rows[0].id]);
-          expect(receipts).toHaveLength(1);
-          expect(receipts[0].usage.issues).not.toContain("partial_stream");
-        });
-        expect(failures).toBe(1);
-      });
+      test.for(["added", "duplicate"] as const)(
+        "discards unreleased calls when policy mapping fails (%s)",
+        async (batch) => {
+          mode = "tool-stream";
+          invalidPolicyBatch = batch;
+          const response = await post(new AbortController().signal);
+          if (!upstreamResponse) throw new Error("Upstream request missing");
+          finish(upstreamResponse);
+          const delivered = await response.text();
+          expect(delivered).not.toContain("functionCall");
+          expect(delivered).not.toContain("held-call");
+          await vi.waitFor(async () => {
+            const rows =
+              await InteractionModel.getAllInteractionsForProfile(agentId);
+            expect(rows).toHaveLength(1);
+            expect(JSON.stringify(rows[0].response)).not.toContain("held-call");
+            expect(JSON.stringify(rows[0].response)).not.toContain("lookup");
+            expect(rows[0].inputTokens).toBe(12);
+            expect(rows[0].outputTokens).toBe(40);
+            const receipts = await InteractionBillingModel.findMany([
+              rows[0].id,
+            ]);
+            expect(receipts).toHaveLength(1);
+            expect(receipts[0].usage.issues).not.toContain("partial_stream");
+          });
+          expect(failures).toBe(1);
+        },
+      );
     }
 
     test("preserves final usage when the client disconnects during proxy finalization", async () => {

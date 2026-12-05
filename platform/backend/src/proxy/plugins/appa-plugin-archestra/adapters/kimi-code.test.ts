@@ -74,16 +74,14 @@ describe("Kimi Code session identity", () => {
     expect(identity(undefined)).toBeUndefined();
   });
 
-  test.each([
-    "",
-    "x".repeat(513),
-    "session\u0000one",
-    42,
-  ])("refuses a malformed session id: %j", (value) => {
-    expect(() => identity({ prompt_cache_key: value })).toThrow(
-      "Kimi Code session id",
-    );
-  });
+  test.each(["", "x".repeat(513), "session\u0000one", 42])(
+    "refuses a malformed session id: %j",
+    (value) => {
+      expect(() => identity({ prompt_cache_key: value })).toThrow(
+        "Kimi Code session id",
+      );
+    },
+  );
 });
 
 describe("Kimi Code tool identity", () => {

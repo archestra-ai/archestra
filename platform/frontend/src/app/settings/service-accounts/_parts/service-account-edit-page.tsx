@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef } from "react";
 import { useForm } from "react-hook-form";
 import {
@@ -23,6 +22,7 @@ import {
 } from "@/components/unsaved-changes-guard";
 import { WizardFooter } from "@/components/wizard-footer";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import { useRouter } from "@/lib/navigation";
 import {
   useServiceAccount,
   useUpdateServiceAccount,
@@ -88,6 +88,9 @@ export function ServiceAccountEditPage({
       backLink: (
         <PageBackLink href={detailHref}>Back to service account</PageBackLink>
       ),
+      breadcrumb: account
+        ? [{ label: account.name, href: detailHref }, { label: "Edit" }]
+        : undefined,
     });
     return () => setPageHeader(null);
   }, [setPageHeader, account, detailHref]);

@@ -37,6 +37,7 @@ import {
 } from "@/models";
 import AgentRuntimeTemplateModel from "@/models/agent-runtime-template";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
+import { initializeObservabilityMetrics } from "@/observability";
 import { getAgentActivationSkills } from "@/services/agent-activation-skills";
 import {
   agentNetworkRuntimeChanged,
@@ -50,6 +51,7 @@ import {
   assertAgentRuntimeModelCompatibility,
   assertAgentRuntimeTiersExist,
   assertCanBindRuntimeCredentials,
+  assertCanEmailOrganizationCredentials,
   requireAgentRuntimePermission,
 } from "@/services/agent-runtime/agent-config-validation";
 import {
@@ -94,6 +96,7 @@ import {
   successResult,
   type ToolAssignmentInput,
 } from "./helpers";
+import { NO_CALLER_MESSAGE } from "./service-call";
 import type { ArchestraContext } from "./types";
 
 // === Shared schemas ===
@@ -382,6 +385,14 @@ function buildEditLink(agentType: "agent" | "mcp_gateway", id: string): string {
   return `${config.frontendBaseUrl}${EDIT_PATH_BUILDERS[agentType](id)}`;
 }
 
+/** The edit-tool arguments a built-in agent accepts, as PUT /api/agents/:id. */
+const BUILT_IN_AGENT_EDITABLE_ARGS = new Set([
+  "id",
+  "systemPrompt",
+  "llmApiKeyId",
+  "modelId",
+]);
+
 export async function handleCreateResource<
   TArgs extends {
     name: string;
@@ -424,6 +435,11 @@ export async function handleCreateResource<
   );
 
   try {
+    // The checks below read the caller's permissions; a credential with no
+    // user would skip them, so it is refused, as the routes refuse it.
+    if (!context.userId || !context.organizationId) {
+      return errorResult(NO_CALLER_MESSAGE);
+    }
     const labels = args.labels ? deduplicateLabels(args.labels) : undefined;
 
     if (!args.name || args.name.trim() === "") {
@@ -450,7 +466,12 @@ export async function handleCreateResource<
       existing: null,
     });
 
+    // Initial grants are checked against the id the agent is created with.
+    const resourceId = crypto.randomUUID();
     const createParams: Parameters<typeof AgentModel.create>[0] = {
+      id: resourceId,
+      // Without it the model falls back to the first organization.
+      organizationId: context.organizationId,
       name: args.name,
       // The retired visibility column is NOT NULL; nothing reads it. Who can
       // reach the agent is its initial grants alone.
@@ -544,7 +565,7 @@ export async function handleCreateResource<
         resource: targetAgentType === "mcp_gateway" ? "mcpGateway" : "agent",
         grants: args.initialGrants,
         target: {
-          id: crypto.randomUUID(),
+          id: resourceId,
           name: args.name,
           authorId: context.userId,
         },
@@ -554,6 +575,8 @@ export async function handleCreateResource<
     const created = await AgentModel.create(createParams, context.userId, {
       initialPermissionGrants: args.initialGrants ?? [],
     });
+    // As on POST /api/agents: new label keys reach metrics only on re-init.
+    await initializeObservabilityMetrics();
     if (created.networkPolicy) {
       syncAgentNetworkRuntimes({
         agentId: created.id,
@@ -563,12 +586,22 @@ export async function handleCreateResource<
 
     const toolAssignmentResults =
       targetAgentType === "agent" && (args.toolAssignments?.length ?? 0) > 0
-        ? await assignToolAssignments(created.id, args.toolAssignments ?? [])
+        ? await assignToolAssignments({
+            agentId: created.id,
+            assignments: args.toolAssignments ?? [],
+            userId: context.userId,
+            organizationId: context.organizationId,
+          })
         : [];
     const subAgentResults =
       (targetAgentType === "agent" || targetAgentType === "mcp_gateway") &&
       (args.subAgentIds?.length ?? 0) > 0
-        ? await assignSubAgentDelegations(created.id, args.subAgentIds ?? [])
+        ? await assignSubAgentDelegations({
+            agentId: created.id,
+            subAgentIds: args.subAgentIds ?? [],
+            userId: context.userId,
+            organizationId: context.organizationId,
+          })
         : [];
 
     const editLink = buildEditLink(targetAgentType, created.id);
@@ -585,7 +618,7 @@ export async function handleCreateResource<
     ];
     formatAssignmentSummary(lines, subAgentResults, toolAssignmentResults);
 
-    return successResult(lines.join("\n"));
+    return structuredSuccessResult({ id: created.id }, lines.join("\n"));
   } catch (error) {
     if (error instanceof ApiError) return errorResult(error.message);
     return catchError(error, `creating ${toolLabel}`);
@@ -613,6 +646,11 @@ export async function handleGetResource<
   );
 
   try {
+    // The checks below read the caller's permissions; a credential with no
+    // user would skip them, so it is refused, as the routes refuse it.
+    if (!context.userId || !context.organizationId) {
+      return errorResult(NO_CALLER_MESSAGE);
+    }
     if (!args.id && !args.name) {
       return errorResult("either id or name parameter is required");
     }
@@ -714,24 +752,37 @@ export async function handleGetResource<
       return errorResult(`${getLabel} not found.${steer}`);
     }
 
+    // Read access is checked on the record's own type before anything about it
+    // is revealed: an unreadable record, or one of a type these tools do not
+    // read, is reported as not found.
+    if (record.agentType === "llm_proxy") {
+      return errorResult(`${getLabel} not found.`);
+    }
+    if (context.userId && context.organizationId) {
+      try {
+        // SPDX-SnippetBegin
+        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+        await ResourcePermissions.require({
+          organizationId: context.organizationId,
+          userId: context.userId,
+          resource: record.agentType === "agent" ? "agent" : "mcpGateway",
+          scope: record.id,
+          action: "read",
+        });
+        // SPDX-SnippetEnd
+      } catch (error) {
+        if (error instanceof ApiError) {
+          return errorResult(`${getLabel} not found.`);
+        }
+        throw error;
+      }
+    }
+
     if (record.agentType !== expectedType) {
       return errorResult(
         `The requested entity is a ${record.agentType}, not a ${expectedType}.`,
       );
-    }
-
-    if (context.userId && context.organizationId) {
-      // SPDX-SnippetBegin
-      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-      await ResourcePermissions.require({
-        organizationId: context.organizationId,
-        userId: context.userId,
-        resource: expectedType === "agent" ? "agent" : "mcpGateway",
-        scope: record.id,
-        action: "read",
-      });
-      // SPDX-SnippetEnd
     }
     const canReadSkills =
       expectedType === "agent" && context.organizationId && context.userId
@@ -817,16 +868,46 @@ export async function handleEditResource<
   );
 
   try {
+    // The checks below read the caller's permissions; a credential with no
+    // user would skip them, so it is refused, as the routes refuse it.
     if (!context.userId || !context.organizationId) {
-      return errorResult("user/organization context not available.");
+      return errorResult(NO_CALLER_MESSAGE);
     }
 
-    const existingAgent = await AgentModel.findById(args.id);
+    // As on PUT /api/agents/:id: looked up as the caller, fenced to the
+    // caller's organization, and refused as not found when the caller cannot
+    // read it, so a refused edit never reveals the agent or its type.
+    const existingAgent = await AgentModel.findById(
+      args.id,
+      context.userId,
+      true,
+    );
     if (
       !existingAgent ||
       existingAgent.organizationId !== context.organizationId
     ) {
       return errorResult(`${toolLabel} not found.`);
+    }
+
+    const checker = await getAgentTypePermissionChecker({
+      userId: context.userId,
+      organizationId: context.organizationId,
+    });
+    try {
+      checker.require(existingAgent.agentType, {
+        action: "update",
+        scope: existingAgent.id,
+      });
+    } catch (error) {
+      try {
+        checker.require(existingAgent.agentType, {
+          action: "read",
+          scope: existingAgent.id,
+        });
+      } catch {
+        return errorResult(`${toolLabel} not found.`);
+      }
+      throw error;
     }
 
     if (existingAgent.agentType !== expectedType) {
@@ -835,14 +916,20 @@ export async function handleEditResource<
       );
     }
 
-    const checker = await getAgentTypePermissionChecker({
-      userId: context.userId,
-      organizationId: context.organizationId,
-    });
-    checker.require(existingAgent.agentType, {
-      action: "update",
-      scope: existingAgent.id,
-    });
+    // As on the route, a built-in agent takes only its prompt and model.
+    if (existingAgent.builtInAgentConfig) {
+      const notEditable = Object.entries(args)
+        .filter(
+          ([field, value]) =>
+            value !== undefined && !BUILT_IN_AGENT_EDITABLE_ARGS.has(field),
+        )
+        .map(([field]) => field);
+      if (notEditable.length > 0) {
+        return errorResult(
+          `Built-in agents only accept changes to ${[...BUILT_IN_AGENT_EDITABLE_ARGS].filter((field) => field !== "id").join(", ")}. Not editable here: ${notEditable.join(", ")}.`,
+        );
+      }
+    }
 
     // Who can reach the record is not editable here: access lives in its
     // permission policy, which the resource permissions API writes on its own.
@@ -928,6 +1015,10 @@ export async function handleEditResource<
     if (!updated) {
       return errorResult(`failed to update ${toolLabel}.`);
     }
+    // As on PUT /api/agents/:id: only labels can bring a new metric label key.
+    if (args.labels !== undefined) {
+      await initializeObservabilityMetrics();
+    }
     // A Slack bot of this agent follows its name and icon (best effort).
     void slackAppFactory.syncAgentIdentity(args.id);
     if (agentNetworkRuntimeChanged({ before: existingAgent, after: updated })) {
@@ -940,12 +1031,22 @@ export async function handleEditResource<
 
     const toolAssignmentResults =
       expectedType === "agent" && (args.toolAssignments?.length ?? 0) > 0
-        ? await assignToolAssignments(args.id, args.toolAssignments ?? [])
+        ? await assignToolAssignments({
+            agentId: args.id,
+            assignments: args.toolAssignments ?? [],
+            userId: context.userId,
+            organizationId: context.organizationId,
+          })
         : [];
     const subAgentResults =
       (expectedType === "agent" || expectedType === "mcp_gateway") &&
       (args.subAgentIds?.length ?? 0) > 0
-        ? await assignSubAgentDelegations(args.id, args.subAgentIds ?? [])
+        ? await assignSubAgentDelegations({
+            agentId: args.id,
+            subAgentIds: args.subAgentIds ?? [],
+            userId: context.userId,
+            organizationId: context.organizationId,
+          })
         : [];
 
     const editLink = buildEditLink(expectedType, updated.id);
@@ -1040,7 +1141,15 @@ async function resolveRuntimeAndModelForWrite(params: {
   runtimeInput: AgentRuntimeToolInput | null | undefined;
   llmApiKeyId: string | null | undefined;
   modelId: string | null | undefined;
-  existing: Pick<Agent, AgentModelField | "modelPoolId"> | null;
+  existing: Pick<
+    Agent,
+    | AgentModelField
+    | "modelPoolId"
+    | "builtInAgentConfig"
+    | "incomingEmailEnabled"
+    | "incomingEmailSecurityMode"
+    | "incomingEmailAllowedDomain"
+  > | null;
 }): Promise<Partial<Pick<Agent, AgentModelField | AgentAccountField>>> {
   const { context, runtimeInput, existing } = params;
   if (
@@ -1091,6 +1200,12 @@ async function resolveRuntimeAndModelForWrite(params: {
     previous: existing?.runtime,
     next: runtime,
   });
+  await assertCanEmailOrganizationCredentials({
+    organizationId: context.organizationId,
+    userId: context.userId,
+    previous: existing,
+    change: { runtime },
+  });
 
   // The same account an agent saved through the REST routes ends with: a
   // picked model leaves an auto router and a pool, as an Agent Runtime agent
@@ -1103,6 +1218,7 @@ async function resolveRuntimeAndModelForWrite(params: {
     userId: context.userId,
     previous: existing,
     runtime,
+    builtIn: existing?.builtInAgentConfig != null,
     account,
   });
   const { llmApiKeyId, modelId } = account;
@@ -1245,65 +1361,52 @@ async function resolveAgentRuntimeToolInput(params: {
   return AgentRuntimeSchema.parse({ ...started, ...own, ...overrides });
 }
 
+/**
+ * As PUT /api/agents/:id: each knowledge base and connector must be in the
+ * caller's organization and readable by the caller.
+ */
 async function validateKnowledgeAssignments(params: {
-  userId?: string;
-  organizationId?: string;
+  userId: string;
+  organizationId: string;
   knowledgeBaseIds?: string[];
   connectorIds?: string[];
 }) {
-  const { organizationId, knowledgeBaseIds, connectorIds } = params;
+  const { userId, organizationId, knowledgeBaseIds, connectorIds } = params;
+  if (!knowledgeBaseIds?.length && !connectorIds?.length) return;
+  const access =
+    await knowledgeSourceAccessControlService.buildAccessControlContext({
+      userId,
+      organizationId,
+    });
 
-  if (!organizationId) {
-    throw new Error(
-      "organization context not available for knowledge validation",
-    );
-  }
-
-  if (knowledgeBaseIds) {
-    const access = params.userId
-      ? await knowledgeSourceAccessControlService.buildAccessControlContext({
-          userId: params.userId,
-          organizationId,
-        })
-      : null;
-    for (const kbId of knowledgeBaseIds) {
-      const knowledgeBase = await KnowledgeBaseModel.findById(kbId);
-      if (
-        !knowledgeBase ||
-        knowledgeBase.organizationId !== organizationId ||
-        !(access
-          ? knowledgeSourceAccessControlService.canAccessKnowledgeBase(
-              access,
-              knowledgeBase,
-            )
-          : (
-              await knowledgeSourceAccessControlService.filterPublishedToOrganization(
-                {
-                  organizationId,
-                  resource: "knowledgeBase",
-                  sources: [knowledgeBase],
-                  action: "read",
-                },
-              )
-            ).length > 0)
-      ) {
-        throw createValidationError(
-          ["knowledgeBaseIds"],
-          `Knowledge base not found for this organization: ${kbId}`,
-        );
-      }
+  for (const kbId of knowledgeBaseIds ?? []) {
+    const knowledgeBase = await KnowledgeBaseModel.findById(kbId);
+    if (
+      !knowledgeBase ||
+      knowledgeBase.organizationId !== organizationId ||
+      !knowledgeSourceAccessControlService.canAccessKnowledgeBase(
+        access,
+        knowledgeBase,
+      )
+    ) {
+      throw createValidationError(
+        ["knowledgeBaseIds"],
+        `Knowledge base not found for this organization: ${kbId}`,
+      );
     }
   }
 
-  if (connectorIds) {
-    for (const connectorId of connectorIds) {
-      const connector = await KnowledgeBaseConnectorModel.findById(connectorId);
-      if (!connector || connector.organizationId !== organizationId) {
-        throw createValidationError(
-          ["connectorIds"],
-          `Knowledge connector not found for this organization: ${connectorId}`,
-        );
-      }
+  for (const connectorId of connectorIds ?? []) {
+    const connector = await KnowledgeBaseConnectorModel.findById(connectorId);
+    if (
+      !connector ||
+      connector.organizationId !== organizationId ||
+      !knowledgeSourceAccessControlService.canAccessConnector(access, connector)
+    ) {
+      throw createValidationError(
+        ["connectorIds"],
+        `Knowledge connector not found for this organization: ${connectorId}`,
+      );
     }
   }
 }

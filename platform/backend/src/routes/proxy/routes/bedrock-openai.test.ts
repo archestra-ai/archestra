@@ -124,6 +124,15 @@ describe("/v1/bedrock/openai/chat/completions — non-streaming", () => {
     makeMember,
     makeUser,
   }) => {
+    const novaModelId = "us.amazon.nova-2-lite-v1:0";
+    await ModelModel.create({
+      externalId: `bedrock/${novaModelId}`,
+      provider: "bedrock",
+      modelId: novaModelId,
+      inputModalities: ["text"],
+      outputModalities: ["text"],
+    });
+
     const captured: Record<string, unknown>[] = [];
     vi.spyOn(bedrockAdapterFactory, "createClient").mockImplementation(
       () =>
@@ -168,7 +177,7 @@ describe("/v1/bedrock/openai/chat/completions — non-streaming", () => {
       url: `/v1/bedrock/openai/${agent.id}/chat/completions`,
       headers: { ...HEADERS, "x-archestra-virtual-key": passthroughKey },
       payload: {
-        model: "us.amazon.nova-2-lite-v1:0",
+        model: novaModelId,
         reasoning_effort: "medium",
         messages: [
           { role: "system", content: "be brief" },
@@ -182,7 +191,7 @@ describe("/v1/bedrock/openai/chat/completions — non-streaming", () => {
 
     // OpenAI-shape response
     expect(body.object).toBe("chat.completion");
-    expect(body.model).toBe("us.amazon.nova-2-lite-v1:0");
+    expect(body.model).toBe(novaModelId);
     expect(body.choices).toHaveLength(1);
     expect(body.choices[0].finish_reason).toBe("stop");
     expect(body.choices[0].message.role).toBe("assistant");
@@ -196,7 +205,7 @@ describe("/v1/bedrock/openai/chat/completions — non-streaming", () => {
 
     // Bedrock client was called with a Converse-shape body (translation happened)
     expect(captured).toHaveLength(1);
-    expect(captured[0].modelId).toBe("us.amazon.nova-2-lite-v1:0");
+    expect(captured[0].modelId).toBe(novaModelId);
     expect(captured[0].additionalModelRequestFields).toEqual({
       reasoningConfig: { type: "enabled", maxReasoningEffort: "medium" },
     });
@@ -523,24 +532,24 @@ describe("/v1/bedrock/openai/chat/completions — streaming", () => {
     const events = parseSseChunks(response.body);
 
     // First chunk: role delta
-    // biome-ignore lint/suspicious/noExplicitAny: inspection
+    // oxlint-disable-next-line typescript/no-explicit-any -- inspection
     expect((events[0] as any).choices[0].delta).toEqual({ role: "assistant" });
 
     // content deltas (two of them)
     const contents = events
-      // biome-ignore lint/suspicious/noExplicitAny: inspection
+      // oxlint-disable-next-line typescript/no-explicit-any -- inspection
       .filter((e: any) => e?.choices?.[0]?.delta?.content)
-      // biome-ignore lint/suspicious/noExplicitAny: inspection
+      // oxlint-disable-next-line typescript/no-explicit-any -- inspection
       .map((e: any) => e.choices[0].delta.content);
     expect(contents).toEqual(["Hello", " world"]);
 
     // last real chunk carries finish_reason
     const finishIdx = events.findIndex(
-      // biome-ignore lint/suspicious/noExplicitAny: inspection
+      // oxlint-disable-next-line typescript/no-explicit-any -- inspection
       (e: any) => e?.choices?.[0]?.finish_reason != null,
     );
     expect(finishIdx).toBeGreaterThanOrEqual(0);
-    // biome-ignore lint/suspicious/noExplicitAny: inspection
+    // oxlint-disable-next-line typescript/no-explicit-any -- inspection
     expect((events[finishIdx] as any).choices[0].finish_reason).toBe("stop");
 
     // Terminator
@@ -619,12 +628,12 @@ describe("/v1/bedrock/openai/chat/completions — streaming", () => {
 
     // tool-call opening: has id, name, empty args
     const open = events.find(
-      // biome-ignore lint/suspicious/noExplicitAny: inspection
+      // oxlint-disable-next-line typescript/no-explicit-any -- inspection
       (e: any) =>
         e?.choices?.[0]?.delta?.tool_calls?.[0]?.function?.name === "do_thing",
     );
     expect(open).toBeDefined();
-    // biome-ignore lint/suspicious/noExplicitAny: inspection
+    // oxlint-disable-next-line typescript/no-explicit-any -- inspection
     expect((open as any).choices[0].delta.tool_calls[0]).toMatchObject({
       index: 0,
       id: "t_1",
@@ -634,12 +643,12 @@ describe("/v1/bedrock/openai/chat/completions — streaming", () => {
 
     // arg delta carries partial JSON
     const argsDelta = events.find(
-      // biome-ignore lint/suspicious/noExplicitAny: inspection
+      // oxlint-disable-next-line typescript/no-explicit-any -- inspection
       (e: any) =>
         e?.choices?.[0]?.delta?.tool_calls?.[0]?.function?.arguments?.length >
         0,
     );
-    // biome-ignore lint/suspicious/noExplicitAny: inspection
+    // oxlint-disable-next-line typescript/no-explicit-any -- inspection
     expect((argsDelta as any).choices[0].delta.tool_calls[0]).toMatchObject({
       index: 0,
       function: { arguments: '{"a":1}' },
@@ -647,10 +656,10 @@ describe("/v1/bedrock/openai/chat/completions — streaming", () => {
 
     // finish_reason tool_calls
     const finish = events.find(
-      // biome-ignore lint/suspicious/noExplicitAny: inspection
+      // oxlint-disable-next-line typescript/no-explicit-any -- inspection
       (e: any) => e?.choices?.[0]?.finish_reason != null,
     );
-    // biome-ignore lint/suspicious/noExplicitAny: inspection
+    // oxlint-disable-next-line typescript/no-explicit-any -- inspection
     expect((finish as any).choices[0].finish_reason).toBe("tool_calls");
 
     expect(events[events.length - 1]).toBe("[DONE]");

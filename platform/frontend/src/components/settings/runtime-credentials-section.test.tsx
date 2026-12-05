@@ -1,10 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useSyncExternalStore } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { RuntimeCredentialsSection } from "./runtime-credentials-section";
 
 global.ResizeObserver = class {
@@ -43,7 +43,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/app/settings/layout", () => ({
   useSetSettingsAction: () => mocks.setActionButton,
 }));
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 vi.mock("@/components/agent-icon-picker", () => ({
   AgentIconPicker: () => <button type="button">Choose icon</button>,

@@ -11,7 +11,7 @@
  */
 import { vi } from "vitest";
 
-// biome-ignore lint/suspicious/noExplicitAny: intentionally shapeless test double
+// oxlint-disable-next-line typescript/no-explicit-any -- intentionally shapeless test double
 function mockNode(): any {
   const fn = vi.fn();
   const children = new Map<string | symbol, unknown>();

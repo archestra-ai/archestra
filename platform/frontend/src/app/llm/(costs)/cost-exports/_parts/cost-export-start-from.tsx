@@ -71,9 +71,9 @@ export function CostExportStartFrom({
   const start =
     mode === "date" ? sinceDate : mode === "all" ? firstUsage : null;
   const startMs = start?.getTime() ?? null;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: report on a new start only.
   useEffect(() => {
     onChange(startMs === null ? null : new Date(startMs));
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- report on a new start only.
   }, [startMs]);
 
   const pickSince = (date: Date, preset: string | null = null) => {

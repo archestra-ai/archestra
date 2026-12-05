@@ -51,6 +51,34 @@ test("strips third-party maps and declarations, keeps the server's own maps and 
   );
 });
 
+test("removes optional peer React when no production dependency reaches it", () => {
+  const root = deployTree({ reactIsProductionDependency: false });
+  assert.equal(prune(root).status, 0);
+  assert.equal(existsSync(path.join(root, "node_modules/.pnpm/react@19")), false);
+});
+
+test("removes third-party tests, docs and Markdown, keeps licences, referenced folders and workspace packages", () => {
+  const root = deployTree();
+  const store = path.join(root, "node_modules/.pnpm");
+  const auth = path.join(store, "better-auth@1/node_modules/better-auth");
+  const reader = path.join(store, "reader@1/node_modules/reader");
+  const shared = path.join(store, "@archestra+shared@file/node_modules/@archestra/shared");
+  assert.equal(prune(root).status, 0);
+
+  for (const gone of ["test/a.test.js", "docs/guide.md", "README.md", "lib/NOTES.md"]) {
+    assert.equal(existsSync(path.join(auth, gone)), false, gone);
+  }
+  for (const kept of ["LICENSE.md", "lib/test/helper.js", "index.js"]) {
+    assert.ok(existsSync(path.join(auth, kept)), kept);
+  }
+  // reader's code opens a file in its own test folder
+  assert.ok(existsSync(path.join(reader, "test/data/sample.pdf")));
+  assert.equal(existsSync(path.join(reader, "examples/demo.js")), false);
+  // workspace packages are left whole
+  assert.ok(existsSync(path.join(shared, "docs/guide.md")));
+  assert.ok(existsSync(path.join(shared, "README.md")));
+});
+
 test("fails without touching the tree when the bundle imports a removed peer", () => {
   const root = deployTree();
   writeFileSync(path.join(root, "dist/chunk.mjs"), 'import { headers } from "next/headers";\n');
@@ -71,7 +99,7 @@ function prune(root) {
  * its optional peers next and vitest; react is shared with a production
  * dependency; phantom is only in pnpm's hoisted directory.
  */
-function deployTree() {
+function deployTree({ reactIsProductionDependency = true } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "prune-deploy-"));
   roots.push(root);
   const store = path.join(root, "node_modules/.pnpm");
@@ -83,6 +111,7 @@ function deployTree() {
       mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
       writeFileSync(path.join(dir, file), "");
     }
+    return dir;
   };
   const link = (fromId, name, toId) => {
     const at = path.join(store, fromId, "node_modules", name);
@@ -90,7 +119,23 @@ function deployTree() {
     symlinkSync(path.join(store, toId, "node_modules", name), at, "dir");
   };
 
-  pkg("better-auth@1", "better-auth", ["index.js", "index.js.map", "index.d.ts"]);
+  pkg("better-auth@1", "better-auth", [
+    "index.js",
+    "index.js.map",
+    "index.d.ts",
+    "README.md",
+    "LICENSE.md",
+    "lib/NOTES.md",
+    "lib/test/helper.js",
+    "test/a.test.js",
+    "docs/guide.md",
+  ]);
+  const reader = pkg("reader@1", "reader", ["test/data/sample.pdf", "examples/demo.js"]);
+  writeFileSync(
+    path.join(reader, "index.js"),
+    'require("fs").readFileSync("./test/data/sample.pdf");\n',
+  );
+  pkg("@archestra+shared@file", "@archestra/shared", ["index.js", "README.md", "docs/guide.md"]);
   pkg("next@16", "next");
   pkg("@next+swc@16", "@next/swc");
   pkg("vitest@4", "vitest");
@@ -115,7 +160,17 @@ function deployTree() {
     path.join(root, "node_modules/better-auth"),
     "dir",
   );
-  symlinkSync(path.join(store, "react@19/node_modules/react"), path.join(root, "node_modules/react"), "dir");
+  for (const [id, name] of [
+    ["reader@1", "reader"],
+    ["@archestra+shared@file", "@archestra/shared"],
+  ]) {
+    const at = path.join(root, "node_modules", name);
+    mkdirSync(path.dirname(at), { recursive: true });
+    symlinkSync(path.join(store, id, "node_modules", name), at, "dir");
+  }
+  if (reactIsProductionDependency) {
+    symlinkSync(path.join(store, "react@19/node_modules/react"), path.join(root, "node_modules/react"), "dir");
+  }
 
   mkdirSync(path.join(root, "dist"));
   writeFileSync(path.join(root, "dist/server.mjs"), 'import "better-auth";\n');

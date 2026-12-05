@@ -1,4 +1,4 @@
-import { ADMIN_ROLE_NAME } from "@archestra/shared";
+import { ADMIN_ROLE_NAME, OWNER_ROLE_NAME } from "@archestra/shared";
 import { and, eq } from "drizzle-orm";
 import db, { schema } from "@/database";
 import {
@@ -169,6 +169,44 @@ describe("handing off a departing member's shared resources", () => {
     expect(agent).not.toBeNull();
     expect(agent?.authorId).not.toBe(colleague.id);
   });
+  test("a member holding a custom role named owner is not an admin to hand shared resources to", async ({
+    makeAccount,
+    makeCustomRole,
+    makeInternalAgent,
+    makeMember,
+    makeOrganization,
+    makeUser,
+  }) => {
+    const organization = await makeOrganization();
+    const colleague = await makeUser();
+    const departing = await makeUser();
+    await makeCustomRole(organization.id, {
+      role: OWNER_ROLE_NAME,
+      name: "Owner",
+      permission: { agent: ["read"] },
+    });
+    await makeMember(colleague.id, organization.id, { role: OWNER_ROLE_NAME });
+    await makeMember(departing.id, organization.id, { role: ADMIN_ROLE_NAME });
+    await makeAccount(departing.id);
+    const sharedAgent = await makeInternalAgent({
+      organizationId: organization.id,
+      authorId: departing.id,
+      access: { users: [colleague.id] },
+    });
+
+    const member = await MemberModel.getByUserId(departing.id, organization.id);
+    await expect(
+      removeMemberTarget({
+        organizationId: organization.id,
+        target: { kind: "member", id: member?.id ?? "" },
+      }),
+    ).resolves.toEqual({ status: "removed" });
+
+    const agent = await AgentModel.findById(sharedAgent.id);
+    expect(agent).not.toBeNull();
+    expect(agent?.authorId).not.toBe(colleague.id);
+  });
+
   test("without a named recipient, the organization's configured new owner receives the shared resources", async ({
     makeAccount,
     makeInternalAgent,

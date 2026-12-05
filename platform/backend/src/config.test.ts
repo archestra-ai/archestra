@@ -60,6 +60,7 @@ import config, {
   // SPDX-SnippetEnd
   parseK8sResourceQuantity,
   parseKeepAliveTimeoutMs,
+  parseListenPorts,
   parseLlmProxyPlugins,
   parseLogContentMode,
   parseLogFormat,
@@ -880,6 +881,78 @@ describe("parseBodyLimit", () => {
   });
 });
 
+describe("parseListenPorts", () => {
+  const unset = {
+    port: undefined,
+    deprecatedApiPort: undefined,
+    internalApiBaseUrl: undefined,
+  };
+
+  test("listens on 3000 alone by default", () => {
+    expect(parseListenPorts(unset)).toEqual({
+      port: 3000,
+      deprecatedPorts: [],
+    });
+  });
+
+  test("ARCHESTRA_PORT chooses the port", () => {
+    expect(parseListenPorts({ ...unset, port: " 8080 " }).port).toBe(8080);
+  });
+
+  test("the deprecated API port is a further port", () => {
+    expect(parseListenPorts({ ...unset, deprecatedApiPort: "9000" })).toEqual({
+      port: 3000,
+      deprecatedPorts: [9000],
+    });
+  });
+
+  // A deployment set up when this URL decided the API's port keeps that port.
+  test("the internal API URL's port is a further port", () => {
+    expect(
+      parseListenPorts({
+        ...unset,
+        internalApiBaseUrl: "http://archestra.default.svc:9000",
+      }).deprecatedPorts,
+    ).toEqual([9000]);
+  });
+
+  test("a port is listened on once, and never besides the main port", () => {
+    expect(
+      parseListenPorts({
+        port: "3000",
+        deprecatedApiPort: "9000",
+        internalApiBaseUrl: "http://127.0.0.1:9000",
+      }).deprecatedPorts,
+    ).toEqual([9000]);
+    expect(
+      parseListenPorts({
+        port: "9000",
+        deprecatedApiPort: "9000",
+        internalApiBaseUrl: "http://127.0.0.1:9000",
+      }),
+    ).toEqual({ port: 9000, deprecatedPorts: [] });
+  });
+
+  test.each(["https://api.example.com", "not a url", ""])(
+    "an internal API URL that names no port (%j) adds none",
+    (url) => {
+      expect(
+        parseListenPorts({ ...unset, internalApiBaseUrl: url }).deprecatedPorts,
+      ).toEqual([]);
+    },
+  );
+
+  test.each([
+    ["ARCHESTRA_PORT", { ...unset, port: "http" }],
+    ["ARCHESTRA_PORT", { ...unset, port: "0" }],
+    ["ARCHESTRA_DEPRECATED_API_PORT", { ...unset, deprecatedApiPort: "70000" }],
+  ])("refuses a %s that is not a port", (name, env) => {
+    expect(() => parseListenPorts(env)).toThrow(
+      `${name} must be a port number`,
+    );
+  });
+});
+
 describe("parseKeepAliveTimeoutMs", () => {
   const DEFAULT_VALUE = 620_000;
 
@@ -899,24 +972,22 @@ describe("parseKeepAliveTimeoutMs", () => {
   });
 
   // Zero cannot express "never close" downstream — Fastify coerces a falsy
-  // keepAliveTimeout back to its own 72s default and the Next.js standalone
-  // server ignores it — so honouring 0 would quietly apply a timeout the
+  // keepAliveTimeout back to its own 72s default — so honouring 0 would
+  // quietly apply a timeout the
   // operator did not ask for. Fall back to the documented default instead.
-  test.each([
-    ["0"],
-    ["-1"],
-    ["-620000"],
-  ])("falls back to the default for non-positive input %s", (value) => {
-    expect(parseKeepAliveTimeoutMs(value, DEFAULT_VALUE)).toBe(DEFAULT_VALUE);
-  });
+  test.each([["0"], ["-1"], ["-620000"]])(
+    "falls back to the default for non-positive input %s",
+    (value) => {
+      expect(parseKeepAliveTimeoutMs(value, DEFAULT_VALUE)).toBe(DEFAULT_VALUE);
+    },
+  );
 
-  test.each([
-    ["abc"],
-    ["null"],
-    ["  "],
-  ])("falls back to the default for unparsable input %s", (value) => {
-    expect(parseKeepAliveTimeoutMs(value, DEFAULT_VALUE)).toBe(DEFAULT_VALUE);
-  });
+  test.each([["abc"], ["null"], ["  "]])(
+    "falls back to the default for unparsable input %s",
+    (value) => {
+      expect(parseKeepAliveTimeoutMs(value, DEFAULT_VALUE)).toBe(DEFAULT_VALUE);
+    },
+  );
 
   // parseInt would stop at the first non-digit and hand back the leading
   // prefix: "620_000" -> 620ms, "620s" -> 620ms, "1.5" -> 1ms. A sub-second
@@ -945,9 +1016,12 @@ describe("parseKeepAliveTimeoutMs", () => {
     // Number("0x1") is 1: a 1ms keep-alive, the exact sub-second window this
     // guard exists to reject, slipping through as a "valid" positive integer.
     ["0x1"],
-  ])("refuses to truncate malformed input %s to a sub-second timeout", (value) => {
-    expect(parseKeepAliveTimeoutMs(value, REJECTED)).toBe(REJECTED);
-  });
+  ])(
+    "refuses to truncate malformed input %s to a sub-second timeout",
+    (value) => {
+      expect(parseKeepAliveTimeoutMs(value, REJECTED)).toBe(REJECTED);
+    },
+  );
 });
 
 describe("getOtelExporterOtlpEndpoint", () => {
@@ -1683,22 +1757,20 @@ describe("Anthropic Vertex AI config", () => {
       enabled: true,
       expectedProject: "test-project",
     },
-  ])("project '$project' enables Vertex AI: $enabled (legacy flag '$legacyEnabled')", async ({
-    project,
-    legacyEnabled,
-    enabled,
-    expectedProject,
-  }) => {
-    vi.stubEnv("ARCHESTRA_ANTHROPIC_VERTEX_AI_PROJECT", project);
-    vi.stubEnv("ARCHESTRA_ANTHROPIC_VERTEX_AI_ENABLED", legacyEnabled);
+  ])(
+    "project '$project' enables Vertex AI: $enabled (legacy flag '$legacyEnabled')",
+    async ({ project, legacyEnabled, enabled, expectedProject }) => {
+      vi.stubEnv("ARCHESTRA_ANTHROPIC_VERTEX_AI_PROJECT", project);
+      vi.stubEnv("ARCHESTRA_ANTHROPIC_VERTEX_AI_ENABLED", legacyEnabled);
 
-    const { default: cfg } = await import("./config");
+      const { default: cfg } = await import("./config");
 
-    expect(cfg.llm.anthropic.vertexAi).toMatchObject({
-      enabled,
-      project: expectedProject,
-    });
-  });
+      expect(cfg.llm.anthropic.vertexAi).toMatchObject({
+        enabled,
+        project: expectedProject,
+      });
+    },
+  );
 });
 
 describe("chat active run config", () => {
@@ -2085,16 +2157,14 @@ describe("mcp gateway config", () => {
     expect(cfg.mcpGateway.subscriptionMaxDurationMs).toBe(2_147_483_647);
   });
 
-  test.each([
-    "-1",
-    "Infinity",
-    "NaN",
-    "1.5",
-  ])("disables subscription stream expiry for invalid value %s", async (value) => {
-    process.env.ARCHESTRA_MCP_GATEWAY_SUBSCRIPTION_MAX_DURATION_MS = value;
-    const { default: cfg } = await import("./config");
-    expect(cfg.mcpGateway.subscriptionMaxDurationMs).toBe(0);
-  });
+  test.each(["-1", "Infinity", "NaN", "1.5"])(
+    "disables subscription stream expiry for invalid value %s",
+    async (value) => {
+      process.env.ARCHESTRA_MCP_GATEWAY_SUBSCRIPTION_MAX_DURATION_MS = value;
+      const { default: cfg } = await import("./config");
+      expect(cfg.mcpGateway.subscriptionMaxDurationMs).toBe(0);
+    },
+  );
 });
 
 describe("rum export config", () => {
@@ -2732,21 +2802,18 @@ describe("isCodeRuntimeEnabled", () => {
   // boolean. This gate recomputes the predicate from raw env (importing
   // k8s/shared would be a circular dependency), so it must agree: any value
   // other than the exact string "true" is NOT the orchestrator being configured.
-  test.each([
-    "TRUE",
-    "1",
-    "yes",
-    "True",
-    " true ",
-  ])("loadKubeconfigFromCurrentCluster=%s does not count as configured", (value) => {
-    expect(
-      isCodeRuntimeEnabled({
-        ...base,
-        codeRuntimeEnabledEnv: "true",
-        loadKubeconfigFromCurrentCluster: value,
-      }),
-    ).toBe(false);
-  });
+  test.each(["TRUE", "1", "yes", "True", " true "])(
+    "loadKubeconfigFromCurrentCluster=%s does not count as configured",
+    (value) => {
+      expect(
+        isCodeRuntimeEnabled({
+          ...base,
+          codeRuntimeEnabledEnv: "true",
+          loadKubeconfigFromCurrentCluster: value,
+        }),
+      ).toBe(false);
+    },
+  );
 
   test("nothing configured stays off", () => {
     expect(isCodeRuntimeEnabled(base)).toBe(false);
@@ -3886,40 +3953,34 @@ describe("parseOtelCaptureContent", () => {
 });
 
 describe("OpenAPPA feature configuration", () => {
-  test.each([
-    undefined,
-    "",
-    "false",
-    "true",
-    " true ",
-  ])("requires explicit opt-in for external reports independently of analytics (%s)", (forwarding) => {
-    vi.stubEnv("ARCHESTRA_ENTERPRISE_LICENSE_ACTIVATED", undefined);
-    for (const analytics of ["disabled", "enabled", undefined]) {
-      vi.stubEnv("ARCHESTRA_ANALYTICS", analytics);
-      for (const environment of ["production", "development"]) {
-        vi.stubEnv("NODE_ENV", environment);
-        expect(
-          parseOpenAppaConfig({ yellForwardingEnabled: forwarding })
-            .yellForwardingEnabled,
-        ).toBe(forwarding?.trim() === "true");
-        expect(getAnalyticsConfig().enabled).toBe(
-          analytics ? analytics !== "disabled" : environment === "production",
-        );
+  test.each([undefined, "", "false", "true", " true "])(
+    "requires explicit opt-in for external reports independently of analytics (%s)",
+    (forwarding) => {
+      vi.stubEnv("ARCHESTRA_ENTERPRISE_LICENSE_ACTIVATED", undefined);
+      for (const analytics of ["disabled", "enabled", undefined]) {
+        vi.stubEnv("ARCHESTRA_ANALYTICS", analytics);
+        for (const environment of ["production", "development"]) {
+          vi.stubEnv("NODE_ENV", environment);
+          expect(
+            parseOpenAppaConfig({ yellForwardingEnabled: forwarding })
+              .yellForwardingEnabled,
+          ).toBe(forwarding?.trim() === "true");
+          expect(getAnalyticsConfig().enabled).toBe(
+            analytics ? analytics !== "disabled" : environment === "production",
+          );
+        }
       }
-    }
-  });
+    },
+  );
 
-  test.each([
-    "TRUE",
-    "enabled",
-    "1",
-    "yes",
-    "disabled",
-  ])("rejects invalid external reporting configuration (%s)", (yellForwardingEnabled) => {
-    expect(() => parseOpenAppaConfig({ yellForwardingEnabled })).toThrow(
-      "ARCHESTRA_OPENAPPA_YELL_FORWARDING_ENABLED must be true or false",
-    );
-  });
+  test.each(["TRUE", "enabled", "1", "yes", "disabled"])(
+    "rejects invalid external reporting configuration (%s)",
+    (yellForwardingEnabled) => {
+      expect(() => parseOpenAppaConfig({ yellForwardingEnabled })).toThrow(
+        "ARCHESTRA_OPENAPPA_YELL_FORWARDING_ENABLED must be true or false",
+      );
+    },
+  );
 
   test("the policy check's name defaults to a product-free one, is trimmed, and is bounded", () => {
     expect(parseOpenAppaPolicyCheckName(undefined)).toBe(
@@ -4106,17 +4167,17 @@ describe("OpenAPPA feature configuration", () => {
       { provider: undefined, model: undefined },
       { provider: "", model: "" },
       { provider: "  ", model: " " },
-    ])("stays disabled when both variables are blank (%j)", ({
-      provider,
-      model,
-    }) => {
-      const result = parseOpenAppaConfig({
-        reviewSummaryProvider: provider,
-        reviewSummaryModel: model,
-      });
-      expect(result.reviewSummary).toBeUndefined();
-      expect(result).not.toHaveProperty("reviewSummary");
-    });
+    ])(
+      "stays disabled when both variables are blank (%j)",
+      ({ provider, model }) => {
+        const result = parseOpenAppaConfig({
+          reviewSummaryProvider: provider,
+          reviewSummaryModel: model,
+        });
+        expect(result.reviewSummary).toBeUndefined();
+        expect(result).not.toHaveProperty("reviewSummary");
+      },
+    );
 
     test("enables with a supported chat provider and model", () => {
       expect(
@@ -4160,19 +4221,19 @@ describe("OpenAPPA feature configuration", () => {
       );
     });
 
-    test.each([
-      "voyage",
-      "jev",
-    ])("rejects a non-chat provider (%s)", (provider) => {
-      expect(() =>
-        parseOpenAppaConfig({
-          reviewSummaryProvider: provider,
-          reviewSummaryModel: "some-model",
-        }),
-      ).toThrow(
-        `ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_PROVIDER "${provider}" does not support chat completions`,
-      );
-    });
+    test.each(["voyage", "jev"])(
+      "rejects a non-chat provider (%s)",
+      (provider) => {
+        expect(() =>
+          parseOpenAppaConfig({
+            reviewSummaryProvider: provider,
+            reviewSummaryModel: "some-model",
+          }),
+        ).toThrow(
+          `ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_PROVIDER "${provider}" does not support chat completions`,
+        );
+      },
+    );
   });
 });
 

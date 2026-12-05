@@ -24,7 +24,7 @@ import {
 } from "./connected-client-oauth";
 import { dropRevokedSkillShareLinkRepo } from "./skill-share-link";
 
-/** Traffic is read this far back, as on the Agent connections tab. */
+/** Traffic is read this far back, as on the Client connections tab. */
 const LAST_SEEN_DAYS = 30;
 
 /**

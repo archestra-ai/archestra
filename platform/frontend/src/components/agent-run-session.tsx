@@ -19,8 +19,6 @@ import {
   Trash2,
   Unplug,
 } from "lucide-react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { type ReactNode, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AgentIcon } from "@/components/agent-icon";
@@ -38,6 +36,7 @@ import { ShareAgentRunDialog } from "@/components/chat/share-agent-run-dialog";
 import { CopyableCode } from "@/components/copyable-code";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { ExecTerminalStatus } from "@/components/exec/exec-terminal-progress";
+import Link from "@/components/link";
 import { StandardDialog } from "@/components/standard-dialog";
 import { Button } from "@/components/ui/button";
 import {
@@ -50,6 +49,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { WorkspaceRetention } from "@/components/workspace-retention";
+import { useRuntimeClock } from "@/lib/agent-runtime-time";
 import {
   useCancelAgentRun,
   useContinueAgentRun,
@@ -57,7 +57,6 @@ import {
   useDeleteAgentWorkspace,
   useMyAgentRun,
 } from "@/lib/agent-runtime.query";
-import { useRuntimeClock } from "@/lib/agent-runtime-time";
 import {
   useHasPermissions,
   useScopedCapabilities,
@@ -65,6 +64,7 @@ import {
 import { copyToClipboard } from "@/lib/clipboard";
 import { usePageTitle } from "@/lib/hooks/use-page-title";
 import { llmSessionHref } from "@/lib/interactions/llm-log-links";
+import { useRouter } from "@/lib/navigation";
 import { useProject } from "@/lib/projects/projects.query";
 
 export function AgentRunChatSession({

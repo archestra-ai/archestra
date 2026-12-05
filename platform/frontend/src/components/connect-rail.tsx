@@ -301,16 +301,19 @@ export function OauthTokenRequest({
   grantType,
   scope,
   renderCode = (code) => <TerminalBlock code={code} />,
+  textClassName = "text-sm",
 }: {
   clientId: string;
   grantType: "client_credentials" | "authorization_code";
   scope: string;
   renderCode?: (code: string) => ReactNode;
+  /** The type size of the explanation, for a caller whose own text is smaller. */
+  textClassName?: string;
 }) {
   const origin = typeof window === "undefined" ? "" : window.location.origin;
   if (grantType === "authorization_code") {
     return (
-      <p className="text-sm text-muted-foreground">
+      <p className={cn(textClassName, "text-muted-foreground")}>
         Your app signs the user in at{" "}
         <code className="font-mono text-xs">
           {origin}/api/auth/oauth2/authorize
@@ -326,8 +329,17 @@ export function OauthTokenRequest({
   }
   return (
     <div className="space-y-2">
-      <p className="text-sm text-muted-foreground">
-        Get an access token with the client's secret.
+      <p className={cn(textClassName, "text-muted-foreground")}>
+        Get an access token with the client's secret.{" "}
+        <code className="font-mono text-xs">$CLIENT_SECRET</code> was shown once
+        when the client was created. If you no longer have it, rotate it in{" "}
+        <SettingsLink
+          href="/settings/oauth-clients"
+          className="underline underline-offset-2 hover:text-foreground"
+        >
+          OAuth clients
+        </SettingsLink>
+        .
       </p>
       {renderCode(
         [

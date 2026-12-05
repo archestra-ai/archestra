@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 let mockOrganization: Record<string, unknown> | null = null;
 const mockMutateAsync = vi.fn();
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/organization.query");
 vi.mock("@/lib/auth/auth.query");
 
@@ -196,85 +196,80 @@ describe("ModelProvidersSection — personal subscriptions beside API keys", () 
       name: `Make ${label} personal subscription available`,
     });
 
-  it.each(pairs)("shows $apiKeys API keys and $personal as two cards", ({
-    provider,
-    apiKeys,
-    personal,
-  }) => {
-    render(<ModelProvidersSection />);
+  it.each(pairs)(
+    "shows $apiKeys API keys and $personal as two cards",
+    ({ provider, apiKeys, personal }) => {
+      render(<ModelProvidersSection />);
 
-    const apiKeyCard = screen.getByTestId(`model-provider-row-${provider}`);
-    expect(apiKeyCard).toHaveTextContent(apiKeys);
-    expect(apiKeyCard).toHaveTextContent("API keys");
-    expect(apiKeyCard).not.toHaveTextContent("Personal subscription");
-    const personalCard = screen.getByTestId(
-      `model-provider-row-${provider}-personal`,
-    );
-    expect(personalCard).toHaveTextContent(personal);
-    expect(personalCard).toHaveTextContent("Personal subscription");
-    expect(
-      screen.getByRole("textbox", {
-        name: `${personal} personal subscription display name`,
-      }),
-    ).toHaveAttribute("placeholder", `Show as “${personal}”`);
-  });
+      const apiKeyCard = screen.getByTestId(`model-provider-row-${provider}`);
+      expect(apiKeyCard).toHaveTextContent(apiKeys);
+      expect(apiKeyCard).toHaveTextContent("API keys");
+      expect(apiKeyCard).not.toHaveTextContent("Personal subscription");
+      const personalCard = screen.getByTestId(
+        `model-provider-row-${provider}-personal`,
+      );
+      expect(personalCard).toHaveTextContent(personal);
+      expect(personalCard).toHaveTextContent("Personal subscription");
+      expect(
+        screen.getByRole("textbox", {
+          name: `${personal} personal subscription display name`,
+        }),
+      ).toHaveAttribute("placeholder", `Show as “${personal}”`);
+    },
+  );
 
-  it.each(pairs)("turns off $personal alone", async ({
-    provider,
-    personal,
-  }) => {
-    render(<ModelProvidersSection />);
+  it.each(pairs)(
+    "turns off $personal alone",
+    async ({ provider, personal }) => {
+      render(<ModelProvidersSection />);
 
-    await userEvent.click(personalSwitch(personal));
-    await save();
+      await userEvent.click(personalSwitch(personal));
+      await save();
 
-    expect(mockMutateAsync).toHaveBeenCalledWith({
-      modelProviderOverrides: {
-        [provider]: { plans: { personal: { hidden: true } } },
-      },
-    });
-  });
+      expect(mockMutateAsync).toHaveBeenCalledWith({
+        modelProviderOverrides: {
+          [provider]: { plans: { personal: { hidden: true } } },
+        },
+      });
+    },
+  );
 
-  it.each(pairs)("stores both $apiKeys cards off as the provider off", async ({
-    provider,
-    apiKeys,
-    personal,
-  }) => {
-    render(<ModelProvidersSection />);
+  it.each(pairs)(
+    "stores both $apiKeys cards off as the provider off",
+    async ({ provider, apiKeys, personal }) => {
+      render(<ModelProvidersSection />);
 
-    await userEvent.click(apiKeySwitch(apiKeys));
-    await userEvent.click(personalSwitch(personal));
-    await save();
+      await userEvent.click(apiKeySwitch(apiKeys));
+      await userEvent.click(personalSwitch(personal));
+      await save();
 
-    expect(mockMutateAsync).toHaveBeenCalledWith({
-      modelProviderOverrides: { [provider]: { hidden: true } },
-    });
-  });
+      expect(mockMutateAsync).toHaveBeenCalledWith({
+        modelProviderOverrides: { [provider]: { hidden: true } },
+      });
+    },
+  );
 
-  it.each(
-    pairs,
-  )("shows $apiKeys turned off as both cards off, and turns one back on", async ({
-    provider,
-    apiKeys,
-    personal,
-  }) => {
-    mockOrganization = {
-      modelProviderOverrides: { [provider]: { hidden: true } },
-    };
-    render(<ModelProvidersSection />);
+  it.each(pairs)(
+    "shows $apiKeys turned off as both cards off, and turns one back on",
+    async ({ provider, apiKeys, personal }) => {
+      mockOrganization = {
+        modelProviderOverrides: { [provider]: { hidden: true } },
+      };
+      render(<ModelProvidersSection />);
 
-    expect(apiKeySwitch(apiKeys)).not.toBeChecked();
-    expect(personalSwitch(personal)).not.toBeChecked();
+      expect(apiKeySwitch(apiKeys)).not.toBeChecked();
+      expect(personalSwitch(personal)).not.toBeChecked();
 
-    await userEvent.click(personalSwitch(personal));
-    await save();
+      await userEvent.click(personalSwitch(personal));
+      await save();
 
-    expect(mockMutateAsync).toHaveBeenCalledWith({
-      modelProviderOverrides: {
-        [provider]: { plans: { apiKey: { hidden: true } } },
-      },
-    });
-  });
+      expect(mockMutateAsync).toHaveBeenCalledWith({
+        modelProviderOverrides: {
+          [provider]: { plans: { apiKey: { hidden: true } } },
+        },
+      });
+    },
+  );
 
   it("names the personal subscription apart from its provider's API keys", async () => {
     render(<ModelProvidersSection />);

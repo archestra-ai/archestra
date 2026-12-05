@@ -28,9 +28,8 @@ describe("GET /api/llm-virtual-keys/:id", () => {
       (request as typeof request & { user: User }).user = user;
     });
 
-    const { default: virtualApiKeysRoutes } = await import(
-      "./virtual-api-key.routes"
-    );
+    const { default: virtualApiKeysRoutes } =
+      await import("./virtual-api-key.routes");
     await app.register(virtualApiKeysRoutes);
   });
 

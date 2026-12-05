@@ -138,119 +138,119 @@ beforeEach(() => {
 });
 
 describe("CreateVirtualKeyDialog", () => {
-  it.each([
-    false,
-    true,
-  ])("keeps the Unified endpoint for a pool-only key (future providers: %s)", async (includeFutureProviders) => {
-    const user = userEvent.setup();
-    vi.mocked(useScopedCapabilities).mockReturnValue({
-      data: [{ resource: "llmProviderApiKey", action: "use", scope: "*" }],
-    } as unknown as ReturnType<typeof useScopedCapabilities>);
-    vi.mocked(useHasPermissions).mockReturnValue({
-      data: true,
-    } as unknown as ReturnType<typeof useHasPermissions>);
-    server.use(
-      http.get("http://localhost:9000/api/model-pools", () =>
-        HttpResponse.json([
-          {
-            id: "pool-1",
-            name: "subscription-pool",
-            virtualApiKeyIds: [],
-            members: [
-              {
-                id: "member-1",
-                provider: "github-copilot",
-                modelId: "gpt-4.1",
-                priority: 1,
-                enabled: true,
-              },
-            ],
-          },
-        ]),
-      ),
-    );
-    renderDialog("standard", {
-      parentableKeys: [],
-      initialProviderApiKeys: [],
-    });
-    const create = screen.getByRole("button", { name: "Create key" });
-    expect(create).toBeDisabled();
-    await user.click(
-      screen.getByRole("combobox", {
-        name: "Add a provider, model pool or auto router",
-      }),
-    );
-    await user.click(
-      await screen.findByRole("option", { name: /subscription-pool/ }),
-    );
-    // Picking only adds, so an added pool leaves the picker.
-    await user.click(
-      screen.getByRole("combobox", {
-        name: "Add a provider, model pool or auto router",
-      }),
-    );
-    expect(
-      screen.queryByRole("option", { name: /subscription-pool/ }),
-    ).not.toBeInTheDocument();
-    await user.keyboard("{Escape}");
-    expect(create).toBeEnabled();
-    expect(
-      screen.queryByText("Add a provider key first."),
-    ).not.toBeInTheDocument();
-    // The pool lands in its own block.
-    expect(
-      screen.getByRole("region", { name: "Model pools" }),
-    ).toHaveTextContent("subscription-pool");
-    await user.click(
-      screen.getByRole("button", { name: "Remove subscription-pool" }),
-    );
-    expect(create).toBeDisabled();
-    await user.click(
-      screen.getByRole("combobox", {
-        name: "Add a provider, model pool or auto router",
-      }),
-    );
-    await user.click(
-      await screen.findByRole("option", { name: /subscription-pool/ }),
-    );
-    if (includeFutureProviders) {
-      await user.click(
-        screen.getByRole("radio", { name: /Current and future providers/ }),
+  it.each([false, true])(
+    "keeps the Unified endpoint for a pool-only key (future providers: %s)",
+    async (includeFutureProviders) => {
+      const user = userEvent.setup();
+      vi.mocked(useScopedCapabilities).mockReturnValue({
+        data: [{ resource: "llmProviderApiKey", action: "use", scope: "*" }],
+      } as unknown as ReturnType<typeof useScopedCapabilities>);
+      vi.mocked(useHasPermissions).mockReturnValue({
+        data: true,
+      } as unknown as ReturnType<typeof useHasPermissions>);
+      server.use(
+        http.get("http://localhost:9000/api/model-pools", () =>
+          HttpResponse.json([
+            {
+              id: "pool-1",
+              name: "subscription-pool",
+              virtualApiKeyIds: [],
+              members: [
+                {
+                  id: "member-1",
+                  provider: "github-copilot",
+                  modelId: "gpt-4.1",
+                  priority: 1,
+                  enabled: true,
+                },
+              ],
+            },
+          ]),
+        ),
       );
-    }
-    mutateAsync.mockResolvedValueOnce({
-      ...createdKey("standard", []),
-      id: "vk-pool-only",
-      includeFutureProviders,
-    });
-    await user.click(create);
-    expect(mutateAsync).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        keyType: "standard",
+      renderDialog("standard", {
+        parentableKeys: [],
+        initialProviderApiKeys: [],
+      });
+      const create = screen.getByRole("button", { name: "Create key" });
+      expect(create).toBeDisabled();
+      await user.click(
+        screen.getByRole("combobox", {
+          name: "Add a provider, model pool or auto router",
+        }),
+      );
+      await user.click(
+        await screen.findByRole("option", { name: /subscription-pool/ }),
+      );
+      // Picking only adds, so an added pool leaves the picker.
+      await user.click(
+        screen.getByRole("combobox", {
+          name: "Add a provider, model pool or auto router",
+        }),
+      );
+      expect(
+        screen.queryByRole("option", { name: /subscription-pool/ }),
+      ).not.toBeInTheDocument();
+      await user.keyboard("{Escape}");
+      expect(create).toBeEnabled();
+      expect(
+        screen.queryByText("Add a provider key first."),
+      ).not.toBeInTheDocument();
+      // The pool lands in its own block.
+      expect(
+        screen.getByRole("region", { name: "Model pools" }),
+      ).toHaveTextContent("subscription-pool");
+      await user.click(
+        screen.getByRole("button", { name: "Remove subscription-pool" }),
+      );
+      expect(create).toBeDisabled();
+      await user.click(
+        screen.getByRole("combobox", {
+          name: "Add a provider, model pool or auto router",
+        }),
+      );
+      await user.click(
+        await screen.findByRole("option", { name: /subscription-pool/ }),
+      );
+      if (includeFutureProviders) {
+        await user.click(
+          screen.getByRole("radio", { name: /Current and future providers/ }),
+        );
+      }
+      mutateAsync.mockResolvedValueOnce({
+        ...createdKey("standard", []),
+        id: "vk-pool-only",
         includeFutureProviders,
-        providerApiKeys: [],
-        modelPoolIds: ["pool-1"],
-      }),
-    });
-    expect(screen.getByRole("button", { name: "Copy key" })).toBeVisible();
-    expect(
-      screen.getByRole("radio", { name: /Unified Model API/ }),
-    ).toBeChecked();
-    const native = screen.getByRole("radio", { name: /Native provider API/ });
-    expect(native).toBeDisabled();
-    await user.click(native);
-    expect(
-      screen.getByText("https://proxy.example.com/unified-model"),
-    ).toBeVisible();
-    expect(screen.getByRole("link", { name: "Model pools" })).toHaveAttribute(
-      "href",
-      "/llm/model-pools",
-    );
-    expect(screen.queryByText(/\/undefined/)).not.toBeInTheDocument();
-    expect(
-      screen.queryByText(/No runnable model example/),
-    ).not.toBeInTheDocument();
-  });
+      });
+      await user.click(create);
+      expect(mutateAsync).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          keyType: "standard",
+          includeFutureProviders,
+          providerApiKeys: [],
+          modelPoolIds: ["pool-1"],
+        }),
+      });
+      expect(screen.getByRole("button", { name: "Copy key" })).toBeVisible();
+      expect(
+        screen.getByRole("radio", { name: /Unified Model API/ }),
+      ).toBeChecked();
+      const native = screen.getByRole("radio", { name: /Native provider API/ });
+      expect(native).toBeDisabled();
+      await user.click(native);
+      expect(
+        screen.getByText("https://proxy.example.com/unified-model"),
+      ).toBeVisible();
+      expect(screen.getByRole("link", { name: "Model pools" })).toHaveAttribute(
+        "href",
+        "/llm/model-pools",
+      );
+      expect(screen.queryByText(/\/undefined/)).not.toBeInTheDocument();
+      expect(
+        screen.queryByText(/No runnable model example/),
+      ).not.toBeInTheDocument();
+    },
+  );
 
   it("finishes management-only creation without displaying a member's bearer value", async () => {
     const user = userEvent.setup();
@@ -429,64 +429,66 @@ describe("CreateVirtualKeyDialog", () => {
     await waitFor(() => expect(screen.getByLabelText("Name")).toHaveFocus());
   });
 
-  it.each([
-    false,
-    true,
-  ])("copies and allows editing a future-provider key without known endpoints (can read all provider keys: %s)", async (canReadAllProviders) => {
-    vi.mocked(useScopedCapabilities).mockReturnValue({
-      data: [
-        { resource: "llmProviderApiKey", action: "use", scope: "*" },
-        ...(canReadAllProviders
-          ? [{ resource: "llmProviderApiKey", action: "read", scope: "*" }]
-          : []),
-      ],
-    } as unknown as ReturnType<typeof useScopedCapabilities>);
-    mutateAsync.mockResolvedValueOnce({
-      ...createdKey("standard", []),
-      id: "vk-future-only",
-      includeFutureProviders: true,
-    });
-    const user = userEvent.setup();
-    renderDialog("standard", {
-      parentableKeys: [],
-      initialProviderApiKeys: [],
-    });
-    await user.click(
-      screen.getByRole("radio", { name: /Current and future providers/ }),
-    );
-    // Every shared provider is already in, so the picker offers no keys.
-    await user.click(
-      screen.getByRole("combobox", { name: "Add a model pool or auto router" }),
-    );
-    expect(
-      await screen.findByText("Everything is already added."),
-    ).toBeVisible();
-    expect(screen.queryByRole("option")).not.toBeInTheDocument();
-    await user.keyboard("{Escape}");
-    await user.click(screen.getByRole("button", { name: "Create key" }));
-    expect(mutateAsync).toHaveBeenCalledWith({
-      data: expect.objectContaining({
+  it.each([false, true])(
+    "copies and allows editing a future-provider key without known endpoints (can read all provider keys: %s)",
+    async (canReadAllProviders) => {
+      vi.mocked(useScopedCapabilities).mockReturnValue({
+        data: [
+          { resource: "llmProviderApiKey", action: "use", scope: "*" },
+          ...(canReadAllProviders
+            ? [{ resource: "llmProviderApiKey", action: "read", scope: "*" }]
+            : []),
+        ],
+      } as unknown as ReturnType<typeof useScopedCapabilities>);
+      mutateAsync.mockResolvedValueOnce({
+        ...createdKey("standard", []),
+        id: "vk-future-only",
         includeFutureProviders: true,
-        providerApiKeys: [],
-      }),
-    });
-    expect(screen.getByRole("button", { name: "Copy key" })).toBeVisible();
-    expect(
-      screen.getByText(
-        canReadAllProviders
-          ? /No providers are available/
-          : /Couldn't check which endpoints/,
-      ),
-    ).toBeVisible();
-    expect(screen.getByRole("link", { name: "Edit key" })).toHaveAttribute(
-      "href",
-      "/llm/proxy/virtual-keys?edit=vk-future-only",
-    );
-    expect(
-      screen.queryByRole("radiogroup", { name: "Endpoint" }),
-    ).not.toBeInTheDocument();
-    expect(screen.queryByText("Base URL")).not.toBeInTheDocument();
-  });
+      });
+      const user = userEvent.setup();
+      renderDialog("standard", {
+        parentableKeys: [],
+        initialProviderApiKeys: [],
+      });
+      await user.click(
+        screen.getByRole("radio", { name: /Current and future providers/ }),
+      );
+      // Every shared provider is already in, so the picker offers no keys.
+      await user.click(
+        screen.getByRole("combobox", {
+          name: "Add a model pool or auto router",
+        }),
+      );
+      expect(
+        await screen.findByText("Everything is already added."),
+      ).toBeVisible();
+      expect(screen.queryByRole("option")).not.toBeInTheDocument();
+      await user.keyboard("{Escape}");
+      await user.click(screen.getByRole("button", { name: "Create key" }));
+      expect(mutateAsync).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          includeFutureProviders: true,
+          providerApiKeys: [],
+        }),
+      });
+      expect(screen.getByRole("button", { name: "Copy key" })).toBeVisible();
+      expect(
+        screen.getByText(
+          canReadAllProviders
+            ? /No providers are available/
+            : /Couldn't check which endpoints/,
+        ),
+      ).toBeVisible();
+      expect(screen.getByRole("link", { name: "Edit key" })).toHaveAttribute(
+        "href",
+        "/llm/proxy/virtual-keys?edit=vk-future-only",
+      );
+      expect(
+        screen.queryByRole("radiogroup", { name: "Endpoint" }),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText("Base URL")).not.toBeInTheDocument();
+    },
+  );
 
   it("starts with every provider's primary key", async () => {
     const user = userEvent.setup();

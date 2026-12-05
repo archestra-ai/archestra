@@ -347,7 +347,7 @@ async function transcribePage(params: {
  * @public — exercised directly by tests pinning per-family schema conformance
  */
 export function buildOcrInteraction(params: {
-  // biome-ignore lint/suspicious/noExplicitAny: Vercel AI SDK result type is complex
+  // oxlint-disable-next-line typescript/no-explicit-any -- Vercel AI SDK result type is complex
   res: any;
   type: SupportedProviderDiscriminator;
   pageNumber: number;

@@ -38,7 +38,7 @@ jobs:
       github.event_name == 'schedule'
     # Standard GCE VMs, never Spot: a preemption would cut a run short, and
     # every run gets the same CPU (AMD Turin), unlike GitHub's pool.
-    runs-on: ${{ vars.GCE_RUNNERS == 'on' && 'archestra-gce-16core' || 'ubuntu-24.04-16core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
+    runs-on: ${{ vars.GCE_RUNNERS == 'on' && 'archestra-gce-16core-spot' || 'ubuntu-24.04-16core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
     permissions:
       contents: read # checkout
       packages: write # Publish the benchmark image and cache to the CI registry.
@@ -54,7 +54,7 @@ jobs:
       # dedicated service account reads only these secrets; it authenticates
       # first so the deploy identity below replaces it for GAR and GKE access.
       - name: Authenticate to read benchmark secrets
-        uses: archestra-ai/.github/actions/google-auth@v1.32.0
+        uses: archestra-ai/.github/actions/google-auth@v1.45.6
         with:
           service_account: ${{ vars.CI_BENCHMARK_SECRETS_SERVICE_ACCOUNT }}
           workload_identity_provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
@@ -74,7 +74,7 @@ jobs:
 
       # gcloud for GKE credentials only; images live on GHCR.
       - name: Authenticate to Google Cloud
-        uses: archestra-ai/.github/actions/google-auth@v1.32.0
+        uses: archestra-ai/.github/actions/google-auth@v1.45.6
         with:
           service_account: ${{ vars.DEVELOPMENT_GCP_DEPLOY_SERVICE_ACCOUNT_NAME }}
           workload_identity_provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}

@@ -309,8 +309,8 @@ USER root
 # required MCP startup guard and refreshes runtime bindings on session resume.
 COPY --from=uv-hermes /uv /usr/local/bin/uv-hermes
 RUN --mount=type=bind,source=docker_images/agent/patches,target=/tmp/agent-image-patches \
-    hermes_version=0.23.4 \
- && hermes_commit=8fc0374447313e276f6b9a2764bfc750190c966a \
+    hermes_version=0.23.5 \
+ && hermes_commit=a428f5344f777ccafe389c79d5b09384abef1437 \
  && git clone --quiet --depth 1 --branch "v${hermes_version}" https://github.com/NousResearch/hermes-agent /opt/hermes \
  && test "$(git -C /opt/hermes rev-parse HEAD)" = "${hermes_commit}" \
  && case "${TARGETARCH}" in amd64) python_target=linux-x64 ;; arm64) python_target=linux-arm64 ;; *) exit 1 ;; esac \
@@ -494,13 +494,13 @@ FROM agent-base AS agent-copilot
 USER root
 ENV COPILOT_AUTO_UPDATE=false
 RUN case "$TARGETARCH" in \
-      amd64) copilot_arch=x64; copilot_checksum=879760f25fb5f27b6887f0faedbd92e381b3692b7a8738547749938ab7b4e614e65c1a92f10b6c8cc7b08012f4d414dd4875e21b3361524493f4ab11f7030312 ;; \
-      arm64) copilot_arch=arm64; copilot_checksum=3608b49c4bcdbb9a7c6c99273720d937996dec409b2a68e245a0b1f8ad264e765690f8afea15701f4733f5aafd8e2ca302a48d417becf1cb35bbf3d2daa519e3 ;; \
+      amd64) copilot_arch=x64; copilot_checksum=43a05ea042ba1cca968ca81e0359e956b193e020997840914767b589f6d25cdbb49592be57ebd4785622b31fa12635f31f61ad36bd9dcbd3ac3fc92dabdbc1b0 ;; \
+      arm64) copilot_arch=arm64; copilot_checksum=2ef21f9c54c915573037a8f0c705a1ed9e6bc70601c1f8da98a7beabafc7a3cc50b9b8162c30d25f2ccb5a73759fc9ecb14b35c5f3a66934a7559bebcadb0eb2 ;; \
       *) echo "Unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac \
  && mkdir -p /opt/copilot \
  && cd /tmp \
- && mv "$(npm pack --silent @github/copilot-linux-${copilot_arch}@1.0.116)" copilot.tgz \
+ && mv "$(npm pack --silent @github/copilot-linux-${copilot_arch}@1.0.117)" copilot.tgz \
  && echo "$copilot_checksum  copilot.tgz" | sha512sum -c - \
  && tar -xzf copilot.tgz --strip-components=1 -C /opt/copilot \
  && test -s /opt/copilot/LICENSE.md \

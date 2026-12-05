@@ -1,5 +1,5 @@
 import type { archestraApiTypes } from "@archestra/shared";
-import { MY_AGENT_RUNS_PAGE_SIZE } from "@archestra/shared/document-seed";
+import { MY_AGENT_RUNS_PAGE_SIZE } from "../src/lib/agent-runs-query-keys";
 import { expect, test } from "./fixtures";
 
 type Run = archestraApiTypes.GetMyAgentRunsResponses["200"]["data"][number];
@@ -100,14 +100,12 @@ function makeRun({
     lastModelActivityAt: null,
     attentionState: null,
     statusReason: null,
-    failure: null,
     projectId: null,
     llmSessionId: taskId,
     prompt: "Review the sidebar pagination",
     projectName: null,
     projectIcon: null,
     terminalRetained: false,
-    runtimeLimits: null,
     agent: { id: "sidebar-agent", name: "Sidebar agent", icon: null },
   };
 }

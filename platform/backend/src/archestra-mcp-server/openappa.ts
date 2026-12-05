@@ -56,6 +56,7 @@ import {
   peerProofAuthorizes,
   verifyPeerProof,
 } from "@/openappa/peer-claims";
+import { analyzePolicyChange } from "@/openappa/policy-analysis";
 import {
   acceptedScope,
   displayedReview,
@@ -927,7 +928,7 @@ const registry = defineArchestraTools([
             instruction: UNKNOWN_TOOLS_CONFIRMATION_INSTRUCTION,
           });
         }
-        const [sync, validations] = await Promise.all([
+        const [sync, validations, analysis] = await Promise.all([
           getAppaGithubSync(organizationId),
           // Replay the saved validations against the unsaved policy, so the
           // user sees which checks the change breaks before approving it.
@@ -941,6 +942,14 @@ const registry = defineArchestraTools([
                 },
               })
             : null,
+          validation.valid
+            ? analyzePolicyChange({
+                organizationId,
+                content: after,
+                // An unsaved starter is the effective policy too.
+                previous: before.content.trim() === "" ? null : before.content,
+              })
+            : undefined,
         ]);
         const delivery = sync.source?.interval ? "pull_request" : "revision";
         return policyChangeResult({
@@ -973,6 +982,7 @@ const registry = defineArchestraTools([
                 instruction: PREVIEW_APPROVAL_INSTRUCTION,
               }
             : {}),
+          analysis,
           touchedTools: await touchedToolsMetadata({
             userId,
             organizationId,
@@ -1880,10 +1890,11 @@ function policyChangeResult<
     before: string;
     after: string;
     path?: string;
+    analysis?: object;
     touchedTools?: object | null;
   },
 >(value: T) {
-  const { before, after, touchedTools, ...rest } = value;
+  const { before, after, analysis, touchedTools, ...rest } = value;
   const diff = policyDiff({
     before,
     after,
@@ -1894,7 +1905,7 @@ function policyChangeResult<
       {
         type: "text" as const,
         // Last, so a capped result keeps the diff and warnings before it.
-        text: JSON.stringify({ ...rest, ...diff, touchedTools }),
+        text: JSON.stringify({ ...rest, ...diff, analysis, touchedTools }),
       },
     ],
     structuredContent: { ...value, ...diff },

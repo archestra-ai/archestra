@@ -2,6 +2,13 @@
 /* eslint-disable */
 export declare function admitPeerMessage(input: string, policy: DispatchPolicy): Promise<string>
 
+/**
+ * What `proposed` shadows, changes and auto-approves next to `current` (absent: a
+ * first policy), each side composed as `composeOpenappaPolicy` composes it. Advisory:
+ * no call is checked. The result is OpenAPPA's `PolicyAnalysis` as JSON.
+ */
+export declare function analyzeOpenappaPolicy(current: ComposePolicyInput | undefined | null, proposed: ComposePolicyInput): Promise<string>
+
 export interface BatteryExternal {
   kind: string
   name: string

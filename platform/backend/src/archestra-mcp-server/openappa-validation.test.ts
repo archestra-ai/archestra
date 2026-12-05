@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { AddressInfo } from "node:net";
+import { z } from "zod";
 import config from "@/config";
 import { createFastifyInstance } from "@/fastify-instance";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
@@ -434,6 +435,119 @@ delta = { audience = ["internal"] }
     consulted.map(() => ({ installId: "checked", statusCode: 400 })),
   );
   expect(await GuardrailsPolicyModel.findLatest(organization.id)).toBeNull();
+});
+
+test("a policy preview analyzes the change against the saved policy's composition", async ({
+  makeOrganization,
+  makeUser,
+  makeMember,
+  makeAgent,
+  seedAndAssignArchestraTools,
+}) => {
+  const organization = await makeOrganization();
+  const user = await makeUser();
+  await makeMember(user.id, organization.id, { role: "admin" });
+  const agent = await makeAgent({ organizationId: organization.id });
+  await seedAndAssignArchestraTools(agent.id);
+  const saved = `include = ["batteries/archestra/appa.toml"]
+
+[aliases.mcp]
+archestra = ["archestra"]
+
+[policy]
+version = 2
+
+[policy.audience]
+internal = ["archestra:members"]
+
+[[policy.tool]]
+name = "notes__read"
+delta = { audience = ["internal"] }
+
+[[policy.tool]]
+name = "notes__send"
+delta = {}
+requires = { trust = "trusted" }
+`;
+  await GuardrailsPolicyModel.save({
+    organizationId: organization.id,
+    content: saved,
+    contentHash: createHash("sha256").update(saved).digest("hex"),
+    updatedBy: user.id,
+    expectedRevision: 0,
+  });
+  const analysisOf = async (content: string) => {
+    const preview = await executeArchestraTool(
+      "archestra__preview_guardrails_policy_change",
+      { content, expectedRevision: 1, allowUnknownTools: true },
+      {
+        organizationId: organization.id,
+        userId: user.id,
+        agent: { id: agent.id, name: agent.name },
+      },
+    );
+    expect(preview.isError, JSON.stringify(preview.content)).not.toBe(true);
+    // The model reads the text: the analysis is there, after the diff.
+    const [{ text }] = z
+      .array(z.object({ type: z.literal("text"), text: z.string() }))
+      .parse(preview.content);
+    const modelFacing = z
+      .record(z.string(), z.unknown())
+      .parse(JSON.parse(text));
+    const keys = Object.keys(modelFacing);
+    expect(keys.indexOf("analysis")).toBeGreaterThan(keys.indexOf("diff"));
+    expect(modelFacing.analysis).toEqual(preview.structuredContent?.analysis);
+    return modelFacing.analysis;
+  };
+  const withRule = (rule: string) => `${saved}\n[[policy.tool]]\n${rule}`;
+
+  // An open root rule wins over the battery's trusted-only rule for the same
+  // tool. The battery's own rules shadow one another; that is left out.
+  const shadowing = await analysisOf(
+    withRule('name = "archestra__delete_workspace"\ndelta = {}\n'),
+  );
+  expect(shadowing).toMatchObject({
+    deployment: { mode: expect.any(String) },
+    changes: [],
+    shadowing: [
+      {
+        status: "new",
+        earlier: { source: "root", tool: "mcp/archestra/delete_workspace" },
+        overlap: "full",
+        later: {
+          source: { included: "archestra" },
+          tool: "mcp/archestra/delete_workspace",
+        },
+        dropped: [{ trustFloor: "trusted" }],
+      },
+    ],
+  });
+
+  // A rule for a tool no battery rules adds nothing to analyze.
+  expect(
+    await analysisOf(
+      withRule(
+        'name = "notes__write"\ndelta = {}\nrequires = { trust = "trusted" }\n',
+      ),
+    ),
+  ).toMatchObject({ shadowing: [], changes: [], autoApproval: [] });
+
+  // Dropping a saved rule's trust floor weakens that rule.
+  expect(
+    await analysisOf(saved.replace('requires = { trust = "trusted" }\n', "")),
+  ).toMatchObject({
+    shadowing: [],
+    changes: [
+      {
+        changed: {
+          current: { source: "root", tool: "mcp/notes/send" },
+          proposed: { source: "root", tool: "mcp/notes/send" },
+          weakened: [{ trustFloor: "trusted" }],
+          strengthened: [],
+        },
+      },
+    ],
+  });
 });
 
 /**

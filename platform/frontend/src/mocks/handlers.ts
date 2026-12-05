@@ -47,6 +47,7 @@ import { findMcpToolCall, mcpToolCallsSeed } from "./data/mcp-tool-calls";
 import {
   agentRuntimeTiersSeed,
   appearanceSettingsSeed,
+  logArchiveSeed,
   organizationDefaultModelSeed,
   organizationSeed,
   teamsSeed,
@@ -771,6 +772,9 @@ export const handlers: HttpHandler[] = [
     defaultDecisionModel: "jev-1.13.0",
   }),
   ...getJson("/api/organization/agent-runtime-tiers", agentRuntimeTiersSeed),
+  // The LLM settings page's "Archive old logs" section.
+  ...getJson("/api/organization/log-archive", logArchiveSeed),
+  ...getJson("/api/blob-providers", []),
   // The agent settings page checks which runtime agents run on the default.
   ...getJson("/api/organization/agent-settings/default-model-dependents", {
     agents: [],

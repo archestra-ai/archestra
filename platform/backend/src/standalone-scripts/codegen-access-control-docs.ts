@@ -60,11 +60,10 @@ function generatePredefinedRolesSections(): string {
     } else if (role === PLATFORM_ADMIN_ROLE_NAME) {
       section +=
         "Platform Admin holds every permission except `log:admin`, " +
-        "`guardrailsLog:admin`, `auditLog:admin`, `member:impersonate`, " +
-        "`identityProvider:create`, and `identityProvider:update`. It manages users, roles, settings, and " +
+        "`guardrailsLog:admin`, `auditLog:admin`, " +
+        "and `member:impersonate`. It manages users, roles, settings, and " +
         "resources, but sees only its own logs, Guardrails records, client " +
-        "connections, and audit records and cannot sign in as another member " +
-        "or set up or edit identity providers. " +
+        "connections, and audit records and cannot sign in as another member. " +
         "Because of " +
         "[No Privilege Escalation](/docs/admin/access-control#no-privilege-escalation), " +
         "it cannot grant a role that holds the withheld permissions.\n";

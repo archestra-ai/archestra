@@ -143,7 +143,8 @@ Do not equate a completed workflow or an empty queue with a merged PR.
 
 Once the merge is confirmed, tear down what you created for this PR in the
 same turn (enqueue or repair worktrees, their dev stack, the local branch),
-following `archestra-dev-resource-cleanup`. Keep them while the PR is still
+following `archestra-dev-resource-cleanup`, without asking the user to
+confirm. Keep them while the PR is still
 open or queued, and after a blocker that needs another attempt.
 
 For a blocker or user cancellation, report the PR/head and queue SHA, relevant

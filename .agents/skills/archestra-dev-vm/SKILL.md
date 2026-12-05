@@ -56,9 +56,10 @@ Tilt picks up the rest.
 `dev-vm-sync.py prune`. It stops the worktree's Tilt and removes its sync, VM
 copy and namespace (with its database).
 
-Do this yourself, without being asked, for a worktree you created once its
-work is finished (its PR merged); `archestra-dev-resource-cleanup` has the
-checks to make first.
+Do this yourself, without asking the user to confirm, once the worktree's
+work is finished (its PRs merged), whoever created the worktree.
+`archestra-dev-resource-cleanup` has the checks to make first and the only
+cases in which to ask.
 
 ## Commands
 
@@ -115,7 +116,8 @@ dev-vm-sync.py run 'tilt trigger pnpm-dev-backend'   # rebuild a resource
 - Start and stop Tilt only with `tilt` and `tilt stop`, never with your own
   tmux session or a bare `tilt up`.
 - A stack whose checkout exists is not garbage. Stop it only when the user
-  asks; never stop another checkout's Tilt.
+  asks or its work is finished (see "Removing a worktree"); never stop
+  another checkout's Tilt.
 - Run `prune` after removing a worktree, or when `status` shows a checkout as
   gone or lists leftovers. It also removes VM copies, `tilt-*` sessions and
   `archestra-dev-*` namespaces that belong to no sync: check `status` first.
@@ -206,7 +208,7 @@ When the user asks to clean up or remove all dev VM stacks and keep the VM, cove
 
 ## Cleaning up a stack in a checkout you keep
 
-After a task, for a checkout that stays on the Mac, such as main. Its sync and VM copy stay, so commits there keep working.
+After a task, for a checkout that stays on the Mac, such as main. Its sync and VM copy stay, so commits there keep working. Once the task's PRs have merged, do steps 1, 2, 5 and 6 without asking the user to confirm.
 
 1. From its `platform/`: `scripts/dev-vm-sync.py tilt stop`.
 2. Check the VM for processes that outlived Tilt (e.g. the backend, `node dist/server.mjs`, and its wrapper shells). Kill only those whose `/proc/<pid>/cwd` is under `~/sync/<checkout folder>/`.

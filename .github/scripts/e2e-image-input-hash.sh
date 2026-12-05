@@ -73,8 +73,29 @@ PY
       definition
     } | git hash-object --stdin
     ;;
+  platform-deps)
+    # What the Platform Dockerfile's dependency layers are built from: the
+    # pnpm install, the Rust dependency build and the N-API build that sits
+    # on them. A build whose hash matches an earlier one finds those layers
+    # in the cache that build exported, whatever else the two differ in.
+    # The hash only names a cache: BuildKit still checks every layer's own
+    # inputs, so a path missing here costs a rebuild, never a wrong layer.
+    # The workflow files stay out, so editing them keeps the cache.
+    git ls-tree -rz HEAD:platform -- \
+      Dockerfile rust-toolchain.toml \
+      package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc patches \
+      backend/package.json frontend/package.json shared/package.json \
+      archestra-rs \
+      | python3 -c '
+import re, sys
+keep = re.compile(rb"^(?!archestra-rs/)|^archestra-rs/(Cargo\.(toml|lock)$|vendor/|[^/]+/(Cargo\.toml|build\.rs|package\.json)$)")
+for entry in sys.stdin.buffer.read().split(b"\0"):
+    if entry and keep.search(entry.split(b"\t", 1)[1]):
+        sys.stdout.buffer.write(entry + b"\0")
+' | git hash-object --stdin
+    ;;
   *)
-    echo "usage: $0 platform|mcp-base" >&2
+    echo "usage: $0 platform|platform-deps|mcp-base" >&2
     exit 1
     ;;
 esac

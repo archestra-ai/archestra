@@ -321,6 +321,50 @@ jobs:
           fi
           echo "reuse=${REUSE}" >> "${GITHUB_OUTPUT}"
 
+      # A pull request that changes the Rust or pnpm dependencies rebuilds the
+      # Dockerfile's dependency layers, about 6 extra minutes. Every queue
+      # entry stacked behind it did too, until it merged and the staging
+      # build refilled `buildcache-amd64`: main's own E2E cache holds final
+      # layers only. In November 16% of main's merge-queue builds took 13
+      # minutes for that instead of 6.
+      # The first build with new dependency inputs now exports those layers
+      # under a tag named by the inputs (see e2e-image-input-hash.sh), and
+      # every later build imports it. Builds whose tag exists skip the export,
+      # so they pay one registry lookup.
+      # Main only: a release line's own cache already holds every layer.
+      - name: Resolve platform dependency cache
+        id: deps-cache
+        if: ${{ matrix.use-build-action && env.UNTRUSTED_PR != 'true' && steps.platform-reuse.outputs.reuse != 'true' && steps.platform-cache.outputs.mode == 'min' }}
+        env:
+          IMAGE_REPO: ${{ steps.build-cache.outputs.prefix }}/${{ env.PLATFORM_IMAGE_NAME }}
+        run: |
+          set -euo pipefail
+          REF="${IMAGE_REPO}:buildcache-deps-$(bash .github/scripts/e2e-image-input-hash.sh platform-deps)"
+          echo "cache-from=type=registry,ref=${REF}" >> "${GITHUB_OUTPUT}"
+          if docker buildx imagetools inspect "${REF}" >/dev/null 2>&1; then
+            echo "Dependency layers are cached at ${REF}."
+          else
+            echo "No dependency cache at ${REF}; this build exports one."
+            echo "cache-to=type=registry,ref=${REF},mode=max,ignore-error=true" >> "${GITHUB_OUTPUT}"
+          fi
+
+      # Stops at builder-base, the last stage before the application build,
+      # and exports right there: an entry queued behind this one finds the
+      # layers minutes before this job's images are pushed. Nothing is
+      # output; the image builds below continue on this builder.
+      - name: Build platform dependency layers and export their cache
+        if: ${{ steps.deps-cache.outputs.cache-to != '' }}
+        uses: $/.github/actions/build-docker-image
+        with:
+          context: ${{ matrix.context }}
+          target: builder-base
+          outputs: type=cacheonly
+          provenance: "false"
+          cache-from: |
+            type=registry,ref=${{ steps.platform-cache.outputs.ref }}
+            type=registry,ref=${{ steps.build-cache.outputs.backend == 'artifact-registry' && 'us-docker.pkg.dev/friendly-path-465518-r6/ci-build-cache-trusted' || env.PLATFORM_IMAGE_REGISTRY }}/${{ env.PLATFORM_IMAGE_NAME }}:buildcache-amd64
+          cache-to: ${{ steps.deps-cache.outputs.cache-to }}
+
       # Slim (Kubernetes) image FIRST: what the Helm chart runs, so the K8s
       # and hibernation jobs test it. The full build below (docker run: lite,
       # docs screenshots, quickstart) reuses the shared runtime layers.
@@ -353,14 +397,19 @@ jobs:
           cache-from: |
             type=registry,ref=${{ steps.platform-cache.outputs.ref }}
             type=registry,ref=${{ steps.build-cache.outputs.backend == 'artifact-registry' && 'us-docker.pkg.dev/friendly-path-465518-r6/ci-build-cache-trusted' || env.PLATFORM_IMAGE_REGISTRY }}/${{ env.PLATFORM_IMAGE_NAME }}:buildcache-amd64
+            ${{ steps.deps-cache.outputs.cache-from }}
+          # After the dependency build above, this build continues on its
+          # builder, which already holds every imported layer.
+          setup-builder: ${{ steps.deps-cache.outputs.cache-to != '' && 'false' || 'true' }}
           # Exact input-hash tags handle whole-image reuse; publisher mode=max caches
           # supply intermediate layers, so E2E only needs to export final layers.
           # A release line exports its intermediate layers too (see "Resolve
           # platform build cache").
-          # Only this first build on the fresh builder exports it: exporting
+          # Only the first build on the fresh builder exports a cache: exporting
           # from reused BuildKit state (the second build) dropped the BuildKit
-          # connection (rpc EOF) after the images were already pushed.
-          cache-to: type=registry,ref=${{ steps.platform-cache.outputs.ref }},mode=${{ steps.platform-cache.outputs.mode }},ignore-error=true
+          # connection (rpc EOF) after the images were already pushed. So after
+          # the dependency build, which exported, this build exports none.
+          cache-to: ${{ steps.deps-cache.outputs.cache-to == '' && format('type=registry,ref={0},mode={1},ignore-error=true', steps.platform-cache.outputs.ref, steps.platform-cache.outputs.mode) || '' }}
 
       # Full image for the docker run jobs: `unified` and `unified-slim` share
       # the runtime stage, so on the slim build's live builder only the

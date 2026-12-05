@@ -131,6 +131,46 @@ class ImageInputHashTests(unittest.TestCase):
         self.assertLess(patterns.index("archestra-cli/*"), patterns.index("!archestra-cli/release.lock.json"))
         self.assertFalse((root / "platform/Dockerfile.dockerignore").exists())
 
+    def test_dependency_hash_follows_the_dependency_layers_inputs_only(self):
+        for name in (
+            "platform/pnpm-lock.yaml",
+            "platform/backend/package.json",
+            "platform/patches/example.patch",
+            "platform/archestra-rs/Cargo.lock",
+            "platform/archestra-rs/sandbox-rs/Cargo.toml",
+            "platform/archestra-rs/sandbox-rs/src/lib.rs",
+            "platform/backend/src/server.ts",
+        ):
+            self.write(name, "initial\n")
+        self.commit()
+        previous = self.image_hash("platform-deps")
+        # Application and Rust sources, and the workflow, leave the cache name alone.
+        for name in (
+            "platform/backend/src/server.ts",
+            "platform/archestra-rs/sandbox-rs/src/lib.rs",
+            ".github/workflows/platform-e2e-tests.yml",
+        ):
+            with self.subTest(unchanged_by=name):
+                self.write(name, "changed\n")
+                self.commit()
+                self.assertEqual(self.image_hash("platform-deps"), previous)
+        for name in (
+            "platform/pnpm-lock.yaml",
+            "platform/backend/package.json",
+            "platform/patches/example.patch",
+            "platform/archestra-rs/Cargo.lock",
+            "platform/archestra-rs/sandbox-rs/Cargo.toml",
+            "platform/archestra-rs/sandbox-rs/build.rs",
+            "platform/archestra-rs/vendor/sdk/src/lib.rs",
+            "platform/Dockerfile",
+        ):
+            with self.subTest(changed_by=name):
+                self.write(name, "changed\n")
+                self.commit()
+                current = self.image_hash("platform-deps")
+                self.assertNotEqual(current, previous)
+                previous = current
+
     def image_hash(self, kind):
         return subprocess.check_output(
             ["bash", str(SCRIPT.resolve()), kind], cwd=self.repo, text=True

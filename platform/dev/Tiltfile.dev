@@ -147,7 +147,7 @@ if agent_runtime_enabled:
 # Optional runner builds must not block the platform: a native package download
 # can fail independently of the backend. Pending runs report image availability
 # through their startup status while these resources build in parallel.
-if code_runtime_enabled:
+if code_runtime_enabled and os.getenv('ARCHESTRA_EXPERIMENTAL_POD_SANDBOXES') != 'true':
   # The backend provisions the Dagger engine in-cluster on startup (no external
   # engine or port-forward to wait on); just build the napi addon before it boots
   # so it never loads a stale .node.

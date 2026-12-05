@@ -3,12 +3,15 @@
 "use client";
 
 import { DocsPage, getDocsUrl } from "@archestra/shared";
+import { CircleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { BlobProviderDialog } from "@/app/settings/blob-providers/_parts/blob-provider-dialog";
 import { BlobProviderSelect } from "@/components/blob-provider-select";
 import Link from "@/components/link";
 import { WithPermissions } from "@/components/roles/with-permissions";
 import { SettingsSaveBar } from "@/components/settings/settings-block";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
+import { InlineNoticeDetails } from "@/components/ui/inline-notice-details";
 import { useBlobProviders } from "@/lib/blob-provider.query";
 import { useLogArchive, useUpdateLogArchive } from "@/lib/log-archive.query";
 
@@ -121,7 +124,7 @@ export function LogArchiveSection() {
   );
 }
 
-function ArchiveStatus({
+export function ArchiveStatus({
   lastRunAt,
   lastRunStatus,
   lastRunError,
@@ -136,9 +139,17 @@ function ArchiveStatus({
   const when = new Date(lastRunAt).toLocaleString();
   if (lastRunStatus === "failed") {
     return (
-      <p className="text-sm leading-5 text-destructive">
-        The last run failed ({when}): {lastRunError}
-      </p>
+      <InlineNotice variant="error">
+        <CircleAlert aria-hidden />
+        <InlineNoticeText>
+          The last run failed ({when}). It retries every few minutes.
+        </InlineNoticeText>
+        {lastRunError && (
+          <InlineNoticeDetails label="error details">
+            {lastRunError}
+          </InlineNoticeDetails>
+        )}
+      </InlineNotice>
     );
   }
   const summary = `${archived.toLocaleString()} ${archived === 1 ? "log" : "logs"} archived. Last run ${when}.`;

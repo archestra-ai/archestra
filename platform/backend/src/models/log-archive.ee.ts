@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 import { and, eq, inArray, isNotNull, type SQL, sql } from "drizzle-orm";
-import type { AnyPgColumn } from "drizzle-orm/pg-core";
+import type { AnyPgColumn, PgTable } from "drizzle-orm/pg-core";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import db, { schema } from "@/database";
 import type {
@@ -264,18 +264,16 @@ class LogArchiveModel {
     limit: number;
   }): Promise<LogArchiveCursor[]> {
     const t = schema.interactionsTable;
-    const { rows } = await db.execute<{ id: string; created_at_text: string }>(
-      sql`
-      SELECT ${t.id} AS id, ${t.createdAt}::text AS created_at_text
-      FROM ${t}
-      WHERE ${t.createdAt} < now()::timestamp - make_interval(days => ${params.afterDays})
-        ${afterCursor(t.createdAt, t.id, params.after)}
-        AND ${interactionBelongsToOrganization(params.organizationId)}
-      ORDER BY ${t.createdAt} ASC, ${t.id} ASC
-      LIMIT ${params.limit}
-    `,
-    );
-    return rows.map((row) => ({ id: row.id, createdAt: row.created_at_text }));
+    return candidatesPast({
+      table: t,
+      createdAt: t.createdAt,
+      id: t.id,
+      // interactions_created_at_idx is (created_at DESC NULLS LAST), which a
+      // backward scan reads in this order.
+      indexOrder: sql`${t.createdAt} ASC NULLS FIRST`,
+      matches: interactionBelongsToOrganization(params.organizationId),
+      ...params,
+    });
   }
 
   /** One interaction of the organization with everything the archive needs. */
@@ -402,19 +400,16 @@ class LogArchiveModel {
     limit: number;
   }): Promise<LogArchiveCursor[]> {
     const t = schema.mcpToolCallsTable;
-    const { rows } = await db.execute<{ id: string; created_at_text: string }>(
-      sql`
-      SELECT ${t.id} AS id, ${t.createdAt}::text AS created_at_text
-      FROM ${t}
-      WHERE ${t.createdAt} < now()::timestamp - make_interval(days => ${params.afterDays})
-        ${afterCursor(t.createdAt, t.id, params.after)}
-        AND NOT ${inArray(t.mcpServerName, archestraMcpBranding.allowedServerNames)}
-        AND ${mcpToolCallBelongsToOrganization(params.organizationId)}
-      ORDER BY ${t.createdAt} ASC, ${t.id} ASC
-      LIMIT ${params.limit}
-    `,
-    );
-    return rows.map((row) => ({ id: row.id, createdAt: row.created_at_text }));
+    return candidatesPast({
+      table: t,
+      createdAt: t.createdAt,
+      id: t.id,
+      // mcp_tool_calls_created_at_idx is (created_at), read forward.
+      indexOrder: sql`${t.createdAt} ASC`,
+      matches: sql`NOT ${inArray(t.mcpServerName, archestraMcpBranding.allowedServerNames)}
+        AND ${mcpToolCallBelongsToOrganization(params.organizationId)}`,
+      ...params,
+    });
   }
 
   static async findMcpToolCall(
@@ -498,6 +493,53 @@ class LogArchiveModel {
 export default LogArchiveModel;
 
 // === internal ===
+
+/**
+ * The first `limit` rows past `after` that are older than `afterDays` and
+ * match, in (created_at, id) order. Neither table has a (created_at, id)
+ * index, and ordering by both directly makes Postgres read and sort every
+ * old row: 38 s for staging's 970k interactions, past the statement timeout.
+ * So the inner query walks the created_at index in order and stops at the
+ * `limit`-th match; the outer one sorts only the rows up to that match's
+ * created_at, ties included, which are the same first `limit` rows.
+ *
+ * The inner and outer queries name the same table, unaliased: the column
+ * references in `matches` resolve to the innermost one, so the same filter
+ * serves both.
+ */
+async function candidatesPast(params: {
+  table: PgTable;
+  createdAt: AnyPgColumn;
+  id: AnyPgColumn;
+  indexOrder: SQL;
+  matches: SQL;
+  afterDays: number;
+  after: LogArchiveCursor | null;
+  limit: number;
+}): Promise<LogArchiveCursor[]> {
+  const { table, createdAt, id } = params;
+  const older = sql`${createdAt} < now()::timestamp - make_interval(days => ${params.afterDays})
+        ${afterCursor(createdAt, id, params.after)}
+        AND ${params.matches}`;
+  const { rows } = await db.execute<{ id: string; created_at_text: string }>(
+    sql`
+      SELECT ${id} AS id, ${createdAt}::text AS created_at_text
+      FROM ${table}
+      WHERE ${older}
+        AND ${createdAt} <= (
+          SELECT max(window_rows.created_at) FROM (
+            SELECT ${createdAt} AS created_at FROM ${table}
+            WHERE ${older}
+            ORDER BY ${params.indexOrder}
+            LIMIT ${params.limit}
+          ) window_rows
+        )
+      ORDER BY ${createdAt} ASC, ${id} ASC
+      LIMIT ${params.limit}
+    `,
+  );
+  return rows.map((row) => ({ id: row.id, createdAt: row.created_at_text }));
+}
 
 /**
  * `(created_at, id) > cursor`, with the `created_at >=` half spelled out so

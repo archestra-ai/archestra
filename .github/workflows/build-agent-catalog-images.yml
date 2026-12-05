@@ -97,6 +97,9 @@ jobs:
       checkout_ref: ${{ inputs.checkout_ref }}
       reuse_from_version: ${{ inputs.reuse_from_version }}
       reuse_paths: '["platform/docker_images/agent", "platform/backend/src/static/workspace-files.py", "platform/.dockerignore", ".github/workflows/build-agent-catalog-images.yml"]'
+      # A change to one agent's files keeps the other images, as the merge
+      # queue's validation decides.
+      reuse_agent_target: true
 
   # Picks the Dockerfile targets the change can affect, from the diff against
   # the merge group's base or the pull request's merge base. The rules live in

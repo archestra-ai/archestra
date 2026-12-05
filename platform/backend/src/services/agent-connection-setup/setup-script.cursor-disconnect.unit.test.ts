@@ -340,8 +340,9 @@ describe("Cursor cleanup helper", () => {
     await rm(cursorRuns);
     // Whichever of the two gets there first, neither fails.
     const second = await disconnect("--wait");
-    expect(second.code).toBe(0);
+    // The output first: a failure then names what could not be done.
     expect(second.stdout).not.toContain("Could not");
+    expect(second.code).toBe(0);
     expect(await webSearchSwitch()).toBe(true);
     expect(await tree(cursor)).toEqual({});
     await expect.poll(waitingCopies, { timeout: 10_000 }).toHaveLength(0);

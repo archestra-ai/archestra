@@ -20,7 +20,7 @@ def evaluate(expression, context):
         ["node", "-e", """
 const vm = require('node:vm');
 const input = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
-input.context.format = (template, value) => template.replace('{0}', value);
+input.context.format = (template, ...values) => template.replace(/\{(\d+)\}/g, (_, index) => values[index]);
 input.context.startsWith = (value, prefix) => String(value).startsWith(prefix);
 process.stdout.write(JSON.stringify(vm.runInNewContext(input.expression, input.context)));
 """],
@@ -89,12 +89,62 @@ class CachePolicyTests(unittest.TestCase):
         # Every platform build reads the resolved cache, and one build writes it.
         # The write ignores errors: the registry token can expire before a
         # long build exports.
-        self.assertEqual(workflow.count("type=registry,ref=${{ steps.platform-cache.outputs.ref }}\n"), 3)
-        self.assertEqual(workflow.count(
-            "cache-to: type=registry,ref=${{ steps.platform-cache.outputs.ref }},mode=${{ steps.platform-cache.outputs.mode }},ignore-error=true\n"), 1)
+        self.assertEqual(workflow.count("type=registry,ref=${{ steps.platform-cache.outputs.ref }}\n"), 4)
+        slim = workflow.split("      - name: Build slim Platform image (K8s jobs) and push\n", 1)[1].split("      - name:", 1)[0]
+        cache_to = re.search(r"^          cache-to: \$\{\{ (.*) \}\}$", slim, re.M).group(1)
+        outputs = {"platform-cache": {"outputs": {"ref": "registry.test/platform:buildcache", "mode": "min"}}}
+        self.assertEqual(
+            evaluate(cache_to, {"steps": outputs | {"deps-cache": {"outputs": {"cache-to": ""}}}}),
+            "type=registry,ref=registry.test/platform:buildcache,mode=min,ignore-error=true")
         # The cache lives under the ci-build-cache action's prefix.
         self.assertIn("IMAGE_REPO: ${{ steps.build-cache.outputs.prefix }}/${{ env.PLATFORM_IMAGE_NAME }}\n", step)
         self.assertNotIn("env.PLATFORM_IMAGE_NAME }}:buildcache\n", workflow)
+
+    def test_first_build_with_new_dependencies_exports_them_once(self):
+        workflow = (ROOT / ".github/workflows/platform-e2e-tests.yml").read_text()
+        step = workflow.split("      - name: Resolve platform dependency cache\n", 1)[1].split("\n\n", 1)[0]
+        # Main only: a release line's cache is already mode=max.
+        self.assertIn("steps.platform-cache.outputs.mode == 'min'", step)
+        self.assertIn("IMAGE_REPO: ${{ steps.build-cache.outputs.prefix }}/${{ env.PLATFORM_IMAGE_NAME }}\n", step)
+        script = "\n".join(line[10:] for line in step.split("        run: |\n", 1)[1].splitlines())
+        build = workflow.split("      - name: Build platform dependency layers and export their cache\n", 1)[1].split("      - name:", 1)[0]
+        slim = workflow.split("      - name: Build slim Platform image (K8s jobs) and push\n", 1)[1].split("      - name:", 1)[0]
+        runs = re.search(r"^        if: \$\{\{ (.*) \}\}$", build, re.M).group(1)
+        self.assertIn("cache-to: ${{ steps.deps-cache.outputs.cache-to }}\n", build)
+        self.assertIn("            ${{ steps.deps-cache.outputs.cache-from }}\n", slim)
+        setup_builder = re.search(r"^          setup-builder: \$\{\{ (.*) \}\}$", slim, re.M).group(1)
+        cache_to = re.search(r"^          cache-to: \$\{\{ (.*) \}\}$", slim, re.M).group(1)
+        for cached in (True, False):
+            with self.subTest(cached=cached), tempfile.TemporaryDirectory() as directory:
+                directory = Path(directory)
+                (directory / ".github/scripts").mkdir(parents=True)
+                (directory / ".github/scripts/e2e-image-input-hash.sh").write_text("echo abc123\n")
+                docker = directory / "docker"
+                docker.write_text(f"#!/bin/bash\nexit {0 if cached else 1}\n")
+                docker.chmod(0o755)
+                output = directory / "outputs"
+                subprocess.run(["bash", "-e", "-c", script], check=True, cwd=directory, capture_output=True,
+                               env=os.environ | {"PATH": f"{directory}:{os.environ['PATH']}",
+                                                 "GITHUB_OUTPUT": str(output), "IMAGE_REPO": "registry.test/platform"})
+                values = dict(row.split("=", 1) for row in output.read_text().splitlines())
+                ref = "registry.test/platform:buildcache-deps-abc123"
+                self.assertEqual(values["cache-from"], f"type=registry,ref={ref}")
+                self.assertEqual(values.get("cache-to", ""),
+                                 "" if cached else f"type=registry,ref={ref},mode=max,ignore-error=true")
+                steps = {"deps-cache": {"outputs": {"cache-to": values.get("cache-to", "")}},
+                         "platform-cache": {"outputs": {"ref": "registry.test/platform:buildcache", "mode": "min"}}}
+                # Only one build of a job exports a cache, and it is the first on its builder.
+                self.assertIs(bool(evaluate(runs, {"steps": steps})), not cached)
+                self.assertEqual(evaluate(setup_builder, {"steps": steps}), "true" if cached else "false")
+                self.assertEqual(bool(evaluate(cache_to, {"steps": steps})), cached)
+        # The image build after the dependency build still reads the registry caches.
+        self.assertIn('          import-cache-on-reused-builder: "true"\n', slim)
+        action = (ROOT / ".github/actions/build-docker-image/action.yml").read_text()
+        reuse = re.search(r"^        REUSE_BUILDER: \$\{\{ (.*) \}\}$", action, re.M).group(1)
+        for setup, imports, skipped in (("true", "false", False), ("false", "false", True), ("false", "true", False)):
+            with self.subTest(setup=setup, imports=imports):
+                self.assertIs(evaluate(reuse, {"inputs": {"setup-builder": setup,
+                                                          "import-cache-on-reused-builder": imports}}), skipped)
 
     def test_reused_builder_skips_the_registry_cache_import(self):
         action = (ROOT / ".github/actions/build-docker-image/action.yml").read_text()

@@ -274,6 +274,49 @@ describe("log archive", () => {
       }
     });
 
+    test("batches page in (created_at, id) order through rows that share a timestamp", async ({
+      makeOrganization,
+      makeAgent,
+      makeInteraction,
+    }) => {
+      const org = await makeOrganization();
+      const other = await makeOrganization();
+      const agent = await makeAgent({ organizationId: org.id });
+      const otherAgent = await makeAgent({ organizationId: other.id });
+      const tied = OLD();
+      const earlier = new Date(tied.getTime() - 1000);
+      const mine = [
+        await makeInteraction(agent.id, { createdAt: earlier }),
+        await makeInteraction(agent.id, { createdAt: tied }),
+        await makeInteraction(agent.id, { createdAt: tied }),
+        await makeInteraction(agent.id, { createdAt: tied }),
+      ];
+      await makeInteraction(otherAgent.id, { createdAt: tied });
+      const expected = [
+        mine[0].id,
+        ...mine
+          .slice(1)
+          .map((row) => row.id)
+          .sort(),
+      ];
+
+      const seen: string[] = [];
+      let after: { createdAt: string; id: string } | null = null;
+      for (;;) {
+        const batch = await LogArchiveModel.interactionCandidates({
+          organizationId: org.id,
+          afterDays: 35,
+          after,
+          limit: 2,
+        });
+        if (batch.length === 0) break;
+        seen.push(...batch.map((row) => row.id));
+        after = batch[batch.length - 1];
+      }
+
+      expect(seen).toEqual(expected);
+    });
+
     test("a request body carrying the marker's fields is content, and is archived", async ({
       makeOrganization,
       makeAgent,

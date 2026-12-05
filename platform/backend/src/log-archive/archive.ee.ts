@@ -5,6 +5,7 @@ import {
   isLogArchived,
   logArchived,
 } from "@archestra/shared";
+import { DrizzleQueryError } from "drizzle-orm/errors";
 import type { BlobProvider } from "@/blob-providers/blob-provider";
 import { describeBlobProviderError } from "@/blob-providers/blob-provider";
 import config from "@/config";
@@ -77,13 +78,25 @@ export async function runLogArchive(params?: {
       await LogArchiveModel.finishRun({
         organizationId: settings.organizationId,
         status: "failed",
-        error: describeBlobProviderError(error),
+        error: describeRunError(error),
       });
     }
   }
 }
 
 // === internal ===
+
+/**
+ * A failed run's error as Settings shows it, the reason first. A failed
+ * query's own message is the whole SQL statement; the database's reason
+ * (a statement timeout, say) is its cause.
+ */
+function describeRunError(error: unknown): string {
+  if (error instanceof DrizzleQueryError && error.cause instanceof Error) {
+    return `${error.cause.message}\n\n${error.message}`;
+  }
+  return describeBlobProviderError(error);
+}
 
 type ArchiveContext = {
   organizationId: string;

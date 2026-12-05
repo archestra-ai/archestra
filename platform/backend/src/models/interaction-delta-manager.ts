@@ -352,8 +352,17 @@ class InteractionDeltaManager {
     });
   }
 
-  /** Reconstruct the full request/processedRequest for a single interaction row. */
-  static async reconstructRow(row: ReconstructableRow): Promise<FullRequest> {
+  /**
+   * Reconstruct the full request/processedRequest for a single interaction row.
+   * `archivedReadErrors` is what an archived ancestor whose object can't be
+   * read right now does: "throw" for a reader who opened this one row (they
+   * get the provider's error) and for the log archive (it must not archive
+   * an incomplete request); "flag" returns the ancestor's marker instead.
+   */
+  static async reconstructRow(
+    row: ReconstructableRow,
+    archivedReadErrors: "throw" | "flag",
+  ): Promise<FullRequest> {
     if (row.threadId === null) {
       // Legacy / non-delta row stores full request already.
       return { request: row.request, processedRequest: row.processedRequest };
@@ -362,7 +371,10 @@ class InteractionDeltaManager {
     if (cached) {
       return cached;
     }
-    const map = await InteractionDeltaManager.loadChain([row.id]);
+    const map = await InteractionDeltaManager.loadChain(
+      [row.id],
+      archivedReadErrors,
+    );
     return (
       InteractionDeltaManager.foldFor(row.id, map) ?? {
         request: row.request,
@@ -398,7 +410,9 @@ class InteractionDeltaManager {
     }
 
     if (needLoad.length > 0) {
-      const map = await InteractionDeltaManager.loadChain(needLoad);
+      // A page of logs: one unreadable archived ancestor marks its rows
+      // rather than failing the page.
+      const map = await InteractionDeltaManager.loadChain(needLoad, "flag");
       for (const id of needLoad) {
         const folded = InteractionDeltaManager.foldFor(id, map);
         if (folded) {
@@ -621,13 +635,17 @@ class InteractionDeltaManager {
   ): Promise<FullRequest | null> {
     const cached = InteractionDeltaManager.reconstructCache.get(id);
     if (cached) return cached;
-    const map = await InteractionDeltaManager.loadChain([id]);
+    // The proxy's write path: an archived parent that can't be read must not
+    // fail the request. Its marker has no messages, so the new row stores its
+    // whole conversation.
+    const map = await InteractionDeltaManager.loadChain([id], "flag");
     return InteractionDeltaManager.foldFor(id, map);
   }
 
   /** Load each seed row plus all of its ancestors (deduped) in one query. */
   private static async loadChain(
     seedIds: string[],
+    archivedReadErrors: "throw" | "flag",
   ): Promise<Map<string, ChainRow>> {
     const seedList = sql.join(
       seedIds.map((id) => sql`${id}::uuid`),
@@ -691,7 +709,7 @@ class InteractionDeltaManager {
     if (archived.length > 0) {
       const archive = await port("archivedLogContent");
       await archive.loadArchivedInteractionContent(archived, {
-        readErrors: "flag",
+        readErrors: archivedReadErrors,
       });
     }
     return map;

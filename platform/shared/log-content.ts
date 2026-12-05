@@ -127,12 +127,24 @@ export function logArchived(
   };
 }
 
+/**
+ * The marker exactly as the archive writes it, and nothing else. Its fields
+ * can also appear in content a client wrote (a tool call's arguments, an LLM
+ * request body), so a value that has any other field, such as a request's
+ * `messages`, is content, not a marker. A media call's response marker also
+ * keeps the call's `__mediaUsage`.
+ */
+const StoredLogArchivedSchema = LogArchivedSchema.extend({
+  __mediaUsage: z.unknown().optional(),
+}).strict();
+
 export function isLogArchived(value: unknown): value is LogArchived {
   return (
     typeof value === "object" &&
     value !== null &&
     (value as { __redacted?: unknown }).__redacted ===
-      LOG_ARCHIVE_REDACTED_VALUE
+      LOG_ARCHIVE_REDACTED_VALUE &&
+    StoredLogArchivedSchema.safeParse(value).success
   );
 }
 

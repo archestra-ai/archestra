@@ -135,10 +135,13 @@ function toolCallPointer(row: {
   toolCall: unknown;
   toolResult: unknown;
 }): LogArchivePointer | null {
-  const args = (row.toolCall as { arguments?: unknown } | null)?.arguments;
-  if (isLogArchived(args)) return args.__archive;
+  // The result first: the archive replaces it whenever there is one, while
+  // the arguments are whatever the caller sent. A marker a caller put in the
+  // arguments must not make a real result look archived.
   if (isLogArchived(row.toolResult)) return row.toolResult.__archive;
-  return null;
+  if (row.toolResult !== null && row.toolResult !== undefined) return null;
+  const args = (row.toolCall as { arguments?: unknown } | null)?.arguments;
+  return isLogArchived(args) ? args.__archive : null;
 }
 
 type Unavailable = Exclude<

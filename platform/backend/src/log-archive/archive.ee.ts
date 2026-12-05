@@ -2,6 +2,7 @@
 import {
   isEncryptedChatUnavailableContent,
   type LogArchivePointer,
+  isLogArchived,
   logArchived,
 } from "@archestra/shared";
 import type { BlobProvider } from "@/blob-providers/blob-provider";
@@ -318,13 +319,26 @@ async function archiveInteraction(
     return "stays";
   }
 
-  // The object holds the full request, so reading it back needs no chain.
-  const full = await InteractionDeltaManager.reconstructRow({
-    id: row.id,
-    threadId: row.threadId,
-    request: content.request,
-    processedRequest: content.processedRequest,
-  });
+  // The object holds the full request, so reading it back needs no chain. An
+  // archived ancestor that can't be read right now fails the run, to retry.
+  const full = await InteractionDeltaManager.reconstructRow(
+    {
+      id: row.id,
+      threadId: row.threadId,
+      request: content.request,
+      processedRequest: content.processedRequest,
+    },
+    "throw",
+  );
+  if (isLogArchived(full.request)) {
+    // An ancestor's content is gone for good (its provider deleted, its file
+    // expired). The row keeps the part of the conversation it holds itself.
+    logger.warn(
+      { interactionId: row.id },
+      "Left a log in the database: content it builds on is no longer available",
+    );
+    return "stays";
+  }
   const stored = encryptInteractionInsert({
     request: full.request,
     processedRequest: full.processedRequest ?? null,

@@ -1255,6 +1255,7 @@ class InteractionModel {
         request: unknown;
         processedRequest: unknown;
       },
+      "throw",
     );
 
     return {

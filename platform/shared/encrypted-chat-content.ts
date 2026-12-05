@@ -1,4 +1,5 @@
 import {
+  isLogArchived,
   LOG_ARCHIVE_REDACTED_VALUE,
   LOG_CONTENT_POLICY_REDACTED_VALUE,
 } from "./log-content";
@@ -98,6 +99,9 @@ export function isEncryptedChatRedactedContent(
 ): value is EncryptedChatRedactedContent {
   if (typeof value !== "object" || value === null) return false;
   const marker = (value as EncryptedChatRedactedContent).__redacted;
+  // A log archive marker only counts in its exact stored shape: the same
+  // field in content a client wrote is content.
+  if (marker === LOG_ARCHIVE_REDACTED_VALUE) return isLogArchived(value);
   return (ENCRYPTED_CHAT_REDACTED_VALUES as readonly unknown[]).includes(
     marker,
   );

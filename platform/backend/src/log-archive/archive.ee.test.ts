@@ -216,6 +216,33 @@ describe("log archive", () => {
       }
     });
 
+    test("a request body carrying the marker's fields is content, and is archived", async ({
+      makeOrganization,
+      makeAgent,
+      makeInteraction,
+    }) => {
+      const org = await makeOrganization();
+      const agent = await makeAgent({ organizationId: org.id });
+      const row = await makeInteraction(agent.id, { createdAt: OLD() });
+      // A client added the marker's fields to an otherwise valid request.
+      const request = {
+        ...(row.request as Record<string, unknown>),
+        __redacted: "log_archive",
+        __archive: { organizationId: org.id, blobProviderId: "x", key: "y" },
+      };
+      await db
+        .update(schema.interactionsTable)
+        .set({ request: request as never })
+        .where(eq(schema.interactionsTable.id, row.id));
+      await useArchive(org.id);
+
+      await runLogArchive();
+
+      expect(s3.keys()).toHaveLength(1);
+      const read = await InteractionModel.findById(row.id);
+      expect(read?.request).toEqual(request);
+    });
+
     test("never touches another organization's rows", async ({
       makeOrganization,
       makeAgent,
@@ -363,6 +390,68 @@ describe("log archive", () => {
           (read?.request as { messages: unknown[] } | undefined)?.messages,
         ).toEqual(messages);
       }
+    });
+
+    test("never archives a child whose archived parent can't be read, so its own messages stay", async ({
+      makeOrganization,
+      makeAgent,
+    }) => {
+      const org = await makeOrganization();
+      const agent = await makeAgent({ organizationId: org.id });
+      const msgs1 = [user("one"), assistant("a1"), user("two")];
+      const msgs2 = [...msgs1, assistant("a2"), user("three")];
+      const sessionId = crypto.randomUUID();
+      await createInSession({
+        profileId: agent.id,
+        sessionId,
+        messages: msgs1,
+        createdAt: OLD(),
+      });
+      await useArchive(org.id);
+      const encoded = await InteractionDeltaManager.encodeOnWrite({
+        profileId: agent.id,
+        sessionId,
+        sessionSource: CLAUDE_METADATA_SESSION_SOURCE,
+        type: "anthropic:messages",
+        request: {
+          model: "claude-test",
+          max_tokens: 1024,
+          messages: msgs2,
+        } as unknown as InsertInteraction["request"],
+        response: RESPONSE as unknown as InsertInteraction["response"],
+      });
+      await runLogArchive();
+      const [r2] = await db
+        .insert(schema.interactionsTable)
+        .values({ ...encoded.values, createdAt: OLD() })
+        .returning({ id: schema.interactionsTable.id });
+      const stored = (await rawInteraction(r2.id)).request;
+      InteractionDeltaManager.reset();
+
+      // The bucket can't be read for a moment: the run fails and retries...
+      const send = vi.spyOn(S3Client.prototype, "send").mockRejectedValue(
+        Object.assign(new Error("Access Denied"), {
+          name: "AccessDenied",
+          $metadata: { httpStatusCode: 403 },
+        }),
+      );
+      await runLogArchive();
+      expect((await logArchiveService.getStatus(org.id)).lastRunStatus).toBe(
+        "failed",
+      );
+      expect((await rawInteraction(r2.id)).request).toEqual(stored);
+      // ...and opening the log reports the provider's error.
+      await expect(InteractionModel.findById(r2.id)).rejects.toMatchObject({
+        statusCode: 502,
+      });
+
+      // The parent's file is gone for good: the child keeps what it holds.
+      s3 = new FakeS3Client();
+      send.mockImplementation(((command: unknown) =>
+        s3.send(command)) as never);
+      InteractionDeltaManager.reset();
+      await runLogArchive();
+      expect((await rawInteraction(r2.id)).request).toEqual(stored);
     });
 
     test("a child of an archived parent whose file is gone reads as unavailable, not shortened", async ({
@@ -712,6 +801,39 @@ describe("log archive", () => {
   });
 
   describe("mcp tool calls", () => {
+    test("a marker a caller wrote into tool arguments of its own organization hides nothing", async ({
+      makeOrganization,
+      makeAgent,
+    }) => {
+      const org = await makeOrganization();
+      const provider = await useArchive(org.id);
+      const agent = await makeAgent({ organizationId: org.id });
+      const forged = {
+        __redacted: "log_archive",
+        __archive: {
+          organizationId: org.id,
+          blobProviderId: provider,
+          key: "log-archive/mcp/2026/01/01/missing.json.gz",
+        },
+      };
+      const call = await McpToolCallModel.create({
+        agentId: agent.id,
+        mcpServerName: "github",
+        method: "tools/call",
+        toolCall: { id: "call-1", name: "github__get", arguments: forged },
+        toolResult: { content: [{ type: "text", text: "what it returned" }] },
+      });
+      const send = vi.spyOn(S3Client.prototype, "send");
+      send.mockClear();
+
+      const read = await McpToolCallModel.findById(call.id);
+
+      // Shown as the caller sent them, the result untouched; no bucket read.
+      expect(read?.toolCall).toMatchObject({ arguments: forged });
+      expect(JSON.stringify(read?.toolResult)).toContain("what it returned");
+      expect(send).not.toHaveBeenCalled();
+    });
+
     test("a marker a caller wrote into tool arguments does not keep the result from being archived", async ({
       makeOrganization,
       makeAgent,

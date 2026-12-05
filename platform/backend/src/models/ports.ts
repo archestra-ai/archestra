@@ -154,6 +154,27 @@ export interface ChatOpsMessageReplayPort {
   ) => Promise<void>;
 }
 
+/**
+ * Loads log content the Enterprise log archive moved to a blob provider back
+ * into rows, in place (log-archive/hydrate.ee). Throws an ApiError when the
+ * provider is gone or can't be read, never leaves the marker in place.
+ */
+export interface ArchivedLogContentPort {
+  loadArchivedInteractionContent: (
+    rows: Array<{
+      id: string;
+      request: unknown;
+      processedRequest?: unknown;
+      response?: unknown;
+    }>,
+  ) => Promise<void>;
+  loadArchivedMcpToolCallContent: (row: {
+    id: string;
+    toolCall: unknown;
+    toolResult: unknown;
+  }) => Promise<void>;
+}
+
 /** Every port, by name. */
 export interface Ports {
   mcpServerRuntime: McpServerRuntimePort;
@@ -170,6 +191,7 @@ export interface Ports {
   selfServiceInclude: SelfServiceIncludePort;
   ownedResourceHandoff: OwnedResourceHandoffPort;
   chatOpsMessageReplay: ChatOpsMessageReplayPort;
+  archivedLogContent: ArchivedLogContentPort;
 }
 
 /** A binding for each port: loads the implementation when the port is first used. */
@@ -231,6 +253,7 @@ const PORT_NAMES = [
   "selfServiceInclude",
   "ownedResourceHandoff",
   "chatOpsMessageReplay",
+  "archivedLogContent",
 ] as const satisfies readonly (keyof Ports)[];
 
 /** Fails to compile when a port is missing from PORT_NAMES. */

@@ -1585,6 +1585,11 @@ The backend does not start when a window is set without an Enterprise license. E
 - **`ARCHESTRA_CHAT_CONVERSATIONS_RETENTION_DAYS`** - Days without a new message before a conversation is deleted with its messages, attachments, files, and code sandboxes.
   - Default: `0` (keep forever)
 
+- **`ARCHESTRA_LOG_ARCHIVE_AFTER_DAYS`** - Days after which the prompts, responses, and tool results of LLM and MCP logs move to the organization's blob provider, keeping the rest of each row. See [Archive Old Logs](/docs/insights/logs#archive-old-logs).
+  - Default: `0` (off)
+  - Nothing moves until an admin also picks a blob provider in **Settings → LLM**.
+  - At least `35`: auto-routing learns from the last 35 days of sessions. It must also be shorter than `ARCHESTRA_LLM_LOGS_RETENTION_DAYS` and `ARCHESTRA_MCP_LOGS_RETENTION_DAYS` when those are set. Otherwise the backend does not start.
+
 - **`ARCHESTRA_AUDIT_LOG_OTEL_ENABLED`** - Set to `true` to export persisted administrative audit event metadata as OTLP logs through the configured OpenTelemetry endpoint. Default: `false`. Delivery is best-effort; see [Audit log export](/docs/admin/observability/audit-logs).
 
 - **`ARCHESTRA_AUDIT_LOG_OTEL_ENDPOINT`** - OTLP/HTTP endpoint that receives the audit export instead of [`ARCHESTRA_OTEL_EXPORTER_OTLP_ENDPOINT`](/docs/admin/deployment/configuration#ARCHESTRA_OTEL_EXPORTER_OTLP_ENDPOINT). Set it to keep audit records apart from backend logs and traces, such as in a collector only your security team reads.

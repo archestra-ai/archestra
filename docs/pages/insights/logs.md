@@ -48,6 +48,29 @@ By default, logs keep the conversation text but not the images, audio, and files
 - Changing it needs [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update) and applies to new rows only.
 - Traces never carry media, whatever the setting.
 
+## Archive Old Logs
+
+Prompts, responses, and tool results are most of what logs store, and almost nobody opens a log again after a few weeks. Archiving moves that content to your own bucket and keeps the rest of each row in the database: who, when, the model or tool, tokens, cost, and whether it failed. Usage, cost limits, and the Logs lists work as before. Opening an archived log loads its content back from the bucket.
+
+:::enterprise-only log archiving:::
+
+To turn it on:
+
+1. Set [`ARCHESTRA_LOG_ARCHIVE_AFTER_DAYS`](/docs/admin/deployment/configuration#ARCHESTRA_LOG_ARCHIVE_AFTER_DAYS) to the age at which content moves, at least `35`, and restart Archestra.
+2. Go to **Settings → LLM → Archive old logs**, pick a [blob provider](/docs/admin/blob-providers), or click **Add blob provider**, and click **Save**.
+
+Nothing moves until both are set. Picking a provider needs [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update).
+
+What to know:
+
+- Archestra moves old content every 5 minutes, oldest first, up to 1,000 LLM and 1,000 MCP logs per run. A large backlog takes a few days to clear. **Settings → LLM** shows how many logs have moved and why the last run failed, if it did.
+- Each log becomes one compressed file, such as `log-archive/llm/2026/10/01/<log id>.json.gz` (`mcp` for tool calls). To delete archived content after a while, add a lifecycle rule on the `log-archive/` prefix in your bucket. Opening a log whose file is gone shows an error.
+- The blob provider's identity must read files as well as write them. See [Grant Bucket Access](/docs/admin/blob-providers#grant-bucket-access).
+- With [`ARCHESTRA_CONTENT_ENCRYPTION_SECRET`](/docs/admin/deployment/configuration#ARCHESTRA_CONTENT_ENCRYPTION_SECRET) set, files are encrypted with it before they leave Archestra. Rotating the key does not re-encrypt archived files, so keep the old key in `ARCHESTRA_CONTENT_ENCRYPTION_SECRET_PREVIOUS` for as long as you want to open logs archived before the rotation.
+- In lists, archived content shows **Archived**, and search no longer matches it.
+- Switching providers sends new content to the new one; logs already archived still load from the old one. Deleting a provider makes the logs archived there unreadable, though their files stay in the bucket.
+- Content of [encrypted chats](/docs/chat#encrypted-chats), and calls to the built-in Archestra MCP server, stay in the database.
+
 ## Who Can Read Them
 
 Each type has its own permission. Its `read` action shows your own records, and its `admin` action shows everyone's.
@@ -62,7 +85,7 @@ Sharing an agent or a gateway with someone does not let them read its logs.
 
 ## Delete Old Logs
 
-Logs stay forever by default. To delete old records automatically, set a retention window. See [Data Retention](/docs/admin/deployment/configuration#data-retention).
+Logs stay forever by default. To delete old records automatically, set a retention window. See [Data Retention](/docs/admin/deployment/configuration#data-retention). To keep logs but take their content out of the database, [archive them](#archive-old-logs) instead.
 
 :::enterprise-only retention windows, which delete old logs automatically:::
 

@@ -210,6 +210,10 @@ export {
   llmUsageRollupStateTable,
   mcpToolCallHourlyTable,
 } from "./llm-usage-hourly";
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed schema; inert without the feature
+export { default as logArchiveTable } from "./log-archive.ee";
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed schema; inert without the feature
+export { default as logArchiveLocationsTable } from "./log-archive-location.ee";
 export { default as mcpCatalogLabelsTable } from "./mcp-catalog-label";
 export { default as mcpCatalogSkillsTable } from "./mcp-catalog-skill";
 export { default as mcpCatalogTeamsTable } from "./mcp-catalog-team";

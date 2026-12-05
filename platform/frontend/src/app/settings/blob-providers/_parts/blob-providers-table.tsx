@@ -204,8 +204,6 @@ export function BlobProvidersTable({
                   label: "Delete",
                   permissions: MANAGE,
                   variant: "destructive",
-                  disabled: provider.usedBy.costExports.length > 0,
-                  disabledTooltip: inUseReason(provider.usedBy.costExports),
                   onClick: () => onDelete(provider),
                 },
               ]}
@@ -353,16 +351,6 @@ export function BlobProvidersTable({
 const ALL = "all";
 
 /** Why a provider in use can't be deleted, naming what writes to it. */
-function inUseReason(costExports: string[]): string {
-  const one = costExports.length === 1;
-  const shown = costExports.slice(0, 2).map((name) => `"${name}"`);
-  const more = costExports.length - shown.length;
-  const names =
-    more > 0 ? `${shown.join(", ")} and ${more} more` : shown.join(" and ");
-  return one
-    ? `Cost export ${names} writes here. Delete it or move it to another provider first.`
-    : `Cost exports ${names} write here. Delete them or move them to another provider first.`;
-}
 const MANAGE = { organizationSettings: ["update"] } as const;
 const COST_EXPORT_EDIT = {
   costExport: ["create"],

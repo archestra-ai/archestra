@@ -4,9 +4,10 @@ import {
   type EncryptedChatRedactedContent,
   type EncryptedChatSealedContent,
   isEncryptedChatSealedContent,
+  isLogArchived,
   isLogContentNotStored,
 } from "@archestra/shared";
-import { EyeOff } from "lucide-react";
+import { Archive, EyeOff } from "lucide-react";
 import { EncryptedChatIcon } from "@/components/chat/encrypted-chat-icon";
 import { cn } from "@/lib/utils/tailwind";
 
@@ -15,11 +16,12 @@ type UnavailableContent =
   | EncryptedChatRedactedContent;
 
 /**
- * What the logs pages show in place of content they do not have. Three
+ * What the logs pages show in place of content they do not have. Four
  * states, each worded for what actually happened: an encrypted chat's content
  * still exists (encrypted, with an escrow copy of the key); an encrypted chat's
- * redacted content never made it to disk; and the deployment's Log Content
- * mode kept the content from being written at all.
+ * redacted content never made it to disk; the deployment's Log Content mode
+ * kept the content from being written at all; and the log archive moved it to
+ * the organization's blob provider, from where opening the log loads it.
  *
  * Locked content really is recoverable: the wrapped key sits on the
  * conversation row, so its presence is verifiable rather than assumed.
@@ -59,7 +61,11 @@ export function EncryptedChatContentUnavailableLabel({
     <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs text-muted-foreground">
       <UnavailableIcon value={value} className="size-3.5" />
       <span>
-        {isEncryptedChatSealedContent(value) ? "Encrypted" : "Not stored"}
+        {isEncryptedChatSealedContent(value)
+          ? "Encrypted"
+          : isLogArchived(value)
+            ? "Archived"
+            : "Not stored"}
       </span>
     </span>
   );
@@ -75,6 +81,12 @@ function describeUnavailable(value: UnavailableContent): {
     return {
       title: "Encrypted chat content",
       body: "This content is encrypted with a key held only in the browser that started the chat. It can be recovered with the escrow key, which is held offline.",
+    };
+  }
+  if (isLogArchived(value)) {
+    return {
+      title: "Archived",
+      body: "This log's content was moved to your organization's blob provider. Open the log to load it.",
     };
   }
   if (isLogContentNotStored(value)) {
@@ -96,6 +108,9 @@ function UnavailableIcon({
   value: UnavailableContent;
   className?: string;
 }) {
+  if (isLogArchived(value)) {
+    return <Archive className={cn("text-muted-foreground", className)} />;
+  }
   return isLogContentNotStored(value) ? (
     <EyeOff className={cn("text-muted-foreground", className)} />
   ) : (

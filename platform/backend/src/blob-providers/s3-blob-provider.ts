@@ -1,5 +1,6 @@
 import {
   DeleteObjectCommand,
+  GetObjectCommand,
   PutObjectCommand,
   S3Client,
   type S3ClientConfig,
@@ -57,8 +58,10 @@ export class S3BlobProvider extends BlobProvider {
       case "AuthorizationHeaderMalformed":
       case "IllegalLocationConstraintException":
         return `Bucket "${this.bucket}" is not in ${this.config.region}${e.Region ? `; it is in ${e.Region}` : ""}. Set the region to the bucket's region.`;
+      case "NoSuchKey":
+        return `NoSuchKey: the object is no longer in ${where}/. It was deleted or moved, for example by a lifecycle rule.`;
       case "AccessDenied":
-        return `AccessDenied: the identity can't write to ${where}/. It needs s3:PutObject and s3:DeleteObject on arn:aws:s3:::${this.bucket}/${this.config.keyPrefix ? `${this.config.keyPrefix}/` : ""}*${e.message && e.message !== "Access Denied" ? ` (${e.message})` : ""}.`;
+        return `AccessDenied: the identity can't use ${where}/. It needs s3:PutObject, s3:GetObject and s3:DeleteObject on arn:aws:s3:::${this.bucket}/${this.config.keyPrefix ? `${this.config.keyPrefix}/` : ""}*${e.message && e.message !== "Access Denied" ? ` (${e.message})` : ""}.`;
       case "InvalidAccessKeyId":
         return "InvalidAccessKeyId: AWS doesn't know this access key ID. Check it, or whether the key was deactivated.";
       case "SignatureDoesNotMatch":
@@ -85,6 +88,16 @@ export class S3BlobProvider extends BlobProvider {
         ContentType: params.contentType,
       }),
     );
+  }
+
+  protected async getObject(key: string): Promise<Buffer> {
+    const result = await this.client.send(
+      new GetObjectCommand({ Bucket: this.bucket, Key: key }),
+    );
+    if (!result.Body) {
+      throw new Error(`s3://${this.bucket}/${key} returned no body`);
+    }
+    return Buffer.from(await result.Body.transformToByteArray());
   }
 
   protected async deleteObject(key: string): Promise<void> {

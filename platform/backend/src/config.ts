@@ -4567,6 +4567,17 @@ const config = {
       process.env.ARCHESTRA_CHAT_CONVERSATIONS_RETENTION_DAYS,
     ),
   },
+  // Log archive (enterprise; log-archive/archive.ee.ts): the content of LLM
+  // and MCP logs older than this many days moves to the blob provider each
+  // organization picks in Settings > LLM. 0 (the default) turns it off; with
+  // no provider picked, an organization's logs stay where they are. Checked
+  // at boot with the retention windows (data-retention/license-gate.ee.ts).
+  logArchive: {
+    afterDays: parseRetentionDays(
+      "ARCHESTRA_LOG_ARCHIVE_AFTER_DAYS",
+      process.env.ARCHESTRA_LOG_ARCHIVE_AFTER_DAYS,
+    ),
+  },
 };
 
 // "all" runs both the web server and worker; each can also run separately.

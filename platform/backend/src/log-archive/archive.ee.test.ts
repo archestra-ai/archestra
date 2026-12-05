@@ -1,0 +1,640 @@
+import { gunzipSync } from "node:zlib";
+import {
+  CLAUDE_METADATA_SESSION_SOURCE,
+  isLogArchived,
+} from "@archestra/shared";
+import { S3Client } from "@aws-sdk/client-s3";
+import { eq, sql } from "drizzle-orm";
+import { vi } from "vitest";
+import config from "@/config";
+import {
+  _resetContentKeys,
+  isContentEnvelope,
+} from "@/content-encryption/index.ee";
+import db, { schema } from "@/database";
+import { enterpriseTier } from "@/enterprise-tier";
+import BlobProviderModel from "@/models/blob-provider";
+import CostExportModel from "@/models/cost-export";
+import InteractionModel from "@/models/interaction";
+import InteractionDeltaManager from "@/models/interaction-delta-manager";
+import LogArchiveModel from "@/models/log-archive.ee";
+import McpToolCallModel from "@/models/mcp-tool-call";
+import { blobProviderService } from "@/services/blob-provider";
+import { logArchiveService } from "@/services/log-archive.ee";
+import { afterEach, beforeEach, describe, expect, test } from "@/test";
+import { FakeS3Client } from "@/test/fake-s3-client";
+import type { InsertInteraction } from "@/types";
+import { runLogArchive } from "./archive.ee";
+
+const DAY = 24 * 60 * 60 * 1000;
+const OLD = () => new Date(Date.now() - 40 * DAY);
+const RECENT = () => new Date(Date.now() - 2 * DAY);
+
+const RESPONSE = {
+  id: "msg_test",
+  type: "message",
+  role: "assistant",
+  model: "claude-test",
+  content: [{ type: "text", text: "the answer" }],
+  stop_reason: "end_turn",
+  usage: { input_tokens: 1, output_tokens: 1 },
+};
+
+describe("log archive", () => {
+  let s3: FakeS3Client;
+  const original = {
+    afterDays: config.logArchive.afterDays,
+    core: config.enterpriseFeatures.core,
+    secret: config.contentEncryption.secret,
+  };
+
+  beforeEach(() => {
+    // The network is the boundary: S3 calls land in an in-memory bucket.
+    s3 = new FakeS3Client();
+    vi.spyOn(S3Client.prototype, "send").mockImplementation(((
+      command: unknown,
+    ) => s3.send(command)) as never);
+    config.logArchive.afterDays = 35;
+    config.enterpriseFeatures.core = true;
+    InteractionDeltaManager.reset();
+  });
+
+  afterEach(() => {
+    config.logArchive.afterDays = original.afterDays;
+    config.enterpriseFeatures.core = original.core;
+    config.contentEncryption.secret = original.secret;
+    _resetContentKeys();
+  });
+
+  describe("gates", () => {
+    test("archives nothing without a blob provider, even with the age set", async ({
+      makeOrganization,
+      makeAgent,
+      makeInteraction,
+    }) => {
+      const org = await makeOrganization();
+      const agent = await makeAgent({ organizationId: org.id });
+      const row = await makeInteraction(agent.id, { createdAt: OLD() });
+
+      await runLogArchive();
+
+      expect(isLogArchived((await rawInteraction(row.id)).request)).toBe(false);
+      expect(s3.keys()).toEqual([]);
+    });
+
+    test("archives nothing when the deployment sets no age, even with a provider", async ({
+      makeOrganization,
+      makeAgent,
+      makeInteraction,
+    }) => {
+      const org = await makeOrganization();
+      const agent = await makeAgent({ organizationId: org.id });
+      const row = await makeInteraction(agent.id, { createdAt: OLD() });
+      await useArchive(org.id);
+      config.logArchive.afterDays = 0;
+
+      await runLogArchive();
+
+      expect(isLogArchived((await rawInteraction(row.id)).request)).toBe(false);
+      expect(s3.keys()).toEqual([]);
+    });
+
+    test("archives nothing without the enterprise license", async ({
+      makeOrganization,
+      makeAgent,
+      makeInteraction,
+    }) => {
+      const org = await makeOrganization();
+      const agent = await makeAgent({ organizationId: org.id });
+      const row = await makeInteraction(agent.id, { createdAt: OLD() });
+      await useArchive(org.id);
+      config.enterpriseFeatures.core = false;
+      // Past the free tier's small-team allowance (test/setup.ts resets it).
+      enterpriseTier.setUserCountForTesting(9999);
+
+      await runLogArchive();
+
+      expect(isLogArchived((await rawInteraction(row.id)).request)).toBe(false);
+    });
+  });
+
+  describe("interactions", () => {
+    test("moves an old row's content to the bucket and reads it back in full", async ({
+      makeOrganization,
+      makeAgent,
+      makeInteraction,
+    }) => {
+      const org = await makeOrganization();
+      const agent = await makeAgent({ organizationId: org.id });
+      const old = await makeInteraction(agent.id, { createdAt: OLD() });
+      const recent = await makeInteraction(agent.id, { createdAt: RECENT() });
+      const before = await InteractionModel.findById(old.id);
+      const providerId = await useArchive(org.id);
+
+      await runLogArchive();
+
+      const raw = await rawInteraction(old.id);
+      expect(isLogArchived(raw.request)).toBe(true);
+      expect(raw.processed_request).toBeNull();
+      expect(raw.request).toMatchObject({
+        __archive: { organizationId: org.id, blobProviderId: providerId },
+      });
+      // Metadata stays.
+      expect(raw.model).toBe(before?.model);
+      expect(isLogArchived((await rawInteraction(recent.id)).request)).toBe(
+        false,
+      );
+
+      const [key] = s3.keys();
+      expect(key).toMatch(
+        new RegExp(
+          `^log-archive/llm/\\d{4}/\\d{2}/\\d{2}/${old.id}\\.json\\.gz$`,
+        ),
+      );
+
+      const after = await InteractionModel.findById(old.id);
+      expect(after?.request).toEqual(before?.request);
+      expect(after?.response).toEqual(before?.response);
+
+      const status = await logArchiveService.getStatus(org.id);
+      expect(status).toMatchObject({
+        blobProviderId: providerId,
+        afterDays: 35,
+        lastRunStatus: "success",
+        lastRunError: null,
+        archived: { interactions: 1, mcpToolCalls: 0 },
+      });
+    });
+
+    test("a second run leaves archived rows alone", async ({
+      makeOrganization,
+      makeAgent,
+      makeInteraction,
+    }) => {
+      const org = await makeOrganization();
+      const agent = await makeAgent({ organizationId: org.id });
+      const row = await makeInteraction(agent.id, { createdAt: OLD() });
+      await useArchive(org.id);
+      await runLogArchive();
+      const first = await rawInteraction(row.id);
+
+      // Rewind the cursor so the second run visits the row again.
+      await db
+        .update(schema.logArchiveTable)
+        .set({ interactionsCursorCreatedAt: null, interactionsCursorId: null })
+        .where(eq(schema.logArchiveTable.organizationId, org.id));
+      await runLogArchive();
+
+      expect(await rawInteraction(row.id)).toEqual(first);
+      expect((await logArchiveService.getStatus(org.id)).archived).toEqual({
+        interactions: 1,
+        mcpToolCalls: 0,
+      });
+    });
+
+    test("never touches another organization's rows", async ({
+      makeOrganization,
+      makeAgent,
+      makeInteraction,
+    }) => {
+      const org = await makeOrganization();
+      const other = await makeOrganization();
+      const agent = await makeAgent({ organizationId: org.id });
+      const otherAgent = await makeAgent({ organizationId: other.id });
+      const mine = await makeInteraction(agent.id, { createdAt: OLD() });
+      const theirs = await makeInteraction(otherAgent.id, {
+        createdAt: OLD(),
+      });
+      await useArchive(org.id);
+
+      await runLogArchive();
+
+      expect(isLogArchived((await rawInteraction(mine.id)).request)).toBe(true);
+      expect(isLogArchived((await rawInteraction(theirs.id)).request)).toBe(
+        false,
+      );
+    });
+
+    test("archives a delta chain leaf first and every row still reads in full", async ({
+      makeOrganization,
+      makeAgent,
+    }) => {
+      const org = await makeOrganization();
+      const agent = await makeAgent({ organizationId: org.id });
+      const msgs1 = [user("one")];
+      const msgs2 = [...msgs1, assistant("a1"), user("two")];
+      const msgs3 = [...msgs2, assistant("a2"), user("three")];
+      const sessionId = crypto.randomUUID();
+      const inSession = (messages: unknown[], createdAt: Date) =>
+        createInSession({
+          profileId: agent.id,
+          sessionId,
+          messages,
+          createdAt,
+        });
+      const r1 = await inSession(msgs1, OLD());
+      const r2 = await inSession(msgs2, OLD());
+      const r3 = await inSession(msgs3, OLD());
+      expect(r3.parentId).toBe(r2.id);
+      expect(r2.parentId).toBe(r1.id);
+      await useArchive(org.id);
+
+      await runLogArchive();
+
+      for (const [row, messages] of [
+        [r1, msgs1],
+        [r2, msgs2],
+        [r3, msgs3],
+      ] as const) {
+        const raw = await rawInteraction(row.id);
+        expect(isLogArchived(raw.request)).toBe(true);
+        expect(raw.thread_id).toBeNull();
+        InteractionDeltaManager.reset();
+        const read = await InteractionModel.findById(row.id);
+        expect(
+          (read?.request as { messages: unknown[] } | undefined)?.messages,
+        ).toEqual(messages);
+      }
+      expect((await logArchiveService.getStatus(org.id)).archived).toEqual({
+        interactions: 3,
+        mcpToolCalls: 0,
+      });
+    });
+
+    test("keeps a parent whose newer delta child is not due yet", async ({
+      makeOrganization,
+      makeAgent,
+    }) => {
+      const org = await makeOrganization();
+      const agent = await makeAgent({ organizationId: org.id });
+      const msgs1 = [user("one")];
+      const msgs2 = [...msgs1, assistant("a1"), user("two")];
+      const sessionId = crypto.randomUUID();
+      const inSession = (messages: unknown[], createdAt: Date) =>
+        createInSession({
+          profileId: agent.id,
+          sessionId,
+          messages,
+          createdAt,
+        });
+      const r1 = await inSession(msgs1, OLD());
+      const r2 = await inSession(msgs2, RECENT());
+      expect(r2.parentId).toBe(r1.id);
+      await useArchive(org.id);
+
+      await runLogArchive();
+
+      expect(isLogArchived((await rawInteraction(r1.id)).request)).toBe(false);
+      InteractionDeltaManager.reset();
+      const read = await InteractionModel.findById(r2.id);
+      expect(
+        (read?.request as { messages: unknown[] } | undefined)?.messages,
+      ).toEqual(msgs2);
+      expect(s3.keys()).toEqual([]);
+    });
+
+    test("does not clear a row that changed after it was read", async ({
+      makeOrganization,
+      makeAgent,
+      makeInteraction,
+    }) => {
+      const org = await makeOrganization();
+      const agent = await makeAgent({ organizationId: org.id });
+      const row = await makeInteraction(agent.id, { createdAt: OLD() });
+      const read = await LogArchiveModel.findInteraction({
+        organizationId: org.id,
+        id: row.id,
+        afterDays: 35,
+      });
+      if (!read) throw new Error("row not found");
+      // A concurrent write (e.g. a cost backfill) bumps the row version.
+      await db
+        .update(schema.interactionsTable)
+        .set({ cost: "1.23" })
+        .where(eq(schema.interactionsTable.id, row.id));
+
+      const cleared = await LogArchiveModel.clearInteraction({
+        id: row.id,
+        xmin: read.xmin,
+        request: { __redacted: "log_archive" },
+        response: { __redacted: "log_archive" },
+      });
+
+      expect(cleared).toBe(false);
+      expect(isLogArchived((await rawInteraction(row.id)).request)).toBe(false);
+    });
+
+    test("encrypts the archived object when content encryption is on", async ({
+      makeOrganization,
+      makeAgent,
+      makeInteraction,
+    }) => {
+      config.contentEncryption.secret = "a".repeat(64);
+      _resetContentKeys();
+      const org = await makeOrganization();
+      const agent = await makeAgent({ organizationId: org.id });
+      const row = await makeInteraction(agent.id, { createdAt: OLD() });
+      const before = await InteractionModel.findById(row.id);
+      await useArchive(org.id);
+
+      await runLogArchive();
+
+      const [key] = s3.keys();
+      const object = JSON.parse(
+        gunzipSync(s3.readBytes(key) ?? Buffer.alloc(0)).toString(),
+      );
+      expect(isContentEnvelope(object.request)).toBe(true);
+      expect(JSON.stringify(object)).not.toContain("/etc/passwd");
+      const after = await InteractionModel.findById(row.id);
+      expect(after?.request).toEqual(before?.request);
+    });
+
+    test("a provider that rejects writes fails the run and changes no row", async ({
+      makeOrganization,
+      makeAgent,
+      makeInteraction,
+    }) => {
+      const org = await makeOrganization();
+      const agent = await makeAgent({ organizationId: org.id });
+      const row = await makeInteraction(agent.id, { createdAt: OLD() });
+      await useArchive(org.id);
+      vi.spyOn(S3Client.prototype, "send").mockRejectedValue(
+        Object.assign(new Error("Access Denied"), {
+          name: "AccessDenied",
+          $metadata: { httpStatusCode: 403 },
+        }),
+      );
+
+      await runLogArchive();
+
+      expect(isLogArchived((await rawInteraction(row.id)).request)).toBe(false);
+      const status = await logArchiveService.getStatus(org.id);
+      expect(status.lastRunStatus).toBe("failed");
+      expect(status.lastRunError).toContain("s3:PutObject");
+      const settings = await LogArchiveModel.findByOrganization(org.id);
+      expect(settings?.interactionsCursorId).toBeNull();
+    });
+  });
+
+  describe("reading archived content", () => {
+    test("is a 502 with the provider's explanation when the object is gone", async ({
+      makeOrganization,
+      makeAgent,
+      makeInteraction,
+    }) => {
+      const org = await makeOrganization();
+      const agent = await makeAgent({ organizationId: org.id });
+      const row = await makeInteraction(agent.id, { createdAt: OLD() });
+      await useArchive(org.id);
+      await runLogArchive();
+      s3 = new FakeS3Client(); // a lifecycle rule emptied the bucket
+
+      await expect(InteractionModel.findById(row.id)).rejects.toMatchObject({
+        statusCode: 502,
+      });
+    });
+
+    test("is a 410 once the provider holding it is deleted", async ({
+      makeOrganization,
+      makeAgent,
+      makeInteraction,
+    }) => {
+      const org = await makeOrganization();
+      const agent = await makeAgent({ organizationId: org.id });
+      const row = await makeInteraction(agent.id, { createdAt: OLD() });
+      const first = await useArchive(org.id);
+      await runLogArchive();
+      const second = await makeProvider(org.id);
+      await blobProviderService.delete({
+        id: first,
+        organizationId: org.id,
+        moveTo: second,
+      });
+
+      await expect(InteractionModel.findById(row.id)).rejects.toMatchObject({
+        statusCode: 410,
+      });
+    });
+  });
+
+  describe("mcp tool calls", () => {
+    test("moves arguments and result, keeping the tool name and outcome", async ({
+      makeOrganization,
+      makeAgent,
+    }) => {
+      const org = await makeOrganization();
+      const agent = await makeAgent({ organizationId: org.id });
+      const call = await McpToolCallModel.create({
+        agentId: agent.id,
+        mcpServerName: "github",
+        method: "tools/call",
+        toolCall: {
+          id: "call-1",
+          name: "github__create_issue",
+          arguments: { title: "secret title" },
+        },
+        toolResult: {
+          isError: true,
+          content: [{ type: "text", text: "secret failure" }],
+        },
+      });
+      const builtIn = await McpToolCallModel.create({
+        agentId: agent.id,
+        mcpServerName: "archestra",
+        method: "tools/call",
+        toolCall: { id: "call-2", name: "archestra__whoami", arguments: {} },
+        toolResult: { content: [{ type: "text", text: "you" }] },
+      });
+      await ageMcpToolCall(call.id);
+      await ageMcpToolCall(builtIn.id);
+      const before = await McpToolCallModel.findById(call.id);
+      await useArchive(org.id);
+
+      await runLogArchive();
+
+      const raw = await rawMcpToolCall(call.id);
+      expect(raw.tool_name).toBe("github__create_issue");
+      expect(raw.is_error).toBe(true);
+      expect(raw.tool_call).toMatchObject({
+        id: "call-1",
+        name: "github__create_issue",
+      });
+      expect(isLogArchived(raw.tool_call.arguments)).toBe(true);
+      expect(isLogArchived(raw.tool_result)).toBe(true);
+      expect(raw.tool_result).toMatchObject({ isError: true });
+      expect(JSON.stringify(raw)).not.toContain("secret");
+      expect(s3.keys()).toEqual([
+        expect.stringMatching(/^log-archive\/mcp\/.*\.json\.gz$/),
+      ]);
+
+      const after = await McpToolCallModel.findById(call.id);
+      expect(after?.toolCall).toEqual(before?.toolCall);
+      expect(after?.toolResult).toEqual(before?.toolResult);
+
+      const builtInRaw = await rawMcpToolCall(builtIn.id);
+      expect(isLogArchived(builtInRaw.tool_result)).toBe(false);
+    });
+  });
+
+  describe("settings and blob provider deletion", () => {
+    test("rejects a provider from another organization", async ({
+      makeOrganization,
+    }) => {
+      const org = await makeOrganization();
+      const other = await makeOrganization();
+      const foreign = await makeProvider(other.id);
+
+      await expect(
+        logArchiveService.update({
+          organizationId: org.id,
+          blobProviderId: foreign,
+        }),
+      ).rejects.toMatchObject({ statusCode: 400 });
+    });
+
+    test("deleting the archive's provider needs a provider to move to", async ({
+      makeOrganization,
+    }) => {
+      const org = await makeOrganization();
+      const used = await useArchive(org.id);
+
+      await expect(
+        blobProviderService.delete({ id: used, organizationId: org.id }),
+      ).rejects.toMatchObject({ statusCode: 409 });
+      await expect(
+        blobProviderService.delete({
+          id: used,
+          organizationId: org.id,
+          moveTo: used,
+        }),
+      ).rejects.toMatchObject({ statusCode: 400 });
+    });
+
+    test("moving on delete repoints the archive and the cost exports", async ({
+      makeOrganization,
+    }) => {
+      const org = await makeOrganization();
+      const used = await useArchive(org.id);
+      const target = await makeProvider(org.id);
+      await CostExportModel.create({
+        organizationId: org.id,
+        blobProviderId: used,
+        name: "finops",
+        enabled: true,
+        format: "focus_csv",
+        schedule: "hourly",
+        pathPrefix: "archestra/costs",
+        exportedThrough: new Date(),
+      });
+      const listed = await blobProviderService.list(org.id);
+      expect(listed.find((p) => p.id === used)?.usedBy).toMatchObject({
+        costExports: ["finops"],
+        logArchive: true,
+      });
+
+      await blobProviderService.delete({
+        id: used,
+        organizationId: org.id,
+        moveTo: target,
+      });
+
+      expect(
+        (await LogArchiveModel.findByOrganization(org.id))?.blobProviderId,
+      ).toBe(target);
+      expect(await CostExportModel.countByBlobProvider(target)).toBe(1);
+      expect(
+        await BlobProviderModel.findById({ id: used, organizationId: org.id }),
+      ).toBeNull();
+    });
+  });
+});
+
+// === helpers ===
+
+function user(text: string) {
+  return { role: "user", content: text };
+}
+function assistant(text: string) {
+  return { role: "assistant", content: text };
+}
+
+function createInSession(params: {
+  profileId: string;
+  sessionId: string;
+  messages: unknown[];
+  createdAt: Date;
+}) {
+  const { profileId, sessionId, messages, createdAt } = params;
+  return InteractionModel.create({
+    profileId,
+    sessionId,
+    sessionSource: CLAUDE_METADATA_SESSION_SOURCE,
+    type: "anthropic:messages",
+    request: {
+      model: "claude-test",
+      max_tokens: 1024,
+      messages,
+    } as unknown as InsertInteraction["request"],
+    response: RESPONSE as unknown as InsertInteraction["response"],
+    createdAt,
+  });
+}
+
+async function makeProvider(organizationId: string): Promise<string> {
+  const row = await BlobProviderModel.create({
+    organizationId,
+    name: `bucket-${crypto.randomUUID()}`,
+    config: {
+      type: "s3",
+      bucket: "archive",
+      region: "us-east-1",
+      keyPrefix: "",
+      endpoint: null,
+      forcePathStyle: false,
+      authMethod: "default_chain",
+      roleArn: null,
+      externalId: null,
+    },
+    secretId: null,
+  });
+  return row.id;
+}
+
+/** Give the organization a provider and pick it for the archive. */
+async function useArchive(organizationId: string): Promise<string> {
+  const id = await makeProvider(organizationId);
+  await logArchiveService.update({ organizationId, blobProviderId: id });
+  return id;
+}
+
+async function rawInteraction(id: string) {
+  const { rows } = await db.execute<{
+    request: unknown;
+    processed_request: unknown;
+    response: unknown;
+    thread_id: string | null;
+    model: string | null;
+  }>(
+    sql`SELECT request, processed_request, response, thread_id, model FROM interactions WHERE id = ${id}::uuid`,
+  );
+  return rows[0];
+}
+
+async function rawMcpToolCall(id: string) {
+  const { rows } = await db.execute<{
+    tool_call: { arguments?: unknown } & Record<string, unknown>;
+    tool_result: unknown;
+    tool_name: string | null;
+    is_error: boolean | null;
+  }>(
+    sql`SELECT tool_call, tool_result, tool_name, is_error FROM mcp_tool_calls WHERE id = ${id}::uuid`,
+  );
+  return rows[0];
+}
+
+async function ageMcpToolCall(id: string) {
+  await db
+    .update(schema.mcpToolCallsTable)
+    .set({ createdAt: OLD() })
+    .where(eq(schema.mcpToolCallsTable.id, id));
+}

@@ -86,6 +86,7 @@ export const DocsPage = {
   PlatformMigrateYourAgents: "agents/migrate-from-openclaw",
   PlatformMsTeams: "agents/triggers-and-channels/ms-teams",
   PlatformN8nExample: "integrations/web-ui-and-automation",
+  PlatformLogs: "insights/logs",
   PlatformObservability: "admin/observability",
   PlatformObservabilityMetrics: "admin/observability/metrics",
   PlatformOpenwebuiExample: "integrations/web-ui-and-automation",

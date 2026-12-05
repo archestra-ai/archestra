@@ -8,6 +8,7 @@ import {
   clientFilterToAgentIds,
   DynamicInteraction,
   isClaudeSessionSource,
+  isLogArchived,
   isLogContentNotStored,
   LEGACY_CLAUDE_CODE_SESSION_SOURCE,
   TimeInMs,
@@ -106,6 +107,7 @@ import LimitModel from "./limit";
 import LlmProviderApiKeyModel from "./llm-provider-api-key";
 import { interactionBelongsToOrganization } from "./log-organization";
 import OrganizationModel from "./organization";
+import { port } from "./ports";
 import RoutingUsageModel from "./routing-usage";
 import TeamModel from "./team";
 import VirtualApiKeyModel from "./virtual-api-key";
@@ -1238,6 +1240,13 @@ class InteractionModel {
         return null;
       }
     }
+
+    // SPDX-SnippetBegin
+    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+    // After the access check: only a reader of the row reads its archive.
+    await loadArchivedContent([interaction]);
+    // SPDX-SnippetEnd
 
     const reconstructed = await InteractionDeltaManager.reconstructRow(
       interaction as unknown as {
@@ -4004,7 +4013,24 @@ function groupRowsBySession(
  * Batch-reconstruct full request/processedRequest for delta-encoded rows.
  * Legacy / non-Claude rows pass through untouched. One bounded query per call.
  */
-function reconstructInteractionRequests(
+/**
+ * Load the content of rows the log archive moved, in place. The port (and the
+ * blob provider behind it) is reached only when a row holds the marker.
+ */
+async function loadArchivedContent(
+  rows: Array<{
+    id: string;
+    request: unknown;
+    processedRequest?: unknown;
+    response?: unknown;
+  }>,
+): Promise<void> {
+  if (!rows.some((row) => isLogArchived(row.request))) return;
+  const archive = await port("archivedLogContent");
+  await archive.loadArchivedInteractionContent(rows);
+}
+
+async function reconstructInteractionRequests(
   rows: {
     id: string;
     threadId: string | null;
@@ -4020,6 +4046,9 @@ function reconstructInteractionRequests(
   for (const row of rows) {
     readInteractionRow(row);
   }
+  // Rows the log archive moved get their content back before folding; they
+  // hold their full request, so the fold passes them through.
+  await loadArchivedContent(rows);
   // SPDX-SnippetEnd
   return InteractionDeltaManager.reconstructMany(rows);
 }

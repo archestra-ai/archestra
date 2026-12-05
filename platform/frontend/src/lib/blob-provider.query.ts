@@ -83,9 +83,10 @@ export function useUpdateBlobProvider() {
 export function useDeleteBlobProvider() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (id: string) => {
+    mutationFn: async (params: { id: string; moveTo?: string }) => {
       const { error } = await archestraApiSdk.deleteBlobProvider({
-        path: { id },
+        path: { id: params.id },
+        query: params.moveTo ? { moveTo: params.moveTo } : undefined,
       });
       if (error) {
         handleApiError(error);
@@ -94,6 +95,9 @@ export function useDeleteBlobProvider() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: blobProviderKeys.all });
+      // Cost exports and the log archive may now point elsewhere.
+      queryClient.invalidateQueries({ queryKey: ["cost-exports"] });
+      queryClient.invalidateQueries({ queryKey: ["log-archive"] });
       toast.success("Blob provider deleted");
     },
   });

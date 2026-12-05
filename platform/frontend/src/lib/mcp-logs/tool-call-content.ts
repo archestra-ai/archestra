@@ -4,7 +4,7 @@ import {
   extractMcpExecutedAs,
   extractMcpToolError,
   isEncryptedChatUnavailableContent,
-  isLogContentNotStored,
+  isLogContentMarker,
   type McpExecutedAs,
   parseFullToolName,
   TOOL_RUN_TOOL_SHORT_NAME,
@@ -87,7 +87,7 @@ export function readMcpToolCall(row: {
         error?: string;
         content?: unknown;
       } | null);
-  const notStoredResult = isLogContentNotStored(row.toolResult)
+  const notStoredResult = isLogContentMarker(row.toolResult)
     ? row.toolResult
     : null;
   const outcome = result ?? notStoredResult;

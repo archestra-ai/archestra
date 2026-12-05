@@ -23,6 +23,8 @@ import KnowledgeBaseModel from "@/models/knowledge-base";
 import KnowledgeBaseConnectorModel from "@/models/knowledge-base-connector";
 import LimitModel from "@/models/limit";
 import LlmProviderApiKeyModel from "@/models/llm-provider-api-key";
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed; inert without the feature
+import LogArchiveModel from "@/models/log-archive.ee";
 import ManagedOauthClientModel from "@/models/managed-oauth-client";
 import McpServerModel from "@/models/mcp-server";
 import MemberModel from "@/models/member";
@@ -1047,6 +1049,12 @@ export const AUDIT_DECISIONS = {
     audited: false,
     reason:
       "secret material; presence audited via parent resource hasSecret flag",
+  },
+  logArchiveTable: { audited: true, model: LogArchiveModel },
+  logArchiveLocationsTable: {
+    audited: false,
+    reason:
+      "per-provider tally the log archive job keeps; no admin mutation routes",
   },
   contentEncryptionStateTable: {
     audited: false,

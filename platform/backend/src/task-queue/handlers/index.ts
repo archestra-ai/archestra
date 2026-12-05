@@ -33,6 +33,8 @@ import { handleInteractionUserActivityRebuild } from "./interaction-user-activit
 import { handleKbBm25StatsRefresh } from "./kb-bm25-stats-refresh-handler";
 import { handleLlmModelSync } from "./llm-model-sync-handler";
 import { handleLlmUsageRollup } from "./llm-usage-rollup-handler";
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed, a no-op until the archive is configured
+import { handleLogArchive } from "./log-archive-handler.ee";
 import { handleMcpToolDescriptionBackfill } from "./mcp-tool-description-backfill-handler";
 import { handleModelCostBackfill } from "./model-cost-backfill-handler";
 import { handleP4ShimReconcile } from "./p4-shim-reconcile-handler";
@@ -63,6 +65,7 @@ export function registerTaskHandlers(taskQueueService: TaskQueueService): void {
   taskQueueService.registerHandler("llm_usage_rollup", handleLlmUsageRollup);
   taskQueueService.registerHandler("cost_export", handleCostExport);
   taskQueueService.registerHandler("cost_export_run", handleCostExportRun);
+  taskQueueService.registerHandler("log_archive", handleLogArchive);
   taskQueueService.registerHandler("connector_sync", handleConnectorSync);
   taskQueueService.registerHandler("batch_embedding", handleBatchEmbedding);
   taskQueueService.registerHandler("permission_sync", handlePermissionSync);

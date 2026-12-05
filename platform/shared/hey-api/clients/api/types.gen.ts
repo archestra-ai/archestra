@@ -61001,6 +61001,10 @@ export type ListEnvironmentsResponses = {
             }>;
             canDeploy: boolean;
             deployKinds: Array<'agent' | 'mcpGateway' | 'mcpRegistry' | 'skill' | 'app' | 'knowledgeSource'>;
+            /**
+             * Seeded and run by the platform (the SRE agent's environment); it can't be deleted.
+             */
+            builtIn: boolean;
         }>;
         defaultAssignedCatalogCount: number;
         resourceDefaults: {

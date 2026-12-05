@@ -227694,6 +227694,10 @@
                                 "knowledgeSource"
                               ]
                             }
+                          },
+                          "builtIn": {
+                            "type": "boolean",
+                            "description": "Seeded and run by the platform (the SRE agent's environment); it can't be deleted."
                           }
                         },
                         "required": [
@@ -227711,7 +227715,8 @@
                           "assignedCatalogCount",
                           "labels",
                           "canDeploy",
-                          "deployKinds"
+                          "deployKinds",
+                          "builtIn"
                         ],
                         "additionalProperties": false
                       }

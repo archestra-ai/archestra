@@ -65,7 +65,7 @@ export type LogArchivedInput = {
         blobProviderId: string;
         key: string;
     };
-    unavailable?: 'provider_deleted';
+    unavailable?: 'provider_deleted' | 'object_missing';
 };
 
 export type TextSearchLanguageInput = 'simple' | 'arabic' | 'armenian' | 'basque' | 'catalan' | 'danish' | 'dutch' | 'english' | 'finnish' | 'french' | 'german' | 'greek' | 'hindi' | 'hungarian' | 'indonesian' | 'irish' | 'italian' | 'lithuanian' | 'nepali' | 'norwegian' | 'portuguese' | 'romanian' | 'russian' | 'serbian' | 'spanish' | 'swedish' | 'tamil' | 'turkish' | 'yiddish';
@@ -7926,7 +7926,7 @@ export type LogArchived = {
         blobProviderId: string;
         key: string;
     };
-    unavailable?: 'provider_deleted';
+    unavailable?: 'provider_deleted' | 'object_missing';
 };
 
 export type TextSearchLanguage = 'simple' | 'arabic' | 'armenian' | 'basque' | 'catalan' | 'danish' | 'dutch' | 'english' | 'finnish' | 'french' | 'german' | 'greek' | 'hindi' | 'hungarian' | 'indonesian' | 'irish' | 'italian' | 'lithuanian' | 'nepali' | 'norwegian' | 'portuguese' | 'romanian' | 'russian' | 'serbian' | 'spanish' | 'swedish' | 'tamil' | 'turkish' | 'yiddish';
@@ -69892,7 +69892,7 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: OpenAiChatCompletionResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
                 __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -70162,7 +70162,7 @@ export type GetLlmProxyLogsResponses = {
                 [key: string]: unknown;
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
                 __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -70307,7 +70307,7 @@ export type GetLlmProxyLogsResponses = {
                 };
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
                 __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -70450,7 +70450,7 @@ export type GetLlmProxyLogsResponses = {
                 };
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
                 __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -70593,7 +70593,7 @@ export type GetLlmProxyLogsResponses = {
                 };
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
                 __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -70736,7 +70736,7 @@ export type GetLlmProxyLogsResponses = {
                 };
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
                 __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -70860,7 +70860,7 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: GeminiGenerateContentResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
                 __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -70982,7 +70982,7 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: AnthropicMessagesResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
                 __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -71583,7 +71583,7 @@ export type GetLlmProxyLogsResponses = {
                 };
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
                 __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -72245,7 +72245,7 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: AnthropicMessagesResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
                 __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -72367,7 +72367,7 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: CerebrasChatCompletionResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
                 __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -72489,7 +72489,7 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: MistralChatCompletionResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
                 __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -72611,7 +72611,7 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: PerplexityChatCompletionResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
                 __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -72733,7 +72733,7 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: GroqChatCompletionResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
                 __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -72855,7 +72855,7 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: XaiChatCompletionResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
                 __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -72977,7 +72977,7 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: OpenrouterChatCompletionResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
                 __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -73099,7 +73099,7 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: VllmChatCompletionResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
                 __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -73221,7 +73221,7 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: OllamaChatCompletionResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
                 __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -73343,7 +73343,7 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: OllamaNativeChatResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
                 __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -73465,7 +73465,7 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: CohereChatResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
                 __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -73587,7 +73587,7 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: ZhipuaiChatCompletionResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
                 __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -73709,7 +73709,7 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: DeepSeekChatCompletionResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
                 __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -74829,7 +74829,7 @@ export type GetLlmProxyLogsResponses = {
                 [key: string]: unknown;
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
                 __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -75949,7 +75949,7 @@ export type GetLlmProxyLogsResponses = {
                 [key: string]: unknown;
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
                 __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -77069,7 +77069,7 @@ export type GetLlmProxyLogsResponses = {
                 [key: string]: unknown;
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
                 __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -78189,7 +78189,7 @@ export type GetLlmProxyLogsResponses = {
                 [key: string]: unknown;
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
                 __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -78311,7 +78311,7 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: MinimaxChatCompletionResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
                 __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -78501,7 +78501,7 @@ export type GetLlmProxyLogsResponses = {
                 [key: string]: unknown;
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
                 __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -79621,7 +79621,7 @@ export type GetLlmProxyLogsResponses = {
                 [key: string]: unknown;
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
                 __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -79790,7 +79790,7 @@ export type GetLlmProxyLogsResponses = {
                 upload_omitted?: 'too_large';
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
                 __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -79959,7 +79959,7 @@ export type GetLlmProxyLogsResponses = {
                 upload_omitted?: 'too_large';
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
                 __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -80126,7 +80126,7 @@ export type GetLlmProxyLogsResponses = {
                 [key: string]: unknown;
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
                 __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -80355,7 +80355,7 @@ export type GetLlmProxyLogsResponses = {
                 [key: string]: unknown;
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
                 __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -80584,7 +80584,7 @@ export type GetLlmProxyLogsResponses = {
                 [key: string]: unknown;
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
                 __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -80813,7 +80813,7 @@ export type GetLlmProxyLogsResponses = {
                 [key: string]: unknown;
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
                 __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -80935,7 +80935,7 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: JevDecisionsResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
                 __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -81088,7 +81088,7 @@ export type GetLlmProxyLogsResponses = {
                 };
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
                 __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -81233,7 +81233,7 @@ export type GetLlmProxyLogsResponses = {
                 streamed?: boolean;
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
                 __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -82480,7 +82480,7 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: OpenAiChatCompletionResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
             __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -82750,7 +82750,7 @@ export type GetLlmProxyLogResponses = {
             [key: string]: unknown;
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
             __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -82895,7 +82895,7 @@ export type GetLlmProxyLogResponses = {
             };
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
             __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -83038,7 +83038,7 @@ export type GetLlmProxyLogResponses = {
             };
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
             __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -83181,7 +83181,7 @@ export type GetLlmProxyLogResponses = {
             };
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
             __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -83324,7 +83324,7 @@ export type GetLlmProxyLogResponses = {
             };
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
             __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -83448,7 +83448,7 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: GeminiGenerateContentResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
             __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -83570,7 +83570,7 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: AnthropicMessagesResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
             __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -84171,7 +84171,7 @@ export type GetLlmProxyLogResponses = {
             };
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
             __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -84833,7 +84833,7 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: AnthropicMessagesResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
             __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -84955,7 +84955,7 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: CerebrasChatCompletionResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
             __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -85077,7 +85077,7 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: MistralChatCompletionResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
             __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -85199,7 +85199,7 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: PerplexityChatCompletionResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
             __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -85321,7 +85321,7 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: GroqChatCompletionResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
             __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -85443,7 +85443,7 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: XaiChatCompletionResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
             __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -85565,7 +85565,7 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: OpenrouterChatCompletionResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
             __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -85687,7 +85687,7 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: VllmChatCompletionResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
             __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -85809,7 +85809,7 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: OllamaChatCompletionResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
             __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -85931,7 +85931,7 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: OllamaNativeChatResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
             __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -86053,7 +86053,7 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: CohereChatResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
             __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -86175,7 +86175,7 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: ZhipuaiChatCompletionResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
             __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -86297,7 +86297,7 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: DeepSeekChatCompletionResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
             __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -87417,7 +87417,7 @@ export type GetLlmProxyLogResponses = {
             [key: string]: unknown;
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
             __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -88537,7 +88537,7 @@ export type GetLlmProxyLogResponses = {
             [key: string]: unknown;
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
             __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -89657,7 +89657,7 @@ export type GetLlmProxyLogResponses = {
             [key: string]: unknown;
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
             __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -90777,7 +90777,7 @@ export type GetLlmProxyLogResponses = {
             [key: string]: unknown;
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
             __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -90899,7 +90899,7 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: MinimaxChatCompletionResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
             __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -91089,7 +91089,7 @@ export type GetLlmProxyLogResponses = {
             [key: string]: unknown;
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
             __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -92209,7 +92209,7 @@ export type GetLlmProxyLogResponses = {
             [key: string]: unknown;
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
             __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -92378,7 +92378,7 @@ export type GetLlmProxyLogResponses = {
             upload_omitted?: 'too_large';
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
             __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -92547,7 +92547,7 @@ export type GetLlmProxyLogResponses = {
             upload_omitted?: 'too_large';
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
             __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -92714,7 +92714,7 @@ export type GetLlmProxyLogResponses = {
             [key: string]: unknown;
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
             __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -92943,7 +92943,7 @@ export type GetLlmProxyLogResponses = {
             [key: string]: unknown;
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
             __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -93172,7 +93172,7 @@ export type GetLlmProxyLogResponses = {
             [key: string]: unknown;
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
             __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -93401,7 +93401,7 @@ export type GetLlmProxyLogResponses = {
             [key: string]: unknown;
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
             __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -93523,7 +93523,7 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: JevDecisionsResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
             __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -93676,7 +93676,7 @@ export type GetLlmProxyLogResponses = {
             };
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
             __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
@@ -93821,7 +93821,7 @@ export type GetLlmProxyLogResponses = {
             streamed?: boolean;
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
             __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';

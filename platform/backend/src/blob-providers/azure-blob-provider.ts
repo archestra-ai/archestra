@@ -32,6 +32,14 @@ export class AzureBlobProvider extends BlobProvider {
     this.container = containerClient(params.config, params.credentials);
   }
 
+  isObjectMissing(error: unknown): boolean {
+    const e = error as {
+      code?: string;
+      details?: { errorCode?: string };
+    } | null;
+    return (e?.details?.errorCode ?? e?.code) === "BlobNotFound";
+  }
+
   describeError(error: unknown): string {
     const e = error as Error & {
       code?: string;

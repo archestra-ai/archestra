@@ -39,6 +39,11 @@ export class S3BlobProvider extends BlobProvider {
     });
   }
 
+  isObjectMissing(error: unknown): boolean {
+    const e = error as { Code?: string; name?: string } | null;
+    return (e?.Code ?? e?.name) === "NoSuchKey";
+  }
+
   describeError(error: unknown): string {
     const e = error as Error & {
       Code?: string;

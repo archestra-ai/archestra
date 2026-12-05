@@ -23,7 +23,7 @@ import { blobProviderService } from "@/services/blob-provider";
 import { logArchiveService } from "@/services/log-archive.ee";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { FakeS3Client } from "@/test/fake-s3-client";
-import type { InsertInteraction } from "@/types";
+import { type InsertInteraction, SelectInteractionSchema } from "@/types";
 import { runLogArchive } from "./archive.ee";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -455,7 +455,30 @@ describe("log archive", () => {
   });
 
   describe("reading archived content", () => {
-    test("is a 502 with the provider's explanation when the object is gone", async ({
+    test("is a 502 with the provider's explanation when the bucket can't be read", async ({
+      makeOrganization,
+      makeAgent,
+      makeInteraction,
+    }) => {
+      const org = await makeOrganization();
+      const agent = await makeAgent({ organizationId: org.id });
+      const row = await makeInteraction(agent.id, { createdAt: OLD() });
+      await useArchive(org.id);
+      await runLogArchive();
+      vi.spyOn(S3Client.prototype, "send").mockRejectedValue(
+        Object.assign(new Error("Access Denied"), {
+          name: "AccessDenied",
+          $metadata: { httpStatusCode: 403 },
+        }),
+      );
+
+      await expect(InteractionModel.findById(row.id)).rejects.toMatchObject({
+        statusCode: 502,
+        message: expect.stringContaining("s3:GetObject"),
+      });
+    });
+
+    test("once a lifecycle rule removed the file, reads the row with its content flagged unavailable", async ({
       makeOrganization,
       makeAgent,
       makeInteraction,
@@ -467,9 +490,11 @@ describe("log archive", () => {
       await runLogArchive();
       s3 = new FakeS3Client(); // a lifecycle rule emptied the bucket
 
-      await expect(InteractionModel.findById(row.id)).rejects.toMatchObject({
-        statusCode: 502,
-      });
+      const read = await InteractionModel.findById(row.id);
+      expect(read?.model).toBe(row.model);
+      for (const content of [read?.request, read?.response]) {
+        expect(content).toMatchObject({ unavailable: "object_missing" });
+      }
     });
 
     test("once the provider holding it is deleted, reads the row with its content flagged unavailable", async ({
@@ -492,7 +517,9 @@ describe("log archive", () => {
       // Gone for good, so not an error: the rest of the log still shows.
       const read = await InteractionModel.findById(row.id);
       expect(read?.model).toBe(row.model);
-      for (const content of [read?.request, read?.response]) {
+      // As the detail endpoint serializes it, so no arm strips the flag.
+      const served = SelectInteractionSchema.parse(read);
+      for (const content of [served.request, served.response]) {
         expect(isLogArchived(content)).toBe(true);
         expect(content).toMatchObject({ unavailable: "provider_deleted" });
       }

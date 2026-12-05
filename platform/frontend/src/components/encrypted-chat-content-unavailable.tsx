@@ -89,6 +89,12 @@ function describeUnavailable(value: UnavailableContent): {
       body: "This log's content was archived to a blob provider that has since been deleted, so it can't be loaded. The rest of the log is still here.",
     };
   }
+  if (isLogArchived(value) && value.unavailable === "object_missing") {
+    return {
+      title: "Archived content unavailable",
+      body: "This log's archived file is no longer in the bucket. It was deleted, or a lifecycle rule expired it. The rest of the log is still here.",
+    };
+  }
   if (isLogArchived(value)) {
     return {
       title: "Archived",

@@ -29,6 +29,22 @@ export class GcsBlobProvider extends BlobProvider {
     });
   }
 
+  isObjectMissing(error: unknown): boolean {
+    const gaxios = error as {
+      status?: number;
+      message?: string;
+      response?: { status?: number; data?: unknown };
+    } | null;
+    if ((gaxios?.response?.status ?? gaxios?.status) !== 404) return false;
+    // A missing bucket is a 404 too, but a setup problem, not a gone object.
+    const data = parseBody(gaxios?.response?.data)?.error;
+    const message =
+      (typeof data === "object" ? data?.message : undefined) ??
+      gaxios?.message ??
+      "";
+    return /no such object/i.test(message);
+  }
+
   describeError(error: unknown): string {
     const gaxios = error as {
       status?: number;

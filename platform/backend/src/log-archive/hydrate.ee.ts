@@ -20,9 +20,10 @@ import { decodeArchivedObject, type LogArchiveKind } from "./content.ee";
  * may hold the archive marker; other rows pass through unchanged.
  *
  * A provider that can't be read is an error (502, with its own explanation),
- * never empty content: reading again later may work. A deleted provider is
- * not an error: that content is gone for good, so the row comes back with its
- * markers flagged `unavailable` and the page shows the rest of the log.
+ * never empty content: reading again later may work. A deleted provider or a
+ * file gone from the bucket (a lifecycle rule) is not an error: that content
+ * is gone for good, so the row comes back with its markers flagged
+ * `unavailable` and the page shows the rest of the log.
  */
 
 /**
@@ -45,9 +46,11 @@ export async function loadArchivedInteractionContent(
       id: row.id,
       pointer,
     });
-    if (!object) {
-      row.request = markProviderDeleted(row.request);
-      if ("response" in row) row.response = markProviderDeleted(row.response);
+    if ("unavailable" in object) {
+      row.request = markUnavailable(row.request, object.unavailable);
+      if ("response" in row) {
+        row.response = markUnavailable(row.response, object.unavailable);
+      }
       return;
     }
     Object.assign(
@@ -75,15 +78,15 @@ export async function loadArchivedMcpToolCallContent(row: {
     id: row.id,
     pointer,
   });
-  if (!object) {
+  if ("unavailable" in object) {
     const toolCall = row.toolCall as { arguments?: unknown } | null;
     if (toolCall && isLogArchived(toolCall.arguments)) {
       row.toolCall = {
         ...toolCall,
-        arguments: markProviderDeleted(toolCall.arguments),
+        arguments: markUnavailable(toolCall.arguments, object.unavailable),
       };
     }
-    row.toolResult = markProviderDeleted(row.toolResult);
+    row.toolResult = markUnavailable(row.toolResult, object.unavailable);
     return;
   }
   Object.assign(
@@ -119,19 +122,21 @@ function toolCallPointer(row: {
   return null;
 }
 
+type Unavailable = NonNullable<LogArchived["unavailable"]>;
+
 /** An archive marker, flagged as unreadable for good; anything else as is. */
-function markProviderDeleted(value: unknown): unknown {
-  return isLogArchived(value)
-    ? { ...value, unavailable: "provider_deleted" }
-    : value;
+function markUnavailable(value: unknown, unavailable: Unavailable): unknown {
+  return isLogArchived(value) ? { ...value, unavailable } : value;
 }
 
-/** The archived object, or null when its blob provider was deleted. */
+/** The archived object, or why it is gone for good. */
 async function readArchivedObject<K extends LogArchiveKind>(params: {
   kind: K;
   id: string;
   pointer: LogArchivePointer;
-}) {
+}): Promise<
+  ReturnType<typeof decodeArchivedObject<K>> | { unavailable: Unavailable }
+> {
   let provider: BlobProvider;
   try {
     provider = await blobProviderService.resolve({
@@ -139,13 +144,17 @@ async function readArchivedObject<K extends LogArchiveKind>(params: {
       organizationId: params.pointer.organizationId,
     });
   } catch (error) {
-    if (error instanceof ApiError && error.statusCode === 404) return null;
+    if (error instanceof ApiError && error.statusCode === 404) {
+      return { unavailable: "provider_deleted" };
+    }
     throw error;
   }
   let body: Buffer;
   try {
     body = await provider.get(params.pointer.key);
   } catch (error) {
+    if (provider.isObjectMissing(error))
+      return { unavailable: "object_missing" };
     throw new ApiError(
       502,
       `Couldn't load this log's archived content: ${provider.describeError(error)}`,

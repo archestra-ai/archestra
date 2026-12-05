@@ -60,6 +60,13 @@ export abstract class BlobProvider {
     return describeBlobProviderError(error);
   }
 
+  /**
+   * Whether a {@link get} failed because the object itself is gone (deleted,
+   * or expired by a lifecycle rule) while the bucket is still there and
+   * readable: a state that reading again will not change.
+   */
+  abstract isObjectMissing(error: unknown): boolean;
+
   /** Write one object at a full key (prefix already applied). */
   protected abstract putObject(params: {
     key: string;

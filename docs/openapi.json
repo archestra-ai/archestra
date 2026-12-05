@@ -375,7 +375,8 @@
           "unavailable": {
             "type": "string",
             "enum": [
-              "provider_deleted"
+              "provider_deleted",
+              "object_missing"
             ]
           }
         },
@@ -28505,7 +28506,8 @@
           "unavailable": {
             "type": "string",
             "enum": [
-              "provider_deleted"
+              "provider_deleted",
+              "object_missing"
             ]
           }
         },
@@ -259240,6 +259242,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -260522,6 +260527,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -261331,6 +261339,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -262128,6 +262139,9 @@
                                   },
                                   {
                                     "anyOf": [
+                                      {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
                                       {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
@@ -262927,6 +262941,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -263725,6 +263742,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -264406,6 +264426,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -265083,6 +265106,9 @@
                                   },
                                   {
                                     "anyOf": [
+                                      {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
                                       {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
@@ -267982,6 +268008,9 @@
                                   },
                                   {
                                     "anyOf": [
+                                      {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
                                       {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
@@ -271451,6 +271480,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -272128,6 +272160,9 @@
                                   },
                                   {
                                     "anyOf": [
+                                      {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
                                       {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
@@ -272807,6 +272842,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -273484,6 +273522,9 @@
                                   },
                                   {
                                     "anyOf": [
+                                      {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
                                       {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
@@ -274163,6 +274204,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -274840,6 +274884,9 @@
                                   },
                                   {
                                     "anyOf": [
+                                      {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
                                       {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
@@ -275519,6 +275566,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -276196,6 +276246,9 @@
                                   },
                                   {
                                     "anyOf": [
+                                      {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
                                       {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
@@ -276875,6 +276928,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -277552,6 +277608,9 @@
                                   },
                                   {
                                     "anyOf": [
+                                      {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
                                       {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
@@ -278231,6 +278290,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -278909,6 +278971,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -279586,6 +279651,9 @@
                                   },
                                   {
                                     "anyOf": [
+                                      {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
                                       {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
@@ -284180,6 +284248,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -288773,6 +288844,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -293360,6 +293434,9 @@
                                   },
                                   {
                                     "anyOf": [
+                                      {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
                                       {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
@@ -297954,6 +298031,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -298631,6 +298711,9 @@
                                   },
                                   {
                                     "anyOf": [
+                                      {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
                                       {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
@@ -299544,6 +299627,9 @@
                                   },
                                   {
                                     "anyOf": [
+                                      {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
                                       {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
@@ -304148,6 +304234,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -305030,6 +305119,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -305911,6 +306003,9 @@
                                   },
                                   {
                                     "anyOf": [
+                                      {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
                                       {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
@@ -306843,6 +306938,9 @@
                                   },
                                   {
                                     "anyOf": [
+                                      {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
                                       {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
@@ -307945,6 +308043,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -309045,6 +309146,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -310136,6 +310240,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -310813,6 +310920,9 @@
                                   },
                                   {
                                     "anyOf": [
+                                      {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
                                       {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
@@ -311596,6 +311706,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -312356,6 +312469,9 @@
                                   },
                                   {
                                     "anyOf": [
+                                      {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
                                       {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
@@ -317234,6 +317350,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -318516,6 +318635,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -319325,6 +319447,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -320122,6 +320247,9 @@
                             },
                             {
                               "anyOf": [
+                                {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
                                 {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
@@ -320921,6 +321049,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -321719,6 +321850,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -322400,6 +322534,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -323077,6 +323214,9 @@
                             },
                             {
                               "anyOf": [
+                                {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
                                 {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
@@ -325976,6 +326116,9 @@
                             },
                             {
                               "anyOf": [
+                                {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
                                 {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
@@ -329445,6 +329588,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -330122,6 +330268,9 @@
                             },
                             {
                               "anyOf": [
+                                {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
                                 {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
@@ -330801,6 +330950,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -331478,6 +331630,9 @@
                             },
                             {
                               "anyOf": [
+                                {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
                                 {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
@@ -332157,6 +332312,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -332834,6 +332992,9 @@
                             },
                             {
                               "anyOf": [
+                                {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
                                 {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
@@ -333513,6 +333674,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -334190,6 +334354,9 @@
                             },
                             {
                               "anyOf": [
+                                {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
                                 {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
@@ -334869,6 +335036,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -335546,6 +335716,9 @@
                             },
                             {
                               "anyOf": [
+                                {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
                                 {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
@@ -336225,6 +336398,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -336903,6 +337079,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -337580,6 +337759,9 @@
                             },
                             {
                               "anyOf": [
+                                {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
                                 {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
@@ -342174,6 +342356,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -346767,6 +346952,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -351354,6 +351542,9 @@
                             },
                             {
                               "anyOf": [
+                                {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
                                 {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
@@ -355948,6 +356139,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -356625,6 +356819,9 @@
                             },
                             {
                               "anyOf": [
+                                {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
                                 {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
@@ -357538,6 +357735,9 @@
                             },
                             {
                               "anyOf": [
+                                {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
                                 {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
@@ -362142,6 +362342,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -363024,6 +363227,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -363905,6 +364111,9 @@
                             },
                             {
                               "anyOf": [
+                                {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
                                 {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
@@ -364837,6 +365046,9 @@
                             },
                             {
                               "anyOf": [
+                                {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
                                 {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
@@ -365939,6 +366151,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -367039,6 +367254,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -368130,6 +368348,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -368807,6 +369028,9 @@
                             },
                             {
                               "anyOf": [
+                                {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
                                 {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
@@ -369590,6 +369814,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -370350,6 +370577,9 @@
                             },
                             {
                               "anyOf": [
+                                {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
                                 {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },

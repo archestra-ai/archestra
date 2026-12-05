@@ -64,7 +64,7 @@ Nothing moves until both are set. Picking a provider needs [`organizationSetting
 What to know:
 
 - Archestra moves old content every 5 minutes, oldest first, up to 1,000 LLM and 1,000 MCP logs per run. A large backlog takes a few days to clear. **Settings → LLM** shows how many logs have moved and why the last run failed, if it did.
-- Each log becomes one compressed file, such as `log-archive/llm/2026/10/01/<log id>.json.gz` (`mcp` for tool calls). To delete archived content after a while, add a lifecycle rule on the `log-archive/` prefix in your bucket. Opening a log whose file is gone shows an error.
+- Each log becomes one compressed file, such as `log-archive/llm/2026/10/01/<log id>.json.gz` (`mcp` for tool calls). To delete archived content after a while, add a lifecycle rule on the `log-archive/` prefix in your bucket. A log whose file is gone still opens, with everything but its content.
 - The blob provider's identity must read files as well as write them. See [Grant Bucket Access](/docs/admin/blob-providers#grant-bucket-access).
 - With [`ARCHESTRA_CONTENT_ENCRYPTION_SECRET`](/docs/admin/deployment/configuration#ARCHESTRA_CONTENT_ENCRYPTION_SECRET) set, files are encrypted with it before they leave Archestra. Rotating the key does not re-encrypt archived files, so keep the old key in `ARCHESTRA_CONTENT_ENCRYPTION_SECRET_PREVIOUS` for as long as you want to open logs archived before the rotation.
 - In lists, archived content shows **Archived**, and search no longer matches it.

@@ -51,3 +51,57 @@ export const LogArchiveStatusSchema = z
   .meta({ id: "LogArchiveStatus" });
 
 export type LogArchiveStatus = z.infer<typeof LogArchiveStatusSchema>;
+
+/**
+ * A snapshot of the row's metadata when it was archived, in plain text
+ * (only the content is encrypted), so the bucket can be queried on its own:
+ * who, which agent and model, tokens and cost, without the database.
+ */
+export const ArchivedInteractionMetadataSchema = z.object({
+  organizationId: z.string(),
+  agentId: z.string().nullable(),
+  userId: z.string().nullable(),
+  serviceAccountId: z.string().nullable(),
+  externalAgentId: z.string().nullable(),
+  runId: z.string().nullable(),
+  sessionId: z.string().nullable(),
+  sessionSource: z.string().nullable(),
+  source: z.string().nullable(),
+  /** The proxy route, e.g. `anthropic:messages`. */
+  provider: z.string(),
+  model: z.string().nullable(),
+  durationMs: z.number().nullable(),
+  inputTokens: z.number().nullable(),
+  outputTokens: z.number().nullable(),
+  cacheReadTokens: z.number().nullable(),
+  cacheWriteTokens: z.number().nullable(),
+  /** In dollars, as text, to keep the column's precision. */
+  cost: z.string().nullable(),
+  failed: z.boolean().nullable(),
+  /** The previous request of the same Claude session, if any. */
+  parentId: z.string().nullable(),
+});
+
+export const ArchivedMcpToolCallMetadataSchema = z.object({
+  organizationId: z.string(),
+  agentId: z.string().nullable(),
+  userId: z.string().nullable(),
+  serviceAccountId: z.string().nullable(),
+  runId: z.string().nullable(),
+  sessionId: z.string().nullable(),
+  source: z.string().nullable(),
+  mcpServerName: z.string(),
+  method: z.string(),
+  toolName: z.string().nullable(),
+  isError: z.boolean().nullable(),
+  durationMs: z.number().nullable(),
+  /** The LLM tool call this call answered, when it came through the proxy. */
+  llmToolCallId: z.string().nullable(),
+});
+
+export type ArchivedInteractionMetadata = z.infer<
+  typeof ArchivedInteractionMetadataSchema
+>;
+export type ArchivedMcpToolCallMetadata = z.infer<
+  typeof ArchivedMcpToolCallMetadataSchema
+>;

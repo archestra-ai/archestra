@@ -355,6 +355,7 @@ async function archiveInteraction(
       kind: "interaction",
       id: row.id,
       createdAt: row.createdAt,
+      metadata: { organizationId: context.organizationId, ...row.metadata },
       ...stored,
     }),
     contentType: "application/gzip",
@@ -426,6 +427,10 @@ async function archiveMcpToolCallOnce(
     return "stays";
   }
 
+  const outcome =
+    content.toolResult === null || content.toolResult === undefined
+      ? null
+      : toolResultOutcome(content.toolResult);
   const stored = encryptMcpToolCallInsert({
     toolCall: content.toolCall,
     toolResult: content.toolResult,
@@ -441,16 +446,18 @@ async function archiveMcpToolCallOnce(
       kind: "mcp_tool_call",
       id: row.id,
       createdAt: row.createdAt,
+      metadata: {
+        organizationId: context.organizationId,
+        ...row.metadata,
+        toolName: toolCall?.name ?? null,
+        isError: outcome?.isError ?? null,
+      },
       ...stored,
     }),
     contentType: "application/gzip",
   });
 
   const pointer = pointerFor(context, key);
-  const outcome =
-    content.toolResult === null || content.toolResult === undefined
-      ? null
-      : toolResultOutcome(content.toolResult);
   // The tool's name stays, as in metadata-only mode: which tool ran is audit
   // metadata; what it was given and returned is content.
   const markers = encryptMcpToolCallInsert({

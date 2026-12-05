@@ -146,12 +146,37 @@ describe("log archive", () => {
         false,
       );
 
+      // Hive-style day folders, and a file that stands on its own.
       const [key] = s3.keys();
       expect(key).toMatch(
         new RegExp(
-          `^log-archive/llm/\\d{4}/\\d{2}/\\d{2}/${old.id}\\.json\\.gz$`,
+          `^log-archive/llm/date=\\d{4}-\\d{2}-\\d{2}/${old.id}\\.json\\.gz$`,
         ),
       );
+      const object = JSON.parse(
+        gunzipSync(s3.readBytes(key) ?? Buffer.alloc(0)).toString(),
+      );
+      expect(object.metadata).toEqual({
+        organizationId: org.id,
+        agentId: agent.id,
+        userId: null,
+        serviceAccountId: null,
+        externalAgentId: before?.externalAgentId ?? null,
+        runId: null,
+        sessionId: before?.sessionId ?? null,
+        sessionSource: before?.sessionSource ?? null,
+        source: before?.source ?? null,
+        provider: before?.type,
+        model: before?.model,
+        durationMs: before?.durationMs ?? null,
+        inputTokens: before?.inputTokens ?? null,
+        outputTokens: before?.outputTokens ?? null,
+        cacheReadTokens: before?.cacheReadTokens ?? null,
+        cacheWriteTokens: before?.cacheWriteTokens ?? null,
+        cost: before?.cost ?? null,
+        failed: before?.failed ?? null,
+        parentId: null,
+      });
 
       const after = await InteractionModel.findById(old.id);
       expect(after?.request).toEqual(before?.request);
@@ -813,7 +838,7 @@ describe("log archive", () => {
         __archive: {
           organizationId: org.id,
           blobProviderId: provider,
-          key: "log-archive/mcp/2026/01/01/missing.json.gz",
+          key: "log-archive/mcp/date=2026-01-01/missing.json.gz",
         },
       };
       const call = await McpToolCallModel.create({
@@ -884,7 +909,7 @@ describe("log archive", () => {
         __archive: {
           organizationId: victim.id,
           blobProviderId: victimProvider,
-          key: "log-archive/llm/2026/01/01/secret.json.gz",
+          key: "log-archive/llm/date=2026-01-01/secret.json.gz",
         },
       };
       const call = await McpToolCallModel.create({
@@ -949,8 +974,21 @@ describe("log archive", () => {
       expect(raw.tool_result).toMatchObject({ isError: true });
       expect(JSON.stringify(raw)).not.toContain("secret");
       expect(s3.keys()).toEqual([
-        expect.stringMatching(/^log-archive\/mcp\/.*\.json\.gz$/),
+        expect.stringMatching(
+          /^log-archive\/mcp\/date=\d{4}-\d{2}-\d{2}\/.*\.json\.gz$/,
+        ),
       ]);
+      const object = JSON.parse(
+        gunzipSync(s3.readBytes(s3.keys()[0]) ?? Buffer.alloc(0)).toString(),
+      );
+      expect(object.metadata).toMatchObject({
+        organizationId: org.id,
+        agentId: agent.id,
+        mcpServerName: "github",
+        method: "tools/call",
+        toolName: "github__create_issue",
+        isError: true,
+      });
 
       const after = await McpToolCallModel.findById(call.id);
       expect(after?.toolCall).toEqual(before?.toolCall);

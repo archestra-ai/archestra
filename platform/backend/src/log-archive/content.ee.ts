@@ -2,6 +2,10 @@
 import { gunzipSync, gzipSync } from "node:zlib";
 import type { LogArchivePointer } from "@archestra/shared";
 import { z } from "zod";
+import {
+  ArchivedInteractionMetadataSchema,
+  ArchivedMcpToolCallMetadataSchema,
+} from "@/types/log-archive.ee";
 
 /**
  * The objects the log archive writes: one gzipped JSON document per log row,
@@ -17,9 +21,12 @@ export function logArchiveObjectKey(params: {
   /** The row's created_at as Postgres text, e.g. `2026-10-01 12:34:56.789`. */
   createdAt: string;
 }): string {
-  const day = params.createdAt.slice(0, 10).replaceAll("-", "/");
+  // Hive-style partition folder (`date=YYYY-MM-DD`), so query engines that
+  // read the bucket as a table (BigQuery, Athena, Spark) skip the days a
+  // query doesn't ask for.
+  const date = params.createdAt.slice(0, 10);
   const folder = params.kind === "interaction" ? "llm" : "mcp";
-  return `log-archive/${folder}/${day}/${params.id}.json.gz`;
+  return `log-archive/${folder}/date=${date}/${params.id}.json.gz`;
 }
 
 const ArchivedInteractionSchema = z.object({
@@ -27,6 +34,7 @@ const ArchivedInteractionSchema = z.object({
   kind: z.literal("interaction"),
   id: z.string(),
   createdAt: z.string(),
+  metadata: ArchivedInteractionMetadataSchema.optional(),
   request: z.unknown(),
   processedRequest: z.unknown(),
   response: z.unknown(),
@@ -37,6 +45,7 @@ const ArchivedMcpToolCallSchema = z.object({
   kind: z.literal("mcp_tool_call"),
   id: z.string(),
   createdAt: z.string(),
+  metadata: ArchivedMcpToolCallMetadataSchema.optional(),
   toolCall: z.unknown(),
   toolResult: z.unknown(),
 });

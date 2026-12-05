@@ -3,7 +3,11 @@ import { and, eq, inArray, isNotNull, type SQL, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import db, { schema } from "@/database";
-import type { LogArchiveRunStatus } from "@/types/log-archive.ee";
+import type {
+  ArchivedInteractionMetadata,
+  ArchivedMcpToolCallMetadata,
+  LogArchiveRunStatus,
+} from "@/types/log-archive.ee";
 import {
   interactionBelongsToOrganization,
   mcpToolCallBelongsToOrganization,
@@ -51,6 +55,8 @@ export type ArchivableInteractionRow = {
   request: unknown;
   processedRequest: unknown;
   response: unknown;
+  /** The metadata the archived file carries, without the organization. */
+  metadata: Omit<ArchivedInteractionMetadata, "organizationId">;
   /** Row version: the content is cleared only if the row is unchanged since. */
   xmin: string;
 };
@@ -62,6 +68,11 @@ export type ArchivableMcpToolCallRow = {
   encryptedChatConversationId: string | null;
   toolCall: unknown;
   toolResult: unknown;
+  /** The stored metadata the archived file carries (see the archive). */
+  metadata: Omit<
+    ArchivedMcpToolCallMetadata,
+    "organizationId" | "toolName" | "isError"
+  >;
   xmin: string;
 };
 
@@ -287,6 +298,7 @@ class LogArchiveModel {
       request: unknown;
       processed_request: unknown;
       response: unknown;
+      metadata: ArchivableInteractionRow["metadata"];
       xmin: string;
     }>(sql`
       SELECT ${t.id} AS id,
@@ -301,6 +313,26 @@ class LogArchiveModel {
              ${t.request} AS request,
              ${t.processedRequest} AS processed_request,
              ${t.response} AS response,
+             json_build_object(
+               'agentId', ${t.profileId},
+               'userId', ${t.userId},
+               'serviceAccountId', ${t.serviceAccountId},
+               'externalAgentId', ${t.externalAgentId},
+               'runId', ${t.runId},
+               'sessionId', ${t.sessionId},
+               'sessionSource', ${t.sessionSource},
+               'source', ${t.source},
+               'provider', ${t.type},
+               'model', ${t.model},
+               'durationMs', ${t.durationMs},
+               'inputTokens', ${t.inputTokens},
+               'outputTokens', ${t.outputTokens},
+               'cacheReadTokens', ${t.cacheReadTokens},
+               'cacheWriteTokens', ${t.cacheWriteTokens},
+               'cost', ${t.cost}::text,
+               'failed', ${t.failed},
+               'parentId', ${t.parentId}
+             ) AS metadata,
              xmin::text AS xmin
       FROM ${t}
       WHERE ${t.id} = ${params.id}::uuid
@@ -321,6 +353,7 @@ class LogArchiveModel {
       request: row.request,
       processedRequest: row.processed_request,
       response: row.response,
+      metadata: row.metadata,
       xmin: row.xmin,
     };
   }
@@ -394,6 +427,7 @@ class LogArchiveModel {
       encrypted_chat_conversation_id: string | null;
       tool_call: unknown;
       tool_result: unknown;
+      metadata: ArchivableMcpToolCallRow["metadata"];
       xmin: string;
     }>(sql`
       SELECT ${t.id} AS id,
@@ -401,6 +435,18 @@ class LogArchiveModel {
              ${t.encryptedChatConversationId} AS encrypted_chat_conversation_id,
              ${t.toolCall} AS tool_call,
              ${t.toolResult} AS tool_result,
+             json_build_object(
+               'agentId', ${t.agentId},
+               'userId', ${t.userId},
+               'serviceAccountId', ${t.serviceAccountId},
+               'runId', ${t.runId},
+               'sessionId', ${t.sessionId},
+               'source', ${t.source},
+               'mcpServerName', ${t.mcpServerName},
+               'method', ${t.method},
+               'durationMs', ${t.durationMs},
+               'llmToolCallId', ${t.llmToolCallId}
+             ) AS metadata,
              xmin::text AS xmin
       FROM ${t}
       WHERE ${t.id} = ${id}::uuid
@@ -413,6 +459,7 @@ class LogArchiveModel {
       encryptedChatConversationId: row.encrypted_chat_conversation_id,
       toolCall: row.tool_call,
       toolResult: row.tool_result,
+      metadata: row.metadata,
       xmin: row.xmin,
     };
   }

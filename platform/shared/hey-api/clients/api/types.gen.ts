@@ -33,6 +33,41 @@ export type LogContentNotStoredInput = {
     };
 };
 
+export type LogArchivedInput = {
+    isError?: boolean;
+    errorType?: 'auth_required' | 'auth_expired' | 'assigned_credential_unavailable' | 'tool_state' | 'cancelled' | 'generic';
+    archestraExecutedAs?: {
+        kind: 'personal';
+        ownerUserId: string | null;
+        ownerName: string | null;
+    } | {
+        kind: 'team';
+        teamId: string;
+        teamName: string | null;
+    } | {
+        kind: 'org';
+    } | {
+        kind: 'idp_exchange';
+        callerUserId: string | null;
+    } | {
+        kind: 'idp_passthrough';
+        callerUserId: string | null;
+    } | {
+        kind: 'caller_headers';
+        callerUserId: string | null;
+    } | {
+        kind: 'platform';
+        callerUserId: string | null;
+    };
+    __redacted: 'log_archive';
+    __archive: {
+        organizationId: string;
+        blobProviderId: string;
+        key: string;
+    };
+    unavailable?: 'provider_deleted' | 'object_missing' | 'read_failed';
+};
+
 export type TextSearchLanguageInput = 'simple' | 'arabic' | 'armenian' | 'basque' | 'catalan' | 'danish' | 'dutch' | 'english' | 'finnish' | 'french' | 'german' | 'greek' | 'hindi' | 'hungarian' | 'indonesian' | 'irish' | 'italian' | 'lithuanian' | 'nepali' | 'norwegian' | 'portuguese' | 'romanian' | 'russian' | 'serbian' | 'spanish' | 'swedish' | 'tamil' | 'turkish' | 'yiddish';
 
 export type ContextualRetrievalModeInput = 'disabled' | 'document' | 'chunk';
@@ -40,6 +75,33 @@ export type ContextualRetrievalModeInput = 'disabled' | 'document' | 'chunk';
 export type EmbeddingDimensionsInput = 3072 | 1536 | 1408 | 1024 | 768 | 384;
 
 export type LocalConfigEnvironmentDefaultInput = string | number | boolean;
+
+export type LogArchiveStatusInput = {
+    /**
+     * The blob provider old log content moves to.
+     */
+    blobProviderId: string | null;
+    /**
+     * Content of LLM and MCP logs older than this many days moves to the blob provider. Set for the whole deployment by ARCHESTRA_LOG_ARCHIVE_AFTER_DAYS; 0 means the archive is off.
+     */
+    afterDays: number;
+    /**
+     * When the archive last ran for this organization.
+     */
+    lastRunAt: unknown;
+    lastRunStatus: 'success' | 'failed';
+    /**
+     * Why the last run failed, as the blob provider reported it.
+     */
+    lastRunError: string | null;
+    /**
+     * Rows whose content the archive has moved, across providers.
+     */
+    archived: {
+        interactions: number;
+        mcpToolCalls: number;
+    };
+};
 
 export type OpenAiChatCompletionRequestInput = {
     model: string;
@@ -7832,6 +7894,41 @@ export type LogContentNotStored = {
     };
 };
 
+export type LogArchived = {
+    isError?: boolean;
+    errorType?: 'auth_required' | 'auth_expired' | 'assigned_credential_unavailable' | 'tool_state' | 'cancelled' | 'generic';
+    archestraExecutedAs?: {
+        kind: 'personal';
+        ownerUserId: string | null;
+        ownerName: string | null;
+    } | {
+        kind: 'team';
+        teamId: string;
+        teamName: string | null;
+    } | {
+        kind: 'org';
+    } | {
+        kind: 'idp_exchange';
+        callerUserId: string | null;
+    } | {
+        kind: 'idp_passthrough';
+        callerUserId: string | null;
+    } | {
+        kind: 'caller_headers';
+        callerUserId: string | null;
+    } | {
+        kind: 'platform';
+        callerUserId: string | null;
+    };
+    __redacted: 'log_archive';
+    __archive: {
+        organizationId: string;
+        blobProviderId: string;
+        key: string;
+    };
+    unavailable?: 'provider_deleted' | 'object_missing' | 'read_failed';
+};
+
 export type TextSearchLanguage = 'simple' | 'arabic' | 'armenian' | 'basque' | 'catalan' | 'danish' | 'dutch' | 'english' | 'finnish' | 'french' | 'german' | 'greek' | 'hindi' | 'hungarian' | 'indonesian' | 'irish' | 'italian' | 'lithuanian' | 'nepali' | 'norwegian' | 'portuguese' | 'romanian' | 'russian' | 'serbian' | 'spanish' | 'swedish' | 'tamil' | 'turkish' | 'yiddish';
 
 export type ContextualRetrievalMode = 'disabled' | 'document' | 'chunk';
@@ -7839,6 +7936,33 @@ export type ContextualRetrievalMode = 'disabled' | 'document' | 'chunk';
 export type EmbeddingDimensions = 3072 | 1536 | 1408 | 1024 | 768 | 384;
 
 export type LocalConfigEnvironmentDefault = string | number | boolean;
+
+export type LogArchiveStatus = {
+    /**
+     * The blob provider old log content moves to.
+     */
+    blobProviderId: string | null;
+    /**
+     * Content of LLM and MCP logs older than this many days moves to the blob provider. Set for the whole deployment by ARCHESTRA_LOG_ARCHIVE_AFTER_DAYS; 0 means the archive is off.
+     */
+    afterDays: number;
+    /**
+     * When the archive last ran for this organization.
+     */
+    lastRunAt: string | null;
+    lastRunStatus: 'success' | 'failed';
+    /**
+     * Why the last run failed, as the blob provider reported it.
+     */
+    lastRunError: string | null;
+    /**
+     * Rows whose content the archive has moved, across providers.
+     */
+    archived: {
+        interactions: number;
+        mcpToolCalls: number;
+    };
+};
 
 export type OpenAiChatCompletionRequest = {
     model: string;
@@ -45368,13 +45492,24 @@ export type ListBlobProvidersResponses = {
          */
         hasCredentials: boolean;
         /**
-         * What writes to this provider. A provider in use cannot be deleted.
+         * What writes to this provider. Deleting a provider in use moves its users to another provider.
          */
         usedBy: {
             /**
              * Names of the cost exports that write to this provider.
              */
             costExports: Array<string>;
+            /**
+             * Whether the log archive writes old log content here.
+             */
+            logArchive: boolean;
+            /**
+             * LLM and MCP logs whose content the log archive wrote here. They can no longer be opened once the provider is deleted.
+             */
+            archivedLogs: {
+                interactions: number;
+                mcpToolCalls: number;
+            };
         };
     }>;
 };
@@ -45534,13 +45669,24 @@ export type CreateBlobProviderResponses = {
          */
         hasCredentials: boolean;
         /**
-         * What writes to this provider. A provider in use cannot be deleted.
+         * What writes to this provider. Deleting a provider in use moves its users to another provider.
          */
         usedBy: {
             /**
              * Names of the cost exports that write to this provider.
              */
             costExports: Array<string>;
+            /**
+             * Whether the log archive writes old log content here.
+             */
+            logArchive: boolean;
+            /**
+             * LLM and MCP logs whose content the log archive wrote here. They can no longer be opened once the provider is deleted.
+             */
+            archivedLogs: {
+                interactions: number;
+                mcpToolCalls: number;
+            };
         };
     };
 };
@@ -45552,7 +45698,12 @@ export type DeleteBlobProviderData = {
     path: {
         id: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * The blob provider that this provider's cost exports and log archive move to.
+         */
+        moveTo?: string;
+    };
     url: '/api/blob-providers/{id}';
 };
 
@@ -45794,13 +45945,24 @@ export type UpdateBlobProviderResponses = {
          */
         hasCredentials: boolean;
         /**
-         * What writes to this provider. A provider in use cannot be deleted.
+         * What writes to this provider. Deleting a provider in use moves its users to another provider.
          */
         usedBy: {
             /**
              * Names of the cost exports that write to this provider.
              */
             costExports: Array<string>;
+            /**
+             * Whether the log archive writes old log content here.
+             */
+            logArchive: boolean;
+            /**
+             * LLM and MCP logs whose content the log archive wrote here. They can no longer be opened once the provider is deleted.
+             */
+            archivedLogs: {
+                interactions: number;
+                mcpToolCalls: number;
+            };
         };
     };
 };
@@ -69734,10 +69896,10 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: OpenAiChatCompletionResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -70004,10 +70166,10 @@ export type GetLlmProxyLogsResponses = {
                 [key: string]: unknown;
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -70149,10 +70311,10 @@ export type GetLlmProxyLogsResponses = {
                 };
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -70292,10 +70454,10 @@ export type GetLlmProxyLogsResponses = {
                 };
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -70435,10 +70597,10 @@ export type GetLlmProxyLogsResponses = {
                 };
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -70578,10 +70740,10 @@ export type GetLlmProxyLogsResponses = {
                 };
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -70702,10 +70864,10 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: GeminiGenerateContentResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -70824,10 +70986,10 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: AnthropicMessagesResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -71425,10 +71587,10 @@ export type GetLlmProxyLogsResponses = {
                 };
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -72087,10 +72249,10 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: AnthropicMessagesResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -72209,10 +72371,10 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: CerebrasChatCompletionResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -72331,10 +72493,10 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: MistralChatCompletionResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -72453,10 +72615,10 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: PerplexityChatCompletionResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -72575,10 +72737,10 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: GroqChatCompletionResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -72697,10 +72859,10 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: XaiChatCompletionResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -72819,10 +72981,10 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: OpenrouterChatCompletionResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -72941,10 +73103,10 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: VllmChatCompletionResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -73063,10 +73225,10 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: OllamaChatCompletionResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -73185,10 +73347,10 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: OllamaNativeChatResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -73307,10 +73469,10 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: CohereChatResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -73429,10 +73591,10 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: ZhipuaiChatCompletionResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -73551,10 +73713,10 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: DeepSeekChatCompletionResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -74671,10 +74833,10 @@ export type GetLlmProxyLogsResponses = {
                 [key: string]: unknown;
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -75791,10 +75953,10 @@ export type GetLlmProxyLogsResponses = {
                 [key: string]: unknown;
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -76911,10 +77073,10 @@ export type GetLlmProxyLogsResponses = {
                 [key: string]: unknown;
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -78031,10 +78193,10 @@ export type GetLlmProxyLogsResponses = {
                 [key: string]: unknown;
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -78153,10 +78315,10 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: MinimaxChatCompletionResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -78343,10 +78505,10 @@ export type GetLlmProxyLogsResponses = {
                 [key: string]: unknown;
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -79463,10 +79625,10 @@ export type GetLlmProxyLogsResponses = {
                 [key: string]: unknown;
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -79632,10 +79794,10 @@ export type GetLlmProxyLogsResponses = {
                 upload_omitted?: 'too_large';
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -79801,10 +79963,10 @@ export type GetLlmProxyLogsResponses = {
                 upload_omitted?: 'too_large';
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -79968,10 +80130,10 @@ export type GetLlmProxyLogsResponses = {
                 [key: string]: unknown;
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -80197,10 +80359,10 @@ export type GetLlmProxyLogsResponses = {
                 [key: string]: unknown;
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -80426,10 +80588,10 @@ export type GetLlmProxyLogsResponses = {
                 [key: string]: unknown;
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -80655,10 +80817,10 @@ export type GetLlmProxyLogsResponses = {
                 [key: string]: unknown;
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -80777,10 +80939,10 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: JevDecisionsResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -80930,10 +81092,10 @@ export type GetLlmProxyLogsResponses = {
                 };
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -81075,10 +81237,10 @@ export type GetLlmProxyLogsResponses = {
                 streamed?: boolean;
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -82322,10 +82484,10 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: OpenAiChatCompletionResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -82592,10 +82754,10 @@ export type GetLlmProxyLogResponses = {
             [key: string]: unknown;
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -82737,10 +82899,10 @@ export type GetLlmProxyLogResponses = {
             };
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -82880,10 +83042,10 @@ export type GetLlmProxyLogResponses = {
             };
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -83023,10 +83185,10 @@ export type GetLlmProxyLogResponses = {
             };
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -83166,10 +83328,10 @@ export type GetLlmProxyLogResponses = {
             };
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -83290,10 +83452,10 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: GeminiGenerateContentResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -83412,10 +83574,10 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: AnthropicMessagesResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -84013,10 +84175,10 @@ export type GetLlmProxyLogResponses = {
             };
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -84675,10 +84837,10 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: AnthropicMessagesResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -84797,10 +84959,10 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: CerebrasChatCompletionResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -84919,10 +85081,10 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: MistralChatCompletionResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -85041,10 +85203,10 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: PerplexityChatCompletionResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -85163,10 +85325,10 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: GroqChatCompletionResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -85285,10 +85447,10 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: XaiChatCompletionResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -85407,10 +85569,10 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: OpenrouterChatCompletionResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -85529,10 +85691,10 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: VllmChatCompletionResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -85651,10 +85813,10 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: OllamaChatCompletionResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -85773,10 +85935,10 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: OllamaNativeChatResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -85895,10 +86057,10 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: CohereChatResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -86017,10 +86179,10 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: ZhipuaiChatCompletionResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -86139,10 +86301,10 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: DeepSeekChatCompletionResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -87259,10 +87421,10 @@ export type GetLlmProxyLogResponses = {
             [key: string]: unknown;
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -88379,10 +88541,10 @@ export type GetLlmProxyLogResponses = {
             [key: string]: unknown;
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -89499,10 +89661,10 @@ export type GetLlmProxyLogResponses = {
             [key: string]: unknown;
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -90619,10 +90781,10 @@ export type GetLlmProxyLogResponses = {
             [key: string]: unknown;
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -90741,10 +90903,10 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: MinimaxChatCompletionResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -90931,10 +91093,10 @@ export type GetLlmProxyLogResponses = {
             [key: string]: unknown;
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -92051,10 +92213,10 @@ export type GetLlmProxyLogResponses = {
             [key: string]: unknown;
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -92220,10 +92382,10 @@ export type GetLlmProxyLogResponses = {
             upload_omitted?: 'too_large';
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -92389,10 +92551,10 @@ export type GetLlmProxyLogResponses = {
             upload_omitted?: 'too_large';
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -92556,10 +92718,10 @@ export type GetLlmProxyLogResponses = {
             [key: string]: unknown;
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -92785,10 +92947,10 @@ export type GetLlmProxyLogResponses = {
             [key: string]: unknown;
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -93014,10 +93176,10 @@ export type GetLlmProxyLogResponses = {
             [key: string]: unknown;
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -93243,10 +93405,10 @@ export type GetLlmProxyLogResponses = {
             [key: string]: unknown;
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -93365,10 +93527,10 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: JevDecisionsResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -93518,10 +93680,10 @@ export type GetLlmProxyLogResponses = {
             };
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -93663,10 +93825,10 @@ export type GetLlmProxyLogResponses = {
             streamed?: boolean;
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -114511,7 +114673,7 @@ export type GetMcpToolCallsResponses = {
             } | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             } | null;
             toolResult: unknown;
             userId: string | null;
@@ -114639,7 +114801,7 @@ export type GetMcpToolCallResponses = {
         } | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         } | null;
         toolResult: unknown;
         userId: string | null;
@@ -161724,6 +161886,179 @@ export type UpdateIdentityProviderResponses = {
 };
 
 export type UpdateIdentityProviderResponse = UpdateIdentityProviderResponses[keyof UpdateIdentityProviderResponses];
+
+export type GetLogArchiveData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/organization/log-archive';
+};
+
+export type GetLogArchiveErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GetLogArchiveError = GetLogArchiveErrors[keyof GetLogArchiveErrors];
+
+export type GetLogArchiveResponses = {
+    /**
+     * Default Response
+     */
+    200: LogArchiveStatus;
+};
+
+export type GetLogArchiveResponse = GetLogArchiveResponses[keyof GetLogArchiveResponses];
+
+export type UpdateLogArchiveData = {
+    body: {
+        /**
+         * The blob provider old log content moves to. Null stops archiving; content already archived stays readable.
+         */
+        blobProviderId: string | null;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/organization/log-archive';
+};
+
+export type UpdateLogArchiveErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type UpdateLogArchiveError = UpdateLogArchiveErrors[keyof UpdateLogArchiveErrors];
+
+export type UpdateLogArchiveResponses = {
+    /**
+     * Default Response
+     */
+    200: LogArchiveStatus;
+};
+
+export type UpdateLogArchiveResponse = UpdateLogArchiveResponses[keyof UpdateLogArchiveResponses];
 
 export type GetOauthClientFederatedCredentialsData = {
     body?: never;

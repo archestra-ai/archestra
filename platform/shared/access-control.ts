@@ -1435,6 +1435,8 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.UpdateBlobProvider]: { organizationSettings: ["update"] },
   [RouteId.DeleteBlobProvider]: { organizationSettings: ["update"] },
   [RouteId.TestBlobProvider]: { organizationSettings: ["update"] },
+  [RouteId.GetLogArchive]: { organizationSettings: ["read"] },
+  [RouteId.UpdateLogArchive]: { organizationSettings: ["update"] },
   // A cost export ships organization-wide spend out of the platform: changing
   // one also needs cost visibility, so the permission cannot be used to read
   // spend its holder could not see.

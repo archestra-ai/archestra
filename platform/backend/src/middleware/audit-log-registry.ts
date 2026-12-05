@@ -29,6 +29,8 @@ import KnowledgeBaseModel from "@/models/knowledge-base";
 import KnowledgeBaseConnectorModel from "@/models/knowledge-base-connector";
 import LimitModel from "@/models/limit";
 import LlmProviderApiKeyModel from "@/models/llm-provider-api-key";
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed; inert without the feature
+import LogArchiveModel from "@/models/log-archive.ee";
 import ManagedOauthClientModel from "@/models/managed-oauth-client";
 import McpServerModel from "@/models/mcp-server";
 import MemberModel from "@/models/member";
@@ -1612,6 +1614,12 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     action: "organization.updated",
     resourceIdSource: "organizationContext",
     fetchById: (id, _orgId) => OrganizationModel.findByIdForAudit(id, _orgId),
+  },
+  "/api/organization/log-archive": {
+    resourceType: "organization",
+    action: "organization.updated",
+    resourceIdSource: "organizationContext",
+    fetchById: (_id, orgId) => LogArchiveModel.findByIdForAudit(orgId, orgId),
   },
   "/api/organization/complete-onboarding": {
     resourceType: "organization",

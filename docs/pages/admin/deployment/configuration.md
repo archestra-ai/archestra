@@ -1578,12 +1578,20 @@ The backend does not start when a window is set without an Enterprise license. E
 - **`ARCHESTRA_LLM_LOGS_RETENTION_DAYS`** - Days to keep LLM proxy logs and Guardrails consult records.
   - Default: `0` (keep forever)
   - Under 32 days logs a startup warning: monthly cost limits count these records, so usage can be under-counted.
+  - Can't be set together with [`ARCHESTRA_LOG_ARCHIVE_AFTER_DAYS`](/docs/admin/deployment/configuration#ARCHESTRA_LOG_ARCHIVE_AFTER_DAYS): old logs are either deleted or archived.
 
 - **`ARCHESTRA_MCP_LOGS_RETENTION_DAYS`** - Days to keep MCP gateway tool call logs.
   - Default: `0` (keep forever)
+  - Can't be set together with [`ARCHESTRA_LOG_ARCHIVE_AFTER_DAYS`](/docs/admin/deployment/configuration#ARCHESTRA_LOG_ARCHIVE_AFTER_DAYS).
 
 - **`ARCHESTRA_CHAT_CONVERSATIONS_RETENTION_DAYS`** - Days without a new message before a conversation is deleted with its messages, attachments, files, and code sandboxes.
   - Default: `0` (keep forever)
+
+- **`ARCHESTRA_LOG_ARCHIVE_AFTER_DAYS`** - Days after which the prompts, responses, and tool results of LLM and MCP logs move to the organization's blob provider, keeping the rest of each row. See [Archive Old Logs](/docs/insights/logs#archive-old-logs).
+  - Default: `0` (off)
+  - Nothing moves until an admin also picks a blob provider in **Settings → LLM**.
+  - At least `35`: auto-routing learns from the last 35 days of sessions.
+  - An alternative to [`ARCHESTRA_LLM_LOGS_RETENTION_DAYS`](/docs/admin/deployment/configuration#ARCHESTRA_LLM_LOGS_RETENTION_DAYS) and [`ARCHESTRA_MCP_LOGS_RETENTION_DAYS`](/docs/admin/deployment/configuration#ARCHESTRA_MCP_LOGS_RETENTION_DAYS), not an addition: with either of them set, the backend does not start. To delete archived content after a while, add a lifecycle rule to the bucket.
 
 - **`ARCHESTRA_AUDIT_LOG_OTEL_ENABLED`** - Set to `true` to export persisted administrative audit event metadata as OTLP logs through the configured OpenTelemetry endpoint. Default: `false`. Delivery is best-effort; see [Audit log export](/docs/admin/observability/audit-logs).
 

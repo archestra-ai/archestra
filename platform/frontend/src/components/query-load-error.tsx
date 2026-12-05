@@ -10,7 +10,13 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
-import { getApiRefusal } from "@/lib/utils/api";
+import {
+  getApiErrorMessage,
+  getApiErrorType,
+  getApiRefusal,
+} from "@/lib/utils/api";
+
+const CONNECTION_HINT = "Check your internet connection and try again.";
 
 /**
  * Shown when a query fails to load (e.g. no internet) on a surface that
@@ -20,11 +26,13 @@ import { getApiRefusal } from "@/lib/utils/api";
  *
  * Pass the query's `error` so a refusal does not blame the connection: a 403
  * says the reader lacks access (retrying cannot fix that, so no Retry), and a
- * 401 asks them to sign in again.
+ * 401 asks them to sign in again. Any other error the server answered with
+ * shows the server's own explanation (an unreachable bucket, a deleted
+ * provider); only a request that got no answer gets the connection hint.
  */
 export function QueryLoadError({
   title,
-  description = "Check your internet connection and try again.",
+  description,
   error,
   onRetry,
   retryTestId,
@@ -63,7 +71,7 @@ export function QueryLoadError({
         <EmptyDescription>
           {refusal === "signed-out"
             ? "Your session ended. Sign in again to continue."
-            : description}
+            : (description ?? serverExplanation(error) ?? CONNECTION_HINT)}
         </EmptyDescription>
       </EmptyHeader>
       <EmptyContent>
@@ -74,4 +82,12 @@ export function QueryLoadError({
       </EmptyContent>
     </Empty>
   );
+}
+
+/** The server's message for an error it answered, if any. */
+function serverExplanation(error: unknown): string | undefined {
+  const cause = error instanceof Error ? error.cause : undefined;
+  if (getApiErrorType(error) !== undefined) return getApiErrorMessage(error);
+  if (getApiErrorType(cause) !== undefined) return getApiErrorMessage(cause);
+  return undefined;
 }

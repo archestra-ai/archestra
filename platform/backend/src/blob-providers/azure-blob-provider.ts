@@ -32,6 +32,14 @@ export class AzureBlobProvider extends BlobProvider {
     this.container = containerClient(params.config, params.credentials);
   }
 
+  isObjectMissing(error: unknown): boolean {
+    const e = error as {
+      code?: string;
+      details?: { errorCode?: string };
+    } | null;
+    return (e?.details?.errorCode ?? e?.code) === "BlobNotFound";
+  }
+
   describeError(error: unknown): string {
     const e = error as Error & {
       code?: string;
@@ -41,11 +49,13 @@ export class AzureBlobProvider extends BlobProvider {
     const code = e.details?.errorCode ?? e.code;
     const { accountName, container } = this.config;
     switch (code) {
+      case "BlobNotFound":
+        return `BlobNotFound: the blob is no longer in "${container}". It was deleted or moved, for example by a lifecycle rule.`;
       case "ContainerNotFound":
         return `Container "${container}" does not exist in storage account "${accountName}".`;
       case "AuthorizationPermissionMismatch":
       case "AuthorizationFailure":
-        return `${code}: the identity can't write blobs in "${container}". Assign it the Storage Blob Data Contributor role on the container or account${this.config.authMethod === "sas_token" ? ", or issue a SAS token with create, write and delete permissions" : ""}.`;
+        return `${code}: the identity can't use blobs in "${container}". Assign it the Storage Blob Data Contributor role on the container or account${this.config.authMethod === "sas_token" ? ", or issue a SAS token with read, create, write and delete permissions" : ""}.`;
       case "AuthenticationFailed":
         return `AuthenticationFailed: Azure rejected the ${this.config.authMethod === "sas_token" ? "SAS token (expired, or signed for another resource?)" : this.config.authMethod === "account_key" ? "account key" : "credentials"}.`;
       case "ENOTFOUND":
@@ -81,6 +91,10 @@ export class AzureBlobProvider extends BlobProvider {
       .upload(body, body.byteLength, {
         blobHTTPHeaders: { blobContentType: params.contentType },
       });
+  }
+
+  protected async getObject(key: string): Promise<Buffer> {
+    return this.container.getBlockBlobClient(key).downloadToBuffer();
   }
 
   protected async deleteObject(key: string): Promise<void> {

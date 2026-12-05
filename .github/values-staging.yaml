@@ -79,6 +79,11 @@ archestra:
     # platform gets stress-tested, and a large `interactions` table is the
     # point — the volume is the test data, not a problem to sweep up. Storage
     # autoresizes, so it grows with the table.
+    # The log archive keeps every row (the volume stays) and moves only the
+    # content of logs older than 35 days to the blob provider picked in
+    # Settings -> LLM, so the database stops paying for prompts nobody opens.
+    # Nothing moves until a provider is picked there.
+    ARCHESTRA_LOG_ARCHIVE_AFTER_DAYS: "35"
     ARCHESTRA_API_BASE_URL: "https://frontend.archestra.dev,https://backend.archestra.dev"
     # Dedicated origin for MCP App sandboxes so browser device permissions
     # (camera/mic/geolocation/clipboard) can be delegated to app iframes. Each

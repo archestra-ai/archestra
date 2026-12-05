@@ -4,14 +4,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { PermissionButton } from "@/components/ui/permission-button";
 import {
   type BlobProvider,
   deleteBlobProvider,
   testBlobProvider,
   useBlobProviders,
-  useDeleteBlobProvider,
 } from "@/lib/blob-provider.query";
 import { reportBulkOutcome, runBulkAction } from "@/lib/bulk-action";
 import { getApiErrorMessage } from "@/lib/utils/api";
@@ -21,6 +19,7 @@ import {
   BlobProvidersTable,
   type BlobProviderTestResult,
 } from "./_parts/blob-providers-table";
+import { DeleteBlobProviderDialog } from "./_parts/delete-blob-provider-dialog";
 
 export default function BlobProvidersPageClient() {
   const setActionButton = useSetSettingsAction();
@@ -29,7 +28,6 @@ export default function BlobProvidersPageClient() {
   const [editing, setEditing] = useState<BlobProvider | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [deleting, setDeleting] = useState<BlobProvider | null>(null);
-  const remove = useDeleteBlobProvider();
   const [testingIds, setTestingIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -143,17 +141,13 @@ export default function BlobProvidersPageClient() {
         onOpenChange={setDialogOpen}
         provider={editing}
       />
-      <DeleteConfirmDialog
-        open={deleting !== null}
-        onOpenChange={(open) => !open && setDeleting(null)}
-        title="Delete blob provider"
-        description={`Delete ${deleting?.name ?? "this provider"} and its stored credentials? Files already written stay in place.`}
-        isPending={remove.isPending}
-        onConfirm={() => {
-          if (!deleting) return;
-          remove.mutate(deleting.id, { onSuccess: () => setDeleting(null) });
-        }}
-      />
+      {deleting && (
+        <DeleteBlobProviderDialog
+          target={deleting}
+          providers={providers}
+          onClose={() => setDeleting(null)}
+        />
+      )}
     </div>
   );
 }

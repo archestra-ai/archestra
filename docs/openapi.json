@@ -182,6 +182,210 @@
           "__redacted"
         ]
       },
+      "LogArchivedInput": {
+        "type": "object",
+        "properties": {
+          "isError": {
+            "type": "boolean"
+          },
+          "errorType": {
+            "type": "string",
+            "enum": [
+              "auth_required",
+              "auth_expired",
+              "assigned_credential_unavailable",
+              "tool_state",
+              "cancelled",
+              "generic"
+            ]
+          },
+          "archestraExecutedAs": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "personal"
+                    ]
+                  },
+                  "ownerUserId": {
+                    "nullable": true,
+                    "type": "string"
+                  },
+                  "ownerName": {
+                    "nullable": true,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "ownerUserId",
+                  "ownerName"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "team"
+                    ]
+                  },
+                  "teamId": {
+                    "type": "string"
+                  },
+                  "teamName": {
+                    "nullable": true,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "teamId",
+                  "teamName"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "org"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "idp_exchange"
+                    ]
+                  },
+                  "callerUserId": {
+                    "nullable": true,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "callerUserId"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "idp_passthrough"
+                    ]
+                  },
+                  "callerUserId": {
+                    "nullable": true,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "callerUserId"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "caller_headers"
+                    ]
+                  },
+                  "callerUserId": {
+                    "nullable": true,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "callerUserId"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "platform"
+                    ]
+                  },
+                  "callerUserId": {
+                    "nullable": true,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "callerUserId"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "__redacted": {
+            "type": "string",
+            "enum": [
+              "log_archive"
+            ]
+          },
+          "__archive": {
+            "type": "object",
+            "properties": {
+              "organizationId": {
+                "type": "string"
+              },
+              "blobProviderId": {
+                "type": "string"
+              },
+              "key": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "organizationId",
+              "blobProviderId",
+              "key"
+            ]
+          },
+          "unavailable": {
+            "type": "string",
+            "enum": [
+              "provider_deleted",
+              "object_missing",
+              "read_failed"
+            ]
+          }
+        },
+        "required": [
+          "__redacted",
+          "__archive"
+        ]
+      },
       "TextSearchLanguageInput": {
         "type": "string",
         "enum": [
@@ -248,6 +452,69 @@
           {
             "type": "boolean"
           }
+        ]
+      },
+      "LogArchiveStatusInput": {
+        "type": "object",
+        "properties": {
+          "blobProviderId": {
+            "nullable": true,
+            "description": "The blob provider old log content moves to.",
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "afterDays": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "Content of LLM and MCP logs older than this many days moves to the blob provider. Set for the whole deployment by ARCHESTRA_LOG_ARCHIVE_AFTER_DAYS; 0 means the archive is off."
+          },
+          "lastRunAt": {
+            "nullable": true,
+            "description": "When the archive last ran for this organization."
+          },
+          "lastRunStatus": {
+            "nullable": true,
+            "type": "string",
+            "enum": [
+              "success",
+              "failed"
+            ]
+          },
+          "lastRunError": {
+            "nullable": true,
+            "description": "Why the last run failed, as the blob provider reported it.",
+            "type": "string"
+          },
+          "archived": {
+            "type": "object",
+            "properties": {
+              "interactions": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "mcpToolCalls": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "interactions",
+              "mcpToolCalls"
+            ],
+            "description": "Rows whose content the archive has moved, across providers."
+          }
+        },
+        "required": [
+          "blobProviderId",
+          "afterDays",
+          "lastRunAt",
+          "lastRunStatus",
+          "lastRunError",
+          "archived"
         ]
       },
       "OpenAiChatCompletionRequestInput": {
@@ -28046,6 +28313,212 @@
         ],
         "additionalProperties": false
       },
+      "LogArchived": {
+        "type": "object",
+        "properties": {
+          "isError": {
+            "type": "boolean"
+          },
+          "errorType": {
+            "type": "string",
+            "enum": [
+              "auth_required",
+              "auth_expired",
+              "assigned_credential_unavailable",
+              "tool_state",
+              "cancelled",
+              "generic"
+            ]
+          },
+          "archestraExecutedAs": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "personal"
+                    ]
+                  },
+                  "ownerUserId": {
+                    "nullable": true,
+                    "type": "string"
+                  },
+                  "ownerName": {
+                    "nullable": true,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "ownerUserId",
+                  "ownerName"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "team"
+                    ]
+                  },
+                  "teamId": {
+                    "type": "string"
+                  },
+                  "teamName": {
+                    "nullable": true,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "teamId",
+                  "teamName"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "org"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "idp_exchange"
+                    ]
+                  },
+                  "callerUserId": {
+                    "nullable": true,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "callerUserId"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "idp_passthrough"
+                    ]
+                  },
+                  "callerUserId": {
+                    "nullable": true,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "callerUserId"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "caller_headers"
+                    ]
+                  },
+                  "callerUserId": {
+                    "nullable": true,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "callerUserId"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "platform"
+                    ]
+                  },
+                  "callerUserId": {
+                    "nullable": true,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "callerUserId"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "__redacted": {
+            "type": "string",
+            "enum": [
+              "log_archive"
+            ]
+          },
+          "__archive": {
+            "type": "object",
+            "properties": {
+              "organizationId": {
+                "type": "string"
+              },
+              "blobProviderId": {
+                "type": "string"
+              },
+              "key": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "organizationId",
+              "blobProviderId",
+              "key"
+            ],
+            "additionalProperties": false
+          },
+          "unavailable": {
+            "type": "string",
+            "enum": [
+              "provider_deleted",
+              "object_missing",
+              "read_failed"
+            ]
+          }
+        },
+        "required": [
+          "__redacted",
+          "__archive"
+        ],
+        "additionalProperties": false
+      },
       "TextSearchLanguage": {
         "type": "string",
         "enum": [
@@ -28113,6 +28586,73 @@
             "type": "boolean"
           }
         ]
+      },
+      "LogArchiveStatus": {
+        "type": "object",
+        "properties": {
+          "blobProviderId": {
+            "nullable": true,
+            "description": "The blob provider old log content moves to.",
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "afterDays": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "Content of LLM and MCP logs older than this many days moves to the blob provider. Set for the whole deployment by ARCHESTRA_LOG_ARCHIVE_AFTER_DAYS; 0 means the archive is off."
+          },
+          "lastRunAt": {
+            "nullable": true,
+            "description": "When the archive last ran for this organization.",
+            "type": "string",
+            "format": "date-time"
+          },
+          "lastRunStatus": {
+            "nullable": true,
+            "type": "string",
+            "enum": [
+              "success",
+              "failed"
+            ]
+          },
+          "lastRunError": {
+            "nullable": true,
+            "description": "Why the last run failed, as the blob provider reported it.",
+            "type": "string"
+          },
+          "archived": {
+            "type": "object",
+            "properties": {
+              "interactions": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "mcpToolCalls": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "interactions",
+              "mcpToolCalls"
+            ],
+            "additionalProperties": false,
+            "description": "Rows whose content the archive has moved, across providers."
+          }
+        },
+        "required": [
+          "blobProviderId",
+          "afterDays",
+          "lastRunAt",
+          "lastRunStatus",
+          "lastRunError",
+          "archived"
+        ],
+        "additionalProperties": false
       },
       "OpenAiChatCompletionRequest": {
         "type": "object",
@@ -169533,13 +170073,40 @@
                               "type": "string"
                             },
                             "description": "Names of the cost exports that write to this provider."
+                          },
+                          "logArchive": {
+                            "type": "boolean",
+                            "description": "Whether the log archive writes old log content here."
+                          },
+                          "archivedLogs": {
+                            "type": "object",
+                            "properties": {
+                              "interactions": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "mcpToolCalls": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "interactions",
+                              "mcpToolCalls"
+                            ],
+                            "additionalProperties": false,
+                            "description": "LLM and MCP logs whose content the log archive wrote here. They can no longer be opened once the provider is deleted."
                           }
                         },
                         "required": [
-                          "costExports"
+                          "costExports",
+                          "logArchive",
+                          "archivedLogs"
                         ],
                         "additionalProperties": false,
-                        "description": "What writes to this provider. A provider in use cannot be deleted."
+                        "description": "What writes to this provider. Deleting a provider in use moves its users to another provider."
                       }
                     },
                     "required": [
@@ -170176,13 +170743,40 @@
                             "type": "string"
                           },
                           "description": "Names of the cost exports that write to this provider."
+                        },
+                        "logArchive": {
+                          "type": "boolean",
+                          "description": "Whether the log archive writes old log content here."
+                        },
+                        "archivedLogs": {
+                          "type": "object",
+                          "properties": {
+                            "interactions": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "mcpToolCalls": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "interactions",
+                            "mcpToolCalls"
+                          ],
+                          "additionalProperties": false,
+                          "description": "LLM and MCP logs whose content the log archive wrote here. They can no longer be opened once the provider is deleted."
                         }
                       },
                       "required": [
-                        "costExports"
+                        "costExports",
+                        "logArchive",
+                        "archivedLogs"
                       ],
                       "additionalProperties": false,
-                      "description": "What writes to this provider. A provider in use cannot be deleted."
+                      "description": "What writes to this provider. Deleting a provider in use moves its users to another provider."
                     }
                   },
                   "required": [
@@ -170833,13 +171427,40 @@
                             "type": "string"
                           },
                           "description": "Names of the cost exports that write to this provider."
+                        },
+                        "logArchive": {
+                          "type": "boolean",
+                          "description": "Whether the log archive writes old log content here."
+                        },
+                        "archivedLogs": {
+                          "type": "object",
+                          "properties": {
+                            "interactions": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "mcpToolCalls": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "interactions",
+                            "mcpToolCalls"
+                          ],
+                          "additionalProperties": false,
+                          "description": "LLM and MCP logs whose content the log archive wrote here. They can no longer be opened once the provider is deleted."
                         }
                       },
                       "required": [
-                        "costExports"
+                        "costExports",
+                        "logArchive",
+                        "archivedLogs"
                       ],
                       "additionalProperties": false,
-                      "description": "What writes to this provider. A provider in use cannot be deleted."
+                      "description": "What writes to this provider. Deleting a provider in use moves its users to another provider."
                     }
                   },
                   "required": [
@@ -171103,8 +171724,19 @@
         "tags": [
           "Blob Providers"
         ],
-        "description": "Delete a blob provider and its credentials. Rejected while a cost export writes to it.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update): Change organization settings, messaging channels, and site notifications",
+        "description": "Delete a blob provider and its credentials. Cost exports and the log archive that write to it move to `moveTo` first; without it, a provider in use is rejected.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update): Change organization settings, messaging channels, and site notifications",
         "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "query",
+            "name": "moveTo",
+            "required": false,
+            "description": "The blob provider that this provider's cost exports and log archive move to."
+          },
           {
             "schema": {
               "type": "string",
@@ -258617,6 +259249,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -258640,7 +259275,8 @@
                                               "encrypted_chat",
                                               "locked_chat",
                                               "incognito",
-                                              "log_content_policy"
+                                              "log_content_policy",
+                                              "log_archive"
                                             ]
                                           }
                                         },
@@ -259898,6 +260534,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -259921,7 +260560,8 @@
                                               "encrypted_chat",
                                               "locked_chat",
                                               "incognito",
-                                              "log_content_policy"
+                                              "log_content_policy",
+                                              "log_archive"
                                             ]
                                           }
                                         },
@@ -260706,6 +261346,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -260729,7 +261372,8 @@
                                               "encrypted_chat",
                                               "locked_chat",
                                               "incognito",
-                                              "log_content_policy"
+                                              "log_content_policy",
+                                              "log_archive"
                                             ]
                                           }
                                         },
@@ -261503,6 +262147,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -261526,7 +262173,8 @@
                                               "encrypted_chat",
                                               "locked_chat",
                                               "incognito",
-                                              "log_content_policy"
+                                              "log_content_policy",
+                                              "log_archive"
                                             ]
                                           }
                                         },
@@ -262300,6 +262948,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -262323,7 +262974,8 @@
                                               "encrypted_chat",
                                               "locked_chat",
                                               "incognito",
-                                              "log_content_policy"
+                                              "log_content_policy",
+                                              "log_archive"
                                             ]
                                           }
                                         },
@@ -263097,6 +263749,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -263120,7 +263775,8 @@
                                               "encrypted_chat",
                                               "locked_chat",
                                               "incognito",
-                                              "log_content_policy"
+                                              "log_content_policy",
+                                              "log_archive"
                                             ]
                                           }
                                         },
@@ -263777,6 +264433,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -263800,7 +264459,8 @@
                                               "encrypted_chat",
                                               "locked_chat",
                                               "incognito",
-                                              "log_content_policy"
+                                              "log_content_policy",
+                                              "log_archive"
                                             ]
                                           }
                                         },
@@ -264454,6 +265114,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -264477,7 +265140,8 @@
                                               "encrypted_chat",
                                               "locked_chat",
                                               "incognito",
-                                              "log_content_policy"
+                                              "log_content_policy",
+                                              "log_archive"
                                             ]
                                           }
                                         },
@@ -267352,6 +268016,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -267375,7 +268042,8 @@
                                               "encrypted_chat",
                                               "locked_chat",
                                               "incognito",
-                                              "log_content_policy"
+                                              "log_content_policy",
+                                              "log_archive"
                                             ]
                                           }
                                         },
@@ -270819,6 +271487,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -270842,7 +271513,8 @@
                                               "encrypted_chat",
                                               "locked_chat",
                                               "incognito",
-                                              "log_content_policy"
+                                              "log_content_policy",
+                                              "log_archive"
                                             ]
                                           }
                                         },
@@ -271496,6 +272168,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -271519,7 +272194,8 @@
                                               "encrypted_chat",
                                               "locked_chat",
                                               "incognito",
-                                              "log_content_policy"
+                                              "log_content_policy",
+                                              "log_archive"
                                             ]
                                           }
                                         },
@@ -272173,6 +272849,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -272196,7 +272875,8 @@
                                               "encrypted_chat",
                                               "locked_chat",
                                               "incognito",
-                                              "log_content_policy"
+                                              "log_content_policy",
+                                              "log_archive"
                                             ]
                                           }
                                         },
@@ -272850,6 +273530,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -272873,7 +273556,8 @@
                                               "encrypted_chat",
                                               "locked_chat",
                                               "incognito",
-                                              "log_content_policy"
+                                              "log_content_policy",
+                                              "log_archive"
                                             ]
                                           }
                                         },
@@ -273527,6 +274211,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -273550,7 +274237,8 @@
                                               "encrypted_chat",
                                               "locked_chat",
                                               "incognito",
-                                              "log_content_policy"
+                                              "log_content_policy",
+                                              "log_archive"
                                             ]
                                           }
                                         },
@@ -274204,6 +274892,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -274227,7 +274918,8 @@
                                               "encrypted_chat",
                                               "locked_chat",
                                               "incognito",
-                                              "log_content_policy"
+                                              "log_content_policy",
+                                              "log_archive"
                                             ]
                                           }
                                         },
@@ -274881,6 +275573,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -274904,7 +275599,8 @@
                                               "encrypted_chat",
                                               "locked_chat",
                                               "incognito",
-                                              "log_content_policy"
+                                              "log_content_policy",
+                                              "log_archive"
                                             ]
                                           }
                                         },
@@ -275558,6 +276254,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -275581,7 +276280,8 @@
                                               "encrypted_chat",
                                               "locked_chat",
                                               "incognito",
-                                              "log_content_policy"
+                                              "log_content_policy",
+                                              "log_archive"
                                             ]
                                           }
                                         },
@@ -276235,6 +276935,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -276258,7 +276961,8 @@
                                               "encrypted_chat",
                                               "locked_chat",
                                               "incognito",
-                                              "log_content_policy"
+                                              "log_content_policy",
+                                              "log_archive"
                                             ]
                                           }
                                         },
@@ -276912,6 +277616,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -276935,7 +277642,8 @@
                                               "encrypted_chat",
                                               "locked_chat",
                                               "incognito",
-                                              "log_content_policy"
+                                              "log_content_policy",
+                                              "log_archive"
                                             ]
                                           }
                                         },
@@ -277589,6 +278297,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -277612,7 +278323,8 @@
                                               "encrypted_chat",
                                               "locked_chat",
                                               "incognito",
-                                              "log_content_policy"
+                                              "log_content_policy",
+                                              "log_archive"
                                             ]
                                           }
                                         },
@@ -278266,6 +278978,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -278289,7 +279004,8 @@
                                               "encrypted_chat",
                                               "locked_chat",
                                               "incognito",
-                                              "log_content_policy"
+                                              "log_content_policy",
+                                              "log_archive"
                                             ]
                                           }
                                         },
@@ -278943,6 +279659,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -278966,7 +279685,8 @@
                                               "encrypted_chat",
                                               "locked_chat",
                                               "incognito",
-                                              "log_content_policy"
+                                              "log_content_policy",
+                                              "log_archive"
                                             ]
                                           }
                                         },
@@ -283535,6 +284255,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -283558,7 +284281,8 @@
                                               "encrypted_chat",
                                               "locked_chat",
                                               "incognito",
-                                              "log_content_policy"
+                                              "log_content_policy",
+                                              "log_archive"
                                             ]
                                           }
                                         },
@@ -288127,6 +288851,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -288150,7 +288877,8 @@
                                               "encrypted_chat",
                                               "locked_chat",
                                               "incognito",
-                                              "log_content_policy"
+                                              "log_content_policy",
+                                              "log_archive"
                                             ]
                                           }
                                         },
@@ -292714,6 +293442,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -292737,7 +293468,8 @@
                                               "encrypted_chat",
                                               "locked_chat",
                                               "incognito",
-                                              "log_content_policy"
+                                              "log_content_policy",
+                                              "log_archive"
                                             ]
                                           }
                                         },
@@ -297306,6 +298038,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -297329,7 +298064,8 @@
                                               "encrypted_chat",
                                               "locked_chat",
                                               "incognito",
-                                              "log_content_policy"
+                                              "log_content_policy",
+                                              "log_archive"
                                             ]
                                           }
                                         },
@@ -297983,6 +298719,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -298006,7 +298745,8 @@
                                               "encrypted_chat",
                                               "locked_chat",
                                               "incognito",
-                                              "log_content_policy"
+                                              "log_content_policy",
+                                              "log_archive"
                                             ]
                                           }
                                         },
@@ -298895,6 +299635,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -298918,7 +299661,8 @@
                                               "encrypted_chat",
                                               "locked_chat",
                                               "incognito",
-                                              "log_content_policy"
+                                              "log_content_policy",
+                                              "log_archive"
                                             ]
                                           }
                                         },
@@ -303497,6 +304241,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -303520,7 +304267,8 @@
                                               "encrypted_chat",
                                               "locked_chat",
                                               "incognito",
-                                              "log_content_policy"
+                                              "log_content_policy",
+                                              "log_archive"
                                             ]
                                           }
                                         },
@@ -304378,6 +305126,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -304401,7 +305152,8 @@
                                               "encrypted_chat",
                                               "locked_chat",
                                               "incognito",
-                                              "log_content_policy"
+                                              "log_content_policy",
+                                              "log_archive"
                                             ]
                                           }
                                         },
@@ -305259,6 +306011,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -305282,7 +306037,8 @@
                                               "encrypted_chat",
                                               "locked_chat",
                                               "incognito",
-                                              "log_content_policy"
+                                              "log_content_policy",
+                                              "log_archive"
                                             ]
                                           }
                                         },
@@ -306190,6 +306946,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -306213,7 +306972,8 @@
                                               "encrypted_chat",
                                               "locked_chat",
                                               "incognito",
-                                              "log_content_policy"
+                                              "log_content_policy",
+                                              "log_archive"
                                             ]
                                           }
                                         },
@@ -307290,6 +308050,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -307313,7 +308076,8 @@
                                               "encrypted_chat",
                                               "locked_chat",
                                               "incognito",
-                                              "log_content_policy"
+                                              "log_content_policy",
+                                              "log_archive"
                                             ]
                                           }
                                         },
@@ -308389,6 +309153,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -308412,7 +309179,8 @@
                                               "encrypted_chat",
                                               "locked_chat",
                                               "incognito",
-                                              "log_content_policy"
+                                              "log_content_policy",
+                                              "log_archive"
                                             ]
                                           }
                                         },
@@ -309479,6 +310247,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -309502,7 +310273,8 @@
                                               "encrypted_chat",
                                               "locked_chat",
                                               "incognito",
-                                              "log_content_policy"
+                                              "log_content_policy",
+                                              "log_archive"
                                             ]
                                           }
                                         },
@@ -310156,6 +310928,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -310179,7 +310954,8 @@
                                               "encrypted_chat",
                                               "locked_chat",
                                               "incognito",
-                                              "log_content_policy"
+                                              "log_content_policy",
+                                              "log_archive"
                                             ]
                                           }
                                         },
@@ -310937,6 +311713,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -310960,7 +311739,8 @@
                                               "encrypted_chat",
                                               "locked_chat",
                                               "incognito",
-                                              "log_content_policy"
+                                              "log_content_policy",
+                                              "log_archive"
                                             ]
                                           }
                                         },
@@ -311697,6 +312477,9 @@
                                   {
                                     "anyOf": [
                                       {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
                                         "$ref": "#/components/schemas/LogContentNotStored"
                                       },
                                       {
@@ -311720,7 +312503,8 @@
                                               "encrypted_chat",
                                               "locked_chat",
                                               "incognito",
-                                              "log_content_policy"
+                                              "log_content_policy",
+                                              "log_archive"
                                             ]
                                           }
                                         },
@@ -316573,6 +317357,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -316596,7 +317383,8 @@
                                         "encrypted_chat",
                                         "locked_chat",
                                         "incognito",
-                                        "log_content_policy"
+                                        "log_content_policy",
+                                        "log_archive"
                                       ]
                                     }
                                   },
@@ -317854,6 +318642,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -317877,7 +318668,8 @@
                                         "encrypted_chat",
                                         "locked_chat",
                                         "incognito",
-                                        "log_content_policy"
+                                        "log_content_policy",
+                                        "log_archive"
                                       ]
                                     }
                                   },
@@ -318662,6 +319454,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -318685,7 +319480,8 @@
                                         "encrypted_chat",
                                         "locked_chat",
                                         "incognito",
-                                        "log_content_policy"
+                                        "log_content_policy",
+                                        "log_archive"
                                       ]
                                     }
                                   },
@@ -319459,6 +320255,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -319482,7 +320281,8 @@
                                         "encrypted_chat",
                                         "locked_chat",
                                         "incognito",
-                                        "log_content_policy"
+                                        "log_content_policy",
+                                        "log_archive"
                                       ]
                                     }
                                   },
@@ -320256,6 +321056,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -320279,7 +321082,8 @@
                                         "encrypted_chat",
                                         "locked_chat",
                                         "incognito",
-                                        "log_content_policy"
+                                        "log_content_policy",
+                                        "log_archive"
                                       ]
                                     }
                                   },
@@ -321053,6 +321857,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -321076,7 +321883,8 @@
                                         "encrypted_chat",
                                         "locked_chat",
                                         "incognito",
-                                        "log_content_policy"
+                                        "log_content_policy",
+                                        "log_archive"
                                       ]
                                     }
                                   },
@@ -321733,6 +322541,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -321756,7 +322567,8 @@
                                         "encrypted_chat",
                                         "locked_chat",
                                         "incognito",
-                                        "log_content_policy"
+                                        "log_content_policy",
+                                        "log_archive"
                                       ]
                                     }
                                   },
@@ -322410,6 +323222,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -322433,7 +323248,8 @@
                                         "encrypted_chat",
                                         "locked_chat",
                                         "incognito",
-                                        "log_content_policy"
+                                        "log_content_policy",
+                                        "log_archive"
                                       ]
                                     }
                                   },
@@ -325308,6 +326124,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -325331,7 +326150,8 @@
                                         "encrypted_chat",
                                         "locked_chat",
                                         "incognito",
-                                        "log_content_policy"
+                                        "log_content_policy",
+                                        "log_archive"
                                       ]
                                     }
                                   },
@@ -328775,6 +329595,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -328798,7 +329621,8 @@
                                         "encrypted_chat",
                                         "locked_chat",
                                         "incognito",
-                                        "log_content_policy"
+                                        "log_content_policy",
+                                        "log_archive"
                                       ]
                                     }
                                   },
@@ -329452,6 +330276,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -329475,7 +330302,8 @@
                                         "encrypted_chat",
                                         "locked_chat",
                                         "incognito",
-                                        "log_content_policy"
+                                        "log_content_policy",
+                                        "log_archive"
                                       ]
                                     }
                                   },
@@ -330129,6 +330957,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -330152,7 +330983,8 @@
                                         "encrypted_chat",
                                         "locked_chat",
                                         "incognito",
-                                        "log_content_policy"
+                                        "log_content_policy",
+                                        "log_archive"
                                       ]
                                     }
                                   },
@@ -330806,6 +331638,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -330829,7 +331664,8 @@
                                         "encrypted_chat",
                                         "locked_chat",
                                         "incognito",
-                                        "log_content_policy"
+                                        "log_content_policy",
+                                        "log_archive"
                                       ]
                                     }
                                   },
@@ -331483,6 +332319,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -331506,7 +332345,8 @@
                                         "encrypted_chat",
                                         "locked_chat",
                                         "incognito",
-                                        "log_content_policy"
+                                        "log_content_policy",
+                                        "log_archive"
                                       ]
                                     }
                                   },
@@ -332160,6 +333000,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -332183,7 +333026,8 @@
                                         "encrypted_chat",
                                         "locked_chat",
                                         "incognito",
-                                        "log_content_policy"
+                                        "log_content_policy",
+                                        "log_archive"
                                       ]
                                     }
                                   },
@@ -332837,6 +333681,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -332860,7 +333707,8 @@
                                         "encrypted_chat",
                                         "locked_chat",
                                         "incognito",
-                                        "log_content_policy"
+                                        "log_content_policy",
+                                        "log_archive"
                                       ]
                                     }
                                   },
@@ -333514,6 +334362,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -333537,7 +334388,8 @@
                                         "encrypted_chat",
                                         "locked_chat",
                                         "incognito",
-                                        "log_content_policy"
+                                        "log_content_policy",
+                                        "log_archive"
                                       ]
                                     }
                                   },
@@ -334191,6 +335043,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -334214,7 +335069,8 @@
                                         "encrypted_chat",
                                         "locked_chat",
                                         "incognito",
-                                        "log_content_policy"
+                                        "log_content_policy",
+                                        "log_archive"
                                       ]
                                     }
                                   },
@@ -334868,6 +335724,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -334891,7 +335750,8 @@
                                         "encrypted_chat",
                                         "locked_chat",
                                         "incognito",
-                                        "log_content_policy"
+                                        "log_content_policy",
+                                        "log_archive"
                                       ]
                                     }
                                   },
@@ -335545,6 +336405,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -335568,7 +336431,8 @@
                                         "encrypted_chat",
                                         "locked_chat",
                                         "incognito",
-                                        "log_content_policy"
+                                        "log_content_policy",
+                                        "log_archive"
                                       ]
                                     }
                                   },
@@ -336222,6 +337086,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -336245,7 +337112,8 @@
                                         "encrypted_chat",
                                         "locked_chat",
                                         "incognito",
-                                        "log_content_policy"
+                                        "log_content_policy",
+                                        "log_archive"
                                       ]
                                     }
                                   },
@@ -336899,6 +337767,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -336922,7 +337793,8 @@
                                         "encrypted_chat",
                                         "locked_chat",
                                         "incognito",
-                                        "log_content_policy"
+                                        "log_content_policy",
+                                        "log_archive"
                                       ]
                                     }
                                   },
@@ -341491,6 +342363,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -341514,7 +342389,8 @@
                                         "encrypted_chat",
                                         "locked_chat",
                                         "incognito",
-                                        "log_content_policy"
+                                        "log_content_policy",
+                                        "log_archive"
                                       ]
                                     }
                                   },
@@ -346083,6 +346959,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -346106,7 +346985,8 @@
                                         "encrypted_chat",
                                         "locked_chat",
                                         "incognito",
-                                        "log_content_policy"
+                                        "log_content_policy",
+                                        "log_archive"
                                       ]
                                     }
                                   },
@@ -350670,6 +351550,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -350693,7 +351576,8 @@
                                         "encrypted_chat",
                                         "locked_chat",
                                         "incognito",
-                                        "log_content_policy"
+                                        "log_content_policy",
+                                        "log_archive"
                                       ]
                                     }
                                   },
@@ -355262,6 +356146,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -355285,7 +356172,8 @@
                                         "encrypted_chat",
                                         "locked_chat",
                                         "incognito",
-                                        "log_content_policy"
+                                        "log_content_policy",
+                                        "log_archive"
                                       ]
                                     }
                                   },
@@ -355939,6 +356827,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -355962,7 +356853,8 @@
                                         "encrypted_chat",
                                         "locked_chat",
                                         "incognito",
-                                        "log_content_policy"
+                                        "log_content_policy",
+                                        "log_archive"
                                       ]
                                     }
                                   },
@@ -356851,6 +357743,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -356874,7 +357769,8 @@
                                         "encrypted_chat",
                                         "locked_chat",
                                         "incognito",
-                                        "log_content_policy"
+                                        "log_content_policy",
+                                        "log_archive"
                                       ]
                                     }
                                   },
@@ -361453,6 +362349,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -361476,7 +362375,8 @@
                                         "encrypted_chat",
                                         "locked_chat",
                                         "incognito",
-                                        "log_content_policy"
+                                        "log_content_policy",
+                                        "log_archive"
                                       ]
                                     }
                                   },
@@ -362334,6 +363234,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -362357,7 +363260,8 @@
                                         "encrypted_chat",
                                         "locked_chat",
                                         "incognito",
-                                        "log_content_policy"
+                                        "log_content_policy",
+                                        "log_archive"
                                       ]
                                     }
                                   },
@@ -363215,6 +364119,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -363238,7 +364145,8 @@
                                         "encrypted_chat",
                                         "locked_chat",
                                         "incognito",
-                                        "log_content_policy"
+                                        "log_content_policy",
+                                        "log_archive"
                                       ]
                                     }
                                   },
@@ -364146,6 +365054,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -364169,7 +365080,8 @@
                                         "encrypted_chat",
                                         "locked_chat",
                                         "incognito",
-                                        "log_content_policy"
+                                        "log_content_policy",
+                                        "log_archive"
                                       ]
                                     }
                                   },
@@ -365246,6 +366158,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -365269,7 +366184,8 @@
                                         "encrypted_chat",
                                         "locked_chat",
                                         "incognito",
-                                        "log_content_policy"
+                                        "log_content_policy",
+                                        "log_archive"
                                       ]
                                     }
                                   },
@@ -366345,6 +367261,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -366368,7 +367287,8 @@
                                         "encrypted_chat",
                                         "locked_chat",
                                         "incognito",
-                                        "log_content_policy"
+                                        "log_content_policy",
+                                        "log_archive"
                                       ]
                                     }
                                   },
@@ -367435,6 +368355,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -367458,7 +368381,8 @@
                                         "encrypted_chat",
                                         "locked_chat",
                                         "incognito",
-                                        "log_content_policy"
+                                        "log_content_policy",
+                                        "log_archive"
                                       ]
                                     }
                                   },
@@ -368112,6 +369036,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -368135,7 +369062,8 @@
                                         "encrypted_chat",
                                         "locked_chat",
                                         "incognito",
-                                        "log_content_policy"
+                                        "log_content_policy",
+                                        "log_archive"
                                       ]
                                     }
                                   },
@@ -368893,6 +369821,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -368916,7 +369847,8 @@
                                         "encrypted_chat",
                                         "locked_chat",
                                         "incognito",
-                                        "log_content_policy"
+                                        "log_content_policy",
+                                        "log_archive"
                                       ]
                                     }
                                   },
@@ -369653,6 +370585,9 @@
                             {
                               "anyOf": [
                                 {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
                                   "$ref": "#/components/schemas/LogContentNotStored"
                                 },
                                 {
@@ -369676,7 +370611,8 @@
                                         "encrypted_chat",
                                         "locked_chat",
                                         "incognito",
-                                        "log_content_policy"
+                                        "log_content_policy",
+                                        "log_archive"
                                       ]
                                     }
                                   },
@@ -449057,7 +449993,8 @@
                                           "encrypted_chat",
                                           "locked_chat",
                                           "incognito",
-                                          "log_content_policy"
+                                          "log_content_policy",
+                                          "log_archive"
                                         ]
                                       }
                                     },
@@ -449574,7 +450511,8 @@
                                     "encrypted_chat",
                                     "locked_chat",
                                     "incognito",
-                                    "log_content_policy"
+                                    "log_content_policy",
+                                    "log_archive"
                                   ]
                                 }
                               },
@@ -622301,6 +623239,544 @@
           "kind": "static",
           "permissions": [
             "identityProvider:delete"
+          ]
+        }
+      }
+    },
+    "/api/organization/log-archive": {
+      "get": {
+        "operationId": "getLogArchive",
+        "tags": [
+          "Log Archive"
+        ],
+        "description": "Get the log archive: the blob provider old log content moves to, the deployment's archive age, and the last run.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`organizationSettings:read`](/docs/reference/permissions#organizationSettings:read): View every organization settings page, including messaging channels",
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogArchiveStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_validation_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authentication_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authorization_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_not_found_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_conflict_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_internal_server_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "x-required-permissions": {
+          "kind": "static",
+          "permissions": [
+            "organizationSettings:read"
+          ]
+        }
+      },
+      "patch": {
+        "operationId": "updateLogArchive",
+        "tags": [
+          "Log Archive"
+        ],
+        "description": "Pick the blob provider the content of old LLM and MCP logs moves to, or null to stop archiving. Enterprise feature.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update): Change organization settings, messaging channels, and site notifications",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "blobProviderId": {
+                    "nullable": true,
+                    "description": "The blob provider old log content moves to. Null stops archiving; content already archived stays readable.",
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  }
+                },
+                "required": [
+                  "blobProviderId"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogArchiveStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_validation_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authentication_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authorization_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_not_found_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_conflict_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_internal_server_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "x-required-permissions": {
+          "kind": "static",
+          "permissions": [
+            "organizationSettings:update"
           ]
         }
       }

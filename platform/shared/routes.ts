@@ -851,6 +851,10 @@ export const RouteId = {
   DeleteBlobProvider: "deleteBlobProvider",
   TestBlobProvider: "testBlobProvider",
 
+  // Log archive (old LLM and MCP log content moved to a blob provider)
+  GetLogArchive: "getLogArchive",
+  UpdateLogArchive: "updateLogArchive",
+
   // Scheduled cost exports to blob providers
   ListCostExports: "listCostExports",
   CreateCostExport: "createCostExport",

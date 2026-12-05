@@ -137,6 +137,14 @@ class CachePolicyTests(unittest.TestCase):
                 self.assertIs(bool(evaluate(runs, {"steps": steps})), not cached)
                 self.assertEqual(evaluate(setup_builder, {"steps": steps}), "true" if cached else "false")
                 self.assertEqual(bool(evaluate(cache_to, {"steps": steps})), cached)
+        # The image build after the dependency build still reads the registry caches.
+        self.assertIn('          import-cache-on-reused-builder: "true"\n', slim)
+        action = (ROOT / ".github/actions/build-docker-image/action.yml").read_text()
+        reuse = re.search(r"^        REUSE_BUILDER: \$\{\{ (.*) \}\}$", action, re.M).group(1)
+        for setup, imports, skipped in (("true", "false", False), ("false", "false", True), ("false", "true", False)):
+            with self.subTest(setup=setup, imports=imports):
+                self.assertIs(evaluate(reuse, {"inputs": {"setup-builder": setup,
+                                                          "import-cache-on-reused-builder": imports}}), skipped)
 
     def test_reused_builder_skips_the_registry_cache_import(self):
         action = (ROOT / ".github/actions/build-docker-image/action.yml").read_text()

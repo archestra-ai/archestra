@@ -399,8 +399,11 @@ jobs:
             type=registry,ref=${{ steps.build-cache.outputs.backend == 'artifact-registry' && 'us-docker.pkg.dev/friendly-path-465518-r6/ci-build-cache-trusted' || env.PLATFORM_IMAGE_REGISTRY }}/${{ env.PLATFORM_IMAGE_NAME }}:buildcache-amd64
             ${{ steps.deps-cache.outputs.cache-from }}
           # After the dependency build above, this build continues on its
-          # builder, which already holds every imported layer.
+          # builder. It imports the caches again: layers that build only
+          # matched in a registry were never pulled, and without the import
+          # this build compiled them (measured: rust-deps, 342 s).
           setup-builder: ${{ steps.deps-cache.outputs.cache-to != '' && 'false' || 'true' }}
+          import-cache-on-reused-builder: "true"
           # Exact input-hash tags handle whole-image reuse; publisher mode=max caches
           # supply intermediate layers, so E2E only needs to export final layers.
           # A release line exports its intermediate layers too (see "Resolve

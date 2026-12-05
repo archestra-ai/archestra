@@ -62,6 +62,11 @@ on:
         required: false
         type: string
         default: "[]"
+      reuse_agent_target:
+        description: "Agent catalog only: when reuse_paths changed, still reuse the image if .github/scripts/agent-image-inputs.py finds the change does not reach this target"
+        required: false
+        type: boolean
+        default: false
       amd64_only:
         description: "Build only linux/amd64 and skip the arm64 matrix leg. Use for amd64-only deploy targets (e.g. the staging cluster). Release/Docker Hub builds leave this false to stay multi-arch."
         required: false
@@ -113,11 +118,13 @@ jobs:
     outputs:
       reused: ${{ steps.reuse.outputs.reused }}
     steps:
-      - name: Checkout image source and previous commit
+      # The previous commits too: when the pushed-over commit has no image,
+      # the reuse script compares with the newest of them that has one.
+      - name: Checkout image source and previous commits
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 21
           ref: ${{ inputs.checkout_ref != '' && inputs.checkout_ref || github.sha }}
 
       - name: Log in to GHCR
@@ -136,6 +143,8 @@ jobs:
           SOURCE_VERSION: ${{ inputs.reuse_from_version }}
           VERSION: ${{ inputs.version }}
           REUSE_PATHS: ${{ inputs.reuse_paths }}
+          REUSE_TARGET: ${{ inputs.reuse_agent_target && inputs.target || '' }}
+          SEARCH_DEPTH: 20
           GH_TOKEN: ${{ github.token }}
           MAX_AGE_DAYS: 7
         run: bash .github/scripts/reuse-unchanged-image.sh

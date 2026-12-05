@@ -2467,6 +2467,7 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
 
       const outcome = await runBulk({
         ids: body.ids,
+        uuidIds: true,
         logLabel: "agents bulk delete",
         notFoundMessage: "Agent not found",
         unexpectedMessage: "Could not delete this agent",

@@ -192,6 +192,29 @@ describe("log archive", () => {
       });
     });
 
+    test("one run keeps taking batches until it has caught up", async ({
+      makeOrganization,
+      makeAgent,
+      makeInteraction,
+    }) => {
+      const org = await makeOrganization();
+      const agent = await makeAgent({ organizationId: org.id });
+      const rows = [
+        await makeInteraction(agent.id, { createdAt: OLD() }),
+        await makeInteraction(agent.id, { createdAt: OLD() }),
+        await makeInteraction(agent.id, { createdAt: OLD() }),
+      ];
+      await useArchive(org.id);
+
+      await runLogArchive({ batchSize: 1 });
+
+      for (const row of rows) {
+        expect(isLogArchived((await rawInteraction(row.id)).request)).toBe(
+          true,
+        );
+      }
+    });
+
     test("never touches another organization's rows", async ({
       makeOrganization,
       makeAgent,
@@ -341,6 +364,53 @@ describe("log archive", () => {
       }
     });
 
+    test("a child written against a parent the archive cleared meanwhile still reads in full", async ({
+      makeOrganization,
+      makeAgent,
+    }) => {
+      const org = await makeOrganization();
+      const agent = await makeAgent({ organizationId: org.id });
+      const msgs1 = [user("one"), assistant("a1"), user("two")];
+      const msgs2 = [...msgs1, assistant("a2"), user("three")];
+      const sessionId = crypto.randomUUID();
+      const r1 = await createInSession({
+        profileId: agent.id,
+        sessionId,
+        messages: msgs1,
+        createdAt: OLD(),
+      });
+      await useArchive(org.id);
+      // A resumed session picks the old tip as its parent and encodes only
+      // what is new since it...
+      const encoded = await InteractionDeltaManager.encodeOnWrite({
+        profileId: agent.id,
+        sessionId,
+        sessionSource: CLAUDE_METADATA_SESSION_SOURCE,
+        type: "anthropic:messages",
+        request: {
+          model: "claude-test",
+          max_tokens: 1024,
+          messages: msgs2,
+        } as unknown as InsertInteraction["request"],
+        response: RESPONSE as unknown as InsertInteraction["response"],
+      });
+      expect(encoded.values.parentId).toBe(r1.id);
+      // ...while the archive clears that tip, which has no child yet...
+      await runLogArchive();
+      expect(isLogArchived((await rawInteraction(r1.id)).request)).toBe(true);
+      // ...and the child lands after.
+      const [r2] = await db
+        .insert(schema.interactionsTable)
+        .values(encoded.values)
+        .returning({ id: schema.interactionsTable.id });
+
+      InteractionDeltaManager.reset();
+      const read = await InteractionModel.findById(r2.id);
+      expect(
+        (read?.request as { messages: unknown[] } | undefined)?.messages,
+      ).toEqual(msgs2);
+    });
+
     test("fills a missing session preview before archiving, instead of passing the row", async ({
       makeOrganization,
       makeAgent,
@@ -379,6 +449,7 @@ describe("log archive", () => {
       const org = await makeOrganization();
       const agent = await makeAgent({ organizationId: org.id });
       const row = await makeInteraction(agent.id, { createdAt: OLD() });
+      const blobProviderId = await useArchive(org.id);
       const read = await LogArchiveModel.findInteraction({
         organizationId: org.id,
         id: row.id,
@@ -396,6 +467,40 @@ describe("log archive", () => {
         xmin: read.xmin,
         request: { __redacted: "log_archive" },
         response: { __redacted: "log_archive" },
+        writtenTo: { organizationId: org.id, blobProviderId },
+      });
+
+      expect(cleared).toBe(false);
+      expect(isLogArchived((await rawInteraction(row.id)).request)).toBe(false);
+    });
+
+    test("does not clear a row once the archive moved to another provider", async ({
+      makeOrganization,
+      makeAgent,
+      makeInteraction,
+    }) => {
+      const org = await makeOrganization();
+      const agent = await makeAgent({ organizationId: org.id });
+      const row = await makeInteraction(agent.id, { createdAt: OLD() });
+      const first = await useArchive(org.id);
+      const read = await LogArchiveModel.findInteraction({
+        organizationId: org.id,
+        id: row.id,
+        afterDays: 35,
+      });
+      if (!read) throw new Error("row not found");
+      // A provider delete moved the archive while this run was writing.
+      await logArchiveService.update({
+        organizationId: org.id,
+        blobProviderId: await makeProvider(org.id),
+      });
+
+      const cleared = await LogArchiveModel.clearInteraction({
+        id: row.id,
+        xmin: read.xmin,
+        request: { __redacted: "log_archive" },
+        response: { __redacted: "log_archive" },
+        writtenTo: { organizationId: org.id, blobProviderId: first },
       });
 
       expect(cleared).toBe(false);
@@ -531,6 +636,39 @@ describe("log archive", () => {
   });
 
   describe("mcp tool calls", () => {
+    test("a marker a caller wrote into tool arguments never reaches another organization's provider", async ({
+      makeOrganization,
+      makeAgent,
+    }) => {
+      const victim = await makeOrganization();
+      const victimProvider = await useArchive(victim.id);
+      const attacker = await makeOrganization();
+      const agent = await makeAgent({ organizationId: attacker.id });
+      // Arguments are whatever the MCP client sent.
+      const forged = {
+        __redacted: "log_archive",
+        __archive: {
+          organizationId: victim.id,
+          blobProviderId: victimProvider,
+          key: "log-archive/llm/2026/01/01/secret.json.gz",
+        },
+      };
+      const call = await McpToolCallModel.create({
+        agentId: agent.id,
+        mcpServerName: "github",
+        method: "tools/call",
+        toolCall: { id: "call-1", name: "github__get", arguments: forged },
+        toolResult: { content: [{ type: "text", text: "ok" }] },
+      });
+      const send = vi.spyOn(S3Client.prototype, "send");
+      send.mockClear();
+
+      const read = await McpToolCallModel.findById(call.id);
+
+      expect(read?.toolCall).toMatchObject({ arguments: forged });
+      expect(send).not.toHaveBeenCalled();
+    });
+
     test("moves arguments and result, keeping the tool name and outcome", async ({
       makeOrganization,
       makeAgent,

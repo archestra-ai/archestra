@@ -1,11 +1,16 @@
 import { createHash } from "node:crypto";
 import { getHeapStatistics } from "node:v8";
-import { isClaudeSessionSource, TimeInMs } from "@archestra/shared";
+import {
+  isClaudeSessionSource,
+  isLogArchived,
+  TimeInMs,
+} from "@archestra/shared";
 import { and, desc, eq, lt, sql } from "drizzle-orm";
 import { LRUCacheManager } from "@/cache-manager";
 import { readInteractionRow } from "@/content-encryption/audit-rows";
 import db, { schema } from "@/database";
 import type { InsertInteraction } from "@/types";
+import { port } from "./ports";
 
 /**
  * Delta-encoding for Claude Code / Claude Desktop LLM-proxy interactions.
@@ -675,6 +680,18 @@ class InteractionDeltaManager {
         processedRequest: row.processed_request,
       });
     }
+    // The log archive stores each row's full request, so an archived
+    // ancestor is loaded back and folds as a head (its thread_id was cleared
+    // with it). A child normally outlives none of its ancestors' archiving,
+    // but one written against a parent the archive cleared a moment later
+    // (a resumed old session) still reads back whole.
+    const archived = [...map.values()].filter((row) =>
+      isLogArchived(row.request),
+    );
+    if (archived.length > 0) {
+      const archive = await port("archivedLogContent");
+      await archive.loadArchivedInteractionContent(archived);
+    }
     return map;
   }
 
@@ -700,7 +717,8 @@ class InteractionDeltaManager {
     let cursor: ChainRow | undefined = target;
     while (cursor) {
       chain.push(cursor);
-      if (cursor.parentId === null) break;
+      // An ancestor without a thread holds its whole request: an archived one.
+      if (cursor.parentId === null || cursor.threadId === null) break;
       cursor = map.get(cursor.parentId);
     }
     chain.reverse();

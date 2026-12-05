@@ -9,6 +9,26 @@ import {
   mcpToolCallBelongsToOrganization,
 } from "./log-organization";
 
+/** The organization and blob provider an archived object was written to. */
+export type LogArchiveWrittenTo = {
+  organizationId: string;
+  blobProviderId: string;
+};
+
+/**
+ * The organization still archives to the provider the object was written
+ * to. A delete that moved the archive elsewhere mid-run would otherwise
+ * leave the row pointing at a provider about to be deleted.
+ */
+function stillArchivingTo(writtenTo: LogArchiveWrittenTo): SQL {
+  const a = schema.logArchiveTable;
+  return sql`EXISTS (
+    SELECT 1 FROM ${a}
+    WHERE ${a.organizationId} = ${writtenTo.organizationId}
+      AND ${a.blobProviderId} = ${writtenTo.blobProviderId}::uuid
+  )`;
+}
+
 /** A keyset position: the row's created_at as text (no time zone) and id. */
 export type LogArchiveCursor = { createdAt: string; id: string };
 
@@ -191,6 +211,34 @@ class LogArchiveModel {
     );
   }
 
+  /**
+   * Whether a log row belongs to this organization. An archive pointer sits
+   * in content a client can write (a tool call's arguments), so the read
+   * path checks it names the row's own organization before it touches any
+   * blob provider.
+   */
+  static async rowBelongsToOrganization(params: {
+    kind: "interaction" | "mcp_tool_call";
+    id: string;
+    organizationId: string;
+  }): Promise<boolean> {
+    const [table, belongs] =
+      params.kind === "interaction"
+        ? [
+            schema.interactionsTable,
+            interactionBelongsToOrganization(params.organizationId),
+          ]
+        : [
+            schema.mcpToolCallsTable,
+            mcpToolCallBelongsToOrganization(params.organizationId),
+          ];
+    const { rows } = await db.execute(sql`
+      SELECT 1 FROM ${table}
+      WHERE ${table.id} = ${params.id}::uuid AND ${belongs}
+    `);
+    return rows.length === 1;
+  }
+
   // === interactions ===
 
   /**
@@ -289,6 +337,7 @@ class LogArchiveModel {
     xmin: string;
     request: unknown;
     response: unknown;
+    writtenTo: LogArchiveWrittenTo;
   }): Promise<boolean> {
     const t = schema.interactionsTable;
     const { rows } = await db.execute(sql`
@@ -300,6 +349,7 @@ class LogArchiveModel {
       WHERE ${t.id} = ${params.id}::uuid
         AND xmin::text = ${params.xmin}
         AND NOT ${liveChildExists(sql`${params.id}::uuid`)}
+        AND ${stillArchivingTo(params.writtenTo)}
       RETURNING ${t.id}
     `);
     return rows.length === 1;
@@ -380,6 +430,7 @@ class LogArchiveModel {
     toolResult: unknown;
     toolName: string | null;
     isError: boolean | null;
+    writtenTo: LogArchiveWrittenTo;
   }): Promise<boolean> {
     const t = schema.mcpToolCallsTable;
     const { rows } = await db.execute(sql`
@@ -390,6 +441,7 @@ class LogArchiveModel {
           is_error = COALESCE(${t.isError}, ${params.isError})
       WHERE ${t.id} = ${params.id}::uuid
         AND xmin::text = ${params.xmin}
+        AND ${stillArchivingTo(params.writtenTo)}
       RETURNING ${t.id}
     `);
     return rows.length === 1;

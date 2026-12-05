@@ -51,6 +51,8 @@ import { encodeArchivedObject, logArchiveObjectKey } from "./content.ee";
 const LOG_ARCHIVE_BATCH_SIZE = 1000;
 /** Uploads in flight at once. */
 const CONCURRENCY = 8;
+/** How long one run keeps taking batches of a table before it stops. */
+const TABLE_TIME_PER_RUN_MS = 2 * 60 * 1000;
 /** Reads of a row that keeps changing under the archive before it is left. */
 const CLEAR_ATTEMPTS = 3;
 
@@ -180,9 +182,12 @@ async function archiveOrganization(
 }
 
 /**
- * Archive one batch of a table, a few rows at a time. The cursor moves past a
- * group of rows only when every row in it was handled, so a provider failure
- * stops the run and the next run retries from the failed group.
+ * Archive a table batch by batch, a few rows at a time, until it has caught
+ * up or the run's time for this table is spent: one batch per run would cap
+ * what an organization can archive per day, and a busy one would never catch
+ * up. The cursor moves past a group of rows only when every row in it was
+ * handled, so a provider failure stops the run and the next run retries from
+ * the failed group.
  */
 async function archiveTable(params: {
   context: ArchiveContext;
@@ -192,30 +197,37 @@ async function archiveTable(params: {
   candidates: (after: LogArchiveCursor | null) => Promise<LogArchiveCursor[]>;
   archive: (id: string) => Promise<number>;
 }): Promise<{ archived: number; failure: string | null }> {
-  const rows = await params.candidates(params.after);
+  const deadline = Date.now() + TABLE_TIME_PER_RUN_MS;
+  let after = params.after;
   let archived = 0;
-  for (let start = 0; start < rows.length; start += CONCURRENCY) {
-    const group = rows.slice(start, start + CONCURRENCY);
-    const results = await Promise.allSettled(
-      group.map((row) => params.archive(row.id)),
-    );
-    for (const result of results) {
-      if (result.status === "fulfilled") archived += result.value;
+  for (;;) {
+    const rows = await params.candidates(after);
+    for (let start = 0; start < rows.length; start += CONCURRENCY) {
+      const group = rows.slice(start, start + CONCURRENCY);
+      const results = await Promise.allSettled(
+        group.map((row) => params.archive(row.id)),
+      );
+      for (const result of results) {
+        if (result.status === "fulfilled") archived += result.value;
+      }
+      const failed = results.find((result) => result.status === "rejected");
+      if (failed) {
+        return {
+          archived,
+          failure: params.context.provider.describeError(failed.reason),
+        };
+      }
+      after = group[group.length - 1];
+      await LogArchiveModel.saveCursor({
+        organizationId: params.context.organizationId,
+        table: params.table,
+        cursor: after,
+      });
     }
-    const failed = results.find((result) => result.status === "rejected");
-    if (failed) {
-      return {
-        archived,
-        failure: params.context.provider.describeError(failed.reason),
-      };
+    if (rows.length < params.batchSize || Date.now() >= deadline) {
+      return { archived, failure: null };
     }
-    await LogArchiveModel.saveCursor({
-      organizationId: params.context.organizationId,
-      table: params.table,
-      cursor: group[group.length - 1],
-    });
   }
-  return { archived, failure: null };
 }
 
 /**
@@ -351,6 +363,7 @@ async function archiveInteraction(
     xmin: row.xmin,
     request: markers.request,
     response: markers.response,
+    writtenTo: context,
   });
   return cleared ? "archived" : "changed";
 }
@@ -439,6 +452,7 @@ async function archiveMcpToolCallOnce(
     toolResult: markers.toolResult,
     toolName: toolCall?.name ?? null,
     isError: outcome?.isError ?? null,
+    writtenTo: context,
   });
   return cleared ? "archived" : "changed";
 }

@@ -9,6 +9,8 @@ import {
   decryptInteractionRow,
   decryptMcpToolCallRow,
 } from "@/content-encryption/rows.ee";
+import logger from "@/logging";
+import LogArchiveModel from "@/models/log-archive.ee";
 import { blobProviderService } from "@/services/blob-provider";
 import { ApiError } from "@/types";
 import { decodeArchivedObject, type LogArchiveKind } from "./content.ee";
@@ -46,6 +48,7 @@ export async function loadArchivedInteractionContent(
       id: row.id,
       pointer,
     });
+    if (!object) return;
     if ("unavailable" in object) {
       row.request = markUnavailable(row.request, object.unavailable);
       if ("response" in row) {
@@ -78,6 +81,7 @@ export async function loadArchivedMcpToolCallContent(row: {
     id: row.id,
     pointer,
   });
+  if (!object) return;
   if ("unavailable" in object) {
     const toolCall = row.toolCall as { arguments?: unknown } | null;
     if (toolCall && isLogArchived(toolCall.arguments)) {
@@ -129,14 +133,33 @@ function markUnavailable(value: unknown, unavailable: Unavailable): unknown {
   return isLogArchived(value) ? { ...value, unavailable } : value;
 }
 
-/** The archived object, or why it is gone for good. */
+/**
+ * The archived object, or why it is gone for good. Null when the pointer
+ * names another organization than the row's: it was written by a client (a
+ * tool call's arguments are whatever the caller sent), not by the archive,
+ * so it is content like any other and no provider is touched.
+ */
 async function readArchivedObject<K extends LogArchiveKind>(params: {
   kind: K;
   id: string;
   pointer: LogArchivePointer;
 }): Promise<
-  ReturnType<typeof decodeArchivedObject<K>> | { unavailable: Unavailable }
+  | ReturnType<typeof decodeArchivedObject<K>>
+  | { unavailable: Unavailable }
+  | null
 > {
+  const owned = await LogArchiveModel.rowBelongsToOrganization({
+    kind: params.kind,
+    id: params.id,
+    organizationId: params.pointer.organizationId,
+  });
+  if (!owned) {
+    logger.warn(
+      { kind: params.kind, id: params.id },
+      "Ignored a log archive pointer that names another organization",
+    );
+    return null;
+  }
   let provider: BlobProvider;
   try {
     provider = await blobProviderService.resolve({

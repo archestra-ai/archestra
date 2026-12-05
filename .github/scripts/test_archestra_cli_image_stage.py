@@ -185,7 +185,7 @@ class StageShapeTests(unittest.TestCase):
         runtime = re.split(r"\nFROM dhi\.io/node:\S+ AS runtime\n", DOCKERFILE, maxsplit=1)[1].split("\nFROM ", 1)[0]
         # Relative to /app; both published images are built from this stage.
         self.assertTrue(runtime.startswith("WORKDIR /app\n"))
-        self.assertTrue("\nCOPY --from=archestra-cli-release /out/ ./archestra-cli/\n" in runtime)
+        self.assertTrue("\nCOPY --link --from=archestra-cli-release /out/ ./archestra-cli/\n" in runtime)
         # The Kubernetes image copies /app out of it (build-slim-rootfs.sh).
         self.assertTrue("\nFROM runtime AS slim-rootfs\n" in DOCKERFILE)
         self.assertTrue("\nFROM runtime-base-distroless AS unified-slim\n" in DOCKERFILE)

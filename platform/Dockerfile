@@ -771,12 +771,10 @@ RUN apk add --no-cache pax-utils && \
     ROOTFS=/rootfs BASE=/tmp/base sh /tmp/build-slim-rootfs.sh
 
 FROM runtime-base-distroless AS unified-slim
-ARG VERSION=dev
 COPY --from=slim-rootfs /rootfs/ /
 # The runtime stage's environment, which a new base does not inherit. Keep the
 # two lists equal (.github/scripts/test_platform_dockerfile.py checks it).
 ENV NODE_ENV=production
-ENV ARCHESTRA_VERSION=${VERSION}
 ENV ARCHESTRA_INTERNAL_API_BASE_URL="http://127.0.0.1:3000"
 ENV ARCHESTRA_DEPRECATED_API_PORT="9000"
 ENV ARCHESTRA_API_BASE_URL=""
@@ -788,6 +786,9 @@ ENV ARCHESTRA_SENTRY_ENVIRONMENT=""
 ENV ARCHESTRA_HTTP_KEEP_ALIVE_TIMEOUT_MS="620000"
 ENV NODE_EXTRA_CA_CERTS="/etc/ssl/certs/cloud-database-ca-bundle.pem"
 ENV _EXPERIMENTAL_DAGGER_CLI_BIN=/usr/local/bin/dagger
+# Last, in the runtime stage's order (see there).
+ARG VERSION=dev
+ENV ARCHESTRA_VERSION=${VERSION}
 WORKDIR /app
 VOLUME /app/data
 EXPOSE 3000 9050 9000

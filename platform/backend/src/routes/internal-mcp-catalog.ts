@@ -48,6 +48,7 @@ import mcpServerRuntimeManager from "@/k8s/mcp-server-runtime/manager";
 import logger from "@/logging";
 import {
   AppModel,
+  ClusterLeaseHeldError,
   EnvironmentModel,
   InternalMcpCatalogModel,
   McpCatalogLabelModel,
@@ -3298,10 +3299,18 @@ const MCP_RUNTIME_FAILURE_ERROR_NAMES = new Set([
  * caller. MCP-runtime failures (the user's server unreachable, its container
  * crashing) are upstream faults → 502; Kubernetes control-plane throttling is
  * transient → retryable 503 with a readable message (instead of the raw
- * "HTTP-Code: 429" client error); anything else stays a 500.
+ * "HTTP-Code: 429" client error); another replica still holding the
+ * deployment's transition lease after the wait is a conflict → 409; anything
+ * else stays a 500.
  */
 function toMcpOperationApiError(reason: unknown): ApiError {
   const message = reason instanceof Error ? reason.message : "Unknown error";
+  if (reason instanceof ClusterLeaseHeldError) {
+    return new ApiError(
+      409,
+      "Another change to this MCP server's deployment is still in progress. Retry when it finishes.",
+    );
+  }
   if (
     reason instanceof Error &&
     reason.name === "McpServerReadinessTimeoutError"

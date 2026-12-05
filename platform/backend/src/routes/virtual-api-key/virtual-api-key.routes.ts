@@ -396,6 +396,7 @@ const virtualApiKeysRoutes: FastifyPluginAsyncZod = async (fastify) => {
 
       const outcome = await runBulk({
         ids: body.ids,
+        uuidIds: true,
         logLabel: "virtual API keys bulk delete",
         notFoundMessage: "Virtual API key not found",
         unexpectedMessage: "Could not delete this virtual API key",

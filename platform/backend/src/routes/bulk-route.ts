@@ -2,6 +2,7 @@ import { MAX_BULK_IDS } from "@archestra/shared";
 import { z } from "zod";
 import logger from "@/logging";
 import { ApiError } from "@/types/api";
+import { isUuid } from "@/utils/uuid";
 
 /**
  * The shape every `PATCH /api/<resource>/bulk` and `DELETE /api/<resource>/bulk`
@@ -97,8 +98,15 @@ export async function runBulk<TItem>({
   unexpectedMessage,
   logLabel,
   audit,
+  uuidIds,
 }: {
   ids: string[];
+  /**
+   * Set when the resource is keyed by a uuid column. An id that is not a uuid
+   * names no row, so it is reported as not found and kept away from `load` and
+   * `audit.snapshot`: PostgreSQL refuses the whole statement over one such id.
+   */
+  uuidIds?: boolean;
   /**
    * Every requested row the caller may see, keyed by id and fenced to their
    * organization. Ids missing from the map are reported as not found.
@@ -144,9 +152,10 @@ export async function runBulk<TItem>({
   };
 }): Promise<BulkOutcome> {
   const requested = [...new Set(ids)];
-  const visible = await load(requested);
+  const lookup = uuidIds ? requested.filter(isUuid) : requested;
+  const visible = await load(lookup);
   if (audit) {
-    audit.target.auditBefore = await audit.snapshot(requested);
+    audit.target.auditBefore = await audit.snapshot(lookup);
   }
 
   const succeeded: BulkOutcome["succeeded"] = [];
@@ -195,7 +204,7 @@ export async function runBulk<TItem>({
   }
 
   if (audit) {
-    audit.target.auditAfter = await audit.snapshot(requested);
+    audit.target.auditAfter = await audit.snapshot(lookup);
   }
 
   return { succeeded, failed };

@@ -8,7 +8,8 @@ import type { GuardrailsMode, PersonApproval } from "@/types/guardrails-policy";
  * first policy), each composed as this deployment would compose it, with the
  * deployment's mode and person approval. Advisory: no call is checked. A side
  * that does not compose, or an analysis that fails, gives `error` instead.
- * A battery shadowing its own rules is its design, not the change's, and is left out.
+ * An `existing` shadowing is kept only on a tool the change touches, and never
+ * between one battery's own rules; at most MAX_SHADOWING findings, new first.
  */
 export async function analyzePolicyChange(params: {
   organizationId: string;
@@ -27,14 +28,26 @@ export async function analyzePolicyChange(params: {
     const analysis = PolicyAnalysisSchema.parse(
       JSON.parse(await analyzeOpenappaPolicy(current, proposed)),
     );
+    const touched = touchedTools(analysis);
+    const shadowing = analysis.shadowing
+      .filter(
+        (finding) =>
+          finding.status !== "existing" ||
+          (!withinOneBattery(finding.earlier.source, finding.later.source) &&
+            (touched.has(toolOf(finding.earlier)) ||
+              touched.has(toolOf(finding.later)))),
+      )
+      .sort(
+        (a, b) =>
+          Number(a.status === "existing") - Number(b.status === "existing"),
+      );
     return {
       deployment: { mode, personApproval },
       ...analysis,
-      shadowing: analysis.shadowing.filter(
-        (finding) =>
-          finding.status !== "existing" ||
-          !withinOneBattery(finding.earlier.source, finding.later.source),
-      ),
+      shadowing: shadowing.slice(0, MAX_SHADOWING),
+      ...(shadowing.length > MAX_SHADOWING && {
+        shadowingOmitted: shadowing.length - MAX_SHADOWING,
+      }),
     };
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) };
@@ -44,10 +57,42 @@ export async function analyzePolicyChange(params: {
 type PolicyChangeAnalysis =
   | ({
       deployment: { mode: GuardrailsMode; personApproval: PersonApproval };
+      shadowingOmitted?: number;
     } & PolicyAnalysis)
   | { error: string };
 
 // === Internal helpers
+
+const MAX_SHADOWING = 50;
+
+/** Tools named by the change's own findings: new or resolved shadowing, changed rules, routing. */
+function touchedTools(analysis: PolicyAnalysis): Set<string> {
+  const refs: RuleRef[] = [
+    ...analysis.shadowing.flatMap((finding) =>
+      finding.status === "existing" ? [] : [finding.earlier, finding.later],
+    ),
+    ...analysis.changes.flatMap((change) =>
+      "changed" in change
+        ? [change.changed.current, change.changed.proposed]
+        : [
+            change.removed.rule,
+            ...(change.removed.now === "refused"
+              ? []
+              : [change.removed.now.rule]),
+          ],
+    ),
+    ...analysis.autoApproval.flatMap((entry) => [
+      ...entry.routedAdded,
+      ...entry.routedRemoved,
+    ]),
+  ];
+  return new Set(refs.map(toolOf));
+}
+
+/** The tool a rule decides, without its argument selector. */
+function toolOf(rule: RuleRef): string {
+  return rule.tool.split("(", 1)[0] ?? rule.tool;
+}
 
 async function composedInput(organizationId: string, content: string) {
   const composed = await openappaBatteriesService.composeInDeployment({
@@ -82,6 +127,7 @@ const RuleRefSchema = z.object({
   tool: z.string(),
   index: z.number().int(),
 });
+type RuleRef = z.infer<typeof RuleRefSchema>;
 const CallSchema = z.object({ tool: z.string(), arguments: z.unknown() });
 const RequirementSchema = z.union([
   z.strictObject({ trustFloor: z.string() }),

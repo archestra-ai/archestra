@@ -925,11 +925,6 @@ jobs:
           version=$(jq -r '.devDependencies["@playwright/test"]' platform/e2e-tests/package.json | sed 's/^[\^~]//')
           docker pull "mcr.microsoft.com/playwright:v${version}-noble" >"${RUNNER_TEMP}/lite-playwright-pull.log" 2>&1 &
 
-      - name: Setup environment
-        uses: $/.github/actions/setup-env
-        with:
-          working-directory: ./platform
-
       # The full image: the lite stack is a quickstart `docker run` with the
       # bundled PostgreSQL, which the -slim image lacks. Untrusted PRs use
       # the image artifact; trusted jobs pull it by this run's SHA.
@@ -962,7 +957,10 @@ jobs:
           done
           echo "${MCP_SERVER_BASE_IMAGE} is available"
 
-      - name: Start lite e2e stack
+      # The stack takes over a minute to boot and needs nothing that pnpm
+      # installs, so it boots while the next step installs dependencies.
+      # "Wait for lite e2e stack" then reports its output and result.
+      - name: Start lite e2e stack (background)
         env:
           PLATFORM_IMAGE: ${{ steps.load-platform-image.outputs.image-tag }}
           # The embedded Kind cluster pulls the MCP server base image straight
@@ -972,7 +970,19 @@ jobs:
           # default (host-loaded images are invisible to the embedded Kind).
           # supply-chain-policy: allow-latest quickstart needs a published public fallback
           MCP_SERVER_BASE_IMAGE: ${{ env.UNTRUSTED_PR == 'true' && env.RELEASED_MCP_SERVER_BASE_IMAGE || format('{0}/{1}:{2}', env.MCP_SERVER_BASE_IMAGE_REGISTRY, env.MCP_SERVER_BASE_IMAGE_NAME, github.sha) }}
-        run: ./platform/scripts/e2e-lite.sh up
+        run: |
+          (./platform/scripts/e2e-lite.sh up >"${RUNNER_TEMP}/lite-up.log" 2>&1; echo "$?" >"${RUNNER_TEMP}/lite-up.status") &
+
+      - name: Setup environment
+        uses: $/.github/actions/setup-env
+        with:
+          working-directory: ./platform
+
+      - name: Wait for lite e2e stack
+        run: |
+          until [ -f "${RUNNER_TEMP}/lite-up.status" ]; do sleep 1; done
+          cat "${RUNNER_TEMP}/lite-up.log"
+          exit "$(cat "${RUNNER_TEMP}/lite-up.status")"
 
       - name: Configure embedded Kind registry cache
         uses: $/.github/actions/configure-kind-registry-cache
@@ -1103,11 +1113,6 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
 
-      - name: Setup environment
-        uses: $/.github/actions/setup-env
-        with:
-          working-directory: ./platform
-
       # The full image, as in the lite job: both halves are quickstart
       # `docker run`s with the bundled PostgreSQL. Untrusted PRs load the
       # image artifact, which the quickstart half below then reuses. Trusted
@@ -1140,15 +1145,28 @@ jobs:
       # continue-on-error on the OpenAPPA steps so a red OpenAPPA run still
       # lets the quickstart half run; "Fail if OpenAPPA E2E tests failed" at
       # the end turns it back into a job failure.
-      - name: Start lite e2e stack (OpenAPPA on)
-        id: openappa-stack
-        continue-on-error: true
+      # As in the lite job, the stack boots while pnpm installs.
+      - name: Start lite e2e stack (OpenAPPA on, background)
         env:
           PLATFORM_IMAGE: ${{ steps.load-openappa-image.outputs.image-tag }}
           # Same MCP server base image choice as the lite job.
           # supply-chain-policy: allow-latest quickstart needs a published public fallback
           MCP_SERVER_BASE_IMAGE: ${{ env.UNTRUSTED_PR == 'true' && env.RELEASED_MCP_SERVER_BASE_IMAGE || format('{0}/{1}:{2}', env.MCP_SERVER_BASE_IMAGE_REGISTRY, env.MCP_SERVER_BASE_IMAGE_NAME, github.sha) }}
-        run: ./platform/scripts/e2e-lite.sh up
+        run: |
+          (./platform/scripts/e2e-lite.sh up >"${RUNNER_TEMP}/lite-up.log" 2>&1; echo "$?" >"${RUNNER_TEMP}/lite-up.status") &
+
+      - name: Setup environment
+        uses: $/.github/actions/setup-env
+        with:
+          working-directory: ./platform
+
+      - name: Wait for lite e2e stack (OpenAPPA on)
+        id: openappa-stack
+        continue-on-error: true
+        run: |
+          until [ -f "${RUNNER_TEMP}/lite-up.status" ]; do sleep 1; done
+          cat "${RUNNER_TEMP}/lite-up.log"
+          exit "$(cat "${RUNNER_TEMP}/lite-up.status")"
 
       - name: Configure embedded Kind registry cache (OpenAPPA)
         if: ${{ steps.openappa-stack.outcome == 'success' }}

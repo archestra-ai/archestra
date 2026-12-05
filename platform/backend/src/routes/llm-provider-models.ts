@@ -433,6 +433,7 @@ const llmModelsRoutes: FastifyPluginAsyncZod = async (fastify) => {
 
       const outcome = await runBulk({
         ids: request.body.ids,
+        uuidIds: true,
         logLabel: "models bulk update",
         notFoundMessage: "Model not found",
         unexpectedMessage: "Could not update this model",

@@ -782,6 +782,7 @@ const llmProviderApiKeyRoutes: FastifyPluginAsyncZod = async (fastify) => {
 
       const outcome = await runBulk({
         ids: request.body.ids,
+        uuidIds: true,
         logLabel: "LLM provider API keys bulk delete",
         notFoundMessage: "LLM provider API key not found",
         unexpectedMessage: "Could not delete this LLM provider API key",

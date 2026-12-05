@@ -22,6 +22,7 @@ module.exports.replayOpenappaPolicy = wrapAsync(binding, "replayOpenappaPolicy")
 module.exports.inspectOpenappaPolicyTests = wrapAsync(binding, "inspectOpenappaPolicyTests");
 module.exports.getOpenappaReplayEngineVersion = wrapSync(binding, "getOpenappaReplayEngineVersion");
 module.exports.composeOpenappaPolicy = wrapAsync(binding, "composeOpenappaPolicy");
+module.exports.analyzeOpenappaPolicy = wrapAsync(binding, "analyzeOpenappaPolicy");
 module.exports.parseOpenappaDeclarations = wrapAsync(binding, "parseOpenappaDeclarations");
 module.exports.editOpenappaPolicy = wrapAsync(binding, "editOpenappaPolicy");
 module.exports.listBundledOpenappaBatteries = wrapAsync(binding, "listBundledOpenappaBatteries");

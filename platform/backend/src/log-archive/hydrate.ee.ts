@@ -39,15 +39,30 @@ export async function loadArchivedInteractionContent(
     processedRequest?: unknown;
     response?: unknown;
   }>,
+  options: { readErrors: "throw" | "flag" },
 ): Promise<void> {
   const archived = rows.filter((row) => isLogArchived(row.request));
   await inBatches(archived, async (row) => {
     const pointer = (row.request as LogArchived).__archive;
-    const object = await readArchivedObject({
-      kind: "interaction",
-      id: row.id,
-      pointer,
-    });
+    let object:
+      | Awaited<ReturnType<typeof readArchivedObject<"interaction">>>
+      | { unavailable: "read_failed" };
+    try {
+      object = await readArchivedObject({
+        kind: "interaction",
+        id: row.id,
+        pointer,
+      });
+    } catch (error) {
+      // One log page or chain holds many rows: a bucket that can't be read
+      // right now leaves those rows marked instead of failing them all.
+      if (options.readErrors === "throw") throw error;
+      logger.warn(
+        { err: error, interactionId: row.id },
+        "Couldn't load an archived log's content",
+      );
+      object = { unavailable: "read_failed" };
+    }
     if (!object) return;
     if ("unavailable" in object) {
       row.request = markUnavailable(row.request, object.unavailable);
@@ -126,10 +141,16 @@ function toolCallPointer(row: {
   return null;
 }
 
-type Unavailable = NonNullable<LogArchived["unavailable"]>;
+type Unavailable = Exclude<
+  NonNullable<LogArchived["unavailable"]>,
+  "read_failed"
+>;
 
-/** An archive marker, flagged as unreadable for good; anything else as is. */
-function markUnavailable(value: unknown, unavailable: Unavailable): unknown {
+/** An archive marker, flagged as unreadable; anything else as is. */
+function markUnavailable(
+  value: unknown,
+  unavailable: NonNullable<LogArchived["unavailable"]>,
+): unknown {
   return isLogArchived(value) ? { ...value, unavailable } : value;
 }
 

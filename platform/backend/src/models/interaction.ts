@@ -1245,7 +1245,7 @@ class InteractionModel {
     // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
     // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
     // After the access check: only a reader of the row reads its archive.
-    await loadArchivedContent([interaction]);
+    await loadArchivedContent([interaction], "throw");
     // SPDX-SnippetEnd
 
     const reconstructed = await InteractionDeltaManager.reconstructRow(
@@ -4024,10 +4024,11 @@ async function loadArchivedContent(
     processedRequest?: unknown;
     response?: unknown;
   }>,
+  readErrors: "throw" | "flag",
 ): Promise<void> {
   if (!rows.some((row) => isLogArchived(row.request))) return;
   const archive = await port("archivedLogContent");
-  await archive.loadArchivedInteractionContent(rows);
+  await archive.loadArchivedInteractionContent(rows, { readErrors });
 }
 
 async function reconstructInteractionRequests(
@@ -4047,8 +4048,9 @@ async function reconstructInteractionRequests(
     readInteractionRow(row);
   }
   // Rows the log archive moved get their content back before folding; they
-  // hold their full request, so the fold passes them through.
-  await loadArchivedContent(rows);
+  // hold their full request, so the fold passes them through. A list shows
+  // a row whose bucket can't be read right now as such, not as a failed page.
+  await loadArchivedContent(rows, "flag");
   // SPDX-SnippetEnd
   return InteractionDeltaManager.reconstructMany(rows);
 }

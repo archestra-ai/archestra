@@ -156,8 +156,10 @@ export interface ChatOpsMessageReplayPort {
 
 /**
  * Loads log content the Enterprise log archive moved to a blob provider back
- * into rows, in place (log-archive/hydrate.ee). Throws an ApiError when the
- * provider is gone or can't be read, never leaves the marker in place.
+ * into rows, in place (log-archive/hydrate.ee). Content gone for good (a
+ * deleted provider, a file a lifecycle rule removed) leaves the marker,
+ * flagged `unavailable`; a provider that can't be read right now is an
+ * ApiError, or a flagged marker where the caller asks for that.
  */
 export interface ArchivedLogContentPort {
   loadArchivedInteractionContent: (
@@ -167,6 +169,12 @@ export interface ArchivedLogContentPort {
       processedRequest?: unknown;
       response?: unknown;
     }>,
+    /**
+     * "throw" for one log the reader opened; "flag" for a list or a delta
+     * chain, where a row whose object can't be read right now is marked
+     * `unavailable: "read_failed"` rather than failing the rest.
+     */
+    options: { readErrors: "throw" | "flag" },
   ) => Promise<void>;
   loadArchivedMcpToolCallContent: (row: {
     id: string;

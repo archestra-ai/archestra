@@ -690,7 +690,9 @@ class InteractionDeltaManager {
     );
     if (archived.length > 0) {
       const archive = await port("archivedLogContent");
-      await archive.loadArchivedInteractionContent(archived);
+      await archive.loadArchivedInteractionContent(archived, {
+        readErrors: "flag",
+      });
     }
     return map;
   }
@@ -722,6 +724,16 @@ class InteractionDeltaManager {
       cursor = map.get(cursor.parentId);
     }
     chain.reverse();
+
+    // An archived ancestor whose object couldn't be loaded is still its
+    // marker. Folding onto it would drop every message it held and return a
+    // shortened conversation as if it were whole; return the marker, which
+    // says the content is unavailable, instead. Not cached: the next read may
+    // load it.
+    const head = chain[0];
+    if (head !== target && isLogArchived(head.request)) {
+      return { request: head.request, processedRequest: null };
+    }
 
     // The fold result, held locally rather than read back out of the cache. The
     // cache is byte-bounded, so writing an entry does not guarantee it is still

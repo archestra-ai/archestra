@@ -399,11 +399,15 @@ async function archiveMcpToolCallOnce(
     toolResult: row.toolResult,
   });
   const toolCall = content.toolCall as CommonToolCall | null;
+  // Already archived or never stored. Arguments alone don't say so: they are
+  // whatever the caller sent, so a marker there settles it only when there
+  // is no result beside it to move.
   if (
     (toolCall === null && content.toolResult === null) ||
     isEncryptedChatUnavailableContent(toolCall) ||
-    isEncryptedChatUnavailableContent(toolCall?.arguments) ||
-    isEncryptedChatUnavailableContent(content.toolResult)
+    isEncryptedChatUnavailableContent(content.toolResult) ||
+    (content.toolResult === null &&
+      isEncryptedChatUnavailableContent(toolCall?.arguments))
   ) {
     return "stays";
   }

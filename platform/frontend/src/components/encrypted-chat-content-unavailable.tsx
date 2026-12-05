@@ -95,6 +95,12 @@ function describeUnavailable(value: UnavailableContent): {
       body: "This log's archived file is no longer in the bucket. It was deleted, or a lifecycle rule expired it. The rest of the log is still here.",
     };
   }
+  if (isLogArchived(value) && value.unavailable === "read_failed") {
+    return {
+      title: "Archived content didn't load",
+      body: "The bucket holding this log's content couldn't be read just now. Open the log to try again.",
+    };
+  }
   if (isLogArchived(value)) {
     return {
       title: "Archived",

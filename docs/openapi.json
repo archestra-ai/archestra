@@ -376,7 +376,8 @@
             "type": "string",
             "enum": [
               "provider_deleted",
-              "object_missing"
+              "object_missing",
+              "read_failed"
             ]
           }
         },
@@ -28507,7 +28508,8 @@
             "type": "string",
             "enum": [
               "provider_deleted",
-              "object_missing"
+              "object_missing",
+              "read_failed"
             ]
           }
         },

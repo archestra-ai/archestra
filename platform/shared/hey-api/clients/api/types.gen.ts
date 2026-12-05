@@ -65,7 +65,7 @@ export type LogArchivedInput = {
         blobProviderId: string;
         key: string;
     };
-    unavailable?: 'provider_deleted' | 'object_missing';
+    unavailable?: 'provider_deleted' | 'object_missing' | 'read_failed';
 };
 
 export type TextSearchLanguageInput = 'simple' | 'arabic' | 'armenian' | 'basque' | 'catalan' | 'danish' | 'dutch' | 'english' | 'finnish' | 'french' | 'german' | 'greek' | 'hindi' | 'hungarian' | 'indonesian' | 'irish' | 'italian' | 'lithuanian' | 'nepali' | 'norwegian' | 'portuguese' | 'romanian' | 'russian' | 'serbian' | 'spanish' | 'swedish' | 'tamil' | 'turkish' | 'yiddish';
@@ -7926,7 +7926,7 @@ export type LogArchived = {
         blobProviderId: string;
         key: string;
     };
-    unavailable?: 'provider_deleted' | 'object_missing';
+    unavailable?: 'provider_deleted' | 'object_missing' | 'read_failed';
 };
 
 export type TextSearchLanguage = 'simple' | 'arabic' | 'armenian' | 'basque' | 'catalan' | 'danish' | 'dutch' | 'english' | 'finnish' | 'french' | 'german' | 'greek' | 'hindi' | 'hungarian' | 'indonesian' | 'irish' | 'italian' | 'lithuanian' | 'nepali' | 'norwegian' | 'portuguese' | 'romanian' | 'russian' | 'serbian' | 'spanish' | 'swedish' | 'tamil' | 'turkish' | 'yiddish';

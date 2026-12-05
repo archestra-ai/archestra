@@ -25,6 +25,7 @@ import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { FakeS3Client } from "@/test/fake-s3-client";
 import { type InsertInteraction, SelectInteractionSchema } from "@/types";
 import { runLogArchive } from "./archive.ee";
+import { loadArchivedInteractionContent } from "./hydrate.ee";
 
 const DAY = 24 * 60 * 60 * 1000;
 const OLD = () => new Date(Date.now() - 40 * DAY);
@@ -364,6 +365,46 @@ describe("log archive", () => {
       }
     });
 
+    test("a child of an archived parent whose file is gone reads as unavailable, not shortened", async ({
+      makeOrganization,
+      makeAgent,
+    }) => {
+      const org = await makeOrganization();
+      const agent = await makeAgent({ organizationId: org.id });
+      const msgs1 = [user("one"), assistant("a1"), user("two")];
+      const msgs2 = [...msgs1, assistant("a2"), user("three")];
+      const sessionId = crypto.randomUUID();
+      await createInSession({
+        profileId: agent.id,
+        sessionId,
+        messages: msgs1,
+        createdAt: OLD(),
+      });
+      await useArchive(org.id);
+      const encoded = await InteractionDeltaManager.encodeOnWrite({
+        profileId: agent.id,
+        sessionId,
+        sessionSource: CLAUDE_METADATA_SESSION_SOURCE,
+        type: "anthropic:messages",
+        request: {
+          model: "claude-test",
+          max_tokens: 1024,
+          messages: msgs2,
+        } as unknown as InsertInteraction["request"],
+        response: RESPONSE as unknown as InsertInteraction["response"],
+      });
+      await runLogArchive();
+      const [r2] = await db
+        .insert(schema.interactionsTable)
+        .values(encoded.values)
+        .returning({ id: schema.interactionsTable.id });
+      s3 = new FakeS3Client(); // a lifecycle rule emptied the bucket
+
+      InteractionDeltaManager.reset();
+      const read = await InteractionModel.findById(r2.id);
+      expect(read?.request).toMatchObject({ unavailable: "object_missing" });
+    });
+
     test("a child written against a parent the archive cleared meanwhile still reads in full", async ({
       makeOrganization,
       makeAgent,
@@ -635,7 +676,78 @@ describe("log archive", () => {
     });
   });
 
+  describe("reading archived content on a list", () => {
+    test("a bucket that can't be read marks the row instead of failing the list", async ({
+      makeOrganization,
+      makeAgent,
+      makeInteraction,
+    }) => {
+      const org = await makeOrganization();
+      const agent = await makeAgent({ organizationId: org.id });
+      const row = await makeInteraction(agent.id, { createdAt: OLD() });
+      await useArchive(org.id);
+      await runLogArchive();
+      vi.spyOn(S3Client.prototype, "send").mockRejectedValue(
+        Object.assign(new Error("Access Denied"), {
+          name: "AccessDenied",
+          $metadata: { httpStatusCode: 403 },
+        }),
+      );
+      const raw = await rawInteraction(row.id);
+      const listed = {
+        id: row.id,
+        request: raw.request,
+        processedRequest: raw.processed_request,
+      };
+
+      await loadArchivedInteractionContent([listed], { readErrors: "flag" });
+
+      expect(listed.request).toMatchObject({ unavailable: "read_failed" });
+      await expect(
+        loadArchivedInteractionContent([{ ...listed, request: raw.request }], {
+          readErrors: "throw",
+        }),
+      ).rejects.toMatchObject({ statusCode: 502 });
+    });
+  });
+
   describe("mcp tool calls", () => {
+    test("a marker a caller wrote into tool arguments does not keep the result from being archived", async ({
+      makeOrganization,
+      makeAgent,
+    }) => {
+      const org = await makeOrganization();
+      const agent = await makeAgent({ organizationId: org.id });
+      const call = await McpToolCallModel.create({
+        agentId: agent.id,
+        mcpServerName: "github",
+        method: "tools/call",
+        toolCall: {
+          id: "call-1",
+          name: "github__get",
+          arguments: {
+            __redacted: "log_archive",
+            __archive: {
+              organizationId: org.id,
+              blobProviderId: "x",
+              key: "y",
+            },
+          },
+        },
+        toolResult: { content: [{ type: "text", text: "secret result" }] },
+      });
+      await ageMcpToolCall(call.id);
+      await useArchive(org.id);
+
+      await runLogArchive();
+
+      const raw = await rawMcpToolCall(call.id);
+      expect(isLogArchived(raw.tool_result)).toBe(true);
+      expect(JSON.stringify(raw)).not.toContain("secret result");
+      const read = await McpToolCallModel.findById(call.id);
+      expect(JSON.stringify(read?.toolResult)).toContain("secret result");
+    });
+
     test("a marker a caller wrote into tool arguments never reaches another organization's provider", async ({
       makeOrganization,
       makeAgent,

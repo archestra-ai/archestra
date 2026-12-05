@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.5.0-rc.51](https://github.com/archestra-ai/archestra/compare/platform-v1.5.0-rc.50...platform-v1.5.0-rc.51) (2026-12-05)
+
+
+### Features
+
+* **logs:** archive old LLM and MCP log content to a blob provider ([#11706](https://github.com/archestra-ai/archestra/issues/11706)) ([91dd042](https://github.com/archestra-ai/archestra/commit/91dd0426c323ac56dd4d7c9ee4f6dfe1383ed4a9))
+
+
+### Bug Fixes
+
+* **backend:** answer a conflict or a per-id failure instead of 500 on nine request paths ([#11712](https://github.com/archestra-ai/archestra/issues/11712)) ([1b051a8](https://github.com/archestra-ai/archestra/commit/1b051a80e61842a2a5d5a7683a4eac2fd7012da9))
+* **chat:** line the search palette's "Type to search older chats" hint up with its list ([#11717](https://github.com/archestra-ai/archestra/issues/11717)) ([bd6b855](https://github.com/archestra-ai/archestra/commit/bd6b855475fb08421bcddb690276c46f8c6fa92c))
+* **chat:** load older sidebar runs on scroll instead of a narrow "More runs" button ([#11716](https://github.com/archestra-ai/archestra/issues/11716)) ([c0a159c](https://github.com/archestra-ai/archestra/commit/c0a159c9a191c44aac1fd874ec30125a709fbca1))
+
+
+### Miscellaneous Chores
+
+* update client versions ([#11708](https://github.com/archestra-ai/archestra/issues/11708)) ([1b55081](https://github.com/archestra-ai/archestra/commit/1b5508187ecf7b6bc8549efe4726de252d6dad22))
+
 ## [1.5.0-rc.50](https://github.com/archestra-ai/archestra/compare/platform-v1.5.0-rc.49...platform-v1.5.0-rc.50) (2026-12-05)
 
 

@@ -226,6 +226,11 @@ export const EnvironmentWithAssignedCountSchema =
     labels: z.array(LabelWithDetailsSchema),
     canDeploy: z.boolean(),
     deployKinds: z.array(EnvironmentDeployKindSchema),
+    builtIn: z
+      .boolean()
+      .describe(
+        "Seeded and run by the platform (the SRE agent's environment); it can't be deleted.",
+      ),
   });
 
 /**

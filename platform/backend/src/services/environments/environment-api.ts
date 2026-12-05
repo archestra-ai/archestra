@@ -9,6 +9,7 @@ import { port } from "@/models/ports";
 import { reconcileCatalogDeployments } from "@/services/environments/deployment-reconciliation";
 import {
   createEnvironment,
+  assertEnvironmentDeletable,
   deleteEnvironment,
   updateEnvironment,
 } from "@/services/environments/environment";
@@ -85,6 +86,8 @@ export async function deleteEnvironmentAndReassign(params: {
     params.organizationId,
   );
   if (!environment) throw new ApiError(404, "Environment not found");
+  // Before anything moves: a refused delete must leave its objects in place.
+  assertEnvironmentDeletable(environment.id);
   if (params.targetEnvironmentId !== undefined) {
     await reassignEnvironmentDependents({
       ...params,

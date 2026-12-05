@@ -19,6 +19,10 @@ import {
 } from "@/models";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import {
+  SRE_ENVIRONMENT_ID,
+  SRE_ENVIRONMENT_NAME,
+} from "@/services/sre-agent/definition";
+import {
   ApiError,
   type CreateEnvironment,
   type Environment,
@@ -143,6 +147,7 @@ export async function listEnvironments(params: {
       ...environment,
       canDeploy: kinds.length === ENVIRONMENT_DEPLOY_KINDS.length,
       deployKinds: kinds,
+      builtIn: isBuiltInEnvironment(environment.id),
     };
   });
   // SPDX-SnippetEnd
@@ -427,11 +432,34 @@ export async function assertRemoteServerUrlAllowedByNetworkPolicy(params: {
   }
 }
 
+/**
+ * Environments the platform seeds and runs itself. Today that is the SRE
+ * agent's: it holds the agent's Kubernetes MCP server and the egress that
+ * lets it reach the API server, so deleting it would move the server to the
+ * Default environment and cut that access.
+ */
+function isBuiltInEnvironment(id: string): boolean {
+  return id === SRE_ENVIRONMENT_ID;
+}
+
+/** Refuses deleting a built-in environment (see {@link isBuiltInEnvironment}). */
+export function assertEnvironmentDeletable(id: string): void {
+  if (isBuiltInEnvironment(id)) {
+    throw new ApiError(
+      409,
+      `The ${SRE_ENVIRONMENT_NAME} environment runs the built-in SRE agent's Kubernetes MCP server, so it can't be deleted. To remove the SRE agent and its environment, turn the SRE agent off (ARCHESTRA_SRE_AGENT_ENABLED=false).`,
+    );
+  }
+}
+
 export async function deleteEnvironment(params: {
   id: string;
   organizationId: string;
+  /** Only the SRE agent's own teardown removes its built-in environment. */
+  allowBuiltIn?: boolean;
 }): Promise<void> {
   const { id, organizationId } = params;
+  if (!params.allowBuiltIn) assertEnvironmentDeletable(id);
 
   const environment = await EnvironmentModel.findByIdForOrganization(
     id,

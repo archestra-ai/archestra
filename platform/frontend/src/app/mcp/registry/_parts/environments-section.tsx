@@ -105,6 +105,9 @@ const NETWORK_ENFORCEMENT_DOCS_URL = getDocsUrl(
 );
 
 type NetworkPolicy = NonNullable<EnvironmentWithAssignedCount["networkPolicy"]>;
+
+const BUILT_IN_ENVIRONMENT_REASON =
+  "This environment runs the built-in SRE agent and cannot be deleted";
 type EgressMode = NetworkPolicy["egressMode"];
 type EgressModeFilter = EgressMode | "all";
 type DomainPreset = NetworkPolicy["domainPreset"];
@@ -289,9 +292,12 @@ export function EnvironmentsSection({
     rows: filteredRows,
     getId: (row) => row.id,
     // The Default row is synthetic — it stands for "no environment" — and the
-    // delete route refuses one that still has catalog items assigned.
+    // delete route refuses a built-in environment and one that still has
+    // catalog items assigned.
     canSelect: (row) =>
-      row.kind === "environment" && row.assignedCatalogCount === 0,
+      row.kind === "environment" &&
+      !row.builtIn &&
+      row.assignedCatalogCount === 0,
     filterSignature: `environments:${normalizedSearch}:${egressModeFilter}:${labelsFilter}`,
     matchDescription: "can be deleted",
   });
@@ -306,11 +312,15 @@ export function EnvironmentsSection({
         // has catalog items assigned. Offering those would build a selection
         // guaranteed to come back as failures.
         canSelect: (row) =>
-          row.kind === "environment" && row.assignedCatalogCount === 0,
+          row.kind === "environment" &&
+          !row.builtIn &&
+          row.assignedCatalogCount === 0,
         disabledReason: (row) =>
           row.kind === "default"
             ? "The default environment cannot be deleted"
-            : "Remove assigned MCP servers before deleting",
+            : row.builtIn
+              ? BUILT_IN_ENVIRONMENT_REASON
+              : "Remove assigned MCP servers before deleting",
       }),
       {
         accessorKey: "name",
@@ -363,7 +373,10 @@ export function EnvironmentsSection({
                         icon: <Trash2 className="h-4 w-4" />,
                         label: `Delete ${item.name}`,
                         variant: "destructive" as const,
-                        disabled: !canDelete,
+                        disabled: !canDelete || item.builtIn,
+                        disabledTooltip: item.builtIn
+                          ? BUILT_IN_ENVIRONMENT_REASON
+                          : undefined,
                         onClick: () => setDeleteTarget(item),
                       },
                     ]

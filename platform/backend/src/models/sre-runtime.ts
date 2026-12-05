@@ -29,6 +29,7 @@ class SreRuntimeModel {
     organizationId: string | null;
     authorId: string | null;
     deletedAt: Date | null;
+    environmentId: string | null;
   } | null> {
     const [row] = await db
       .select({
@@ -36,6 +37,7 @@ class SreRuntimeModel {
         organizationId: schema.internalMcpCatalogTable.organizationId,
         authorId: schema.internalMcpCatalogTable.authorId,
         deletedAt: schema.internalMcpCatalogTable.deletedAt,
+        environmentId: schema.internalMcpCatalogTable.environmentId,
       })
       .from(schema.internalMcpCatalogTable)
       .where(eq(schema.internalMcpCatalogTable.id, id))
@@ -56,6 +58,7 @@ class SreRuntimeModel {
     deletedAt: Date | null;
     latestVersion: number;
     systemPrompt: string | null;
+    environmentId: string | null;
   } | null> {
     const [row] = await db
       .select({
@@ -63,6 +66,7 @@ class SreRuntimeModel {
         deletedAt: schema.agentsTable.deletedAt,
         latestVersion: schema.agentsTable.latestVersion,
         systemPrompt: schema.agentsTable.systemPrompt,
+        environmentId: schema.agentsTable.environmentId,
       })
       .from(schema.agentsTable)
       .where(eq(schema.agentsTable.id, id))

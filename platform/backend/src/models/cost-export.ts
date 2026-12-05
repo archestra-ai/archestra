@@ -102,6 +102,25 @@ class CostExportModel {
     return names;
   }
 
+  /** Point every export of a provider at another one; returns how many moved. */
+  static async moveBlobProvider(params: {
+    organizationId: string;
+    from: string;
+    to: string;
+  }): Promise<number> {
+    const rows = await db
+      .update(schema.costExportsTable)
+      .set({ blobProviderId: params.to })
+      .where(
+        and(
+          eq(schema.costExportsTable.organizationId, params.organizationId),
+          eq(schema.costExportsTable.blobProviderId, params.from),
+        ),
+      )
+      .returning({ id: schema.costExportsTable.id });
+    return rows.length;
+  }
+
   static async countByBlobProvider(blobProviderId: string): Promise<number> {
     const [row] = await db
       .select({ value: count() })

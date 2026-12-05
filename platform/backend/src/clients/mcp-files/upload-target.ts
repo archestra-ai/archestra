@@ -413,7 +413,7 @@ function isFormFieldName(name: unknown): name is string {
   return (
     typeof name === "string" &&
     name.length > 0 &&
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are exactly what is refused
+    // oxlint-disable-next-line no-control-regex -- control characters are exactly what is refused
     !/[\x00-\x1f\x7f"\\]/.test(name)
   );
 }

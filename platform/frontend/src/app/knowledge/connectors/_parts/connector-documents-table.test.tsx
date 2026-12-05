@@ -9,7 +9,6 @@ import {
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   afterAll,
   afterEach,
@@ -20,6 +19,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useTeams } from "@/lib/teams/team.query";
 import { ConnectorDocumentsTable } from "./connector-documents-table";
 
@@ -28,7 +28,7 @@ const mockUpdateQueryParams = vi.fn();
 const mockDeleteMutateAsync = vi.fn();
 const mockPush = vi.fn();
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 const mockDocument = {
   id: "doc-1",

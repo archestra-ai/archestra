@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 "use client";
 
-import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef } from "react";
 import { useForm } from "react-hook-form";
 import {
@@ -24,6 +23,7 @@ import {
 } from "@/components/unsaved-changes-guard";
 import { WizardFooter } from "@/components/wizard-footer";
 import { useAllPermissions } from "@/lib/auth/auth.query";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import { useRole, useUpdateRole } from "@/lib/role.query";
 import { allPermissionRows, countGranted } from "./permission-list-model.ee";
 import {
@@ -76,9 +76,18 @@ export function RoleEditPage({ roleId }: { roleId: string }) {
           {fromList ? "Back to roles" : "Back to role"}
         </PageBackLink>
       ),
+      breadcrumb: role
+        ? [
+            {
+              label: <span className="capitalize">{role.name}</span>,
+              href: `/settings/roles/${roleId}`,
+            },
+            { label: "Edit" },
+          ]
+        : undefined,
     });
     return () => setPageHeader(null);
-  }, [setPageHeader, role, returnHref, fromList]);
+  }, [setPageHeader, role, roleId, returnHref, fromList]);
 
   // The list page's Create button would otherwise stay in the header.
   useEffect(() => {

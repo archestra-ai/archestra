@@ -20,10 +20,9 @@ import {
   Slack,
   Star,
 } from "lucide-react";
-import { usePathname, useSearchParams } from "next/navigation";
 import React from "react";
 import { ChatSidebarSection } from "@/app/_parts/chat-sidebar-section";
-import { getCostsNavigationUrl } from "@/app/_parts/costs-navigation";
+import { getCostControlsNavigationUrl } from "@/app/_parts/costs-navigation";
 import { getModelProvidersNavigationUrl } from "@/app/_parts/model-providers-navigation";
 import { ShortcutHint } from "@/app/_parts/shortcut-hint";
 import { SidebarUserMenu } from "@/app/_parts/sidebar-user-menu";
@@ -68,10 +67,12 @@ import { prefetchApps } from "@/lib/app.query";
 import { useIsAuthenticated } from "@/lib/auth/use-is-authenticated";
 import config from "@/lib/config/config";
 import { useDocsScreenshotMode } from "@/lib/docs-screenshot-mode";
+import { readDocumentBoot } from "@/lib/document-boot";
 import { useGithubStars } from "@/lib/github/github.query";
 import { useAppIconLogo } from "@/lib/hooks/use-app-name";
 import { useConnectNavigation } from "@/lib/hooks/use-connect-navigation";
 import { useOnce } from "@/lib/hooks/use-once";
+import { usePathname, useSearchParams } from "@/lib/navigation";
 import type { NavDotKey } from "@/lib/onboarding/nav-onboarding";
 import { useNavOnboarding } from "@/lib/onboarding/use-nav-onboarding";
 import { cn } from "@/lib/utils/tailwind";
@@ -84,7 +85,7 @@ const SIDEBAR_MODE_STORAGE_KEY = "archestra-sidebar-mode";
 
 /** Which tab a route belongs to; null = no opinion (keep the current tab). */
 function routeSidebarMode(pathname: string): SidebarMode | null {
-  const chatPrefixes = ["/chat", "/projects", "/apps", "/connection"];
+  const chatPrefixes = ["/chat", "/projects", "/apps", "/rooms", "/connection"];
   if (
     chatPrefixes.some((p) => pathname === p || pathname.startsWith(`${p}/`))
   ) {
@@ -100,6 +101,8 @@ function routeSidebarMode(pathname: string): SidebarMode | null {
     "/llm",
     "/knowledge",
     "/audit",
+    "/usage",
+    "/consults",
   ];
   if (
     studioPrefixes.some((p) => pathname === p || pathname.startsWith(`${p}/`))
@@ -176,8 +179,8 @@ function SidebarModeToggle({
   );
 
   return (
-    // biome-ignore lint/a11y/useSemanticElements: role="group" is the correct ARIA pattern for a segmented toggle; <fieldset> is for form inputs
     <div
+      // oxlint-disable-next-line archestra/use-semantic-elements -- role="group" is the correct ARIA pattern for a segmented toggle; <fieldset> is for form inputs
       role="group"
       aria-label="Sidebar view"
       className="flex gap-0.5 rounded-lg border border-sidebar-border bg-sidebar-track p-px group-data-[collapsible=icon]:hidden"
@@ -528,6 +531,7 @@ export function AppSidebar() {
   const permissionMap = useNavPermissionMap();
   const appIconLogo = useAppIconLogo();
   const { visible: showConnect } = useConnectNavigation();
+  const showRooms = readDocumentBoot().env.roomsEnabled === true;
 
   const [sidebarMode, pickSidebarMode] = useSidebarMode(pathname);
   const chatListFadeIn = useOnce();
@@ -546,9 +550,10 @@ export function AppSidebar() {
     () =>
       chatsNavItems.filter((item) => {
         if (item.url === "/connection") return showConnect;
+        if (item.url === "/rooms") return showRooms;
         return true;
       }),
-    [showConnect],
+    [showConnect, showRooms],
   );
 
   // Advertising a page this deployment turned off sends the reader looking for
@@ -559,8 +564,8 @@ export function AppSidebar() {
       contentNavGroups.map((group) => ({
         ...group,
         items: group.items
-          // Costs & Limits is one row over two pages, so it has to choose
-          // which one it opens: a reader who may read limits but not costs
+          // Cost Management is one row over two pages, so it has to choose
+          // which one it opens: a reader who may read exports but not limits
           // would otherwise land on a page they cannot see.
           .map((item) => {
             if (
@@ -578,15 +583,10 @@ export function AppSidebar() {
                 url: getModelProvidersNavigationUrl(permissionMap),
               };
             }
-            if (item.url === "/llm/costs") {
+            if (item.url === "/llm/limits") {
               return {
                 ...item,
-                title:
-                  permissionMap?.["/llm/costs"] === false &&
-                  permissionMap?.["/llm/limits"]
-                    ? "Limits"
-                    : item.title,
-                url: getCostsNavigationUrl(permissionMap),
+                url: getCostControlsNavigationUrl(permissionMap),
               };
             }
             // Same reason one row over: /settings is a stub that forwards to
@@ -756,7 +756,6 @@ function SidebarPrefetchLink(
       {...props}
       // The registry is a dynamic page without a loading boundary: only a
       // full prefetch fetches its own payload and JavaScript before the click.
-      fullPrefetch={isRegistryHref(props.href)}
       onPrefetch={(href) => {
         // Route prefetch doesn't mount client query hooks. Start the matching
         // first page alongside it, not after the destination's JavaScript loads.

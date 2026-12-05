@@ -1,5 +1,4 @@
-// biome-ignore-all lint/suspicious/noExplicitAny: test
-// biome-ignore-all lint/style/noNonNullAssertion: test
+// oxlint-disable typescript/no-explicit-any -- test
 import {
   ARCHESTRA_MCP_SERVER_NAME,
   MCP_SERVER_TOOL_NAME_SEPARATOR,
@@ -7,14 +6,17 @@ import {
   TOOL_GET_KNOWLEDGE_BASES_SHORT_NAME,
   TOOL_GET_KNOWLEDGE_CONNECTORS_SHORT_NAME,
 } from "@archestra/shared";
+import { eq } from "drizzle-orm";
 import { vi } from "vitest";
 import config from "@/config";
+import db, { schema } from "@/database";
 import {
   knowledgeSourceAccessControlService,
   queryService,
 } from "@/knowledge-base";
 import {
   AgentExcludedConnectorModel,
+  AgentConnectorAssignmentModel,
   AgentKnowledgeBaseModel,
   KbChunkModel,
   KbDocumentModel,
@@ -24,6 +26,7 @@ import {
 } from "@/models";
 import { createEnvironment } from "@/services/environments/environment";
 import { beforeEach, describe, expect, test } from "@/test";
+import { createRestrictedEnvironment } from "@/test/environments";
 import {
   configureKnowledgeSearch,
   indexKnowledgeFile,
@@ -47,7 +50,10 @@ describe("knowledge-management tool execution", () => {
     const org = await makeOrganization();
     const user = await makeUser();
     await makeMember(user.id, org.id, { role: "admin" });
-    testAgent = await makeAgent({ name: "Test Agent" });
+    testAgent = await makeAgent({
+      name: "Test Agent",
+      organizationId: org.id,
+    });
     mockContext = {
       agent: { id: testAgent.id, name: testAgent.name },
       organizationId: org.id,
@@ -1277,20 +1283,20 @@ describe("knowledge-management tool execution", () => {
       expect((result.content[0] as any).text).toContain("config:");
     });
 
-    test.each([
-      {},
-      { authMethod: "soap_legacy" },
-    ])("rejects creating Salesforce password connectors through MCP: %j", async (config) => {
-      const result = await executeArchestraTool(
-        t("create_knowledge_connector"),
-        { name: "Salesforce", connector_type: "salesforce", config },
-        mockContext,
-      );
-      expect(result.isError).toBe(true);
-      expect((result.content[0] as any).text).toContain(
-        "New Salesforce connectors require OAuth client credentials",
-      );
-    });
+    test.each([{}, { authMethod: "soap_legacy" }])(
+      "rejects creating Salesforce password connectors through MCP: %j",
+      async (config) => {
+        const result = await executeArchestraTool(
+          t("create_knowledge_connector"),
+          { name: "Salesforce", connector_type: "salesforce", config },
+          mockContext,
+        );
+        expect(result.isError).toBe(true);
+        expect((result.content[0] as any).text).toContain(
+          "New Salesforce connectors require OAuth client credentials",
+        );
+      },
+    );
     test("validates Salesforce OAuth configuration through MCP", async () => {
       const result = await executeArchestraTool(
         t("create_knowledge_connector"),
@@ -1308,6 +1314,42 @@ describe("knowledge-management tool execution", () => {
       expect(result.isError).toBe(true);
       expect((result.content[0] as any).text).toContain("My Domain");
     });
+    test("update_knowledge_connector restarts the sync of a non-GitHub connector whose config changed, as the route does", async ({
+      makeKnowledgeBase,
+      makeKnowledgeBaseConnector,
+    }) => {
+      const org = mockContext.organizationId!;
+      const kb = await makeKnowledgeBase(org);
+      const jiraConfig = {
+        type: "jira" as const,
+        jiraBaseUrl: "https://test.atlassian.net",
+        isCloud: true,
+        projectKey: "OLD",
+      };
+      const connector = await makeKnowledgeBaseConnector(kb.id, org, {
+        connectorType: "jira",
+        config: jiraConfig,
+      });
+      await db
+        .update(schema.knowledgeBaseConnectorsTable)
+        .set({ checkpoint: { type: "jira" } as never })
+        .where(eq(schema.knowledgeBaseConnectorsTable.id, connector.id));
+      expect(
+        (await KnowledgeBaseConnectorModel.findById(connector.id))?.checkpoint,
+      ).not.toBeNull();
+
+      const result = await executeArchestraTool(
+        t("update_knowledge_connector"),
+        { id: connector.id, config: { ...jiraConfig, projectKey: "NEW" } },
+        mockContext,
+      );
+
+      expect(result.isError, JSON.stringify(result.content)).toBe(false);
+      expect(
+        (await KnowledgeBaseConnectorModel.findById(connector.id))?.checkpoint,
+      ).toBeNull();
+    });
+
     test("preserves legacy MCP edits, requires a new secret for migration, and blocks OAuth downgrade", async ({
       makeKnowledgeBase,
       makeKnowledgeBaseConnector,
@@ -1422,6 +1464,58 @@ describe("knowledge-management tool execution", () => {
       expect((result.content[0] as any).text).toContain(
         "Knowledge connector created successfully",
       );
+      // Tools take no secret: the connector waits for credentials, unsynced.
+      expect((result.content[0] as any).text).toContain(
+        "It has no credentials yet",
+      );
+      const { id } = (result.structuredContent as any).knowledgeConnector;
+      const stored = await KnowledgeBaseConnectorModel.findById(id);
+      expect(stored?.secretId).toBeNull();
+      expect(stored?.lastSyncStatus).not.toBe("queued");
+    });
+
+    test("create_knowledge_connector refuses a restricted environment the caller may not assign, as the route does", async ({
+      makeAgent,
+      makeCustomRole,
+      makeMember,
+      makeUser,
+    }) => {
+      const restricted = await createRestrictedEnvironment({
+        organizationId: mockContext.organizationId as string,
+        data: { name: "Restricted" },
+      });
+      const envAgent = await makeAgent({
+        organizationId: mockContext.organizationId,
+        environmentId: restricted.id,
+      });
+      // may create connectors, but not deploy to a restricted environment
+      const role = await makeCustomRole(mockContext.organizationId as string, {
+        permission: { knowledgeSource: ["create", "read"] },
+      });
+      const member = await makeUser();
+      await makeMember(member.id, mockContext.organizationId as string, {
+        role: role.role,
+      });
+
+      const result = await executeArchestraTool(
+        t("create_knowledge_connector"),
+        {
+          name: "Restricted Connector",
+          connector_type: "jira",
+          config: {
+            jiraBaseUrl: "https://test.atlassian.net",
+            isCloud: true,
+            projectKey: "TEST",
+          },
+        },
+        {
+          ...mockContext,
+          userId: member.id,
+          agent: { id: envAgent.id, name: envAgent.name },
+        },
+      );
+      expect(result.isError).toBe(true);
+      expect((result.content[0] as any).text).toContain("to this environment");
     });
 
     test("create_knowledge_connector refuses the retired visibility and team_ids arguments", async () => {
@@ -1932,6 +2026,39 @@ describe("knowledge-management tool execution", () => {
       ).toContain(hidden.id);
     });
 
+    test("unassign of a connector leaves a knowledge base the caller cannot reach linked, as the route does", async ({
+      makeKnowledgeBase,
+      makeKnowledgeBaseConnector,
+      makeUser,
+      makeMember,
+    }) => {
+      const editor = await makeUser();
+      await makeMember(editor.id, mockContext.organizationId!, {
+        role: "editor",
+      });
+      const stranger = await makeUser();
+      const hidden = await makeKnowledgeBase(mockContext.organizationId!, {
+        createdBy: stranger.id,
+        access: "personal",
+      });
+      const linked = await makeKnowledgeBaseConnector(
+        hidden.id,
+        mockContext.organizationId!,
+      );
+
+      const result = await executeArchestraTool(
+        t("unassign_knowledge_connector_from_knowledge_base"),
+        { connector_id: linked.id, knowledge_base_id: hidden.id },
+        { ...mockContext, userId: editor.id },
+      );
+
+      expect(result.isError).toBe(true);
+      expect((result.content[0] as any).text).toContain(hidden.id);
+      expect(
+        await KnowledgeBaseConnectorModel.getKnowledgeBaseIds(linked.id),
+      ).toContain(hidden.id);
+    });
+
     test("unassign returns error for nonexistent assignment", async () => {
       // Unassign first
       await executeArchestraTool(
@@ -1975,6 +2102,86 @@ describe("knowledge-management tool execution", () => {
       expect(unassignResult.isError).toBe(false);
       expect((unassignResult.content[0] as any).text).toContain("unassigned");
     });
+  });
+
+  // --- Agent access on the assignment tools ---
+
+  describe("agent assignments check the target agent", () => {
+    const assignmentTools = [
+      { tool: "assign_knowledge_base_to_agent", argument: "knowledge_base_id" },
+      {
+        tool: "unassign_knowledge_base_from_agent",
+        argument: "knowledge_base_id",
+      },
+      { tool: "assign_knowledge_connector_to_agent", argument: "connector_id" },
+      {
+        tool: "unassign_knowledge_connector_from_agent",
+        argument: "connector_id",
+      },
+    ] as const;
+    let kb: KnowledgeBase;
+    let connector: KnowledgeBaseConnector;
+
+    beforeEach(async ({ makeKnowledgeBase, makeKnowledgeBaseConnector }) => {
+      kb = await makeKnowledgeBase(mockContext.organizationId!);
+      connector = await makeKnowledgeBaseConnector(
+        kb.id,
+        mockContext.organizationId!,
+      );
+    });
+
+    const sourceId = (argument: "knowledge_base_id" | "connector_id") =>
+      argument === "knowledge_base_id" ? kb.id : connector.id;
+
+    test.for(assignmentTools)(
+      "$tool treats an agent of another organization as not found",
+      async ({ tool, argument }, { makeAgent, makeOrganization }) => {
+        const otherOrg = await makeOrganization();
+        const foreignAgent = await makeAgent({ organizationId: otherOrg.id });
+
+        const result = await executeArchestraTool(
+          t(tool),
+          { [argument]: sourceId(argument), agent_id: foreignAgent.id },
+          mockContext,
+        );
+
+        expect(result.isError).toBe(true);
+        expect((result.content[0] as any).text).toContain("Agent not found");
+        expect(
+          await AgentKnowledgeBaseModel.getKnowledgeBaseIds(foreignAgent.id),
+        ).toEqual([]);
+        expect(
+          await AgentConnectorAssignmentModel.getConnectorIds(foreignAgent.id),
+        ).toEqual([]);
+      },
+    );
+
+    test.for(assignmentTools)(
+      "$tool refuses a caller who may change knowledge sources but not the agent",
+      async ({ tool, argument }, { makeUser, makeMember, makeCustomRole }) => {
+        const organizationId = mockContext.organizationId!;
+        const user = await makeUser();
+        const role = await makeCustomRole(organizationId, {
+          permission: { knowledgeSource: ["read", "update"] },
+        });
+        await makeMember(user.id, organizationId, { role: role.role });
+
+        const result = await executeArchestraTool(
+          t(tool),
+          { [argument]: sourceId(argument), agent_id: testAgent.id },
+          { ...mockContext, userId: user.id },
+        );
+
+        expect(result.isError).toBe(true);
+        expect((result.content[0] as any).text).toContain("permission");
+        expect(
+          await AgentKnowledgeBaseModel.getKnowledgeBaseIds(testAgent.id),
+        ).toEqual([]);
+        expect(
+          await AgentConnectorAssignmentModel.getConnectorIds(testAgent.id),
+        ).toEqual([]);
+      },
+    );
   });
 
   // --- KB <-> Agent Assignment ---
@@ -2332,23 +2539,39 @@ describe("knowledge-management tool execution", () => {
         tool: "unassign_knowledge_connector_from_knowledge_base",
         args: { connector_id: "x", knowledge_base_id: "y" },
       },
+    ];
+
+    // Linking a knowledge source to an agent is an agent update, as on the
+    // agent routes: no role gate, and the handler refuses an agent the caller
+    // cannot update.
+    for (const { tool, sourceArg } of [
       {
         tool: "assign_knowledge_base_to_agent",
-        args: { knowledge_base_id: "x", agent_id: "y" },
+        sourceArg: "knowledge_base_id",
       },
       {
         tool: "unassign_knowledge_base_from_agent",
-        args: { knowledge_base_id: "x", agent_id: "y" },
+        sourceArg: "knowledge_base_id",
       },
       {
         tool: "assign_knowledge_connector_to_agent",
-        args: { connector_id: "x", agent_id: "y" },
+        sourceArg: "connector_id",
       },
       {
         tool: "unassign_knowledge_connector_from_agent",
-        args: { connector_id: "x", agent_id: "y" },
+        sourceArg: "connector_id",
       },
-    ];
+    ]) {
+      test(`${tool} refuses an agent the member cannot update`, async () => {
+        const result = await executeArchestraTool(
+          t(tool),
+          { [sourceArg]: crypto.randomUUID(), agent_id: testAgent.id },
+          memberContext,
+        );
+        expect(result.isError).toBe(true);
+        expect((result.content[0] as any).text).toContain("Agent not found");
+      });
+    }
 
     for (const { tool, args } of mutationTools) {
       test(`${tool} is denied for member without knowledgeSources permission`, async () => {

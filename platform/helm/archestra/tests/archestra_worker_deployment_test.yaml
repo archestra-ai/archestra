@@ -4,6 +4,18 @@ templates:
 values:
   - ../ci/test-values.yaml
 tests:
+  - it: declares the server's port and its deprecated former port
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].ports
+          value:
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+            - name: api-deprecated
+              containerPort: 9000
+              protocol: TCP
+
   - it: rejects bulk pool sourcing when every source is prefixed
     set:
       archestra.database.poolMaxFromEnvFrom: true
@@ -202,7 +214,7 @@ tests:
           value: "true"
       - equal:
           path: spec.template.metadata.annotations["prometheus.io/port"]
-          value: "9000"
+          value: "3000"
       - equal:
           path: spec.template.metadata.annotations["prometheus.io/path"]
           value: "/metrics"

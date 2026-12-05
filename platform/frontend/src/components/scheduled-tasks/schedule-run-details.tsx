@@ -1,10 +1,10 @@
 "use client";
 import { ArrowUpRight } from "lucide-react";
-import Link from "next/link";
 import {
   runHref,
   runRowKind,
 } from "@/app/projects/[id]/schedules/[triggerId]/run-row.utils";
+import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import type { ScheduleTriggerRun } from "@/lib/schedule-trigger.query";

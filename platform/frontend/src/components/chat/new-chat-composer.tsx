@@ -8,11 +8,11 @@ import {
   AgentRuntimeCredentialPrompt,
   AgentRuntimePreflightError,
 } from "@/components/agent-run-credential-prompt";
-import { useChatAgents, useDefaultAgentId } from "@/lib/agent.query";
 import {
   runtimePreflightDisabledReason,
   useAgentRuntimePreflight,
 } from "@/lib/agent-runtime.query";
+import { useChatAgents, useDefaultAgentId } from "@/lib/agent.query";
 import { autoRouterIdOfChoice } from "@/lib/chat/auto-model";
 import { useInitialChatModelState } from "@/lib/chat/use-initial-chat-model-state";
 import { useFeature } from "@/lib/config/config.query";
@@ -121,7 +121,6 @@ export function NewChatComposer({
     internalAgents.find((agent) => agent.id === agentId) ?? selectedAgent;
   const organizationDefault = useOrganizationDefaultModel({ forChat: true });
   const [modelPoolChoice, setModelPoolChoice] = useState<string | null>();
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a different agent starts with its defaults.
   useEffect(() => setModelPoolChoice(undefined), [agentId]);
   const followDefaults = modelPoolChoice === undefined && !hasModelOverride;
   const modelPoolId = followDefaults

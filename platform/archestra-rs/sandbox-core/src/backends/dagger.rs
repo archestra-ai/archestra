@@ -72,6 +72,12 @@ pub const DEFAULT_APT_PACKAGES: &[&str] = &[
     // CVE-2026-19499 fix.
     "libc6",
     "libc-bin",
+    // Same for OpenSSL: the base ships 3.5.9-1~deb13u1+dhi2, and Debian's
+    // trixie-security build 3.5.10-1~deb13u1 fixes CVE-2026-84786,
+    // CVE-2026-107493 and CVE-2026-107496.
+    "libssl3t64",
+    "openssl",
+    "openssl-provider-legacy",
     "gzip",
     "unzip",
     "zip",

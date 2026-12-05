@@ -1,7 +1,7 @@
 "use client";
 
 import { MessageSquare } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/link";
 import { PermissionButton } from "@/components/ui/permission-button";
 import {
   getSkillActionModel,

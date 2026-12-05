@@ -5,7 +5,10 @@ import CostExportModel from "@/models/cost-export";
 import TaskModel from "@/models/task";
 import { beforeEach, describe, expect, test } from "@/test";
 import { FakeS3Client } from "@/test/fake-s3-client";
+import { recordProductEvents } from "@/test/product-analytics";
 import { costExportService } from ".";
+
+const posthog = recordProductEvents();
 
 describe("cost exports", () => {
   let s3: FakeS3Client;
@@ -189,6 +192,31 @@ describe("cost exports", () => {
       lastRunError: 'Bucket "finops" does not exist in us-east-1.',
       exportedThrough: hour,
     });
+    expect(await costExportRuns()).toEqual([
+      expect.objectContaining({ status: "failed", destination_type: "s3" }),
+    ]);
+  });
+
+  test("reports each run with its destination and schedule", async ({
+    makeOrganization,
+  }) => {
+    const organization = await makeOrganization();
+    await makeExport({
+      organizationId: organization.id,
+      exportedThrough: startOfHour(Date.now() - 2 * HOUR),
+    });
+
+    await costExportService.runDue();
+    await runQueued();
+
+    expect(await costExportRuns()).toEqual([
+      expect.objectContaining({
+        status: "success",
+        destination_type: "s3",
+        schedule: "hourly",
+        format: "focus_csv",
+      }),
+    ]);
   });
 
   test("a failing export backs off before the scheduler retries it", async ({
@@ -495,4 +523,10 @@ function parseCsv(text: string): Record<string, string>[] {
   return rows.map((row) =>
     Object.fromEntries(header.map((name, index) => [name, row[index]])),
   );
+}
+
+async function costExportRuns(): Promise<Record<string, unknown>[]> {
+  return (await posthog.events())
+    .filter((event) => event.event === "cost_export_run")
+    .map((event) => event.properties);
 }

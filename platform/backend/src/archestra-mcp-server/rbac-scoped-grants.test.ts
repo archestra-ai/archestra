@@ -69,7 +69,13 @@ describe("service account object grants over MCP", () => {
     const tools = names.map(getArchestraToolFullName);
     expect(
       await filterToolNamesByPermission(tools, context.userId, org.id),
-    ).toEqual(new Set(tools.slice(0, 3)));
+    ).toEqual(new Set(tools));
+    // As on the route, create_agent is open to every caller and its handler
+    // refuses one without agent:create.
+    expect(
+      (await executeArchestraTool(tools[3], { name: "Not allowed" }, context))
+        .isError,
+    ).toBe(true);
     const listed = await executeArchestraTool(tools[0], {}, context);
     expect(listed.isError, JSON.stringify(listed)).toBe(false);
     expect(JSON.stringify(listed)).toContain(target.id);

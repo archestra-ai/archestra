@@ -702,7 +702,10 @@ describe("OneDriveConnector", () => {
       });
     });
 
-    it("emits checkpoint that advances monotonically", async () => {
+    it("a finished run commits the time it began, not the newest file it saw", async () => {
+      // A file edited an hour into a long run: committing its time would put
+      // the next run's lower bound past any file edited earlier in the run
+      // after its folder was read, and that edit would never be synced.
       const connector = new OneDriveConnector(0);
       const { mockGet } = setupMockClient(connector);
 
@@ -710,12 +713,13 @@ describe("OneDriveConnector", () => {
       mockGet.mockResolvedValueOnce({
         value: [
           makeDriveItem("file-1", "doc.txt", {
-            lastModified: "2024-03-01T00:00:00.000Z",
+            lastModified: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
           }),
         ],
       });
       mockGet.mockResolvedValueOnce(makeFileBuffer("content"));
 
+      const before = Date.now();
       const batches: ConnectorSyncBatch[] = [];
       for await (const batch of connector.sync({
         config: baseConfig,
@@ -724,13 +728,14 @@ describe("OneDriveConnector", () => {
       })) {
         batches.push(batch);
       }
+      const after = Date.now();
 
-      expect(batches[0].checkpoint.type).toBe("onedrive");
-      if (batches[0].checkpoint.type === "onedrive") {
-        expect(batches[0].checkpoint.lastSyncedAt).toBe(
-          "2024-03-01T00:00:00.000Z",
-        );
-      }
+      const committed = new Date(
+        (batches.at(-1)?.checkpoint as { lastSyncedAt?: string } | undefined)
+          ?.lastSyncedAt ?? 0,
+      ).getTime();
+      expect(committed).toBeGreaterThanOrEqual(before - 1000);
+      expect(committed).toBeLessThanOrEqual(after);
     });
 
     it("keeps previous checkpoint on intermediate batches so resumed run re-visits unprocessed folders", async () => {
@@ -784,12 +789,12 @@ describe("OneDriveConnector", () => {
         expect(batches[0].checkpoint.lastSyncedAt).toBe(previousCheckpoint);
       }
 
-      // Final batch must advance to the true maximum last-modified seen.
+      // The final batch commits the time the run began.
       expect(batches[1].hasMore).toBe(false);
       if (batches[1].checkpoint.type === "onedrive") {
-        expect(batches[1].checkpoint.lastSyncedAt).toBe(
-          "2024-04-01T00:00:00.000Z",
-        );
+        expect(
+          new Date(batches[1].checkpoint.lastSyncedAt ?? 0).getTime(),
+        ).toBeGreaterThan(new Date("2024-04-01T00:00:00.000Z").getTime());
       }
     });
 

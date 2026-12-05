@@ -332,7 +332,7 @@ export async function tiersBody(
 }
 
 /** An organization-wide key of `provider`, made on first use. */
-async function organizationKey(
+export async function organizationKey(
   organizationId: string,
   provider: Model["provider"],
 ) {

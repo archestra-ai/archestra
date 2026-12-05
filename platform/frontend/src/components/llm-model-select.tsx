@@ -9,8 +9,8 @@ import {
 } from "@archestra/shared";
 import type { PopoverContentProps } from "@radix-ui/react-popover";
 import { Layers, Sparkles } from "lucide-react";
-import Image from "next/image";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
+import Image from "@/components/image";
 import {
   ModelCapabilityBadges,
   ModelContextLengthIndicator,

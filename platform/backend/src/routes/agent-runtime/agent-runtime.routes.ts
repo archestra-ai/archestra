@@ -17,6 +17,7 @@ import {
 } from "@/auth";
 import {
   actorFromUserId,
+  isServiceAccountUserId,
   serviceAccountUserId,
 } from "@/auth/service-account-user-id";
 import logger from "@/logging";
@@ -27,7 +28,6 @@ import {
   ProjectAccessModel,
   ProjectModel,
 } from "@/models";
-import ResourcePermissionAccessModel from "@/models/resource-permission-access";
 import {
   BulkDeleteBodySchema,
   BulkIdsSchema,
@@ -61,6 +61,7 @@ import { agentRunReconciler } from "@/services/agent-runtime/reconciler";
 import {
   createAgentRunAccessChecker,
   mayAttachAgentRun,
+  mayReadAgentRunOutput,
 } from "@/services/agent-runtime/run-access";
 import {
   organizationAgentRuntimeTiers,
@@ -837,6 +838,22 @@ const agentRuntimeRoutes: FastifyPluginAsyncZod = async (fastify) => {
           "List Agent Runtime runs created by delegated tasks for this Agent",
         tags: ["Agents"],
         params: z.object({ id: z.string().uuid() }),
+        querystring: z.object({
+          failedSince: z
+            .string()
+            .datetime({ offset: true })
+            .optional()
+            .describe(
+              "Only turns that failed at or after this time, most recent failure first. Includes failed earlier turns of a session, which the default listing leaves out.",
+            ),
+          limit: z.coerce
+            .number()
+            .int()
+            .min(1)
+            .max(500)
+            .optional()
+            .describe("Return at most this many runs. Unbounded when omitted."),
+        }),
         response: constructResponseSchema(
           z.array(SelectAgentRunListItemSchema),
         ),
@@ -847,6 +864,10 @@ const agentRuntimeRoutes: FastifyPluginAsyncZod = async (fastify) => {
       const runs = await AgentRunModel.listForAgent({
         agentId: request.params.id,
         organizationId: request.organizationId,
+        failedSince: request.query.failedSince
+          ? new Date(request.query.failedSince)
+          : undefined,
+        limit: request.query.limit,
       });
       const canAttach = createAgentRunAccessChecker({
         userId: request.user.id,
@@ -983,7 +1004,11 @@ const agentRuntimeRoutes: FastifyPluginAsyncZod = async (fastify) => {
           sessionId: crypto.randomUUID(),
           source: "chat",
           projectId: request.body.projectId,
-          runtimeMode: "interactive",
+          // Nobody attaches to a service account's run to end its session, so
+          // an interactive one would stay working until its hard deadline.
+          runtimeMode: isServiceAccountUserId(request.user.id)
+            ? "one_shot"
+            : "interactive",
           runtimeLimits: limits,
         },
       });
@@ -1135,24 +1160,13 @@ const agentRuntimeRoutes: FastifyPluginAsyncZod = async (fastify) => {
               organizationId: request.organizationId,
             })) ?? shared;
         }
-        // SPDX-SnippetBegin
-        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-        const explicitlyShared = await ResourcePermissionAccessModel.canRead({
-          organizationId: request.organizationId,
-          userId: request.user.id,
-          resource: "agentRun",
-          scope: request.params.taskId,
-        });
-        // SPDX-SnippetEnd
-        const sharedThroughProject = shared.projectId
-          ? await mayReadProjectSession({
-              projectId: shared.projectId,
-              organizationId: request.organizationId,
-              userId: request.user.id,
-            })
-          : false;
-        if (explicitlyShared || sharedThroughProject || canAttach) {
+        const readable =
+          canAttach ||
+          (await mayReadAgentRunOutput(
+            { taskId: request.params.taskId, projectId: shared.projectId },
+            { userId: request.user.id, organizationId: request.organizationId },
+          ));
+        if (readable) {
           return reply.send({
             ...shared,
             terminalRetained: agentRunReconciler.hasRetainedTerminal(
@@ -1829,32 +1843,6 @@ async function requireReadableProject(params: {
     throw new ApiError(404, "Project not found");
   }
   return project;
-}
-
-async function mayReadProjectSession(params: {
-  projectId: string;
-  organizationId: string;
-  userId: string;
-}): Promise<boolean> {
-  const project = await ProjectModel.findById(params.projectId);
-  if (
-    !project ||
-    !(await ProjectAccessModel.userCanAccessProject({
-      sessionAccess: true,
-      project,
-      userId: params.userId,
-      organizationId: params.organizationId,
-    }))
-  ) {
-    return false;
-  }
-  return ResourcePermissions.allows({
-    userId: params.userId,
-    organizationId: params.organizationId,
-    resource: "conversation",
-    scope: "*",
-    action: "read",
-  });
 }
 
 async function requireReadableAgentRuntime(

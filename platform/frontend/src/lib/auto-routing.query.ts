@@ -261,12 +261,10 @@ async function applyFit(
   saved: string,
 ) {
   if (!data) return;
-  queryClient.setQueryData<AutoRouter[]>(
-    autoRoutingKeys.routers(),
-    (routers) =>
-      routers?.some((router) => router.id === data.id)
-        ? routers.map((router) => (router.id === data.id ? data : router))
-        : routers && [...routers, data],
+  queryClient.setQueryData<AutoRouter[]>(autoRoutingKeys.routers(), (routers) =>
+    routers?.some((router) => router.id === data.id)
+      ? routers.map((router) => (router.id === data.id ? data : router))
+      : routers && [...routers, data],
   );
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: autoRoutingKeys.available() }),

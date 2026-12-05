@@ -9,10 +9,10 @@ import {
   type SupportedProvider,
 } from "@archestra/shared";
 import { AlertTriangle } from "lucide-react";
-import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AgentSelector } from "@/components/agent-selector";
 import { ChannelIcon } from "@/components/channel-icon";
+import Link from "@/components/link";
 import { LlmModelSearchableSelect } from "@/components/llm-model-select";
 import { LlmProviderApiKeyDropdown } from "@/components/llm-provider-api-key-dropdown";
 import {

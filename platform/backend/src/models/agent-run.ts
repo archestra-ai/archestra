@@ -5,6 +5,7 @@ import {
   desc,
   eq,
   getTableColumns,
+  gte,
   ilike,
   inArray,
   isNotNull,
@@ -222,6 +223,34 @@ class AgentRunModel {
           ]
         : [],
     );
+  }
+
+  /**
+   * How many turns in a workspace started since `since` and failed with one
+   * of `codes`: the loop guard for continuing lost turns automatically.
+   */
+  static async countFailedTurns(params: {
+    workloadName: string;
+    codes: readonly string[];
+    since: Date;
+  }): Promise<number> {
+    const [row] = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(schema.agentRunsTable)
+      .innerJoin(
+        schema.a2aTasksTable,
+        eq(schema.agentRunsTable.taskId, schema.a2aTasksTable.id),
+      )
+      .where(
+        and(
+          eq(schema.agentRunsTable.workloadName, params.workloadName),
+          gte(schema.agentRunsTable.startedAt, params.since),
+          inArray(sql`${schema.a2aTasksTable.failure}->>'code'`, [
+            ...params.codes,
+          ]),
+        ),
+      );
+    return row?.count ?? 0;
   }
 
   static async findByTaskId(taskId: string): Promise<AgentRunRecord | null> {
@@ -663,6 +692,14 @@ class AgentRunModel {
           eq(schema.chatopsChannelBindingsTable.channelId, params.channelId),
           sql`${schema.agentRunsTable.completionTarget}->>'type' = 'chatops'`,
           sql`${schema.agentRunsTable.completionTarget}->>'threadId' = ${params.threadId}`,
+          or(
+            sql`${schema.agentRunsTable.completionTarget}->>'originatingTaskId' = ${schema.agentRunsTable.taskId}::text`,
+            eq(
+              schema.agentRunsTable.agentId,
+              params.pinnedAgentId ??
+                schema.chatopsChannelBindingsTable.agentId,
+            ),
+          ),
           params.pinnedAgentId
             ? sql`${schema.agentRunsTable.completionTarget}->>'pinnedAgentId' = ${params.pinnedAgentId}`
             : sql`${schema.agentRunsTable.completionTarget}->>'pinnedAgentId' IS NULL`,
@@ -748,6 +785,13 @@ class AgentRunModel {
   static async listForAgent(params: {
     agentId: string;
     organizationId: string;
+    /**
+     * Only turns that failed at or after this time, most recent failure
+     * first. Includes failed earlier turns of a session, which the default
+     * listing leaves out.
+     */
+    failedSince?: Date;
+    limit?: number;
   }): Promise<AgentRunListItem[]> {
     const {
       logs: _logs,
@@ -763,7 +807,7 @@ class AgentRunModel {
       scopeColumn: schema.agentRunsTable.taskId,
       ownerColumn: schema.agentRunsTable.actorUserId,
     };
-    const rows = await db
+    const query = db
       .select({
         ...runColumns,
         sessionId: sql<string>`COALESCE(${schema.agentWorkspacesTable.id}, ${schema.agentRunsTable.taskId})`,
@@ -828,12 +872,26 @@ class AgentRunModel {
         and(
           eq(schema.agentRunsTable.agentId, params.agentId),
           eq(schema.agentRunsTable.organizationId, params.organizationId),
-          // One row per session: its current turn, as the sidebar lists it.
-          sql`(${schema.agentWorkspacesTable.lastTaskId} IS NULL
+          params.failedSince
+            ? and(
+                eq(schema.a2aTasksTable.state, "TASK_STATE_FAILED"),
+                // Bind UTC wall time explicitly for the timezone-less column.
+                sql`${schema.a2aTasksTable.stateChangedAt} >= ${params.failedSince.toISOString()}`,
+              )
+            : // One row per session: its current turn, as the sidebar lists it.
+              sql`(${schema.agentWorkspacesTable.lastTaskId} IS NULL
             OR ${schema.agentWorkspacesTable.lastTaskId} = ${schema.agentRunsTable.taskId})`,
         ),
       )
-      .orderBy(desc(schema.agentRunsTable.startedAt));
+      .orderBy(
+        desc(
+          params.failedSince
+            ? schema.a2aTasksTable.stateChangedAt
+            : schema.agentRunsTable.startedAt,
+        ),
+        desc(schema.agentRunsTable.id),
+      );
+    const rows = await (params.limit ? query.limit(params.limit) : query);
     return rows.map(({ workspaceState, workspaceExpiresAt, ...run }) => ({
       ...run,
       workspace:

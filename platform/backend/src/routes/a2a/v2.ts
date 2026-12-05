@@ -40,6 +40,7 @@ import { a2aTaskEventNotifier } from "@/agents/a2a/a2a-task-event-notifier";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import config from "@/config";
 import { AgentModel, ModelModel } from "@/models";
+import { productAnalytics } from "@/observability/product-analytics";
 import {
   extractBearerToken,
   resolveTokenOrganizationId,
@@ -47,6 +48,7 @@ import {
 } from "@/routes/mcp-gateway/utils";
 import { preflightAgentRuntimeModelCompatibility } from "@/services/agent-runtime/model-compatibility";
 import { resolveAgentRuntime } from "@/services/agent-runtime/pod-run";
+import { FileBytesMissingError } from "@/skills-sandbox/file-storage";
 import { type Agent, ApiError, UuidIdSchema } from "@/types";
 import { isTerminalA2ATaskState } from "@/types/a2a-task";
 import { clientErrorMessage } from "@/utils/db";
@@ -287,6 +289,78 @@ const a2aRoutes: FastifyPluginAsyncZod = async (fastify) => {
       }
 
       return reply.send(card);
+    },
+  );
+
+  // A file a task delivered: the target of the `url` file parts in the task's
+  // response artifact. Same bearer credential as the JSON-RPC endpoint; a
+  // caller who may read the task may download exactly the files it produced.
+  fastify.get(
+    `${endpoint}/:agentId/tasks/:taskId/files/:fileId`,
+    {
+      schema: {
+        description:
+          "Download a file an A2A task delivered as a file part of its response artifact",
+        tags: ["A2A"],
+        params: z.object({
+          agentId: UuidIdSchema,
+          taskId: UuidIdSchema,
+          fileId: UuidIdSchema,
+        }),
+        // No `response` schema: the body is the file's bytes, not JSON. The
+        // global error handler still formats 4xx/5xx as JSON.
+      },
+    },
+    async (request, reply) => {
+      const token = extractBearerToken(request);
+      if (!token) {
+        reply.header("WWW-Authenticate", 'Bearer realm="a2a"');
+        throw new ApiError(
+          401,
+          "Authorization header required. Use: Bearer <platform_token>",
+        );
+      }
+
+      let file: Awaited<ReturnType<A2AV2Router["getTaskFile"]>>;
+      try {
+        file = await router.getTaskFile({ ...request.params, token });
+      } catch (error) {
+        if (
+          error instanceof A2AV2RouterError &&
+          error.kind === A2AV2RouterErrorKind.FailedToResolveActor
+        ) {
+          reply.header(
+            "WWW-Authenticate",
+            'Bearer realm="a2a", error="invalid_token"',
+          );
+          throw new ApiError(401, "Invalid or unauthorized token");
+        }
+        // An unknown agent, a task this caller cannot read, and bytes that
+        // are gone all answer the same 404.
+        if (
+          error instanceof A2AV2RouterError ||
+          (error instanceof A2AError &&
+            error.kind === A2AErrorKind.TaskNotFound) ||
+          error instanceof FileBytesMissingError
+        ) {
+          throw new ApiError(404, "File not found");
+        }
+        throw error;
+      }
+      if (!file) {
+        throw new ApiError(404, "File not found");
+      }
+
+      // Always a download: `nosniff` and a sandboxing CSP keep a file whose
+      // stored type is HTML or SVG from ever running on this origin.
+      return reply
+        .header("Content-Type", file.mimeType)
+        .header("Content-Length", String(file.data.byteLength))
+        .header("Content-Disposition", attachmentDisposition(file.filename))
+        .header("X-Content-Type-Options", "nosniff")
+        .header("Content-Security-Policy", "default-src 'none'; sandbox")
+        .header("Cache-Control", "private, no-store")
+        .send(file.data);
     },
   );
 
@@ -871,7 +945,7 @@ function buildA2ASecuritySchemes() {
 function resolveA2ABaseUrl(request: {
   headers: Record<string, string | string[] | undefined>;
 }): string {
-  const host = (request.headers.host as string) || "localhost:9000";
+  const host = (request.headers.host as string) || "localhost:3000";
   const forwarded = request.headers["x-forwarded-proto"];
   const proto = Array.isArray(forwarded) ? forwarded[0] : forwarded;
   if (proto) {
@@ -982,12 +1056,14 @@ const A2A_V2_ROUTER_ERRORS = {
 };
 
 class A2AV2RouterError extends Error {
+  public readonly kind: A2AV2RouterErrorKind;
   public readonly code: number;
   public readonly message: string;
 
   constructor(kind: A2AV2RouterErrorKind, details?: string) {
     const baseError = A2A_V2_ROUTER_ERRORS[kind];
     super(details ? `${baseError.message}: ${details}` : baseError.message);
+    this.kind = kind;
     this.code = baseError.code;
     this.message = details
       ? `${baseError.message}: ${details}`
@@ -1069,6 +1145,7 @@ class A2AV2Router {
             ?.returnImmediately,
         ),
       });
+      captureMessageReceived({ actor, streaming: false });
     }
 
     return await func({ actor, agentId: agent.id, request: parsed });
@@ -1128,9 +1205,27 @@ class A2AV2Router {
       followFromSeq: number;
     }) => void;
   }) {
+    captureMessageReceived({ actor: params.actor, streaming: true });
     return this.manager.sendMessage({
       ...params,
       taskRun: { createTask: true, detached: true },
+    });
+  }
+
+  /** A file a task delivered, for the task file download route. */
+  async getTaskFile(params: {
+    agentId: string;
+    taskId: string;
+    fileId: string;
+    token: string;
+  }) {
+    const agent = await this.getAgentById(params.agentId);
+    const actor = await this.resolveActor(agent.id, params.token);
+    return this.manager.getTaskFile({
+      actor,
+      agentId: agent.id,
+      taskId: params.taskId,
+      fileId: params.fileId,
     });
   }
 
@@ -1321,3 +1416,31 @@ class A2AV2Router {
 }
 
 export default a2aRoutes;
+
+function captureMessageReceived(params: {
+  actor: A2AActor;
+  streaming: boolean;
+}): void {
+  productAnalytics.capture("a2a_message_received", {
+    userId: params.actor.kind === "user" ? params.actor.id : null,
+    properties: {
+      api_version: "v2",
+      streaming: params.streaming,
+      actor_kind: params.actor.kind,
+    },
+  });
+}
+
+/**
+ * `Content-Disposition` for a download: an ASCII `filename` every client can
+ * parse, plus the exact name as RFC 6266 `filename*` for those that read it.
+ */
+function attachmentDisposition(filename: string): string {
+  const ascii = filename.replace(/[^A-Za-z0-9._\- ]/g, "_") || "file";
+  // RFC 5987 `attr-char` leaves out ' ( ) *, which encodeURIComponent keeps.
+  const encoded = encodeURIComponent(filename).replace(
+    /['()*]/g,
+    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
+}

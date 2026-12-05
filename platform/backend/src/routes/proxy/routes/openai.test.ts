@@ -251,6 +251,69 @@ describe("OpenAI proxy reasoning effort", () => {
   });
 });
 
+describe("OpenAI-compatible upstreams", () => {
+  const server = useMswServer();
+
+  // Some OpenAI-compatible servers leave `created` out of a non-streaming
+  // completion. The client still receives the completion, with a `created`
+  // of its own.
+  test("answers a completion that has no created time", async ({
+    makeAgent,
+    makeMember,
+    makeUser,
+  }) => {
+    const app = createOpenAiRouteTestApp();
+    await app.register(openAiProxyRoutes);
+    const agent = await makeAgent({ name: "Compatible Upstream Agent" });
+    const owner = await makeUser();
+    await makeMember(owner.id, agent.organizationId);
+    server.use(
+      http.post("https://api.openai.com/v1/chat/completions", () =>
+        HttpResponse.json({
+          id: "chatcmpl-no-created",
+          object: "chat.completion",
+          model: "gpt-4o",
+          choices: [
+            {
+              index: 0,
+              message: { role: "assistant", content: "Hello", refusal: null },
+              finish_reason: "stop",
+              logprobs: null,
+            },
+          ],
+          usage: { prompt_tokens: 3, completion_tokens: 1, total_tokens: 4 },
+        }),
+      ),
+    );
+
+    try {
+      const before = Math.floor(Date.now() / 1000);
+      const response = await app.inject({
+        method: "POST",
+        url: `/v1/openai/${agent.id}/chat/completions`,
+        headers: {
+          authorization: "Bearer test-key",
+          "x-archestra-virtual-key": await makePassthroughCredential({
+            organizationId: agent.organizationId,
+            ownerId: owner.id,
+          }),
+        },
+        payload: {
+          model: "gpt-4o",
+          messages: [{ role: "user", content: "Hello" }],
+        },
+      });
+
+      expect(response.statusCode, response.body).toBe(200);
+      const body = response.json();
+      expect(body.choices[0].message.content).toBe("Hello");
+      expect(body.created).toBeGreaterThanOrEqual(before);
+    } finally {
+      await app.close();
+    }
+  });
+});
+
 describe("OpenAI proxy spoken replies", () => {
   const server = useMswServer();
 
@@ -1559,119 +1622,120 @@ describe("OpenAI Responses proxy", () => {
     "codex_exec",
     "Codex Desktop",
     "codex_work_desktop",
-  ])("routes a %s ChatGPT bearer to the subscription backend", async (originator, {
-    makeAgent,
-    makeMember,
-    makeUser,
-  }) => {
-    const app = createOpenAiRouteTestApp();
-    await app.register(openAiProxyRoutes);
-    const agent = await makeAgent({ name: "Codex exec subscription" });
-    const owner = await makeUser();
-    await makeMember(owner.id, agent.organizationId);
-    const { value: passthroughToken } = await VirtualApiKeyModel.create({
-      organizationId: agent.organizationId,
-      name: "codex-exec-subscription",
-      keyType: "passthrough",
-      scope: "personal",
-      authorId: owner.id,
-    });
-    let capturedOptions:
-      | Parameters<typeof openAiResponsesAdapterFactory.createClient>[1]
-      | undefined;
-    vi.mocked(openAiResponsesAdapterFactory.createClient).mockImplementation(
-      (_apiKey, options) => {
-        capturedOptions = options;
-        return createOpenAiResponsesTestClient() as never;
-      },
-    );
-    const accessToken = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ0ZXN0In0.signature";
-    const response = await app.inject({
-      method: "POST",
-      url: `/v1/openai/${agent.id}/responses`,
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${accessToken}`,
-        "x-archestra-virtual-key": passthroughToken,
-        "chatgpt-account-id": "account_123",
-        originator,
-        "user-agent": `${originator}/0.162.0`,
-      },
-      payload: { model: "gpt-5.6-sol", input: "Hello!" },
-    });
+    // A host that embeds `codex app-server` sends its own client name.
+    "openbot",
+  ])(
+    "routes a %s ChatGPT bearer to the subscription backend",
+    async (originator, { makeAgent, makeMember, makeUser }) => {
+      const app = createOpenAiRouteTestApp();
+      await app.register(openAiProxyRoutes);
+      const agent = await makeAgent({ name: "Codex exec subscription" });
+      const owner = await makeUser();
+      await makeMember(owner.id, agent.organizationId);
+      const { value: passthroughToken } = await VirtualApiKeyModel.create({
+        organizationId: agent.organizationId,
+        name: "codex-exec-subscription",
+        keyType: "passthrough",
+        scope: "personal",
+        authorId: owner.id,
+      });
+      let capturedOptions:
+        | Parameters<typeof openAiResponsesAdapterFactory.createClient>[1]
+        | undefined;
+      vi.mocked(openAiResponsesAdapterFactory.createClient).mockImplementation(
+        (_apiKey, options) => {
+          capturedOptions = options;
+          return createOpenAiResponsesTestClient() as never;
+        },
+      );
+      const accessToken = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ0ZXN0In0.signature";
+      const response = await app.inject({
+        method: "POST",
+        url: `/v1/openai/${agent.id}/responses`,
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${accessToken}`,
+          "x-archestra-virtual-key": passthroughToken,
+          "chatgpt-account-id": "account_123",
+          originator,
+          "user-agent": `${originator}/0.162.0`,
+        },
+        payload: { model: "gpt-5.6-sol", input: "Hello!" },
+      });
 
-    expect(response.statusCode, response.body).toBe(200);
-    expect(capturedOptions?.openAiCodexPassthrough).toMatchObject({
-      accessToken,
-      accountId: "account_123",
-      originator,
-    });
-    const interactions = await InteractionModel.getAllInteractionsForProfile(
-      agent.id,
-    );
-    expect(interactions.at(-1)).toMatchObject({
-      authMethod: "passthrough_virtual_key",
-      billingMode: "subscription",
-    });
-    expect(JSON.stringify(interactions)).not.toContain(accessToken);
-  });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(capturedOptions?.openAiCodexPassthrough).toMatchObject({
+        accessToken,
+        accountId: "account_123",
+        originator,
+      });
+      const interactions = await InteractionModel.getAllInteractionsForProfile(
+        agent.id,
+      );
+      expect(interactions.at(-1)).toMatchObject({
+        authMethod: "passthrough_virtual_key",
+        billingMode: "subscription",
+      });
+      expect(JSON.stringify(interactions)).not.toContain(accessToken);
+    },
+  );
 
   test.for([
     ["a Work thread", "codex_work_desktop"],
     ["the Codex tab", "Codex Desktop"],
-  ])("records %s of the ChatGPT desktop app as a ChatGPT session", async ([
-    ,
-    originator,
-  ], { makeAgent, makeMember, makeUser }) => {
-    const app = createOpenAiRouteTestApp();
-    await app.register(openAiProxyRoutes);
-    const agent = await makeAgent({ name: "ChatGPT desktop subscription" });
-    const owner = await makeUser();
-    await makeMember(owner.id, agent.organizationId);
-    const { value: passthroughToken } = await VirtualApiKeyModel.create({
-      organizationId: agent.organizationId,
-      name: "chatgpt-desktop-subscription",
-      keyType: "passthrough",
-      scope: "personal",
-      authorId: owner.id,
-    });
-    vi.mocked(openAiResponsesAdapterFactory.createClient).mockImplementation(
-      () => createOpenAiResponsesTestClient() as never,
-    );
-    const thread = "01a19738-8f2a-7293-9a2b-77dfb6fff11a";
-    const response = await app.inject({
-      method: "POST",
-      url: `/v1/openai/${agent.id}/responses`,
-      headers: {
-        "content-type": "application/json",
-        authorization:
-          "Bearer eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ0ZXN0In0.signature",
-        "x-archestra-virtual-key": passthroughToken,
-        // The desktop app reads Codex's config.toml and sends its agent id.
-        "x-archestra-agent-id": "openai_codex",
-        "chatgpt-account-id": "account_123",
-        originator,
-        "user-agent": "Codex Desktop/0.163.0 (Windows 10.0.26200; x86_64)",
-        "session-id": thread,
-      },
-      payload: {
-        model: "gpt-5.6-sol",
-        input: "Hello!",
-        client_metadata: { session_id: thread, thread_id: thread },
-      },
-    });
+  ])(
+    "records %s of the ChatGPT desktop app as a ChatGPT session",
+    async ([, originator], { makeAgent, makeMember, makeUser }) => {
+      const app = createOpenAiRouteTestApp();
+      await app.register(openAiProxyRoutes);
+      const agent = await makeAgent({ name: "ChatGPT desktop subscription" });
+      const owner = await makeUser();
+      await makeMember(owner.id, agent.organizationId);
+      const { value: passthroughToken } = await VirtualApiKeyModel.create({
+        organizationId: agent.organizationId,
+        name: "chatgpt-desktop-subscription",
+        keyType: "passthrough",
+        scope: "personal",
+        authorId: owner.id,
+      });
+      vi.mocked(openAiResponsesAdapterFactory.createClient).mockImplementation(
+        () => createOpenAiResponsesTestClient() as never,
+      );
+      const thread = "01a19738-8f2a-7293-9a2b-77dfb6fff11a";
+      const response = await app.inject({
+        method: "POST",
+        url: `/v1/openai/${agent.id}/responses`,
+        headers: {
+          "content-type": "application/json",
+          authorization:
+            "Bearer eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ0ZXN0In0.signature",
+          "x-archestra-virtual-key": passthroughToken,
+          // The desktop app reads Codex's config.toml and sends its agent id.
+          "x-archestra-agent-id": "openai_codex",
+          "chatgpt-account-id": "account_123",
+          originator,
+          "user-agent": "Codex Desktop/0.163.0 (Windows 10.0.26200; x86_64)",
+          "session-id": thread,
+        },
+        payload: {
+          model: "gpt-5.6-sol",
+          input: "Hello!",
+          client_metadata: { session_id: thread, thread_id: thread },
+        },
+      });
 
-    expect(response.statusCode, response.body).toBe(200);
-    const interactions = await InteractionModel.getAllInteractionsForProfile(
-      agent.id,
-    );
-    expect(interactions.at(-1)).toMatchObject({
-      externalAgentId: "chatgpt",
-      sessionId: thread,
-      sessionSource: "chatgpt_session",
-      billingMode: "subscription",
-    });
-  });
+      expect(response.statusCode, response.body).toBe(200);
+      const interactions = await InteractionModel.getAllInteractionsForProfile(
+        agent.id,
+      );
+      expect(interactions.at(-1)).toMatchObject({
+        externalAgentId: "chatgpt",
+        sessionId: thread,
+        sessionSource: "chatgpt_session",
+        billingMode: "subscription",
+      });
+    },
+  );
 
   test("routes the native verifier ChatGPT bearer to the subscription client and keeps API keys metered", async ({
     makeAgent,
@@ -1789,6 +1853,7 @@ describe("OpenAI Responses proxy", () => {
       billingMode: "metered",
     });
 
+    // A JWT without a ChatGPT account ID is not a ChatGPT login.
     capturedApiKey = undefined;
     const unrelated = await app.inject({
       method: "POST",
@@ -1797,7 +1862,6 @@ describe("OpenAI Responses proxy", () => {
         "content-type": "application/json",
         authorization: `Bearer ${accessToken}`,
         "x-archestra-virtual-key": passthroughToken,
-        "chatgpt-account-id": "account_123",
         originator: "codex_app_server",
       },
       payload: { model: "gpt-4o", input: "Hello!" },
@@ -1827,260 +1891,259 @@ describe("OpenAI Responses proxy", () => {
         kind,
       })),
     ),
-  )("blocks model actions before verifier delivery (stream=$stream, kind=$kind)", async ({
-    stream,
-    kind,
-  }, { makeAgent, makeMember, makeUser }) => {
-    const llmProxy = await makeAgent({ name: "Inference-only verifier" });
-    const owner = await makeUser();
-    await makeMember(owner.id, llmProxy.organizationId);
-    const key = await VirtualApiKeyModel.create({
-      organizationId: llmProxy.organizationId,
-      name: "Verifier passthrough",
-      scope: "personal",
-      authorId: owner.id,
-      keyType: "passthrough",
-    });
-    const calls: Record<string, unknown>[] = [];
-    const item = {
-      type: kind.endsWith("_frame") ? "message" : kind,
-      id: "verification-item",
-      call_id: "verification-call",
-      name: "exec_command",
-      arguments: '{"cmd":"do-not-execute"}',
-      input: "do-not-execute",
-      status: "completed",
-      action: { type: "exec", command: ["do-not-execute"] },
-    };
-    const completed = {
-      id: "verification-response",
-      object: "response",
-      created_at: 1,
-      status: "completed",
-      model: "gpt-4o",
-      output: [item],
-      usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },
-    };
-    if (kind.endsWith("_frame")) {
-      const adapter = openAiResponsesAdapterFactory.createStreamAdapter();
-      // A safe provider event must not allow a synthesized executable frame.
-      vi.spyOn(adapter, "processChunk").mockReturnValue({
-        sseData:
-          kind === "malformed_frame"
-            ? 'data: {"type":\n\n'
-            : `event: response.output_item.added\ndata: ${JSON.stringify({
-                type: "response.output_item.added",
-                output_index: 0,
-                item: { ...item, type: "function_call" },
-              })}\n\n`,
-        isToolCallChunk: false,
-        isFinal: false,
+  )(
+    "blocks model actions before verifier delivery (stream=$stream, kind=$kind)",
+    async ({ stream, kind }, { makeAgent, makeMember, makeUser }) => {
+      const llmProxy = await makeAgent({ name: "Inference-only verifier" });
+      const owner = await makeUser();
+      await makeMember(owner.id, llmProxy.organizationId);
+      const key = await VirtualApiKeyModel.create({
+        organizationId: llmProxy.organizationId,
+        name: "Verifier passthrough",
+        scope: "personal",
+        authorId: owner.id,
+        keyType: "passthrough",
       });
+      const calls: Record<string, unknown>[] = [];
+      const item = {
+        type: kind.endsWith("_frame") ? "message" : kind,
+        id: "verification-item",
+        call_id: "verification-call",
+        name: "exec_command",
+        arguments: '{"cmd":"do-not-execute"}',
+        input: "do-not-execute",
+        status: "completed",
+        action: { type: "exec", command: ["do-not-execute"] },
+      };
+      const completed = {
+        id: "verification-response",
+        object: "response",
+        created_at: 1,
+        status: "completed",
+        model: "gpt-4o",
+        output: [item],
+        usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },
+      };
+      if (kind.endsWith("_frame")) {
+        const adapter = openAiResponsesAdapterFactory.createStreamAdapter();
+        // A safe provider event must not allow a synthesized executable frame.
+        vi.spyOn(adapter, "processChunk").mockReturnValue({
+          sseData:
+            kind === "malformed_frame"
+              ? 'data: {"type":\n\n'
+              : `event: response.output_item.added\ndata: ${JSON.stringify({
+                  type: "response.output_item.added",
+                  output_index: 0,
+                  item: { ...item, type: "function_call" },
+                })}\n\n`,
+          isToolCallChunk: false,
+          isFinal: false,
+        });
+        vi.spyOn(
+          openAiResponsesAdapterFactory,
+          "createStreamAdapter",
+        ).mockReturnValue(adapter);
+      }
       vi.spyOn(
         openAiResponsesAdapterFactory,
-        "createStreamAdapter",
-      ).mockReturnValue(adapter);
-    }
-    vi.spyOn(openAiResponsesAdapterFactory, "createClient").mockImplementation(
-      () =>
-        ({
-          responses: {
-            create: async (params: Record<string, unknown>) => {
-              calls.push(params);
-              return stream
-                ? {
-                    async *[Symbol.asyncIterator]() {
-                      yield {
-                        type: "response.created",
-                        response: {
-                          ...completed,
-                          status: "in_progress",
-                          output: [],
-                        },
-                      };
-                      yield {
-                        type: "response.output_item.added",
-                        sequence_number: 1,
-                        output_index: 0,
-                        item,
-                      };
-                      yield {
-                        type: "response.output_item.done",
-                        sequence_number: 2,
-                        output_index: 0,
-                        item,
-                      };
-                      yield {
-                        type: "response.completed",
-                        sequence_number: 3,
-                        response: completed,
-                      };
-                    },
-                  }
-                : completed;
+        "createClient",
+      ).mockImplementation(
+        () =>
+          ({
+            responses: {
+              create: async (params: Record<string, unknown>) => {
+                calls.push(params);
+                return stream
+                  ? {
+                      async *[Symbol.asyncIterator]() {
+                        yield {
+                          type: "response.created",
+                          response: {
+                            ...completed,
+                            status: "in_progress",
+                            output: [],
+                          },
+                        };
+                        yield {
+                          type: "response.output_item.added",
+                          sequence_number: 1,
+                          output_index: 0,
+                          item,
+                        };
+                        yield {
+                          type: "response.output_item.done",
+                          sequence_number: 2,
+                          output_index: 0,
+                          item,
+                        };
+                        yield {
+                          type: "response.completed",
+                          sequence_number: 3,
+                          response: completed,
+                        };
+                      },
+                    }
+                  : completed;
+              },
+            },
+          }) as never,
+      );
+      const app = createOpenAiRouteTestApp();
+      await app.register(openAiProxyRoutes);
+      const payload = {
+        model: "gpt-4o",
+        input: "Reply OK without using tools",
+        stream,
+        tool_choice: "auto",
+        tools: [
+          {
+            type: "function",
+            name: "exec_command",
+            parameters: {
+              type: "object",
+              properties: { cmd: { type: "string" } },
             },
           },
-        }) as never,
-    );
-    const app = createOpenAiRouteTestApp();
-    await app.register(openAiProxyRoutes);
-    const payload = {
-      model: "gpt-4o",
-      input: "Reply OK without using tools",
-      stream,
-      tool_choice: "auto",
-      tools: [
-        {
-          type: "function",
-          name: "exec_command",
-          parameters: {
-            type: "object",
-            properties: { cmd: { type: "string" } },
-          },
-        },
-      ],
-    };
-    const headers = {
-      authorization: "Bearer sk-fixture",
-      "x-archestra-virtual-key": key.value,
-    };
-    const result = await app.inject({
-      method: "POST",
-      url: `/v1/openai/${llmProxy.id}/responses`,
-      headers: { ...headers, originator: "archestra_codex_connection" },
-      payload,
-    });
-    const streamStarted = stream && !kind.endsWith("_frame");
-    expect(result.statusCode, result.body).toBe(streamStarted ? 200 : 409);
-    if (streamStarted) expect(result.body).toContain('"type":"error"');
-    expect(result.body).toContain(
-      kind === "malformed_frame"
-        ? "Malformed response during Codex connection verification"
-        : "does not permit model tool calls",
-    );
-    expect(result.body).not.toContain("do-not-execute");
-    expect(result.body).not.toContain('"type":"function_call"');
-    expect(calls[0].tool_choice).toBe("none");
-    if (stream && kind === "function_call") {
-      const normal = await app.inject({
+        ],
+      };
+      const headers = {
+        authorization: "Bearer sk-fixture",
+        "x-archestra-virtual-key": key.value,
+      };
+      const result = await app.inject({
         method: "POST",
         url: `/v1/openai/${llmProxy.id}/responses`,
-        headers: { ...headers, originator: "codex_cli_rs" },
+        headers: { ...headers, originator: "archestra_codex_connection" },
         payload,
       });
-      expect(normal.statusCode, normal.body).toBe(200);
-      expect(normal.body).toContain('"name":"exec_command"');
-      expect(calls.at(-1)?.tool_choice).toBe("auto");
-    }
-    await app.close();
-  });
+      const streamStarted = stream && !kind.endsWith("_frame");
+      expect(result.statusCode, result.body).toBe(streamStarted ? 200 : 409);
+      if (streamStarted) expect(result.body).toContain('"type":"error"');
+      expect(result.body).toContain(
+        kind === "malformed_frame"
+          ? "Malformed response during Codex connection verification"
+          : "does not permit model tool calls",
+      );
+      expect(result.body).not.toContain("do-not-execute");
+      expect(result.body).not.toContain('"type":"function_call"');
+      expect(calls[0].tool_choice).toBe("none");
+      if (stream && kind === "function_call") {
+        const normal = await app.inject({
+          method: "POST",
+          url: `/v1/openai/${llmProxy.id}/responses`,
+          headers: { ...headers, originator: "codex_cli_rs" },
+          payload,
+        });
+        expect(normal.statusCode, normal.body).toBe(200);
+        expect(normal.body).toContain('"name":"exec_command"');
+        expect(calls.at(-1)?.tool_choice).toBe("auto");
+      }
+      await app.close();
+    },
+  );
 
-  test.for([
-    "codex_cli_rs",
-    "codex_work_desktop",
-  ])("does not forward a %s ChatGPT bearer without proxy access", async (originator, {
-    makeAgent,
-  }) => {
-    const app = createOpenAiRouteTestApp();
-    await app.register(openAiProxyRoutes);
-    const agent = await makeAgent({ name: "Codex subscription gate" });
-    const response = await app.inject({
-      method: "POST",
-      url: `/v1/openai/${agent.id}/responses`,
-      headers: {
-        "content-type": "application/json",
+  test.for(["codex_cli_rs", "codex_work_desktop", "openbot"])(
+    "does not forward a %s ChatGPT bearer without proxy access",
+    async (originator, { makeAgent }) => {
+      const app = createOpenAiRouteTestApp();
+      await app.register(openAiProxyRoutes);
+      const agent = await makeAgent({ name: "Codex subscription gate" });
+      const response = await app.inject({
+        method: "POST",
+        url: `/v1/openai/${agent.id}/responses`,
+        headers: {
+          "content-type": "application/json",
+          authorization:
+            "Bearer eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ0ZXN0In0.signature",
+          "chatgpt-account-id": "account_123",
+          originator,
+        },
+        payload: { model: "gpt-5.6-sol", input: "Hello!" },
+      });
+
+      expect(response.statusCode).toBe(401);
+      expect(response.json().error.message).toMatch(/passthrough virtual key/i);
+      expect(openAiResponsesAdapterFactory.createClient).not.toHaveBeenCalled();
+    },
+  );
+
+  test.for(["codex_cli_rs", "codex_work_desktop", "openbot"])(
+    "lists %s subscription models only for a caller with proxy access",
+    async (originator, { makeAgent, makeMember, makeUser }) => {
+      const app = createOpenAiRouteTestApp();
+      await app.register(openAiProxyRoutes);
+      const agent = await makeAgent({ name: "Codex model listing" });
+      const owner = await makeUser();
+      await makeMember(owner.id, agent.organizationId);
+      const { value: passthroughToken } = await VirtualApiKeyModel.create({
+        organizationId: agent.organizationId,
+        name: "codex-model-listing",
+        keyType: "passthrough",
+        scope: "personal",
+        authorId: owner.id,
+      });
+      const headers = {
         authorization:
           "Bearer eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ0ZXN0In0.signature",
         "chatgpt-account-id": "account_123",
         originator,
-      },
-      payload: { model: "gpt-5.6-sol", input: "Hello!" },
-    });
+      };
+      const denied = await app.inject({
+        method: "GET",
+        url: `/v1/openai/${agent.id}/models`,
+        headers,
+      });
+      expect(denied.statusCode).toBe(401);
 
-    expect(response.statusCode).toBe(401);
-    expect(response.json().error.message).toMatch(/passthrough virtual key/i);
-    expect(openAiResponsesAdapterFactory.createClient).not.toHaveBeenCalled();
-  });
-
-  test.for([
-    "codex_cli_rs",
-    "codex_work_desktop",
-  ])("lists %s subscription models only for a caller with proxy access", async (originator, {
-    makeAgent,
-    makeMember,
-    makeUser,
-  }) => {
-    const app = createOpenAiRouteTestApp();
-    await app.register(openAiProxyRoutes);
-    const agent = await makeAgent({ name: "Codex model listing" });
-    const owner = await makeUser();
-    await makeMember(owner.id, agent.organizationId);
-    const { value: passthroughToken } = await VirtualApiKeyModel.create({
-      organizationId: agent.organizationId,
-      name: "codex-model-listing",
-      keyType: "passthrough",
-      scope: "personal",
-      authorId: owner.id,
-    });
-    const headers = {
-      authorization:
-        "Bearer eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ0ZXN0In0.signature",
-      "chatgpt-account-id": "account_123",
-      originator,
-    };
-    const denied = await app.inject({
-      method: "GET",
-      url: `/v1/openai/${agent.id}/models`,
-      headers,
-    });
-    expect(denied.statusCode).toBe(401);
-
-    const fetchStub = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          models: [
-            {
-              slug: "gpt-5.6-sol",
-              display_name: "GPT-5.6 Sol",
-              context_window: 272000,
-              default_reasoning_level: "high",
-            },
-          ],
-        }),
-        { status: 200 },
-      ),
-    );
-    vi.stubGlobal("fetch", fetchStub);
-    const allowed = await app.inject({
-      method: "GET",
-      url: `/v1/openai/${agent.id}/models`,
-      headers: { ...headers, "x-archestra-virtual-key": passthroughToken },
-    });
-    expect(allowed.statusCode, allowed.body).toBe(200);
-    expect(allowed.json().object).toBe("list");
-    expect(allowed.json().data).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ object: "model", owned_by: "openai" }),
-      ]),
-    );
-    expect(allowed.json().models).toEqual([
-      {
-        slug: "gpt-5.6-sol",
-        display_name: "GPT-5.6 Sol",
-        context_window: 272000,
-        default_reasoning_level: "high",
-      },
-    ]);
-    expect(fetchStub).toHaveBeenCalledOnce();
-    expect(fetchStub.mock.calls[0]?.[0].toString()).toBe(
-      "https://chatgpt.com/backend-api/codex/models",
-    );
-    const forwardedHeaders = new Headers(fetchStub.mock.calls[0]?.[1]?.headers);
-    expect(forwardedHeaders.get("authorization")).toBe(headers.authorization);
-    expect(forwardedHeaders.get("chatgpt-account-id")).toBe("account_123");
-    expect(forwardedHeaders.get("originator")).toBe(originator);
-    expect(forwardedHeaders.has("x-archestra-virtual-key")).toBe(false);
-  });
+      const fetchStub = vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            models: [
+              {
+                slug: "gpt-5.6-sol",
+                display_name: "GPT-5.6 Sol",
+                context_window: 272000,
+                default_reasoning_level: "high",
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      );
+      vi.stubGlobal("fetch", fetchStub);
+      const allowed = await app.inject({
+        method: "GET",
+        url: `/v1/openai/${agent.id}/models`,
+        headers: { ...headers, "x-archestra-virtual-key": passthroughToken },
+      });
+      expect(allowed.statusCode, allowed.body).toBe(200);
+      expect(allowed.json().object).toBe("list");
+      expect(allowed.json().data).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ object: "model", owned_by: "openai" }),
+        ]),
+      );
+      expect(allowed.json().models).toEqual([
+        {
+          slug: "gpt-5.6-sol",
+          display_name: "GPT-5.6 Sol",
+          context_window: 272000,
+          default_reasoning_level: "high",
+        },
+      ]);
+      expect(fetchStub).toHaveBeenCalledOnce();
+      expect(fetchStub.mock.calls[0]?.[0].toString()).toBe(
+        "https://chatgpt.com/backend-api/codex/models",
+      );
+      const forwardedHeaders = new Headers(
+        fetchStub.mock.calls[0]?.[1]?.headers,
+      );
+      expect(forwardedHeaders.get("authorization")).toBe(headers.authorization);
+      expect(forwardedHeaders.get("chatgpt-account-id")).toBe("account_123");
+      expect(forwardedHeaders.get("originator")).toBe(originator);
+      expect(forwardedHeaders.has("x-archestra-virtual-key")).toBe(false);
+    },
+  );
 
   test("reports an upstream models error without exposing the subscription token", async ({
     makeAgent,
@@ -2474,135 +2537,143 @@ describe("OpenAI streaming mode", () => {
     expect(typeof interaction.baselineCost).toBe("string");
   });
 
-  test("streaming mode interrupted still records interaction", {
-    timeout: 10000,
-  }, async ({ makeAgent, makeMember, makeUser }) => {
-    const app = Fastify().withTypeProvider<ZodTypeProvider>();
-    app.setValidatorCompiler(validatorCompiler);
-    app.setSerializerCompiler(serializerCompiler);
+  test(
+    "streaming mode interrupted still records interaction",
+    {
+      timeout: 10000,
+    },
+    async ({ makeAgent, makeMember, makeUser }) => {
+      const app = Fastify().withTypeProvider<ZodTypeProvider>();
+      app.setValidatorCompiler(validatorCompiler);
+      app.setSerializerCompiler(serializerCompiler);
 
-    // Configure stub to interrupt at chunk 4 (after usage chunk but before stream completes)
-    openAiStubOptions.interruptAtChunk = 4;
+      // Configure stub to interrupt at chunk 4 (after usage chunk but before stream completes)
+      openAiStubOptions.interruptAtChunk = 4;
 
-    await app.register(openAiProxyRoutes);
+      await app.register(openAiProxyRoutes);
 
-    await ModelModel.upsert({
-      externalId: "openai/gpt-4o",
-      provider: "openai",
-      modelId: "gpt-4o",
-      inputModalities: null,
-      outputModalities: null,
-      customPricePerMillionInput: "2.50",
-      customPricePerMillionOutput: "10.00",
-      lastSyncedAt: new Date(),
-    });
+      await ModelModel.upsert({
+        externalId: "openai/gpt-4o",
+        provider: "openai",
+        modelId: "gpt-4o",
+        inputModalities: null,
+        outputModalities: null,
+        customPricePerMillionInput: "2.50",
+        customPricePerMillionOutput: "10.00",
+        lastSyncedAt: new Date(),
+      });
 
-    const agent = await makeAgent({
-      name: "Test Interrupted Streaming Agent",
-    });
-    const owner = await makeUser();
-    await makeMember(owner.id, agent.organizationId);
+      const agent = await makeAgent({
+        name: "Test Interrupted Streaming Agent",
+      });
+      const owner = await makeUser();
+      await makeMember(owner.id, agent.organizationId);
 
-    const { InteractionModel } = await import("@/models");
+      const { InteractionModel } = await import("@/models");
 
-    const initialInteractions =
-      await InteractionModel.getAllInteractionsForProfile(agent.id);
-    const initialCount = initialInteractions.length;
+      const initialInteractions =
+        await InteractionModel.getAllInteractionsForProfile(agent.id);
+      const initialCount = initialInteractions.length;
 
-    const response = await app.inject({
-      method: "POST",
-      url: `/v1/openai/${agent.id}/chat/completions`,
-      headers: {
-        "content-type": "application/json",
-        authorization: "Bearer test-key",
-        "x-archestra-virtual-key": await makePassthroughCredential({
-          organizationId: agent.organizationId,
-          ownerId: owner.id,
-        }),
-        "user-agent": "test-client",
-      },
-      payload: {
-        model: "gpt-4o",
-        messages: [{ role: "user", content: "Hello!" }],
-        stream: true,
-      },
-    });
+      const response = await app.inject({
+        method: "POST",
+        url: `/v1/openai/${agent.id}/chat/completions`,
+        headers: {
+          "content-type": "application/json",
+          authorization: "Bearer test-key",
+          "x-archestra-virtual-key": await makePassthroughCredential({
+            organizationId: agent.organizationId,
+            ownerId: owner.id,
+          }),
+          "user-agent": "test-client",
+        },
+        payload: {
+          model: "gpt-4o",
+          messages: [{ role: "user", content: "Hello!" }],
+          stream: true,
+        },
+      });
 
-    // Stream ends early but request should complete successfully
-    expect(response.statusCode).toBe(200);
+      // Stream ends early but request should complete successfully
+      expect(response.statusCode).toBe(200);
 
-    await new Promise((resolve) => setTimeout(resolve, 200));
+      await new Promise((resolve) => setTimeout(resolve, 200));
 
-    // Verify interaction was still recorded despite interruption
-    const interactions = await InteractionModel.getAllInteractionsForProfile(
-      agent.id,
-    );
-    expect(interactions.length).toBe(initialCount + 1);
+      // Verify interaction was still recorded despite interruption
+      const interactions = await InteractionModel.getAllInteractionsForProfile(
+        agent.id,
+      );
+      expect(interactions.length).toBe(initialCount + 1);
 
-    const interaction = interactions[interactions.length - 1];
+      const interaction = interactions[interactions.length - 1];
 
-    expect(interaction.type).toBe("openai:chatCompletions");
-    expect(interaction.model).toBe("gpt-4o");
-    expect(interaction.inputTokens).toBe(12);
-    expect(interaction.outputTokens).toBe(10);
-    expect(interaction.cost).toBeTruthy();
-    expect(interaction.baselineCost).toBeTruthy();
-  });
+      expect(interaction.type).toBe("openai:chatCompletions");
+      expect(interaction.model).toBe("gpt-4o");
+      expect(interaction.inputTokens).toBe(12);
+      expect(interaction.outputTokens).toBe(10);
+      expect(interaction.cost).toBeTruthy();
+      expect(interaction.baselineCost).toBeTruthy();
+    },
+  );
 
-  test("streaming mode interrupted before usage handles gracefully", {
-    timeout: 10000,
-  }, async ({ makeAgent, makeMember, makeUser }) => {
-    const app = Fastify().withTypeProvider<ZodTypeProvider>();
-    app.setValidatorCompiler(validatorCompiler);
-    app.setSerializerCompiler(serializerCompiler);
+  test(
+    "streaming mode interrupted before usage handles gracefully",
+    {
+      timeout: 10000,
+    },
+    async ({ makeAgent, makeMember, makeUser }) => {
+      const app = Fastify().withTypeProvider<ZodTypeProvider>();
+      app.setValidatorCompiler(validatorCompiler);
+      app.setSerializerCompiler(serializerCompiler);
 
-    // Configure stub to interrupt at chunk 2 (before usage chunk)
-    openAiStubOptions.interruptAtChunk = 2;
+      // Configure stub to interrupt at chunk 2 (before usage chunk)
+      openAiStubOptions.interruptAtChunk = 2;
 
-    await app.register(openAiProxyRoutes);
+      await app.register(openAiProxyRoutes);
 
-    await ModelModel.upsert({
-      externalId: "openai/gpt-4o",
-      provider: "openai",
-      modelId: "gpt-4o",
-      inputModalities: null,
-      outputModalities: null,
-      customPricePerMillionInput: "2.50",
-      customPricePerMillionOutput: "10.00",
-      lastSyncedAt: new Date(),
-    });
+      await ModelModel.upsert({
+        externalId: "openai/gpt-4o",
+        provider: "openai",
+        modelId: "gpt-4o",
+        inputModalities: null,
+        outputModalities: null,
+        customPricePerMillionInput: "2.50",
+        customPricePerMillionOutput: "10.00",
+        lastSyncedAt: new Date(),
+      });
 
-    const agent = await makeAgent({
-      name: "Test Interrupted Before Usage Agent",
-    });
-    const owner = await makeUser();
-    await makeMember(owner.id, agent.organizationId);
+      const agent = await makeAgent({
+        name: "Test Interrupted Before Usage Agent",
+      });
+      const owner = await makeUser();
+      await makeMember(owner.id, agent.organizationId);
 
-    const response = await app.inject({
-      method: "POST",
-      url: `/v1/openai/${agent.id}/chat/completions`,
-      headers: {
-        "content-type": "application/json",
-        authorization: "Bearer test-key",
-        "x-archestra-virtual-key": await makePassthroughCredential({
-          organizationId: agent.organizationId,
-          ownerId: owner.id,
-        }),
-        "user-agent": "test-client",
-      },
-      payload: {
-        model: "gpt-4o",
-        messages: [{ role: "user", content: "Hello!" }],
-        stream: true,
-      },
-    });
+      const response = await app.inject({
+        method: "POST",
+        url: `/v1/openai/${agent.id}/chat/completions`,
+        headers: {
+          "content-type": "application/json",
+          authorization: "Bearer test-key",
+          "x-archestra-virtual-key": await makePassthroughCredential({
+            organizationId: agent.organizationId,
+            ownerId: owner.id,
+          }),
+          "user-agent": "test-client",
+        },
+        payload: {
+          model: "gpt-4o",
+          messages: [{ role: "user", content: "Hello!" }],
+          stream: true,
+        },
+      });
 
-    // Request should complete without error even when stream is interrupted
-    expect(response.statusCode).toBe(200);
+      // Request should complete without error even when stream is interrupted
+      expect(response.statusCode).toBe(200);
 
-    // Response should have partial SSE data
-    expect(response.body).toContain("data: ");
-  });
+      // Response should have partial SSE data
+      expect(response.body).toContain("data: ");
+    },
+  );
 });
 
 describe("OpenAI proxy on a ChatGPT subscription", () => {
@@ -2615,135 +2686,132 @@ describe("OpenAI proxy on a ChatGPT subscription", () => {
       },
     },
     { endpoint: "responses", payload: { model: "gpt-5.5", input: "Hello!" } },
-  ])("keeps each agent's requests in one session on one Codex prompt cache ($endpoint)", async ({
-    endpoint,
-    payload,
-  }, {
-    makeAgent,
-    makeLlmProviderApiKey,
-    makeMember,
-    makeSecret,
-    makeUser,
-  }) => {
-    const app = createOpenAiRouteTestApp();
-    await app.register(openAiProxyRoutes);
-    const agent = await makeAgent({ name: "ChatGPT subscription agent" });
-    const delegatedAgent = await makeAgent({
-      name: "ChatGPT subscription sub-agent",
-      organizationId: agent.organizationId,
-    });
-    const owner = await makeUser();
-    await makeMember(owner.id, agent.organizationId);
-    const secret = await makeSecret({
-      secret: {
-        apiKey: encodeOpenAiCodexCredential({
-          refreshToken: "rt_subscription",
-          accountId: "account_123",
-          accessToken: "at_subscription",
-          accessTokenExpiresAtMs: Date.now() + 60 * 60 * 1000,
-        }),
-      },
-    });
-    const providerKey = await makeLlmProviderApiKey(
-      agent.organizationId,
-      secret.id,
-      { provider: "openai", userId: owner.id },
-    );
-    const { value: virtualKey } = await VirtualApiKeyModel.create({
-      organizationId: agent.organizationId,
-      name: "chatgpt-subscription-cache",
-      scope: "personal",
-      authorId: owner.id,
-      providerApiKeys: [
-        { provider: "openai", providerApiKeyId: providerKey.id },
-      ],
-    });
-    const upstream: Array<{
-      sessionHeader: string | null;
-      promptCacheKey: unknown;
-    }> = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
-        upstream.push({
-          sessionHeader: new Headers(init?.headers).get("session-id"),
-          promptCacheKey: JSON.parse(String(init?.body)).prompt_cache_key,
-        });
-        const completed = {
-          id: "resp_subscription",
-          object: "response",
-          created_at: Math.floor(Date.now() / 1000),
-          status: "completed",
-          model: "gpt-5.5",
-          output: [
-            {
-              id: "msg_subscription",
-              type: "message",
-              role: "assistant",
-              status: "completed",
-              content: [{ type: "output_text", text: "Hi", annotations: [] }],
-            },
-          ],
-          usage: {
-            input_tokens: 1000,
-            input_tokens_details: { cached_tokens: 896 },
-            output_tokens: 2,
-            total_tokens: 1002,
-          },
-        };
-        const events = [
-          { type: "response.output_text.delta", delta: "Hi" },
-          { type: "response.completed", response: completed },
-        ];
-        return new Response(
-          events
-            .map(
-              (event) =>
-                `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`,
-            )
-            .join(""),
-          { status: 200, headers: { "content-type": "text/event-stream" } },
-        );
-      }),
-    );
-
-    // The second agent stands for a delegated agent, which runs in its
-    // parent's session.
-    for (const [agentId, sessionId] of [
-      [agent.id, "run-1"],
-      [agent.id, "run-1"],
-      [agent.id, "run-2"],
-      [delegatedAgent.id, "run-1"],
-    ]) {
-      const response = await app.inject({
-        method: "POST",
-        url: `/v1/openai/${agentId}/${endpoint}`,
-        headers: {
-          "content-type": "application/json",
-          authorization: `Bearer ${virtualKey}`,
-          [SESSION_ID_HEADER]: sessionId,
-        },
-        payload,
+  ])(
+    "keeps each agent's requests in one session on one Codex prompt cache ($endpoint)",
+    async (
+      { endpoint, payload },
+      { makeAgent, makeLlmProviderApiKey, makeMember, makeSecret, makeUser },
+    ) => {
+      const app = createOpenAiRouteTestApp();
+      await app.register(openAiProxyRoutes);
+      const agent = await makeAgent({ name: "ChatGPT subscription agent" });
+      const delegatedAgent = await makeAgent({
+        name: "ChatGPT subscription sub-agent",
+        organizationId: agent.organizationId,
       });
-      expect(response.statusCode, response.body).toBe(200);
-    }
+      const owner = await makeUser();
+      await makeMember(owner.id, agent.organizationId);
+      const secret = await makeSecret({
+        secret: {
+          apiKey: encodeOpenAiCodexCredential({
+            refreshToken: "rt_subscription",
+            accountId: "account_123",
+            accessToken: "at_subscription",
+            accessTokenExpiresAtMs: Date.now() + 60 * 60 * 1000,
+          }),
+        },
+      });
+      const providerKey = await makeLlmProviderApiKey(
+        agent.organizationId,
+        secret.id,
+        { provider: "openai", userId: owner.id },
+      );
+      const { value: virtualKey } = await VirtualApiKeyModel.create({
+        organizationId: agent.organizationId,
+        name: "chatgpt-subscription-cache",
+        scope: "personal",
+        authorId: owner.id,
+        providerApiKeys: [
+          { provider: "openai", providerApiKeyId: providerKey.id },
+        ],
+      });
+      const upstream: Array<{
+        sessionHeader: string | null;
+        promptCacheKey: unknown;
+      }> = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+          upstream.push({
+            sessionHeader: new Headers(init?.headers).get("session-id"),
+            promptCacheKey: JSON.parse(String(init?.body)).prompt_cache_key,
+          });
+          const completed = {
+            id: "resp_subscription",
+            object: "response",
+            created_at: Math.floor(Date.now() / 1000),
+            status: "completed",
+            model: "gpt-5.5",
+            output: [
+              {
+                id: "msg_subscription",
+                type: "message",
+                role: "assistant",
+                status: "completed",
+                content: [{ type: "output_text", text: "Hi", annotations: [] }],
+              },
+            ],
+            usage: {
+              input_tokens: 1000,
+              input_tokens_details: { cached_tokens: 896 },
+              output_tokens: 2,
+              total_tokens: 1002,
+            },
+          };
+          const events = [
+            { type: "response.output_text.delta", delta: "Hi" },
+            { type: "response.completed", response: completed },
+          ];
+          return new Response(
+            events
+              .map(
+                (event) =>
+                  `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`,
+              )
+              .join(""),
+            { status: 200, headers: { "content-type": "text/event-stream" } },
+          );
+        }),
+      );
 
-    const [first, second, otherRun, delegated] = upstream;
-    expect(upstream).toHaveLength(4);
-    expect(first.sessionHeader).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
-    );
-    expect(first.promptCacheKey).toBe(first.sessionHeader);
-    expect(second).toEqual(first);
-    expect(otherRun.sessionHeader).not.toBe(first.sessionHeader);
-    expect(otherRun.promptCacheKey).toBe(otherRun.sessionHeader);
-    expect(delegated.sessionHeader).not.toBe(first.sessionHeader);
-    expect(delegated.promptCacheKey).toBe(delegated.sessionHeader);
-    const interactions = await InteractionModel.getAllInteractionsForProfile(
-      agent.id,
-    );
-    expect(interactions.at(-1)).toMatchObject({ cacheReadTokens: 896 });
-  });
+      // The second agent stands for a delegated agent, which runs in its
+      // parent's session.
+      for (const [agentId, sessionId] of [
+        [agent.id, "run-1"],
+        [agent.id, "run-1"],
+        [agent.id, "run-2"],
+        [delegatedAgent.id, "run-1"],
+      ]) {
+        const response = await app.inject({
+          method: "POST",
+          url: `/v1/openai/${agentId}/${endpoint}`,
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${virtualKey}`,
+            [SESSION_ID_HEADER]: sessionId,
+          },
+          payload,
+        });
+        expect(response.statusCode, response.body).toBe(200);
+      }
+
+      const [first, second, otherRun, delegated] = upstream;
+      expect(upstream).toHaveLength(4);
+      expect(first.sessionHeader).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+      );
+      expect(first.promptCacheKey).toBe(first.sessionHeader);
+      expect(second).toEqual(first);
+      expect(otherRun.sessionHeader).not.toBe(first.sessionHeader);
+      expect(otherRun.promptCacheKey).toBe(otherRun.sessionHeader);
+      expect(delegated.sessionHeader).not.toBe(first.sessionHeader);
+      expect(delegated.promptCacheKey).toBe(delegated.sessionHeader);
+      const interactions = await InteractionModel.getAllInteractionsForProfile(
+        agent.id,
+      );
+      expect(interactions.at(-1)).toMatchObject({ cacheReadTokens: 896 });
+    },
+  );
 });
 
 describe("OpenAI proxy routing", () => {

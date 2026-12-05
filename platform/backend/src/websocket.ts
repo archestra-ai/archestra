@@ -34,6 +34,10 @@ import {
 } from "@/models";
 import ResourcePermissionAccessModel from "@/models/resource-permission-access";
 import { reportMcpDeploymentStatuses } from "@/observability/metrics/mcp";
+import {
+  isDevServerUpgrade,
+  pipeUpgradeToDevServer,
+} from "@/server/spa/dev-server-proxy";
 import { resolveAgentRuntimeBackendDriver } from "@/services/agent-runtime/backends";
 import {
   AgentRuntimeOutputCapture,
@@ -131,7 +135,7 @@ type MessageHandler = (
 /** @public — exported for testability (one instance per simulated replica) */
 export class WebSocketService {
   private wss: WebSocketServer | null = null;
-  private httpServer: Server | null = null;
+  private httpServers: Server[] = [];
   private upgradeListener:
     | ((request: IncomingMessage, socket: Duplex, head: Buffer) => void)
     | null = null;
@@ -332,7 +336,11 @@ export class WebSocketService {
     },
   };
 
-  start(httpServer: Server) {
+  /**
+   * Serves WebSocket upgrades on every given HTTP server: the API server
+   * and, while it exists, its deprecated second port.
+   */
+  start(...httpServers: Server[]) {
     const { path } = config.websocket;
 
     // One listener dispatches upgrades by path: this server's own path and the
@@ -340,7 +348,7 @@ export class WebSocketService {
     // would answer every other path with 400 itself.
     const wss = new WSS({ noServer: true });
     this.wss = wss;
-    this.httpServer = httpServer;
+    this.httpServers = httpServers;
     this.upgradeListener = (request, socket, head) => {
       const pathname = (request.url ?? "").split("?")[0];
       if (pathname === path) {
@@ -361,12 +369,20 @@ export class WebSocketService {
         );
         return;
       }
+      const { devServerUrl } = config.frontend;
+      if (devServerUrl && isDevServerUpgrade(request)) {
+        // Development: the frontend dev server's hot-reload socket.
+        pipeUpgradeToDevServer(devServerUrl, request, socket, head);
+        return;
+      }
       socket.write(
         "HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
       );
       socket.destroy();
     };
-    httpServer.on("upgrade", this.upgradeListener);
+    for (const httpServer of httpServers) {
+      httpServer.on("upgrade", this.upgradeListener);
+    }
     if (BrowserStreamSocketClientContext.isBrowserStreamEnabled()) {
       this.browserStreamContext = new BrowserStreamSocketClientContext({
         wss: this.wss,
@@ -1940,9 +1956,10 @@ export class WebSocketService {
     }
     this.clientContexts.clear();
 
-    if (this.httpServer && this.upgradeListener)
-      this.httpServer.off("upgrade", this.upgradeListener);
-    this.httpServer = null;
+    for (const httpServer of this.httpServers) {
+      if (this.upgradeListener) httpServer.off("upgrade", this.upgradeListener);
+    }
+    this.httpServers = [];
     this.upgradeListener = null;
 
     if (this.wss) {

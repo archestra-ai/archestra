@@ -10,7 +10,7 @@ import {
 import { userHasPermission } from "@/auth";
 import { LRUCacheManager } from "@/cache-manager";
 import { encodeCursor } from "@/database/utils/pagination";
-import { ConnectedClientModel, LogFeedModel } from "@/models";
+import { LogFeedModel } from "@/models";
 import type {
   AuditFilters,
   ClientMatch,
@@ -33,7 +33,7 @@ import { decodeFeedCursor, type LogFact, mergePages, summarize } from "./feed";
 /**
  * The Logs page's one timeline. Each type is read under its own permission,
  * `read` for the caller's own records and `admin` for everyone's: `log` for
- * LLM Proxy and MCP Gateway, `guardrailsLog`, `clientConnection`, and
+ * LLM Proxy and MCP Gateway, `guardrailsLog`, and
  * `auditLog`. A type the caller cannot read is left out; a caller who can
  * read none is refused.
  *
@@ -161,7 +161,6 @@ const PAGE_READERS: Record<LogSource, (read: PageRead) => Promise<LogEvent[]>> =
     llm: pageLlm,
     mcp: pageMcp,
     guardrails: pageGuardrails,
-    connections: pageConnections,
     audit: pageAudit,
   };
 
@@ -170,7 +169,6 @@ const FACT_READERS: Record<LogSource, (read: FactRead) => Promise<FactResult>> =
     llm: llmFacts,
     mcp: mcpFacts,
     guardrails: guardrailFacts,
-    connections: connectionFacts,
     audit: auditFacts,
   };
 
@@ -184,7 +182,7 @@ async function readAccess(params: {
 }): Promise<AccessBySource> {
   // Permissions load once per request; each check reads the same grants.
   const level = async (
-    resource: "log" | "guardrailsLog" | "clientConnection" | "auditLog",
+    resource: "log" | "guardrailsLog" | "auditLog",
   ): Promise<Access> => {
     const [read, admin] = await Promise.all([
       userHasPermission(params.userId, params.organizationId, resource, "read"),
@@ -197,17 +195,21 @@ async function readAccess(params: {
     ]);
     return !read ? "none" : admin ? "admin" : "read";
   };
-  const [log, guardrails, connections, audit] = await Promise.all([
+  const [log, guardrails, audit] = await Promise.all([
     level("log"),
     level("guardrailsLog"),
-    level("clientConnection"),
     level("auditLog"),
   ]);
-  const access = { llm: log, mcp: log, guardrails, connections, audit };
+  const access = {
+    llm: log,
+    mcp: log,
+    guardrails,
+    audit,
+  };
   if (!readableSources(access).length) {
     throw new ApiError(
       403,
-      "Reading Logs requires log:read, guardrailsLog:read, clientConnection:read, or auditLog:read",
+      "Reading Logs requires log:read, guardrailsLog:read, or auditLog:read",
     );
   }
   return access;
@@ -256,7 +258,6 @@ const FILTER_FIELDS = [
   "model",
   "mcpServer",
   "decision",
-  "connectionAction",
   "auditAction",
   "auditCategory",
   "resourceType",
@@ -281,7 +282,6 @@ const FIELDS: Record<
     statuses: ["ok", "error", "warning"],
     fields: ["decision", "sessionId"],
   },
-  connections: { statuses: ["ok"], fields: ["client", "connectionAction"] },
   audit: {
     statuses: ["ok", "error", "blocked"],
     fields: [
@@ -351,40 +351,38 @@ async function pageLlm(read: PageRead): Promise<LogEvent[]> {
       },
     }),
   );
-  return rows.map(
-    (row): LogEvent => ({
-      id: row.id,
-      source: "llm",
-      timestamp: row.createdAt.toISOString(),
-      status: row.failed ? "error" : "ok",
-      title: row.model ?? "Unknown model",
-      actor: row.userId
-        ? {
-            kind: "user",
-            name: row.userName ?? "Unknown user",
-            email: row.userEmail ?? undefined,
-          }
-        : { kind: "system", name: "System" },
-      agent: agentOf(row.agentId, row.agentName, row.agentType),
-      client: clientOf(row.externalAgentId, row.source),
-      sessionId: row.sessionId ?? undefined,
-      durationMs: row.durationMs ?? undefined,
-      href: row.sessionId
-        ? `/llm/logs/${encodeURIComponent(row.sessionId)}?request=${row.id}`
-        : `/llm/logs/${row.id}`,
-      llm: {
-        provider: providerOf(row.type),
-        model: row.model ?? "Unknown model",
-        inputTokens: row.inputTokens ?? 0,
-        outputTokens: row.outputTokens ?? 0,
-        cacheReadTokens: row.cacheReadTokens ?? 0,
-        cost: Number(row.cost ?? 0),
-        billingMode: row.billingMode,
-        stream: false,
-        toolCallsRequested: 0,
-      },
-    }),
-  );
+  return rows.map((row): LogEvent => ({
+    id: row.id,
+    source: "llm",
+    timestamp: row.createdAt.toISOString(),
+    status: row.failed ? "error" : "ok",
+    title: row.model ?? "Unknown model",
+    actor: row.userId
+      ? {
+          kind: "user",
+          name: row.userName ?? "Unknown user",
+          email: row.userEmail ?? undefined,
+        }
+      : { kind: "system", name: "System" },
+    agent: agentOf(row.agentId, row.agentName, row.agentType),
+    client: clientOf(row.externalAgentId, row.source),
+    sessionId: row.sessionId ?? undefined,
+    durationMs: row.durationMs ?? undefined,
+    href: row.sessionId
+      ? `/llm/logs/${encodeURIComponent(row.sessionId)}?request=${row.id}`
+      : `/llm/logs/${row.id}`,
+    llm: {
+      provider: providerOf(row.type),
+      model: row.model ?? "Unknown model",
+      inputTokens: row.inputTokens ?? 0,
+      outputTokens: row.outputTokens ?? 0,
+      cacheReadTokens: row.cacheReadTokens ?? 0,
+      cost: Number(row.cost ?? 0),
+      billingMode: row.billingMode,
+      stream: false,
+      toolCallsRequested: 0,
+    },
+  }));
 }
 
 async function pageMcp(read: PageRead): Promise<LogEvent[]> {
@@ -406,28 +404,26 @@ async function pageMcp(read: PageRead): Promise<LogEvent[]> {
       },
     }),
   );
-  return rows.map(
-    (row): LogEvent => ({
-      id: row.id,
-      source: "mcp",
-      timestamp: row.createdAt.toISOString(),
-      status: row.isError ? "error" : "ok",
-      title: row.toolName ?? row.method,
-      actor: row.userId
-        ? { kind: "user", name: row.userName ?? "Unknown user" }
-        : { kind: "system", name: "System" },
-      agent: agentOf(row.agentId, row.agentName, row.agentType),
-      sessionId: row.sessionId ?? undefined,
-      durationMs: row.durationMs ?? undefined,
-      href: `/mcp/logs/${row.id}`,
-      mcp: {
-        server: row.mcpServerName,
-        tool: row.toolName ?? undefined,
-        method: row.method,
-        authMethod: row.authMethod ?? "unknown",
-      },
-    }),
-  );
+  return rows.map((row): LogEvent => ({
+    id: row.id,
+    source: "mcp",
+    timestamp: row.createdAt.toISOString(),
+    status: row.isError ? "error" : "ok",
+    title: row.toolName ?? row.method,
+    actor: row.userId
+      ? { kind: "user", name: row.userName ?? "Unknown user" }
+      : { kind: "system", name: "System" },
+    agent: agentOf(row.agentId, row.agentName, row.agentType),
+    sessionId: row.sessionId ?? undefined,
+    durationMs: row.durationMs ?? undefined,
+    href: `/mcp/logs/${row.id}`,
+    mcp: {
+      server: row.mcpServerName,
+      tool: row.toolName ?? undefined,
+      method: row.method,
+      authMethod: row.authMethod ?? "unknown",
+    },
+  }));
 }
 
 async function pageAudit(read: PageRead): Promise<LogEvent[]> {
@@ -492,7 +488,7 @@ async function auditFilters(read: PageRead): Promise<AuditFilters | null> {
 }
 
 /**
- * Guardrails and connections hold few rows, so the filters their readers do
+ * Guardrails holds few rows, so the filters its reader does
  * not take run here, reading on until the page fills.
  */
 async function pageGuardrails(read: PageRead): Promise<LogEvent[]> {
@@ -533,25 +529,6 @@ async function pageGuardrails(read: PageRead): Promise<LogEvent[]> {
   });
 }
 
-async function pageConnections(read: PageRead): Promise<LogEvent[]> {
-  const { query } = read;
-  return fill(read, async (cursor, limit) => {
-    const { data, pagination } = await ConnectedClientModel.listEvents({
-      organizationId: read.scope.organizationId,
-      pagination: { limit, cursor },
-      userId: read.scope.userId,
-      action:
-        query.connectionAction === "connected" ||
-        query.connectionAction === "disconnected"
-          ? query.connectionAction
-          : undefined,
-      startDate: read.from.toISOString(),
-      endDate: read.to.toISOString(),
-    });
-    return { events: data.map(connectionEventOf), next: pagination.nextCursor };
-  });
-}
-
 /** Reads batches until `need` events pass the in-memory filters. */
 async function fill(
   read: PageRead,
@@ -574,7 +551,7 @@ async function fill(
   return out.slice(0, read.need);
 }
 
-/** The filters the guardrails and connections readers do not apply. */
+/** The filters the guardrails reader does not apply. */
 function matchesInMemory(e: LogEvent, query: LogStatsQuery): boolean {
   const q = query.q?.toLowerCase().trim();
   return (
@@ -584,8 +561,6 @@ function matchesInMemory(e: LogEvent, query: LogStatsQuery): boolean {
     (!query.client || e.client === query.client) &&
     (!query.decision.length ||
       (!!e.guardrail && query.decision.includes(e.guardrail.decision))) &&
-    (!query.connectionAction ||
-      e.connection?.action === query.connectionAction) &&
     // The guardrails reader searches itself.
     (!q || e.source === "guardrails" || haystack(e).includes(q))
   );
@@ -641,19 +616,17 @@ async function mcpFacts(read: FactRead): Promise<FactResult> {
     ...read,
     filters: { q: read.q, sessionId: read.sessionId },
   });
-  const facts = rows.map(
-    (row): LogFact => ({
-      source: "mcp",
-      hour: row.hour.getTime(),
-      status: row.isError ? "error" : "ok",
-      count: row.count,
-      actor: row.userId
-        ? { kind: "user", name: row.userName ?? "Unknown user" }
-        : { kind: "system", name: "System" },
-      agent: agentOf(row.agentId, row.agentName, row.agentType),
-      mcpServer: row.mcpServerName,
-    }),
-  );
+  const facts = rows.map((row): LogFact => ({
+    source: "mcp",
+    hour: row.hour.getTime(),
+    status: row.isError ? "error" : "ok",
+    count: row.count,
+    actor: row.userId
+      ? { kind: "user", name: row.userName ?? "Unknown user" }
+      : { kind: "system", name: "System" },
+    agent: agentOf(row.agentId, row.agentName, row.agentType),
+    mcpServer: row.mcpServerName,
+  }));
   return { facts, truncated: false };
 }
 
@@ -685,34 +658,22 @@ async function guardrailFacts(read: FactRead): Promise<FactResult> {
   return smallTypeFacts(events, read);
 }
 
-async function connectionFacts(read: FactRead): Promise<FactResult> {
-  const events = await pageConnections({
-    ...read,
-    query: searchOnly(read),
-    need: SMALL_TYPE_CAP + 1,
-  });
-  return smallTypeFacts(events, read);
-}
-
 /** Events of a small type as facts, each counted once. */
 function smallTypeFacts(events: LogEvent[], read: FactRead): FactResult {
   return {
     truncated: events.length > SMALL_TYPE_CAP,
-    facts: events.slice(0, SMALL_TYPE_CAP).map(
-      (e): LogFact => ({
-        source: e.source,
-        hour: Math.floor(Date.parse(e.timestamp) / HOUR) * HOUR,
-        status: e.status,
-        count: 1,
-        actor: e.actor,
-        client: e.client,
-        decision: e.guardrail?.decision,
-        connectionAction: e.connection?.action,
-        sessionId: e.sessionId,
-        // The readers applied the search already; these match any search.
-        text: read.q ? read.q.toLowerCase() : "",
-      }),
-    ),
+    facts: events.slice(0, SMALL_TYPE_CAP).map((e): LogFact => ({
+      source: e.source,
+      hour: Math.floor(Date.parse(e.timestamp) / HOUR) * HOUR,
+      status: e.status,
+      count: 1,
+      actor: e.actor,
+      client: e.client,
+      decision: e.guardrail?.decision,
+      sessionId: e.sessionId,
+      // The readers applied the search already; these match any search.
+      text: read.q ? read.q.toLowerCase() : "",
+    })),
   };
 }
 
@@ -776,28 +737,6 @@ function guardrailEventOf(
   };
 }
 
-function connectionEventOf(
-  event: Awaited<
-    ReturnType<typeof ConnectedClientModel.listEvents>
-  >["data"][number],
-): LogEvent {
-  const gateway = event.mcpGateway?.name ?? event.llmProxy?.name ?? "";
-  const action = event.via === "oauthSignIn" ? "authorized" : event.action;
-  const where = [event.deviceName, event.platform].filter(Boolean).join(" · ");
-  return {
-    id: event.id,
-    source: "connections",
-    timestamp: new Date(event.occurredAt).toISOString(),
-    status: "ok",
-    title: event.agentName,
-    summary: where || undefined,
-    actor: { kind: "user", name: event.userName, email: event.userEmail },
-    client: event.agentName,
-    href: `/connections/logs/${encodeURIComponent(event.id)}`,
-    connection: { action, client: event.agentName, gateway },
-  };
-}
-
 function auditEventOf(row: {
   actorType: string;
   actorName: string | null;
@@ -848,16 +787,7 @@ const ACTOR_TYPES: Partial<Record<string, string[]>> = {
 };
 
 function haystack(e: LogEvent): string {
-  return [
-    e.title,
-    e.summary,
-    e.actor.name,
-    e.client,
-    e.connection?.client,
-    e.connection?.gateway,
-    e.id,
-    e.sessionId,
-  ]
+  return [e.title, e.summary, e.actor.name, e.client, e.id, e.sessionId]
     .filter(Boolean)
     .join(" ")
     .toLowerCase();

@@ -38,11 +38,15 @@ const captured = vi.hoisted(() => ({
 vi.mock("@opentelemetry/sdk-logs", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("@opentelemetry/sdk-logs")>();
-  class InMemoryBatchLogRecordProcessor extends actual.SimpleLogRecordProcessor {
+  class InMemoryBatchLogRecordProcessor
+    extends actual.SimpleLogRecordProcessor
+  {
     constructor({
       exporter: _exporter,
       ...batchConfig
-    }: { exporter: unknown }) {
+    }: {
+      exporter: unknown;
+    }) {
       const logExporter = new actual.InMemoryLogRecordExporter();
       super({ exporter: logExporter });
       captured.logExporter = logExporter;

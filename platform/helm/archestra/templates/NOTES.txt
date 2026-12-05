@@ -38,13 +38,14 @@ Upgrading from v{{ $from.Major }}.{{ $from.Minor }} to v{{ $to.Major }}.{{ $to.M
 {{- if not $frontendUrl }}
 To access the platform, run the following commands:
 
-  # Forward the backend API (port 9000) and frontend (port 3000)
-  kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "archestra-platform.fullname" . }} 9000:9000 3000:3000
+  # Forward the platform (web app and API, port 3000)
+  kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "archestra-platform.fullname" . }} 3000:3000
 {{- end }}
 
 Then visit:
-  - Backend API: http://localhost:9000
-  - Frontend: {{ $frontendUrl | default "http://localhost:3000" }}
+  {{ $frontendUrl | default "http://localhost:3000" }}
+The API is on the same address. Port 9000, the API's former port, still
+answers but is deprecated.
 
 {{- if .Values.archestra.worker.enabled }}
 
@@ -94,6 +95,24 @@ Registry migration notice:
   New companion images are published at ghcr.io/archestra-ai.
   Update these overrides to use this release's images, or your internal mirror.
   Existing versions remain available at their original addresses.
+{{- end }}
+
+{{- /* Deprecated in 1.5.0, removed in 1.6.0. */}}
+{{- $reviewSummaryVars := list }}
+{{- range $name := list "ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_PROVIDER" "ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_MODEL" }}
+{{- if index $.Values.archestra.env $name }}
+{{- $reviewSummaryVars = append $reviewSummaryVars (printf "archestra.env.%s" $name) }}
+{{- end }}
+{{- end }}
+{{- if $reviewSummaryVars }}
+
+Deprecated review summary variables:
+{{- range $reviewSummaryVars }}
+  - {{ . }}
+{{- end }}
+  These are removed in 1.6.0. Pick the review summary model in Settings > Guardrails instead.
+  On startup, this release saves them there when an organization key serves the model.
+  Once the setting shows your model, remove these variables.
 {{- end }}
 
 {{- /* Remove after 1.5.0, when the Artifact Registry chart stops getting versions. */}}

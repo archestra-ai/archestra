@@ -106,7 +106,7 @@ export function OpenappaReviewToolCard({
           >
             {view.coverage.map((line, index) => (
               <li
-                // biome-ignore lint/suspicious/noArrayIndexKey: coverage is an immutable review snapshot and may repeat a line
+                // oxlint-disable-next-line react/no-array-index-key -- coverage is an immutable review snapshot and may repeat a line
                 key={index}
                 className="pl-1 leading-relaxed [overflow-wrap:anywhere]"
               >

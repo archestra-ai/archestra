@@ -37,14 +37,17 @@ describe("auth routes with the OAuth provider", () => {
         "cursor://anysphere.cursor-mcp/oauth/callback",
       ],
       ["a reverse-domain custom scheme", "com.example.app:/callback"],
-    ])("registers a client with %s as a native app", async (_label, redirectUri) => {
-      const response = await register({ redirect_uris: [redirectUri] });
+    ])(
+      "registers a client with %s as a native app",
+      async (_label, redirectUri) => {
+        const response = await register({ redirect_uris: [redirectUri] });
 
-      expect(response.statusCode).toBe(201);
-      expect(await storedApplicationType(response.json().client_id)).toBe(
-        "native",
-      );
-    });
+        expect(response.statusCode).toBe(201);
+        expect(await storedApplicationType(response.json().client_id)).toBe(
+          "native",
+        );
+      },
+    );
 
     test("keeps an https client on a public host a web app", async () => {
       const response = await register({

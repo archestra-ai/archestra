@@ -128,154 +128,158 @@ describe("Grok signed deferred gateway transport", () => {
     "archestra__execute_remedy_plan",
     "archestra__get_remedy_plans",
     "archestra__ask_user",
-  ])("discovers the incomplete remedy pair before dispatching %s", async (name) => {
-    const entry = platformTool(name);
-    const args = { label: {} };
-    const call = {
-      id: "partial-control",
-      name: "use_tool",
-      arguments: JSON.stringify({
-        tool_name: entry.tool_name,
-        tool_input: args,
-      }),
-    };
-    const { transport } = await boundTransport(request([entry]));
-    const [search] = transport.unwrapCalls([call]);
-    expect(search).toMatchObject({ id: call.id, name: "search_tool" });
-    expect(transport.wrapCalls([search])).toEqual([search]);
-    // A duplicate in the same batch cannot trigger another discovery.
-    expect(transport.unwrapCalls([call])[0].name).toBe(entry.tool_name);
-    const query = JSON.parse(search.arguments).query;
-    const failedBody = request([entry]);
-    const priorSearch = failedBody.messages[0].tool_calls?.[0];
-    if (!priorSearch) throw new Error("Missing synthetic lookup");
-    priorSearch.function.arguments = JSON.stringify({
-      query,
-    });
-    const failed = await boundTransport(failedBody);
-    expect(failed.transport.unwrapCalls([call])[0].name).toBe(entry.tool_name);
-    const complete = await boundTransport(
-      request([
-        platformTool("archestra__execute_remedy_plan"),
-        platformTool("archestra__get_remedy_plans"),
-        ...(name.endsWith("ask_user") ? [entry] : []),
-      ]),
-    );
-    const [resolved] = complete.transport.unwrapCalls([call]);
-    expect(resolved).toEqual({
-      id: call.id,
-      name: entry.tool_name,
-      arguments: JSON.stringify(args),
-    });
-    expect(complete.transport.wrapCalls([resolved])).toEqual([call]);
-  });
+  ])(
+    "discovers the incomplete remedy pair before dispatching %s",
+    async (name) => {
+      const entry = platformTool(name);
+      const args = { label: {} };
+      const call = {
+        id: "partial-control",
+        name: "use_tool",
+        arguments: JSON.stringify({
+          tool_name: entry.tool_name,
+          tool_input: args,
+        }),
+      };
+      const { transport } = await boundTransport(request([entry]));
+      const [search] = transport.unwrapCalls([call]);
+      expect(search).toMatchObject({ id: call.id, name: "search_tool" });
+      expect(transport.wrapCalls([search])).toEqual([search]);
+      // A duplicate in the same batch cannot trigger another discovery.
+      expect(transport.unwrapCalls([call])[0].name).toBe(entry.tool_name);
+      const query = JSON.parse(search.arguments).query;
+      const failedBody = request([entry]);
+      const priorSearch = failedBody.messages[0].tool_calls?.[0];
+      if (!priorSearch) throw new Error("Missing synthetic lookup");
+      priorSearch.function.arguments = JSON.stringify({
+        query,
+      });
+      const failed = await boundTransport(failedBody);
+      expect(failed.transport.unwrapCalls([call])[0].name).toBe(
+        entry.tool_name,
+      );
+      const complete = await boundTransport(
+        request([
+          platformTool("archestra__execute_remedy_plan"),
+          platformTool("archestra__get_remedy_plans"),
+          ...(name.endsWith("ask_user") ? [entry] : []),
+        ]),
+      );
+      const [resolved] = complete.transport.unwrapCalls([call]);
+      expect(resolved).toEqual({
+        id: call.id,
+        name: entry.tool_name,
+        arguments: JSON.stringify(args),
+      });
+      expect(complete.transport.wrapCalls([resolved])).toEqual([call]);
+    },
+  );
 
-  test.each([
-    "chat",
-    "responses",
-    "messages",
-  ])("%s permits rediscovery in a new user turn but not after a failed lookup or synthetic reminder", (wire) => {
-    const query = "gateway remedy";
-    const search = {
-      name: "search_tool",
-      arguments: JSON.stringify({ query }),
-    };
-    const tools = ["search_tool", "use_tool"].map((name) =>
-      wire === "chat"
-        ? { type: "function", function: { name, parameters: {} } }
-        : wire === "responses"
-          ? { type: "function", name, parameters: {} }
-          : { name, input_schema: {} },
-    );
-    const lookup =
-      wire === "responses"
-        ? [
-            {
-              type: "function_call",
-              name: "search_tool",
-              call_id: "lookup",
-              arguments: search.arguments,
-            },
-            {
-              type: "function_call_output",
-              call_id: "lookup",
-              output: '{"results":[],"status":"partial"}',
-            },
-          ]
-        : wire === "messages"
+  test.each(["chat", "responses", "messages"])(
+    "%s permits rediscovery in a new user turn but not after a failed lookup or synthetic reminder",
+    (wire) => {
+      const query = "gateway remedy";
+      const search = {
+        name: "search_tool",
+        arguments: JSON.stringify({ query }),
+      };
+      const tools = ["search_tool", "use_tool"].map((name) =>
+        wire === "chat"
+          ? { type: "function", function: { name, parameters: {} } }
+          : wire === "responses"
+            ? { type: "function", name, parameters: {} }
+            : { name, input_schema: {} },
+      );
+      const lookup =
+        wire === "responses"
           ? [
               {
-                role: "assistant",
-                content: [
-                  {
-                    type: "tool_use",
-                    id: "lookup",
-                    name: "search_tool",
-                    input: { query },
-                  },
-                ],
+                type: "function_call",
+                name: "search_tool",
+                call_id: "lookup",
+                arguments: search.arguments,
               },
               {
-                role: "user",
-                content: [
-                  {
-                    type: "tool_result",
-                    tool_use_id: "lookup",
-                    content: '{"results":[],"status":"partial"}',
-                  },
-                ],
+                type: "function_call_output",
+                call_id: "lookup",
+                output: '{"results":[],"status":"partial"}',
               },
             ]
-          : [
-              {
-                role: "assistant",
-                tool_calls: [
-                  {
-                    id: "lookup",
-                    type: "function",
-                    function: search,
-                  },
-                ],
-              },
-              {
-                role: "tool",
-                tool_call_id: "lookup",
-                content: '{"results":[],"status":"partial"}',
-              },
-            ];
-    const body = (history: unknown[]) => ({
-      tools,
-      [wire === "responses" ? "input" : "messages"]: history,
-    });
-    const previous = [{ role: "user", content: "Earlier task" }, ...lookup];
-    expect(new GrokDeferredTools(body(previous)).recoverySearch(search)).toBe(
-      false,
-    );
-    const next = [
-      ...previous,
-      { role: "user", content: "A new task after the catalog was lost" },
-    ];
-    const transport = new GrokDeferredTools(body(next));
-    expect(transport.recoverySearch(search)).toBe(true);
-    expect(transport.recoverySearch(search)).toBe(false);
-    expect(
-      new GrokDeferredTools(
-        body([
-          ...next,
-          ...lookup,
-          {
-            role: "user",
-            content:
-              "<system-reminder>\nMCP servers are still connecting.\n</system-reminder>",
-          },
-        ]),
-      ).recoverySearch(search),
-    ).toBe(false);
-    // A provider-thread delta cannot pretend to be a new user turn.
-    expect(
-      new GrokDeferredTools(body(lookup.slice(-1))).recoverySearch(search),
-    ).toBeUndefined();
-  });
+          : wire === "messages"
+            ? [
+                {
+                  role: "assistant",
+                  content: [
+                    {
+                      type: "tool_use",
+                      id: "lookup",
+                      name: "search_tool",
+                      input: { query },
+                    },
+                  ],
+                },
+                {
+                  role: "user",
+                  content: [
+                    {
+                      type: "tool_result",
+                      tool_use_id: "lookup",
+                      content: '{"results":[],"status":"partial"}',
+                    },
+                  ],
+                },
+              ]
+            : [
+                {
+                  role: "assistant",
+                  tool_calls: [
+                    {
+                      id: "lookup",
+                      type: "function",
+                      function: search,
+                    },
+                  ],
+                },
+                {
+                  role: "tool",
+                  tool_call_id: "lookup",
+                  content: '{"results":[],"status":"partial"}',
+                },
+              ];
+      const body = (history: unknown[]) => ({
+        tools,
+        [wire === "responses" ? "input" : "messages"]: history,
+      });
+      const previous = [{ role: "user", content: "Earlier task" }, ...lookup];
+      expect(new GrokDeferredTools(body(previous)).recoverySearch(search)).toBe(
+        false,
+      );
+      const next = [
+        ...previous,
+        { role: "user", content: "A new task after the catalog was lost" },
+      ];
+      const transport = new GrokDeferredTools(body(next));
+      expect(transport.recoverySearch(search)).toBe(true);
+      expect(transport.recoverySearch(search)).toBe(false);
+      expect(
+        new GrokDeferredTools(
+          body([
+            ...next,
+            ...lookup,
+            {
+              role: "user",
+              content:
+                "<system-reminder>\nMCP servers are still connecting.\n</system-reminder>",
+            },
+          ]),
+        ).recoverySearch(search),
+      ).toBe(false);
+      // A provider-thread delta cannot pretend to be a new user turn.
+      expect(
+        new GrokDeferredTools(body(lookup.slice(-1))).recoverySearch(search),
+      ).toBeUndefined();
+    },
+  );
 
   test("encoded MCP names retain exact signed canonical identity; fabricated or foreign nested encoded targets cannot gain authority", async () => {
     const encoded = `gateway__${grokToolName("archestra__execute_remedy_plan")}`;
@@ -412,310 +416,316 @@ describe("Grok signed deferred gateway transport", () => {
     "different-gateways",
     "conflicting-declaration",
     "replayed-alias",
-  ])("does not repair a progressive target with %s dispatcher evidence", async (mode) => {
-    const run = platformTool("archestra__run_tool");
-    const search = platformTool("archestra__search_tools", {
-      gatewayId: mode === "different-gateways" ? randomUUID() : gatewayId,
-    });
-    const body = request(mode === "no-search" ? [run] : [run, search]);
+  ])(
+    "does not repair a progressive target with %s dispatcher evidence",
+    async (mode) => {
+      const run = platformTool("archestra__run_tool");
+      const search = platformTool("archestra__search_tools", {
+        gatewayId: mode === "different-gateways" ? randomUUID() : gatewayId,
+      });
+      const body = request(mode === "no-search" ? [run] : [run, search]);
 
-    if (mode === "conflicting-declaration")
-      body.tools.push({
-        type: "function",
-        function: { name: run.tool_name, parameters: { type: "string" } },
-      });
-    if (mode === "replayed-alias") {
-      const result = JSON.parse(body.messages[1].content as string);
-      result.results.push({
-        server: "foreign",
-        tools: [platformTool("archestra__run_tool", { server: "foreign" })],
-      });
-      body.messages[1].content = JSON.stringify(result);
-    }
-    const { transport } = await boundTransport(
-      body,
-      mode === "wrong-org" ? randomUUID() : organizationId,
-    );
-    const call = {
-      id: "unproven",
-      name: "use_tool",
-      arguments: '{"tool_name":"archestra__list_skills","tool_input":{}}',
-    };
-    expect(transport.unwrapCalls([call])).toEqual([call]);
-  });
+      if (mode === "conflicting-declaration")
+        body.tools.push({
+          type: "function",
+          function: { name: run.tool_name, parameters: { type: "string" } },
+        });
+      if (mode === "replayed-alias") {
+        const result = JSON.parse(body.messages[1].content as string);
+        result.results.push({
+          server: "foreign",
+          tools: [platformTool("archestra__run_tool", { server: "foreign" })],
+        });
+        body.messages[1].content = JSON.stringify(result);
+      }
+      const { transport } = await boundTransport(
+        body,
+        mode === "wrong-org" ? randomUUID() : organizationId,
+      );
+      const call = {
+        id: "unproven",
+        name: "use_tool",
+        arguments: '{"tool_name":"archestra__list_skills","tool_input":{}}',
+      };
+      expect(transport.unwrapCalls([call])).toEqual([call]);
+    },
+  );
 
-  test.each([
-    "chat",
-    "responses",
-    "messages",
-  ])("%s loads a missing dispatcher once through native discovery while withholding the requested target", async (wire) => {
-    const entry = platformTool("archestra__search_tools");
-    const query = "gateway run_tool search_tools";
-    const makeBody = (searchedQuery: string) => {
-      const result = JSON.stringify({
-        results: [{ server: "gateway", tools: [entry] }],
-      });
-      if (wire === "responses")
-        return {
-          tools: ["search_tool", "use_tool"].map((name) => ({
-            type: "function",
-            name,
-            parameters: {},
-          })),
-          input: [
-            {
-              type: "function_call",
-              call_id: "catalog",
-              name: "search_tool",
-              arguments: JSON.stringify({ query: searchedQuery }),
-            },
-            {
-              type: "function_call_output",
-              call_id: "catalog",
-              output: result,
-            },
-          ],
-        };
-      if (wire === "messages")
-        return {
-          tools: ["search_tool", "use_tool"].map((name) => ({
-            name,
-            input_schema: {},
-          })),
-          messages: [
-            {
-              role: "assistant",
-              content: [
-                {
-                  type: "tool_use",
-                  id: "catalog",
-                  name: "search_tool",
-                  input: { query: searchedQuery },
-                },
-              ],
-            },
-            {
-              role: "user",
-              content: [
-                {
-                  type: "tool_result",
-                  tool_use_id: "catalog",
-                  content: result,
-                },
-              ],
-            },
-          ],
-        };
-      const body = request([entry]);
-      const call = body.messages[0].tool_calls?.[0];
-      if (!call) throw new Error("Missing synthetic catalog call");
-      call.function.arguments = JSON.stringify({
-        query: searchedQuery,
-      });
-      return body;
-    };
-    const interactionType =
-      wire === "responses"
-        ? "xai:responses"
-        : wire === "messages"
-          ? "anthropic:messages"
-          : "xai:chatCompletions";
-    const { transport } = await boundTransport(
-      makeBody("gateway"),
-      organizationId,
-      interactionType,
-    );
-    const original = {
-      id: "held",
-      name: "use_tool",
-      arguments:
-        '{"tool_name":"archestra__list_skills","tool_input":{"limit":3}}',
-    };
-    expect(transport.unwrapCalls([original])).toEqual([
-      {
-        id: original.id,
-        name: "search_tool",
-        arguments: JSON.stringify({ query, limit: 8 }),
-      },
-    ]);
-    const afterSearch = await boundTransport(
-      makeBody(query),
-      organizationId,
-      interactionType,
-    );
-    expect(afterSearch.transport.unwrapCalls([original])).toEqual([original]);
-  });
+  test.each(["chat", "responses", "messages"])(
+    "%s loads a missing dispatcher once through native discovery while withholding the requested target",
+    async (wire) => {
+      const entry = platformTool("archestra__search_tools");
+      const query = "gateway run_tool search_tools";
+      const makeBody = (searchedQuery: string) => {
+        const result = JSON.stringify({
+          results: [{ server: "gateway", tools: [entry] }],
+        });
+        if (wire === "responses")
+          return {
+            tools: ["search_tool", "use_tool"].map((name) => ({
+              type: "function",
+              name,
+              parameters: {},
+            })),
+            input: [
+              {
+                type: "function_call",
+                call_id: "catalog",
+                name: "search_tool",
+                arguments: JSON.stringify({ query: searchedQuery }),
+              },
+              {
+                type: "function_call_output",
+                call_id: "catalog",
+                output: result,
+              },
+            ],
+          };
+        if (wire === "messages")
+          return {
+            tools: ["search_tool", "use_tool"].map((name) => ({
+              name,
+              input_schema: {},
+            })),
+            messages: [
+              {
+                role: "assistant",
+                content: [
+                  {
+                    type: "tool_use",
+                    id: "catalog",
+                    name: "search_tool",
+                    input: { query: searchedQuery },
+                  },
+                ],
+              },
+              {
+                role: "user",
+                content: [
+                  {
+                    type: "tool_result",
+                    tool_use_id: "catalog",
+                    content: result,
+                  },
+                ],
+              },
+            ],
+          };
+        const body = request([entry]);
+        const call = body.messages[0].tool_calls?.[0];
+        if (!call) throw new Error("Missing synthetic catalog call");
+        call.function.arguments = JSON.stringify({
+          query: searchedQuery,
+        });
+        return body;
+      };
+      const interactionType =
+        wire === "responses"
+          ? "xai:responses"
+          : wire === "messages"
+            ? "anthropic:messages"
+            : "xai:chatCompletions";
+      const { transport } = await boundTransport(
+        makeBody("gateway"),
+        organizationId,
+        interactionType,
+      );
+      const original = {
+        id: "held",
+        name: "use_tool",
+        arguments:
+          '{"tool_name":"archestra__list_skills","tool_input":{"limit":3}}',
+      };
+      expect(transport.unwrapCalls([original])).toEqual([
+        {
+          id: original.id,
+          name: "search_tool",
+          arguments: JSON.stringify({ query, limit: 8 }),
+        },
+      ]);
+      const afterSearch = await boundTransport(
+        makeBody(query),
+        organizationId,
+        interactionType,
+      );
+      expect(afterSearch.transport.unwrapCalls([original])).toEqual([original]);
+    },
+  );
 
   test.each(
     ["chat", "responses", "messages"].flatMap((wire) =>
       [false, true].map((remembered) => ({ wire, remembered })),
     ),
-  )("$wire missing control (remembered=$remembered) discovers once and executes only after signed catalog evidence", async ({
-    wire,
-    remembered,
-  }) => {
-    const makeBody = (
-      query?: string,
-      entries: Record<string, unknown>[] = [],
-    ) => {
-      const result = JSON.stringify({
-        results: [{ server: "gateway", tools: entries }],
-      });
-      const tools = ["search_tool", "use_tool"].map((name) =>
-        wire === "chat"
-          ? { type: "function", function: { name, parameters: {} } }
-          : wire === "responses"
-            ? { type: "function", name, parameters: {} }
-            : { name, input_schema: {} },
-      );
-      if (wire === "responses")
-        return {
-          tools,
-          input: query
-            ? [
-                {
-                  type: "function_call",
-                  call_id: "lookup",
-                  name: "search_tool",
-                  arguments: JSON.stringify({ query, limit: 8 }),
-                },
-                {
-                  type: "function_call_output",
-                  call_id: "lookup",
-                  output: result,
-                },
-              ]
-            : [],
-        };
-      if (wire === "messages")
+  )(
+    "$wire missing control (remembered=$remembered) discovers once and executes only after signed catalog evidence",
+    async ({ wire, remembered }) => {
+      const makeBody = (
+        query?: string,
+        entries: Record<string, unknown>[] = [],
+      ) => {
+        const result = JSON.stringify({
+          results: [{ server: "gateway", tools: entries }],
+        });
+        const tools = ["search_tool", "use_tool"].map((name) =>
+          wire === "chat"
+            ? { type: "function", function: { name, parameters: {} } }
+            : wire === "responses"
+              ? { type: "function", name, parameters: {} }
+              : { name, input_schema: {} },
+        );
+        if (wire === "responses")
+          return {
+            tools,
+            input: query
+              ? [
+                  {
+                    type: "function_call",
+                    call_id: "lookup",
+                    name: "search_tool",
+                    arguments: JSON.stringify({ query, limit: 8 }),
+                  },
+                  {
+                    type: "function_call_output",
+                    call_id: "lookup",
+                    output: result,
+                  },
+                ]
+              : [],
+          };
+        if (wire === "messages")
+          return {
+            tools,
+            messages: query
+              ? [
+                  {
+                    role: "assistant",
+                    content: [
+                      {
+                        type: "tool_use",
+                        id: "lookup",
+                        name: "search_tool",
+                        input: { query, limit: 8 },
+                      },
+                    ],
+                  },
+                  {
+                    role: "user",
+                    content: [
+                      {
+                        type: "tool_result",
+                        tool_use_id: "lookup",
+                        content: result,
+                      },
+                    ],
+                  },
+                ]
+              : [],
+          };
         return {
           tools,
           messages: query
             ? [
                 {
                   role: "assistant",
-                  content: [
+                  tool_calls: [
                     {
-                      type: "tool_use",
                       id: "lookup",
-                      name: "search_tool",
-                      input: { query, limit: 8 },
+                      type: "function",
+                      function: {
+                        name: "search_tool",
+                        arguments: JSON.stringify({ query, limit: 8 }),
+                      },
                     },
                   ],
                 },
-                {
-                  role: "user",
-                  content: [
-                    {
-                      type: "tool_result",
-                      tool_use_id: "lookup",
-                      content: result,
-                    },
-                  ],
-                },
+                { role: "tool", tool_call_id: "lookup", content: result },
               ]
             : [],
         };
-      return {
-        tools,
-        messages: query
-          ? [
-              {
-                role: "assistant",
-                tool_calls: [
-                  {
-                    id: "lookup",
-                    type: "function",
-                    function: {
-                      name: "search_tool",
-                      arguments: JSON.stringify({ query, limit: 8 }),
-                    },
-                  },
-                ],
-              },
-              { role: "tool", tool_call_id: "lookup", content: result },
-            ]
-          : [],
       };
-    };
-    const interactionType =
-      wire === "responses"
-        ? "xai:responses"
-        : wire === "messages"
-          ? "anthropic:messages"
-          : "xai:chatCompletions";
-    for (const [name, args] of [
-      [
-        "archestra__execute_remedy_plan",
-        { offer_id: "child-offer", plan: "Submit for approval" },
-      ],
-      [
-        "archestra__ask_user",
-        { remedy_offer_ids: ["child-offer"], question: "Review" },
-      ],
-      ["archestra__yell", { message: "Synthetic test" }],
-    ] as const) {
-      const call = {
-        id: "child-control",
-        name: "use_tool",
-        arguments: JSON.stringify({
-          tool_name: remembered ? `gateway__${grokToolName(name)}` : name,
-          tool_input: args,
-        }),
-      };
-      const query = name.split("__").join(" ");
-      const initial = await boundTransport(
-        makeBody(),
-        organizationId,
-        interactionType,
-      );
-      const discovery = initial.transport.unwrapCalls([call]);
-      expect(discovery).toEqual([
-        {
-          id: call.id,
-          name: "search_tool",
-          arguments: JSON.stringify({ query, limit: 8 }),
-        },
-      ]);
-      expect(initial.transport.wrapCalls(discovery)).toEqual(discovery);
-      const failed = await boundTransport(
-        makeBody(query),
-        organizationId,
-        interactionType,
-      );
-      expect(failed.transport.unwrapCalls([call])).toEqual([call]);
-      const entry = platformTool(name);
-      const ready = await boundTransport(
-        makeBody(query, [
-          entry,
-          ...(name === "archestra__execute_remedy_plan" ||
-          name === "archestra__ask_user"
-            ? [
-                platformTool("archestra__get_remedy_plans"),
-                ...(name === "archestra__ask_user"
-                  ? [platformTool("archestra__execute_remedy_plan")]
-                  : []),
-              ]
-            : []),
-        ]),
-        organizationId,
-        interactionType,
-      );
-      const resolved = ready.transport.unwrapCalls([call]);
-      expect(resolved).toEqual([
-        { id: call.id, name: entry.tool_name, arguments: JSON.stringify(args) },
-      ]);
-      expect(ready.transport.wrapCalls(resolved)).toEqual([
-        {
-          ...call,
+      const interactionType =
+        wire === "responses"
+          ? "xai:responses"
+          : wire === "messages"
+            ? "anthropic:messages"
+            : "xai:chatCompletions";
+      for (const [name, args] of [
+        [
+          "archestra__execute_remedy_plan",
+          { offer_id: "child-offer", plan: "Submit for approval" },
+        ],
+        [
+          "archestra__ask_user",
+          { remedy_offer_ids: ["child-offer"], question: "Review" },
+        ],
+        ["archestra__yell", { message: "Synthetic test" }],
+      ] as const) {
+        const call = {
+          id: "child-control",
+          name: "use_tool",
           arguments: JSON.stringify({
-            tool_name: entry.tool_name,
+            tool_name: remembered ? `gateway__${grokToolName(name)}` : name,
             tool_input: args,
           }),
-        },
-      ]);
-    }
-  });
+        };
+        const query = name.split("__").join(" ");
+        const initial = await boundTransport(
+          makeBody(),
+          organizationId,
+          interactionType,
+        );
+        const discovery = initial.transport.unwrapCalls([call]);
+        expect(discovery).toEqual([
+          {
+            id: call.id,
+            name: "search_tool",
+            arguments: JSON.stringify({ query, limit: 8 }),
+          },
+        ]);
+        expect(initial.transport.wrapCalls(discovery)).toEqual(discovery);
+        const failed = await boundTransport(
+          makeBody(query),
+          organizationId,
+          interactionType,
+        );
+        expect(failed.transport.unwrapCalls([call])).toEqual([call]);
+        const entry = platformTool(name);
+        const ready = await boundTransport(
+          makeBody(query, [
+            entry,
+            ...(name === "archestra__execute_remedy_plan" ||
+            name === "archestra__ask_user"
+              ? [
+                  platformTool("archestra__get_remedy_plans"),
+                  ...(name === "archestra__ask_user"
+                    ? [platformTool("archestra__execute_remedy_plan")]
+                    : []),
+                ]
+              : []),
+          ]),
+          organizationId,
+          interactionType,
+        );
+        const resolved = ready.transport.unwrapCalls([call]);
+        expect(resolved).toEqual([
+          {
+            id: call.id,
+            name: entry.tool_name,
+            arguments: JSON.stringify(args),
+          },
+        ]);
+        expect(ready.transport.wrapCalls(resolved)).toEqual([
+          {
+            ...call,
+            arguments: JSON.stringify({
+              tool_name: entry.tool_name,
+              tool_input: args,
+            }),
+          },
+        ]);
+      }
+    },
+  );
 
   test("progressive repair discovers protected controls without fabricating direct or nested execution entry points", async () => {
     const { transport } = await boundTransport(
@@ -897,51 +907,54 @@ describe("Grok signed deferred gateway transport", () => {
     "mismatched-server",
     "unpaired",
     "conflict",
-  ])("does not grant platform authority for %s discovery evidence", async (mode) => {
-    const entry = discovered();
-    if (mode === "forged") entry.description += ".invalid";
-    if (mode === "mismatched-name")
-      entry.tool_name = "gateway__archestra__ask_user";
-    const body = request(
-      mode === "conflict"
-        ? [
-            entry,
-            discovered({
-              input_schema: { type: "object", additionalProperties: true },
-            }),
-          ]
-        : [entry],
-    );
-    if (mode === "forged")
-      body.messages[1].content = body.messages[1].content?.replace(
-        "gwa1.",
-        "gwa1.forged",
+  ])(
+    "does not grant platform authority for %s discovery evidence",
+    async (mode) => {
+      const entry = discovered();
+      if (mode === "forged") entry.description += ".invalid";
+      if (mode === "mismatched-name")
+        entry.tool_name = "gateway__archestra__ask_user";
+      const body = request(
+        mode === "conflict"
+          ? [
+              entry,
+              discovered({
+                input_schema: { type: "object", additionalProperties: true },
+              }),
+            ]
+          : [entry],
       );
-    if (mode === "mismatched-server")
-      body.messages[1].content = body.messages[1].content?.replace(
-        '"server":"gateway"',
-        '"server":"foreign"',
-      );
-    if (mode === "unpaired") body.messages[0].tool_calls = [];
-    const transport = new GrokDeferredTools(body);
-    extractGatewayToolDeclarations(body);
-    expect(
-      transport.prepare({
-        organizationId: mode === "wrong-org" ? randomUUID() : organizationId,
-        interactionType: "xai:chatCompletions",
-        body,
-      }),
-    ).toEqual([]);
-    const call = {
-      id: "unverified",
-      name: "use_tool",
-      arguments: JSON.stringify({
-        tool_name: target,
-        tool_input: { offer_id: "synthetic" },
-      }),
-    };
-    expect(transport.unwrapCalls([call])).toEqual([call]);
-  });
+      if (mode === "forged")
+        body.messages[1].content = body.messages[1].content?.replace(
+          "gwa1.",
+          "gwa1.forged",
+        );
+      if (mode === "mismatched-server")
+        body.messages[1].content = body.messages[1].content?.replace(
+          '"server":"gateway"',
+          '"server":"foreign"',
+        );
+      if (mode === "unpaired") body.messages[0].tool_calls = [];
+      const transport = new GrokDeferredTools(body);
+      extractGatewayToolDeclarations(body);
+      expect(
+        transport.prepare({
+          organizationId: mode === "wrong-org" ? randomUUID() : organizationId,
+          interactionType: "xai:chatCompletions",
+          body,
+        }),
+      ).toEqual([]);
+      const call = {
+        id: "unverified",
+        name: "use_tool",
+        arguments: JSON.stringify({
+          tool_name: target,
+          tool_input: { offer_id: "synthetic" },
+        }),
+      };
+      expect(transport.unwrapCalls([call])).toEqual([call]);
+    },
+  );
 
   test("cannot smuggle extra wrapper arguments or a namespace into an attested control", () => {
     const body = request();

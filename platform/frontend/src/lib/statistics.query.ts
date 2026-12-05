@@ -58,7 +58,7 @@ export function useProxyCostStatistics({
 
 /**
  * The signed-in user's own cost and usage. The one statistics hook that needs
- * no `llmCost:read`, so it stays enabled on the Costs page for people who see
+ * no `usage:read`, so it stays enabled on the Costs page for people who see
  * none of the organization-wide charts.
  */
 export function useMyStatistics({
@@ -87,7 +87,7 @@ export function useMyStatistics({
  *
  * Separate from {@link useMyStatistics} because it is separate server-side —
  * several more aggregations over the largest table, which only the detail page
- * asks for. Needs no `llmCost:read` for the same reason its sibling doesn't.
+ * asks for. Needs no `usage:read` for the same reason its sibling doesn't.
  */
 export function useMyUsageBreakdown({
   timeframe = "24h",

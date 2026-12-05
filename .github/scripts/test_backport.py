@@ -168,6 +168,73 @@ class BackportTests(unittest.TestCase):
         self.assertIn("conflicts", self.bot.comments[0]["body"])
         self.assertEqual(self.git("ls-remote", "--heads", "origin", "refs/heads/backport/*"), "")
 
+    def diverge_stable(self):
+        self.git("checkout", "-b", "stable", "origin/release/1.3")
+        (self.repo / "feature.txt").write_text("stable changed independently\n")
+        self.commit("fix: stable divergence")
+        self.git("push", "origin", "HEAD:release/1.3")
+        self.git("checkout", "main")
+
+    def test_conflict_is_handed_to_the_agent_once(self):
+        self.diverge_stable()
+        self.bot.agent_enabled = True
+        self.bot.poll()
+        self.assertEqual(self.bot.agent_requests, [{
+            "pull_request": 42, "target": "release/1.3", "commit": self.pr["merge_commit_sha"],
+            "merge_commit": False, "comment_id": 1}])
+        # The comment says the agent is starting, not to resolve it by hand.
+        self.assertIn("Starting the Backport Fixer agent", self.bot.comments[0]["body"])
+        self.assertNotIn("Resolve it manually", self.bot.comments[0]["body"])
+        # backport-fixer.py claims the comment once the run starts; later scans
+        # leave the agent's progress alone and request no second run.
+        claimed = self.bot.comments[0]["body"].replace("\n", f"\n{backport.AGENT_MARKER}\n", 1)
+        self.bot.comments[0]["body"] = claimed
+        self.bot.agent_requests = []
+        # Agent-owned requests are skipped before any cherry-pick.
+        self.bot.create_branch = lambda **_: self.fail("cherry-picked a request the agent owns")
+        self.bot.poll()
+        self.bot.run(42)
+        self.assertEqual(self.bot.agent_requests, [])
+        self.assertEqual(self.bot.comments[0]["body"], claimed)
+        self.assertEqual(len(self.bot.comments), 1)
+
+    def test_restart_replaces_the_agent_run(self):
+        self.diverge_stable()
+        self.bot.agent_enabled = True
+        self.bot.run(42)
+        self.bot.comments[0]["body"] += f"\n{backport.AGENT_MARKER}"
+        self.bot.agent_requests = []
+        self.bot.restart_agent = True
+        self.bot.run(42)
+        self.assertEqual(len(self.bot.agent_requests), 1)
+        self.assertNotIn(backport.AGENT_MARKER, self.bot.comments[0]["body"])
+
+    def test_conflict_requests_no_agent_when_disabled(self):
+        self.diverge_stable()
+        self.bot.poll()
+        self.assertEqual(self.bot.agent_requests, [])
+        self.assertIn("Resolve it manually", self.bot.comments[0]["body"])
+
+    def test_conflict_over_the_agent_cap_asks_for_manual_action(self):
+        self.diverge_stable()
+        self.bot.agent_enabled = True
+        self.bot.agent_requests = [{}] * backport.MAX_AGENT_REQUESTS
+        self.bot.run(42)
+        self.assertEqual(len(self.bot.agent_requests), backport.MAX_AGENT_REQUESTS)
+        self.assertIn("Resolve it manually", self.bot.comments[0]["body"])
+
+    def test_pr_merged_after_the_runs_fetch_is_still_backported(self):
+        # The default branch is fetched once per run; a PR merged later in a
+        # long scan is not on the fetched ref yet.
+        stale = self.git("rev-parse", "origin/main")
+        self.bot.default_branch = "main"
+        (self.repo / "other.txt").write_text("fixed\n")
+        self.pr["merge_commit_sha"] = self.commit("fix: correct other feature")
+        self.git("push", "origin", "main")
+        self.git("update-ref", "refs/remotes/origin/main", stale)
+        self.bot.run(42)
+        self.assertEqual(len(self.bot.pulls), 1)
+
     def test_schema_changes_are_not_automatically_backported(self):
         schema = self.repo / "platform/backend/src/database/migrations/0001_change.sql"
         schema.parent.mkdir(parents=True)
@@ -297,7 +364,7 @@ assert.equal(allowed('pull_request', {label:'not-backport release/1.3'}), false)
 """
         subprocess.run(["node", "-e", program, condition], check=True)
 
-    def test_expensive_checks_run_in_merge_queue_with_release_exceptions(self):
+    def test_expensive_checks_run_in_merge_queue_only(self):
         workflow = Path(__file__).parents[1] / "workflows/on-pull-requests.yml"
         lines = workflow.read_text().splitlines()
         jobs = [
@@ -330,29 +397,23 @@ const conditions = JSON.parse(process.argv[1]);
 for (const [job, condition] of Object.entries(conditions)) {
   // Job ids contain hyphens, so rewrite needs.<id> as an index.
   const indexed = condition.replace(/needs\.([\w-]+)/g, "needs['$1']");
-  const pullRequest = (login, ref, headRepo, validate) => vm.runInNewContext(indexed, {
+  const pullRequest = (login, ref, headRepo) => vm.runInNewContext(indexed, {
     github: {event_name: 'pull_request', repository: 'archestra-ai/archestra', event: {pull_request: {user: {login}, head: {ref, repo: {full_name: headRepo}}}}},
-    needs: {'release-pr-generated-head': {outputs: validate === undefined ? {} : {validate}}},
+    needs: {},
     startsWith: (value, prefix) => value.startsWith(prefix), always: () => true, cancelled: () => false});
-  if (job === 'platform-lint-and-unit-tests') {
-    const release = ['archestra-releaser[bot]', 'release-please--branches--main--components--platform', 'archestra-ai/archestra'];
-    // The generated head validates; the raw release-please push it supersedes does not.
-    assert.equal(pullRequest(...release, 'true'), true, job);
-    assert.equal(pullRequest(...release, 'false'), false, job);
-    // A failed head lookup still validates.
-    assert.equal(pullRequest(...release, undefined), true, job);
-  }
   for (const [login, ref, headRepo, expected] of [
     ['archestra-automation-prs[bot]', 'backport/release-1.3/pr-42', 'archestra-ai/archestra', false],
     ['archestra-automation-prs[bot]', 'release-please--branches--main', 'archestra-ai/archestra', false],
-    ['archestra-releaser[bot]', 'release-please--branches--main', 'archestra-ai/archestra', job === 'platform-lint-and-unit-tests'],
+    // A release PR carries version bumps only; the queue validates it like any other.
+    ['archestra-releaser[bot]', 'release-please--branches--main', 'archestra-ai/archestra', false],
+    ['archestra-releaser[bot]', 'release-please--branches--main--components--platform', 'archestra-ai/archestra', false],
     ['contributor', 'fix/example', 'archestra-ai/archestra', false],
     ['openappa-archestra-updater[bot]', 'chore/openappa-v1.2.4', 'archestra-ai/archestra', job === 'openappa-native-tests'],
     ['openappa-archestra-updater[bot]', 'chore/openappa-v1.2.4', 'contributor/fork', false],
     ['contributor', 'chore/openappa-v1.2.4', 'archestra-ai/archestra', false],
     ['openappa-archestra-updater[bot]', 'other/change', 'archestra-ai/archestra', false],
   ]) {
-    assert.equal(pullRequest(login, ref, headRepo, 'true'), expected, job);
+    assert.equal(pullRequest(login, ref, headRepo), expected, job);
   }
   // Queue jobs additionally wait on the input check reporting a change for
   // their family. Job ids contain hyphens, so rewrite needs.<id> as an index.

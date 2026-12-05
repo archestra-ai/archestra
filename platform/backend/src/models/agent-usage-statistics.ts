@@ -1,0 +1,405 @@
+import type { StatisticsTimeFrame } from "@archestra/shared";
+import { and, eq, type SQL, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
+import db, { schema } from "@/database";
+import { notDeleted } from "@/database/schemas/soft-deletable-table";
+import type {
+  AgentUsageDimension,
+  AgentUsageKind,
+  AgentUsageResponse,
+  AgentUsageRow,
+} from "@/types";
+import {
+  agentGatewayTraffic,
+  llmAgentIdentity,
+  oauthAgentIdentity,
+  UNKNOWN_AGENT,
+} from "./connected-client";
+import LlmUsageRollupModel, { type UsageWindow } from "./llm-usage-rollup";
+import { mcpToolCallBelongsToOrganization } from "./log-organization";
+import { llmUsageAggregates } from "./statistics";
+
+type Numbers = AgentUsageResponse["totals"];
+
+/** What every query reads: one window, read once, and whose usage. */
+type Scope = {
+  window: UsageWindow | null;
+  organizationId: string;
+  /** Only this person's usage, for callers who may not see others'. */
+  restrictToUserId?: string;
+};
+
+/** A raw group of either query, before clients are named and merged. */
+type Group = Numbers & {
+  kind: string;
+  day?: string;
+  source?: string | null;
+  userId?: string | null;
+  userName?: string | null;
+  agentId?: string | null;
+  agentName?: string | null;
+  /** LLM proxy: what the client called itself. */
+  externalAgent?: string | null;
+  /** MCP gateway: the OAuth client the caller signed in as. */
+  oauthClientId?: string | null;
+  oauthClientName?: string | null;
+  redirectUris?: string[] | null;
+  /** Which log the group was read from. */
+  from: "llm" | "mcp";
+};
+
+// Inlined, not bound: a bound value would make the SELECT and GROUP BY
+// expressions differ.
+const UUID = sql.raw(
+  "'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'",
+);
+
+/**
+ * How much agents are used, as one set of rows over two kinds of agent:
+ * those built in the app, and the clients members connect to it (Claude Code,
+ * Cursor and the like). LLM requests, session starts and tool calls come
+ * from the usage rollup ({@link LlmUsageRollupModel}), which reads raw rows
+ * for the hours it has not rolled; a client is told apart and named the way
+ * {@link ConnectedClientModel.getAdoption} does it.
+ */
+class AgentUsageStatisticsModel {
+  static async getUsage(params: {
+    timeframe: StatisticsTimeFrame;
+    organizationId: string;
+    groupBy: AgentUsageDimension[];
+    /** Only this person's usage, for callers who may not see others'. */
+    restrictToUserId?: string;
+  }): Promise<AgentUsageResponse> {
+    const dimensions = new Set(params.groupBy);
+    const scope: Scope = {
+      window: await LlmUsageRollupModel.window(params.timeframe),
+      organizationId: params.organizationId,
+      restrictToUserId: params.restrictToUserId,
+    };
+    const [llm, mcp, sessions] = await Promise.all([
+      llmGroups(scope, dimensions),
+      toolCallGroups(scope, dimensions),
+      sessionGroups(scope, dimensions),
+    ]);
+
+    const rows = new Map<string, AgentUsageRow>();
+    const totals = noNumbers();
+    for (const group of [...llm, ...mcp, ...sessions]) {
+      if (group.kind !== "agent" && group.kind !== "client") continue;
+      const kind: AgentUsageKind = group.kind;
+      const row: AgentUsageRow = { ...noNumbers() };
+      if (dimensions.has("day")) row.day = group.day;
+      if (dimensions.has("kind") || dimensions.has("agent")) row.kind = kind;
+      if (dimensions.has("agent")) {
+        if (kind === "agent") {
+          row.agentKey = `agent:${group.agentId}`;
+          row.agentName = group.agentName ?? "Deleted agent";
+          row.agentId = group.agentId ?? null;
+          row.clientId = null;
+        } else {
+          const identity = clientIdentity(group);
+          row.agentKey = `client:${identity.clientId ?? `name:${identity.name.toLowerCase()}`}`;
+          row.agentName = identity.name;
+          row.agentId = null;
+          row.clientId = identity.clientId;
+        }
+      }
+      if (dimensions.has("source"))
+        // Every client call arrives over the API, so what tells its calls
+        // apart is which door they came through.
+        row.source =
+          kind === "client"
+            ? group.from === "llm"
+              ? "llm_proxy"
+              : "mcp_gateway"
+            : (group.source ?? null);
+      if (dimensions.has("userId")) {
+        row.userId = group.userId ?? null;
+        row.userName = group.userName ?? null;
+      }
+      const key = [
+        row.day,
+        row.kind,
+        row.agentKey,
+        row.source,
+        row.userId,
+      ].join("\u0000");
+      const merged = rows.get(key) ?? row;
+      for (const metric of METRICS) {
+        merged[metric] += group[metric];
+        totals[metric] += group[metric];
+      }
+      rows.set(key, merged);
+    }
+
+    return {
+      data: [...rows.values()].sort(
+        (a, b) =>
+          (a.day ?? "").localeCompare(b.day ?? "") ||
+          b.requests + b.toolCalls - (a.requests + a.toolCalls),
+      ),
+      totals,
+    };
+  }
+}
+
+export default AgentUsageStatisticsModel;
+
+const METRICS = [
+  "requests",
+  "failedRequests",
+  "toolCalls",
+  "sessions",
+  "totalTokens",
+  "billedCost",
+  "subscriptionCost",
+] as const satisfies readonly (keyof Numbers)[];
+
+function noNumbers(): Numbers {
+  return {
+    requests: 0,
+    failedRequests: 0,
+    toolCalls: 0,
+    sessions: 0,
+    totalTokens: 0,
+    billedCost: 0,
+    subscriptionCost: 0,
+  };
+}
+
+function clientIdentity(group: Group): {
+  clientId: string | null;
+  name: string;
+} {
+  if (group.from === "llm")
+    return llmAgentIdentity(group.externalAgent ?? null);
+  // A pasted token sends nothing to name the client by.
+  if (!group.oauthClientId) return UNKNOWN_AGENT;
+  return oauthAgentIdentity({
+    user_id: "",
+    oauth_client_id: group.oauthClientId,
+    name: group.oauthClientName ?? null,
+    redirect_uris: group.redirectUris ?? null,
+  });
+}
+
+function utcDay(column: SQL): SQL<string> {
+  return sql<string>`to_char(date_trunc('day', ${column} at time zone 'UTC'), 'YYYY-MM-DD')`;
+}
+
+/** LLM requests, grouped no finer than the dimensions need. */
+async function llmGroups(
+  params: Scope,
+  dimensions: Set<AgentUsageDimension>,
+): Promise<Group[]> {
+  const i = LlmUsageRollupModel.facts(params.window);
+  const agents = schema.agentsTable;
+  const keys = schema.virtualApiKeysTable;
+  const users = schema.usersTable;
+  // A built agent's requests are its own. Anything else through a proxy is a
+  // client's when it came over the API and does not name one of the app's
+  // own agents as the caller, which built-in callers do.
+  const kind = sql<string>`CASE
+    WHEN ${agents.agentType} = 'agent' THEN 'agent'
+    WHEN (${i.source} = 'api' OR ${i.source} IS NULL)
+      AND (${i.externalAgentId} IS NULL OR ${i.externalAgentId} !~ ${UUID}) THEN 'client'
+    ELSE 'other' END`;
+  const isAgent = sql`${agents.agentType} = 'agent'`;
+  // A passthrough key belongs to whoever made it; the user header is a hint.
+  const userId = sql<string | null>`COALESCE(${keys.authorId}, ${i.userId})`;
+  const selected: Record<string, SQL> = { kind };
+  if (dimensions.has("day")) selected.day = utcDay(sql`${i.hour}`);
+  if (dimensions.has("source")) selected.source = sql`${i.source}`;
+  if (dimensions.has("agent")) {
+    selected.agentId = sql`CASE WHEN ${isAgent} THEN ${agents.id}::text END`;
+    selected.agentName = sql`CASE WHEN ${isAgent} THEN ${agents.name} END`;
+    selected.externalAgent = sql`CASE WHEN ${isAgent} THEN NULL ELSE ${i.externalAgentId} END`;
+  }
+  if (dimensions.has("userId")) {
+    selected.userId = userId;
+    selected.userName = sql`${users.name}`;
+  }
+  const aggregates = llmUsageAggregates(i, false);
+  let query = db
+    .select({
+      ...selected,
+      requests: aggregates.requests,
+      failedRequests: aggregates.failedRequests,
+      totalTokens: aggregates.totalTokens,
+      billedCost: aggregates.billedCost,
+      subscriptionCost: aggregates.subscriptionCost,
+    })
+    .from(i)
+    .innerJoin(agents, eq(agents.id, i.profileId))
+    .$dynamic();
+  const byUser = dimensions.has("userId");
+  if (byUser || params.restrictToUserId)
+    query = query.leftJoin(keys, eq(keys.id, i.passthroughVirtualKeyId));
+  if (byUser) query = query.leftJoin(users, eq(users.id, userId));
+  const rows = await query
+    .where(
+      and(
+        eq(agents.organizationId, params.organizationId),
+        sql`(NOT ${isAgent} OR ${notDeleted(agents)})`,
+        params.restrictToUserId
+          ? eq(userId, params.restrictToUserId)
+          : undefined,
+      ),
+    )
+    .groupBy(...Object.values(selected));
+  return rows.map((row) => ({
+    ...(row as Partial<Group>),
+    kind: String((row as Partial<Group>).kind),
+    from: "llm",
+    requests: Number(row.requests) || 0,
+    failedRequests: Number(row.failedRequests) || 0,
+    toolCalls: 0,
+    sessions: 0,
+    totalTokens: Number(row.totalTokens) || 0,
+    billedCost: Number(row.billedCost) || 0,
+    subscriptionCost: Number(row.subscriptionCost) || 0,
+  }));
+}
+
+/**
+ * Sessions, each counted once: in the group its first LLM request of the
+ * range belongs to. Counting a session wherever it shows up would count it
+ * again for every day, source or person it touches, and the groups would no
+ * longer add up to the total.
+ */
+async function sessionGroups(
+  params: Scope,
+  dimensions: Set<AgentUsageDimension>,
+): Promise<Group[]> {
+  const agents = schema.agentsTable;
+  const keys = schema.virtualApiKeysTable;
+  const users = schema.usersTable;
+  // Each session's first request of the range, among its organization's: the
+  // earliest of the hourly first requests (ties broken by request id, as
+  // within an hour).
+  const starts = LlmUsageRollupModel.sessionStarts(params.window);
+  const startAgents = alias(agents, "session_start_agent");
+  const first = db
+    .selectDistinctOn([starts.sessionId], {
+      startedAt: starts.startedAt,
+      profileId: starts.profileId,
+      source: starts.source,
+      externalAgentId: starts.externalAgentId,
+      userId: starts.userId,
+      passthroughVirtualKeyId: starts.passthroughVirtualKeyId,
+    })
+    .from(starts)
+    .innerJoin(startAgents, eq(startAgents.id, starts.profileId))
+    .where(eq(startAgents.organizationId, params.organizationId))
+    .orderBy(starts.sessionId, starts.startedAt, starts.interactionId)
+    .as("first_request");
+
+  // The same reading of kind, agent and person as `llmGroups`.
+  const isAgent = sql`${agents.agentType} = 'agent'`;
+  const kind = sql<string>`CASE
+    WHEN ${isAgent} THEN 'agent'
+    WHEN (${first.source} = 'api' OR ${first.source} IS NULL)
+      AND (${first.externalAgentId} IS NULL OR ${first.externalAgentId} !~ ${UUID}) THEN 'client'
+    ELSE 'other' END`;
+  const userId = sql<
+    string | null
+  >`COALESCE(${keys.authorId}, ${first.userId})`;
+  const selected: Record<string, SQL> = { kind };
+  if (dimensions.has("day")) selected.day = utcDay(sql`${first.startedAt}`);
+  if (dimensions.has("source")) selected.source = sql`${first.source}`;
+  if (dimensions.has("agent")) {
+    selected.agentId = sql`CASE WHEN ${isAgent} THEN ${agents.id}::text END`;
+    selected.agentName = sql`CASE WHEN ${isAgent} THEN ${agents.name} END`;
+    selected.externalAgent = sql`CASE WHEN ${isAgent} THEN NULL ELSE ${first.externalAgentId} END`;
+  }
+  if (dimensions.has("userId")) {
+    selected.userId = userId;
+    selected.userName = sql`${users.name}`;
+  }
+  let query = db
+    .select({ ...selected, sessions: sql<number>`CAST(COUNT(*) AS INTEGER)` })
+    .from(first)
+    .innerJoin(agents, eq(agents.id, first.profileId))
+    .$dynamic();
+  const byUser = dimensions.has("userId");
+  if (byUser || params.restrictToUserId)
+    query = query.leftJoin(keys, eq(keys.id, first.passthroughVirtualKeyId));
+  if (byUser) query = query.leftJoin(users, eq(users.id, userId));
+  const rows = await query
+    .where(
+      and(
+        sql`(NOT ${isAgent} OR ${notDeleted(agents)})`,
+        params.restrictToUserId
+          ? eq(userId, params.restrictToUserId)
+          : undefined,
+      ),
+    )
+    .groupBy(...Object.values(selected));
+  return rows.map((row) => ({
+    ...(row as Partial<Group>),
+    kind: String((row as Partial<Group>).kind),
+    from: "llm",
+    ...noNumbers(),
+    sessions: Number(row.sessions) || 0,
+  }));
+}
+
+/** MCP tool calls, grouped no finer than the dimensions need. */
+async function toolCallGroups(
+  params: Scope,
+  dimensions: Set<AgentUsageDimension>,
+): Promise<Group[]> {
+  const calls = LlmUsageRollupModel.toolCallFacts(params.window);
+  const agents = schema.agentsTable;
+  const clients = schema.oauthClientsTable;
+  const users = schema.usersTable;
+  const isAgent = sql`${agents.agentType} = 'agent'`;
+  const kind = sql<string>`CASE
+    WHEN ${isAgent} THEN 'agent'
+    WHEN ${agentGatewayTraffic({ notRun: sql`NOT ${calls.run}`, source: calls.source, authMethod: calls.authMethod })} THEN 'client'
+    ELSE 'other' END`;
+  const selected: Record<string, SQL> = { kind };
+  if (dimensions.has("day")) selected.day = utcDay(sql`${calls.hour}`);
+  if (dimensions.has("source")) selected.source = sql`${calls.source}`;
+  if (dimensions.has("agent")) {
+    selected.agentId = sql`CASE WHEN ${isAgent} THEN ${agents.id}::text END`;
+    selected.agentName = sql`CASE WHEN ${isAgent} THEN ${agents.name} END`;
+    selected.oauthClientId = sql`CASE WHEN ${isAgent} THEN NULL ELSE ${calls.oauthClientId} END`;
+    selected.oauthClientName = sql`CASE WHEN ${isAgent} THEN NULL ELSE ${clients.name} END`;
+    selected.redirectUris = sql`CASE WHEN ${isAgent} THEN NULL ELSE ${clients.redirectUris} END`;
+  }
+  if (dimensions.has("userId")) {
+    selected.userId = sql`${calls.userId}`;
+    selected.userName = sql`${users.name}`;
+  }
+  let query = db
+    .select({
+      ...selected,
+      toolCalls: sql<number>`CAST(SUM(${calls.calls}) AS INTEGER)`,
+    })
+    .from(calls)
+    .innerJoin(agents, eq(agents.id, calls.agentId))
+    .$dynamic();
+  if (dimensions.has("agent"))
+    query = query.leftJoin(clients, eq(clients.clientId, calls.oauthClientId));
+  if (dimensions.has("userId"))
+    query = query.leftJoin(users, eq(users.id, calls.userId));
+  const rows = await query
+    .where(
+      and(
+        mcpToolCallBelongsToOrganization(params.organizationId, calls),
+        eq(agents.organizationId, params.organizationId),
+        params.restrictToUserId
+          ? eq(calls.userId, params.restrictToUserId)
+          : undefined,
+      ),
+    )
+    .groupBy(...Object.values(selected));
+  return rows.map((row) => ({
+    ...(row as Partial<Group>),
+    kind: String((row as Partial<Group>).kind),
+    from: "mcp",
+    ...noNumbers(),
+    toolCalls: Number(row.toolCalls) || 0,
+  }));
+}

@@ -35,7 +35,11 @@ import {
   setOpenappaEngineMetricsCollector,
 } from "@/observability/metrics/openappa";
 import { getActiveSessionId } from "@/observability/request-context";
-import { traceOpenappaDispatch } from "@/observability/tracing/openappa";
+import {
+  type PolicyReadSource,
+  traceOpenappaDispatch,
+  traceOpenappaPolicyRead,
+} from "@/observability/tracing/openappa";
 import { clientSessionId } from "@/openappa/actor";
 import { openappaBatteriesService } from "@/openappa/batteries";
 import { compositionView } from "@/openappa/composition-view";
@@ -355,7 +359,10 @@ export async function getOpenappaStatus(params: {
     // Read on the organization's policy line, as a dispatch would decide.
     const status = await retryWhilePolicyMoved({
       run: async (attempt) => {
-        const policy = await effectivePolicy(params.organizationId, attempt);
+        const policy = await effectivePolicy(params.organizationId, {
+          source: "status",
+          attempt,
+        });
         return withNativeStorageRetry(() =>
           withOpenappaContentEncryption(
             params.organizationId,
@@ -471,6 +478,7 @@ const READINESS_WAIT_MS = 3000;
 
 export async function executeYell(params: {
   session: OpenAppaSession;
+  agentId?: string;
   toolCallId: string;
   args: { message: string; with_trajectory: boolean };
   /** The authenticated host saw this call without a proxy reporting receipt. */
@@ -487,6 +495,7 @@ export async function executeYell(params: {
     params.session.session_id,
   );
   const record = await OpenAppaYellModel.record({
+    agentId: params.agentId,
     organizationId: params.session.organization_id,
     callerId: params.session.caller_id ?? "unknown",
     sessionId: params.session.session_id,
@@ -781,13 +790,18 @@ async function withRuntime(
   ) => Promise<string>,
   batchPolicy?: DispatchPolicy,
 ) {
-  let policy = batchPolicy ?? (await effectivePolicy(organizationId));
+  let policy =
+    batchPolicy ??
+    (await effectivePolicy(organizationId, { source: "dispatch" }));
   try {
     const module = await binding();
     const rawResult = await retryWhilePolicyMoved({
       run: async (attempt) => {
         if (attempt > 0)
-          policy = await effectivePolicy(organizationId, attempt);
+          policy = await effectivePolicy(organizationId, {
+            source: "dispatch",
+            attempt,
+          });
         return call(module, policy);
       },
     });
@@ -849,24 +863,32 @@ async function rootOnlyRefusal(
  */
 async function effectivePolicy(
   organizationId: string,
-  attempt = 0,
+  options: { source: PolicyReadSource; attempt?: number },
 ): Promise<DispatchPolicy> {
-  try {
-    const [policy, guardrails] = await Promise.all([
-      openappaBatteriesService.getEffectivePolicy(organizationId),
-      guardrailsDispatchSettings({ freshMarks: attempt > 0 }),
-    ]);
-    return {
-      ...(await openappaDeclarations.dispatchPolicy({
-        organizationId,
-        content: policy.content,
-      })),
-      compositionHash: policy.contentHash,
-      guardrails,
-    };
-  } catch (error) {
-    throw openappaFailure(error);
-  }
+  return traceOpenappaPolicyRead({
+    source: options.source,
+    attempt: options.attempt ?? 0,
+    read: async () => {
+      try {
+        const [policy, guardrails] = await Promise.all([
+          openappaBatteriesService.getEffectivePolicy(organizationId),
+          guardrailsDispatchSettings({
+            freshMarks: (options.attempt ?? 0) > 0,
+          }),
+        ]);
+        return {
+          ...(await openappaDeclarations.dispatchPolicy({
+            organizationId,
+            content: policy.content,
+          })),
+          compositionHash: policy.contentHash,
+          guardrails,
+        };
+      } catch (error) {
+        throw openappaFailure(error);
+      }
+    },
+  });
 }
 
 /** One policy read shared by a batch of dispatches, taken by the first of them. */
@@ -875,7 +897,7 @@ type SharedPolicy = () => Promise<DispatchPolicy>;
 export function sharedPolicy(organizationId: string): SharedPolicy {
   let read: Promise<DispatchPolicy> | undefined;
   return () => {
-    read ??= effectivePolicy(organizationId);
+    read ??= effectivePolicy(organizationId, { source: "batch" });
     return read;
   };
 }
@@ -1267,7 +1289,7 @@ export async function processProxyResults(params: {
   // One policy and membership snapshot serve this ordered result batch.
   // Nothing persists across batches: the next one sees membership revocation.
   const [policy, principal] = await Promise.all([
-    effectivePolicy(params.session.organization_id),
+    effectivePolicy(params.session.organization_id, { source: "tool_results" }),
     sessionPrincipal(params.session),
   ]);
   const returnContract = await startSession({
@@ -2368,7 +2390,10 @@ export async function loadDeferredReturn(params: {
     const presentation = nativePresentation(params.controlToolName, true);
     const deferred = await retryWhilePolicyMoved({
       run: async (attempt) => {
-        const policy = await effectivePolicy(session.organization_id, attempt);
+        const policy = await effectivePolicy(session.organization_id, {
+          source: "deferred_return",
+          attempt,
+        });
         return withNativeStorageRetry(() =>
           withOpenappaContentEncryption(
             session.organization_id,
@@ -2951,7 +2976,13 @@ async function peerResponse<T>(
     const module = await binding();
     const raw = await retryWhilePolicyMoved({
       run: async (attempt) =>
-        call(module, await effectivePolicy(session.organization_id, attempt)),
+        call(
+          module,
+          await effectivePolicy(session.organization_id, {
+            source: "peer",
+            attempt,
+          }),
+        ),
     });
     return schema.parse(JSON.parse(raw));
   } catch (error) {

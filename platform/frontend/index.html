@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, interactive-widget=resizes-content"
+    />
+    <link rel="describedby" href="/llms.txt" type="text/plain" />
+    <!--archestra-document-head-->
+    <script>
+      // The color scheme before the first paint: the one chosen in this
+      // browser, else the system's. The app's theme provider applies the same
+      // rule once it runs; without this the page would flash light first.
+      (() => {
+        try {
+          const stored = localStorage.getItem("theme");
+          const dark =
+            stored === "dark" ||
+            ((!stored || stored === "system") &&
+              matchMedia("(prefers-color-scheme: dark)").matches);
+          const root = document.documentElement;
+          root.classList.add(dark ? "dark" : "light");
+          root.style.colorScheme = dark ? "dark" : "light";
+        } catch {
+          // Storage blocked: the light scheme until the app decides.
+        }
+      })();
+    </script>
+  </head>
+  <body class="font-sans antialiased">
+    <div id="root" style="display: contents"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

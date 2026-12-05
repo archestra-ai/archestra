@@ -1,9 +1,9 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { useSearchParams } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
 import { CONNECT_CLIENTS } from "./clients";
 import { ProxyClientInstructions } from "./proxy-client-instructions";
@@ -39,7 +39,7 @@ vi.mock("@/components/create-llm-provider-api-key-dialog", () => ({
 
 // The component reads the selected provider from the URL and writes selections
 // back; initialize matching history for the selection assertions.
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 // The panel brands its copy with the deployment's app name, which otherwise
 // reaches for the appearance-settings query and needs a QueryClientProvider.
 vi.mock("@/lib/hooks/use-app-name");

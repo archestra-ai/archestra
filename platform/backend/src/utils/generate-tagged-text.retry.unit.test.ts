@@ -76,24 +76,27 @@ describe("generateTaggedText retry policy", () => {
       "length",
       undefined,
     ],
-  ] as const)("re-asks the prompt instead of sending an empty assistant turn when the first reply %s", async (_case, text, finishReason, maxOutputTokens) => {
-    mockGen
-      .mockResolvedValueOnce(res(text, finishReason))
-      .mockResolvedValueOnce(res("<x>answer</x>", "stop"));
+  ] as const)(
+    "re-asks the prompt instead of sending an empty assistant turn when the first reply %s",
+    async (_case, text, finishReason, maxOutputTokens) => {
+      mockGen
+        .mockResolvedValueOnce(res(text, finishReason))
+        .mockResolvedValueOnce(res("<x>answer</x>", "stop"));
 
-    const result = await generateTaggedText({
-      model: MODEL,
-      tag: "x",
-      system: "sys",
-      prompt: "the ask",
-      maxOutputTokens,
-    });
+      const result = await generateTaggedText({
+        model: MODEL,
+        tag: "x",
+        system: "sys",
+        prompt: "the ask",
+        maxOutputTokens,
+      });
 
-    expect(result).toBe("answer");
-    expect(mockGen.mock.calls[1][0].prompt).toBe("the ask");
-    expect(mockGen.mock.calls[1][0].messages).toBeUndefined();
-    expect(mockGen.mock.calls[1][0].maxOutputTokens).toBe(maxOutputTokens);
-  });
+      expect(result).toBe("answer");
+      expect(mockGen.mock.calls[1][0].prompt).toBe("the ask");
+      expect(mockGen.mock.calls[1][0].messages).toBeUndefined();
+      expect(mockGen.mock.calls[1][0].maxOutputTokens).toBe(maxOutputTokens);
+    },
+  );
 
   it.each([
     ["clamps the headroom retry to the model's cap", 150, 150],

@@ -169,7 +169,7 @@ export function openaiToAnthropic(req: OpenAiRequest): {
 
   // All results of a parallel tool turn must be in one user message, before
   // any sibling text/images. OpenAI represents those results as separate turns.
-  for (let index = 1; index < messages.length; ) {
+  for (let index = 1; index < messages.length;) {
     const previous = messages[index - 1];
     const current = messages[index];
     if (

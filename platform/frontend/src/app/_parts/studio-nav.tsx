@@ -6,8 +6,10 @@ import {
   Boxes,
   CircleDollarSign,
   Database,
+  DoorOpen,
   Files,
   FolderKanban,
+  Gauge,
   KeyRound,
   Layers,
   type LucideIcon,
@@ -149,6 +151,13 @@ export const chatsNavItems: NavItem[] = [
     badgeLabel: "Beta",
   },
   {
+    // Shown only where the deployment turns rooms on (sidebar.tsx).
+    title: "Rooms",
+    url: "/rooms",
+    icon: DoorOpen,
+    customIsActive: (pathname: string) => pathname.startsWith("/rooms"),
+  },
+  {
     title: "Connect",
     url: "/connection",
     icon: ConnectNavIcon,
@@ -272,15 +281,16 @@ export const contentNavGroups: NavGroup[] = [
         nested: true,
       },
       {
-        // Costs and Limits share a tab bar, so one row covers both;
-        // `getCostsNavigationUrl` picks which of the two it opens for a
-        // reader who may not read both.
-        title: "Costs & Limits",
-        url: "/llm/costs",
-        icon: CircleDollarSign,
+        // Limits and FinOps Export share a tab bar, so one row covers both;
+        // `getCostControlsNavigationUrl` opens the first one the reader may
+        // see.
+        title: "Cost Management",
+        url: "/llm/limits",
+        icon: Gauge,
         customIsActive: (pathname: string) =>
-          pathname.startsWith("/llm/costs") || pathname === "/llm/limits",
-        permissionUrls: ["/llm/costs", "/llm/limits"],
+          pathname === "/llm/limits" ||
+          pathname.startsWith("/llm/cost-exports"),
+        permissionUrls: ["/llm/limits", "/llm/cost-exports"],
         nested: true,
       },
     ],
@@ -318,10 +328,17 @@ export const contentNavGroups: NavGroup[] = [
     ],
   },
   {
-    // The rows that span every group above: what tools did, and how the
-    // deployment is configured.
-    id: "platform",
+    // Looking back at what happened: what was used and what it cost, and
+    // every event.
+    id: "insights",
+    label: "Insights",
     items: [
+      {
+        title: "Usage",
+        url: "/usage",
+        icon: CircleDollarSign,
+        customIsActive: (pathname: string) => pathname.startsWith("/usage"),
+      },
       {
         title: "Logs",
         url: "/llm/logs",
@@ -330,9 +347,14 @@ export const contentNavGroups: NavGroup[] = [
           pathname.startsWith("/llm/logs") ||
           pathname.startsWith("/mcp/logs") ||
           pathname.startsWith("/audit/logs") ||
-          pathname.startsWith("/connections/logs") ||
           pathname.startsWith("/consults/logs"),
       },
+    ],
+  },
+  {
+    // How the deployment is configured.
+    id: "platform",
+    items: [
       {
         title: "Settings",
         url: "/settings",

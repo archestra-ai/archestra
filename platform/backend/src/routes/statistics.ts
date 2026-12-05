@@ -3,6 +3,7 @@ import {
   PaginationQuerySchema,
   RouteId,
   StatisticsTimeFrameSchema,
+  UNRECORDED_REASONING_EFFORT,
 } from "@archestra/shared";
 import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
@@ -10,6 +11,7 @@ import { z } from "zod";
 import { hasPermission } from "@/auth";
 import { getSkillPermissionChecker } from "@/auth/skill-permissions";
 import {
+  AgentUsageStatisticsModel,
   AppAccessModel,
   SkillTeamModel,
   StatisticsModel,
@@ -23,6 +25,8 @@ import {
   APP_USAGE_DIMENSIONS,
   ApiError,
   AppStatisticsSchema,
+  AGENT_USAGE_DIMENSIONS,
+  AgentUsageResponseSchema,
   AppUsageResponseSchema,
   ChatCostBaselineSchema,
   CostSavingsStatisticsSchema,
@@ -142,7 +146,7 @@ const statisticsRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.GetTeamStatistics,
         description:
-          "Get usage statistics for every team in the active organization. A caller without `llmCost:read` who administers a team gets only the teams they administer and their sub-teams; each request then counts for the teams whose spend limits it charges. Filtering by `teamId` does the same for one team.",
+          "Get usage statistics for every team in the active organization. A caller without `usage:read` who administers a team gets only the teams they administer and their sub-teams; each request then counts for the teams whose spend limits it charges. Filtering by `teamId` does the same for one team.",
         tags: ["Statistics"],
         querystring: TeamCostQuerySchema,
         response: constructResponseSchema(z.array(TeamStatisticsSchema)),
@@ -437,7 +441,7 @@ const statisticsRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.GetCostStatistics,
         description:
-          "Get the Costs overview and model chart from shared aggregates. Active user counts are self-scoped without member:read; no user identities are returned. A caller without `llmCost:read` who administers a team gets only the requests charged to the teams they administer and their sub-teams, with active users counted within them. Filtering by `teamId` does the same for one team.",
+          "Get the Costs overview and model chart from shared aggregates. Active user counts are self-scoped without member:read; no user identities are returned. A caller without `usage:read` who administers a team gets only the requests charged to the teams they administer and their sub-teams, with active users counted within them. Filtering by `teamId` does the same for one team.",
         tags: ["Statistics"],
         querystring: TeamCostQuerySchema,
         response: constructResponseSchema(CostStatisticsSchema),
@@ -536,7 +540,7 @@ const statisticsRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.GetLlmUsage,
         description:
-          "Get LLM requests, tokens and spend grouped by any combination of `day`, `teamId`, `agentId`, `userId`, `credentialId` (virtual key, passthrough key or OAuth client), `provider` and `model` — one row per group. For example `groupBy=teamId,provider,model` answers which providers and models each team used and what they cost, `groupBy=agentId,userId` who used each agent, and `groupBy=day,credentialId` gives a daily series per virtual key. Each dimension is attributed as on its own statistics endpoint: team as in GET /api/statistics/teams, agent as in GET /api/statistics/agents, credential as in GET /api/statistics/llm-proxy, model as the billed model of GET /api/statistics/models. Grouped by agent, person or credential, or filtered by credential, callers without `member:read` see only their own usage.",
+          "Get LLM requests, failed requests, tokens and spend grouped by any combination of `day`, `teamId`, `agentId`, `userId`, `credentialId` (virtual key, passthrough key or OAuth client), `provider`, `model`, `source` (what sent the requests: chat, the API, a messaging channel, a schedule and so on) and `reasoningEffort` (the effort level each request asked for) — one row per group. For example `groupBy=teamId,provider,model` answers which providers and models each team used and what they cost, `groupBy=agentId,userId` who used each agent, and `groupBy=day,credentialId` gives a daily series per virtual key. Each dimension is attributed as on its own statistics endpoint: team as in GET /api/statistics/teams, agent as in GET /api/statistics/agents, credential as in GET /api/statistics/llm-proxy, model as the billed model of GET /api/statistics/models. Grouped by agent, person or credential, or filtered by credential, callers without `member:read` see only their own usage.",
         tags: ["Statistics"],
         querystring: StatisticsQuerySchema.merge(PaginationQuerySchema).extend({
           groupBy: groupByQuerySchema(LLM_USAGE_DIMENSIONS, [
@@ -566,6 +570,13 @@ const statisticsRoutes: FastifyPluginAsyncZod = async (fastify) => {
             .min(1)
             .optional()
             .describe("Only this billed model."),
+          reasoningEffort: z
+            .string()
+            .min(1)
+            .optional()
+            .describe(
+              `Only this reasoning effort, e.g. high or \`default\`. \`${UNRECORDED_REASONING_EFFORT}\` matches requests that did not record one.`,
+            ),
         }),
         response: constructResponseSchema(LlmUsageResponseSchema),
       },
@@ -584,9 +595,39 @@ const statisticsRoutes: FastifyPluginAsyncZod = async (fastify) => {
       return reply.send(
         await UsageStatisticsModel.getLlmUsage({
           ...filters,
+          reasoningEffort:
+            filters.reasoningEffort === UNRECORDED_REASONING_EFFORT
+              ? null
+              : filters.reasoningEffort,
           pagination: { limit, offset },
           organizationId,
           ...(ownUsageOnly ? await ownUsageScope(request) : {}),
+        }),
+      );
+    },
+  );
+
+  fastify.get(
+    "/api/statistics/agent-usage",
+    {
+      schema: {
+        operationId: RouteId.GetAgentUsage,
+        description:
+          "Get how much agents are used: LLM requests, failed requests, tokens, spend and MCP tool calls, grouped by any combination of `day`, `agent`, `kind`, `source` and `userId` — one row per group. `agent` is an agent built in the app or a connected client such as Claude Code or Cursor, and `kind` tells the two apart. Client traffic is what members' own clients send through LLM proxies and MCP gateways. Callers without `member:read` see only their own usage.",
+        tags: ["Statistics"],
+        querystring: StatisticsQuerySchema.extend({
+          groupBy: groupByQuerySchema(AGENT_USAGE_DIMENSIONS, ["agent"]),
+        }),
+        response: constructResponseSchema(AgentUsageResponseSchema),
+      },
+    },
+    async (request, reply) => {
+      const { query, organizationId } = request;
+      return reply.send(
+        await AgentUsageStatisticsModel.getUsage({
+          ...query,
+          organizationId,
+          ...(await usageScope(request)),
         }),
       );
     },

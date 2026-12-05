@@ -44,7 +44,7 @@ describe("BedrockOpenai response adapter", () => {
       usage: { inputTokens: 3, outputTokens: 2 },
     } as Bedrock.Types.ConverseResponse);
 
-    // biome-ignore lint/suspicious/noExplicitAny: crossing typed boundary
+    // oxlint-disable-next-line typescript/no-explicit-any -- crossing typed boundary
     const original = resp.getOriginalResponse() as any;
     expect(original.id).toBe("chatcmpl-abc");
     expect(original.object).toBe("chat.completion");
@@ -77,7 +77,7 @@ describe("BedrockOpenai response adapter", () => {
     const logged = resp.getLoggedResponse?.();
     expect(logged).toBe(converse);
     // And the wire response is still OpenAI-shaped — the two must diverge.
-    // biome-ignore lint/suspicious/noExplicitAny: crossing typed boundary
+    // oxlint-disable-next-line typescript/no-explicit-any -- crossing typed boundary
     expect((resp.getOriginalResponse() as any).object).toBe("chat.completion");
   });
 
@@ -102,7 +102,7 @@ describe("BedrockOpenai response adapter", () => {
       usage: { inputTokens: 5, outputTokens: 3 },
     } as Bedrock.Types.ConverseResponse);
 
-    // biome-ignore lint/suspicious/noExplicitAny: crossing typed boundary
+    // oxlint-disable-next-line typescript/no-explicit-any -- crossing typed boundary
     const original = resp.getOriginalResponse() as any;
     expect(original.choices[0].finish_reason).toBe("tool_calls");
     expect(original.choices[0].message.tool_calls).toEqual([
@@ -130,7 +130,7 @@ describe("BedrockOpenai response adapter", () => {
     const refusal = resp.toRefusalResponse(
       "blocked by policy",
       "Sorry, that tool is disabled.",
-      // biome-ignore lint/suspicious/noExplicitAny: crossing typed boundary
+      // oxlint-disable-next-line typescript/no-explicit-any -- crossing typed boundary
     ) as any;
     expect(refusal.object).toBe("chat.completion");
     expect(refusal.choices[0].finish_reason).toBe("stop");
@@ -165,7 +165,7 @@ describe("BedrockOpenai response adapter", () => {
       "Sorry, that tool is disabled.",
     );
 
-    // biome-ignore lint/suspicious/noExplicitAny: crossing typed boundary
+    // oxlint-disable-next-line typescript/no-explicit-any -- crossing typed boundary
     const logged = resp.getLoggedResponse?.() as any;
     expect(logged.output.message.content).toEqual([
       { text: "Sorry, that tool is disabled." },
@@ -288,7 +288,7 @@ describe("BedrockOpenai stream adapter — wire output", () => {
     const events = stream.getRawToolCallEvents();
     expect(events).toHaveLength(2);
     const openEvent = parseSse(events[0]);
-    // biome-ignore lint/suspicious/noExplicitAny: inspection
+    // oxlint-disable-next-line typescript/no-explicit-any -- inspection
     expect((openEvent[0] as any).choices[0].delta.tool_calls[0]).toMatchObject({
       index: 0,
       id: "t_1",
@@ -296,7 +296,7 @@ describe("BedrockOpenai stream adapter — wire output", () => {
       function: { name: "f", arguments: "" },
     });
     const argEvent = parseSse(events[1]);
-    // biome-ignore lint/suspicious/noExplicitAny: inspection
+    // oxlint-disable-next-line typescript/no-explicit-any -- inspection
     expect((argEvent[0] as any).choices[0].delta.tool_calls[0]).toMatchObject({
       index: 0,
       function: { arguments: "{}" },
@@ -318,7 +318,7 @@ describe("BedrockOpenai stream adapter — wire output", () => {
     const end = stream.formatEndSSE();
     const events = parseSse(end);
     expect(events).toHaveLength(2);
-    // biome-ignore lint/suspicious/noExplicitAny: inspection
+    // oxlint-disable-next-line typescript/no-explicit-any -- inspection
     expect((events[0] as any).choices[0].finish_reason).toBe("stop");
     expect(events[1]).toBe("[DONE]");
   });
@@ -335,7 +335,7 @@ describe("BedrockOpenai stream adapter — wire output", () => {
     const events = stream.formatCompleteTextSSE("Blocked");
     expect(events).toHaveLength(3);
     const decoded = events.map((b) => parseSse(b)[0]) as unknown[];
-    // biome-ignore lint/suspicious/noExplicitAny: inspection
+    // oxlint-disable-next-line typescript/no-explicit-any -- inspection
     const [role, content, finish] = decoded as any[];
     expect(role.choices[0]).toEqual({
       index: 0,
@@ -391,7 +391,7 @@ describe("BedrockOpenai stream adapter — wire output", () => {
       }),
     );
 
-    // biome-ignore lint/suspicious/noExplicitAny: crossing typed boundary
+    // oxlint-disable-next-line typescript/no-explicit-any -- crossing typed boundary
     const resp = stream.toProviderResponse() as any;
     expect(resp.output.message.role).toBe("assistant");
     expect(resp.output.message.content).toEqual([{ text: "Hello" }]);

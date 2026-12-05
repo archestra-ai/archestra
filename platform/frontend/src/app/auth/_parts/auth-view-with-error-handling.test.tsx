@@ -1,7 +1,6 @@
 import { DocsPage, E2eTestId, getDocsUrl } from "@archestra/shared";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useSearchParams } from "next/navigation";
 import { StrictMode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -13,6 +12,7 @@ import {
   usePublicEnterpriseCoreActive,
 } from "@/lib/config/config.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { useSearchParams } from "@/lib/navigation";
 import { AuthViewWithErrorHandling } from "./auth-view-with-error-handling";
 
 vi.mock("./two-factor-view", () => ({
@@ -46,7 +46,7 @@ vi.mock("@/lib/auth/account.query", () => ({
   }),
 }));
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 vi.mock("@/lib/config/config", () => ({
   default: {

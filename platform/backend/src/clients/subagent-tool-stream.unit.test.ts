@@ -147,7 +147,7 @@ describe("applySubagentToolCallsToMessages", () => {
       (p) => p.type === SUBAGENT_TOOL_CALL_PART_TYPE,
     );
     expect(appended).toHaveLength(1);
-    expect((appended?.[0]?.data as { toolCallId: string }).toolCallId).toBe(
+    expect((appended?.[0]?.data as { toolCallId: string })?.toolCallId).toBe(
       "C1",
     );
   });

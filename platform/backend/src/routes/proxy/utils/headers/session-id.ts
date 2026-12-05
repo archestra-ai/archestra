@@ -16,10 +16,14 @@ import {
 import { getHeaderValue, parseMetaHeader } from "./meta-header";
 
 const OPENWEBUI_CHAT_ID_HEADER = "x-openwebui-chat-id";
-/** OpenCode's session headers, most specific first; `session-id` is Responses-only. */
-const OPENCODE_SESSION_ID_HEADERS = [
+/** Generic session/affinity headers shared between OpenCode attribution and model pool affinity. */
+export const GENERIC_SESSION_ID_HEADERS = [
   "x-session-id",
   "x-session-affinity",
+] as const;
+/** OpenCode's session headers, most specific first; `session-id` is Responses-only. */
+const OPENCODE_SESSION_ID_HEADERS = [
+  ...GENERIC_SESSION_ID_HEADERS,
   "x-opencode-session",
   "session-id",
 ] as const;

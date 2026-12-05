@@ -3,16 +3,10 @@ import { z } from "zod";
 
 /**
  * One normalized event for every record type the Logs page shows: LLM Proxy
- * requests, MCP Gateway tool calls, Guardrails consults and yells, client
- * connection events, and audit events.
+ * requests, MCP Gateway tool calls, Guardrails consults and yells, and audit
+ * events.
  */
-export const LogSourceSchema = z.enum([
-  "llm",
-  "mcp",
-  "guardrails",
-  "connections",
-  "audit",
-]);
+export const LogSourceSchema = z.enum(["llm", "mcp", "guardrails", "audit"]);
 export type LogSource = z.infer<typeof LogSourceSchema>;
 
 export const LogStatusSchema = z.enum([
@@ -37,14 +31,6 @@ const GuardrailDecisionSchema = z.enum([
   "review",
   "consult",
   "yell",
-]);
-
-const ConnectionActionSchema = z.enum([
-  "connected",
-  "first_seen",
-  "authorized",
-  "token_refreshed",
-  "disconnected",
 ]);
 
 export const LogEventSchema = z.object({
@@ -106,14 +92,6 @@ export const LogEventSchema = z.object({
       reviewer: z.string().optional(),
     })
     .optional(),
-  connection: z
-    .object({
-      action: ConnectionActionSchema,
-      client: z.string(),
-      gateway: z.string(),
-      clientVersion: z.string().optional(),
-    })
-    .optional(),
   audit: z
     .object({
       action: z.string(),
@@ -164,7 +142,6 @@ export const LogStatsSchema = z.object({
     model: FacetSchema,
     mcpServer: FacetSchema,
     decision: FacetSchema,
-    connectionAction: FacetSchema,
     auditAction: FacetSchema,
     auditCategory: FacetSchema,
     resourceType: FacetSchema,
@@ -229,7 +206,6 @@ export const LogStatsQuerySchema = z.object({
   client: z.string().optional(),
   model: z.string().optional(),
   mcpServer: z.string().optional(),
-  connectionAction: z.string().optional(),
   auditAction: z.string().optional(),
   auditCategory: z.string().optional(),
   resourceType: z.string().optional(),

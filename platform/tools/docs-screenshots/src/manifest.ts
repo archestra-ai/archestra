@@ -459,7 +459,7 @@ export const SHOTS: Shot[] = [
   {
     asset: "automated_screenshots/llm-proxy_costs",
     fixedTime: true,
-    route: () => `/llm/costs?timeframe=${encodeURIComponent(USAGE_TIMEFRAME)}`,
+    route: () => `/usage?timeframe=${encodeURIComponent(USAGE_TIMEFRAME)}`,
     viewport: { width: 1440, height: 780 },
     prepare: async (page) => {
       await page.getByText("Billed spend", { exact: true }).first().waitFor();
@@ -529,6 +529,29 @@ export const SHOTS: Shot[] = [
     },
   },
   {
+    asset: "automated_screenshots/agents-runtime_account-settings",
+    route: () => "/settings/agents/runtimes",
+    beforeNavigate: showRuntimeTierSettings,
+    viewport: { width: 1440, height: 1000 },
+    prepare: async (page) => {
+      await page
+        .getByRole("button", { name: "Actions for Claude Code", exact: true })
+        .click();
+      await page
+        .getByRole("menuitem", { name: "Edit runtime", exact: true })
+        .click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByRole("button", { name: /Runtime settings/ }).click();
+      await dialog
+        .getByRole("heading", { name: "Credentials to use", exact: true })
+        .waitFor();
+      await dialog
+        .getByRole("checkbox", { name: /Each person's Claude subscription/ })
+        .waitFor();
+    },
+    target: (page) => page.getByRole("dialog"),
+  },
+  {
     asset: "automated_screenshots/agents-runtime-setup_runtime-tiers",
     route: () => "/settings/agents/runtimes",
     beforeNavigate: showRuntimeTierSettings,
@@ -580,21 +603,46 @@ export const SHOTS: Shot[] = [
     target: (page) => page.getByRole("dialog", { name: "Create tier" }),
   },
   {
+    asset: "automated_screenshots/agents-subagents_runtime-delegation",
+    route: (seed) => `/agents/${seed.agents["Task Router"]}?section=tools`,
+    // Compact height so scrolling to the bottom frames Subagents cleanly below
+    // the sticky header without clipped controls from the Skills section above.
+    viewport: { width: 1440, height: 745 },
+    beforeNavigate: showRuntimeTierSettings,
+    prepare: async (page) => {
+      const subagents = subagentsSection(page);
+      await expect(
+        subagents
+          .locator('[data-slot="popover-trigger"]')
+          .filter({ hasText: "Worker Claude Code" }),
+      ).toHaveAttribute("title", "Weight 60 (60% of runs)");
+      await expect(
+        subagents
+          .locator('[data-slot="popover-trigger"]')
+          .filter({ hasText: "Worker Codex" }),
+      ).toHaveAttribute("title", "Weight 30 (30% of runs)");
+      await expect(
+        subagents
+          .locator('[data-slot="popover-trigger"]')
+          .filter({ hasText: "Worker OpenCode" }),
+      ).toHaveAttribute("title", "Weight 10 (10% of runs)");
+      const delegationSelect = subagents.getByRole("combobox", {
+        name: "Agent Runtime Delegation",
+      });
+      await expect(delegationSelect).toContainText("Weighted round robin");
+      await subagents.scrollIntoViewIfNeeded();
+      await delegationSelect.click();
+      await expect(
+        page.getByRole("option", { name: /Weighted round robin/ }),
+      ).toBeVisible();
+    },
+  },
+  {
     asset: "automated_screenshots/agents-hooks_hooks-editor",
     route: (seed) => `/agents/${seed.agents["Support Triage"]}?section=tools`,
     viewport: { width: 1440, height: 1200 },
     beforeNavigate: async (page) => {
-      // Bootstrap primes the config cache before useConfig can fetch /api/config.
-      await page.route(/\/api\/(config|bootstrap)$/, async (route) => {
-        const response = await route.fetch();
-        const json = await response.json();
-        const config = json.config ?? json;
-        if (config?.features) {
-          config.features.agentHooksEnabled = true;
-          config.features.sandbox = true;
-        }
-        await route.fulfill({ response, json });
-      });
+      await overrideFeatures(page, { agentHooksEnabled: true, sandbox: true });
     },
     prepare: async (page) => {
       await page.addStyleTag({
@@ -700,30 +748,8 @@ export const SHOTS: Shot[] = [
     },
   },
   {
-    asset: "automated_screenshots/insights-adoption_usage",
-    fixedTime: true,
-    // The seeded calls fall in the same thirty days as Costs.
-    route: () => {
-      const [start, end] = USAGE_TIMEFRAME.replace("custom:", "").split("_");
-      return `/connections/logs?startDate=${encodeURIComponent(start)}&endDate=${encodeURIComponent(end)}`;
-    },
-    viewport: { width: 1440, height: 900 },
-    prepare: async (page) => {
-      await page.getByRole("region", { name: "Connection summary" }).waitFor();
-      await page.waitForLoadState("networkidle");
-    },
-  },
-  {
-    asset: "automated_screenshots/insights-logs_client-connections",
-    route: () => "/logs?type=connections",
-    viewport: { width: 1440, height: 760 },
-    prepare: async (page) => {
-      await page.getByText("Priya Raman").first().waitFor();
-    },
-  },
-  {
     asset: "automated_screenshots/platform-openappa_yells",
-    route: () => "/logs?type=guardrails&record=yell",
+    route: () => "/consults/logs",
     prepare: async (page) => {
       await page
         .getByText("Blocked from opening an issue in acme/sdk")
@@ -737,19 +763,76 @@ function hooksHeading(page: Page) {
   return page.getByRole("heading", { name: /^Hooks\s*Beta$/ });
 }
 
+function subagentsSection(page: Page) {
+  return page.locator("section").filter({
+    has: page.getByRole("heading", { name: "Subagents", exact: true }),
+  });
+}
+
 async function showRuntimeTierSettings(page: Page) {
+  await overrideFeatures(page, {
+    agentRuntime: true,
+    agentRuntimeBackend: { available: true },
+  });
+}
+
+/**
+ * Shows the page with feature flags this stack does not have on. The app
+ * reads its config from the document it loads (the boot data the backend
+ * writes into the HTML) and, after that, from `/api/bootstrap` and
+ * `/api/config`; all three are patched. An object value is merged into the
+ * flag's existing object, and skipped when the stack reports none.
+ */
+async function overrideFeatures(
+  page: Page,
+  flags: Record<string, boolean | Record<string, unknown>>,
+) {
+  await page.addInitScript({
+    content: `(${BOOT_FEATURES_SCRIPT})(${JSON.stringify(flags)})`,
+  });
   await page.route(/\/api\/(config|bootstrap)$/, async (route) => {
     const response = await route.fetch();
     const json = await response.json();
-    const config = json.config ?? json;
-    if (config?.features) {
-      config.features.agentRuntime = true;
-      if (config.features.agentRuntimeBackend) {
-        config.features.agentRuntimeBackend.available = true;
-      }
-    }
+    patchFeatures(json.config ?? json, flags);
     await route.fulfill({ response, json });
   });
+}
+
+/**
+ * Page script: patches the boot data as the document's own script assigns
+ * it. Plain JavaScript text, so what the page runs does not depend on how
+ * this file was compiled; it applies the same rule as `patchFeatures`.
+ */
+const BOOT_FEATURES_SCRIPT = `function (flags) {
+  var boot;
+  Object.defineProperty(window, "__ARCHESTRA_BOOT__", {
+    configurable: true,
+    get: function () { return boot; },
+    set: function (value) {
+      var config = value && value.shell && value.shell.bootstrap && value.shell.bootstrap.config;
+      var features = config && config.features;
+      if (features) {
+        Object.keys(flags).forEach(function (name) {
+          if (typeof flags[name] !== "object") features[name] = flags[name];
+          else if (features[name]) Object.assign(features[name], flags[name]);
+        });
+      }
+      boot = value;
+    },
+  });
+}`;
+
+function patchFeatures(
+  config: unknown,
+  flags: Record<string, boolean | Record<string, unknown>>,
+) {
+  const features = (config as { features?: Record<string, unknown> } | null)
+    ?.features;
+  if (!features) return;
+  for (const [name, value] of Object.entries(flags)) {
+    if (typeof value !== "object") features[name] = value;
+    else if (features[name]) Object.assign(features[name] as object, value);
+  }
 }
 
 async function prepareThroughputLimit(page: Page) {

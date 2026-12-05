@@ -956,7 +956,7 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
     fastify.post(
       path,
       {
-        // biome-ignore lint/suspicious/noExplicitAny: Fastify hook types don't align with our shared helper signature
+        // oxlint-disable-next-line typescript/no-explicit-any -- Fastify hook types don't align with our shared helper signature
         preParsing: [captureSlackRawBody as any],
         schema: {
           description: "Slack Events API webhook endpoint",
@@ -1109,7 +1109,7 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
     fastify.post(
       path,
       {
-        // biome-ignore lint/suspicious/noExplicitAny: Fastify hook types don't align with our shared helper signature
+        // oxlint-disable-next-line typescript/no-explicit-any -- Fastify hook types don't align with our shared helper signature
         preParsing: [captureSlackRawBody as any],
         schema: {
           description: "Slack interactive components endpoint",
@@ -1262,7 +1262,7 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
   fastify.post(
     "/api/webhooks/chatops/slack/slash-command",
     {
-      // biome-ignore lint/suspicious/noExplicitAny: Fastify hook types don't align with our shared helper signature
+      // oxlint-disable-next-line typescript/no-explicit-any -- Fastify hook types don't align with our shared helper signature
       preParsing: [captureSlackRawBody as any],
       schema: {
         description: "Slack slash commands endpoint",
@@ -3466,11 +3466,11 @@ async function getProviderInfo(
         displayName: "Jira",
         configured: Boolean(
           stored?.organizationId === organizationId &&
-            stored.enabled &&
-            (stored.ingressMode === "poll" || stored.webhookSecret) &&
-            stored.bots.some(
-              (bot) => bot.enabled && bot.apiToken && bot.accountId,
-            ),
+          stored.enabled &&
+          (stored.ingressMode === "poll" || stored.webhookSecret) &&
+          stored.bots.some(
+            (bot) => bot.enabled && bot.apiToken && bot.accountId,
+          ),
         ),
       };
     }

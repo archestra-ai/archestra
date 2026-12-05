@@ -79,6 +79,11 @@ import {
 } from "./slack-message-text";
 import { SlackReplyStream, updatePausedTasks } from "./slack-reply-stream";
 import {
+  isSlackMessageMissing,
+  recordSlackMessageDeleted,
+  SlackReplyTarget,
+} from "./slack-reply-target";
+import {
   EventDedupMap,
   errorMessage,
   footerWithoutAgentName,
@@ -135,6 +140,14 @@ class SlackProvider implements ChatOpsProvider {
   private missingScopes: string[] = [];
   private userNameCache = new LRUCacheManager<string>({
     maxSize: 500,
+    defaultTtl: TimeInMs.Hour,
+  });
+  /**
+   * Whether a Slack user id is a person (true) or a bot (false), as users.info
+   * reported it. Decides who sent a message that carries an app's `bot_id`.
+   */
+  private userIsPersonCache = new LRUCacheManager<boolean>({
+    maxSize: 1000,
     defaultTtl: TimeInMs.Hour,
   });
   /**
@@ -249,7 +262,14 @@ class SlackProvider implements ChatOpsProvider {
     await this.eventHandler?.handleInteractiveSelection(this, payload);
   }
 
-  async initialize(): Promise<void> {
+  /**
+   * Connects to Slack. With `intake: false` the provider only replies: it
+   * authenticates and reads threads but neither opens a Socket Mode connection
+   * nor updates the app manifest, so a worker can answer a message without
+   * receiving a second copy of every event.
+   */
+  async initialize(options: { intake?: boolean } = {}): Promise<void> {
+    const intake = options.intake ?? true;
     this.stopping = false;
     this.stopped = undefined;
     if (!this.isConfigured()) {
@@ -272,7 +292,9 @@ class SlackProvider implements ChatOpsProvider {
       },
     };
     try {
-      await slackAppFactory.ensureManifestScopes(this.config, startupOptions);
+      if (intake) {
+        await slackAppFactory.ensureManifestScopes(this.config, startupOptions);
+      }
       abortController.signal.throwIfAborted();
       const { botToken } = this.config;
       this.client = new WebClient(botToken, startupOptions);
@@ -335,7 +357,7 @@ class SlackProvider implements ChatOpsProvider {
         throw error;
       }
 
-      if (this.isSocketMode()) {
+      if (intake && this.isSocketMode()) {
         await this.startSocketMode(abortController.signal);
       }
       abortController.signal.throwIfAborted();
@@ -518,12 +540,60 @@ class SlackProvider implements ChatOpsProvider {
       return null;
     }
 
+    const deletedTs =
+      event.subtype === "message_deleted"
+        ? event.deleted_ts || event.previous_message?.ts
+        : event.subtype === "message_changed" &&
+            (event.message?.subtype === "message_deleted" ||
+              event.message?.subtype === "tombstone")
+          ? event.message.deleted_ts || event.message.ts
+          : undefined;
+    if (deletedTs) {
+      await recordSlackMessageDeleted({
+        workspaceId,
+        channelId: event.channel,
+        ts: deletedTs,
+      });
+      return null;
+    }
+    if (
+      event.subtype === "message_deleted" ||
+      event.subtype === "message_changed"
+    ) {
+      return null;
+    }
+    const replyTarget = new SlackReplyTarget({
+      client: this.client,
+      message: {
+        messageId: event.ts,
+        channelId: event.channel,
+        threadId: event.thread_ts || event.ts,
+      },
+      workspaceId,
+    });
+    if (!(await replyTarget.isAvailable())) return null;
+
     if (event.subtype === "channel_purpose" && event.channel) {
       this.channelDescriptionCache.delete(event.channel);
     }
 
-    // Skip bot messages to avoid loops
-    if (event.bot_id || event.subtype === "bot_message") {
+    // Skip bot messages to avoid loops. An app that posts with a person's
+    // user token also stamps its `bot_id` on the message, but the sender is
+    // still that person, so such a message is handled like a typed one.
+    if (
+      event.subtype === "bot_message" ||
+      (event.bot_id && !(await this.isPostedByPersonThroughApp(event)))
+    ) {
+      logger.debug(
+        {
+          channelId: event.channel,
+          messageTs: event.ts,
+          botId: event.bot_id,
+          userId: event.user,
+          subtype: event.subtype,
+        },
+        "[SlackProvider] Skipping bot message",
+      );
       return null;
     }
 
@@ -643,6 +713,8 @@ class SlackProvider implements ChatOpsProvider {
       ? mentionedOtherIds.map((id) => names.get(id) ?? id)
       : [];
 
+    if (!(await replyTarget.isAvailable())) return null;
+
     return {
       messageId: event.ts,
       channelId: event.channel,
@@ -687,10 +759,16 @@ class SlackProvider implements ChatOpsProvider {
     // the stream answers.
     const isDM = message.metadata?.channelType === "im";
     const teamId = message.workspaceId ?? this.teamId;
+    const target = new SlackReplyTarget({
+      client,
+      message,
+      workspaceId: teamId,
+    });
     return new SlackReplyStream({
       client,
       channelId: message.channelId,
-      threadTs: message.threadId ?? message.messageId,
+      threadTs: target.threadTs ?? "",
+      canReply: (verifySource) => target.isAvailable(verifySource),
       ...(!isDM &&
         teamId && {
           recipient: { userId: message.senderId, teamId },
@@ -704,9 +782,11 @@ class SlackProvider implements ChatOpsProvider {
           footer: this.visibleFooter(options.footer),
         }),
       postReply: async (options, replaceTs) => {
-        await this.postReply(
-          { ...options, originalMessage: message },
-          replaceTs,
+        return Boolean(
+          await this.postReply(
+            { ...options, originalMessage: message },
+            replaceTs,
+          ),
         );
       },
     });
@@ -724,6 +804,14 @@ class SlackProvider implements ChatOpsProvider {
     if (!client) {
       throw new Error("SlackProvider not initialized");
     }
+
+    const target = new SlackReplyTarget({
+      client,
+      message: options.originalMessage,
+      workspaceId: options.originalMessage.workspaceId ?? this.teamId,
+      allowChannelPost: options.replyInThread === false,
+    });
+    if (!(await target.isAvailable(true))) return "";
 
     // The model sometimes signs off with the branding footer itself, having
     // seen it on earlier bot replies replayed as thread history. Drop that echo
@@ -745,14 +833,39 @@ class SlackProvider implements ChatOpsProvider {
     const chunks = splitSlackMarkdownText(protectSlackUrlBoundaries(body));
 
     let firstTs = "";
+    const postedTimestamps: string[] = [];
+    const removeReply = async () => {
+      for (const ts of postedTimestamps) {
+        try {
+          await client.chat.delete({
+            channel: options.originalMessage.channelId,
+            ts,
+          });
+        } catch (error) {
+          if (!isSlackMessageMissing(error)) {
+            logger.warn(
+              {
+                error: errorMessage(error),
+                channelId: options.originalMessage.channelId,
+              },
+              "[SlackProvider] Could not remove a reply to a deleted message",
+            );
+          }
+        }
+      }
+    };
     for (let i = 0; i < chunks.length; i++) {
+      if (!(await target.isAvailable())) {
+        await removeReply();
+        return "";
+      }
       const isFinal = i === chunks.length - 1;
       const chunkText = chunks[i];
 
       // Slack rejects an empty `markdown` block, so a chunk left blank (a reply
       // that was nothing but an echoed footer) contributes no body block and
       // renders as the footer alone.
-      // biome-ignore lint/suspicious/noExplicitAny: Block Kit types are complex; shape is correct
+      // oxlint-disable-next-line typescript/no-explicit-any -- Block Kit types are complex; shape is correct
       const blocks: any[] = chunkText.trim()
         ? [{ type: "markdown", text: chunkText }]
         : [];
@@ -782,18 +895,25 @@ class SlackProvider implements ChatOpsProvider {
           : chunkText,
       );
 
-      // Follow-ups thread under the first message when the original wasn't a
-      // thread, so we don't spam the channel with N top-level posts.
-      const threadTs =
-        options.originalMessage.threadId ?? (firstTs || undefined);
+      const threadTs = target.threadTs;
 
       if (i === 0 && replaceTs) {
-        await client.chat.update({
-          channel: options.originalMessage.channelId,
-          ts: replaceTs,
-          text: fallbackText,
-          blocks,
-        });
+        try {
+          await client.chat.update({
+            channel: options.originalMessage.channelId,
+            ts: replaceTs,
+            text: fallbackText,
+            blocks,
+          });
+        } catch (error) {
+          if (isSlackMessageMissing(error)) return "";
+          throw error;
+        }
+        postedTimestamps.push(replaceTs);
+        if (!(await target.isAvailable(true))) {
+          await removeReply();
+          return "";
+        }
         firstTs = replaceTs;
         continue;
       }
@@ -813,7 +933,21 @@ class SlackProvider implements ChatOpsProvider {
         },
         "[SlackProvider] chat.postMessage (sendReply)",
       );
-      const result = await client.chat.postMessage(postArgs);
+      let result;
+      try {
+        result = await client.chat.postMessage(postArgs);
+      } catch (error) {
+        if (isSlackMessageMissing(error)) {
+          await removeReply();
+          return "";
+        }
+        throw error;
+      }
+      if (result.ts) postedTimestamps.push(result.ts);
+      if (!(await target.isAvailable(true))) {
+        await removeReply();
+        return "";
+      }
       if (i === 0) firstTs = (result.ts as string) || "";
     }
 
@@ -1160,7 +1294,7 @@ class SlackProvider implements ChatOpsProvider {
       const postArgs = {
         channel: params.message.channelId,
         text: fallbackText,
-        // biome-ignore lint/suspicious/noExplicitAny: Block Kit types are complex; shape is correct
+        // oxlint-disable-next-line typescript/no-explicit-any -- Block Kit types are complex; shape is correct
         blocks: blocks as any,
         ...(params.message.threadId
           ? { thread_ts: params.message.threadId }
@@ -1176,7 +1310,7 @@ class SlackProvider implements ChatOpsProvider {
         channel: params.message.channelId,
         user: params.message.senderId,
         text: fallbackText,
-        // biome-ignore lint/suspicious/noExplicitAny: Block Kit types are complex; shape is correct
+        // oxlint-disable-next-line typescript/no-explicit-any -- Block Kit types are complex; shape is correct
         blocks: blocks as any,
       });
     }
@@ -1219,6 +1353,28 @@ class SlackProvider implements ChatOpsProvider {
         text: slackThreadMessageText(message),
       }));
 
+      // A message an app posted with a person's user token carries the
+      // app's `bot_id`, but it is that person's message.
+      const personThroughAppIds = new Set<string>();
+      await Promise.all(
+        [
+          ...new Set(
+            trimmedMessages
+              .filter((msg) => msg.bot_id && msg.user)
+              .map((msg) => msg.user as string),
+          ),
+        ].map(async (userId) => {
+          const sample = trimmedMessages.find(
+            (msg) => msg.bot_id && msg.user === userId,
+          );
+          if (sample && (await this.isPostedByPersonThroughApp(sample))) {
+            personThroughAppIds.add(userId);
+          }
+        }),
+      );
+      const isBotMessage = (msg: { bot_id?: string; user?: string }) =>
+        Boolean(msg.bot_id) && !(msg.user && personThroughAppIds.has(msg.user));
+
       // Keep text-less USER messages that carry downloadable files: a
       // screenshot posted alone is a turn the model must know about — its
       // file is either delivered or surfaced as skipped by the manager. Bot
@@ -1230,7 +1386,7 @@ class SlackProvider implements ChatOpsProvider {
           msg.ts &&
           msg.ts !== params.excludeMessageId &&
           (msg.text ||
-            (!msg.bot_id &&
+            (!isBotMessage(msg) &&
               msg.user !== this.botUserId &&
               (msg.files as SlackFile[] | undefined)?.some(
                 (f) => f.url_private_download || f.url_private,
@@ -1242,7 +1398,8 @@ class SlackProvider implements ChatOpsProvider {
         ...new Set(
           filtered
             .filter(
-              (msg) => msg.user && !msg.bot_id && msg.user !== this.botUserId,
+              (msg) =>
+                msg.user && !isBotMessage(msg) && msg.user !== this.botUserId,
             )
             .map((msg) => msg.user as string),
         ),
@@ -1265,7 +1422,7 @@ class SlackProvider implements ChatOpsProvider {
         // under its own name, like a person.
         const isFromBot = this.botId
           ? msg.bot_id === this.botId || msg.user === this.botUserId
-          : Boolean(msg.bot_id) || msg.user === this.botUserId;
+          : isBotMessage(msg) || msg.user === this.botUserId;
         const otherBot = msg as {
           bot_profile?: { name?: string };
           username?: string;
@@ -1273,8 +1430,8 @@ class SlackProvider implements ChatOpsProvider {
         const otherBotName = otherBot.bot_profile?.name ?? otherBot.username;
         const senderName = isFromBot
           ? msg.user || "Unknown"
-          : msg.bot_id
-            ? otherBotName || msg.bot_id
+          : isBotMessage(msg)
+            ? otherBotName || (msg.bot_id as string)
             : userNameMap.get(msg.user as string) || msg.user || "Unknown";
 
         return {
@@ -1351,6 +1508,52 @@ class SlackProvider implements ChatOpsProvider {
         "[SlackProvider] Failed to get user email",
       );
       return null;
+    }
+  }
+
+  /**
+   * Whether a message that carries a `bot_id` was sent by a person: an app
+   * (n8n, Zapier, a script) posting with that person's user token. Slack keeps
+   * `user` as the person and adds the posting app's `bot_id`. A bot posting as
+   * itself has a bot user in `user`, or none.
+   *
+   * Anything Slack does not confirm as a person counts as a bot, so a failed
+   * lookup can't let two bots answer each other.
+   */
+  private async isPostedByPersonThroughApp(message: {
+    user?: string;
+    bot_id?: string;
+  }): Promise<boolean> {
+    const userId = message.user;
+    if (
+      !userId ||
+      userId === SLACKBOT_USER_ID ||
+      userId === this.botUserId ||
+      this.siblingBotUserIds.has(userId) ||
+      // This bot's own app never posts for a person.
+      (this.botId && message.bot_id === this.botId)
+    ) {
+      return false;
+    }
+
+    const cached = this.userIsPersonCache.get(userId);
+    if (cached !== undefined) return cached;
+    if (!this.client) return false;
+
+    try {
+      const { user } = await this.client.users.info({ user: userId });
+      // An unconfirmed answer is not cached, so the next message asks again.
+      if (!user) return false;
+      const isPerson =
+        user.is_bot === false && !user.is_workflow_bot && !user.deleted;
+      this.userIsPersonCache.set(userId, isPerson);
+      return isPerson;
+    } catch (error) {
+      logger.debug(
+        { error: errorMessage(error), userId },
+        "[SlackProvider] Could not tell whether a message's sender is a person",
+      );
+      return false;
     }
   }
 
@@ -1761,6 +1964,7 @@ class SlackProvider implements ChatOpsProvider {
           await this.sendReply({
             originalMessage: message,
             text: "No agents are available for you in Slack.\nContact your administrator to get access to an agent with Slack enabled.",
+            replyInThread: false,
           });
         } else {
           await this.sendAgentSelectionCard({
@@ -1828,7 +2032,7 @@ class SlackProvider implements ChatOpsProvider {
       }
     }
 
-    // biome-ignore lint/suspicious/noExplicitAny: Block Kit types are complex; shape is correct
+    // oxlint-disable-next-line typescript/no-explicit-any -- Block Kit types are complex; shape is correct
     const blocks: any[] = [
       {
         type: "section",
@@ -3073,6 +3277,8 @@ const MARKDOWN_BLOCK_CHAR_LIMIT = 12_000;
 
 // assistant.threads.setSuggestedPrompts takes at most four prompts.
 const SLACK_MAX_SUGGESTED_PROMPTS = 4;
+/** Slackbot's user id, the same in every workspace. users.info reports it as not a bot. */
+const SLACKBOT_USER_ID = "USLACKBOT";
 
 /**
  * The context lines that close a reply: an even-more-subtle hint (e.g. the
@@ -3432,6 +3638,9 @@ interface SlackEventPayload {
     user?: string;
     bot_id?: string;
     subtype?: string;
+    deleted_ts?: string;
+    previous_message?: { ts?: string; thread_ts?: string };
+    message?: { subtype?: string; ts?: string; deleted_ts?: string };
     text?: string;
     ts: string;
     thread_ts?: string;

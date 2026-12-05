@@ -131,7 +131,7 @@ import { findExternalIdentityProviderById } from "@/services/identity-providers/
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-// biome-ignore lint/style/noRestrictedImports: runtime-gated EE model import
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
 import { mcpActiveUseTracker } from "@/services/mcp-active-use.ee";
 // SPDX-SnippetEnd
 import {
@@ -1126,6 +1126,7 @@ class McpClient {
         targetMcpServerId: targetMcpServerId,
         toolCall,
         owner,
+        authInfo,
         encryptedChatContent,
         startedAt,
       });
@@ -1263,6 +1264,7 @@ class McpClient {
               catalogItem,
               targetMcpServerId,
               tokenAuth,
+              authInfo,
               encryptedChatContent,
               startedAt,
               enterpriseTransportCredential,
@@ -1498,6 +1500,7 @@ class McpClient {
               catalogItem,
               targetMcpServerId,
               tokenAuth,
+              authInfo,
               encryptedChatContent,
               startedAt,
               enterpriseTransportCredential,
@@ -1761,6 +1764,7 @@ class McpClient {
               catalogItem,
               targetMcpServerId,
               tokenAuth,
+              authInfo,
               encryptedChatContent,
               startedAt,
               enterpriseTransportCredential,
@@ -2538,6 +2542,7 @@ class McpClient {
           owner,
           error: "Tool is missing catalogId",
           mcpServerName: tool.catalogName || "unknown",
+          authInfo,
           encryptedChatContent,
           startedAt,
         }),
@@ -2555,6 +2560,7 @@ class McpClient {
           owner,
           error: `No catalog item found for tool catalog ID ${tool.catalogId}`,
           mcpServerName: tool.catalogName || "unknown",
+          authInfo,
           encryptedChatContent,
           startedAt,
         }),
@@ -2570,6 +2576,7 @@ class McpClient {
     targetMcpServerId,
     toolCall,
     owner,
+    authInfo,
     encryptedChatContent,
     startedAt,
     serverLookup,
@@ -2577,6 +2584,7 @@ class McpClient {
     targetMcpServerId: string;
     toolCall: CommonToolCall;
     owner: ToolOwner;
+    authInfo?: ToolCallAuthInfo;
     encryptedChatContent?: ToolCallContentDisposition;
     startedAt?: number;
     serverLookup?: ListingServerLookup;
@@ -2604,6 +2612,7 @@ class McpClient {
           owner,
           error: `MCP server not found when getting secrets for MCP server ${targetMcpServerId}`,
           mcpServerName: "unknown",
+          authInfo,
           encryptedChatContent,
           startedAt,
         }),
@@ -3768,7 +3777,9 @@ class McpClient {
     owner: ToolOwner;
     error: string;
     mcpServerName?: string;
-    authInfo?: ToolCallAuthInfo;
+    // Required (though it may be undefined) so no refusal is recorded without
+    // the caller it refused.
+    authInfo: ToolCallAuthInfo | undefined;
     structuredError?: McpToolError;
     encryptedChatContent?: ToolCallContentDisposition;
     startedAt?: number;
@@ -3895,6 +3906,7 @@ class McpClient {
     catalogItem: InternalMcpCatalog;
     targetMcpServerId: string;
     tokenAuth?: TokenAuthContext;
+    authInfo: ToolCallAuthInfo | undefined;
     enterpriseTransportCredential?: ResolvedEnterpriseTransportCredential | null;
     toolCatalogId: string | null;
     toolCatalogName: string | null;
@@ -3916,6 +3928,7 @@ class McpClient {
       catalogItem,
       targetMcpServerId,
       tokenAuth,
+      authInfo,
       enterpriseTransportCredential,
       toolCatalogId,
       toolCatalogName,
@@ -4036,6 +4049,7 @@ class McpClient {
           owner,
           error: authError.message,
           mcpServerName,
+          authInfo,
           structuredError: authError,
           encryptedChatContent,
           startedAt,
@@ -4047,6 +4061,7 @@ class McpClient {
         owner,
         error: retryErrorMsg,
         mcpServerName,
+        authInfo,
         encryptedChatContent,
         startedAt,
       });
@@ -4166,6 +4181,60 @@ class McpClient {
 
     this.oauthRefreshLocks.set(secretId, refreshPromise);
     return refreshPromise;
+  }
+
+  /**
+   * Refresh an OAuth install's token for tool discovery through the same
+   * per-secret lock tool calls use, and record the outcome on the install.
+   *
+   * @returns The refreshed secret, or null if refresh failed
+   */
+  private async refreshOAuthTokenForDiscovery(params: {
+    catalogItem: InternalMcpCatalog;
+    mcpServerId: string;
+    secretId: string;
+    staleSecrets: Record<string, unknown>;
+  }): Promise<Record<string, unknown> | null> {
+    const { catalogItem, mcpServerId, secretId, staleSecrets } = params;
+    const refreshResult = await this.refreshOAuthTokenWithLock({
+      secretId,
+      staleAccessToken: staleSecrets.access_token,
+      catalogId: catalogItem.id,
+      connectionKey: `${catalogItem.id}:${mcpServerId}`,
+      targetMcpServerId: mcpServerId,
+      organizationId: catalogItem.organizationId ?? undefined,
+    });
+
+    if (!refreshResult.refreshed || !refreshResult.updatedSecret) {
+      logger.warn(
+        {
+          secretId,
+          catalogId: catalogItem.id,
+          classification: refreshResult.outcome.ok
+            ? undefined
+            : refreshResult.outcome.kind,
+        },
+        "OAuth token refresh for tool discovery failed",
+      );
+      const failureFields = refreshFailureToServerFields(refreshResult.outcome);
+      if (failureFields) {
+        await McpServerModel.recordOAuthRefreshFailure(
+          mcpServerId,
+          failureFields,
+        );
+      }
+      return null;
+    }
+
+    await McpServerModel.update(mcpServerId, {
+      oauthRefreshError: null,
+      oauthRefreshErrorMessage: null,
+      oauthRefreshErrorDescription: null,
+      oauthRefreshFailedAt: null,
+    });
+    await McpServerAlertMuteModel.deleteForMcpServer(mcpServerId);
+
+    return refreshResult.updatedSecret;
   }
 
   /**
@@ -4741,10 +4810,10 @@ class McpClient {
     const {
       catalogItem,
       mcpServerId,
-      secrets,
       secretId,
       enterpriseTransportCredential,
     } = params;
+    let secrets = params.secrets;
 
     if (
       PlaywrightRuntimeModel.isManagedCatalogConfig(catalogItem) &&
@@ -4758,9 +4827,29 @@ class McpClient {
     // rate limit, a gateway that is restarting): one refused request must not
     // fail an install the person has just signed in for.
     const isLocal = catalogItem.serverType === "local";
-    const maxRetries = isLocal
+    let maxRetries = isLocal
       ? LOCAL_DISCOVERY_MAX_ATTEMPTS
       : REMOTE_DISCOVERY_MAX_ATTEMPTS;
+
+    // An OAuth install's access token expires while its refresh token stays
+    // valid: refresh it the way tool calls do, before connecting when it is
+    // about to expire and once more when the server refuses it.
+    const canRefreshOAuthToken =
+      !!catalogItem.oauthConfig && !!secretId && !!secrets.refresh_token;
+    let refreshedAfterAuthFailure = false;
+    if (
+      canRefreshOAuthToken &&
+      secretId &&
+      shouldProactivelyRefreshOAuthToken(secrets)
+    ) {
+      secrets =
+        (await this.refreshOAuthTokenForDiscovery({
+          catalogItem,
+          mcpServerId,
+          secretId,
+          staleSecrets: secrets,
+        })) ?? secrets;
+    }
 
     let lastError: Error | undefined;
 
@@ -4875,6 +4964,31 @@ class McpClient {
               { closeError, server: catalogItem.name },
               "Error closing MCP client after failed tool discovery (non-fatal)",
             );
+          }
+        }
+
+        const isAuthError =
+          error instanceof UnauthorizedError ||
+          httpStatus === 401 ||
+          isAuthRelatedError(lastError.message);
+        if (
+          isAuthError &&
+          canRefreshOAuthToken &&
+          secretId &&
+          !refreshedAfterAuthFailure
+        ) {
+          refreshedAfterAuthFailure = true;
+          const refreshedSecrets = await this.refreshOAuthTokenForDiscovery({
+            catalogItem,
+            mcpServerId,
+            secretId,
+            staleSecrets: secrets,
+          });
+          if (refreshedSecrets) {
+            secrets = refreshedSecrets;
+            // The retry with the new token is not a transient-failure retry.
+            maxRetries++;
+            continue;
           }
         }
 
@@ -5397,9 +5511,8 @@ class McpClient {
           appId,
         )
       ) {
-        const { callerIsAppAdmin } = await import(
-          "@/services/apps/app-authorization"
-        );
+        const { callerIsAppAdmin } =
+          await import("@/services/apps/app-authorization");
         const app = await AppModel.findByIdForCaller({
           id: appId,
           action: "use",
@@ -5411,9 +5524,8 @@ class McpClient {
           ),
         });
         if (app) {
-          const { buildAppUiResource } = await import(
-            "@/routes/mcp-app-gateway.utils"
-          );
+          const { buildAppUiResource } =
+            await import("@/routes/mcp-app-gateway.utils");
           return buildAppUiResource(appId, uri, tokenAuth);
         }
       }
@@ -5816,9 +5928,8 @@ class McpClient {
     // even though the tool ran. Dynamic import avoids a static cycle with
     // archestra-mcp-server (which reaches this client through run_tool).
     if (!catalogId && tokenAuth?.userId && tokenAuth.organizationId) {
-      const { resolveDynamicToolByUiResource } = await import(
-        "@/archestra-mcp-server/dynamic-tools"
-      );
+      const { resolveDynamicToolByUiResource } =
+        await import("@/archestra-mcp-server/dynamic-tools");
       const dynamicTool = await resolveDynamicToolByUiResource({
         resourceUri: uri,
         agentId,
@@ -7068,7 +7179,7 @@ function buildStaticCredentialHeaders(params: {
   const headers: Record<string, string> = {};
   const tokenFieldUsesExplicitHeader = Boolean(
     catalogItem.userConfig?.access_token?.headerName ||
-      catalogItem.userConfig?.raw_access_token?.headerName,
+    catalogItem.userConfig?.raw_access_token?.headerName,
   );
 
   if (!catalogItem.userConfig) {

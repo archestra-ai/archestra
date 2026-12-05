@@ -30,7 +30,7 @@ Element.prototype.releasePointerCapture = vi.fn();
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/config/config.query");
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 vi.mock("@/lib/schedule-trigger.query", () => ({
   useScheduleTriggers: vi.fn(),
@@ -39,7 +39,6 @@ vi.mock("@/lib/schedule-trigger.query", () => ({
   useCreateScheduleTrigger: vi.fn(),
   useUpdateScheduleTrigger: vi.fn(),
   useDeleteScheduleTrigger: vi.fn(),
-  useEnableScheduleTrigger: vi.fn(),
   useDisableScheduleTrigger: vi.fn(),
   useRunScheduleTriggerNow: vi.fn(),
 }));
@@ -56,7 +55,6 @@ vi.mock("@/components/scheduled-tasks/use-resolve-run-chat", () => ({
   useResolveRunChat: vi.fn(() => ({ resolve: vi.fn(), isResolving: false })),
 }));
 
-import { useRouter, useSearchParams } from "next/navigation";
 import {
   useHasPermissions,
   useScopedCapabilities,
@@ -64,12 +62,12 @@ import {
 } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
 import { useDialogUrlParam } from "@/lib/hooks/use-dialog-url-param";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import {
   type ScheduleTrigger,
   useCreateScheduleTrigger,
   useDeleteScheduleTrigger,
   useDisableScheduleTrigger,
-  useEnableScheduleTrigger,
   useRunScheduleTriggerNow,
   useScheduleTrigger,
   useScheduleTriggerRuns,
@@ -154,10 +152,6 @@ beforeEach(() => {
     mutate: vi.fn(),
     isPending: false,
   } as unknown as ReturnType<typeof useDisableScheduleTrigger>);
-  vi.mocked(useEnableScheduleTrigger).mockReturnValue({
-    mutate: vi.fn(),
-    isPending: false,
-  } as unknown as ReturnType<typeof useEnableScheduleTrigger>);
   vi.mocked(useRunScheduleTriggerNow).mockReturnValue({
     mutate: vi.fn(),
     isPending: false,
@@ -267,7 +261,10 @@ describe("ProjectSchedulesSection with project read+create", () => {
     expect(screen.getByText("Daily report")).toBeInTheDocument();
     expect(screen.getAllByText("Reporter")).toHaveLength(2);
     expect(screen.getByText("Active")).toBeInTheDocument();
-    expect(screen.getByText("Paused")).toBeInTheDocument();
+    // A manual schedule says so instead of showing its leftover cron.
+    expect(screen.getByText("Manual")).toBeInTheDocument();
+    expect(screen.getByText("Runs only when you start it")).toBeInTheDocument();
+    expect(screen.getAllByText(/At 09:00/)).toHaveLength(1);
   });
 
   it("keeps another actor's schedule read-only for a project collaborator", async () => {
@@ -380,17 +377,23 @@ describe("ProjectSchedulesSection with project read+create", () => {
     );
   });
 
-  it("resumes a paused schedule and confirms deletion before removing it", async () => {
+  it("runs a manual schedule from its card instead of offering to resume it, and confirms deletion", async () => {
     const user = userEvent.setup();
     vi.mocked(useScheduleTriggers).mockReturnValue({
       data: { data: [{ ...SCHEDULE, enabled: false }] },
     } as unknown as ReturnType<typeof useScheduleTriggers>);
     render(<ProjectSchedulesSection projectId="project-1" />);
 
+    expect(
+      screen.queryByRole("button", { name: /^(Resume|Pause) Weekly summary$/ }),
+    ).not.toBeInTheDocument();
     await user.click(
-      screen.getByRole("button", { name: "Resume Weekly summary" }),
+      screen.getByRole("button", { name: "Run Weekly summary now" }),
     );
-    expect(useEnableScheduleTrigger().mutate).toHaveBeenCalledWith(SCHEDULE.id);
+    expect(useRunScheduleTriggerNow().mutate).toHaveBeenCalledWith(
+      SCHEDULE.id,
+      expect.any(Object),
+    );
     await user.click(
       screen.getByRole("button", { name: "Actions for Weekly summary" }),
     );
@@ -401,6 +404,41 @@ describe("ProjectSchedulesSection with project read+create", () => {
     expect(useDeleteScheduleTrigger().mutate).toHaveBeenCalledWith(
       SCHEDULE.id,
       expect.any(Object),
+    );
+  });
+});
+
+describe("ProjectSchedulesSection manual schedule someone else set up", () => {
+  beforeEach(() => {
+    mockSchedulePermissions({ read: true, create: true, update: true });
+  });
+
+  it("keeps Run now in the actions menu with the reason it is unavailable", async () => {
+    const user = userEvent.setup();
+    vi.mocked(useScheduleTriggers).mockReturnValue({
+      data: {
+        data: [
+          {
+            ...SCHEDULE,
+            enabled: false,
+            actorUserId: "another-user",
+            actor: { id: "another-user", name: "Dana", email: null },
+          },
+        ],
+      },
+    } as unknown as ReturnType<typeof useScheduleTriggers>);
+    render(<ProjectSchedulesSection projectId="project-1" />);
+
+    expect(
+      screen.queryByRole("button", { name: "Run Weekly summary now" }),
+    ).not.toBeInTheDocument();
+    await user.click(
+      screen.getByRole("button", { name: "Actions for Weekly summary" }),
+    );
+    const runNow = screen.getByRole("menuitem", { name: /run now/i });
+    expect(runNow).toHaveAttribute("data-disabled");
+    expect(runNow).toHaveTextContent(
+      "Set up by Dana. Only they or an admin can run it.",
     );
   });
 });

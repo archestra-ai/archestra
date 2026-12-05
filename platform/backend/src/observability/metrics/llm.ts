@@ -35,8 +35,8 @@ import {
 import { getExemplarLabels, sanitizeLabelKey } from "./utils";
 
 type UsageExtractor =
-  | // biome-ignore lint/suspicious/noExplicitAny: usage comes from parsed JSON (cloned.json())
-  ((usage: any) => {
+  | // oxlint-disable-next-line typescript/no-explicit-any -- usage comes from parsed JSON (cloned.json())
+    ((usage: any) => {
       input?: number;
       output?: number;
       cacheRead?: number;

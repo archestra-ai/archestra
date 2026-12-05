@@ -138,9 +138,9 @@ class OpenAppaPolicyTestsModel {
       .orderBy(desc(policies.revision));
     return Boolean(
       revisions.length &&
-        revisions[0].contentHash === policyHash &&
-        (queuedRevision === undefined ||
-          revisions.every((row) => row.contentHash === policyHash)),
+      revisions[0].contentHash === policyHash &&
+      (queuedRevision === undefined ||
+        revisions.every((row) => row.contentHash === policyHash)),
     );
   }
   static async shouldRetryPolicyValidation(job: {

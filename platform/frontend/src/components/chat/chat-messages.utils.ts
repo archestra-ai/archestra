@@ -1067,7 +1067,7 @@ function isAppRenderPart(params: {
 }): boolean {
   const { part, toolResultPart, mcpAppCallIds, getToolShortName } = params;
   const output = toolResultPart?.output ?? part.output;
-  // biome-ignore lint/suspicious/noExplicitAny: checking nested _meta shape on unknown output
+  // oxlint-disable-next-line typescript/no-explicit-any -- checking nested _meta shape on unknown output
   if ((output as any)?._meta?.ui?.resourceUri) return true;
   if (part.toolCallId && mcpAppCallIds.has(part.toolCallId)) return true;
   if (!getToolShortName) return false;
@@ -1129,7 +1129,7 @@ function parseToolAppRender(
   mcpServerId: string | null;
   fullToolName: string;
 } {
-  // biome-ignore lint/suspicious/noExplicitAny: checking nested _meta shape on unknown output
+  // oxlint-disable-next-line typescript/no-explicit-any -- checking nested _meta shape on unknown output
   const ui = (part.output as any)?._meta?.ui as
     | { resourceUri?: string; mcpServerId?: string }
     | undefined;
@@ -1148,7 +1148,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 function getEarlyToolUiStartInfo(
   part: unknown,
 ): { toolCallId: string; toolName?: string } | null {
-  // biome-ignore lint/suspicious/noExplicitAny: data-tool-ui-start shape is dynamic
+  // oxlint-disable-next-line typescript/no-explicit-any -- data-tool-ui-start shape is dynamic
   const earlyPart = part as any;
   if (
     typeof earlyPart?.type === "string" &&

@@ -21,11 +21,11 @@ import {
   Plug,
   Waypoints,
 } from "lucide-react";
-import Link from "next/link";
 import { useId, useMemo, useState } from "react";
 import { PROVIDER_ORIGINAL_URLS } from "@/app/connection/proxy-client-instructions";
 import { AutoRoutingUnavailableHint } from "@/components/auto-routing-model-control";
 import { KeyAutoRouters } from "@/components/credential-billing/key-auto-routers";
+import Link from "@/components/link";
 import { ProviderGroupedModelSelect } from "@/components/provider-grouped-model-select";
 import { SecretCopyButton } from "@/components/secret-copy-button";
 import {
@@ -1271,18 +1271,18 @@ function HighlightedCurl({ code }: { code: string }) {
     const [, indent, command, rest] =
       line.match(/^(\s*)(curl|-H|-d)?(.*)$/) ?? [];
     return (
-      // biome-ignore lint/suspicious/noArrayIndexKey: lines are positional and never reorder
+      // oxlint-disable-next-line react/no-array-index-key -- lines are positional and never reorder
       <span key={lineIndex}>
         <span>{indent}</span>
         {command && <span className="text-primary">{command}</span>}
         {rest.split(/("[^"]*"|'[^']*')/).map((part, partIndex) =>
           /^["']/.test(part) ? (
-            // biome-ignore lint/suspicious/noArrayIndexKey: parts are positional and never reorder
+            // oxlint-disable-next-line react/no-array-index-key -- parts are positional and never reorder
             <span key={partIndex} className="text-terminal-success">
               {part}
             </span>
           ) : (
-            // biome-ignore lint/suspicious/noArrayIndexKey: parts are positional and never reorder
+            // oxlint-disable-next-line react/no-array-index-key -- parts are positional and never reorder
             <span key={partIndex}>{part}</span>
           ),
         )}

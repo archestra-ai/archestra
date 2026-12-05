@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useSkillUsageStatistics } from "@/lib/skills/skill.query";
 import { SkillUsagePanel } from "./skill-usage-panel";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/hooks/use-app-name");
 
 vi.mock("@/lib/skills/skill.query", () => ({

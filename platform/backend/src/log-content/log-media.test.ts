@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noExplicitAny: test
+// oxlint-disable typescript/no-explicit-any -- test
 /**
  * Contract under test: with an organization's "Keep media in logs" off, the
  * default, no image, audio or file bytes reach the LLM or MCP log tables,

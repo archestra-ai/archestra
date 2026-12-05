@@ -61,6 +61,8 @@ function deployment() {
     environmentOverrides,
     annotatorModelId: null,
     annotatorLlmApiKeyId: null,
+    reviewSummaryModelId: null,
+    reviewSummaryLlmApiKeyId: null,
   };
 }
 beforeAll(() => server.listen({ onUnhandledRequest: "error" }));

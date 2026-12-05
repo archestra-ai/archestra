@@ -87,21 +87,19 @@ describe("supportsOpenAiThinkingEffort", () => {
 });
 
 describe("openAiReasoningEffortForEffort", () => {
-  test.each([
-    "low",
-    "medium",
-    "high",
-  ] as const)("%s maps to itself on a reasoning model", (effort) => {
-    expect(openAiReasoningEffortForEffort("gpt-5.2", effort)).toBe(effort);
-  });
+  test.each(["low", "medium", "high"] as const)(
+    "%s maps to itself on a reasoning model",
+    (effort) => {
+      expect(openAiReasoningEffortForEffort("gpt-5.2", effort)).toBe(effort);
+    },
+  );
 
-  test.each([
-    "gpt-4o",
-    "gpt-5-pro",
-    "o1-mini",
-  ])("sends nothing for %s", (modelId) => {
-    expect(openAiReasoningEffortForEffort(modelId, "high")).toBeNull();
-  });
+  test.each(["gpt-4o", "gpt-5-pro", "o1-mini"])(
+    "sends nothing for %s",
+    (modelId) => {
+      expect(openAiReasoningEffortForEffort(modelId, "high")).toBeNull();
+    },
+  );
 });
 
 describe("openAiAcceptsCommonReasoningEfforts", () => {

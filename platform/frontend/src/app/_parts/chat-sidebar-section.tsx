@@ -14,13 +14,13 @@ import {
   Pencil,
   Pin,
   PinOff,
+  RotateCw,
   Search,
   Sparkles,
   Square,
   Trash2,
   UsersRound,
 } from "lucide-react";
-import { usePathname, useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ChatListSkeleton } from "@/app/_parts/chat-list-skeleton";
 import { ConversationProjectActions } from "@/app/_parts/conversation-project-actions";
@@ -92,14 +92,14 @@ import {
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useIsAuthenticated } from "@/lib/auth/use-is-authenticated";
 import {
+  getConversationDisplayTitle,
+  getConversationShareTooltip,
+} from "@/lib/chat/chat-utils";
+import {
   useConversations,
   useGenerateConversationTitle,
   useUpdateConversation,
 } from "@/lib/chat/chat.query";
-import {
-  getConversationDisplayTitle,
-  getConversationShareTooltip,
-} from "@/lib/chat/chat-utils";
 import { conversationHref } from "@/lib/chat/conversation-href";
 import { isActionAvailableForConversation } from "@/lib/chat/encrypted-chat";
 import { useGlobalChat } from "@/lib/chat/global-chat.context";
@@ -107,6 +107,7 @@ import { groupConversationsByDay } from "@/lib/chat/group-conversations-by-date"
 import { buildPinnedSidebarItems } from "@/lib/chat/pinned-sidebar-items";
 import { useFeature } from "@/lib/config/config.query";
 import type { Once } from "@/lib/hooks/use-once";
+import { usePathname, useRouter } from "@/lib/navigation";
 import {
   SIDEBAR_PINNED_PROJECTS_QUERY,
   useCreateProject,
@@ -135,9 +136,72 @@ function ChatListFadeIn({
     fadeIn.pending() ? "animate-in fade-in-0 duration-300" : "",
   );
 
-  useEffect(() => fadeIn.done(), [fadeIn.done]);
+  const { done } = fadeIn;
+  useEffect(() => done(), [done]);
 
   return <div className={className}>{children}</div>;
+}
+
+/**
+ * Loads a run list's next page once its last row scrolls into view, so the
+ * sidebar scrolls through every run with no "More runs" control to aim for.
+ *
+ * Re-observes after each page lands: a page too short to fill the sidebar
+ * leaves the row visible, and the next page follows on its own. A failed page
+ * stops that loop and waits for a click, or the still-visible row would retry
+ * the request back to back.
+ */
+function RunsPageSentinel({
+  label,
+  retryLabel,
+  query,
+}: {
+  label: string;
+  retryLabel: string;
+  query: {
+    isFetchingNextPage: boolean;
+    isFetchNextPageError: boolean;
+    fetchNextPage: () => unknown;
+  };
+}) {
+  const ref = useRef<HTMLLIElement>(null);
+  const { isFetchingNextPage, isFetchNextPageError, fetchNextPage } = query;
+
+  useEffect(() => {
+    const element = ref.current;
+    if (isFetchingNextPage || isFetchNextPageError || !element) return;
+    if (typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) void fetchNextPage();
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [isFetchingNextPage, isFetchNextPageError, fetchNextPage]);
+
+  if (isFetchNextPageError && !isFetchingNextPage) {
+    return (
+      <SidebarMenuSubItem ref={ref}>
+        <SidebarMenuSubButton
+          className="cursor-pointer text-sidebar-foreground/70"
+          onClick={() => void fetchNextPage()}
+        >
+          <RotateCw />
+          <span>{retryLabel}</span>
+        </SidebarMenuSubButton>
+      </SidebarMenuSubItem>
+    );
+  }
+
+  return (
+    <SidebarMenuSubItem
+      ref={ref}
+      role="status"
+      aria-label={label}
+      className="flex h-7 items-center justify-center text-sidebar-foreground/50"
+    >
+      <Loader2 aria-hidden className="size-3.5 animate-spin" />
+    </SidebarMenuSubItem>
+  );
 }
 
 function AISparkleIcon({ isAnimating = false }: { isAnimating?: boolean }) {
@@ -1072,20 +1136,11 @@ export function ChatSidebarSection({
                               : renderRunItem(it.item),
                       )}
                       {pinnedRunsQuery.hasNextPage && (
-                        <SidebarMenuSubItem>
-                          <SidebarMenuSubButton asChild>
-                            <Button
-                              variant="ghost"
-                              size="xs"
-                              disabled={pinnedRunsQuery.isFetchingNextPage}
-                              onClick={() =>
-                                void pinnedRunsQuery.fetchNextPage()
-                              }
-                            >
-                              More pinned runs
-                            </Button>
-                          </SidebarMenuSubButton>
-                        </SidebarMenuSubItem>
+                        <RunsPageSentinel
+                          label="Loading more pinned runs"
+                          retryLabel="Retry loading pinned runs"
+                          query={pinnedRunsQuery}
+                        />
                       )}
                     </SidebarMenuSub>
                   </SidebarMenuItem>
@@ -1128,20 +1183,11 @@ export function ChatSidebarSection({
                         )}
                       {recentRunsQuery.hasNextPage &&
                         groupIndex === recentChatGroups.length - 1 && (
-                          <SidebarMenuSubItem>
-                            <SidebarMenuSubButton asChild>
-                              <Button
-                                variant="ghost"
-                                size="xs"
-                                disabled={recentRunsQuery.isFetchingNextPage}
-                                onClick={() =>
-                                  void recentRunsQuery.fetchNextPage()
-                                }
-                              >
-                                More runs
-                              </Button>
-                            </SidebarMenuSubButton>
-                          </SidebarMenuSubItem>
+                          <RunsPageSentinel
+                            label="Loading more runs"
+                            retryLabel="Retry loading runs"
+                            query={recentRunsQuery}
+                          />
                         )}
                     </SidebarMenuSub>
                   </SidebarMenuItem>

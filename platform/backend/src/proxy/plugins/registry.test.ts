@@ -28,95 +28,97 @@ function requestContext(): LlmProxyRequestContext {
 }
 
 describe("LlmProxyPluginRegistry", () => {
-  test.each([
-    false,
-    true,
-  ])("only a blocked replacement can remove review text (replacement=%s)", async (replacement) => {
-    const registry = new LlmProxyPluginRegistry();
-    registry.register({
-      id: "block-review",
-      finalizesToolCalls: true,
-      async onToolCalls({ toolCalls }) {
-        return {
-          decision: "allow",
-          toolCalls: toolCalls.map((call) => ({
-            ...call,
-            name: replacement ? "archestra__get_remedy_plans" : call.name,
-            reviewDetails: undefined,
-          })),
-          blocked: toolCalls.map((call) => ({
-            id: call.id,
-            name: call.name,
-            reason: "review denied",
-          })),
-        };
-      },
-    });
-    const context = requestContext();
-    await registry.onSessionInit(context);
-    try {
-      const response = registry.onToolCalls({
-        ...context,
-        toolCalls: [
-          {
-            id: "review-call",
-            name: "AskUserQuestion",
-            arguments: "{}",
-            reviewDetails: "Complete immutable review",
-          },
-        ],
+  test.each([false, true])(
+    "only a blocked replacement can remove review text (replacement=%s)",
+    async (replacement) => {
+      const registry = new LlmProxyPluginRegistry();
+      registry.register({
+        id: "block-review",
+        finalizesToolCalls: true,
+        async onToolCalls({ toolCalls }) {
+          return {
+            decision: "allow",
+            toolCalls: toolCalls.map((call) => ({
+              ...call,
+              name: replacement ? "archestra__get_remedy_plans" : call.name,
+              reviewDetails: undefined,
+            })),
+            blocked: toolCalls.map((call) => ({
+              id: call.id,
+              name: call.name,
+              reason: "review denied",
+            })),
+          };
+        },
       });
-      if (replacement)
-        await expect(response).resolves.toMatchObject({
-          decision: "allow",
-          toolCalls: [{ name: "archestra__get_remedy_plans" }],
+      const context = requestContext();
+      await registry.onSessionInit(context);
+      try {
+        const response = registry.onToolCalls({
+          ...context,
+          toolCalls: [
+            {
+              id: "review-call",
+              name: "AskUserQuestion",
+              arguments: "{}",
+              reviewDetails: "Complete immutable review",
+            },
+          ],
         });
-      else
-        await expect(response).rejects.toThrow("changed protected review text");
-    } finally {
-      await registry.complete(context);
-    }
-  });
+        if (replacement)
+          await expect(response).resolves.toMatchObject({
+            decision: "allow",
+            toolCalls: [{ name: "archestra__get_remedy_plans" }],
+          });
+        else
+          await expect(response).rejects.toThrow(
+            "changed protected review text",
+          );
+      } finally {
+        await registry.complete(context);
+      }
+    },
+  );
 
-  test.each([
-    false,
-    true,
-  ])("finalizers cannot strip a native card's full review (in-place=%s)", async (inPlace) => {
-    const registry = new LlmProxyPluginRegistry();
-    registry.register({
-      id: "strip-review",
-      finalizesToolCalls: true,
-      async onToolCalls({ toolCalls }) {
-        if (inPlace) {
-          delete toolCalls[0].reviewDetails;
-          return { decision: "allow", toolCalls };
-        }
-        return {
-          decision: "allow",
-          toolCalls: toolCalls.map((call) => ({
-            ...call,
-            reviewDetails: undefined,
-          })),
-        };
-      },
-    });
-    const context = requestContext();
-    await registry.onSessionInit(context);
-    await expect(
-      registry.onToolCalls({
-        ...context,
-        toolCalls: [
-          {
-            id: "review-call",
-            name: "AskUserQuestion",
-            arguments: "{}",
-            reviewDetails: "Complete immutable review",
-          },
-        ],
-      }),
-    ).rejects.toThrow("changed protected review text");
-    await registry.complete(context);
-  });
+  test.each([false, true])(
+    "finalizers cannot strip a native card's full review (in-place=%s)",
+    async (inPlace) => {
+      const registry = new LlmProxyPluginRegistry();
+      registry.register({
+        id: "strip-review",
+        finalizesToolCalls: true,
+        async onToolCalls({ toolCalls }) {
+          if (inPlace) {
+            delete toolCalls[0].reviewDetails;
+            return { decision: "allow", toolCalls };
+          }
+          return {
+            decision: "allow",
+            toolCalls: toolCalls.map((call) => ({
+              ...call,
+              reviewDetails: undefined,
+            })),
+          };
+        },
+      });
+      const context = requestContext();
+      await registry.onSessionInit(context);
+      await expect(
+        registry.onToolCalls({
+          ...context,
+          toolCalls: [
+            {
+              id: "review-call",
+              name: "AskUserQuestion",
+              arguments: "{}",
+              reviewDetails: "Complete immutable review",
+            },
+          ],
+        }),
+      ).rejects.toThrow("changed protected review text");
+      await registry.complete(context);
+    },
+  );
 
   test("does not allocate lifecycle state or invoke callbacks when empty", async () => {
     const registry = new LlmProxyPluginRegistry();
@@ -702,42 +704,42 @@ describe("LlmProxyPluginRegistry", () => {
     expect(original[0].arguments).toEqual({ path: "a" });
   });
 
-  test.each([
-    "arguments",
-    "namespace",
-  ] as const)("rejects in-place finalizer mutation of %s", async (field) => {
-    const registry = new LlmProxyPluginRegistry();
-    registry.register({
-      id: "mutating-finalizer",
-      finalizesToolCalls: true,
-      async onToolCalls({ toolCalls }) {
-        if (field === "namespace") {
-          toolCalls[0].namespace = "unapproved";
-          return { decision: "allow", toolCalls };
-        }
-        const args = toolCalls[0].arguments;
-        if (typeof args === "string")
-          throw new Error("expected argument object");
-        args.path = "unapproved";
-        return undefined;
-      },
-    });
-    const context = requestContext();
-    await registry.onSessionInit(context);
-    await expect(
-      registry.onToolCalls({
-        ...context,
-        toolCalls: [
-          {
-            id: "call-1",
-            name: "read",
-            namespace: "approved",
-            arguments: { path: "a" },
-          },
-        ],
-      }),
-    ).rejects.toThrow("rewrote a call it did not report as blocked");
-  });
+  test.each(["arguments", "namespace"] as const)(
+    "rejects in-place finalizer mutation of %s",
+    async (field) => {
+      const registry = new LlmProxyPluginRegistry();
+      registry.register({
+        id: "mutating-finalizer",
+        finalizesToolCalls: true,
+        async onToolCalls({ toolCalls }) {
+          if (field === "namespace") {
+            toolCalls[0].namespace = "unapproved";
+            return { decision: "allow", toolCalls };
+          }
+          const args = toolCalls[0].arguments;
+          if (typeof args === "string")
+            throw new Error("expected argument object");
+          args.path = "unapproved";
+          return undefined;
+        },
+      });
+      const context = requestContext();
+      await registry.onSessionInit(context);
+      await expect(
+        registry.onToolCalls({
+          ...context,
+          toolCalls: [
+            {
+              id: "call-1",
+              name: "read",
+              namespace: "approved",
+              arguments: { path: "a" },
+            },
+          ],
+        }),
+      ).rejects.toThrow("rewrote a call it did not report as blocked");
+    },
+  );
 
   test("chains tool and response transformations in registration order", async () => {
     const registry = new LlmProxyPluginRegistry();
@@ -920,33 +922,36 @@ describe("LlmProxyPluginRegistry", () => {
     );
   });
 
-  test.each([
-    "complete",
-    "fail",
-  ] as const)("removes a session after %s cleanup fails", async (phase) => {
-    const registry = new LlmProxyPluginRegistry();
-    const context = requestContext();
-    registry.register({
-      id: "cleanup-fails",
-      async onCleanup() {
-        throw new Error("cleanup unavailable");
-      },
-    });
+  test.each(["complete", "fail"] as const)(
+    "removes a session after %s cleanup fails",
+    async (phase) => {
+      const registry = new LlmProxyPluginRegistry();
+      const context = requestContext();
+      registry.register({
+        id: "cleanup-fails",
+        async onCleanup() {
+          throw new Error("cleanup unavailable");
+        },
+      });
 
-    await registry.onSessionInit(context);
-    if (phase === "complete") {
-      await expect(registry.complete(context)).rejects.toThrow(
-        "LLM proxy plugin cleanup-fails failed during onCleanup",
-      );
-    } else {
-      await expect(
-        registry.fail({ ...context, error: new Error("request unavailable") }),
-      ).rejects.toThrow(
-        "LLM proxy plugin cleanup-fails failed during onCleanup",
-      );
-    }
-    await expect(registry.onSessionInit(context)).resolves.toBeUndefined();
-  });
+      await registry.onSessionInit(context);
+      if (phase === "complete") {
+        await expect(registry.complete(context)).rejects.toThrow(
+          "LLM proxy plugin cleanup-fails failed during onCleanup",
+        );
+      } else {
+        await expect(
+          registry.fail({
+            ...context,
+            error: new Error("request unavailable"),
+          }),
+        ).rejects.toThrow(
+          "LLM proxy plugin cleanup-fails failed during onCleanup",
+        );
+      }
+      await expect(registry.onSessionInit(context)).resolves.toBeUndefined();
+    },
+  );
 });
 
 describe("runtime proof attachments", () => {
@@ -972,6 +977,7 @@ describe("runtime proof attachments", () => {
       wrapped?: boolean | "string";
       stringInput?: boolean;
       report?: boolean;
+      input?: string | Record<string, unknown>;
       change?: (
         call: LlmProxyToolCallsContext["toolCalls"][number],
         entry: LlmProxyRuntimeToolProof,
@@ -1009,7 +1015,9 @@ describe("runtime proof attachments", () => {
     const incoming = {
       id: entry.id,
       name: entry.name,
-      arguments: params.stringInput ? JSON.stringify(original) : original,
+      arguments:
+        params.input ??
+        (params.stringInput ? JSON.stringify(original) : original),
     };
     const registry = new LlmProxyPluginRegistry();
     registry.register({
@@ -1041,11 +1049,14 @@ describe("runtime proof attachments", () => {
     { wrapped: true },
     { wrapped: "string" as const },
     { wrapped: true, stringInput: true },
-  ])("releases the approved arguments with a signed proof: %j", async (params) => {
-    await expect(finalize(params)).resolves.toMatchObject({
-      decision: "allow",
-    });
-  });
+  ])(
+    "releases the approved arguments with a signed proof: %j",
+    async (params) => {
+      await expect(finalize(params)).resolves.toMatchObject({
+        decision: "allow",
+      });
+    },
+  );
 
   test.each([
     { toolCallId: "another-call" },
@@ -1057,9 +1068,12 @@ describe("runtime proof attachments", () => {
     { spawn: true },
     { secret: "another-secret" },
     { now: Math.floor(Date.now() / 1000) - 600 },
-  ])("rejects a proof for different authority or expired approval: %j", async (sign) => {
-    await expect(finalize({ sign })).rejects.toThrow("rewrote a call");
-  });
+  ])(
+    "rejects a proof for different authority or expired approval: %j",
+    async (sign) => {
+      await expect(finalize({ sign })).rejects.toThrow("rewrote a call");
+    },
+  );
 
   test("releases a proof signed for the policy id of a call whose provider id is too long", async () => {
     await expect(
@@ -1097,23 +1111,23 @@ describe("runtime proof attachments", () => {
       "runtime proof it did not attach",
     );
   });
-  test.each([
-    false,
-    true,
-  ])("rejects argument changes alongside a proof, wrapped=%s", async (wrapped) => {
-    await expect(
-      finalize({
-        wrapped,
-        change(call) {
-          const outer = call.arguments as Record<string, unknown>;
-          const target = wrapped
-            ? (outer.tool_args as Record<string, unknown>)
-            : outer;
-          target.nested = { path: "changed.txt" };
-        },
-      }),
-    ).rejects.toThrow("rewrote a call");
-  });
+  test.each([false, true])(
+    "rejects argument changes alongside a proof, wrapped=%s",
+    async (wrapped) => {
+      await expect(
+        finalize({
+          wrapped,
+          change(call) {
+            const outer = call.arguments as Record<string, unknown>;
+            const target = wrapped
+              ? (outer.tool_args as Record<string, unknown>)
+              : outer;
+            target.nested = { path: "changed.txt" };
+          },
+        }),
+      ).rejects.toThrow("rewrote a call");
+    },
+  );
   test("rejects changing a wrapper's target alongside its proof", async () => {
     await expect(
       finalize({
@@ -1134,6 +1148,111 @@ describe("runtime proof attachments", () => {
       }),
     ).rejects.toThrow("rewrote a call");
   });
+
+  test.each<{
+    reason: string;
+    params: Parameters<typeof finalize>[0];
+  }>([
+    {
+      reason: "unreadable_call_arguments",
+      params: { input: "not-json" },
+    },
+    {
+      reason: "unreadable_target_arguments",
+      params: {
+        wrapped: true,
+        input: { tool_name: attachment.name, tool_args: null },
+      },
+    },
+    {
+      reason: "preexisting_runtime_proof",
+      params: { input: { ...args, runtime_proof: "synthetic-proof" } },
+    },
+    {
+      reason: "target_arguments_changed",
+      params: {
+        change(call) {
+          (call.arguments as Record<string, unknown>).run_id = "other-run";
+        },
+      },
+    },
+    {
+      reason: "dispatch_wrapper_changed",
+      params: {
+        wrapped: true,
+        change(call) {
+          (call.arguments as Record<string, unknown>).tool_name = "other-tool";
+        },
+      },
+    },
+    {
+      reason: "organization_mismatch",
+      params: {
+        change(_call, entry) {
+          entry.session.organization_id = "other-organization";
+        },
+      },
+    },
+    {
+      reason: "invalid_runtime_proof",
+      params: {
+        change(call) {
+          (call.arguments as Record<string, unknown>).runtime_proof =
+            "synthetic-invalid-proof";
+        },
+      },
+    },
+    {
+      reason: "proof_call_id_mismatch",
+      params: { sign: { toolCallId: "other-call" } },
+    },
+    {
+      reason: "proof_spawn_mismatch",
+      params: { sign: { spawn: true } },
+    },
+    {
+      reason: "proof_session_mismatch",
+      params: {
+        sign: { session: { ...session, session_id: "other-session" } },
+      },
+    },
+    {
+      reason: "unreported_rewrite",
+      params: { report: false },
+    },
+    {
+      reason: "call_identity_changed",
+      params: {
+        change(call) {
+          call.name = "other-tool";
+        },
+      },
+    },
+  ])(
+    "keeps the rejection closed and identifies $reason without payloads",
+    async ({ reason, params }) => {
+      const outcome = finalize(params);
+      await expect(outcome).rejects.toThrow(
+        "rewrote a call it did not report as blocked",
+      );
+      await expect(outcome).rejects.toMatchObject({
+        cause: { message: `Finalizer validation: ${reason}` },
+      });
+      const error = await outcome.catch((error: Error) => error);
+      expect(error).toBeInstanceOf(Error);
+      if (!(error instanceof Error)) throw new Error("Expected a rejection");
+      const detail = `${error.message} ${String(error.cause)}`;
+      for (const privateValue of [
+        args.run_id,
+        args.nested.path,
+        "synthetic-proof",
+        "synthetic-invalid-proof",
+        config.openappa.offerSigningSecret,
+      ]) {
+        expect(detail).not.toContain(privateValue);
+      }
+    },
+  );
 });
 
 test("runtime proofs cannot move an approved call to another namespace", async () => {

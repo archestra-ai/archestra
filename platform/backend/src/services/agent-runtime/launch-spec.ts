@@ -17,7 +17,10 @@ import { serviceAccountUserId } from "@/auth/service-account-user-id";
 import { getBedrockRegion } from "@/clients/bedrock-credentials";
 import { selectMCPGatewayToken } from "@/clients/chat-mcp-client";
 import config from "@/config";
-import { resolveAgentRuntimeNodeSelector } from "@/k8s/agent-runtime/node-placement";
+import {
+  resolveAgentRuntimeClassName,
+  resolveAgentRuntimeNodeSelector,
+} from "@/k8s/agent-runtime/node-placement";
 import {
   AgentModel,
   AgentWorkspaceModel,
@@ -151,6 +154,7 @@ export async function buildAgentRunLaunchSpec(params: {
    * which binds no provider key.
    */
   boundLlm: { llmApiKeyId: string; modelId: string | null } | null;
+  llmUsage: AgentRunLlmUsage;
 }> {
   const platformBaseUrl = config.agentRuntime.platformBaseUrl.replace(
     /\/+$/,
@@ -582,6 +586,13 @@ export async function buildAgentRunLaunchSpec(params: {
     boundLlm: bound.providerApiKeyId
       ? { llmApiKeyId: bound.providerApiKeyId, modelId: llm.modelId }
       : null,
+    llmUsage: {
+      provider: llm.selectedProvider,
+      authentication:
+        usesClaudeCodeSubscription || runsOnOwnSubscription(account)
+          ? "subscription"
+          : "provider",
+    },
     spec: {
       poolScope: `${params.organizationId}:${params.runtime.environmentId ?? "default"}`,
       taskId: params.taskId,
@@ -620,7 +631,9 @@ export async function buildAgentRunLaunchSpec(params: {
       nodeSelector: resolveAgentRuntimeNodeSelector({
         privileged: params.runtime.privileged,
       }),
-      runtimeClassName: config.agentRuntime.runtimeClassName,
+      runtimeClassName: resolveAgentRuntimeClassName({
+        privileged: params.runtime.privileged,
+      }),
       imagePullSecrets: params.imagePullSecrets ?? [],
       effectiveNetworkPolicy: params.effectiveNetworkPolicy,
       inputFileCount: params.inputFiles?.length ?? 0,
@@ -866,3 +879,17 @@ function withNativeClientCredentialAliases(
     ? { ...credentials, GH_TOKEN: credentials.GITHUB_TOKEN }
     : credentials;
 }
+
+/** Whether the run is bound to somebody's own subscription, not a provider key. */
+function runsOnOwnSubscription(account: AgentRuntimeRunAccount): boolean {
+  if (account.source === "choice") {
+    return account.authentication === "subscription";
+  }
+  return account.subscriptionKind !== null;
+}
+
+/** The provider a run calls and how it pays for it, for product analytics. */
+export type AgentRunLlmUsage = {
+  provider: string;
+  authentication: "provider" | "subscription";
+};

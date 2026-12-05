@@ -109,35 +109,27 @@ test("the database stops only after the programs that use it", async () => {
   const { supervisor } = quietSupervisor([
     program("postgres", "last", 0),
     program("backend", "first", 400),
-    program("frontend", "first", 100),
+    program("startup-banner", "first", 100),
   ]);
   supervisor.start();
   await new Promise((resolve) => setTimeout(resolve, 300));
   await supervisor.stop();
-  assert.equal(readFileSync(order, "utf8"), "frontend backend postgres ");
+  assert.equal(readFileSync(order, "utf8"), "startup-banner backend postgres ");
 });
 
-test("the platform's programs: the frontend's own variable names, and the database only when bundled", () => {
+test("the platform's programs: the backend and the banner, and the database only when bundled", () => {
   const env = {
     ARCHESTRA_SERVER_SUPERVISOR_STOP_SECONDS: "120",
-    ARCHESTRA_HTTP_KEEP_ALIVE_TIMEOUT_MS: "620000",
-    ARCHESTRA_API_BASE_URL: "https://archestra.example.com",
-    ARCHESTRA_ENTERPRISE_LICENSE_ACTIVATED: "true",
   };
   const programs = platformPrograms({ env, bundledPostgres: false });
   assert.deepEqual(
     programs.map((program) => program.name),
-    ["backend", "frontend", "startup-banner"],
+    ["backend", "startup-banner"],
   );
-  const [backend, frontend, banner] = programs;
+  const [backend, banner] = programs;
   assert.equal(backend.stopSeconds, 120);
   assert.deepEqual(backend.env, {});
   assert.equal(banner.restart, false);
-  assert.equal(frontend.env.HOSTNAME, "0.0.0.0");
-  assert.equal(frontend.env.KEEP_ALIVE_TIMEOUT, "620000");
-  assert.equal(frontend.env.NEXT_PUBLIC_ARCHESTRA_API_BASE_URL, "https://archestra.example.com");
-  assert.equal(frontend.env.NEXT_PUBLIC_ARCHESTRA_ENTERPRISE_LICENSE_ACTIVATED, "true");
-  assert.equal(frontend.env.NEXT_PUBLIC_ARCHESTRA_SENTRY_FRONTEND_DSN, "");
   // An unusable stop budget falls back to the default.
   assert.equal(
     platformPrograms({ env: { ARCHESTRA_SERVER_SUPERVISOR_STOP_SECONDS: "x" }, bundledPostgres: false })[0]

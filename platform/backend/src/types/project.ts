@@ -43,18 +43,25 @@ export type ProjectListScope = z.infer<typeof ProjectListScopeSchema>;
 export const ProjectLifecycleSchema = z.enum(["active", "deleted"]);
 export type ProjectLifecycle = z.infer<typeof ProjectLifecycleSchema>;
 
-export const SelectProjectSchema = createSelectSchema(schema.projectsTable);
-export const InsertProjectSchema = createInsertSchema(
+// `userId` is the owner as a principal id (a user's id, or
+// `service-account:<id>`). The two columns it is computed from are the
+// model's business and stay out of both shapes.
+export const SelectProjectSchema = createSelectSchema(
   schema.projectsTable,
-).omit({
-  id: true,
-  // generated from the name by ProjectModel.create, never caller-supplied.
-  slug: true,
-  createdAt: true,
-  updatedAt: true,
-  // soft-delete is ProjectModel.delete's business, never an insert payload.
-  deletedAt: true,
-});
+).omit({ ownerUserId: true, ownerServiceAccountId: true });
+export const InsertProjectSchema = createInsertSchema(schema.projectsTable)
+  .extend({ userId: z.string().min(1) })
+  .omit({
+    ownerUserId: true,
+    ownerServiceAccountId: true,
+    id: true,
+    // generated from the name by ProjectModel.create, never caller-supplied.
+    slug: true,
+    createdAt: true,
+    updatedAt: true,
+    // soft-delete is ProjectModel.delete's business, never an insert payload.
+    deletedAt: true,
+  });
 export type Project = z.infer<typeof SelectProjectSchema>;
 export type InsertProject = z.infer<typeof InsertProjectSchema>;
 

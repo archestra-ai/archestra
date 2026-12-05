@@ -1,12 +1,12 @@
 "use client";
 
 import { Plus, Settings2 } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef } from "react";
 import { ResourceListActions } from "@/components/resource-list-actions";
 import { PermissionButton } from "@/components/ui/permission-button";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useEnvironments } from "@/lib/environment.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import {
   setEnvironmentCreateParam,
   setEnvironmentDefaultsParam,
@@ -18,6 +18,9 @@ export default function EnvironmentsPageClient() {
   const setActionButton = useSetSettingsAction();
   const { data: canEdit } = useHasPermissions({
     environment: ["update"],
+  });
+  const { data: canDelete } = useHasPermissions({
+    environment: ["delete"],
   });
   const router = useRouter();
   const pathname = usePathname();
@@ -72,5 +75,10 @@ export default function EnvironmentsPageClient() {
     return () => setActionButton(null);
   }, [setActionButton, openCreate, openResourceDefaults, hasEnvironments]);
 
-  return <EnvironmentsSection canEdit={canEdit ?? false} />;
+  return (
+    <EnvironmentsSection
+      canEdit={canEdit ?? false}
+      canDelete={canDelete ?? false}
+    />
+  );
 }

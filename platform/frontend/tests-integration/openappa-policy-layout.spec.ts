@@ -145,6 +145,8 @@ for (const viewport of [
           environmentOverrides: [],
           annotatorModelId: null,
           annotatorLlmApiKeyId: null,
+          reviewSummaryModelId: null,
+          reviewSummaryLlmApiKeyId: null,
         } satisfies archestraApiTypes.GetGuardrailsDeploymentResponses[200],
       });
       await mswControl.use({

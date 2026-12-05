@@ -21,6 +21,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { describeKey } from "@/app/llm/logs/_parts/describe-key";
 import { CopyButton } from "@/components/copy-button";
 import { EncryptedChatContentUnavailable } from "@/components/encrypted-chat-content-unavailable";
 import { JsonCodeBlock } from "@/components/json-code-block";
@@ -33,7 +34,6 @@ import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
-import { describeKey } from "@/components/virtual-key-badge";
 import { useModelProviderCatalog } from "@/lib/integration-overrides";
 import { useInteraction } from "@/lib/interactions/interaction.query";
 import { copilotCredentialSourceLabel } from "@/lib/organization-subscription";
@@ -217,6 +217,19 @@ function ConversationView({
       }),
     };
   }, [record]);
+
+  // Content that is not here (archived to a deleted provider, never stored,
+  // sealed in an encrypted chat) says why, not that nothing was captured.
+  if (isEncryptedChatUnavailableContent(record.request)) {
+    return (
+      <div className="px-4 py-6">
+        <EncryptedChatContentUnavailable
+          value={record.request}
+          className="mt-0"
+        />
+      </div>
+    );
+  }
 
   if (thread.messages.length === 0) {
     return (

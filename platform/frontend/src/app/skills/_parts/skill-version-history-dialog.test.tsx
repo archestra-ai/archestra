@@ -145,7 +145,7 @@ function mockSkill(overrides: Record<string, unknown> = {}) {
       ...overrides,
     },
     isPending: false,
-    // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+    // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
   } as any);
 }
 
@@ -169,7 +169,7 @@ function mockVersions() {
     hasNextPage: false,
     isFetchingNextPage: false,
     fetchNextPage: vi.fn(),
-    // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+    // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
   } as any);
 }
 
@@ -183,7 +183,7 @@ function mockVersionsError(refetch = vi.fn()) {
     hasNextPage: false,
     isFetchingNextPage: false,
     fetchNextPage: vi.fn(),
-    // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+    // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
   } as any);
 }
 
@@ -233,18 +233,18 @@ describe("SkillVersionHistoryDialog", () => {
     resetAsync.mockResolvedValue({ id: "skill-1" });
     vi.mocked(useHasPermissions).mockReturnValue({
       data: true,
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
     vi.mocked(useMissingPermissions).mockReturnValue({});
     vi.mocked(useRestoreSkillVersion).mockReturnValue({
       mutateAsync,
       isPending: false,
-      // biome-ignore lint/suspicious/noExplicitAny: partial mutation is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial mutation is enough
     } as any);
     vi.mocked(useResetSkill).mockReturnValue({
       mutateAsync: resetAsync,
       isPending: false,
-      // biome-ignore lint/suspicious/noExplicitAny: partial mutation is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial mutation is enough
     } as any);
     mockSkill();
     mockVersions();
@@ -272,36 +272,36 @@ describe("SkillVersionHistoryDialog", () => {
     expect(railRow(3)).toHaveAttribute("aria-current", "true");
   });
 
-  it.each([
-    null,
-    "https://git.example.com",
-  ])("links a synced version to the upstream tree on %s", (sourceOrigin) => {
-    mockSkill({
-      sourceType: "github",
-      sourceRef: "eph5xx/tiebreaker@main:skills/tiebreaker",
-      sourceOrigin,
-    });
-    mockVersionDetails({
-      3: versionDetail({
-        version: 3,
-        content: HEAD_BODY,
-        contentHash: "hash-head",
-        sourceCommit: "6500e3659dd2a3ceeb745b03eb6ab2d169d4e1e7",
-      }),
-    });
-    renderDialog();
+  it.each([null, "https://git.example.com"])(
+    "links a synced version to the upstream tree on %s",
+    (sourceOrigin) => {
+      mockSkill({
+        sourceType: "github",
+        sourceRef: "eph5xx/tiebreaker@main:skills/tiebreaker",
+        sourceOrigin,
+      });
+      mockVersionDetails({
+        3: versionDetail({
+          version: 3,
+          content: HEAD_BODY,
+          contentHash: "hash-head",
+          sourceCommit: "6500e3659dd2a3ceeb745b03eb6ab2d169d4e1e7",
+        }),
+      });
+      renderDialog();
 
-    const link = screen.getByRole("link", { name: "Open version in GitHub" });
-    expect(link).toHaveAttribute(
-      "href",
-      `${sourceOrigin ?? "https://github.com"}/eph5xx/tiebreaker/tree/6500e3659dd2a3ceeb745b03eb6ab2d169d4e1e7/skills/tiebreaker`,
-    );
-    // the commit is not spelled out in the header, so the title carries it.
-    expect(link).toHaveAttribute(
-      "title",
-      "Open this version's source on GitHub (6500e3659dd2a3ceeb745b03eb6ab2d169d4e1e7)",
-    );
-  });
+      const link = screen.getByRole("link", { name: "Open version in GitHub" });
+      expect(link).toHaveAttribute(
+        "href",
+        `${sourceOrigin ?? "https://github.com"}/eph5xx/tiebreaker/tree/6500e3659dd2a3ceeb745b03eb6ab2d169d4e1e7/skills/tiebreaker`,
+      );
+      // the commit is not spelled out in the header, so the title carries it.
+      expect(link).toHaveAttribute(
+        "title",
+        "Open this version's source on GitHub (6500e3659dd2a3ceeb745b03eb6ab2d169d4e1e7)",
+      );
+    },
+  );
 
   it("shows no source link for a version that was authored here", () => {
     // The default skill is `manual` and its versions carry no commit: an
@@ -732,7 +732,7 @@ describe("SkillVersionHistoryDialog", () => {
       hasNextPage: false,
       isFetchingNextPage: false,
       fetchNextPage: vi.fn(),
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
     renderDialog();
 
@@ -753,7 +753,7 @@ describe("SkillVersionHistoryDialog", () => {
       hasNextPage: true,
       isFetchingNextPage: false,
       fetchNextPage,
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
     renderDialog();
 
@@ -782,7 +782,7 @@ describe("SkillVersionHistoryDialog", () => {
       data: undefined,
       isPending: true,
       refetch: vi.fn(),
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
     vi.mocked(useSkillVersions).mockReturnValue({
       data: undefined,
@@ -792,7 +792,7 @@ describe("SkillVersionHistoryDialog", () => {
       hasNextPage: false,
       isFetchingNextPage: false,
       fetchNextPage: vi.fn(),
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
     renderDialog();
 
@@ -811,7 +811,7 @@ describe("SkillVersionHistoryDialog", () => {
       data: null,
       isPending: false,
       refetch: refetchSkill,
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
     mockVersionsError(refetchVersions);
     renderDialog();

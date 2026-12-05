@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+  closestAcceptedThinkingEffort,
   modelSupportsThinkingEffort,
   supportsThinkingEffort,
 } from "./thinking-effort-support";
@@ -37,19 +38,16 @@ describe("supportsThinkingEffort", () => {
     expect(supportsThinkingEffort("gemini", "gpt-5.2")).toBe(false);
   });
 
-  test.each([
-    "bedrock",
-    "azure",
-    "github-copilot",
-    "ollama-native",
-    "xai",
-    "",
-  ])("%s is out until its dialect is wired", (provider) => {
-    // Bedrock and Copilot serve some of the very same models, so the false
-    // here is the provider's doing, not the id's.
-    expect(supportsThinkingEffort(provider, "claude-opus-5")).toBe(false);
-    expect(supportsThinkingEffort(provider, "gpt-5.2")).toBe(false);
-  });
+  test.each(["bedrock", "azure", "github-copilot", "ollama-native", "xai", ""])(
+    "%s is not decided by the id alone",
+    (provider) => {
+      // Bedrock and Copilot serve some of the very same models, so the false
+      // here is the provider's doing, not the id's. Azure and Copilot are
+      // answered from the model's level list instead.
+      expect(supportsThinkingEffort(provider, "claude-opus-5")).toBe(false);
+      expect(supportsThinkingEffort(provider, "gpt-5.2")).toBe(false);
+    },
+  );
 });
 
 describe("modelSupportsThinkingEffort", () => {
@@ -72,21 +70,20 @@ describe("modelSupportsThinkingEffort", () => {
     ).toBe(true);
   });
 
-  test.each([
-    false,
-    null,
-    undefined,
-  ])("a self-hosted row of %s keeps the control hidden", (supportsReasoningEffort) => {
-    // Only `true` opens it: an unwanted depth is an error on this class of
-    // server, while a missed one leaves the composer as it was.
-    expect(
-      modelSupportsThinkingEffort({
-        provider: "vllm",
-        modelId: "Qwen/Qwen3.8-27B",
-        supportsReasoningEffort,
-      }),
-    ).toBe(false);
-  });
+  test.each([false, null, undefined])(
+    "a self-hosted row of %s keeps the control hidden",
+    (supportsReasoningEffort) => {
+      // Only `true` opens it: an unwanted depth is an error on this class of
+      // server, while a missed one leaves the composer as it was.
+      expect(
+        modelSupportsThinkingEffort({
+          provider: "vllm",
+          modelId: "Qwen/Qwen3.8-27B",
+          supportsReasoningEffort,
+        }),
+      ).toBe(false);
+    },
+  );
 
   test("ollama-native stays out even when the model thinks", () => {
     // Its wire field is a boolean, so all three depths would be one behavior.
@@ -120,19 +117,18 @@ describe("modelSupportsThinkingEffort", () => {
     ).toBe(false);
   });
 
-  test.each([
-    false,
-    null,
-    undefined,
-  ])("an OpenRouter row of %s keeps the control hidden", (supportsReasoningEffort) => {
-    expect(
-      modelSupportsThinkingEffort({
-        provider: "openrouter",
-        modelId: "openai/gpt-4o",
-        supportsReasoningEffort,
-      }),
-    ).toBe(false);
-  });
+  test.each([false, null, undefined])(
+    "an OpenRouter row of %s keeps the control hidden",
+    (supportsReasoningEffort) => {
+      expect(
+        modelSupportsThinkingEffort({
+          provider: "openrouter",
+          modelId: "openai/gpt-4o",
+          supportsReasoningEffort,
+        }),
+      ).toBe(false);
+    },
+  );
 
   test("a vendor model ignores the column and keeps its id rule", () => {
     // A wrong row must not be able to switch the control on for a model whose
@@ -152,4 +148,62 @@ describe("modelSupportsThinkingEffort", () => {
       }),
     ).toBe(true);
   });
+
+  test.each(["azure", "github-copilot"])(
+    "a %s model is decided by its accepted levels, not its id or flag",
+    (provider) => {
+      // An Azure deployment alias says nothing about its backing model, and
+      // Copilot rejects any level its catalog does not list.
+      expect(
+        modelSupportsThinkingEffort({
+          provider,
+          modelId: "team-gpt",
+          supportedReasoningEfforts: ["low", "medium", "high"],
+        }),
+      ).toBe(true);
+      expect(
+        modelSupportsThinkingEffort({
+          provider,
+          modelId: "gpt-5.2",
+          supportsReasoningEffort: true,
+          supportedReasoningEfforts: [],
+        }),
+      ).toBe(false);
+      expect(
+        modelSupportsThinkingEffort({
+          provider,
+          modelId: "gpt-5.2",
+          supportsReasoningEffort: true,
+        }),
+      ).toBe(false);
+      // Only levels outside the composer's range open nothing.
+      expect(
+        modelSupportsThinkingEffort({
+          provider,
+          modelId: "gpt-5.2",
+          supportedReasoningEfforts: ["none", "xhigh"],
+        }),
+      ).toBe(false);
+    },
+  );
+});
+
+describe("closestAcceptedThinkingEffort", () => {
+  test.each([
+    ["medium", ["low", "medium", "high"], "medium"],
+    ["medium", ["none", "low", "high", "max"], "low"],
+    ["high", ["low", "medium"], "medium"],
+    ["low", ["medium", "high", "xhigh"], "medium"],
+    ["low", ["high"], "high"],
+    ["high", ["minimal", "low"], "low"],
+  ] as const)("%s with %j -> %s", (requested, accepted, expected) => {
+    expect(closestAcceptedThinkingEffort(requested, accepted)).toBe(expected);
+  });
+
+  test.each([null, undefined, [], ["none", "xhigh", "max"]])(
+    "no usable level in %j answers null",
+    (accepted) => {
+      expect(closestAcceptedThinkingEffort("medium", accepted)).toBeNull();
+    },
+  );
 });

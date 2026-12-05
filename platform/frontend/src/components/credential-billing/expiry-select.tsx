@@ -45,7 +45,8 @@ export function ExpirySelect({
         >
           <span className="flex min-w-0 items-center gap-2">
             <CalendarIcon className="size-4 shrink-0 text-muted-foreground" />
-            <span className="truncate">
+            {/* A preset's name never shrinks; the date beside it gives way. */}
+            <span className={preset ? "shrink-0" : "truncate"}>
               {!value
                 ? "Never"
                 : preset

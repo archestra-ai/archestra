@@ -4,7 +4,6 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { createContext, type ReactNode, useContext, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -22,6 +21,7 @@ import type { AgentRunListItem } from "@/lib/agent-runtime.query";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { useConversationSearch } from "@/lib/chat/use-conversation-search";
 import { copyToClipboard } from "@/lib/clipboard";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 
 const state = { runs: [] as AgentRunListItem[] };
 const server = setupServer(
@@ -53,7 +53,7 @@ const server = setupServer(
 );
 let queryClient: QueryClient;
 vi.mock("@/lib/auth/auth.query");
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("sonner");
 vi.mock("@/lib/clipboard", () => ({
   copyToClipboard: vi.fn().mockResolvedValue(undefined),

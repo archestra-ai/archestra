@@ -119,108 +119,116 @@ describe("LlmConnectSteps", () => {
     );
   });
 
-  it.each([
-    "standard",
-    "passthrough",
-  ] as const)("selects image examples by capabilities for %s credentials and restores text requests", async (keyType) => {
-    const mapping = {
-      provider: "gemini",
-      providerApiKeyId: "pk-gemini",
-      providerApiKeyName: "Studio",
-    };
-    const models = [
-      {
-        modelId: "gemini-nano-banana-2.1",
-        outputModalities: ["text", "image"],
-        isBest: true,
-      },
-      { modelId: "gemini-2.5-flash-image", outputModalities: ["image"] },
-      { modelId: "gemini-3-pro-image", outputModalities: ["text", "image"] },
-      { modelId: "gemini-3.1-flash-image", outputModalities: ["image"] },
-      { modelId: "gemini-3.8-flash", outputModalities: ["text"] },
-      {
-        modelId: "gemini-other-key",
-        outputModalities: ["image"],
-        unmapped: true,
-      },
-    ].map(({ unmapped, ...model }) => ({
-      ...model,
-      provider: "gemini",
-      ignored: false,
-      embeddingDimensions: null,
-      inputModalities: ["text", "image"],
-      apiKeys: [{ id: unmapped ? "other-key" : mapping.providerApiKeyId }],
-    }));
-    server.use(
-      http.get(`${API_ORIGIN}/api/llm-provider-api-keys`, () =>
-        HttpResponse.json([
-          {
-            ...JEV_PROVIDER_KEY,
-            id: mapping.providerApiKeyId,
-            name: "Studio",
-            provider: "gemini",
-          },
-        ]),
-      ),
-      http.get(`${API_ORIGIN}/api/llm-virtual-keys`, ({ request }) =>
-        HttpResponse.json(
-          page(
-            new URL(request.url).searchParams.get("keyType") === "passthrough"
-              ? [PASSTHROUGH_KEY]
-              : [{ ...JUDGE_KEY, providerApiKeys: [mapping] }],
+  it.each(["standard", "passthrough"] as const)(
+    "selects image examples by capabilities for %s credentials and restores text requests",
+    async (keyType) => {
+      const mapping = {
+        provider: "gemini",
+        providerApiKeyId: "pk-gemini",
+        providerApiKeyName: "Studio",
+      };
+      const models = [
+        {
+          modelId: "gemini-nano-banana-2.1",
+          outputModalities: ["text", "image"],
+          isBest: true,
+        },
+        { modelId: "gemini-2.5-flash-image", outputModalities: ["image"] },
+        { modelId: "gemini-3-pro-image", outputModalities: ["text", "image"] },
+        { modelId: "gemini-3.1-flash-image", outputModalities: ["image"] },
+        { modelId: "gemini-3.8-flash", outputModalities: ["text"] },
+        {
+          modelId: "gemini-other-key",
+          outputModalities: ["image"],
+          unmapped: true,
+        },
+      ].map(({ unmapped, ...model }) => ({
+        ...model,
+        provider: "gemini",
+        ignored: false,
+        embeddingDimensions: null,
+        inputModalities: ["text", "image"],
+        apiKeys: [{ id: unmapped ? "other-key" : mapping.providerApiKeyId }],
+      }));
+      server.use(
+        http.get(`${API_ORIGIN}/api/llm-provider-api-keys`, () =>
+          HttpResponse.json([
+            {
+              ...JEV_PROVIDER_KEY,
+              id: mapping.providerApiKeyId,
+              name: "Studio",
+              provider: "gemini",
+            },
+          ]),
+        ),
+        http.get(`${API_ORIGIN}/api/llm-virtual-keys`, ({ request }) =>
+          HttpResponse.json(
+            page(
+              new URL(request.url).searchParams.get("keyType") === "passthrough"
+                ? [PASSTHROUGH_KEY]
+                : [{ ...JUDGE_KEY, providerApiKeys: [mapping] }],
+            ),
           ),
         ),
-      ),
-      http.get(`${API_ORIGIN}/api/llm-models`, () => HttpResponse.json(models)),
-      http.get(`${API_ORIGIN}/api/llm-models/available`, () =>
-        HttpResponse.json(
-          models
-            .filter((model) => model.modelId !== "gemini-other-key")
-            .map((model) => ({
-              id: model.modelId,
-              provider: model.provider,
-              isBest: model.isBest,
-              capabilities: { outputModalities: model.outputModalities },
-            })),
+        http.get(`${API_ORIGIN}/api/llm-models`, () =>
+          HttpResponse.json(models),
         ),
-      ),
-    );
-    const user = userEvent.setup();
-    renderSteps("gemini", keyType);
-    const requestBlock = (
-      await screen.findByText(/gemini-nano-banana-2.1:generateContent/)
-    ).closest("pre");
-    expect(requestBlock).toHaveTextContent('"responseModalities": [');
-    expect(requestBlock).toHaveTextContent('"IMAGE"');
-    expect(requestBlock).not.toHaveTextContent("Hello!");
-    if (keyType === "passthrough") {
-      expect(requestBlock).toHaveTextContent("x-goog-api-key: $GEMINI_API_KEY");
-      expect(requestBlock).toHaveTextContent("X-Archestra-Virtual-Key:");
-    }
-    expect(screen.getByText(/base64 image data/)).toBeVisible();
-    expect(screen.queryByLabelText("Image operation")).not.toBeInTheDocument();
+        http.get(`${API_ORIGIN}/api/llm-models/available`, () =>
+          HttpResponse.json(
+            models
+              .filter((model) => model.modelId !== "gemini-other-key")
+              .map((model) => ({
+                id: model.modelId,
+                provider: model.provider,
+                isBest: model.isBest,
+                capabilities: { outputModalities: model.outputModalities },
+              })),
+          ),
+        ),
+      );
+      const user = userEvent.setup();
+      renderSteps("gemini", keyType);
+      const requestBlock = (
+        await screen.findByText(/gemini-nano-banana-2.1:generateContent/)
+      ).closest("pre");
+      expect(requestBlock).toHaveTextContent('"responseModalities": [');
+      expect(requestBlock).toHaveTextContent('"IMAGE"');
+      expect(requestBlock).not.toHaveTextContent("Hello!");
+      if (keyType === "passthrough") {
+        expect(requestBlock).toHaveTextContent(
+          "x-goog-api-key: $GEMINI_API_KEY",
+        );
+        expect(requestBlock).toHaveTextContent("X-Archestra-Virtual-Key:");
+      }
+      expect(screen.getByText(/base64 image data/)).toBeVisible();
+      expect(
+        screen.queryByLabelText("Image operation"),
+      ).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("combobox", { name: "Model" }));
-    expect(
-      screen.getByRole("option", { name: "gemini-2.5-flash-image" }),
-    ).toBeVisible();
-    expect(
-      screen.getByRole("option", { name: "gemini-3-pro-image" }),
-    ).toBeVisible();
-    expect(
-      screen.getByRole("option", { name: "gemini-3.1-flash-image" }),
-    ).toBeVisible();
-    expect(
-      screen.queryByRole("option", { name: "gemini-other-key" }),
-    ).not.toBeInTheDocument();
-    await user.click(screen.getByRole("option", { name: "gemini-3.8-flash" }));
-    const textBlock = (
-      await screen.findByText(/gemini-3.8-flash:generateContent/)
-    ).closest("pre");
-    expect(textBlock).toHaveTextContent("Hello!");
-    expect(textBlock).not.toHaveTextContent("responseModalities");
-    expect(screen.queryByText(/base64 image data/)).not.toBeInTheDocument();
-  });
+      await user.click(screen.getByRole("combobox", { name: "Model" }));
+      expect(
+        screen.getByRole("option", { name: "gemini-2.5-flash-image" }),
+      ).toBeVisible();
+      expect(
+        screen.getByRole("option", { name: "gemini-3-pro-image" }),
+      ).toBeVisible();
+      expect(
+        screen.getByRole("option", { name: "gemini-3.1-flash-image" }),
+      ).toBeVisible();
+      expect(
+        screen.queryByRole("option", { name: "gemini-other-key" }),
+      ).not.toBeInTheDocument();
+      await user.click(
+        screen.getByRole("option", { name: "gemini-3.8-flash" }),
+      );
+      const textBlock = (
+        await screen.findByText(/gemini-3.8-flash:generateContent/)
+      ).closest("pre");
+      expect(textBlock).toHaveTextContent("Hello!");
+      expect(textBlock).not.toHaveTextContent("responseModalities");
+      expect(screen.queryByText(/base64 image data/)).not.toBeInTheDocument();
+    },
+  );
 
   it("connects to Jev with the existing virtual key that maps the Jev key", async () => {
     server.use(
@@ -340,121 +348,121 @@ describe("LlmConnectSteps", () => {
     });
   });
 
-  it.each([
-    true,
-    false,
-  ])("shows the outcome of creating an automatic key from Endpoint (shared primary: %s)", async (hasSharedPrimary) => {
-    vi.mocked(useScopedCapabilities).mockReturnValue({
-      data: [{ resource: "llmProviderApiKey", action: "use", scope: "*" }],
-    } as unknown as ReturnType<typeof useScopedCapabilities>);
-    const created = {
-      ...JUDGE_KEY,
-      id: "vk-new",
-      name: "Fresh key",
-      authorId: "user-1",
-      includeFutureProviders: true,
-      providerApiKeys: [],
-    };
-    const existing = {
-      ...JUDGE_KEY,
-      name: "Existing personal mapping",
-      providerApiKeys: [
-        {
-          provider: "openai",
-          providerApiKeyId: "pk-openai",
-          providerApiKeyName: "Personal OpenAI",
-        },
-      ],
-    };
-    server.use(
-      http.get(`${API_ORIGIN}/api/llm-provider-api-keys`, () =>
-        HttpResponse.json([
+  it.each([true, false])(
+    "shows the outcome of creating an automatic key from Endpoint (shared primary: %s)",
+    async (hasSharedPrimary) => {
+      vi.mocked(useScopedCapabilities).mockReturnValue({
+        data: [{ resource: "llmProviderApiKey", action: "use", scope: "*" }],
+      } as unknown as ReturnType<typeof useScopedCapabilities>);
+      const created = {
+        ...JUDGE_KEY,
+        id: "vk-new",
+        name: "Fresh key",
+        authorId: "user-1",
+        includeFutureProviders: true,
+        providerApiKeys: [],
+      };
+      const existing = {
+        ...JUDGE_KEY,
+        name: "Existing personal mapping",
+        providerApiKeys: [
           {
-            ...JEV_PROVIDER_KEY,
-            id: "pk-openai",
-            name: hasSharedPrimary ? "Shared OpenAI" : "Personal OpenAI",
             provider: "openai",
-            isPrimary: true,
-            scope: hasSharedPrimary ? "org" : "personal",
-            userId: hasSharedPrimary ? null : "user-1",
+            providerApiKeyId: "pk-openai",
+            providerApiKeyName: "Personal OpenAI",
           },
-        ]),
-      ),
-      http.get(`${API_ORIGIN}/api/llm-virtual-keys`, () =>
-        // The freshly created key need not be on the first page.
-        HttpResponse.json(page(hasSharedPrimary ? [] : [existing])),
-      ),
-      http.post(`${API_ORIGIN}/api/llm-virtual-keys`, async ({ request }) => {
-        expect(await request.json()).toMatchObject({
-          includeFutureProviders: true,
-          providerApiKeys: [],
-        });
-        return HttpResponse.json({
-          ...created,
-          value: "arch_fresh_secret_value",
-        });
-      }),
-      http.get(`${API_ORIGIN}/api/model-pools`, () => HttpResponse.json([])),
-      http.get(`${API_ORIGIN}/api/auto-routers`, () => HttpResponse.json([])),
-    );
-    const user = userEvent.setup();
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
-    render(
-      <QueryClientProvider client={queryClient}>
-        <EndpointCard baseUrl="http://localhost:3000/v1" />
-      </QueryClientProvider>,
-    );
-    if (!hasSharedPrimary) {
-      await waitFor(() =>
-        expect(
-          screen.getByRole("combobox", { name: "Virtual key" }),
-        ).toHaveTextContent(existing.name),
+        ],
+      };
+      server.use(
+        http.get(`${API_ORIGIN}/api/llm-provider-api-keys`, () =>
+          HttpResponse.json([
+            {
+              ...JEV_PROVIDER_KEY,
+              id: "pk-openai",
+              name: hasSharedPrimary ? "Shared OpenAI" : "Personal OpenAI",
+              provider: "openai",
+              isPrimary: true,
+              scope: hasSharedPrimary ? "org" : "personal",
+              userId: hasSharedPrimary ? null : "user-1",
+            },
+          ]),
+        ),
+        http.get(`${API_ORIGIN}/api/llm-virtual-keys`, () =>
+          // The freshly created key need not be on the first page.
+          HttpResponse.json(page(hasSharedPrimary ? [] : [existing])),
+        ),
+        http.post(`${API_ORIGIN}/api/llm-virtual-keys`, async ({ request }) => {
+          expect(await request.json()).toMatchObject({
+            includeFutureProviders: true,
+            providerApiKeys: [],
+          });
+          return HttpResponse.json({
+            ...created,
+            value: "arch_fresh_secret_value",
+          });
+        }),
+        http.get(`${API_ORIGIN}/api/model-pools`, () => HttpResponse.json([])),
+        http.get(`${API_ORIGIN}/api/auto-routers`, () => HttpResponse.json([])),
       );
-    }
-    await user.click(screen.getByRole("combobox", { name: "Virtual key" }));
-    await user.click(
-      await screen.findByRole("option", { name: "Create new virtual key" }),
-    );
-    const dialog = await screen.findByRole("dialog", {
-      name: "New virtual key for Unified Model API",
-    });
-    await user.click(
-      within(dialog).getByRole("radio", {
-        name: /Current and future providers/,
-      }),
-    );
-    await user.click(
-      within(dialog).getByRole("button", { name: "Create key" }),
-    );
-    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+      const user = userEvent.setup();
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      render(
+        <QueryClientProvider client={queryClient}>
+          <EndpointCard baseUrl="http://localhost:3000/v1" />
+        </QueryClientProvider>,
+      );
+      if (!hasSharedPrimary) {
+        await waitFor(() =>
+          expect(
+            screen.getByRole("combobox", { name: "Virtual key" }),
+          ).toHaveTextContent(existing.name),
+        );
+      }
+      await user.click(screen.getByRole("combobox", { name: "Virtual key" }));
+      await user.click(
+        await screen.findByRole("option", { name: "Create new virtual key" }),
+      );
+      const dialog = await screen.findByRole("dialog", {
+        name: "New virtual key for Unified Model API",
+      });
+      await user.click(
+        within(dialog).getByRole("radio", {
+          name: /Current and future providers/,
+        }),
+      );
+      await user.click(
+        within(dialog).getByRole("button", { name: "Create key" }),
+      );
+      await waitFor(() => expect(dialog).not.toBeInTheDocument());
 
-    if (hasSharedPrimary) {
-      await waitFor(() =>
+      if (hasSharedPrimary) {
+        await waitFor(() =>
+          expect(
+            screen.getByRole("combobox", { name: "Virtual key" }),
+          ).toHaveTextContent("Fresh key"),
+        );
+        expect(
+          screen.queryByText("Pick a credential first"),
+        ).not.toBeInTheDocument();
+      } else {
+        expect(await screen.findByText(/was created, but/)).toHaveTextContent(
+          "Fresh key was created, but it has no access to this endpoint.",
+        );
+        expect(screen.getByRole("combobox", { name: "Model" })).toBeDisabled();
         expect(
           screen.getByRole("combobox", { name: "Virtual key" }),
-        ).toHaveTextContent("Fresh key"),
-      );
-      expect(
-        screen.queryByText("Pick a credential first"),
-      ).not.toBeInTheDocument();
-    } else {
-      expect(await screen.findByText(/was created, but/)).toHaveTextContent(
-        "Fresh key was created, but it has no access to this endpoint.",
-      );
-      expect(screen.getByRole("combobox", { name: "Model" })).toBeDisabled();
-      expect(
-        screen.getByRole("combobox", { name: "Virtual key" }),
-      ).toHaveTextContent(/Fresh key\s*No access yet/);
-      expect(
-        screen.getByRole("link", { name: "Edit key to add access" }),
-      ).toHaveAttribute(
-        "href",
-        "/llm/proxy/virtual-keys?keyType=standard&search=Fresh+key&edit=vk-new",
-      );
-    }
-  });
+        ).toHaveTextContent(/Fresh key\s*No access yet/);
+        expect(
+          screen.getByRole("link", { name: "Edit key to add access" }),
+        ).toHaveAttribute(
+          "href",
+          "/llm/proxy/virtual-keys?keyType=standard&search=Fresh+key&edit=vk-new",
+        );
+      }
+    },
+  );
 
   it("lists and picks the reader's own keys before anyone else's", async () => {
     server.use(

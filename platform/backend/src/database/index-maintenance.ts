@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import pg from "pg";
 import config from "@/config";
-// biome-ignore lint/style/noRestrictedImports: dual-licensed; no-ops when the feature is off
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed; no-ops when the feature is off
 import { isContentEncryptionEnabled } from "@/content-encryption/index.ee";
 import db, { getDatabaseConnectionString } from "@/database";
 import { buildPgConnectionConfig } from "@/database/rds-iam";

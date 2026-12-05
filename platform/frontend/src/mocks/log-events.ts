@@ -2,7 +2,7 @@
 // served by MSW at `GET /api/logs/events` and `GET /api/logs/stats`. Sessions are coherent: a user in a
 // client app drives an agent; each turn is an LLM request, the tool calls it
 // asks for go through a guardrail consult and then the MCP Gateway, and the
-// next LLM request carries the results. Audit and connection events are
+// next LLM request carries the results. Audit events are
 // interleaved across the same 3-day window, anchored to "now".
 
 import { HttpResponse, http } from "msw";
@@ -57,7 +57,6 @@ function queryFeed(
   const model = eq("model");
   const mcpServer = eq("mcpServer");
   const decisions = csv(p.get("decision"));
-  const connectionAction = eq("connectionAction");
   const auditAction = eq("auditAction");
   const auditCategory = eq("auditCategory");
   const resourceType = eq("resourceType");
@@ -83,9 +82,6 @@ function queryFeed(
     (skip === "decision" ||
       !decisions.length ||
       (!!e.guardrail && decisions.includes(e.guardrail.decision))) &&
-    (skip === "connectionAction" ||
-      !connectionAction ||
-      e.connection?.action === connectionAction) &&
     (skip === "auditAction" ||
       !auditAction ||
       e.audit?.action === auditAction) &&
@@ -143,10 +139,6 @@ function queryFeed(
       decision: facet(
         inWindow.filter((e) => match(e, "decision")),
         (e) => e.guardrail?.decision,
-      ),
-      connectionAction: facet(
-        inWindow.filter((e) => match(e, "connectionAction")),
-        (e) => e.connection?.action,
       ),
       auditAction: facet(
         inWindow.filter((e) => match(e, "auditAction")),
@@ -220,8 +212,6 @@ function haystack(e: LogEvent): string {
     e.sessionId,
     e.guardrail?.reason,
     e.guardrail?.tool,
-    e.connection?.client,
-    e.connection?.gateway,
   ]
     .filter(Boolean)
     .join(" ")
@@ -248,7 +238,7 @@ function buckets(events: LogEvent[], from: number, to: number): LogBucket[] {
   const out: LogBucket[] = Array.from({ length: n }, (_, i) => ({
     start: new Date(from + i * size).toISOString(),
     end: new Date(from + (i + 1) * size).toISOString(),
-    bySource: { llm: 0, mcp: 0, guardrails: 0, connections: 0, audit: 0 },
+    bySource: { llm: 0, mcp: 0, guardrails: 0, audit: 0 },
     errors: 0,
   }));
   for (const e of events) {
@@ -960,63 +950,6 @@ function generate(anchor: number): LogEvent[] {
     }
   }
 
-  // ---- agent connections ----
-  for (let i = 0; i < 70; i++) {
-    const t = anchor - rand() ** 1.3 * windowMs;
-    const user = pick(USERS);
-    const client = pick([
-      "Claude Code",
-      "Cursor",
-      "Codex",
-      "Claude Desktop",
-      "VS Code",
-      "Open WebUI",
-    ]);
-    const gateway = pick(AGENTS.filter((a) => a.kind !== "llm_proxy"));
-    const action = pick([
-      "connected",
-      "connected",
-      "token_refreshed",
-      "token_refreshed",
-      "first_seen",
-      "authorized",
-      "disconnected",
-    ] as const);
-    const version =
-      client === "Claude Code"
-        ? `2.1.${int(240, 290)}`
-        : client === "Cursor"
-          ? `2.${int(0, 2)}.${int(1, 40)}`
-          : `${int(0, 1)}.${int(30, 70)}.${int(0, 9)}`;
-    events.push({
-      id: id("conn"),
-      source: "connections",
-      timestamp: new Date(t).toISOString(),
-      status: action === "disconnected" && rand() < 0.4 ? "warning" : "ok",
-      title:
-        action === "first_seen"
-          ? `${client} seen for the first time`
-          : action === "authorized"
-            ? `${client} authorized`
-            : action === "token_refreshed"
-              ? `${client} refreshed its token`
-              : action === "disconnected"
-                ? `${client} disconnected`
-                : `${client} connected`,
-      summary: `${user.name} → ${gateway.name}`,
-      actor: user,
-      agent: { id: gateway.id, name: gateway.name, kind: gateway.kind },
-      client,
-      href: "/connections/logs",
-      connection: {
-        action,
-        client,
-        gateway: gateway.name,
-        clientVersion: version,
-      },
-    });
-  }
-
   // ---- audit ----
   const AUDIT: {
     action: string;
@@ -1231,8 +1164,6 @@ function detailHref(e: LogEvent): string {
         : `/consults/logs/${e.id}`;
     case "audit":
       return `/audit/logs/${e.id}`;
-    case "connections":
-      return `/connections/logs/${e.id}`;
   }
 }
 

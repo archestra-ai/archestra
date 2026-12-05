@@ -59,27 +59,31 @@ describe("proxy SDK clients do not retry upstream errors", () => {
     });
   });
 
-  test("a rate-limited streaming request rejects immediately instead of sleeping on Retry-After", {
-    timeout: 5000,
-  }, async () => {
-    const client = kimiAdapterFactory.createClient("test-key", {
-      baseUrl,
-      source: "api",
-    });
+  test(
+    "a rate-limited streaming request rejects immediately instead of sleeping on Retry-After",
+    {
+      timeout: 5000,
+    },
+    async () => {
+      const client = kimiAdapterFactory.createClient("test-key", {
+        baseUrl,
+        source: "api",
+      });
 
-    const startTime = Date.now();
-    await expect(
-      kimiAdapterFactory.executeStream(client, {
-        model: "kimi-k2.6",
-        messages: [{ role: "user", content: "hi" }],
-        stream: true,
-      }),
-    ).rejects.toMatchObject({ status: 429 });
+      const startTime = Date.now();
+      await expect(
+        kimiAdapterFactory.executeStream(client, {
+          model: "kimi-k2.6",
+          messages: [{ role: "user", content: "hi" }],
+          stream: true,
+        }),
+      ).rejects.toMatchObject({ status: 429 });
 
-    // Well under the 86400s Retry-After and the SDK's own backoff floor.
-    expect(Date.now() - startTime).toBeLessThan(2000);
-    expect(requestCount).toBe(1);
-  });
+      // Well under the 86400s Retry-After and the SDK's own backoff floor.
+      expect(Date.now() - startTime).toBeLessThan(2000);
+      expect(requestCount).toBe(1);
+    },
+  );
 
   test("every OpenAI-based adapter client is constructed with retries disabled", () => {
     const factories = [

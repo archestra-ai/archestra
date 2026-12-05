@@ -220,51 +220,54 @@ describe("Grok Build image entrypoint", () => {
     }
   });
 
-  test.each([
-    "present",
-    "missing",
-  ])("resumes only the recorded interactive session (%s marker)", async (state) => {
-    const root = await mkdtemp(path.join(tmpdir(), "archestra-grok-"));
-    try {
-      const { bin, runtime } = await prepare(root);
-      if (state === "present") {
-        await writeFile(path.join(runtime, "grok-main-session"), "session-1\n");
-      }
-      const result = await exec("bash", [path.join(bin, "archestra-grok")], {
-        cwd: root,
-        env: runtimeEnv({
-          root,
-          mode: "interactive",
-          ARCHESTRA_AGENT_RUNTIME_CONTINUE: "1",
-          ARCHESTRA_AGENT_RUNTIME_TASK: "",
-        }),
-      }).catch((error) => error);
+  test.each(["present", "missing"])(
+    "resumes only the recorded interactive session (%s marker)",
+    async (state) => {
+      const root = await mkdtemp(path.join(tmpdir(), "archestra-grok-"));
+      try {
+        const { bin, runtime } = await prepare(root);
+        if (state === "present") {
+          await writeFile(
+            path.join(runtime, "grok-main-session"),
+            "session-1\n",
+          );
+        }
+        const result = await exec("bash", [path.join(bin, "archestra-grok")], {
+          cwd: root,
+          env: runtimeEnv({
+            root,
+            mode: "interactive",
+            ARCHESTRA_AGENT_RUNTIME_CONTINUE: "1",
+            ARCHESTRA_AGENT_RUNTIME_TASK: "",
+          }),
+        }).catch((error) => error);
 
-      if (state === "present") {
-        expect(
-          (await readFile(path.join(runtime, "started"), "utf8")).split("\n"),
-        ).toEqual([
-          "archestra-grok-tui-start",
-          "grok",
-          "--trust",
-          "--always-approve",
-          "--resume",
-          "session-1",
-          "",
-        ]);
-      } else {
-        expect(result.code).toBe(78);
-        expect(result.stderr).toContain(
-          "Cannot resume the saved Grok Build session",
-        );
-        await expect(
-          readFile(path.join(runtime, "started"), "utf8"),
-        ).rejects.toThrow();
+        if (state === "present") {
+          expect(
+            (await readFile(path.join(runtime, "started"), "utf8")).split("\n"),
+          ).toEqual([
+            "archestra-grok-tui-start",
+            "grok",
+            "--trust",
+            "--always-approve",
+            "--resume",
+            "session-1",
+            "",
+          ]);
+        } else {
+          expect(result.code).toBe(78);
+          expect(result.stderr).toContain(
+            "Cannot resume the saved Grok Build session",
+          );
+          await expect(
+            readFile(path.join(runtime, "started"), "utf8"),
+          ).rejects.toThrow();
+        }
+      } finally {
+        await rm(root, { recursive: true, force: true });
       }
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
+    },
+  );
 });
 
 describe("Grok Build MCP gateway bridge", () => {
@@ -748,96 +751,96 @@ describe("Grok Build LLM wire adapter", () => {
       arguments: "null",
       wrapped: { tool_name: "archestra__github--list_repos", tool_input: null },
     },
-  ])("never runs a gateway tool with arguments the model did not write ($case)", async ({
-    arguments: written,
-    wrapped,
-  }) => {
-    const call = (name: string, args: string) => ({
-      id: "call_1",
-      type: "function",
-      function: { name, arguments: args },
-    });
-    const upstream = await fakeUpstream((body) =>
-      body.stream
-        ? {
-            contentType: "text/event-stream",
-            body:
-              chunk({
-                tool_calls: [
+  ])(
+    "never runs a gateway tool with arguments the model did not write ($case)",
+    async ({ arguments: written, wrapped }) => {
+      const call = (name: string, args: string) => ({
+        id: "call_1",
+        type: "function",
+        function: { name, arguments: args },
+      });
+      const upstream = await fakeUpstream((body) =>
+        body.stream
+          ? {
+              contentType: "text/event-stream",
+              body:
+                chunk({
+                  tool_calls: [
+                    {
+                      index: 0,
+                      ...call("github__list_repos", written.slice(0, 5)),
+                    },
+                  ],
+                }) +
+                chunk({
+                  tool_calls: [
+                    { index: 0, function: { arguments: written.slice(5) } },
+                  ],
+                }) +
+                chunk({}, "tool_calls") +
+                "data: [DONE]\n\n",
+            }
+          : {
+              contentType: "application/json",
+              body: JSON.stringify({
+                id: "chatcmpl-1",
+                object: "chat.completion",
+                choices: [
                   {
                     index: 0,
-                    ...call("github__list_repos", written.slice(0, 5)),
+                    message: {
+                      role: "assistant",
+                      content: null,
+                      tool_calls: [call("github__list_repos", written)],
+                    },
+                    finish_reason: "tool_calls",
                   },
                 ],
-              }) +
-              chunk({
-                tool_calls: [
-                  { index: 0, function: { arguments: written.slice(5) } },
-                ],
-              }) +
-              chunk({}, "tool_calls") +
-              "data: [DONE]\n\n",
-          }
-        : {
-            contentType: "application/json",
+              }),
+            },
+      );
+      const adapter = await startAdapter(upstream.url, GATEWAY_TOOLS);
+      try {
+        const request = (stream: boolean) =>
+          fetch(`http://127.0.0.1:${adapter.port}/chat/completions`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              id: "chatcmpl-1",
-              object: "chat.completion",
-              choices: [
-                {
-                  index: 0,
-                  message: {
-                    role: "assistant",
-                    content: null,
-                    tool_calls: [call("github__list_repos", written)],
-                  },
-                  finish_reason: "tool_calls",
-                },
-              ],
+              model: "grok-4.7",
+              stream,
+              tools: GROK_TOOLS,
+              messages: [{ role: "user", content: "hi" }],
             }),
-          },
-    );
-    const adapter = await startAdapter(upstream.url, GATEWAY_TOOLS);
-    try {
-      const request = (stream: boolean) =>
-        fetch(`http://127.0.0.1:${adapter.port}/chat/completions`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            model: "grok-4.7",
-            stream,
-            tools: GROK_TOOLS,
-            messages: [{ role: "user", content: "hi" }],
-          }),
-        });
-      // Grok parses the arguments; their spelling is the adapter's own.
-      const received = (args: string) =>
-        typeof wrapped === "string" ? args : JSON.parse(args);
-      const complete = (await (await request(false)).json()).choices[0].message
-        .tool_calls[0];
-      expect(complete.function.name).toBe("use_tool");
-      expect(received(complete.function.arguments)).toEqual(wrapped);
+          });
+        // Grok parses the arguments; their spelling is the adapter's own.
+        const received = (args: string) =>
+          typeof wrapped === "string" ? args : JSON.parse(args);
+        const complete = (await (await request(false)).json()).choices[0]
+          .message.tool_calls[0];
+        expect(complete.function.name).toBe("use_tool");
+        expect(received(complete.function.arguments)).toEqual(wrapped);
 
-      const events = (await (await request(true)).text())
-        .split("\n\n")
-        .filter((event) => event.startsWith("data: {"))
-        .map((event) => JSON.parse(event.slice(6)));
-      const streamed = events
-        .flatMap((event) => event.choices[0].delta.tool_calls ?? [])
-        .reduce(
-          (entry, part) => ({
-            name: part.function.name ?? entry.name,
-            arguments: entry.arguments + (part.function.arguments ?? ""),
-          }),
-          { name: "", arguments: "" },
-        );
-      expect(streamed.name).toBe("use_tool");
-      expect(received(streamed.arguments)).toEqual(wrapped);
-    } finally {
-      await adapter.stop();
-      await upstream.close();
-    }
-  });
+        const events = (await (await request(true)).text())
+          .split("\n\n")
+          .filter((event) => event.startsWith("data: {"))
+          .map((event) => JSON.parse(event.slice(6)));
+        const streamed = events
+          .flatMap((event) => event.choices[0].delta.tool_calls ?? [])
+          .reduce(
+            (entry, part) => ({
+              name: part.function.name ?? entry.name,
+              arguments: entry.arguments + (part.function.arguments ?? ""),
+            }),
+            { name: "", arguments: "" },
+          );
+        expect(streamed.name).toBe("use_tool");
+        expect(received(streamed.arguments)).toEqual(wrapped);
+      } finally {
+        await adapter.stop();
+        await upstream.close();
+      }
+    },
+  );
 
   test("refuses a request that declares the dispatcher before the gateway is listed", async () => {
     const upstream = await fakeUpstream(() => ({
@@ -921,6 +924,129 @@ describe("Grok Build LLM wire adapter", () => {
       expect(await response.json()).toEqual({
         error: { message: "quota", type: "rate_limit" },
       });
+    } finally {
+      await adapter.stop();
+      upstream.close();
+    }
+  });
+
+  const quotaRefusal = (oversized = false) => ({
+    status: 429,
+    contentType: "application/json; charset=utf-8",
+    body: JSON.stringify({
+      error: {
+        message: "The gateway's usage allowance is exhausted.",
+        type: "archestra_throughput_error",
+        code: "archestra_quota_exceeded",
+        quota: {
+          entityType: "organization",
+          limitType: "tokens",
+          oversized,
+          retryAfter: oversized ? null : 1,
+        },
+      },
+    }),
+    headers: (oversized ? {} : { "retry-after": "1" }) as Record<
+      string,
+      string
+    >,
+  });
+  const completion = {
+    contentType: "application/json",
+    body: JSON.stringify({
+      id: "chatcmpl-1",
+      object: "chat.completion",
+      choices: [
+        {
+          index: 0,
+          message: { role: "assistant", content: "Done." },
+          finish_reason: "stop",
+        },
+      ],
+    }),
+  };
+  const ask = (port: number) =>
+    fetch(`http://127.0.0.1:${port}/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "grok-4.7",
+        messages: [{ role: "user", content: "Hi" }],
+      }),
+    });
+
+  test("waits out a quota the proxy refills and resends the request", async () => {
+    let calls = 0;
+    const upstream = await fakeUpstream(() =>
+      ++calls === 1 ? quotaRefusal() : completion,
+    );
+    const adapter = await startAdapter(upstream.url, GATEWAY_TOOLS);
+    try {
+      const response = await ask(adapter.port);
+      expect(response.status).toBe(200);
+      expect(
+        ((await response.json()) as { choices: { message: unknown }[] })
+          .choices[0].message,
+      ).toEqual({ role: "assistant", content: "Done." });
+      expect(upstream.requests).toHaveLength(2);
+      expect(upstream.requests[1].body).toEqual(upstream.requests[0].body);
+    } finally {
+      await adapter.stop();
+      upstream.close();
+    }
+  });
+
+  test("resends a request a draining replica turned away", async () => {
+    let calls = 0;
+    const upstream = await fakeUpstream(() =>
+      ++calls === 1
+        ? {
+            status: 503,
+            contentType: "application/json",
+            body: JSON.stringify({
+              error: { message: "Server is shutting down" },
+            }),
+            headers: { "retry-after": "1", connection: "close" },
+          }
+        : completion,
+    );
+    const adapter = await startAdapter(upstream.url, GATEWAY_TOOLS);
+    try {
+      const response = await ask(adapter.port);
+      expect(response.status).toBe(200);
+      expect(upstream.requests).toHaveLength(2);
+    } finally {
+      await adapter.stop();
+      upstream.close();
+    }
+  });
+
+  test("relays a request too large for any quota window at once", async () => {
+    const upstream = await fakeUpstream(() => quotaRefusal(true));
+    const adapter = await startAdapter(upstream.url, GATEWAY_TOOLS);
+    try {
+      const response = await ask(adapter.port);
+      expect(response.status).toBe(429);
+      expect(upstream.requests).toHaveLength(1);
+      expect(
+        ((await response.json()) as { error: { code: string } }).error.code,
+      ).toBe("archestra_quota_exceeded");
+    } finally {
+      await adapter.stop();
+      upstream.close();
+    }
+  });
+
+  test("relays the refusal once its retry budget is spent", async () => {
+    const upstream = await fakeUpstream(() => quotaRefusal());
+    const adapter = await startAdapter(upstream.url, GATEWAY_TOOLS, {
+      ARCHESTRA_GROK_LLM_RETRY_BUDGET_SECONDS: "0.5",
+    });
+    try {
+      const response = await ask(adapter.port);
+      expect(response.status).toBe(429);
+      expect(response.headers.get("retry-after")).toBe("1");
+      expect(upstream.requests).toHaveLength(1);
     } finally {
       await adapter.stop();
       upstream.close();
@@ -1012,6 +1138,7 @@ async function fakeUpstream(
 async function startAdapter(
   upstreamUrl: string,
   tools: Record<string, unknown>[] | undefined,
+  env: Record<string, string> = {},
 ) {
   const root = await mkdtemp(path.join(tmpdir(), "archestra-grok-"));
   const catalog = path.join(root, "grok-gateway-tools.json");
@@ -1040,6 +1167,7 @@ async function startAdapter(
         ARCHESTRA_GROK_UPSTREAM_URL: upstreamUrl,
         ARCHESTRA_GROK_LLM_PORT_FILE: portFile,
         ARCHESTRA_GROK_GATEWAY_CATALOG: catalog,
+        ...env,
       },
       stdio: ["ignore", "ignore", "inherit"],
     },
@@ -1200,45 +1328,46 @@ describe("Grok Build turn hooks", () => {
       answer: "The model refused to complete the turn.\n",
       failure: "grok_turn_failed",
     },
-  ])("settles a delegated terminal turn on $event $payload", async ({
-    event,
-    payload,
-    answer,
-    failure,
-  }) => {
-    const root = await mkdtemp(path.join(tmpdir(), "archestra-grok-"));
-    try {
-      const runtime = await sessionWithAnswer(root, "s-1");
-      await runHook(root, event, { sessionId: "s-1", ...payload });
+  ])(
+    "settles a delegated terminal turn on $event $payload",
+    async ({ event, payload, answer, failure }) => {
+      const root = await mkdtemp(path.join(tmpdir(), "archestra-grok-"));
+      try {
+        const runtime = await sessionWithAnswer(root, "s-1");
+        await runHook(root, event, { sessionId: "s-1", ...payload });
 
-      expect(
-        await readFile(path.join(runtime, "final-answer.txt"), "utf8"),
-      ).toBe(answer);
-      await expect(
-        stat(path.join(runtime, "turn-complete")),
-      ).resolves.toBeTruthy();
-      const transcript = JSON.parse(
-        await readFile(path.join(runtime, "readable-transcript.json"), "utf8"),
-      );
-      expect(transcript.entries.at(-1).text).toBe("The tests pass.");
-      if (failure) {
         expect(
-          JSON.parse(
-            await readFile(path.join(runtime, "turn.failure"), "utf8"),
-          ),
-        ).toMatchObject({ version: 1, code: failure });
+          await readFile(path.join(runtime, "final-answer.txt"), "utf8"),
+        ).toBe(answer);
         await expect(
-          stat(path.join(runtime, "turn-complete.failed")),
+          stat(path.join(runtime, "turn-complete")),
         ).resolves.toBeTruthy();
-      } else {
-        await expect(
-          stat(path.join(runtime, "turn-complete.failed")),
-        ).rejects.toThrow();
+        const transcript = JSON.parse(
+          await readFile(
+            path.join(runtime, "readable-transcript.json"),
+            "utf8",
+          ),
+        );
+        expect(transcript.entries.at(-1).text).toBe("The tests pass.");
+        if (failure) {
+          expect(
+            JSON.parse(
+              await readFile(path.join(runtime, "turn.failure"), "utf8"),
+            ),
+          ).toMatchObject({ version: 1, code: failure });
+          await expect(
+            stat(path.join(runtime, "turn-complete.failed")),
+          ).resolves.toBeTruthy();
+        } else {
+          await expect(
+            stat(path.join(runtime, "turn-complete.failed")),
+          ).rejects.toThrow();
+        }
+      } finally {
+        await rm(root, { recursive: true, force: true });
       }
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
+    },
+  );
 
   test("publishes a placeholder answer when a delegated turn ends without a closing message", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "archestra-grok-"));
@@ -1376,31 +1505,30 @@ describe("Grok Build turn hooks", () => {
       plain: "1",
       reason: "end_turn",
     },
-  ])("leaves the turn alone for $name", async ({
-    sessionId,
-    plain,
-    reason,
-  }) => {
-    const root = await mkdtemp(path.join(tmpdir(), "archestra-grok-"));
-    try {
-      const runtime = await sessionWithAnswer(root, "s-1");
-      await runHook(
-        root,
-        "Stop",
-        { sessionId, reason },
-        { ARCHESTRA_AGENT_RUNTIME_PLAIN: plain },
-      );
-      for (const file of [
-        "turn-complete",
-        "final-answer.txt",
-        "readable-transcript.json",
-      ]) {
-        await expect(stat(path.join(runtime, file))).rejects.toThrow();
+  ])(
+    "leaves the turn alone for $name",
+    async ({ sessionId, plain, reason }) => {
+      const root = await mkdtemp(path.join(tmpdir(), "archestra-grok-"));
+      try {
+        const runtime = await sessionWithAnswer(root, "s-1");
+        await runHook(
+          root,
+          "Stop",
+          { sessionId, reason },
+          { ARCHESTRA_AGENT_RUNTIME_PLAIN: plain },
+        );
+        for (const file of [
+          "turn-complete",
+          "final-answer.txt",
+          "readable-transcript.json",
+        ]) {
+          await expect(stat(path.join(runtime, file))).rejects.toThrow();
+        }
+      } finally {
+        await rm(root, { recursive: true, force: true });
       }
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
+    },
+  );
 });
 
 describe("Grok Build readable transcript", () => {

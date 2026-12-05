@@ -21,7 +21,6 @@ import {
   publishOpenAppaPolicyChange,
 } from "./openappa-policy-change";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle fixture
 const server = useMswServer();
 const baseSha = "a".repeat(40);
 const fileSha = "b".repeat(40);

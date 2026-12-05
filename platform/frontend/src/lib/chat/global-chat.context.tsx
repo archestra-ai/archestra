@@ -375,13 +375,16 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   // Cleanup on unmount
   useEffect(() => {
+    // Both maps live for the provider's lifetime; the refs are never reassigned.
+    const cleanupTimers = cleanupTimersRef.current;
+    const titleAnimationTimers = titleAnimationTimersRef.current;
     return () => {
       // Clear all timers
-      for (const timer of cleanupTimersRef.current.values()) {
+      for (const timer of cleanupTimers.values()) {
         clearTimeout(timer);
       }
 
-      for (const timer of titleAnimationTimersRef.current.values()) {
+      for (const timer of titleAnimationTimers.values()) {
         clearTimeout(timer);
       }
     };

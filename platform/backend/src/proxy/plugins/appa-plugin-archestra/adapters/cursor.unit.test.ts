@@ -5,18 +5,17 @@ const adapter = new AppaCursorAdapter();
 const cursorHeaders = { "user-agent": "Cursor/2.3" };
 
 describe("Cursor client match", () => {
-  test.each([
-    "Cursor/1.0",
-    "Cursor/2.3",
-    "cursor/3.9",
-  ])("matches Cursor's User-Agent %s", (userAgent) => {
-    expect(
-      adapter.matches({
-        headers: { "user-agent": userAgent },
-        requestBody: {},
-      }),
-    ).toBe(true);
-  });
+  test.each(["Cursor/1.0", "Cursor/2.3", "cursor/3.9"])(
+    "matches Cursor's User-Agent %s",
+    (userAgent) => {
+      expect(
+        adapter.matches({
+          headers: { "user-agent": userAgent },
+          requestBody: {},
+        }),
+      ).toBe(true);
+    },
+  );
 
   test.each([
     { "user-agent": "OpenAI/Python 1.0" },

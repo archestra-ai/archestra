@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 import { actorFromUserId } from "@/auth/service-account-user-id";
+import ProjectModel from "@/models/project";
+import ProjectAccessModel from "@/models/project-access";
+import ResourcePermissionAccessModel from "@/models/resource-permission-access";
 import ServiceAccountModel from "@/models/service-account";
 import { ResourcePermissions } from "@/services/resource-permissions";
 
@@ -10,6 +13,28 @@ type RunActor = {
   actorId: string;
 };
 type RunViewer = { organizationId: string; userId: string };
+
+/**
+ * Whether a viewer who does not own a run may read its output, as GET
+ * /api/agent-runs/:taskId decides: the run is shared with them, or they may
+ * read the sessions of the run's project. Terminal access
+ * (`mayAttachAgentRun`) also opens it; callers check that separately.
+ */
+export async function mayReadAgentRunOutput(
+  run: { taskId: string; projectId: string | null },
+  viewer: RunViewer,
+): Promise<boolean> {
+  const explicitlyShared = await ResourcePermissionAccessModel.canRead({
+    organizationId: viewer.organizationId,
+    userId: viewer.userId,
+    resource: "agentRun",
+    scope: run.taskId,
+  });
+  if (explicitlyShared) return true;
+  return run.projectId
+    ? mayReadProjectSession({ ...viewer, projectId: run.projectId })
+    : false;
+}
 
 /** Terminal access lends the actor's credentials, not just its output. */
 export function mayAttachAgentRun(
@@ -65,5 +90,31 @@ async function mayManageAccount(
     resource: "serviceAccount",
     scope: account.id,
     action: "update",
+  });
+}
+
+async function mayReadProjectSession(params: {
+  projectId: string;
+  organizationId: string;
+  userId: string;
+}): Promise<boolean> {
+  const project = await ProjectModel.findById(params.projectId);
+  if (
+    !project ||
+    !(await ProjectAccessModel.userCanAccessProject({
+      sessionAccess: true,
+      project,
+      userId: params.userId,
+      organizationId: params.organizationId,
+    }))
+  ) {
+    return false;
+  }
+  return ResourcePermissions.allows({
+    userId: params.userId,
+    organizationId: params.organizationId,
+    resource: "conversation",
+    scope: "*",
+    action: "read",
   });
 }

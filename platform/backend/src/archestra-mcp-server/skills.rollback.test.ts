@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noExplicitAny: test
+// oxlint-disable typescript/no-explicit-any -- test
 import { createHash } from "node:crypto";
 import {
   ADMIN_ROLE_NAME,
@@ -40,6 +40,7 @@ import {
   type TestAccess,
   test,
 } from "@/test";
+import { createRestrictedEnvironment } from "@/test/environments";
 import type {
   Agent,
   CreatePlugin,
@@ -181,6 +182,40 @@ describe("skill tool execution", () => {
     const environmentIds =
       await SkillEnvironmentModel.getEnvironmentIdsForSkills([skill.id]);
     expect(environmentIds.get(skill.id)).toEqual([otherEnv.id]);
+  });
+
+  test("create_skill refuses a restricted environment the caller may not assign, as the route does", async ({
+    makeAgent,
+    makeMember,
+    makeUser,
+  }) => {
+    const restricted = await createRestrictedEnvironment({
+      organizationId,
+      data: { name: "Restricted" },
+    });
+    const envAgent = await makeAgent({
+      name: "Restricted Agent",
+      organizationId,
+      environmentId: restricted.id,
+    });
+    // members hold skill:create but not skill:deploy-to-restricted
+    const member = await makeUser();
+    await makeMember(member.id, organizationId, { role: "member" });
+
+    const result = await executeArchestraTool(
+      TOOL_CREATE_SKILL_FULL_NAME,
+      { content: manifest("restricted-authored") },
+      {
+        ...context,
+        userId: member.id,
+        agent: { id: envAgent.id, name: envAgent.name },
+      },
+    );
+
+    expect(result.isError).toBe(true);
+    expect(
+      await SkillModel.findAllByName(organizationId, "restricted-authored"),
+    ).toEqual([]);
   });
 
   test("all skill tools are registered as Archestra tools", () => {

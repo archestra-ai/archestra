@@ -1,6 +1,7 @@
 import { PROJECT_INSTRUCTIONS_MAX_LENGTH } from "@archestra/shared";
 import { z } from "zod";
 import { hasAnyAgentTypeAdminPermission, userHasPermission } from "@/auth";
+import { isServiceAccountUserId } from "@/auth/service-account-user-id";
 import logger from "@/logging";
 import { AgentModel, AgentTeamModel, ScheduleTriggerModel } from "@/models";
 import {
@@ -17,8 +18,19 @@ import {
   normalizeCronExpression,
   normalizeTimezone,
 } from "@/utils/schedule-trigger";
+import {
+  mayRunWithOrganizationCredentials,
+  organizationCredentialKeys,
+} from "./agent-runtime/credentials";
 import { projectService } from "./project";
 import { findAccessibleScheduleTriggerOrThrow } from "./schedule-trigger-access";
+
+/**
+ * A scheduled run outside an Agent Runtime is a chat conversation, and a
+ * conversation belongs to a person.
+ */
+export const SERVICE_ACCOUNT_SCHEDULE_NEEDS_RUNTIME =
+  "A schedule that runs as a service account needs an agent with an Agent Runtime";
 
 /** The chat/ChatOps shortcut: a private project supplies instructions and run history. */
 export async function createScheduleTriggerWithProject(params: {
@@ -142,6 +154,8 @@ export async function createScheduleTrigger(params: {
     agentId = defaultAgent.id;
   }
 
+  await requireRuntimeForServiceAccountActor({ actorUserId: userId, agentId });
+
   const trigger = await ScheduleTriggerModel.create({
     organizationId,
     name: body.name,
@@ -204,6 +218,29 @@ export async function updateScheduleTrigger(params: {
       throw new ApiError(
         400,
         "The stored trigger actor must have access to the selected agent",
+      );
+    }
+    await requireRuntimeForServiceAccountActor({
+      actorUserId: existing.actorUserId,
+      agentId: body.agentId,
+    });
+  }
+
+  // A schedule runs as its actor, so rewriting someone else's on an Agent
+  // that holds an organization credential takes what running it takes.
+  const changesRun =
+    (body.agentId ?? existing.agentId) !== existing.agentId ||
+    (body.messageTemplate ?? existing.messageTemplate) !==
+      existing.messageTemplate;
+  if (changesRun && userId !== existing.actorUserId) {
+    const agent = await AgentModel.findById(body.agentId ?? existing.agentId);
+    if (
+      organizationCredentialKeys(agent?.runtime).length > 0 &&
+      !(await mayRunWithOrganizationCredentials({ organizationId, userId }))
+    ) {
+      throw new ApiError(
+        403,
+        "Only admins can change what another person's scheduled task runs on this Agent, because it uses an organization credential.",
       );
     }
   }
@@ -280,4 +317,15 @@ async function findMatchingScheduledProject(
     trigger.enabled === (body.enabled ?? true)
     ? trigger
     : null;
+}
+
+async function requireRuntimeForServiceAccountActor(params: {
+  actorUserId: string;
+  agentId: string;
+}): Promise<void> {
+  if (!isServiceAccountUserId(params.actorUserId)) return;
+  const agent = await AgentModel.findById(params.agentId);
+  if (!agent?.runtime) {
+    throw new ApiError(400, SERVICE_ACCOUNT_SCHEDULE_NEEDS_RUNTIME);
+  }
 }

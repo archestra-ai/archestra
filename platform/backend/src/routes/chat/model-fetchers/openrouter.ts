@@ -47,22 +47,33 @@ export async function fetchOpenrouterModels(
   extraHeaders?: Record<string, string> | null,
 ): Promise<ModelInfo[]> {
   const baseUrl = baseUrlOverride || config.llm.openrouter.baseUrl;
-  const [generationResult, embeddingResult] = await Promise.allSettled([
-    fetchModelsWithBearerAuth({
-      url: joinBaseUrl(baseUrl, "/models"),
-      apiKey,
-      errorLabel: "OpenRouter models",
-      extraHeaders: openRouterAttributionHeaders(extraHeaders),
-      schema: OpenRouterModelsResponseSchema,
-    }),
-    fetchModelsWithBearerAuth({
-      url: joinBaseUrl(baseUrl, "/embeddings/models"),
-      apiKey,
-      errorLabel: "OpenRouter embedding models",
-      extraHeaders: openRouterAttributionHeaders(extraHeaders),
-      schema: OpenRouterModelsResponseSchema,
-    }),
-  ]);
+  const [generationResult, embeddingResult, decisionResult] =
+    await Promise.allSettled([
+      fetchModelsWithBearerAuth({
+        url: joinBaseUrl(baseUrl, "/models"),
+        apiKey,
+        errorLabel: "OpenRouter models",
+        extraHeaders: openRouterAttributionHeaders(extraHeaders),
+        schema: OpenRouterModelsResponseSchema,
+      }),
+      fetchModelsWithBearerAuth({
+        url: joinBaseUrl(baseUrl, "/embeddings/models"),
+        apiKey,
+        errorLabel: "OpenRouter embedding models",
+        extraHeaders: openRouterAttributionHeaders(extraHeaders),
+        schema: OpenRouterModelsResponseSchema,
+      }),
+      // The default listing is text-output models only; decision models
+      // (Jev, Microsoft-Decision, Gemini Decision, ...) answer at
+      // /alpha/decisions and are listed by their `decisions` output modality.
+      fetchModelsWithBearerAuth({
+        url: joinBaseUrl(baseUrl, "/models?output_modalities=decisions"),
+        apiKey,
+        errorLabel: "OpenRouter decision models",
+        extraHeaders: openRouterAttributionHeaders(extraHeaders),
+        schema: OpenRouterModelsResponseSchema,
+      }),
+    ]);
 
   if (generationResult.status === "rejected") {
     throw generationResult.reason;
@@ -89,6 +100,26 @@ export async function fetchOpenrouterModels(
             : String(embeddingResult.reason),
       },
       "Failed to fetch OpenRouter embedding models, continuing with generation models",
+    );
+  }
+
+  if (decisionResult.status === "fulfilled") {
+    for (const model of decisionResult.value.data) {
+      const info = toModelInfo(model);
+      modelsById.set(model.id, {
+        ...info,
+        capabilities: { ...info.capabilities, authoritative: true },
+      });
+    }
+  } else {
+    logger.warn(
+      {
+        errorMessage:
+          decisionResult.reason instanceof Error
+            ? decisionResult.reason.message
+            : String(decisionResult.reason),
+      },
+      "Failed to fetch OpenRouter decision models, continuing without them",
     );
   }
 

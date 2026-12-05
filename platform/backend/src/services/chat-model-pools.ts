@@ -5,7 +5,12 @@ import {
 import { isAnthropicKeylessAuthEnabled } from "@/clients/anthropic-keyless-auth";
 import { isAzureOpenAiEntraIdEnabled } from "@/clients/azure-openai-credentials";
 import config from "@/config";
-import { LlmProviderApiKeyModel, ModelModel, ModelPoolModel } from "@/models";
+import {
+  AgentModel,
+  LlmProviderApiKeyModel,
+  ModelModel,
+  ModelPoolModel,
+} from "@/models";
 import AutoRouterModel from "@/models/auto-router";
 import { ApiError, type ModelPool } from "@/types";
 
@@ -68,6 +73,32 @@ export async function resolveAgentModelPool(params: {
   modelPoolId: string;
 }): Promise<{ modelPoolId: string; chatApiKeyId: string; modelId: string }> {
   return resolveModelPoolSelection(params, true);
+}
+
+/**
+ * Re-anchor a conversation's pool for the acting caller before a call on it:
+ * pool membership and key access can change between turns. Only the
+ * conversation agent's own configured pool inherits the agent's shared-key
+ * access; another pool needs the caller's own grant.
+ */
+export async function resolveConversationModelPool(params: {
+  organizationId: string;
+  userId: string;
+  agentId: string | null;
+  modelPoolId: string;
+}): Promise<{ modelPoolId: string; chatApiKeyId: string; modelId: string }> {
+  const agent = params.agentId
+    ? await AgentModel.findLlmSelectionFieldsById(params.agentId)
+    : null;
+  return (
+    params.modelPoolId === agent?.modelPoolId
+      ? resolveAgentModelPool
+      : resolveChatModelPool
+  )({
+    organizationId: params.organizationId,
+    userId: params.userId,
+    modelPoolId: params.modelPoolId,
+  });
 }
 
 async function resolveModelPoolSelection(

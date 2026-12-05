@@ -76,9 +76,8 @@ vi.mock("@/config", async (importOriginal) => {
 
 // Import after mock setup (dynamic import needed because of the mock)
 const { default: config } = await import("@/config");
-const { auth, handleAfterHook, handleBeforeHook } = await import(
-  "./better-auth"
-);
+const { auth, handleAfterHook, handleBeforeHook } =
+  await import("./better-auth");
 
 /**
  * Creates a mock JWT idToken with the given claims.
@@ -1217,7 +1216,7 @@ describe("handleBeforeHook", () => {
       }
     });
 
-    test("leaves unauthenticated and unknown-role calls for better-auth", async ({
+    test("leaves unauthenticated calls for better-auth and refuses a role it cannot resolve", async ({
       makeOrganization,
       makeUser,
       makeMember,
@@ -1233,7 +1232,53 @@ describe("handleBeforeHook", () => {
       });
       await makeMember(restricted.id, org.id, { role: customRole.role });
       const unknownRole = updateMemberCtx(restricted, "no_such_role");
-      expect(await handleBeforeHook(unknownRole)).toBe(unknownRole);
+      await expect(handleBeforeHook(unknownRole)).rejects.toMatchObject({
+        status: "BAD_REQUEST",
+      });
+    });
+
+    test("granting better-auth's owner role takes what granting Admin takes", async ({
+      makeOrganization,
+      makeUser,
+      makeMember,
+      makeCustomRole,
+    }) => {
+      const org = await makeOrganization();
+      const restricted = await makeUser();
+      const customRole = await makeCustomRole(org.id, {
+        permission: restrictedAdminPermission,
+      });
+      await makeMember(restricted.id, org.id, { role: customRole.role });
+
+      // better-auth accepts the name itself, and it resolves to Admin.
+      await expect(
+        handleBeforeHook(updateMemberCtx(restricted, OWNER_ROLE_NAME)),
+      ).rejects.toMatchObject({
+        body: {
+          message: expect.stringMatching(/log:admin.*auditLog:admin/),
+        },
+      });
+      await expect(
+        handleBeforeHook(
+          createMockContext({
+            path: "/organization/invite-member",
+            method: "POST",
+            body: { email: "new-owner@example.com", role: OWNER_ROLE_NAME },
+            context: {
+              session: { user: restricted, session: { id: "session-id" } },
+            },
+          }),
+        ),
+      ).rejects.toMatchObject({
+        body: {
+          message: expect.stringMatching(/log:admin.*auditLog:admin/),
+        },
+      });
+
+      const admin = await makeUser();
+      await makeMember(admin.id, org.id, { role: ADMIN_ROLE_NAME });
+      const allowed = updateMemberCtx(admin, OWNER_ROLE_NAME);
+      expect(await handleBeforeHook(allowed)).toBe(allowed);
     });
 
     test("measures a fixed role by its permissions, for a caller composed of fixed roles", async ({
@@ -1276,7 +1321,7 @@ describe("handleBeforeHook", () => {
       await expect(assignment).rejects.toMatchObject({
         body: {
           message: expect.stringContaining(
-            "log:admin, guardrailsLog:admin, clientConnection:admin, auditLog:admin",
+            "log:admin, guardrailsLog:admin, auditLog:admin",
           ),
         },
       });
@@ -4071,11 +4116,11 @@ describe("auth event audit logging", () => {
     // Typed loosely on purpose — the fixture types are not exported and we
     // only need their runtime contracts here.
     async function captureIp(
-      // biome-ignore lint/suspicious/noExplicitAny: test helper uses fixture functions inferred at call site
+      // oxlint-disable-next-line typescript/no-explicit-any -- test helper uses fixture functions inferred at call site
       makeUser: any,
-      // biome-ignore lint/suspicious/noExplicitAny: test helper uses fixture functions inferred at call site
+      // oxlint-disable-next-line typescript/no-explicit-any -- test helper uses fixture functions inferred at call site
       makeOrganization: any,
-      // biome-ignore lint/suspicious/noExplicitAny: test helper uses fixture functions inferred at call site
+      // oxlint-disable-next-line typescript/no-explicit-any -- test helper uses fixture functions inferred at call site
       makeMember: any,
       headers: Record<string, string>,
     ): Promise<string | null | undefined> {
@@ -5221,9 +5266,8 @@ describe("SSO account linking onto existing password users", () => {
     const admin = await makeUser();
     await makeMember(admin.id, org.id, { role: "admin" });
     // What SCIM provisioning creates: a user and member, no account row.
-    const { createPendingSignupMember } = await import(
-      "@/services/pending-signup-member"
-    );
+    const { createPendingSignupMember } =
+      await import("@/services/pending-signup-member");
     const { userId } = await createPendingSignupMember({
       organizationId: org.id,
       email: "provisioned-before-sign-in@example.com",

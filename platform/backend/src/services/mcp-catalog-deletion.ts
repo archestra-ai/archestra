@@ -1,0 +1,115 @@
+/**
+ * Deleting a private MCP registry entry, for the delete routes and the
+ * built-in tool alike. A delete cascades to every install of the entry and
+ * its stored credentials, so it needs a delete grant on the entry. Callers
+ * broadcast the change this returns.
+ */
+import { isBuiltInCatalogId } from "@archestra/shared";
+import { isMcpInstallationAdmin } from "@/auth/mcp-catalog-permissions";
+import { InternalMcpCatalogModel } from "@/models";
+import { openappaBatteriesService } from "@/openappa/batteries";
+import { desktopBridgeControlService } from "@/services/desktop-mcp/desktop-bridge-control";
+import { ResourcePermissions } from "@/services/resource-permissions";
+import { ApiError } from "@/types";
+
+/** The MCP servers and registry entries a delete changed, for a broadcast. */
+type McpServersChange = {
+  organizationId: string | null;
+  catalogIds: string[];
+  serverIds: string[];
+};
+
+type CatalogItem = NonNullable<
+  Awaited<ReturnType<typeof InternalMcpCatalogModel.findByName>>
+>;
+
+/** Delete an entry by id; null when the row was already gone. */
+export async function deleteMcpCatalogItem(params: {
+  id: string;
+  organizationId: string;
+  userId: string;
+}): Promise<McpServersChange | null> {
+  const { id, organizationId, userId } = params;
+  if (isBuiltInCatalogId(id)) {
+    throw new ApiError(403, "Built-in catalog items cannot be deleted");
+  }
+  const isAdmin = await isMcpInstallationAdmin({ userId, organizationId });
+  // Secret ids are enough here; the values stay sealed.
+  const catalogItem = await InternalMcpCatalogModel.findById(id, {
+    accessAction: "delete",
+    userId,
+    isAdmin,
+    organizationId,
+    expandSecrets: false,
+  });
+  if (!catalogItem) {
+    throw new ApiError(404, "Catalog item not found");
+  }
+  return applyCatalogItemDelete({ catalogItem, organizationId, userId });
+}
+
+/** Delete an entry by name; null when the row was already gone. */
+export async function deleteMcpCatalogItemByName(params: {
+  name: string;
+  organizationId: string;
+  userId: string;
+}): Promise<McpServersChange | null> {
+  const { name, organizationId, userId } = params;
+  const catalogItem = await InternalMcpCatalogModel.findByName(name, {
+    organizationId,
+  });
+  if (!catalogItem) {
+    throw new ApiError(404, `Catalog item with name "${name}" not found`);
+  }
+  if (isBuiltInCatalogId(catalogItem.id)) {
+    throw new ApiError(403, "Built-in catalog items cannot be deleted");
+  }
+  return applyCatalogItemDelete({ catalogItem, organizationId, userId });
+}
+
+// === Internal helpers ===
+
+async function applyCatalogItemDelete(params: {
+  catalogItem: Pick<CatalogItem, "id" | "organizationId" | "serverType">;
+  organizationId: string;
+  userId: string;
+}): Promise<McpServersChange | null> {
+  const { catalogItem } = params;
+  // App-backed catalogs are created and removed through the Apps lifecycle;
+  // deleting one here would orphan its app. (Mirrors the install/create guards.)
+  if (catalogItem.serverType === "app") {
+    throw new ApiError(
+      400,
+      "App-backed catalog items are managed through the Apps API and cannot be deleted here.",
+    );
+  }
+
+  // Deletion cascades to every install and secret bag: reserved for admins
+  // and a personal item's author, never conferred by a team `write` level.
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  await ResourcePermissions.require({
+    organizationId: params.organizationId,
+    userId: params.userId,
+    resource: "mcpRegistry",
+    scope: catalogItem.id,
+    action: "delete",
+  });
+  // SPDX-SnippetEnd
+
+  const affectedSources =
+    await InternalMcpCatalogModel.findDeleteCascadeSourceIds(catalogItem.id);
+  const success = await InternalMcpCatalogModel.delete(catalogItem.id);
+  if (!success) return null;
+  await desktopBridgeControlService.notifyCatalogItemChanged(catalogItem);
+  await openappaBatteriesService.recompileForCatalog(
+    catalogItem.organizationId,
+  );
+  return {
+    organizationId: catalogItem.organizationId,
+    catalogIds: affectedSources.catalogIds,
+    serverIds:
+      catalogItem.organizationId === null ? [] : affectedSources.serverIds,
+  };
+}

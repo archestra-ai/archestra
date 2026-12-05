@@ -35,8 +35,23 @@ export const LLM_USAGE_DIMENSIONS = [
   "credentialId",
   "provider",
   "model",
+  "source",
+  "reasoningEffort",
 ] as const;
 export type LlmUsageDimension = (typeof LLM_USAGE_DIMENSIONS)[number];
+
+/**
+ * What agent usage groups by. `agent` is an agent built in the app or a
+ * connected client such as Claude Code; `kind` tells the two apart.
+ */
+export const AGENT_USAGE_DIMENSIONS = [
+  "day",
+  "agent",
+  "kind",
+  "source",
+  "userId",
+] as const;
+export type AgentUsageDimension = (typeof AGENT_USAGE_DIMENSIONS)[number];
 
 // ===== Rows =====
 
@@ -178,7 +193,22 @@ export const LlmUsageRowSchema = z.object({
     .describe(
       "Billed model. A request that billed several models counts its tokens and spend under each one, and its request under the model it asked for. Present when grouped by model.",
     ),
+  source: z
+    .string()
+    .nullable()
+    .optional()
+    .describe(
+      "What sent the requests, e.g. chat, api, chatops:slack or schedule-trigger. Null for requests recorded before the source was kept. Present when grouped by source.",
+    ),
+  reasoningEffort: z
+    .string()
+    .nullable()
+    .optional()
+    .describe(
+      "Reasoning effort the requests asked for, as the provider names it (e.g. low, high, xhigh, max), after routing and overrides. `default` when the request set none and the provider's default applied. Null when not recorded: requests from before it was kept. Present when grouped by reasoningEffort.",
+    ),
   requests: z.number(),
+  failedRequests: z.number().describe("Requests whose response was an error."),
   inputTokens: z.number(),
   outputTokens: z.number(),
   cacheReadTokens: z.number(),
@@ -194,6 +224,7 @@ export const LlmUsageRowSchema = z.object({
 
 export const LlmUsageTotalsSchema = LlmUsageRowSchema.pick({
   requests: true,
+  failedRequests: true,
   inputTokens: true,
   outputTokens: true,
   cacheReadTokens: true,
@@ -230,3 +261,65 @@ export type AppUsageResponse = z.infer<typeof AppUsageResponseSchema>;
 export type SkillUsageRow = z.infer<typeof SkillUsageRowSchema>;
 export type SkillUsageResponse = z.infer<typeof SkillUsageResponseSchema>;
 export type LlmUsageResponse = z.infer<typeof LlmUsageResponseSchema>;
+
+// ===== Agent usage =====
+
+export const AgentUsageKindSchema = z.enum(["agent", "client"]);
+export type AgentUsageKind = z.infer<typeof AgentUsageKindSchema>;
+
+const AgentUsageNumbers = {
+  requests: z.number().describe("LLM requests."),
+  failedRequests: z.number().describe("LLM requests the model failed."),
+  toolCalls: z.number().describe("MCP tool calls."),
+  sessions: z
+    .number()
+    .describe(
+      "Sessions started: each session counts once, where its first LLM request in the range falls.",
+    ),
+  totalTokens: z.number(),
+  billedCost: z.number(),
+  subscriptionCost: z.number(),
+};
+
+export const AgentUsageRowSchema = z.object({
+  day: DayField.optional(),
+  kind: AgentUsageKindSchema.optional().describe(
+    "`agent` for an agent built in the app, `client` for a connected client. Present when grouped by kind or agent.",
+  ),
+  agentKey: z
+    .string()
+    .optional()
+    .describe(
+      "Stable key of the agent or client. Present when grouped by agent.",
+    ),
+  agentName: z.string().optional(),
+  agentId: z
+    .string()
+    .nullable()
+    .optional()
+    .describe("The agent's id; null for a connected client."),
+  clientId: z
+    .string()
+    .nullable()
+    .optional()
+    .describe(
+      "The connected client's id when it is a known one; null otherwise.",
+    ),
+  source: z
+    .string()
+    .nullable()
+    .optional()
+    .describe(
+      "What started the request or call: chat, a messaging channel, a schedule, the API and so on. For a connected client, the door it came through: `llm_proxy` or `mcp_gateway`.",
+    ),
+  userId: z.string().nullable().optional(),
+  userName: z.string().nullable().optional(),
+  ...AgentUsageNumbers,
+});
+export type AgentUsageRow = z.infer<typeof AgentUsageRowSchema>;
+
+export const AgentUsageResponseSchema = z.object({
+  data: z.array(AgentUsageRowSchema),
+  totals: z.object(AgentUsageNumbers),
+});
+export type AgentUsageResponse = z.infer<typeof AgentUsageResponseSchema>;

@@ -15,10 +15,8 @@
 import { sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import config from "@/config";
-import {
-  _resetContentKeys,
-  // biome-ignore lint/style/noRestrictedImports: dual-licensed code under test
-} from "@/content-encryption/index.ee";
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed code under test
+import { _resetContentKeys } from "@/content-encryption/index.ee";
 import db from "@/database";
 import {
   AgentModel,
@@ -42,7 +40,7 @@ const mockSetRequestHandler = vi.fn();
 const mockSetNotificationHandler = vi.fn();
 
 vi.mock("@modelcontextprotocol/sdk/client/index.js", () => ({
-  // biome-ignore lint/suspicious/noExplicitAny: test..
+  // oxlint-disable-next-line typescript/no-explicit-any -- test..
   Client: vi.fn(function (this: any) {
     this.connect = mockConnect;
     this.callTool = mockCallTool;

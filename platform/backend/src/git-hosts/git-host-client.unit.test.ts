@@ -1,9 +1,12 @@
 import { HttpResponse, http } from "msw";
 import { describe, expect, test } from "vitest";
 import { useMswServer } from "@/test/msw";
-import { GitHostClient, gitReadFailureCode } from "./git-host-client";
+import {
+  GitHostClient,
+  GitHostError,
+  gitReadFailureCode,
+} from "./git-host-client";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle fixture, not a React hook
 const server = useMswServer();
 const client = new GitHostClient(
   {
@@ -58,30 +61,32 @@ describe("GitHub installation repository listing", () => {
     expect(pages).toEqual([1, 2, 3]);
   });
 
-  test.each([
-    157, 257,
-  ])("finds repository %i beyond the first page with case-insensitive search", async (number) => {
-    serveRepositories(257);
+  test.each([157, 257])(
+    "finds repository %i beyond the first page with case-insensitive search",
+    async (number) => {
+      serveRepositories(257);
 
-    expect(await client.listRepositories(`REPOSITORY-${number}`)).toEqual([
-      {
-        path: `example/repository-${number}`,
-        private: true,
-        defaultBranch: "main",
-      },
-    ]);
-  });
+      expect(await client.listRepositories(`REPOSITORY-${number}`)).toEqual([
+        {
+          path: `example/repository-${number}`,
+          private: true,
+          defaultBranch: "main",
+        },
+      ]);
+    },
+  );
 
-  test.each([
-    0, 99, 100, 200,
-  ])("terminates listing %i repositories, including an exact page boundary", async (count) => {
-    const { pages } = serveRepositories(count);
+  test.each([0, 99, 100, 200])(
+    "terminates listing %i repositories, including an exact page boundary",
+    async (count) => {
+      const { pages } = serveRepositories(count);
 
-    expect(await client.listRepositories()).toHaveLength(count);
-    expect(pages).toEqual(
-      Array.from({ length: Math.floor(count / 100) + 1 }, (_, i) => i + 1),
-    );
-  });
+      expect(await client.listRepositories()).toHaveLength(count);
+      expect(pages).toEqual(
+        Array.from({ length: Math.floor(count / 100) + 1 }, (_, i) => i + 1),
+      );
+    },
+  );
 
   test("reports a later-page failure instead of presenting a partial list", async () => {
     const { repositories } = serveRepositories(100);
@@ -163,6 +168,32 @@ describe("host failures", () => {
     );
     expect(gitReadFailureCode(missing)).toBeNull();
     expect(gitReadFailureCode(new Error("anything else"))).toBeNull();
+  });
+
+  test("a success that is not JSON is the host's failure, not a crash", async () => {
+    const gitlab = new GitHostClient(
+      {
+        provider: "gitlab",
+        apiUrl: "https://gitlab.example.com/api/v4",
+        webUrl: "https://gitlab.example.com",
+      },
+      "token",
+    );
+    for (const body of ["", "<html>Sign in</html>"]) {
+      server.use(
+        http.get("https://gitlab.example.com/api/v4/groups", () =>
+          HttpResponse.text(body, { status: 200 }),
+        ),
+      );
+
+      const failure = await gitlab
+        .gitlabNamespaces()
+        .catch((error: Error) => error);
+
+      expect(failure).toBeInstanceOf(GitHostError);
+      expect((failure as GitHostError).status).toBe(502);
+      expect((failure as GitHostError).message).toContain("gitlab.example.com");
+    }
   });
 
   test("a refused read still names the credential", async () => {

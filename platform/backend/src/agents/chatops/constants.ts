@@ -189,3 +189,14 @@ export const CHATOPS_ATTACHMENT_LIMITS = {
    */
   MAX_CONVERTIBLE_IMAGE_SIZE: 20 * 1024 * 1024,
 } as const;
+
+/**
+ * How long a message that superseded the same sender's earlier message in the
+ * thread waits for more of the burst before it calls the model. A newer message
+ * ends the wait early, so a burst of N messages makes one model call for the
+ * last one. A message with nothing to supersede starts at once.
+ */
+export const CHATOPS_FOLLOW_UP_DEBOUNCE_MS = 1500;
+
+/** Longest a follow-up waits for the turns it cancelled to finish tearing down. */
+export const CHATOPS_SUPERSEDED_RUN_SETTLE_TIMEOUT_MS = 5000;

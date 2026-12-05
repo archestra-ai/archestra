@@ -387,6 +387,7 @@ interface AgentSubscriptionCredential {
   name: string;
   userId?: string | null;
   subscriptionKind?: SubscriptionCredentialKind | null;
+  isGithubAppKey?: boolean;
 }
 
 /**
@@ -410,6 +411,11 @@ export function getAgentSubscriptionConnection(params: {
   const pinnedCredential = credentials.find(
     (credential) => credential.id === agent?.llmApiKeyId,
   );
+  // An organization GitHub App key is shared: the send path uses it as-is,
+  // so nobody has to connect a personal Copilot account first.
+  if (pinnedCredential?.isGithubAppKey) {
+    return { requiresConnection: false, isConnected: undefined };
+  }
   // Which subscription the pinned credential encodes, from the server-derived
   // metadata (populated for included agent keys too).
   const pinnedSubscriptionKind = pinnedCredential
@@ -417,7 +423,7 @@ export function getAgentSubscriptionConnection(params: {
     : null;
   const requiresConnection = Boolean(
     agent?.llmProviderRequiresPerUserCredential ||
-      pinnedSubscriptionKind != null,
+    pinnedSubscriptionKind != null,
   );
   if (!requiresConnection) {
     return { requiresConnection: false, isConnected: undefined };
@@ -431,14 +437,14 @@ export function getAgentSubscriptionConnection(params: {
   // key of the provider, because every key of that provider is per-user.
   const isConnected = Boolean(
     userId &&
-      credentials.some(
-        (credential) =>
-          credential.userId === userId &&
-          (pinnedSubscriptionKind != null
-            ? subscriptionKindFromKeyMetadata(credential) ===
-              pinnedSubscriptionKind
-            : credential.provider === provider),
-      ),
+    credentials.some(
+      (credential) =>
+        credential.userId === userId &&
+        (pinnedSubscriptionKind != null
+          ? subscriptionKindFromKeyMetadata(credential) ===
+            pinnedSubscriptionKind
+          : credential.provider === provider),
+    ),
   );
   return { requiresConnection, isConnected };
 }

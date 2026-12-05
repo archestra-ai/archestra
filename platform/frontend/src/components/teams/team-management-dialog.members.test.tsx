@@ -104,7 +104,7 @@ beforeEach(() => {
     isSearching: false,
     onSearchQueryChange: vi.fn(),
     emptyMessage: "",
-    // biome-ignore lint/suspicious/noExplicitAny: partial hook result stub
+    // oxlint-disable-next-line typescript/no-explicit-any -- partial hook result stub
   } as any);
   useTeamsMock.mockReturnValue({ data: [] });
   serveMembers([
@@ -117,19 +117,19 @@ beforeEach(() => {
   ]);
   vi.mocked(archestraApiSdk.updateTeam).mockResolvedValue({
     data: team,
-    // biome-ignore lint/suspicious/noExplicitAny: partial sdk result stub
+    // oxlint-disable-next-line typescript/no-explicit-any -- partial sdk result stub
   } as any);
   vi.mocked(archestraApiSdk.updateTeamMember).mockResolvedValue({
     data: {},
-    // biome-ignore lint/suspicious/noExplicitAny: partial sdk result stub
+    // oxlint-disable-next-line typescript/no-explicit-any -- partial sdk result stub
   } as any);
   vi.mocked(archestraApiSdk.addTeamMember).mockResolvedValue({
     data: {},
-    // biome-ignore lint/suspicious/noExplicitAny: partial sdk result stub
+    // oxlint-disable-next-line typescript/no-explicit-any -- partial sdk result stub
   } as any);
   vi.mocked(archestraApiSdk.removeTeamMember).mockResolvedValue({
     data: {},
-    // biome-ignore lint/suspicious/noExplicitAny: partial sdk result stub
+    // oxlint-disable-next-line typescript/no-explicit-any -- partial sdk result stub
   } as any);
 });
 
@@ -181,7 +181,7 @@ function serveMembers(
         },
       },
     };
-    // biome-ignore lint/suspicious/noExplicitAny: partial sdk result stub
+    // oxlint-disable-next-line typescript/no-explicit-any -- partial sdk result stub
   }) as any);
 }
 
@@ -409,7 +409,7 @@ describe("TeamManagementDialog members of a large team", () => {
       isSearching: false,
       onSearchQueryChange: vi.fn(),
       emptyMessage: "",
-      // biome-ignore lint/suspicious/noExplicitAny: partial hook result stub
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial hook result stub
     } as any);
     const user = await setupUserEvent();
     renderDialog();
@@ -440,7 +440,7 @@ describe("TeamManagementDialog members of a large team", () => {
       isSearching: false,
       onSearchQueryChange: vi.fn(),
       emptyMessage: "",
-      // biome-ignore lint/suspicious/noExplicitAny: partial hook result stub
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial hook result stub
     } as any);
     const user = await setupUserEvent();
     renderDialog();

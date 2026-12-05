@@ -3,14 +3,13 @@
 
 import { type PredefinedRoleName, roleDescriptions } from "@archestra/shared";
 import { Copy, Download, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   useSetSettingsAction,
   useSetSettingsPageHeader,
 } from "@/app/settings/layout";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
+import Link from "@/components/link";
 import { PageBackLink } from "@/components/page-back-link";
 import { QueryLoadError } from "@/components/query-load-error";
 import { RoleTypeIcon } from "@/components/role-type-icon";
@@ -34,6 +33,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import { useRouter } from "@/lib/navigation";
 import { useDeleteRole, useRole } from "@/lib/role.query";
 import { PermissionList } from "./permission-list.ee";
 import { downloadRoleAsJson } from "./role-export";
@@ -73,6 +73,9 @@ export function RoleDetailPage({ roleId }: { roleId: string }) {
       backLink: (
         <PageBackLink href="/settings/roles">Back to roles</PageBackLink>
       ),
+      breadcrumb: role
+        ? [{ label: <span className="capitalize">{role.name}</span> }]
+        : undefined,
     });
     return () => setPageHeader(null);
   }, [setPageHeader, role]);

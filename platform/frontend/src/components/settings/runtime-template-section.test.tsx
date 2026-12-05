@@ -37,7 +37,7 @@ vi.mock("sonner");
 // The list's Permissions button reads the URL for its deep link, and a link
 // can name the runtime whose editor opens on load.
 const navigation = vi.hoisted(() => ({ search: "", replace: vi.fn() }));
-vi.mock("next/navigation", () => ({
+vi.mock("@/lib/navigation", () => ({
   usePathname: () => "/settings/agents/runtimes",
   useRouter: () => ({ replace: navigation.replace, push: vi.fn() }),
   useSearchParams: () => new URLSearchParams(navigation.search),
@@ -1047,31 +1047,35 @@ describe("the accounts a custom runtime gives its agents", () => {
   it.for([
     { command: ["archestra-claude-code"] },
     { command: ["my-agent"] },
-  ] as const)("show a runtime saved with no account as both, and leave it so on an unrelated save ($command)", async ({
-    command,
-  }) => {
-    settings.templates = [
-      customTemplate({ command: [...command], inferenceProtocol: "anthropic" }),
-    ];
-    mount();
-    const user = userEvent.setup();
-    const dialog = await openRuntimeSettings(user);
-    expect(subscriptionCard(dialog)).toBeChecked();
-    expect(companyCard(dialog)).toBeChecked();
-    expect(within(dialog).getByText(BOTH)).toBeVisible();
-    await user.click(within(dialog).getByRole("button", { name: "General" }));
-    await user.type(
-      within(dialog).getByRole("textbox", { name: "Description" }),
-      "Reviews",
-    );
-    await save(user, dialog);
-    await waitFor(() =>
-      expect(settings.templates[0].description).toBe("Reviews"),
-    );
-    expect(settings.templates[0].runtime).not.toHaveProperty("claudeCode");
-    expect(settings.templates[0].runtime).not.toHaveProperty("accountLock");
-    expect(settings.templates[0]).not.toHaveProperty("accounts");
-  });
+  ] as const)(
+    "show a runtime saved with no account as both, and leave it so on an unrelated save ($command)",
+    async ({ command }) => {
+      settings.templates = [
+        customTemplate({
+          command: [...command],
+          inferenceProtocol: "anthropic",
+        }),
+      ];
+      mount();
+      const user = userEvent.setup();
+      const dialog = await openRuntimeSettings(user);
+      expect(subscriptionCard(dialog)).toBeChecked();
+      expect(companyCard(dialog)).toBeChecked();
+      expect(within(dialog).getByText(BOTH)).toBeVisible();
+      await user.click(within(dialog).getByRole("button", { name: "General" }));
+      await user.type(
+        within(dialog).getByRole("textbox", { name: "Description" }),
+        "Reviews",
+      );
+      await save(user, dialog);
+      await waitFor(() =>
+        expect(settings.templates[0].description).toBe("Reviews"),
+      );
+      expect(settings.templates[0].runtime).not.toHaveProperty("claudeCode");
+      expect(settings.templates[0].runtime).not.toHaveProperty("accountLock");
+      expect(settings.templates[0]).not.toHaveProperty("accounts");
+    },
+  );
 
   it("write no kind once both are selected again, and leave the runtime's Claude account as it was", async () => {
     settings.templates = [
@@ -1147,29 +1151,31 @@ describe("the accounts a custom runtime gives its agents", () => {
       untick: subscriptionCard,
       meaning: "Locked to an API key",
     },
-  ])("save $keep for a custom image once the other card is unticked", async ({
-    keep,
-    untick,
-    meaning,
-  }) => {
-    settings.templates = [
-      customTemplate({ command: ["my-agent"], inferenceProtocol: "anthropic" }),
-    ];
-    mount();
-    const user = userEvent.setup();
-    const dialog = await openRuntimeSettings(user);
-    await user.click(untick(dialog));
-    expect(within(dialog).getByText(meaning)).toBeVisible();
-    await save(user, dialog);
-    await waitFor(() =>
-      expect(settings.templates[0].runtime.claudeCode).toEqual({
-        authentication: keep,
-      }),
-    );
-    expect(templateAccounts()).toEqual({
-      kind: keep === "provider" ? "key" : "subscription",
-    });
-  });
+  ])(
+    "save $keep for a custom image once the other card is unticked",
+    async ({ keep, untick, meaning }) => {
+      settings.templates = [
+        customTemplate({
+          command: ["my-agent"],
+          inferenceProtocol: "anthropic",
+        }),
+      ];
+      mount();
+      const user = userEvent.setup();
+      const dialog = await openRuntimeSettings(user);
+      await user.click(untick(dialog));
+      expect(within(dialog).getByText(meaning)).toBeVisible();
+      await save(user, dialog);
+      await waitFor(() =>
+        expect(settings.templates[0].runtime.claudeCode).toEqual({
+          authentication: keep,
+        }),
+      );
+      expect(templateAccounts()).toEqual({
+        kind: keep === "provider" ? "key" : "subscription",
+      });
+    },
+  );
 
   it("cannot be saved with no account selected", async () => {
     settings.templates = [
@@ -1263,21 +1269,19 @@ describe("the accounts the built-in Claude Code runtime gives its agents", () =>
       authentication: "provider" as const,
       meaning: "Locked to an API key",
     },
-  ])("writes the kind $kind into the rule once one card is left, with the Claude account of that kind", async ({
-    untick,
-    kind,
-    authentication,
-    meaning,
-  }) => {
-    mount();
-    const user = userEvent.setup();
-    const dialog = await open(user);
-    await user.click(untick(dialog));
-    expect(within(dialog).getByText(meaning)).toBeVisible();
-    await save(user, dialog);
-    await waitFor(() => expect(stored()?.accounts).toEqual({ kind }));
-    expect(stored()?.claudeCode).toEqual({ authentication });
-  });
+  ])(
+    "writes the kind $kind into the rule once one card is left, with the Claude account of that kind",
+    async ({ untick, kind, authentication, meaning }) => {
+      mount();
+      const user = userEvent.setup();
+      const dialog = await open(user);
+      await user.click(untick(dialog));
+      expect(within(dialog).getByText(meaning)).toBeVisible();
+      await save(user, dialog);
+      await waitFor(() => expect(stored()?.accounts).toEqual({ kind }));
+      expect(stored()?.claudeCode).toEqual({ authentication });
+    },
+  );
 
   it("shows a runtime that stores a Claude account and no rule as both, and writes nothing about the accounts on an unrelated save", async () => {
     // What every save of this runtime's settings once wrote: a Claude

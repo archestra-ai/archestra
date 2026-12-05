@@ -509,28 +509,25 @@ test.each([
     detail: "not run yet",
     href: "/openappa/validation",
   },
-])("shows $name in the saved-validation result", ({
-  run,
-  extra,
-  tone,
-  detail,
-  href,
-}) => {
-  const output = {
-    structuredContent: { ...validationPublication, ...extra, run },
-  };
-  expect(getValidationSaveResult(output)).toMatchObject({
-    tone,
-    detail,
-    action: { href },
-  });
-  render(<OpenAppaValidationCompletion output={output} />);
-  expect(screen.getByText("Saved validations")).toBeInTheDocument();
-  expect(screen.getByText(`· ${detail} ·`)).toBeInTheDocument();
-  expect(
-    screen.getByRole("link", { name: "View Validations" }),
-  ).toHaveAttribute("href", href);
-});
+])(
+  "shows $name in the saved-validation result",
+  ({ run, extra, tone, detail, href }) => {
+    const output = {
+      structuredContent: { ...validationPublication, ...extra, run },
+    };
+    expect(getValidationSaveResult(output)).toMatchObject({
+      tone,
+      detail,
+      action: { href },
+    });
+    render(<OpenAppaValidationCompletion output={output} />);
+    expect(screen.getByText("Saved validations")).toBeInTheDocument();
+    expect(screen.getByText(`· ${detail} ·`)).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "View Validations" }),
+    ).toHaveAttribute("href", href);
+  },
+);
 
 test("keeps a validation pull request reviewable in the completion card", () => {
   const output = {

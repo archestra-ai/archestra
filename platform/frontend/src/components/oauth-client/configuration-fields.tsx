@@ -21,9 +21,9 @@ import {
 } from "@/components/credential-billing/model-pools-field";
 import { ProviderKeyList } from "@/components/credential-billing/provider-key-list";
 import type { LlmProviderApiKeyResponse } from "@/components/llm-provider-api-key-form";
+import { RedirectUrisField } from "@/components/oauth-client-form-fields";
 import { GatewayPicker } from "@/components/oauth-client/gateway-picker";
 import { OAuthServiceAccountField } from "@/components/oauth-client/service-account-field";
-import { RedirectUrisField } from "@/components/oauth-client-form-fields";
 import { ProviderAccessField } from "@/components/provider-access-field";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";

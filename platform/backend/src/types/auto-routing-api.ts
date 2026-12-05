@@ -144,7 +144,7 @@ export const AutoRoutingStateResponseSchema = z.object({
   decisionProviders: z.array(
     z.object({
       provider: SupportedProvidersSchema,
-      models: z.array(z.object({ id: z.string(), displayName: z.string() })),
+      /** Its decision models are the key's synced models with the `decisions` output. */
       apiKeys: z.array(AutoRoutingApiKeyRefSchema),
     }),
   ),

@@ -350,6 +350,69 @@ describe("Anthropic cost tracking", () => {
   });
 });
 
+describe("Anthropic answers without content", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  // An Anthropic-compatible server can answer 200 with an error body and no
+  // `content`. The client gets that error, not a crash of the proxy.
+  test("relays an error body as a provider error", async ({
+    makeAgent,
+    makeMember,
+    makeUser,
+  }) => {
+    vi.spyOn(anthropicAdapterFactory, "createClient").mockImplementation(
+      () =>
+        ({
+          messages: {
+            create: () =>
+              Promise.resolve({
+                type: "error",
+                error: { type: "overloaded_error", message: "Overloaded" },
+              }),
+          },
+        }) as never,
+    );
+    const app = Fastify().withTypeProvider<ZodTypeProvider>();
+    app.setValidatorCompiler(validatorCompiler);
+    app.setSerializerCompiler(serializerCompiler);
+    app.setErrorHandler(handleServerError);
+    await app.register(anthropicProxyRoutes);
+    const agent = await makeAgent({ name: "Contentless Answer Agent" });
+    const owner = await makeUser();
+    await makeMember(owner.id, agent.organizationId);
+
+    try {
+      const response = await app.inject({
+        method: "POST",
+        url: `/v1/anthropic/${agent.id}/v1/messages`,
+        headers: {
+          "content-type": "application/json",
+          authorization: "Bearer test-key",
+          "x-archestra-virtual-key": await makePassthroughCredential({
+            organizationId: agent.organizationId,
+            ownerId: owner.id,
+          }),
+          "anthropic-version": "2023-06-01",
+          "x-api-key": "test-anthropic-key",
+        },
+        payload: {
+          model: "claude-opus-4-20250514",
+          messages: [{ role: "user", content: "Hello!" }],
+          max_tokens: 1024,
+        },
+      });
+
+      expect(response.statusCode, response.body).toBe(502);
+      expect(response.body).toContain("Overloaded");
+      expect(response.body).not.toContain("Cannot read properties");
+    } finally {
+      await app.close();
+    }
+  });
+});
+
 describe("Anthropic streaming mode", () => {
   let anthropicStubOptions: {
     includeToolUse?: boolean;
@@ -448,82 +511,86 @@ describe("Anthropic streaming mode", () => {
     expect(typeof interaction.baselineCost).toBe("string");
   });
 
-  test("streaming mode interrupted still records interaction", {
-    timeout: 10000,
-  }, async ({ makeAgent, makeMember, makeUser }) => {
-    const app = Fastify().withTypeProvider<ZodTypeProvider>();
-    app.setValidatorCompiler(validatorCompiler);
-    app.setSerializerCompiler(serializerCompiler);
+  test(
+    "streaming mode interrupted still records interaction",
+    {
+      timeout: 10000,
+    },
+    async ({ makeAgent, makeMember, makeUser }) => {
+      const app = Fastify().withTypeProvider<ZodTypeProvider>();
+      app.setValidatorCompiler(validatorCompiler);
+      app.setSerializerCompiler(serializerCompiler);
 
-    // Configure stub to interrupt at chunk 3.
-    anthropicStubOptions.interruptAtChunk = 3;
+      // Configure stub to interrupt at chunk 3.
+      anthropicStubOptions.interruptAtChunk = 3;
 
-    await app.register(anthropicProxyRoutes);
+      await app.register(anthropicProxyRoutes);
 
-    await ModelModel.upsert({
-      externalId: "anthropic/claude-opus-4-20250514",
-      provider: "anthropic",
-      modelId: "claude-opus-4-20250514",
-      inputModalities: null,
-      outputModalities: null,
-      customPricePerMillionInput: "15.00",
-      customPricePerMillionOutput: "75.00",
-      lastSyncedAt: new Date(),
-    });
+      await ModelModel.upsert({
+        externalId: "anthropic/claude-opus-4-20250514",
+        provider: "anthropic",
+        modelId: "claude-opus-4-20250514",
+        inputModalities: null,
+        outputModalities: null,
+        customPricePerMillionInput: "15.00",
+        customPricePerMillionOutput: "75.00",
+        lastSyncedAt: new Date(),
+      });
 
-    const agent = await makeAgent({
-      name: "Test Interrupted Streaming Agent",
-    });
-    const owner = await makeUser();
-    await makeMember(owner.id, agent.organizationId);
-    const platformCredential = await makePassthroughCredential({
-      organizationId: agent.organizationId,
-      ownerId: owner.id,
-    });
+      const agent = await makeAgent({
+        name: "Test Interrupted Streaming Agent",
+      });
+      const owner = await makeUser();
+      await makeMember(owner.id, agent.organizationId);
+      const platformCredential = await makePassthroughCredential({
+        organizationId: agent.organizationId,
+        ownerId: owner.id,
+      });
 
-    const { InteractionModel } = await import("@/models");
+      const { InteractionModel } = await import("@/models");
 
-    const initialInteractions =
-      await InteractionModel.getAllInteractionsForProfile(agent.id);
-    const initialCount = initialInteractions.length;
+      const initialInteractions =
+        await InteractionModel.getAllInteractionsForProfile(agent.id);
+      const initialCount = initialInteractions.length;
 
-    const response = await app.inject({
-      method: "POST",
-      url: `/v1/anthropic/${agent.id}/v1/messages`,
-      headers: {
-        "content-type": "application/json",
-        authorization: "Bearer test-key",
-        "x-archestra-virtual-key": platformCredential,
-        "user-agent": "test-client",
-        "anthropic-version": "2023-06-01",
-        "x-api-key": "test-anthropic-key",
-      },
-      payload: {
-        model: "claude-opus-4-20250514",
-        messages: [{ role: "user", content: "Hello!" }],
-        max_tokens: 1024,
-        stream: true,
-      },
-    });
+      const response = await app.inject({
+        method: "POST",
+        url: `/v1/anthropic/${agent.id}/v1/messages`,
+        headers: {
+          "content-type": "application/json",
+          authorization: "Bearer test-key",
+          "x-archestra-virtual-key": platformCredential,
+          "user-agent": "test-client",
+          "anthropic-version": "2023-06-01",
+          "x-api-key": "test-anthropic-key",
+        },
+        payload: {
+          model: "claude-opus-4-20250514",
+          messages: [{ role: "user", content: "Hello!" }],
+          max_tokens: 1024,
+          stream: true,
+        },
+      });
 
-    expect(response.statusCode).toBe(200);
+      expect(response.statusCode).toBe(200);
 
-    await new Promise((resolve) => setTimeout(resolve, 200));
+      await new Promise((resolve) => setTimeout(resolve, 200));
 
-    const interactions = await InteractionModel.getAllInteractionsForProfile(
-      agent.id,
-    );
-    expect(interactions.length).toBe(initialCount + 1);
+      const interactions = await InteractionModel.getAllInteractionsForProfile(
+        agent.id,
+      );
+      expect(interactions.length).toBe(initialCount + 1);
 
-    const interaction = interactions[interactions.length - 1];
+      const interaction = interactions[interactions.length - 1];
 
-    expect(interaction.type).toBe("anthropic:messages");
-    expect(interaction.model).toBe("claude-opus-4-20250514");
-    expect(interaction.inputTokens).toBe(12);
-    expect(interaction.outputTokens).toBe(10); // Usage from message_start event
-    expect(interaction.cost).toBeTruthy();
-    expect(interaction.baselineCost).toBeTruthy();
-  });
+      expect(interaction.type).toBe("anthropic:messages");
+      expect(interaction.model).toBe("claude-opus-4-20250514");
+      expect(interaction.inputTokens).toBe(12);
+      expect(interaction.outputTokens).toBe(10); // Usage from message_start event
+      expect(interaction.cost).toBeTruthy();
+      expect(interaction.baselineCost).toBeTruthy();
+    },
+  );
 });
 
 describe("Anthropic virtual key auth", () => {
@@ -1594,7 +1661,7 @@ describe("Anthropic delta encoding (claude_metadata sessions)", () => {
     expect(child?.threadId).toBe(head?.threadId);
 
     // The read path reconstructs the full request that was originally sent.
-    expect((child?.request as { messages: unknown[] }).messages).toEqual(
+    expect((child?.request as { messages: unknown[] })?.messages).toEqual(
       secondMessages,
     );
   });
@@ -2404,61 +2471,59 @@ describe("Anthropic tool call sessions for the MCP gateway", () => {
     vi.restoreAllMocks();
   });
 
-  test.for([
-    { stream: true },
-    { stream: false },
-  ])("records the Claude Code session of an MCP tool call it hands the client (stream: $stream)", async ({
-    stream,
-  }, { makeAgent, makeMember, makeUser }) => {
-    const app = Fastify().withTypeProvider<ZodTypeProvider>();
-    app.setValidatorCompiler(validatorCompiler);
-    app.setSerializerCompiler(serializerCompiler);
-    await app.register(anthropicProxyRoutes);
+  test.for([{ stream: true }, { stream: false }])(
+    "records the Claude Code session of an MCP tool call it hands the client (stream: $stream)",
+    async ({ stream }, { makeAgent, makeMember, makeUser }) => {
+      const app = Fastify().withTypeProvider<ZodTypeProvider>();
+      app.setValidatorCompiler(validatorCompiler);
+      app.setSerializerCompiler(serializerCompiler);
+      await app.register(anthropicProxyRoutes);
 
-    const agent = await makeAgent({ name: "Tool Call Session Agent" });
-    const owner = await makeUser();
-    await makeMember(owner.id, agent.organizationId);
-    const platformCredential = await makePassthroughCredential({
-      organizationId: agent.organizationId,
-      ownerId: owner.id,
-    });
-    const send = async (call: { id: string; name: string }) => {
-      const toolUse = { ...call, input: {} };
-      anthropicStubOptions = stream
-        ? { includeToolUse: true, streamingToolUse: toolUse }
-        : { nonStreamingToolUse: toolUse };
-      const response = await app.inject({
-        method: "POST",
-        url: `/v1/anthropic/${agent.id}/v1/messages`,
-        headers: {
-          "content-type": "application/json",
-          "x-archestra-virtual-key": platformCredential,
-          "x-claude-code-session-id": "claude-session",
-          "anthropic-version": "2023-06-01",
-          "x-api-key": "test-anthropic-key",
-        },
-        payload: {
-          model: "claude-opus-4-20250514",
-          messages: [{ role: "user", content: "Who am I?" }],
-          max_tokens: 1024,
-          stream,
-        },
-      });
-      expect(response.statusCode).toBe(200);
-      expect(response.body).toContain(call.id);
-    };
-    const sessionOf = (toolCallId: string) =>
-      llmToolCallSessions.resolve({
+      const agent = await makeAgent({ name: "Tool Call Session Agent" });
+      const owner = await makeUser();
+      await makeMember(owner.id, agent.organizationId);
+      const platformCredential = await makePassthroughCredential({
         organizationId: agent.organizationId,
-        userId: owner.id,
-        toolCallId,
+        ownerId: owner.id,
       });
+      const send = async (call: { id: string; name: string }) => {
+        const toolUse = { ...call, input: {} };
+        anthropicStubOptions = stream
+          ? { includeToolUse: true, streamingToolUse: toolUse }
+          : { nonStreamingToolUse: toolUse };
+        const response = await app.inject({
+          method: "POST",
+          url: `/v1/anthropic/${agent.id}/v1/messages`,
+          headers: {
+            "content-type": "application/json",
+            "x-archestra-virtual-key": platformCredential,
+            "x-claude-code-session-id": "claude-session",
+            "anthropic-version": "2023-06-01",
+            "x-api-key": "test-anthropic-key",
+          },
+          payload: {
+            model: "claude-opus-4-20250514",
+            messages: [{ role: "user", content: "Who am I?" }],
+            max_tokens: 1024,
+            stream,
+          },
+        });
+        expect(response.statusCode).toBe(200);
+        expect(response.body).toContain(call.id);
+      };
+      const sessionOf = (toolCallId: string) =>
+        llmToolCallSessions.resolve({
+          organizationId: agent.organizationId,
+          userId: owner.id,
+          toolCallId,
+        });
 
-    await send({ id: "toolu_gateway", name: "mcp__archestra__whoami" });
-    await send({ id: "toolu_builtin", name: "get_weather" });
+      await send({ id: "toolu_gateway", name: "mcp__archestra__whoami" });
+      await send({ id: "toolu_builtin", name: "get_weather" });
 
-    expect(await sessionOf("toolu_gateway")).toBe("claude-session");
-    // A client's own tool never reaches the gateway, so it leaves nothing.
-    expect(await sessionOf("toolu_builtin")).toBeUndefined();
-  });
+      expect(await sessionOf("toolu_gateway")).toBe("claude-session");
+      // A client's own tool never reaches the gateway, so it leaves nothing.
+      expect(await sessionOf("toolu_builtin")).toBeUndefined();
+    },
+  );
 });

@@ -233,9 +233,9 @@ export const fixedRoleGroups: FixedRoleGroup[] = [
   group("llm-usage", "LLM Costs & Limits", [
     role(
       "llm-costs:reader",
-      "Cost Reader",
-      "View organization-wide LLM cost statistics",
-      { llmCost: ["read"] },
+      "Usage Reader",
+      "View organization-wide usage and cost statistics",
+      { usage: ["read"] },
     ),
     role("llm-limits:reader", "Limit Reader", "View token and spend limits", {
       llmLimit: ["read"],
@@ -263,19 +263,18 @@ export const fixedRoleGroups: FixedRoleGroup[] = [
     role(
       "logs:reader",
       "Log Reader",
-      "View your own LLM, MCP, and Guardrails logs and client connections",
-      // Guardrails records and client connections left `log` for their own
-      // resources; the bundle keeps them so holders see what they saw before.
-      { log: ["read"], guardrailsLog: ["read"], clientConnection: ["read"] },
+      "View your own LLM, MCP, and Guardrails logs",
+      // Guardrails records left `log` for their own resource; the bundle
+      // keeps them so holders see what they saw before.
+      { log: ["read"], guardrailsLog: ["read"] },
     ),
     role(
       "logs:admin",
       "Log Admin",
-      "View every LLM, MCP, and Guardrails log and client connection in the organization",
+      "View every LLM, MCP, and Guardrails log in the organization",
       {
         log: ["read", "admin"],
         guardrailsLog: ["read", "admin"],
-        clientConnection: ["read", "admin"],
       },
     ),
     // The identifiers predate the rename from yells to the Guardrails log and
@@ -291,18 +290,6 @@ export const fixedRoleGroups: FixedRoleGroup[] = [
       "Guardrails Log Admin",
       "View and resolve every Guardrails consult and yell in the organization",
       { guardrailsLog: ["read", "admin"] },
-    ),
-    role(
-      "client-connections:reader",
-      "Client Connection Reader",
-      "View the connection events of your own coding clients and agents",
-      { clientConnection: ["read"] },
-    ),
-    role(
-      "client-connections:admin",
-      "Client Connection Admin",
-      "View every member's connection events and Adoption",
-      { clientConnection: ["read", "admin"] },
     ),
     role(
       "audit-log:reader",
@@ -368,7 +355,7 @@ export const fixedRoleGroups: FixedRoleGroup[] = [
     role(
       "identity-providers:writer",
       "Identity Provider Writer",
-      "Set up, edit, and remove identity providers",
+      "Set up, edit, and remove identity providers, which can decide who signs in as each member",
       { identityProvider: ["read", "create", "update", "delete"] },
     ),
   ]),

@@ -20,12 +20,12 @@ catalog:
   "@better-auth/core": 1.7.7
   "@better-auth/oauth-provider": 1.7.7
   "@better-auth/sso": 1.6.22
-  # TypeScript 7 ships a `tsc` binary but no programmatic API until 7.1.
-  # @hey-api/openapi-ts and next import the compiler as a library, so `typescript`
-  # stays on the 6.x API via a shim whose binary is renamed `tsc6` — two packages
-  # cannot both install a `tsc` bin.
+  # tsrs, the Rust port of the TypeScript 7 compiler, runs `pnpm type-check`
+  # (scripts/type-check.ts). Its version names the TypeScript release it ports.
+  tsrs: 7.1.0-beta.tsrs4
+  # @hey-api/openapi-ts imports the compiler as a library, so `typescript`
+  # stays on the 6.x API via a shim whose binary is named `tsc6`.
   typescript: "npm:@typescript/typescript6@^6.0.0"
-  typescript-7: "npm:typescript@7.0.1-rc"
   zod: ^4.6.6
 overrides:
   # Keep the OAuth-only SSO compatibility patch on Better Auth 1.7's
@@ -60,28 +60,32 @@ overrides:
   # GHSA-j3f2-48v5-ccww (infinite loop in .proto option parsing) in 8.6.6.
   protobufjs: '>=8.6.6'
   '@protobufjs/utf8': '>=1.1.1'
-  # CVE-2026-112942 (HIGH, command injection) affects >=7.0.0 <=7.3.6 and is
-  # fixed in 7.3.7. Transitive-only (vitest, @vitest/mocker and
-  # vite-tsconfig-paths resolve it), so the override is the only way to lift
-  # every resolution past the vulnerable range.
-  vite: 7.3.7
+  # One Vite for every workspace: the frontend's, and the one vitest,
+  # @vitest/mocker and vite-tsconfig-paths resolve. CVE-2026-112942 (HIGH,
+  # command injection) affects >=7.0.0 <=7.3.6, so nothing may resolve there.
+  vite: 8.3.8
   # GHSA-395f-4hp3-45gv (HIGH): quadratic-complexity DoS in shell-quote's
   # parse(), fixed in 1.9.0. GHSA-pqg4-j6r4-53mv (CVE-2026-102422, CRITICAL):
   # command injection in quote() via a line terminator after a { comment }
   # token, vulnerable >=1.8.4 <1.11.0 — the floor must be >=1.11.0.
   shell-quote: '>=1.11.0'
-  ws@>=8: '>=8.21.0'
+  # CVE-2026-140009 (HIGH, uncontrolled resource consumption) fixed in 8.23.0.
+  ws@>=8: '>=8.23.0'
   # botframework-streaming pins ws 8.20.1, which the range selector above doesn't
   # catch; force that edge to the CVE-2026-48779 fix too.
-  botframework-streaming>ws: '>=8.21.0'
+  botframework-streaming>ws: '>=8.23.0'
   # CVE-2026-54466 (GHSA-xv26-6w52-cph6, message corruption via protocol
   # length-header abuse) fixed in 0.7.5, the package's latest release.
-  websocket-driver: '>=0.7.5'
-  # GHSA-vcvr-r3jv-pc5j (CRITICAL) fixed in 16.3.6; CVE-2026-94483 (HIGH, SSRF)
-  # fixed in 16.3.8; GHSA-673q-mjm6-r5xr and GHSA-2464-fhr4-w9xw (CRITICAL)
-  # fixed in 16.4.1.
-  # 16.4.5 also fixes cache isolation, response forwarding, and image validation.
-  next: 16.4.5
+  # CVE-2026-140001 to CVE-2026-140005 (HIGH, uncontrolled resource
+  # consumption) are fixed by 0.8.1. CVE-2026-140000 (GHSA-j7r2-xppq-m353,
+  # HIGH, fragment slices pinning TCP reads in memory) is fixed by 0.8.2.
+  # CVE-2026-144302 (GHSA-pgmr-8h6h-x8vv, data after Close) and CVE-2026-144303
+  # (GHSA-mxfr-rg9v-vp3c, data in the headers' TCP chunk) are fixed by 0.8.3.
+  websocket-driver: 0.8.3
+  # Nothing here uses Next.js. better-auth names it as an optional peer, and
+  # pnpm would install it for that alone: about 300 MB with its compiler
+  # binary. `-` leaves it out of the dependency graph.
+  next: '-'
   # form-data 3.0.5 / 4.0.6 fix CVE-2026-12143 (HIGH). Floors rather than exact
   # pins, and bounded per major so a <4 consumer is not jumped onto 4.x.
   form-data@>=4: '>=4.0.6'
@@ -94,9 +98,10 @@ overrides:
   body-parser: '>=2.4.0 <3'
   # GHSA-cmwh-pvxp-8882 (fixed 3.4.11), GHSA-c2j3-45gr-mqc4 (fixed 3.4.12),
   # GHSA-p98j-92pf-mc4p and GHSA-6688-9rhm-gjv2 (IN_PLACE XSS, fixed 3.4.16),
-  # GHSA-cg2g-xh64-v4q7 and GHSA-mrv2-3pqr-j5jr (fixed 3.4.17).
+  # GHSA-cg2g-xh64-v4q7 and GHSA-mrv2-3pqr-j5jr (fixed 3.4.17),
+  # CVE-2026-144292 / GHSA-hrxw-jjj6-2g2j (SAFE_FOR_TEMPLATES bypass, fixed 3.5.0).
   # One range for every consumer keeps dompurify deduped to one version.
-  dompurify: '>=3.4.17 <4'
+  dompurify: '>=3.5.0 <4'
   glob: 11.1.0
   # GHSA-gv7w-rqvm-qjhr (esbuild "Untrusted Search Path", HIGH) fixed in 0.28.1.
   esbuild: '>=0.28.1'
@@ -105,6 +110,11 @@ overrides:
   # CVE-2026-116689: preserve cross-realm sensitiveHeaders on redirects.
   # Pin the reviewed security patch while it is inside the 7-day window.
   follow-redirects: 1.16.2
+  # CVE-2026-137199 (CRITICAL) and GHSA-w3gc-668g-rf8f: command injection
+  # through batch files on Windows. Linux images never take that path, but
+  # the release scan fails on the unfixed version. Pin the reviewed security
+  # patch while it is inside the 7-day window.
+  cross-spawn: 7.1.2
   mdast-util-to-hast: 13.2.1
   express: 5.2.0
   express-rate-limit: 8.3.1
@@ -342,6 +352,16 @@ minimumReleaseAgeExclude:
   # CVE-2026-111181: exact urgent fix published 2026-10-22 11:39:38 UTC.
   # Remove after 2026-10-29 11:39:38 UTC when the 7-day window clears.
   - body-parser@2.4.0
+  # CVE-2026-137199: exact urgent fix published 2026-11-29 03:57:00 UTC.
+  # Remove after 2026-12-06 03:57:00 UTC when the 7-day window clears.
+  - cross-spawn@7.1.2
+  # CVE-2026-140001 to CVE-2026-140005: exact urgent fix published 2026-11-26 17:29:02 UTC.
+  # Remove after 2026-12-03 17:29:02 UTC when the 7-day window clears.
+  - websocket-driver@0.8.1
+  # CVE-2026-140000, CVE-2026-144302 and CVE-2026-144303: exact urgent fix
+  # published 2026-12-01 19:39:02 UTC.
+  # Remove after 2026-12-08 19:39:02 UTC when the 7-day window clears.
+  - websocket-driver@0.8.3
 # OpenTelemetry instrumentation requires these packages hoisted to root.
 # @hookform/resolvers/zod statically imports `zod/v4/core` but does not declare
 # zod as a peer dependency, so hoist zod to the root node_modules.

@@ -21,18 +21,18 @@ archestra:
     requests:
       cpu: "500m"
     # The chart's default 3Gi limit is too tight for this container, which runs
-    # two Node processes under the image's supervisor (backend + the Next.js server). A
+    # the backend under the image's supervisor. A
     # freshly-booted web pod already sits at ~2.0Gi of the 3Gi limit (backend
-    # ~1.15Gi RSS, next-server ~0.14Gi, plus slab and page cache), so ordinary
+    # ~1.15Gi RSS, plus slab and page cache), so ordinary
     # traffic walked it into the limit and the kernel OOM-killed the container
     # every few minutes. Raising the limit restores real headroom; requests are
-    # unchanged, so scheduling and the node-pool budget are unaffected.
+    # unchanged by that fix, so scheduling and the node-pool budget were unaffected.
     #
     # This also fixes the ordering that made the crash undiagnosable. The Node
     # launcher derives the V8 old-space ceiling as 60% of the container limit,
     # so this moves it from 1843 MiB to ~2457 MiB while the container gains a
-    # full extra gigabyte. Projected peak (heap + native/external + the Next.js
-    # server + slab) now lands under 4Gi, so V8 reaches its own heap ceiling
+    # full extra gigabyte. Projected peak (heap + native/external + slab)
+    # now lands under 4Gi, so V8 reaches its own heap ceiling
     # before the cgroup does: the process exits with a JS heap OOM and a
     # fatal-error report instead of being SIGKILLed with no stack. Note the
     # ceiling is deliberately left to that formula rather than pinned via
@@ -44,9 +44,13 @@ archestra:
   worker:
     replicaCount: 3
     # Same reasoning as archestra.resources above; workers idle even lower.
+    # Memory: working set p95 ~0.6Gi, peak ~1.4Gi over a week (the chart's
+    # 2Gi limit still applies). Web pods keep the chart's 2Gi request: they
+    # grow to ~2.2Gi p95 and ~3.9Gi peak over their lifetime.
     resources:
       requests:
         cpu: "250m"
+        memory: "768Mi"
 
   # Pod Disruption Budget: ensure at least 3 of 4 pods stay running during
   # voluntary disruptions (node upgrades, autoscaling, maintenance)
@@ -68,12 +72,18 @@ archestra:
     # Internal UI feedback overlay: comment on page elements, posted to Slack
     # as a chatops bot. The bot and channel are picked in the UI on first use.
     ARCHESTRA_DEV_FEEDBACK_ENABLED: "true"
+    ARCHESTRA_ROOMS_ENABLED: "true"
     # Runtime pods reach this installation through its in-cluster API Service.
     ARCHESTRA_AGENT_RUNTIME_PLATFORM_BASE_URL: "http://archestra-platform.archestra.svc.cluster.local:9000"
     # Retention stays OFF here on purpose. This deployment is where the
     # platform gets stress-tested, and a large `interactions` table is the
     # point — the volume is the test data, not a problem to sweep up. Storage
     # autoresizes, so it grows with the table.
+    # The log archive keeps every row (the volume stays) and moves only the
+    # content of logs older than 35 days to the blob provider picked in
+    # Settings -> LLM, so the database stops paying for prompts nobody opens.
+    # Nothing moves until a provider is picked there.
+    ARCHESTRA_LOG_ARCHIVE_AFTER_DAYS: "35"
     ARCHESTRA_API_BASE_URL: "https://frontend.archestra.dev,https://backend.archestra.dev"
     # Dedicated origin for MCP App sandboxes so browser device permissions
     # (camera/mic/geolocation/clipboard) can be delegated to app iframes. Each

@@ -3,12 +3,13 @@ title: "Content Encryption at Rest"
 sidebarTitle: Encryption
 description: Encrypt stored messages and tool results and rotate their keys
 order: 7
+enterpriseOnly: true
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
 <!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
-Encrypt saved conversations, model payloads, and tool results with a deployment-held key, independently of [stored credentials](/docs/admin/credentials#secrets-storage). This is an [Enterprise feature](/pricing), disabled by default.
+Encrypt saved conversations, model payloads, and tool results with a deployment-held key, independently of [stored credentials](/docs/admin/credentials#secrets-storage). It is disabled by default.
 
 [Encrypted chats](/docs/chat#encrypted-chats) instead use a browser-held key with organization escrow. Both features protect stored content; the server still processes plaintext while handling requests.
 
@@ -62,6 +63,7 @@ Replace the key without downtime: every replica learns the new key before any re
 - The background sweep is not enough on its own. It can mark itself complete while a pod that has not restarted still writes with the old key, and those rows would become unreadable once the old key is gone.
 - During the swap rollout, workers that have not restarted yet can move some rows back to the old key. This is harmless, and it is why the sweep runs only after the rollout finishes.
 - The database cannot show which key a row uses. The second sweep run is the check.
+- The sweep skips [archived logs](/docs/insights/logs#archive-old-logs). Keep their key in [`ARCHESTRA_CONTENT_ENCRYPTION_SECRET_PREVIOUS`](/docs/admin/deployment/configuration#ARCHESTRA_CONTENT_ENCRYPTION_SECRET_PREVIOUS) to keep opening them.
 
 ### Roll Back a Rotation
 

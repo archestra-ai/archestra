@@ -50,7 +50,6 @@ export async function loadOAuthCatalogForCaller(params: {
     await assertScopedLifecycleAuthorization({
       ...caller,
       mcpServer: server,
-      headers: request.headers,
       action: "re-authenticate",
     });
   }

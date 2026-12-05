@@ -203,42 +203,42 @@ describe("Salesforce OAuth transport", () => {
     expect(grants).toBe(2);
   });
 
-  test.each([
-    "initial",
-    "renewal",
-  ])("does not expose secrets from %s authentication errors", async (stage) => {
-    if (stage === "renewal") {
-      agent
-        .get(DOMAIN)
-        .intercept({ path: "/services/oauth2/token", method: "POST" })
-        .reply(200, tokenResponse(), {
-          headers: { "content-type": "application/json" },
-        });
-    }
-    mockToken(
-      () => ({
-        statusCode: 400,
-        data: {
-          error: "invalid_client",
-          error_description: `Rejected ${CREDS.apiToken} ${TOKEN}`,
-        },
-      }),
-      400,
-    );
-    mockQuery(expiredSession);
-    const result = await new SalesforceConnector().testConnection({
-      config: CONFIG,
-      credentials: CREDS,
-    });
-    expect(result.success).toBe(false);
-    expect(result.error).toContain("Salesforce OAuth authentication failed");
-    const surfaced = JSON.stringify({
-      result,
-      logs: vi.mocked(logger.error).mock.calls,
-    });
-    expect(surfaced).not.toContain(CREDS.apiToken);
-    expect(surfaced).not.toContain(TOKEN);
-  });
+  test.each(["initial", "renewal"])(
+    "does not expose secrets from %s authentication errors",
+    async (stage) => {
+      if (stage === "renewal") {
+        agent
+          .get(DOMAIN)
+          .intercept({ path: "/services/oauth2/token", method: "POST" })
+          .reply(200, tokenResponse(), {
+            headers: { "content-type": "application/json" },
+          });
+      }
+      mockToken(
+        () => ({
+          statusCode: 400,
+          data: {
+            error: "invalid_client",
+            error_description: `Rejected ${CREDS.apiToken} ${TOKEN}`,
+          },
+        }),
+        400,
+      );
+      mockQuery(expiredSession);
+      const result = await new SalesforceConnector().testConnection({
+        config: CONFIG,
+        credentials: CREDS,
+      });
+      expect(result.success).toBe(false);
+      expect(result.error).toContain("Salesforce OAuth authentication failed");
+      const surfaced = JSON.stringify({
+        result,
+        logs: vi.mocked(logger.error).mock.calls,
+      });
+      expect(surfaced).not.toContain(CREDS.apiToken);
+      expect(surfaced).not.toContain(TOKEN);
+    },
+  );
 
   test("redacts secrets from downstream API errors and logs", async () => {
     mockToken(() => ({ statusCode: 200, data: tokenResponse() }));
@@ -327,19 +327,22 @@ describe("Salesforce OAuth transport", () => {
     { ...CONFIG, loginUrl: `${DOMAIN}/services/oauth2/token` },
     { ...CONFIG, loginUrl: `${DOMAIN}?secret=wrong` },
     { ...CONFIG, loginUrl: "https://user:password@example.my.salesforce.com" },
-  ])("rejects invalid OAuth configuration before making an auth request: %j", async (config) => {
-    expect(
-      (
-        await new SalesforceConnector().testConnection({
-          config,
-          credentials: {
-            email: "legacy@example.com",
-            apiToken: "old-password",
-          },
-        })
-      ).success,
-    ).toBe(false);
-  });
+  ])(
+    "rejects invalid OAuth configuration before making an auth request: %j",
+    async (config) => {
+      expect(
+        (
+          await new SalesforceConnector().testConnection({
+            config,
+            credentials: {
+              email: "legacy@example.com",
+              apiToken: "old-password",
+            },
+          })
+        ).success,
+      ).toBe(false);
+    },
+  );
 
   test("rejects missing credentials before making an auth request", async () => {
     const result = await new SalesforceConnector().testConnection({
@@ -349,57 +352,57 @@ describe("Salesforce OAuth transport", () => {
     expect(result.error).toContain("Missing Salesforce OAuth consumer secret");
   });
 
-  test.each([
-    undefined,
-    "soap_legacy",
-  ])("preserves existing SOAP login for authMethod %s and warns about retirement", async (authMethod) => {
-    const bodies: string[] = [];
-    agent
-      .get("https://login.salesforce.com")
-      .intercept({
-        path: /^\/services\/Soap\/u\/[\d.]+$/,
-        method: "POST",
-      })
-      .reply(
-        200,
-        async (options) => {
-          const chunks: Uint8Array[] = [];
-          for await (const chunk of options.body as AsyncIterable<Uint8Array>)
-            chunks.push(chunk);
-          bodies.push(Buffer.concat(chunks).toString("utf8"));
-          return `<Envelope><Body><loginResponse><result><serverUrl>${DOMAIN}/services/Soap/u/58.0/00D000000000001</serverUrl><sessionId>${TOKEN}</sessionId><userId>005000000000001</userId><organizationId>00D000000000001</organizationId></result></loginResponse></Body></Envelope>`;
+  test.each([undefined, "soap_legacy"])(
+    "preserves existing SOAP login for authMethod %s and warns about retirement",
+    async (authMethod) => {
+      const bodies: string[] = [];
+      agent
+        .get("https://login.salesforce.com")
+        .intercept({
+          path: /^\/services\/Soap\/u\/[\d.]+$/,
+          method: "POST",
+        })
+        .reply(
+          200,
+          async (options) => {
+            const chunks: Uint8Array[] = [];
+            for await (const chunk of options.body as AsyncIterable<Uint8Array>)
+              chunks.push(chunk);
+            bodies.push(Buffer.concat(chunks).toString("utf8"));
+            return `<Envelope><Body><loginResponse><result><serverUrl>${DOMAIN}/services/Soap/u/58.0/00D000000000001</serverUrl><sessionId>${TOKEN}</sessionId><userId>005000000000001</userId><organizationId>00D000000000001</organizationId></result></loginResponse></Body></Envelope>`;
+          },
+          { headers: { "content-type": "text/xml" } },
+        )
+        .persist();
+      mockQuery(({ bearer }) => {
+        expect(bearer).toBe(`Bearer ${TOKEN}`);
+        return { statusCode: 200, data: queryResponse() };
+      });
+      const connector = new SalesforceConnector();
+      const params = {
+        config: { type: "salesforce", authMethod, objects: ["Account"] },
+        credentials: {
+          email: "legacy@example.com",
+          apiToken: "old-password-token",
         },
-        { headers: { "content-type": "text/xml" } },
-      )
-      .persist();
-    mockQuery(({ bearer }) => {
-      expect(bearer).toBe(`Bearer ${TOKEN}`);
-      return { statusCode: 200, data: queryResponse() };
-    });
-    const connector = new SalesforceConnector();
-    const params = {
-      config: { type: "salesforce", authMethod, objects: ["Account"] },
-      credentials: {
-        email: "legacy@example.com",
-        apiToken: "old-password-token",
-      },
-    };
-    expect(await connector.testConnection(params)).toEqual({ success: true });
-    const batches = [];
-    for await (const batch of connector.sync({ ...params, checkpoint: null }))
-      batches.push(batch);
-    expect(bodies).toHaveLength(2);
-    for (const body of bodies) {
-      expect(body).toContain("<username>legacy@example.com</username>");
-      expect(body).toContain("<password>old-password-token</password>");
-    }
-    expect(JSON.stringify(vi.mocked(logger.warn).mock.calls)).toContain(
-      "Summer ’27",
-    );
-    expect(JSON.stringify(vi.mocked(logger.warn).mock.calls)).not.toContain(
-      "old-password-token",
-    );
-  });
+      };
+      expect(await connector.testConnection(params)).toEqual({ success: true });
+      const batches = [];
+      for await (const batch of connector.sync({ ...params, checkpoint: null }))
+        batches.push(batch);
+      expect(bodies).toHaveLength(2);
+      for (const body of bodies) {
+        expect(body).toContain("<username>legacy@example.com</username>");
+        expect(body).toContain("<password>old-password-token</password>");
+      }
+      expect(JSON.stringify(vi.mocked(logger.warn).mock.calls)).toContain(
+        "Summer ’27",
+      );
+      expect(JSON.stringify(vi.mocked(logger.warn).mock.calls)).not.toContain(
+        "old-password-token",
+      );
+    },
+  );
 
   test("keeps a failed legacy login sanitized and explains migration", async () => {
     agent
@@ -439,21 +442,17 @@ describe("Salesforce OAuth transport", () => {
     ).toBe(false);
   });
 
-  test.each([
-    "develop",
-    "scratch",
-    "trailblaze",
-    "demo",
-    "free",
-    "patch",
-  ])("accepts documented %s My Domain partitions", async (partition) => {
-    expect(
-      await new SalesforceConnector().validateConfig({
-        ...CONFIG,
-        loginUrl: `https://example.${partition}.my.salesforce.com`,
-      }),
-    ).toEqual({ valid: true });
-  });
+  test.each(["develop", "scratch", "trailblaze", "demo", "free", "patch"])(
+    "accepts documented %s My Domain partitions",
+    async (partition) => {
+      expect(
+        await new SalesforceConnector().validateConfig({
+          ...CONFIG,
+          loginUrl: `https://example.${partition}.my.salesforce.com`,
+        }),
+      ).toEqual({ valid: true });
+    },
+  );
 
   test("accepts a sandbox My Domain URL and normalizes its trailing slash", async () => {
     const config = SalesforceConfigSchema.parse({

@@ -5,6 +5,7 @@ import {
   getAgentCatalogImages,
   pinReleaseImage,
   resolveAgentCatalogId,
+  workspaceFollowsImage,
 } from "./agent-catalog-images";
 
 describe("resolveAgentCatalogId", () => {
@@ -123,6 +124,21 @@ describe("followAgentCatalogImage", () => {
     ).toBe(current.codex);
   });
 
+  test("moves CI registry images to a mirror of it", () => {
+    const mirror =
+      "us-central1-docker.pkg.dev/friendly-path-465518-r6/ghcr/archestra-ai/ci";
+    const catalogImages = getAgentCatalogImages({
+      registry: mirror,
+      tag: "def456",
+    });
+    expect(
+      followAgentCatalogImage({
+        image: "ghcr.io/archestra-ai/ci/agent-codex:abc123",
+        catalogImages,
+      }),
+    ).toBe(`${mirror}/agent-codex:def456`);
+  });
+
   test("moves maintained legacy registry tags to this release while preserving digest pins", () => {
     const legacy =
       "europe-west1-docker.pkg.dev/friendly-path-465518-r6/archestra-public/agent-codex";
@@ -183,5 +199,65 @@ describe("followAgentCatalogImage", () => {
     ]) {
       expect(followAgentCatalogImage({ image, catalogImages })).toBe(image);
     }
+  });
+});
+
+describe("workspaceFollowsImage", () => {
+  const catalogImages = getAgentCatalogImages({
+    registry: AGENT_CATALOG_IMAGE_REGISTRY,
+    tag: "1.4.0-rc.37",
+  });
+  const own = "us-central1-docker.pkg.dev/project/private/team-agent";
+
+  test("continues on a release of the Agent's own image", () => {
+    expect(
+      workspaceFollowsImage({
+        saved: `${own}:3f1c2a9`,
+        next: `${own}:8e7d6b5`,
+        catalogImages,
+      }),
+    ).toBe(true);
+    expect(
+      workspaceFollowsImage({
+        saved: `${own}@sha256:${"a".repeat(64)}`,
+        next: `${own}:1.2.0@sha256:${"b".repeat(64)}`,
+        catalogImages,
+      }),
+    ).toBe(true);
+  });
+
+  test("continues a maintained image on the current catalog image", () => {
+    expect(
+      workspaceFollowsImage({
+        saved: `${AGENT_CATALOG_IMAGE_REGISTRY}/agent-claude-code:1.4.0-rc.36`,
+        next: catalogImages["claude-code"],
+        catalogImages,
+      }),
+    ).toBe(true);
+  });
+
+  test("refuses an image from another repository", () => {
+    expect(
+      workspaceFollowsImage({
+        saved: `${own}:3f1c2a9`,
+        next: "registry.example/team/custom-agent:2",
+        catalogImages,
+      }),
+    ).toBe(false);
+    expect(
+      workspaceFollowsImage({
+        saved: `${own}-lite:3f1c2a9`,
+        next: `${own}:3f1c2a9`,
+        catalogImages,
+      }),
+    ).toBe(false);
+    // A registry port is not a tag.
+    expect(
+      workspaceFollowsImage({
+        saved: "registry.example:5000/team/agent",
+        next: "registry.example:5001/team/agent",
+        catalogImages,
+      }),
+    ).toBe(false);
   });
 });

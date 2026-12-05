@@ -1,11 +1,11 @@
 import { render, screen } from "@testing-library/react";
-import { usePathname, useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { usePermissionMap } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
+import { usePathname, useSearchParams } from "@/lib/navigation";
 import { LogsSectionLayout } from "./logs-section-layout";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/hooks/use-app-name");
@@ -68,12 +68,11 @@ describe("LogsSectionLayout", () => {
     expect(screen.getByRole("heading", { name: "Logs" })).toBeVisible();
   });
 
-  it("orders the tabs by the request's path: proxy, gateway, guardrails, connections, then audit", () => {
+  it("orders the tabs by the request's path: proxy, gateway, guardrails, then audit", () => {
     vi.mocked(usePathname).mockReturnValue("/llm/logs");
     vi.mocked(useFeature).mockReturnValue(true);
     vi.mocked(usePermissionMap).mockReturnValue({
       "/consults/logs": true,
-      "/connections/logs": true,
       "/audit/logs": true,
     });
 
@@ -87,19 +86,14 @@ describe("LogsSectionLayout", () => {
       .getAllByRole("link")
       .map((link) => link.textContent)
       .filter((name) =>
-        [
-          "LLM Proxy",
-          "MCP Gateway",
-          "Guardrails",
-          "Agent connections",
-          "Audit",
-        ].includes(name ?? ""),
+        ["LLM Proxy", "MCP Gateway", "Guardrails", "Audit"].includes(
+          name ?? "",
+        ),
       );
     expect([...new Set(tabs)]).toEqual([
       "LLM Proxy",
       "MCP Gateway",
       "Guardrails",
-      "Agent connections",
       "Audit",
     ]);
   });

@@ -3,6 +3,7 @@ import { createHmac } from "node:crypto";
 import {
   BUILT_IN_AGENT_IDS,
   providerRequiresPerUserCredential,
+  type SupportedProvider,
   TimeInMs,
 } from "@archestra/shared";
 import { type AllowedCacheKey, CacheKey, cacheManager } from "@/cache-manager";
@@ -10,7 +11,10 @@ import { createLLMModel, isApiKeyRequired } from "@/clients/llm-client";
 import config, { getProviderEnvApiKey } from "@/config";
 import logger from "@/logging";
 import AgentModel from "@/models/agent";
+import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
+import LlmProviderApiKeyModel from "@/models/llm-provider-api-key";
 import { generateTaggedText } from "@/utils/generate-tagged-text";
+import { resolveConfiguredAgentLlm } from "@/utils/llm-resolution";
 import { parseReviewedArguments } from "./review-display";
 import type { OpenAppaSession } from "./service";
 
@@ -35,14 +39,12 @@ export async function summarizeHitlReview(params: {
   const { session, review } = params;
   // An unscoped session shares one cache scope across callers; never mint a
   // summary into it.
-  if (
-    !session.caller_id ||
-    !config.openappa.reviewSummary ||
-    !config.openappa.offerSigningSecret
-  )
+  if (!session.caller_id || !config.openappa.offerSigningSecret)
     return undefined;
   const prose = collectProse(review.arguments);
   if (!prose) return undefined;
+  const selection = await resolveSummarySelection(session.organization_id);
+  if (!selection) return undefined;
   const key = summaryCacheKey(session, review);
   const cached = await cacheManager.get<string | null>(key);
   if (cached !== undefined) return cached ?? undefined;
@@ -76,7 +78,7 @@ export async function summarizeHitlReview(params: {
       await releaseGenerationClaim(key);
       return undefined;
     }
-    summary = await generateSummary({ session, review, prose });
+    summary = await generateSummary({ session, review, prose, selection });
   } catch (error) {
     // Transient failures (including the wall timeout) are not cached. Only a
     // closed-set classification is logged: an upstream error can quote the
@@ -230,33 +232,75 @@ Use at most 60 words. Do not repeat tool names, identifiers, test markers, or th
 
 Plain prose, no markdown, at most ${MAX_SUMMARY_CHARS} characters.`;
 
+type SummarySelection = {
+  provider: SupportedProvider;
+  modelName: string;
+  apiKey: string | undefined;
+  baseUrl: string | null;
+  chatApiKeyId?: string;
+};
+
+/**
+ * The model and key review summaries run on. Only an explicitly configured,
+ * shared credential may be used: never the conversation's provider or the
+ * organization default, because a summary sends the call's arguments to the
+ * model.
+ *
+ * The pair picked in Guardrails settings wins. Without one, the deprecated
+ * ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_PROVIDER/_MODEL pair runs on its
+ * ARCHESTRA_CHAT_<PROVIDER>_API_KEY (both removed in 1.6.0).
+ */
+async function resolveSummarySelection(
+  organizationId: string,
+): Promise<SummarySelection | undefined> {
+  const { reviewSummaryModelId, reviewSummaryLlmApiKeyId } =
+    await GuardrailsDeploymentModel.get();
+  if (reviewSummaryModelId && reviewSummaryLlmApiKeyId) {
+    // The setting is deployment-wide; a key serves only its own organization.
+    const key = await LlmProviderApiKeyModel.findById(reviewSummaryLlmApiKeyId);
+    if (!key || key.organizationId !== organizationId) return undefined;
+    // A personal credential resolves with no apiKey here, so it never runs.
+    const resolved = await resolveConfiguredAgentLlm({
+      modelId: reviewSummaryModelId,
+      llmApiKeyId: reviewSummaryLlmApiKeyId,
+    });
+    if (!resolved || isApiKeyRequired(resolved.provider, resolved.apiKey))
+      return undefined;
+    return resolved;
+  }
+  const legacy = config.openappa.reviewSummary;
+  if (!legacy || providerRequiresPerUserCredential(legacy.provider))
+    return undefined;
+  const apiKey = getProviderEnvApiKey(legacy.provider);
+  if (isApiKeyRequired(legacy.provider, apiKey)) return undefined;
+  return {
+    provider: legacy.provider,
+    modelName: legacy.model,
+    apiKey,
+    baseUrl: null,
+  };
+}
+
 async function generateSummary(params: {
   session: OpenAppaSession;
   review: { tool?: string; arguments?: string; text: string };
   prose: Array<{ name: string; value: string }>;
+  selection: SummarySelection;
 }): Promise<string | undefined> {
-  const { session, review, prose } = params;
+  const { session, review, prose, selection } = params;
   const organizationId = session.organization_id;
   const agent = await AgentModel.getBuiltInAgent(
     BUILT_IN_AGENT_IDS.OPENAPPA_CONFIG,
     organizationId,
   );
   if (!agent) return undefined;
-  // Only an explicitly configured, shared service credential may be used.
-  // Never silently bill the conversation's provider or the organization default.
-  const selection = config.openappa.reviewSummary;
-  if (!selection || providerRequiresPerUserCredential(selection.provider))
-    return undefined;
-  const apiKey = getProviderEnvApiKey(selection.provider);
-  if (isApiKeyRequired(selection.provider, apiKey)) {
-    return undefined;
-  }
   const model = createLLMModel({
     provider: selection.provider,
-    apiKey,
-    baseUrl: null,
+    apiKey: selection.apiKey,
+    baseUrl: selection.baseUrl,
+    chatApiKeyId: selection.chatApiKeyId,
     agentId: agent.id,
-    modelName: selection.model,
+    modelName: selection.modelName,
     source: "guardrail:hitl_summary",
     internalCall: true,
   });

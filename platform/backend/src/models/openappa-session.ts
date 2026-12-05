@@ -49,7 +49,7 @@ class OpenAppaSessionModel {
     await db.execute(sql`
       INSERT INTO ${operations} (organization_id, session_id, caller_id, root, operation_id, status, input, decision)
       SELECT child.organization_id, child.parent_id, child.caller_id, child.root,
-        ${`grok-child-identity:${params.nativeId}`}, 'complete',
+        ${`${GROK_CHILD_IDENTITY}${params.nativeId}`}, 'complete',
         ${JSON.stringify({ childSessionId: params.childSessionId })}::jsonb,
         '{"decision":"ack"}'::jsonb
       FROM ${table} AS child
@@ -83,11 +83,41 @@ class OpenAppaSessionModel {
       WHERE binding.organization_id = ${params.organizationId}
         AND binding.session_id = ${params.parentId}
         AND binding.caller_id IS NOT DISTINCT FROM ${params.callerId ?? null}
-        AND binding.operation_id = ${`grok-child-identity:${params.nativeId}`}
+        AND binding.operation_id = ${`${GROK_CHILD_IDENTITY}${params.nativeId}`}
         AND binding.status = 'complete'
       LIMIT 2
     `);
     return rows.rows.length === 1 ? rows.rows[0].childSessionId : undefined;
+  }
+
+  /**
+   * The native Grok ids among `nativeIds` that name a child of `parentId`.
+   * Wider than `grokChildIdentity` on purpose: any retained binding counts, so
+   * an id in doubt reads as a child's.
+   */
+  static async grokChildNativeIds(params: {
+    organizationId: string;
+    parentId: string;
+    nativeIds: readonly string[];
+  }): Promise<Set<string>> {
+    if (params.nativeIds.length === 0) return new Set();
+    const operations = schema.openappaOperationsTable;
+    const rows = await db
+      .select({ operationId: operations.operationId })
+      .from(operations)
+      .where(
+        and(
+          eq(operations.organizationId, params.organizationId),
+          eq(operations.sessionId, params.parentId),
+          inArray(
+            operations.operationId,
+            params.nativeIds.map((id) => `${GROK_CHILD_IDENTITY}${id}`),
+          ),
+        ),
+      );
+    return new Set(
+      rows.map((row) => row.operationId.slice(GROK_CHILD_IDENTITY.length)),
+    );
   }
 
   /** Immutable host receipt, indexed by the existing session/operation key. */
@@ -882,6 +912,9 @@ function clientId(
 ): SQL {
   return sql`substr(${column}, strpos(${column}, '|') + 1)`;
 }
+
+/** Prefix of the operation that binds a native Grok id to a child session. */
+const GROK_CHILD_IDENTITY = "grok-child-identity:";
 
 /** Maximum number of forks returned for a session. */
 const MAX_LISTED_FORKS = 100;

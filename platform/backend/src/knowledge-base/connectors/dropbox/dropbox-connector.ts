@@ -32,6 +32,7 @@ import {
   type FolderTraversalAdapter,
   traverseFolders,
 } from "../folder-traversal";
+import { type GroupedPassBatch, runGroupedPass } from "../grouped-pass";
 import {
   describePdfEmptyText,
   describePdfExtractionWarning,
@@ -163,21 +164,36 @@ export class DropboxConnector extends BaseConnector {
     );
 
     if (checkpoint.cursor) {
-      yield* this.syncFromCursor(
-        dbx,
-        checkpoint.cursor,
-        checkpoint,
-        batchSize,
-        fileTypes,
-        imageMimeTypes,
-      );
-      return;
+      try {
+        yield* this.syncFromCursor(
+          dbx,
+          checkpoint.cursor,
+          checkpoint,
+          batchSize,
+          fileTypes,
+          imageMimeTypes,
+        );
+        return;
+      } catch (error) {
+        if (!isCursorReset(error)) throw error;
+        // Dropbox expires or resets change cursors (long inactivity, a
+        // namespace change). Retrying it would fail every run from now on;
+        // walk the tree instead. The walk reads every file modified since
+        // the committed time, which covers the changes the cursor would
+        // have returned, and it commits a fresh cursor when it finishes.
+        this.log.warn(
+          { error: extractErrorMessage(error) },
+          "Dropbox change cursor was reset; falling back to a full walk",
+        );
+      }
     }
 
     yield* this.syncFolderTree(
       dbx,
       rootPath,
-      checkpoint,
+      checkpoint.cursor
+        ? { type: "dropbox", lastSyncedAt: checkpoint.lastSyncedAt }
+        : checkpoint,
       batchSize,
       fileTypes,
       recursive,
@@ -599,127 +615,114 @@ export class DropboxConnector extends BaseConnector {
       folderPaths.push(folderPath);
     }
 
-    // Get a root-scoped cursor before syncing so incremental sync
-    // can track changes across the entire tree, not just the last folder walked.
-    await this.rateLimit();
-    const rootCursorResult = await dbx.filesListFolder({
-      path: rootPath,
-      recursive: true,
-      include_deleted: false,
-      include_has_explicit_shared_members: false,
+    // A root-scoped cursor taken before any folder is read lets the
+    // incremental sync replay every change made while the walk ran. It is
+    // committed only when the whole walk finishes: a run that switched to
+    // the cursor after its first batch would never read the folders it had
+    // not reached. A resumed walk keeps the cursor it began with.
+    let rootScopedCursor = checkpoint.passStartedAt
+      ? checkpoint.pendingCursor
+      : undefined;
+    if (!rootScopedCursor) {
+      await this.rateLimit();
+      const rootCursorResult = await dbx.filesListFolder({
+        path: rootPath,
+        recursive: true,
+        include_deleted: false,
+        include_has_explicit_shared_members: false,
+      });
+      rootScopedCursor = rootCursorResult.result.cursor;
+    }
+
+    yield* runGroupedPass({
+      type: "dropbox",
+      checkpoint,
+      groups: folderPaths.map((folderPath) => ({
+        key: folderPath,
+        folderPath,
+      })),
+      syncGroup: ({ folderPath }) =>
+        this.syncFolderFiles({
+          dbx,
+          folderPath,
+          // downloadBatch applies its own safety overlap.
+          syncFrom: checkpoint.lastSyncedAt,
+          batchSize,
+          fileTypes,
+          imageMimeTypes,
+        }),
+      flush: () => ({
+        failures: this.flushFailures(),
+        skipped: this.flushSkipped(),
+      }),
+      inFlightExtra: { pendingCursor: rootScopedCursor },
+      closingExtra: { cursor: rootScopedCursor },
     });
-    const rootScopedCursor = rootCursorResult.result.cursor;
+  }
 
-    for (let fi = 0; fi < folderPaths.length; fi++) {
-      const folderPath = folderPaths[fi];
-      const isLastFolder = fi === folderPaths.length - 1;
+  /** The supported files directly inside one folder, in batches. */
+  private async *syncFolderFiles(params: {
+    dbx: Dropbox;
+    folderPath: string;
+    syncFrom: string | undefined;
+    batchSize: number;
+    fileTypes: string[];
+    imageMimeTypes: ReadonlySet<string>;
+  }): AsyncGenerator<GroupedPassBatch> {
+    const { dbx, folderPath, syncFrom, batchSize, fileTypes, imageMimeTypes } =
+      params;
+    let cursor: string | undefined;
+    let hasMorePages = true;
+    let batchIndex = 0;
+    const pendingFiles: DropboxFileMetadata[] = [];
 
-      let cursor: string | undefined;
-      let hasMorePages = true;
-      let batchIndex = 0;
-      const pendingFiles: DropboxFileMetadata[] = [];
+    const downloadAndYield = async (batch: DropboxFileMetadata[]) => {
+      batchIndex++;
+      const { documents } = await this.downloadBatch(
+        dbx,
+        batch,
+        imageMimeTypes,
+        syncFrom,
+      );
+      this.log.debug(
+        { folderPath, batchIndex, documentCount: documents.length },
+        "Dropbox full-sync batch done",
+      );
+      return {
+        documents,
+        failures: this.flushFailures(),
+        skipped: this.flushSkipped(),
+      };
+    };
 
-      while (hasMorePages) {
-        await this.rateLimit();
+    while (hasMorePages) {
+      await this.rateLimit();
 
-        let entries: DropboxEntry[];
-        let nextCursor: string;
-        let hasMore: boolean;
-
-        if (!cursor) {
-          const result = await dbx.filesListFolder({
+      const result = cursor
+        ? await dbx.filesListFolderContinue({ cursor })
+        : await dbx.filesListFolder({
             path: folderPath,
             recursive: false,
             include_deleted: false,
             include_has_explicit_shared_members: false,
           });
-          entries = result.result.entries;
-          nextCursor = result.result.cursor;
-          hasMore = result.result.has_more;
-        } else {
-          const result = await dbx.filesListFolderContinue({ cursor });
-          entries = result.result.entries;
-          nextCursor = result.result.cursor;
-          hasMore = result.result.has_more;
-        }
-
-        cursor = nextCursor;
-        hasMorePages = hasMore;
-        pendingFiles.push(
-          ...this.selectSupportedFiles(entries, fileTypes, imageMimeTypes),
-        );
-
-        while (pendingFiles.length >= batchSize) {
-          const batch = pendingFiles.splice(0, batchSize);
-          batchIndex++;
-
-          const { documents, lastModified } = await this.downloadBatch(
-            dbx,
-            batch,
-            imageMimeTypes,
-            checkpoint.lastSyncedAt,
-          );
-
-          this.log.debug(
-            { batchIndex, documentCount: documents.length, hasMore: true },
-            "Dropbox full-sync batch done",
-          );
-
-          yield {
-            documents,
-            failures: this.flushFailures(),
-            skipped: this.flushSkipped(),
-            checkpoint: buildCheckpoint({
-              type: "dropbox",
-              itemUpdatedAt: lastModified,
-              previousLastSyncedAt: checkpoint.lastSyncedAt,
-              extra: { cursor: rootScopedCursor },
-            }),
-            hasMore: true,
-          };
-        }
-      }
-
-      const filesToProcess = pendingFiles.splice(0);
-      const chunksToYield =
-        filesToProcess.length > 0
-          ? Math.ceil(filesToProcess.length / batchSize)
-          : 1;
-
-      for (let ci = 0; ci < chunksToYield; ci++) {
-        const batch = filesToProcess.splice(0, batchSize);
-        const isLastBatch = ci === chunksToYield - 1;
-        batchIndex++;
-
-        const { documents, lastModified } = await this.downloadBatch(
-          dbx,
-          batch,
+      cursor = result.result.cursor;
+      hasMorePages = result.result.has_more;
+      pendingFiles.push(
+        ...this.selectSupportedFiles(
+          result.result.entries,
+          fileTypes,
           imageMimeTypes,
-          checkpoint.lastSyncedAt,
-        );
+        ),
+      );
 
-        this.log.debug(
-          {
-            batchIndex,
-            documentCount: documents.length,
-            hasMore: !isLastFolder || !isLastBatch,
-          },
-          "Dropbox full-sync batch done",
-        );
-
-        yield {
-          documents,
-          failures: this.flushFailures(),
-          skipped: this.flushSkipped(),
-          checkpoint: buildCheckpoint({
-            type: "dropbox",
-            itemUpdatedAt: lastModified,
-            previousLastSyncedAt: checkpoint.lastSyncedAt,
-            extra: { cursor: rootScopedCursor },
-          }),
-          hasMore: !isLastFolder || !isLastBatch,
-        };
+      while (pendingFiles.length >= batchSize) {
+        yield await downloadAndYield(pendingFiles.splice(0, batchSize));
       }
+    }
+
+    if (pendingFiles.length > 0) {
+      yield await downloadAndYield(pendingFiles.splice(0));
     }
   }
 
@@ -784,6 +787,7 @@ export class DropboxConnector extends BaseConnector {
 
       this.log.debug({ batchIndex, cursor }, "Fetching Dropbox changes batch");
 
+      const pageCursor = cursor;
       const result = await dbx.filesListFolderContinue({ cursor });
       cursor = result.result.cursor;
       hasMore = result.result.has_more;
@@ -796,7 +800,8 @@ export class DropboxConnector extends BaseConnector {
 
       for (let i = 0; i < files.length; i += batchSize) {
         const batchFiles = files.slice(i, i + batchSize);
-        const batchHasMore = hasMore || i + batchSize < files.length;
+        const lastOfPage = i + batchSize >= files.length;
+        const batchHasMore = hasMore || !lastOfPage;
 
         const { documents, lastModified } = await this.downloadBatch(
           dbx,
@@ -818,7 +823,9 @@ export class DropboxConnector extends BaseConnector {
             type: "dropbox",
             itemUpdatedAt: lastModified,
             previousLastSyncedAt: checkpoint.lastSyncedAt,
-            extra: { cursor },
+            // A page can hold more files than one batch. Until its last batch
+            // is ingested, a resumed run must fetch the same page again.
+            extra: { cursor: lastOfPage ? cursor : pageCursor },
           }),
           hasMore: batchHasMore,
         };
@@ -1640,4 +1647,21 @@ function fileToDocument(params: {
     ...(mediaContent ? { mediaContent } : {}),
     contentTruncation,
   };
+}
+
+/**
+ * Whether Dropbox rejected a change cursor as reset or expired
+ * (`files/list_folder/continue` returns 409 with the `reset` error tag).
+ */
+function isCursorReset(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const { status, error: body } = error as {
+    status?: number;
+    error?: { error_summary?: string; error?: { ".tag"?: string } };
+  };
+  if (status !== 409) return false;
+  return (
+    body?.error?.[".tag"] === "reset" ||
+    (body?.error_summary ?? "").startsWith("reset")
+  );
 }

@@ -22,20 +22,11 @@ import { openCodeFamilyRecord } from "./opencode-family";
 export const LOOPBACK_HOST = "127.0.0.1";
 
 /**
- * Where the backend API is reachable from the frontend server when
- * `ARCHESTRA_INTERNAL_API_BASE_URL` is not set. Both processes always share a
- * container — the unified image runs them under one supervisor, and the Helm
- * chart exposes ports 3000 and 9000 on a single container — so the loopback
- * literal is correct everywhere.
- *
- * That variable moves the runtime consumers (the frontend proxy, the generated
- * API client, lib/config). It does NOT move the Next.js `rewrites()`
- * destination, which this constant governs alone: with `output: "standalone"`
- * the config is evaluated during `next build` and the resolved destination is
- * frozen into `.next/routes-manifest.json`, where no runtime environment can
- * reach it.
+ * Where the server is reachable from inside its own container when
+ * `ARCHESTRA_INTERNAL_API_BASE_URL` is not set: the port it listens on by
+ * default, on the loopback interface.
  */
-export const DEFAULT_INTERNAL_API_BASE_URL = `http://${LOOPBACK_HOST}:9000`;
+export const DEFAULT_INTERNAL_API_BASE_URL = `http://${LOOPBACK_HOST}:3000`;
 
 /**
  * Prefix of the Better Auth cookie names when `ARCHESTRA_AUTH_COOKIE_PREFIX`
@@ -76,6 +67,23 @@ export function isDefaultBrandedAppName(appName: string): boolean {
  * a client-side server name — see `resolveMcpClientServerName`.
  */
 export const PERSONAL_MCP_GATEWAY_NAME = "My Gateway";
+
+/**
+ * Name and description of the personal chat agent seeded for every member.
+ * The row has no seed marker column, so this pair is how seeded assistants are
+ * recognised elsewhere (e.g. the analytics heartbeat's user-created counts).
+ */
+export const PERSONAL_CHAT_AGENT_NAME = "My Assistant";
+export const PERSONAL_CHAT_AGENT_DESCRIPTION = "Your personal chat assistant";
+
+/** Catalog rows of the docs MCP servers a fresh community instance installs. */
+export const ARCHESTRA_DOCS_MCP_CATALOG_ID =
+  "00000000-0000-4000-8000-000000000003";
+export const OPENAPPA_DOCS_MCP_CATALOG_ID =
+  "00000000-0000-4000-8000-000000000004";
+
+/** Prefix of every demo app's `templateId` (see backend `DEFAULT_APPS`). */
+export const DEFAULT_APP_TEMPLATE_ID_PREFIX = "default-app:";
 
 /**
  * Prefix used for newly generated platform-managed tokens (team tokens, user
@@ -205,15 +213,26 @@ export const MCP_SERVER_TOOL_NAME_SEPARATOR = "__";
  * DB cascade. Must match the `${archestra.*}` placeholder syntax in the
  * backend's k8s-yaml-generator (pinned by a backend test).
  */
+// oxlint-disable-next-line no-template-curly-in-string -- a literal placeholder, substituted later
 export const SERVER_NAME_PLACEHOLDER = "${archestra.server_name}";
 
 export const WEBSITE_URL = "https://archestra.ai";
 export const GITHUB_REPO_URL = "https://github.com/archestra-ai/archestra";
 export const GITHUB_REPO_NEW_ISSUE_URL = `${GITHUB_REPO_URL}/issues/new`;
+
+/**
+ * Largest favicon an organization may set. A favicon is shown at 16 to 64 px,
+ * and it is sent with every page a signed-in visitor loads, so it is held far
+ * below the limit for logos.
+ */
+export const MAX_FAVICON_SIZE_BYTES = 100 * 1024;
 export const COMMUNITY_SLACK_URL = `${WEBSITE_URL}/join-slack`;
 
+// The override is a server setting. This module also loads in the browser,
+// which has no `process`.
 export const MCP_CATALOG_API_BASE_URL =
-  process.env.ARCHESTRA_MCP_CATALOG_API_BASE_URL ||
+  (typeof process !== "undefined" &&
+    process.env?.ARCHESTRA_MCP_CATALOG_API_BASE_URL) ||
   `${WEBSITE_URL}/mcp-catalog/api`;
 
 /**

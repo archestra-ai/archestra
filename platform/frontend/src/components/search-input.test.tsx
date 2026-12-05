@@ -1,10 +1,10 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useQueryParamsAdapter } from "@/lib/hooks/use-query-params-adapter";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { SearchInput } from "./search-input";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 const mockPush = vi.fn();
 

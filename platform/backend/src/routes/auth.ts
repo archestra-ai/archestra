@@ -63,7 +63,7 @@ import {
   isLoopbackRedirectUri,
   loopbackRedirectUriMatchesIgnoringPort,
 } from "@/utils/network";
-import { isPublicOAuthCorsPath } from "./oauth-cors";
+import { isPublicOAuthCorsPath, isSamlAssertionPost } from "./oauth-cors";
 import { getPublicRequestOrigin } from "./request-origin";
 
 /**
@@ -195,7 +195,8 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
       tags: ["Auth"],
     },
     async handler(request, reply) {
-      const body = request.body as Record<string, unknown>;
+      // A request without a body still goes to better-auth, which answers it.
+      const body = (request.body ?? {}) as Record<string, unknown>;
       const memberIdOrEmail =
         (body.memberIdOrEmail as string) ||
         (body.memberIdOrUserId as string) ||
@@ -1315,10 +1316,9 @@ async function getGoogleHostedDomainHint(): Promise<string | undefined> {
     return undefined;
   }
 
-  const { default: IdentityProviderModel } = await import(
-    // biome-ignore lint/style/noRestrictedImports: runtime-gated EE model import
-    "@/models/identity-provider.ee"
-  );
+  const { default: IdentityProviderModel } =
+    // oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
+    await import("@/models/identity-provider.ee");
   const provider = await IdentityProviderModel.findByProviderId(
     IDENTITY_PROVIDER_ID.GOOGLE,
   );
@@ -1565,8 +1565,6 @@ function shouldSkipForwardedAuthHeader(headerName: string): boolean {
  *   server-to-server, with no Origin. Better Auth's CSRF check rejects any
  *   state-changing request that lacks an Origin with `MISSING_OR_NULL_ORIGIN`
  *   before it ever consults `trustedOrigins`, so without this those flows 403.
- *   This mirrors what the frontend proxy already does for the browser path
- *   (`frontend/src/app/api/auth/[...path]/route.ts`, `frontend/src/proxy.ts`).
  *   Scoped to the same public OAuth paths as the permissive CORS policy so the
  *   carve-out is visible and symmetric: the credentialed browser routes (sign-in,
  *   consent, authorize) keep Better Auth's full origin-based CSRF protection.
@@ -1578,6 +1576,7 @@ function buildBetterAuthForwardedHeaders(
     headers: Record<string, unknown>;
     ip?: string | null;
     url: string;
+    method?: string;
   },
   skipHeader?: (headerName: string) => boolean,
 ): Headers {
@@ -1597,7 +1596,10 @@ function buildBetterAuthForwardedHeaders(
   // on Better Auth's full origin-based CSRF protection — a missing Origin on
   // those must stay missing rather than be back-filled with the frontend origin.
   const origin = headers.get("origin");
-  if ((!origin || origin === "null") && isPublicOAuthCorsPath(request.url)) {
+  if (
+    (!origin || origin === "null") &&
+    (isPublicOAuthCorsPath(request.url) || isSamlAssertionPost(request))
+  ) {
     headers.set("origin", config.frontendBaseUrl);
   }
   return headers;

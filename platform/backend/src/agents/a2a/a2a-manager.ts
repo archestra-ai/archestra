@@ -12,12 +12,14 @@ import {
 import { z } from "zod";
 import { ensureToolCallsHaveResults } from "@/agents/tool-call-results";
 import { serviceAccountUserId } from "@/auth/service-account-user-id";
+import config from "@/config";
 import logger from "@/logging";
 import {
   A2AArtifactModel,
   A2AMessageModel,
   A2APushNotificationConfigModel,
   A2ATaskApprovalRequestModel,
+  A2ATaskFileModel,
   A2ATaskModel,
   AgentModel,
   AgentRunModel,
@@ -38,12 +40,14 @@ import {
   runTaskInAgentRuntime,
 } from "@/services/agent-runtime/pod-run";
 import { preflightAgentRuntimeLaunch } from "@/services/agent-runtime/preflight";
+import { fileStore } from "@/skills-sandbox/file-store";
 import type {
   A2AContext,
   A2AMessage,
   AgentRunCompletionTarget,
   AgentRunLimits,
   AgentRunRecord,
+  AgentRunTrigger,
 } from "@/types";
 import type { A2AAttachment } from "@/types/a2a-attachment";
 import { isTerminalA2ATaskState } from "@/types/a2a-task";
@@ -78,6 +82,7 @@ import {
   type A2AProtocolListTasksRequest,
   type A2AProtocolListTasksResponse,
   type A2AProtocolMessage,
+  type A2AProtocolPart,
   A2AProtocolRole,
   type A2AProtocolSendMessageRequest,
   type A2AProtocolSendMessageResponse,
@@ -87,7 +92,10 @@ import {
   type A2AProtocolTaskPushNotificationConfig,
   A2AProtocolTaskState,
 } from "./a2a-protocol";
-import { extractProtocolPartsFromUIMessage } from "./a2a-response-parts";
+import {
+  buildTaskFileParts,
+  extractProtocolPartsFromUIMessage,
+} from "./a2a-response-parts";
 import { a2aTaskRunService } from "./a2a-task-run-service";
 import {
   buildStatusReasonMessage,
@@ -467,10 +475,10 @@ export class A2AManager {
       const runtime = resolveAgentRuntime(agent);
       const resumeInteractiveSession = Boolean(
         runtime &&
-          fullTaskMode &&
-          params.taskRun?.createTask &&
-          systemParams?.runtimeMode === "interactive" &&
-          systemParams.resumeFromTaskId,
+        fullTaskMode &&
+        params.taskRun?.createTask &&
+        systemParams?.runtimeMode === "interactive" &&
+        systemParams.resumeFromTaskId,
       );
       const needToExecute =
         messageParts.length > 0 ||
@@ -741,6 +749,7 @@ export class A2AManager {
                 onLaunchFailed: systemParams?.onRuntimeLaunchFailed,
                 onTextDelta: runOpts.onTextDelta,
                 abortSignal: runOpts.abortSignal,
+                trigger: agentRunTrigger(systemParams),
               });
             }
             return executeA2AMessage({
@@ -1192,8 +1201,16 @@ export class A2AManager {
           },
         },
       };
-      const finalParts: { text: string }[] = [
+      // The text, then every file the task produced — across approval
+      // interrupts too, since each write was recorded as it landed.
+      const finalParts: A2AProtocolPart[] = [
         { text: parts.map((part) => part.text ?? "").join("") },
+        ...buildTaskFileParts({
+          endpointUrl: `${config.frontendBaseUrl.replace(/\/$/, "")}${config.a2aV2Gateway.endpoint}`,
+          agentId: task.agentId,
+          taskId,
+          files: await A2ATaskFileModel.findDeliveredFiles(taskId),
+        }),
       ];
       await A2ATaskModel.completeRun({
         taskId,
@@ -1551,6 +1568,34 @@ export class A2AManager {
     });
     return A2ATaskManager.toProtocolTask(task, {
       historyLength: params.request.historyLength,
+    });
+  }
+
+  /**
+   * A file the task delivered as a `url` part of its response artifact. The
+   * caller must be able to read the task, and the task must have produced the
+   * file; anything else answers null, so a caller cannot tell a file that
+   * exists elsewhere from one that does not exist at all.
+   */
+  public async getTaskFile(params: {
+    actor: A2AActor;
+    agentId: string;
+    taskId: string;
+    fileId: string;
+  }) {
+    const task = await this.findTaskForAgent({
+      taskId: params.taskId,
+      actor: params.actor,
+      agentId: params.agentId,
+    });
+    const delivered = await A2ATaskFileModel.isDeliveredByTask({
+      taskId: task.id,
+      fileId: params.fileId,
+    });
+    if (!delivered) return null;
+    return await fileStore.getDeliveredByA2ATask({
+      fileId: params.fileId,
+      organizationId: params.actor.organizationId,
     });
   }
 
@@ -2115,4 +2160,22 @@ function areApprovalRequestsConsistent(params: {
     }
   }
   return true;
+}
+
+/** What started an Agent Runtime turn, from how its caller described itself. */
+function agentRunTrigger(
+  systemParams: A2ASystemParams | undefined,
+): AgentRunTrigger {
+  // A direct A2A request carries no system parameters.
+  if (!systemParams) return "a2a";
+  const { source, routeCategory, runtimeMode } = systemParams;
+  // Interactive is reserved for a person opening the terminal in Chat.
+  if (source === "chat" || runtimeMode === "interactive") return "chat";
+  if (source === "schedule-trigger") return "schedule";
+  if (source?.startsWith("chatops:") || routeCategory === RouteCategory.CHATOPS)
+    return "chatops";
+  if (source === "email" || routeCategory === RouteCategory.EMAIL)
+    return "email";
+  if (routeCategory === RouteCategory.A2A) return "a2a";
+  return "other";
 }

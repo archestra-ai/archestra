@@ -211,9 +211,10 @@ class MinimaxClient {
  * - Temperature must be in range (0.0, 1.0] (excludes 0)
  * - n parameter only supports 1
  */
-class MinimaxRequestAdapter
-  implements LLMRequestAdapter<MinimaxRequest, MinimaxMessages>
-{
+class MinimaxRequestAdapter implements LLMRequestAdapter<
+  MinimaxRequest,
+  MinimaxMessages
+> {
   readonly provider = "minimax" as const;
   private request: MinimaxRequest;
   private modifiedModel: string | null = null;
@@ -625,9 +626,10 @@ class MinimaxResponseAdapter implements LLMResponseAdapter<MinimaxResponse> {
  * - Need to track last reasoning text to extract deltas
  * - MiniMax streaming does NOT provide usage - we estimate it
  */
-class MinimaxStreamAdapter
-  implements LLMStreamAdapter<MinimaxStreamChunk, MinimaxResponse>
-{
+class MinimaxStreamAdapter implements LLMStreamAdapter<
+  MinimaxStreamChunk,
+  MinimaxResponse
+> {
   readonly provider = "minimax" as const;
   readonly state: StreamAccumulatorState;
   private currentToolCallIndices = new Map<number, number>();

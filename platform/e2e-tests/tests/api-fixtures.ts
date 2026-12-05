@@ -1,7 +1,5 @@
-/**
- * biome-ignore-all lint/correctness/noEmptyPattern: oddly enough in extend below this is required
- * see https://vitest.dev/guide/test-context.html#extend-test-context
- */
+/* oxlint-disable no-empty-pattern -- oddly enough in extend below this is required */
+// see https://vitest.dev/guide/test-context.html#extend-test-context
 
 import { type APIRequestContext, test as base } from "@playwright/test";
 import {

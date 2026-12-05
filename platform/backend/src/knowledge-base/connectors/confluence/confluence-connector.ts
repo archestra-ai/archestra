@@ -20,9 +20,9 @@ import type {
 
 /** Read restriction subjects for one Confluence content id. */
 type ConfluenceRestriction = {
-  // biome-ignore lint/suspicious/noExplicitAny: SDK subject shape
+  // oxlint-disable-next-line typescript/no-explicit-any -- SDK subject shape
   users: any[];
-  // biome-ignore lint/suspicious/noExplicitAny: SDK subject shape
+  // oxlint-disable-next-line typescript/no-explicit-any -- SDK subject shape
   groups: any[];
 };
 
@@ -37,8 +37,11 @@ import {
   trailingAuditCursor,
 } from "../base-connector";
 import { ConnectorIdentityCache } from "../identity-cache";
+import { readOverlappingPages } from "../overlapping-pages";
 
 const DEFAULT_BATCH_SIZE = 50;
+/** Pages re-read at the start of each Server/DC page; see readOverlappingPages. */
+const SERVER_PAGE_OVERLAP = 10;
 
 /**
  * Expansions for the permission pass's per-space CQL search: each page's own
@@ -242,7 +245,7 @@ export class ConfluenceConnector extends BaseConnector {
       });
 
       // Server/DC returns totalSize in the response; Cloud does not.
-      // biome-ignore lint/suspicious/noExplicitAny: SDK type missing totalSize field
+      // oxlint-disable-next-line typescript/no-explicit-any -- SDK type missing totalSize field
       const rawResult = result as any;
       const totalSize = rawResult.totalSize as number | undefined;
 
@@ -291,114 +294,140 @@ export class ConfluenceConnector extends BaseConnector {
       "Starting sync",
     );
 
-    let cursor: string | undefined;
-    let start = 0;
-    let hasMore = true;
     let batchIndex = 0;
+    const expand = ["body.storage", "version", "space", "metadata.labels"];
+
+    // `results` is everything the request returned (it sets the checkpoint);
+    // `fresh` is what has not been ingested yet this run.
+    const toBatch = (
+      // oxlint-disable-next-line typescript/no-explicit-any -- SDK response type
+      results: any[],
+      hasMore: boolean,
+      // oxlint-disable-next-line typescript/no-explicit-any -- SDK response type
+      fresh: any[] = results,
+    ): ConnectorSyncBatch => {
+      const documents: ConnectorDocument[] = [];
+      for (const page of fresh) {
+        if (shouldSkipPage(page, parsed.labelsToSkip)) {
+          continue;
+        }
+        documents.push(
+          pageToDocument(page, parsed.confluenceUrl, parsed.isCloud),
+        );
+      }
+
+      const lastPage = results[results.length - 1];
+      const rawModifiedAt: string | undefined = lastPage?.version?.when;
+
+      this.log.debug(
+        {
+          batchIndex,
+          pageCount: results.length,
+          documentCount: documents.length,
+          hasMore,
+        },
+        "Batch fetched",
+      );
+      batchIndex++;
+
+      return {
+        documents,
+        failures: this.flushFailures(),
+        checkpoint: buildCheckpoint({
+          type: "confluence",
+          itemUpdatedAt: rawModifiedAt,
+          previousLastSyncedAt: checkpoint.lastSyncedAt,
+          extra: {
+            lastPageId: lastPage?.id ?? checkpoint.lastPageId,
+            lastRawModifiedAt: rawModifiedAt ?? checkpoint.lastRawModifiedAt,
+          },
+        }),
+        hasMore,
+      };
+    };
+
+    const logFailure = (error: unknown) => {
+      this.log.error(
+        { batchIndex, error: extractErrorMessage(error) },
+        "Batch fetch failed",
+      );
+    };
+
+    if (!parsed.isCloud) {
+      // Server/DC: offset-based pagination — the SDK's searchContentByCQL
+      // doesn't accept a 'start' param, so use sendRequest directly. Offsets
+      // over `ORDER BY lastModified` shift when a page already read is edited
+      // mid-sync; readOverlappingPages keeps that shift from skipping a page.
+      const pages = readOverlappingPages({
+        overlap: Math.min(SERVER_PAGE_OVERLAP, Math.floor(batchSize / 2)),
+        keyOf: (page: { id?: string; version?: { number?: number } }) =>
+          `${page.id}@${page.version?.number ?? ""}`,
+        fetchPage: async (start) => {
+          await this.rateLimit();
+          this.log.debug({ batchIndex, start }, "Fetching batch");
+          try {
+            // oxlint-disable-next-line typescript/no-explicit-any -- SDK response type
+            const searchResult: any = await client.sendRequest(
+              {
+                url: "/api/content/search",
+                method: "GET",
+                params: { cql, start, limit: batchSize, expand },
+              },
+              // oxlint-disable-next-line typescript/no-explicit-any -- SDK requires callback arg
+              undefined as any,
+            );
+            const results = searchResult.results ?? [];
+            // Confluence may return fewer results than requested due to
+            // server limits, so rely on _links.next rather than the count.
+            return {
+              items: results,
+              hasMore: results.length > 0 && !!searchResult._links?.next,
+            };
+          } catch (error) {
+            logFailure(error);
+            throw error;
+          }
+        },
+      });
+      for await (const { page, fresh, hasMore } of pages) {
+        yield toBatch(page, hasMore, fresh);
+      }
+      return;
+    }
+
+    let cursor: string | undefined;
+    let hasMore = true;
 
     while (hasMore) {
       await this.rateLimit();
 
       try {
-        this.log.debug({ batchIndex, cursor, start }, "Fetching batch");
+        this.log.debug({ batchIndex, cursor }, "Fetching batch");
 
-        // biome-ignore lint/suspicious/noExplicitAny: SDK response type
-        let searchResult: any;
-
-        if (parsed.isCloud) {
-          // Cloud: cursor-based pagination via SDK
-          searchResult = await client.content.searchContentByCQL({
-            cql,
-            cursor,
-            limit: batchSize,
-            expand: ["body.storage", "version", "space", "metadata.labels"],
-          });
-        } else {
-          // Server/DC: offset-based pagination — the SDK's searchContentByCQL
-          // doesn't accept a 'start' param, so use sendRequest directly.
-          searchResult = await client.sendRequest(
-            {
-              url: "/api/content/search",
-              method: "GET",
-              params: {
-                cql,
-                start,
-                limit: batchSize,
-                expand: ["body.storage", "version", "space", "metadata.labels"],
-              },
-            },
-            // biome-ignore lint/suspicious/noExplicitAny: SDK requires callback arg
-            undefined as any,
-          );
-        }
+        // Cloud: cursor-based pagination via SDK
+        // oxlint-disable-next-line typescript/no-explicit-any -- SDK response type
+        const searchResult: any = await client.content.searchContentByCQL({
+          cql,
+          cursor,
+          limit: batchSize,
+          expand,
+        });
 
         const results = searchResult.results ?? [];
-        const documents: ConnectorDocument[] = [];
-
-        for (const page of results) {
-          if (shouldSkipPage(page, parsed.labelsToSkip)) {
-            continue;
-          }
-
-          documents.push(
-            pageToDocument(page, parsed.confluenceUrl, parsed.isCloud),
-          );
-        }
-
         const nextUrl: string | undefined = searchResult._links?.next;
 
-        if (parsed.isCloud) {
-          // Cloud: extract cursor from _links.next
-          if (nextUrl) {
-            const cursorMatch = nextUrl.match(/cursor=([^&]+)/);
-            cursor = cursorMatch
-              ? decodeURIComponent(cursorMatch[1])
-              : undefined;
-          } else {
-            cursor = undefined;
-          }
-          hasMore = results.length >= batchSize && !!cursor;
+        // Cloud: extract cursor from _links.next
+        if (nextUrl) {
+          const cursorMatch = nextUrl.match(/cursor=([^&]+)/);
+          cursor = cursorMatch ? decodeURIComponent(cursorMatch[1]) : undefined;
         } else {
-          // Server/DC: increment offset by actual results count.
-          // Confluence may return fewer results than requested due to server
-          // limits, so we rely on _links.next presence rather than count.
-          start += results.length;
-          hasMore = results.length > 0 && !!nextUrl;
+          cursor = undefined;
         }
+        hasMore = results.length >= batchSize && !!cursor;
 
-        const lastPage = results[results.length - 1];
-        const rawModifiedAt: string | undefined = lastPage?.version?.when;
-
-        this.log.debug(
-          {
-            batchIndex,
-            pageCount: results.length,
-            documentCount: documents.length,
-            hasMore,
-          },
-          "Batch fetched",
-        );
-
-        batchIndex++;
-        yield {
-          documents,
-          failures: this.flushFailures(),
-          checkpoint: buildCheckpoint({
-            type: "confluence",
-            itemUpdatedAt: rawModifiedAt,
-            previousLastSyncedAt: checkpoint.lastSyncedAt,
-            extra: {
-              lastPageId: lastPage?.id ?? checkpoint.lastPageId,
-              lastRawModifiedAt: rawModifiedAt ?? checkpoint.lastRawModifiedAt,
-            },
-          }),
-          hasMore,
-        };
+        yield toBatch(results, hasMore);
       } catch (error) {
-        this.log.error(
-          { batchIndex, error: extractErrorMessage(error) },
-          "Batch fetch failed",
-        );
+        logFailure(error);
         throw error;
       }
     }
@@ -492,7 +521,7 @@ export class ConfluenceConnector extends BaseConnector {
         : contentCursor;
     try {
       await this.rateLimit();
-      // biome-ignore lint/suspicious/noExplicitAny: SDK response type
+      // oxlint-disable-next-line typescript/no-explicit-any -- SDK response type
       const response: any = await client.sendRequest(
         {
           url: "/api/audit",
@@ -504,10 +533,10 @@ export class ConfluenceConnector extends BaseConnector {
             limit: 1000,
           },
         },
-        // biome-ignore lint/suspicious/noExplicitAny: SDK requires callback arg
+        // oxlint-disable-next-line typescript/no-explicit-any -- SDK requires callback arg
         undefined as any,
       );
-      // biome-ignore lint/suspicious/noExplicitAny: audit record shape
+      // oxlint-disable-next-line typescript/no-explicit-any -- audit record shape
       const records: any[] = response?.results ?? [];
       // Event-type strings only (summary/category/created) — enough to
       // explain a full-reconcile promotion without logging object names.
@@ -566,7 +595,7 @@ export class ConfluenceConnector extends BaseConnector {
     let hasMore = true;
     while (hasMore) {
       await this.rateLimit();
-      // biome-ignore lint/suspicious/noExplicitAny: SDK response type
+      // oxlint-disable-next-line typescript/no-explicit-any -- SDK response type
       let searchResult: any;
       if (config.isCloud) {
         searchResult = await client.content.searchContentByCQL({
@@ -587,11 +616,11 @@ export class ConfluenceConnector extends BaseConnector {
               expand: ["space"],
             },
           },
-          // biome-ignore lint/suspicious/noExplicitAny: SDK requires callback arg
+          // oxlint-disable-next-line typescript/no-explicit-any -- SDK requires callback arg
           undefined as any,
         );
       }
-      // biome-ignore lint/suspicious/noExplicitAny: SDK page shape
+      // oxlint-disable-next-line typescript/no-explicit-any -- SDK page shape
       const results: any[] = searchResult.results ?? [];
       for (const page of results) {
         if (page?.space?.key) dirtySpaces.add(String(page.space.key));
@@ -758,7 +787,7 @@ export class ConfluenceConnector extends BaseConnector {
 
   /** Space keys holding corpus content, sorted so the resume cursor is monotonic. */
   private async listCorpusSpaceKeys(
-    // biome-ignore lint/suspicious/noExplicitAny: SDK client
+    // oxlint-disable-next-line typescript/no-explicit-any -- SDK client
     client: any,
     config: ConfluenceConfig,
   ): Promise<string[]> {
@@ -771,7 +800,7 @@ export class ConfluenceConnector extends BaseConnector {
     for (;;) {
       await this.rateLimit();
       const response = await client.space.getSpaces({ start, limit });
-      // biome-ignore lint/suspicious/noExplicitAny: SDK space shape
+      // oxlint-disable-next-line typescript/no-explicit-any -- SDK space shape
       const results: any[] = response?.results ?? [];
       for (const space of results) {
         if (space?.key) keys.push(String(space.key));
@@ -783,7 +812,7 @@ export class ConfluenceConnector extends BaseConnector {
   }
 
   private async *syncSpaceSnapshot(
-    // biome-ignore lint/suspicious/noExplicitAny: SDK client
+    // oxlint-disable-next-line typescript/no-explicit-any -- SDK client
     client: any,
     config: ConfluenceConfig,
     spaceKey: string,
@@ -808,14 +837,14 @@ export class ConfluenceConnector extends BaseConnector {
         start,
       });
 
-      // biome-ignore lint/suspicious/noExplicitAny: SDK page shape
+      // oxlint-disable-next-line typescript/no-explicit-any -- SDK page shape
       const results: any[] = searchResult.results ?? [];
       for (const page of results) {
         const id = String(page.id);
         enumerated.add(id);
         pages.push({
           id,
-          // biome-ignore lint/suspicious/noExplicitAny: SDK ancestor shape
+          // oxlint-disable-next-line typescript/no-explicit-any -- SDK ancestor shape
           ancestorIds: (page.ancestors ?? []).map((a: any) => String(a.id)),
         });
         const inline = readInlineRestriction(page);
@@ -933,11 +962,11 @@ export class ConfluenceConnector extends BaseConnector {
    * fallback instead of failing the pass.
    */
   private async searchSpacePage(
-    // biome-ignore lint/suspicious/noExplicitAny: SDK client
+    // oxlint-disable-next-line typescript/no-explicit-any -- SDK client
     client: any,
     config: ConfluenceConfig,
     params: { cql: string; cursor: string | undefined; start: number },
-    // biome-ignore lint/suspicious/noExplicitAny: SDK response type
+    // oxlint-disable-next-line typescript/no-explicit-any -- SDK response type
   ): Promise<any> {
     for (;;) {
       await this.rateLimit();
@@ -964,7 +993,7 @@ export class ConfluenceConnector extends BaseConnector {
               expand,
             },
           },
-          // biome-ignore lint/suspicious/noExplicitAny: SDK requires callback arg
+          // oxlint-disable-next-line typescript/no-explicit-any -- SDK requires callback arg
           undefined as any,
         );
       } catch (error) {
@@ -988,7 +1017,7 @@ export class ConfluenceConnector extends BaseConnector {
    * `getReadRestrictions` (an empty restriction governs the page).
    */
   private async findGoverningRestriction(params: {
-    // biome-ignore lint/suspicious/noExplicitAny: SDK client
+    // oxlint-disable-next-line typescript/no-explicit-any -- SDK client
     client: any;
     page: SpacePageEntry;
     enumerated: Set<string>;
@@ -1016,7 +1045,7 @@ export class ConfluenceConnector extends BaseConnector {
   }
 
   private async restrictionToAudience(
-    // biome-ignore lint/suspicious/noExplicitAny: SDK client
+    // oxlint-disable-next-line typescript/no-explicit-any -- SDK client
     client: any,
     restriction: ConfluenceRestriction,
   ): Promise<DocumentPermissions> {
@@ -1088,7 +1117,7 @@ export class ConfluenceConnector extends BaseConnector {
   }
 
   private async getReadRestrictions(
-    // biome-ignore lint/suspicious/noExplicitAny: SDK client
+    // oxlint-disable-next-line typescript/no-explicit-any -- SDK client
     client: any,
     contentId: string,
   ): Promise<ConfluenceRestriction | null> {
@@ -1103,7 +1132,7 @@ export class ConfluenceConnector extends BaseConnector {
           url: `/api/content/${contentId}/restriction/byOperation/read`,
           method: "GET",
         },
-        // biome-ignore lint/suspicious/noExplicitAny: SDK requires callback arg
+        // oxlint-disable-next-line typescript/no-explicit-any -- SDK requires callback arg
         undefined as any,
       );
       const users = response?.restrictions?.user?.results ?? [];
@@ -1126,7 +1155,7 @@ export class ConfluenceConnector extends BaseConnector {
   }
 
   private async resolveSpaceAudience(
-    // biome-ignore lint/suspicious/noExplicitAny: SDK client
+    // oxlint-disable-next-line typescript/no-explicit-any -- SDK client
     client: any,
     spaceKey: string | undefined,
   ): Promise<ResolvedAudience> {
@@ -1147,10 +1176,10 @@ export class ConfluenceConnector extends BaseConnector {
           method: "GET",
           params: { expand: "permissions" },
         },
-        // biome-ignore lint/suspicious/noExplicitAny: SDK requires callback arg
+        // oxlint-disable-next-line typescript/no-explicit-any -- SDK requires callback arg
         undefined as any,
       );
-      // biome-ignore lint/suspicious/noExplicitAny: SDK permission shape
+      // oxlint-disable-next-line typescript/no-explicit-any -- SDK permission shape
       const permissions: any[] = space?.permissions ?? [];
       const users: string[] = [];
       const groups: string[] = [];
@@ -1192,9 +1221,9 @@ export class ConfluenceConnector extends BaseConnector {
    * (privacy) — an unresolved principal is fail-closed (documented limitation).
    */
   private async resolveConfluenceEmail(
-    // biome-ignore lint/suspicious/noExplicitAny: SDK client
+    // oxlint-disable-next-line typescript/no-explicit-any -- SDK client
     client: any,
-    // biome-ignore lint/suspicious/noExplicitAny: SDK subject shape
+    // oxlint-disable-next-line typescript/no-explicit-any -- SDK subject shape
     user: any,
   ): Promise<string | null> {
     const key = user?.accountId ?? user?.username ?? user?.userKey;
@@ -1221,7 +1250,7 @@ export class ConfluenceConnector extends BaseConnector {
         : { username: key };
       const response = await client.sendRequest(
         { url: "/api/user", method: "GET", params },
-        // biome-ignore lint/suspicious/noExplicitAny: SDK requires callback arg
+        // oxlint-disable-next-line typescript/no-explicit-any -- SDK requires callback arg
         undefined as any,
       );
       email = response?.email ?? response?.emailAddress ?? null;
@@ -1277,10 +1306,10 @@ export class ConfluenceConnector extends BaseConnector {
 
   /** Rate-limited pager over a Confluence `results`-shaped list endpoint. */
   private async *paginate(
-    // biome-ignore lint/suspicious/noExplicitAny: SDK client
+    // oxlint-disable-next-line typescript/no-explicit-any -- SDK client
     client: any,
     path: string,
-    // biome-ignore lint/suspicious/noExplicitAny: SDK result shape
+    // oxlint-disable-next-line typescript/no-explicit-any -- SDK result shape
   ): AsyncGenerator<any> {
     let start = 0;
     const limit = 200;
@@ -1292,10 +1321,10 @@ export class ConfluenceConnector extends BaseConnector {
           url: `${path}${separator}limit=${limit}&start=${start}`,
           method: "GET",
         },
-        // biome-ignore lint/suspicious/noExplicitAny: SDK requires callback arg
+        // oxlint-disable-next-line typescript/no-explicit-any -- SDK requires callback arg
         undefined as any,
       );
-      // biome-ignore lint/suspicious/noExplicitAny: SDK result shape
+      // oxlint-disable-next-line typescript/no-explicit-any -- SDK result shape
       const results: any[] = response?.results ?? [];
       for (const item of results) yield item;
       if (results.length < limit) break;
@@ -1321,7 +1350,7 @@ function createConfluenceClient(
     apiPrefix: config.isCloud ? "/wiki/rest/" : "/rest/",
     middlewares: {
       onError: (error: unknown) => {
-        // biome-ignore lint/suspicious/noExplicitAny: Axios error shape
+        // oxlint-disable-next-line typescript/no-explicit-any -- Axios error shape
         const err = error as any;
         log.debug(
           {
@@ -1334,7 +1363,7 @@ function createConfluenceClient(
         );
       },
       onResponse: (response: unknown) => {
-        // biome-ignore lint/suspicious/noExplicitAny: Axios response shape
+        // oxlint-disable-next-line typescript/no-explicit-any -- Axios response shape
         const res = response as any;
         log.debug(
           {
@@ -1393,7 +1422,7 @@ function buildSpaceScopedCql(
  * - restriction — expansion applied, page is restricted to these subjects.
  */
 function readInlineRestriction(
-  // biome-ignore lint/suspicious/noExplicitAny: SDK page shape
+  // oxlint-disable-next-line typescript/no-explicit-any -- SDK page shape
   page: any,
 ): ConfluenceRestriction | null | undefined {
   const read = page?.restrictions?.read?.restrictions;
@@ -1402,9 +1431,9 @@ function readInlineRestriction(
   // An applied expand materializes both subject collections (possibly empty);
   // their absence means the expand was ignored — NOT "unrestricted".
   if (!userList || !groupList) return undefined;
-  // biome-ignore lint/suspicious/noExplicitAny: SDK subject shape
+  // oxlint-disable-next-line typescript/no-explicit-any -- SDK subject shape
   const users: any[] = userList.results ?? [];
-  // biome-ignore lint/suspicious/noExplicitAny: SDK subject shape
+  // oxlint-disable-next-line typescript/no-explicit-any -- SDK subject shape
   const groups: any[] = groupList.results ?? [];
   const truncated =
     (typeof userList.size === "number" && users.length < userList.size) ||
@@ -1489,7 +1518,7 @@ function formatCqlDate(isoDate: string): string {
   return `${year}-${month}-${day}`;
 }
 
-// biome-ignore lint/suspicious/noExplicitAny: SDK content types
+// oxlint-disable-next-line typescript/no-explicit-any -- SDK content types
 function shouldSkipPage(page: any, labelsToSkip?: string[]): boolean {
   if (!labelsToSkip || labelsToSkip.length === 0) return false;
   const pageLabels: string[] =
@@ -1498,7 +1527,7 @@ function shouldSkipPage(page: any, labelsToSkip?: string[]): boolean {
 }
 
 function pageToDocument(
-  // biome-ignore lint/suspicious/noExplicitAny: SDK content types
+  // oxlint-disable-next-line typescript/no-explicit-any -- SDK content types
   page: any,
   baseUrl: string,
   isCloud: boolean,

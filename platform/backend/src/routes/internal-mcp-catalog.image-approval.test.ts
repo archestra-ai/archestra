@@ -16,6 +16,14 @@ vi.mock("@/auth");
 
 // Keep the real diff helpers; stub the pod-recreating reinstall so the
 // approval-triggered cascade is observable without touching Kubernetes.
+// The real websocket module reaches the MCP tools, and through them the
+// catalog-update service, which would then bind the real reinstall while the
+// mock below is still loading. Its broadcasts reach no browser here anyway.
+vi.mock("@/websocket", () => ({
+  broadcastMcpInstallationStatus: vi.fn(),
+  broadcastMcpServersChanged: vi.fn(),
+}));
+
 vi.mock("@/services/mcp-reinstall", async (importActual) => ({
   ...(await importActual<typeof import("@/services/mcp-reinstall")>()),
   autoReinstallServer: vi.fn().mockResolvedValue(undefined),

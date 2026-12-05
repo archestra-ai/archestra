@@ -627,9 +627,10 @@ function generateMessageId(): string {
 // REQUEST ADAPTER
 // =============================================================================
 
-class BedrockRequestAdapter
-  implements LLMRequestAdapter<BedrockRequest, BedrockMessages>
-{
+class BedrockRequestAdapter implements LLMRequestAdapter<
+  BedrockRequest,
+  BedrockMessages
+> {
   readonly provider = "bedrock" as const;
   private request: BedrockRequest;
   private modifiedModel: string | null = null;
@@ -1111,9 +1112,10 @@ class BedrockResponseAdapter implements LLMResponseAdapter<BedrockResponse> {
 // STREAM ADAPTER
 // =============================================================================
 
-class BedrockStreamAdapter
-  implements LLMStreamAdapter<BedrockStreamEvent, BedrockResponse>
-{
+class BedrockStreamAdapter implements LLMStreamAdapter<
+  BedrockStreamEvent,
+  BedrockResponse
+> {
   readonly provider = "bedrock" as const;
   readonly state: StreamAccumulatorState;
   private currentToolCallIndex = -1;

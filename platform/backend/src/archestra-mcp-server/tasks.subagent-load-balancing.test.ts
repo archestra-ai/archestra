@@ -28,8 +28,8 @@ import type { Tool as AiTool } from "ai";
 import { eq } from "drizzle-orm";
 import { HttpResponse, http } from "msw";
 import { vi } from "vitest";
-import { A2AManager } from "@/agents/a2a/a2a-manager";
 import * as a2aExecutor from "@/agents/a2a-executor";
+import { A2AManager } from "@/agents/a2a/a2a-manager";
 import {
   buildAgentSystemPrompt,
   SUBAGENT_LOAD_BALANCING_INSTRUCTION,
@@ -115,7 +115,6 @@ import { getAgentTools, getListedAgentTools } from "./delegation";
 
 setupTestCacheManager();
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper.
 useMswServer(
   http.post("http://127.0.0.1:9000/v1/openai/:agentId/chat/completions", () =>
     HttpResponse.json(

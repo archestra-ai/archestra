@@ -1,21 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { ClientSecretCredential } from "@azure/identity";
-import { AzureIdentityAuthenticationProvider } from "@microsoft/kiota-authentication-azure";
-import {
-  createGraphServiceClient,
-  GraphRequestAdapter,
-  type GraphServiceClient,
-} from "@microsoft/msgraph-sdk";
-import type {
-  ChatMessage,
-  ChatMessageAttachment,
-} from "@microsoft/msgraph-sdk/models";
-import { isMsTeamsConfigured } from "./ms-teams-config";
-import { resolveMSTeamsUserEmail } from "./ms-teams-user";
-// Register the chats, teams, and users fluent API extensions
-import "@microsoft/msgraph-sdk-chats";
-import "@microsoft/msgraph-sdk-teams";
-import "@microsoft/msgraph-sdk-users";
 import {
   Activity,
   ActivityTypes,
@@ -29,6 +13,20 @@ import {
   TurnContext,
   type WebResponse,
 } from "@microsoft/agents-hosting";
+import { AzureIdentityAuthenticationProvider } from "@microsoft/kiota-authentication-azure";
+import {
+  createGraphServiceClient,
+  GraphRequestAdapter,
+  type GraphServiceClient,
+} from "@microsoft/msgraph-sdk";
+import type {
+  ChatMessage,
+  ChatMessageAttachment,
+} from "@microsoft/msgraph-sdk/models";
+// Register the chats, teams, and users fluent API extensions
+import "@microsoft/msgraph-sdk-chats";
+import "@microsoft/msgraph-sdk-teams";
+import "@microsoft/msgraph-sdk-users";
 import { msTeamsDirectory } from "@/agents/chatops/ms-teams-directory";
 import {
   type MsTeamsOAuthClient,
@@ -72,6 +70,8 @@ import {
   CHATOPS_TEAM_CACHE,
   CHATOPS_THREAD_HISTORY,
 } from "./constants";
+import { isMsTeamsConfigured } from "./ms-teams-config";
+import { resolveMSTeamsUserEmail } from "./ms-teams-user";
 import {
   errorMessage,
   formatApprovalAlsoAccepts,
@@ -1523,12 +1523,10 @@ class MSTeamsProvider implements ChatOpsProvider {
           ...outcomes,
           ...files
             .filter((f) => isOneDriveUrl(f.contentUrl))
-            .map(
-              (f): ThreadFileOutcome => ({
-                status: "skipped",
-                skipped: { name: f.name, reason: "sign_in_required" },
-              }),
-            ),
+            .map((f): ThreadFileOutcome => ({
+              status: "skipped",
+              skipped: { name: f.name, reason: "sign_in_required" },
+            })),
         ];
       }
       return this.downloadTeamsFiles(files, undefined, { userAccessToken });

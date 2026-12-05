@@ -1,6 +1,6 @@
 ---
 name: archestra-dev-frontend
-description: Use when modifying Archestra frontend Next.js/React code, UI components, forms, TanStack Query hooks, generated API client usage, frontend copy, or documentation links.
+description: Use when modifying Archestra frontend React code, UI components, forms, TanStack Query hooks, generated API client usage, frontend copy, or documentation links.
 ---
 
 # Archestra Frontend Development
@@ -23,7 +23,7 @@ pnpm knip   # flags unused exports; part of frontend check:ci
 
 ## File and folder naming
 
-`platform/frontend/AGENTS.md`, "Conventions", holds the table: `_parts/` for route-private folders, `use-<thing>.ts` hooks beside their feature, kebab-case names, and the closed list of dot suffixes. Biome enforces it, so a misnamed file fails `pnpm lint`.
+`platform/frontend/AGENTS.md`, "Conventions", holds the table: `_parts/` for route-private folders, `use-<thing>.ts` hooks beside their feature, kebab-case names, and the closed list of dot suffixes. oxlint enforces it, so a misnamed file fails `pnpm lint`.
 
 ## Data fetching
 
@@ -59,7 +59,7 @@ pnpm knip   # flags unused exports; part of frontend check:ci
 
 ## Buttons
 
-Never use a raw `<button>`; use `Button` with a standard size. `tools/biome-plugins/no-raw-button.grit` fails the build on a raw `<button>` outside `components/ui/`, and its diagnostics cannot be suppressed.
+Never use a raw `<button>`; use `Button` with a standard size. The `archestra/no-raw-button` rule in `tools/oxlint-plugins/archestra.mjs` fails the build on a raw `<button>` outside `components/ui/`; do not suppress it.
 
 Pick the size by where the button sits:
 
@@ -74,7 +74,7 @@ Selects and toggles that sit beside buttons take the same height: `SelectTrigger
 A clickable surface that does not look like a button — a whole row, card, tile, listbox option, or a glyph inside a chip — uses `UnstyledButton` from `components/ui/unstyled-button.tsx`. Do not use it to dodge `Button`'s sizes.
 - Keep components small and focused, with extracted business logic where it improves clarity.
 - Keep frontend files flat where practical and avoid barrel files.
-- Import helpers from focused `@/lib/utils/*` modules (`tailwind` for `cn`, `api` for API errors, `date-time` for dates). The `@/lib/utils` barrel eagerly loads unrelated modules, including `date-fns`, in every test or server module that imports it. Biome rejects that barrel path.
+- Import helpers from focused `@/lib/utils/*` modules (`tailwind` for `cn`, `api` for API errors, `date-time` for dates). The `@/lib/utils` barrel eagerly loads unrelated modules, including `date-fns`, in every test or server module that imports it. oxlint rejects that barrel path.
 - Only export what is needed externally.
 
 ## Notices, warnings, and announcements
@@ -136,7 +136,7 @@ on page 3.
 
 Chrome page-translate re-parents bare text nodes into `<font>` wrappers. React still holds the original nodes, so deleting one — or inserting an element before it — throws `NotFoundError` and crashes the page (facebook/react#11538, no upstream fix). Never let React add, remove, or replace a **bare** text node: wrap conditional text in an element so only elements move.
 
-`tools/biome-plugins/no-conditional-bare-jsx-text.grit` fails the build on the shapes below, and its diagnostics cannot be suppressed with `biome-ignore` — write them wrapped in the first place:
+The `archestra/no-conditional-bare-jsx-text` rule in `tools/oxlint-plugins/archestra.mjs` fails the build on the shapes below; do not suppress it — write them wrapped in the first place:
 
 - `{cond ? <Icon /> : "More"}` → `{cond ? <Icon /> : <span>More</span>}`.
 - `{cond ? (<><Loader2 />Loading…</>) : ("Load more")}` → wrap both branches; the fragment's own bare text is deleted when the branch flips, so `<span>Loading…</span>` inside it and `<span>Load more</span>` for the string.
@@ -170,6 +170,22 @@ Wrapping splits a string across sibling elements, so Testing Library's default `
 
 ## Test mocking
 
-- Frequently-mocked modules have Jest-style `__mocks__` canonical mocks — activate with a bare `vi.mock("<specifier>");` and configure per test via `vi.mocked(...)`. Covered: `@/lib/auth/auth.query`, `@/lib/organization.query`, `@/lib/config/config.query`, `@/lib/teams/team.query`, `@/lib/hooks/use-app-name`, `@/lib/clients/auth/auth-client` (a memoized proxy — every path like `authClient.signIn.email` is a stable `vi.fn()`), plus root-level `__mocks__/` for `next/navigation` and `sonner`.
+- Frequently-mocked modules have Jest-style `__mocks__` canonical mocks — activate with a bare `vi.mock("<specifier>");` and configure per test via `vi.mocked(...)`. Covered: `@/lib/auth/auth.query`, `@/lib/organization.query`, `@/lib/config/config.query`, `@/lib/teams/team.query`, `@/lib/hooks/use-app-name`, `@/lib/clients/auth/auth-client` (a memoized proxy — every path like `authClient.signIn.email` is a stable `vi.fn()`), `@/lib/navigation`, plus the root-level `__mocks__/` for `sonner`.
 - Do not write a bespoke partial factory for those specifiers. Exception: a file that partially mocks `@/lib/config/config` may keep factories for the query mocks — the canonical mocks' `importActual` chain eagerly loads `auth-client` → `config/config` and breaks under a partial config mock.
 - The `@` alias must stay declared in `vitest.config.ts` `resolve.alias` with an absolute path — tsconfig-paths-only aliasing silently breaks `__mocks__` resolution (vitest-dev/vitest#8343).
+
+- After adding hover, tooltip or other visual UI behaviour, check it in the running app before reporting it as done.
+
+## Matching the product
+
+- Before building a new page, panel or setup flow, find the closest existing one (e.g. the MCP registry table, the Connect page agent cards) and reuse its layout and components.
+- Don't use tiny font sizes for labels or section headings (such as "Steps"), in the app or in mock-ups.
+
+## UI copy
+
+Keep forms, dialogs and tables to the text the user needs to act, and keep helper text short and sparse. Leave out format notes, example file names, storage addresses and descriptions of internal behavior (such as a test object being written) unless the user asks for them.
+
+## Hover explanations
+
+- Show hover text with the UI tooltip component from `components/ui`, not a native `title` attribute, including on greyed-out table rows.
+- Confirm in the running UI that the tooltip appears on hover before reporting it done.

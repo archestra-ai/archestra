@@ -4,7 +4,6 @@ import {
   predefinedPermissionsMap,
 } from "@archestra/shared/access-control";
 import { render, screen } from "@testing-library/react";
-import { usePathname, useRouter } from "next/navigation";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import A2aRemoteAgentDetailPageServer from "@/app/agents/a2a/[id]/page";
@@ -14,6 +13,7 @@ import NewMcpCatalogItemPageServer from "@/app/mcp/registry/new/page";
 import { useHasPagePermissions, usePermissionMap } from "@/lib/auth/auth.query";
 import { hasPagePermissions } from "@/lib/auth/auth.utils";
 import { useFeature } from "@/lib/config/config.query";
+import { useParams, usePathname, useRouter } from "@/lib/navigation";
 import { WithPagePermissions } from "./with-page-permissions";
 
 // These server pages no longer check access themselves; the client page guard
@@ -21,7 +21,7 @@ import { WithPagePermissions } from "./with-page-permissions";
 // their own path, so a missing or wrong `requiredPagePermissionsMap` entry
 // shows the page to a reader the backend would refuse.
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/limits-access");
@@ -75,10 +75,7 @@ const routes: Array<{
   },
   {
     path: "/agents/a2a/agent-1",
-    page: () =>
-      A2aRemoteAgentDetailPageServer({
-        params: Promise.resolve({ id: "agent-1" }),
-      }),
+    page: A2aRemoteAgentDetailPageServer,
     refused: without("agent", "read"),
   },
 ];
@@ -89,20 +86,18 @@ describe("routes refused by the client page guard", () => {
     vi.mocked(useRouter).mockReturnValue({
       replace: vi.fn(),
     } as unknown as ReturnType<typeof useRouter>);
+    vi.mocked(useParams).mockReturnValue({ id: "agent-1" });
   });
 
-  it.each(
-    routes,
-  )("$path shows the Forbidden page to a member without access", async ({
-    path,
-    page,
-    refused,
-  }) => {
-    await renderAt({ path, page, permissions: refused });
+  it.each(routes)(
+    "$path shows the Forbidden page to a member without access",
+    async ({ path, page, refused }) => {
+      await renderAt({ path, page, permissions: refused });
 
-    expect(screen.getByText(FORBIDDEN)).toBeVisible();
-    expect(screen.queryByText(/Page content/)).not.toBeInTheDocument();
-  });
+      expect(screen.getByText(FORBIDDEN)).toBeVisible();
+      expect(screen.queryByText(/Page content/)).not.toBeInTheDocument();
+    },
+  );
 
   it.each(routes)("$path opens for an admin", async ({ path, page }) => {
     await renderAt({

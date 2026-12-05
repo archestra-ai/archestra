@@ -42,10 +42,10 @@ Each change saves as you make it. The Create Agent cards and Configuration runti
 
 ### Set a Runtime's Settings
 
-Decide once how a runtime's agents start, such as whether Claude Code bills each person's Claude subscription or a company API key. This uses [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update).
+Decide once how a runtime's agents start, such as whether Claude Code uses each person's Claude subscription or a provider API key. This requires [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update).
 
 1. Go to **Settings → Agents → Runtimes**, open a runtime's **⋯** menu, and click **Edit runtime**.
-2. Under **Runtime settings**, set its defaults. A built-in runtime has **Claude account** (Claude Code only), run limits, and tiers. A custom runtime also has its image, protocol, and follow-up delivery.
+2. Under **Runtime settings**, set its defaults. A built-in runtime has **Credentials to use**, run limits, and tiers. A custom runtime also has its image, protocol, and follow-up delivery.
 3. Click **Save runtime**.
 
 Saved settings apply to agents created afterwards. To bring existing agents up to date, reopen the runtime: **Existing agents** shows how many still use older settings, and **Update** gives them the saved ones.
@@ -76,17 +76,28 @@ If you change a custom image or the **Privileged mode** setting, which grants ac
 
 Each run gets a temporary virtual key. Provider keys stay in Archestra.
 
-- **Claude Code:** your Claude Pro or Max subscription, or an API key for Anthropic, Amazon Bedrock, or Anthropic on Vertex AI.
-- **Codex:** your ChatGPT subscription, connected under **Model Providers**. An OpenAI API key does not replace it.
-- **Grok Build:** your SuperGrok subscription, connected under **Model Providers**, or an xAI API key. Pick an xAI model, such as `grok-4.7`.
+- **Claude Code:** your Claude Pro or Max subscription, or an API key for Anthropic, Amazon Bedrock, or Anthropic on Vertex AI. A [custom image](/docs/agents/runtime/custom-images) that runs Claude Code can use the subscription too.
+- **Codex:** your ChatGPT subscription, or an OpenAI API key.
+- **Grok Build:** your SuperGrok subscription, or an xAI API key. Pick an xAI model, such as `grok-4.7`.
+- **GitHub Copilot CLI:** your GitHub Copilot subscription, or an enterprise plan your organization connected under **Model Providers**.
 - **Kimi Code:** a Kimi Code membership key, added as a Kimi Code key under **Model Providers**, for yourself or shared with a team. Pick a Kimi Code model, such as `k3.1-pro`.
 - **Other agents:** any [model provider](/docs/llm-proxy/providers) configured in Archestra.
 
 What to know:
 
-- Each person connects their own Claude, ChatGPT or SuperGrok subscription before their first run. Subscription usage, Kimi Code included, shows in the logs, but it does not count toward cost limits.
+- Each person connects their own Claude, ChatGPT, SuperGrok, or GitHub Copilot subscription on the agent's page before their first run. Subscription usage, Kimi Code included, shows in the logs, but it does not count toward cost limits.
 - Claude subscription runs use Opus unless you select another **Model**. **Claude account default** follows Claude Code's choice for your account.
 - Tools run with the permissions of the person who started the run.
+
+### Choose the Account a Run Uses
+
+![Credentials to use in Claude Code runtime settings, showing personal Claude subscriptions and a provider API key](/docs/automated_screenshots/agents-runtime_account-settings.webp)
+
+When a team shares a coding agent, people rarely want the same billing setup: one engineer would rather run tasks on their own Claude or ChatGPT subscription than burn API usage budget, while another needs a shared API key. Archestra resolves who pays in three layers - **runtime → agent → user** - where each layer locks what it sets and passes anything left open to the layer below:
+
+- **Runtime:** in **Settings → Agents → Runtimes**, lock every agent on a runtime to personal subscriptions or API usage, and optionally pin a shared key and model.
+- **Agent:** when the runtime leaves the choice open, the agent editor chooses whether it allows personal subscriptions, a provider API key, or both, and can optionally fix the key and model.
+- **User:** when an agent allows both, each user switches their own runs between their personal subscription and an API key on the agent's page, without changing the agent for anyone else.
 
 ### Clone a Private GitHub Repository
 
@@ -163,7 +174,7 @@ What to know:
 [Guardrails](/docs/agents/guardrails) check each tool call and tool result inside the run.
 
 - **Delegated runs** get their parent's restrictions before work starts. Follow-up instructions keep them. An answer crosses the guardrail check before another agent gets it.
-- **Review:** a run has no person at hand. By default, a call that needs human approval waits. Set **Human approval** under **Break the glass** in **Settings → Guardrails** to **Waive in unattended sessions** to let it run anyway and approve a plan that needs one for the agent. Each waiver records a yell in the **Yells** tab, and with the default **Yell tool** setting that yell also turns Guardrails off for the run's session. With the default, the review shows in the run's live terminal as the agent's own question card or form, and only the run's owner approves or denies it there. Client permission settings cannot approve it.
+- **Review:** a run has no person at hand. By default, a call that needs human approval waits: the review shows in the run's live terminal as the agent's own question card or form, and only the run's owner approves or denies it there. Client permission settings cannot approve it. Set **Approvals** to **Automatic in Agent Runtime** under **Settings → Guardrails** to have the platform approve for the agent in runs.
 - **File downloads:** a protected transfer checks the pinned file content before it returns a download command. It refuses a file that needs changes or that passes the protected export limit. The session owner can still download directly.
 - **Old sessions:** turning on Guardrails does not protect work that started before. Start a new session. Guardrails do not replace filesystem or network sandboxing.
 
@@ -189,12 +200,12 @@ A failed run carries a stable `failure.code`, so a script can retry or stop with
 | `launch.capacity_timeout` | Yes | The pod did not start or resume in time. |
 | `launch.credentials_timeout` | Yes | The run's credentials did not reach the pod in time. |
 | `launch.guardrails_unavailable` | Yes | Guardrails could not bind the run for a reason that clears on its own. |
-| `pod.evicted` | Yes | Kubernetes evicted or preempted the pod. |
+| `pod.evicted` | Yes | Kubernetes evicted or preempted the pod. With [auto-continue](/docs/agents/runtime/setup#spot-nodes-and-node-loss) on, a new turn continues the run. |
 | `pod.oom_killed` | No | The run reached its tier's memory limit, and the kernel killed it. |
 | `pod.workspace_full` | No | The agent filled its workspace volume. Ask an administrator for a larger volume. |
 | `pod.image_pull` | No | The image could not be pulled. |
 | `pod.failed` | No | The pod failed for another reason. |
-| `turn.interrupted` | Yes | The pod was replaced while the agent worked. The turn is not repeated. |
+| `turn.interrupted` | Yes | The pod was replaced while the agent worked. The turn is not repeated. With [auto-continue](/docs/agents/runtime/setup#spot-nodes-and-node-loss) on, a new turn continues the run. |
 | `turn.recording_failed` | Yes | The terminal recording stopped, so the turn stopped. |
 | `turn.process_exited` | No | The agent exited before it reported a result. |
 | `turn.exit_status` | No | The agent exited with an error and gave no reason. |

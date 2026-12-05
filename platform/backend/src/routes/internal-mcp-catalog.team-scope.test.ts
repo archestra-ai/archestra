@@ -45,9 +45,8 @@ describe("internal MCP catalog — team-scope RBAC", () => {
 
     const { default: routes } = await import("./internal-mcp-catalog");
     await app.register(routes);
-    const { default: permissionRoutes } = await import(
-      "./resource-permission/resource-permission.routes"
-    );
+    const { default: permissionRoutes } =
+      await import("./resource-permission/resource-permission.routes");
     await app.register(permissionRoutes);
   });
 

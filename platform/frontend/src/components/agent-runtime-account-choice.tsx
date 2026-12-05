@@ -7,11 +7,11 @@ import {
   SUBSCRIPTION_CREDENTIALS,
 } from "@archestra/shared";
 import { AlertTriangle, CircleCheck, Lock } from "lucide-react";
-import Link from "next/link";
 import { useEffect, useId, useState } from "react";
 import type { UseFormReturn } from "react-hook-form";
 import type { AccountWay } from "@/components/agent-account-ways-field";
 import { ClaudeCodeAccount } from "@/components/claude-code-account";
+import Link from "@/components/link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
@@ -279,9 +279,9 @@ function AccountChoiceForm({
   // This section mounts once per stored choice: the form starts on it, and
   // a saved choice becomes the new baseline, so the form is not dirty.
   const [start] = useState(() => startingSelection(account, defaultOption));
-  // biome-ignore lint/correctness/useExhaustiveDependencies: on mount only
   useEffect(() => {
     form.reset({ ...form.getValues(), account: start });
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- on mount only
   }, []);
   const { option } = form.watch("account") ?? start;
   const setOption = (next: Option) =>
@@ -332,7 +332,6 @@ function AccountChoiceForm({
     selectsDefault || !option ? null : { authentication: option };
   // Nothing selected and nothing in effect still waits for a choice.
   const pending = !inEffect;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the choice follows the option
   useEffect(() => {
     onPendingChange({
       pending,
@@ -340,8 +339,9 @@ function AccountChoiceForm({
       choice: pendingChoice,
       option,
     });
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- the choice follows the option
   }, [pending, selectsDefault, option, onPendingChange]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: on unmount only
+  // oxlint-disable-next-line react-hooks/exhaustive-deps -- on unmount only
   useEffect(() => () => onPendingChange(null), []);
 
   return (

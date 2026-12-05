@@ -1,8 +1,8 @@
 #!/usr/bin/env sh
 # Builds the `archestra` program (platform/archestra-cli) for this computer and
 # puts it where the local backend serves it from, so that the install command
-# of a local Archestra downloads the program of this checkout. In the dev VM it
-# also builds it for the Mac (see the end of the script).
+# of a local Archestra downloads the program of this checkout. In a Linux VM
+# with a macOS SDK it also builds it for the Mac (see the end of the script).
 #
 # Usage: build-archestra-cli-dev.sh [folder]   (default: archestra-cli/target/dev-clients)
 #

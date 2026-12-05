@@ -137,17 +137,20 @@ describe("buildScheduleCron", () => {
     ["12h", "0 */12 * * *"],
     ["daily", "0 9 * * 1-5"],
     ["weekly", "0 9 * * 1"],
-  ] as const)("builds and detects the %s frequency", (frequency, expression) => {
-    const built = buildScheduleCron(
-      frequency,
-      "9",
-      frequency === "hourly" ? "15" : "0",
-      frequency === "weekly" ? [1] : [1, 2, 3, 4, 5],
-    );
+  ] as const)(
+    "builds and detects the %s frequency",
+    (frequency, expression) => {
+      const built = buildScheduleCron(
+        frequency,
+        "9",
+        frequency === "hourly" ? "15" : "0",
+        frequency === "weekly" ? [1] : [1, 2, 3, 4, 5],
+      );
 
-    expect(built).toBe(expression);
-    expect(parseScheduleFrequency(built ?? "", true)).toBe(frequency);
-  });
+      expect(built).toBe(expression);
+      expect(parseScheduleFrequency(built ?? "", true)).toBe(frequency);
+    },
+  );
 
   it("does not synthesize expressions for manual or custom input", () => {
     expect(buildScheduleCron("manual", "9", "0", [1])).toBeNull();
@@ -156,23 +159,19 @@ describe("buildScheduleCron", () => {
 });
 
 describe("isValidCronExpression", () => {
-  it.each([
-    "0 9 * * 1-5",
-    "*/15 * * * *",
-    "0 0 1 * *",
-  ])("accepts the valid expression %s", (expression) => {
-    expect(isValidCronExpression(expression)).toBe(true);
-  });
+  it.each(["0 9 * * 1-5", "*/15 * * * *", "0 0 1 * *"])(
+    "accepts the valid expression %s",
+    (expression) => {
+      expect(isValidCronExpression(expression)).toBe(true);
+    },
+  );
 
-  it.each([
-    "",
-    "   ",
-    "not a cron",
-    "0 9 * *",
-    "99 99 * * *",
-  ])("rejects the invalid expression %j", (expression) => {
-    expect(isValidCronExpression(expression)).toBe(false);
-  });
+  it.each(["", "   ", "not a cron", "0 9 * *", "99 99 * * *"])(
+    "rejects the invalid expression %j",
+    (expression) => {
+      expect(isValidCronExpression(expression)).toBe(false);
+    },
+  );
 });
 
 describe("getScheduledRunChatState", () => {
@@ -200,17 +199,17 @@ describe("getScheduledRunChatState", () => {
     ).toEqual({ isScheduledRunChat: true, isRunInProgress: true });
   });
 
-  it.each([
-    "success",
-    "failed",
-  ] as const)("is not in progress once the run is %s", (runStatus) => {
-    expect(
-      getScheduledRunChatState({
-        context: { triggerId: "t1", runId: "r1" },
-        runStatus,
-      }),
-    ).toEqual({ isScheduledRunChat: true, isRunInProgress: false });
-  });
+  it.each(["success", "failed"] as const)(
+    "is not in progress once the run is %s",
+    (runStatus) => {
+      expect(
+        getScheduledRunChatState({
+          context: { triggerId: "t1", runId: "r1" },
+          runStatus,
+        }),
+      ).toEqual({ isScheduledRunChat: true, isRunInProgress: false });
+    },
+  );
 
   it("is not in progress while the run status is still loading", () => {
     expect(

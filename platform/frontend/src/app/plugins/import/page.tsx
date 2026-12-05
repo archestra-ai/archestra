@@ -1,7 +1,5 @@
-import { redirect } from "next/navigation";
+import { ClientRedirect } from "@/components/client-redirect";
 
-export const dynamic = "force-dynamic";
-
-export default function ImportPluginPageServer() {
-  redirect("/plugins/new?source=marketplace");
+export default function ImportPluginPage() {
+  return <ClientRedirect to="/plugins/new?source=marketplace" />;
 }

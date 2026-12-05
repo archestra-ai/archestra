@@ -3,7 +3,6 @@ import { expect, test } from "@/test";
 import { useRouteTestApp } from "@/test/route-test-app";
 import routes from "./oauth-client.routes";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest route fixture registration, not a React hook.
 const ctx = useRouteTestApp(routes);
 
 test("returns a client its author can see, and 404 for one they cannot", async ({

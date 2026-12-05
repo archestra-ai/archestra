@@ -31,8 +31,11 @@ import {
   extractErrorMessage,
 } from "../base-connector";
 import { ConnectorIdentityCache } from "../identity-cache";
+import { readOverlappingPages } from "../overlapping-pages";
 
 const BATCH_SIZE = 50;
+/** Issues re-read at the start of each Server/DC page; see readOverlappingPages. */
+const SERVER_PAGE_OVERLAP = 10;
 // Permission enumeration fetches only three slim fields per issue, so it can
 // take Jira Cloud's larger pages (~5× fewer requests over a corpus). Cloud
 // only: its token pagination is clamp-safe (hasMore = !!nextPageToken), while
@@ -325,63 +328,73 @@ export class JiraConnector extends BaseConnector {
     checkpoint: JiraCheckpoint,
   ): AsyncGenerator<ConnectorSyncBatch> {
     const client = createV2Client(config, credentials, this.log);
-    let startAt = 0;
-    let hasMore = true;
     let batchIndex = 0;
 
-    while (hasMore) {
-      await this.rateLimit();
-
-      try {
+    // startAt paging over `ORDER BY updated ASC` shifts whenever an issue
+    // already read is edited mid-sync; readOverlappingPages re-reads a few
+    // issues per page so the shift cannot skip one.
+    const pages = readOverlappingPages({
+      overlap: SERVER_PAGE_OVERLAP,
+      keyOf: (issue: {
+        key?: string;
+        id?: string;
+        fields?: { updated?: string };
+      }) => `${issue.key ?? issue.id}@${issue.fields?.updated ?? ""}`,
+      fetchPage: async (startAt) => {
+        await this.rateLimit();
         this.log.debug({ batchIndex, startAt }, "Fetching server batch");
+        try {
+          const searchResult =
+            await client.issueSearch.searchForIssuesUsingJqlPost({
+              jql,
+              fields: SEARCH_FIELDS,
+              startAt,
+              maxResults: BATCH_SIZE,
+            });
+          const issues = searchResult.issues ?? [];
+          return {
+            items: issues,
+            hasMore:
+              issues.length >= BATCH_SIZE &&
+              startAt + issues.length < (searchResult.total ?? 0),
+          };
+        } catch (error) {
+          this.log.error(
+            {
+              batchIndex,
+              host: config.jiraBaseUrl,
+              error: extractErrorMessage(error),
+              ...extractJiraErrorDetails(error),
+            },
+            "Server batch fetch failed",
+          );
+          throw error;
+        }
+      },
+    });
 
-        const searchResult =
-          await client.issueSearch.searchForIssuesUsingJqlPost({
-            jql,
-            fields: SEARCH_FIELDS,
-            startAt,
-            maxResults: BATCH_SIZE,
-          });
+    for await (const { page, fresh, hasMore } of pages) {
+      const documents = issuesToDocuments(fresh, config);
 
-        const issues = searchResult.issues ?? [];
-        const documents = issuesToDocuments(issues, config);
-
-        startAt += issues.length;
-        hasMore =
-          issues.length >= BATCH_SIZE &&
-          startAt < (searchResult.total ?? startAt);
-
-        this.log.info(
-          {
-            batchIndex,
-            issueCount: issues.length,
-            documentCount: documents.length,
-            total: searchResult.total,
-            hasMore,
-          },
-          "Server batch fetched",
-        );
-
-        batchIndex++;
-        yield buildBatch({
-          documents,
-          issues,
-          failures: this.flushFailures(),
-          checkpoint,
+      this.log.info(
+        {
+          batchIndex,
+          issueCount: page.length,
+          documentCount: documents.length,
           hasMore,
-        });
-      } catch (error) {
-        this.log.error(
-          {
-            batchIndex,
-            host: config.jiraBaseUrl,
-            error: extractErrorMessage(error),
-            ...extractJiraErrorDetails(error),
-          },
-          "Server batch fetch failed",
-        );
-        throw error;
-      }
+        },
+        "Server batch fetched",
+      );
+
+      batchIndex++;
+      yield buildBatch({
+        documents,
+        // The whole page sets the checkpoint, including re-read issues.
+        issues: page,
+        failures: this.flushFailures(),
+        checkpoint,
+        hasMore,
+      });
     }
   }
 
@@ -407,7 +420,7 @@ export class JiraConnector extends BaseConnector {
     if (!config) {
       throw new Error("Invalid Jira configuration for permission sync");
     }
-    // biome-ignore lint/suspicious/noExplicitAny: jira.js@5.3.1 permission-API types are broken (see createV3Client)
+    // oxlint-disable-next-line typescript/no-explicit-any -- jira.js@5.3.1 permission-API types are broken (see createV3Client)
     const client: any = config.isCloud
       ? createV3Client(config, params.credentials, this.log)
       : createV2Client(config, params.credentials, this.log);
@@ -435,7 +448,7 @@ export class JiraConnector extends BaseConnector {
    * nothing still emits an empty container so its documents fail-close).
    */
   private async listCorpusProjectKeys(
-    // biome-ignore lint/suspicious/noExplicitAny: jira.js client
+    // oxlint-disable-next-line typescript/no-explicit-any -- jira.js client
     client: any,
     config: JiraConfig,
   ): Promise<string[]> {
@@ -451,7 +464,7 @@ export class JiraConnector extends BaseConnector {
           startAt,
           maxResults: 50,
         });
-        // biome-ignore lint/suspicious/noExplicitAny: SDK project shape
+        // oxlint-disable-next-line typescript/no-explicit-any -- SDK project shape
         const values: any[] = result?.values ?? [];
         for (const project of values) {
           if (project?.key) keys.push(String(project.key));
@@ -463,7 +476,7 @@ export class JiraConnector extends BaseConnector {
       }
     } else {
       await this.rateLimit();
-      // biome-ignore lint/suspicious/noExplicitAny: SDK project shape
+      // oxlint-disable-next-line typescript/no-explicit-any -- SDK project shape
       const projects: any[] = (await client.projects.getAllProjects()) ?? [];
       for (const project of projects) {
         if (project?.key) keys.push(String(project.key));
@@ -473,7 +486,7 @@ export class JiraConnector extends BaseConnector {
   }
 
   private async *syncProjectSnapshot(
-    // biome-ignore lint/suspicious/noExplicitAny: jira.js client
+    // oxlint-disable-next-line typescript/no-explicit-any -- jira.js client
     client: any,
     config: JiraConfig,
     projectKey: string,
@@ -628,7 +641,7 @@ export class JiraConnector extends BaseConnector {
     if (!config) {
       throw new Error("Invalid Jira configuration for permission probe");
     }
-    // biome-ignore lint/suspicious/noExplicitAny: jira.js@5.3.1 permission-API types are broken
+    // oxlint-disable-next-line typescript/no-explicit-any -- jira.js@5.3.1 permission-API types are broken
     const client: any = config.isCloud
       ? createV3Client(config, params.credentials, this.log)
       : createV2Client(config, params.credentials, this.log);
@@ -716,7 +729,7 @@ export class JiraConnector extends BaseConnector {
     if (!config) {
       throw new Error("Invalid Jira configuration for audience refresh");
     }
-    // biome-ignore lint/suspicious/noExplicitAny: jira.js@5.3.1 permission-API types are broken (see createV3Client)
+    // oxlint-disable-next-line typescript/no-explicit-any -- jira.js@5.3.1 permission-API types are broken (see createV3Client)
     const client: any = config.isCloud
       ? createV3Client(config, params.credentials, this.log)
       : createV2Client(config, params.credentials, this.log);
@@ -776,7 +789,7 @@ export class JiraConnector extends BaseConnector {
     if (!config) {
       throw new Error("Invalid Jira configuration for permission sync");
     }
-    // biome-ignore lint/suspicious/noExplicitAny: jira.js@5.3.1 permission-API types are broken
+    // oxlint-disable-next-line typescript/no-explicit-any -- jira.js@5.3.1 permission-API types are broken
     const client: any = config.isCloud
       ? createV3Client(config, params.credentials, this.log)
       : createV2Client(config, params.credentials, this.log);
@@ -793,7 +806,7 @@ export class JiraConnector extends BaseConnector {
         startAt,
         maxResults: 50,
       });
-      // biome-ignore lint/suspicious/noExplicitAny: SDK group shape
+      // oxlint-disable-next-line typescript/no-explicit-any -- SDK group shape
       const groups: any[] = result.values ?? [];
       for (const group of groups) {
         // Per-group failure isolation: hidden system groups (e.g.
@@ -821,7 +834,7 @@ export class JiraConnector extends BaseConnector {
   }
 
   private async resolveProjectBrowse(
-    // biome-ignore lint/suspicious/noExplicitAny: jira.js client
+    // oxlint-disable-next-line typescript/no-explicit-any -- jira.js client
     client: any,
     config: JiraConfig,
     projectKey: string,
@@ -893,7 +906,7 @@ export class JiraConnector extends BaseConnector {
   }
 
   private async resolveSecurityLevelMembers(
-    // biome-ignore lint/suspicious/noExplicitAny: jira.js client
+    // oxlint-disable-next-line typescript/no-explicit-any -- jira.js client
     client: any,
     config: JiraConfig,
     projectKey: string,
@@ -929,7 +942,7 @@ export class JiraConnector extends BaseConnector {
             startAt,
             maxResults: 50,
           });
-        // biome-ignore lint/suspicious/noExplicitAny: SDK member shape
+        // oxlint-disable-next-line typescript/no-explicit-any -- SDK member shape
         const members: any[] = result?.values ?? [];
         for (const member of members) {
           await this.applyHolder(
@@ -965,7 +978,7 @@ export class JiraConnector extends BaseConnector {
   }
 
   private async resolveSecuritySchemeId(
-    // biome-ignore lint/suspicious/noExplicitAny: jira.js client
+    // oxlint-disable-next-line typescript/no-explicit-any -- jira.js client
     client: any,
     projectKey: string,
   ): Promise<number | null> {
@@ -991,11 +1004,11 @@ export class JiraConnector extends BaseConnector {
 
   /** Apply one permission/security holder to the accumulating audience. */
   private async applyHolder(
-    // biome-ignore lint/suspicious/noExplicitAny: jira.js client
+    // oxlint-disable-next-line typescript/no-explicit-any -- jira.js client
     client: any,
     config: JiraConfig,
     projectKey: string,
-    // biome-ignore lint/suspicious/noExplicitAny: SDK holder shape
+    // oxlint-disable-next-line typescript/no-explicit-any -- SDK holder shape
     holder: any,
     acc: MutableAudience,
   ): Promise<void> {
@@ -1062,7 +1075,7 @@ export class JiraConnector extends BaseConnector {
   }
 
   private async applyProjectRoleActors(
-    // biome-ignore lint/suspicious/noExplicitAny: jira.js client
+    // oxlint-disable-next-line typescript/no-explicit-any -- jira.js client
     client: any,
     config: JiraConfig,
     projectKey: string,
@@ -1075,7 +1088,7 @@ export class JiraConnector extends BaseConnector {
         projectIdOrKey: projectKey,
         id: roleId,
       });
-      // biome-ignore lint/suspicious/noExplicitAny: SDK actor shape
+      // oxlint-disable-next-line typescript/no-explicit-any -- SDK actor shape
       for (const actor of (role?.actors ?? []) as any[]) {
         if (actor?.actorGroup?.name) {
           acc.groups.push(actor.actorGroup.name);
@@ -1105,7 +1118,7 @@ export class JiraConnector extends BaseConnector {
    * than over-granting.
    */
   private async resolveApplicationRoleGroups(
-    // biome-ignore lint/suspicious/noExplicitAny: jira.js client
+    // oxlint-disable-next-line typescript/no-explicit-any -- jira.js client
     client: any,
     applicationKey: string | undefined,
   ): Promise<string[]> {
@@ -1116,7 +1129,7 @@ export class JiraConnector extends BaseConnector {
     let groupNames: string[] = [];
     try {
       await this.rateLimit();
-      // biome-ignore lint/suspicious/noExplicitAny: SDK role shape
+      // oxlint-disable-next-line typescript/no-explicit-any -- SDK role shape
       const roles: any[] = applicationKey
         ? [
             await client.applicationRoles.getApplicationRole({
@@ -1128,7 +1141,7 @@ export class JiraConnector extends BaseConnector {
       for (const role of roles) {
         // Prefer groupDetails (stable name+id pairs); the legacy `groups`
         // field carries names on Server/DC and is the fallback.
-        // biome-ignore lint/suspicious/noExplicitAny: SDK group shape
+        // oxlint-disable-next-line typescript/no-explicit-any -- SDK group shape
         const details: any[] = role?.groupDetails ?? [];
         if (details.length > 0) {
           for (const group of details) {
@@ -1176,7 +1189,7 @@ export class JiraConnector extends BaseConnector {
    * hidden email yields `email: null` so the principal is still recorded.
    */
   private async resolveGroupMembers(
-    // biome-ignore lint/suspicious/noExplicitAny: jira.js client
+    // oxlint-disable-next-line typescript/no-explicit-any -- jira.js client
     client: any,
     group: { name: string; groupId?: string },
   ): Promise<GroupMemberYield[]> {
@@ -1194,7 +1207,7 @@ export class JiraConnector extends BaseConnector {
         startAt,
         maxResults: 50,
       });
-      // biome-ignore lint/suspicious/noExplicitAny: SDK user shape
+      // oxlint-disable-next-line typescript/no-explicit-any -- SDK user shape
       const users: any[] = result?.values ?? [];
       for (const user of users) {
         // Cloud has accountId; Server/DC has username/key instead.
@@ -1228,7 +1241,7 @@ export class JiraConnector extends BaseConnector {
    * (privacy) — an unresolved principal is fail-closed (documented limitation).
    */
   private async resolveJiraEmail(
-    // biome-ignore lint/suspicious/noExplicitAny: jira.js client
+    // oxlint-disable-next-line typescript/no-explicit-any -- jira.js client
     client: any,
     config: JiraConfig,
     identifier: string | undefined,
@@ -1303,7 +1316,7 @@ export class JiraConnector extends BaseConnector {
   }
 }
 
-// biome-ignore lint/suspicious/noExplicitAny: SDK issue shape
+// oxlint-disable-next-line typescript/no-explicit-any -- SDK issue shape
 type JiraIssue = { key: string; fields?: any };
 
 /** Mutable accumulator used while folding grants/holders into an audience. */
@@ -1353,7 +1366,7 @@ function createV2Client(
 function buildJiraMiddlewares(log: pino.Logger) {
   return {
     onError: (error: unknown) => {
-      // biome-ignore lint/suspicious/noExplicitAny: Axios error shape
+      // oxlint-disable-next-line typescript/no-explicit-any -- Axios error shape
       const err = error as any;
       // jira.js wraps axios errors into HttpException: the original axios error
       // (with its request config) is at `cause`, and `response` is a plain
@@ -1377,7 +1390,7 @@ function buildJiraMiddlewares(log: pino.Logger) {
       );
     },
     onResponse: (response: unknown) => {
-      // biome-ignore lint/suspicious/noExplicitAny: Axios response shape
+      // oxlint-disable-next-line typescript/no-explicit-any -- Axios response shape
       const res = response as any;
       log.debug(
         {
@@ -1392,7 +1405,7 @@ function buildJiraMiddlewares(log: pino.Logger) {
 }
 
 function issuesToDocuments(
-  // biome-ignore lint/suspicious/noExplicitAny: SDK issue types vary between v2/v3
+  // oxlint-disable-next-line typescript/no-explicit-any -- SDK issue types vary between v2/v3
   issues: any[],
   config: JiraConfig,
 ): ConnectorDocument[] {
@@ -1413,7 +1426,7 @@ function issuesToDocuments(
 
 function buildBatch(params: {
   documents: ConnectorDocument[];
-  // biome-ignore lint/suspicious/noExplicitAny: SDK issue types vary between v2/v3
+  // oxlint-disable-next-line typescript/no-explicit-any -- SDK issue types vary between v2/v3
   issues: any[];
   failures: ConnectorItemFailure[];
   checkpoint: JiraCheckpoint;
@@ -1454,7 +1467,7 @@ function extractJiraErrorDetails(
   }
 
   // jira.js wraps Axios errors — check for response properties
-  // biome-ignore lint/suspicious/noExplicitAny: error shape varies
+  // oxlint-disable-next-line typescript/no-explicit-any -- error shape varies
   const err = error as any;
 
   // Axios-style: error.response.status / error.response.data
@@ -1569,7 +1582,7 @@ function getProjectKeyList(config: JiraConfig): string[] {
   return [...new Set(keys.map((key) => key.trim()).filter(Boolean))];
 }
 
-// biome-ignore lint/suspicious/noExplicitAny: SDK issue types vary between v2/v3
+// oxlint-disable-next-line typescript/no-explicit-any -- SDK issue types vary between v2/v3
 function shouldSkipIssue(issue: any, labelsToSkip?: string[]): boolean {
   if (!labelsToSkip || labelsToSkip.length === 0) return false;
   const issueLabels: string[] = issue.fields?.labels ?? [];
@@ -1619,7 +1632,7 @@ function toDateOnly(iso: string | undefined): string | undefined {
 }
 
 function issueToDocument(params: {
-  // biome-ignore lint/suspicious/noExplicitAny: SDK issue types vary between v2/v3
+  // oxlint-disable-next-line typescript/no-explicit-any -- SDK issue types vary between v2/v3
   issue: any;
   baseUrl: string;
   isCloud: boolean;

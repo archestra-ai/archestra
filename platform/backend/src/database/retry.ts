@@ -162,6 +162,16 @@ const RESOURCE_EXHAUSTION_PG_CODES: ReadonlyMap<string, string> = new Map([
 ]);
 
 /**
+ * SQLSTATE 22021 (character_not_in_repertoire) and 22P05
+ * (untranslatable_character): PostgreSQL refusing a NUL character in a text
+ * or jsonb value.
+ */
+const UNSTORABLE_TEXT_PG_CODES: ReadonlySet<string> = new Set([
+  "22021",
+  "22P05",
+]);
+
+/**
  * Message suffix PostgreSQL renders (via strerror) when a server-side write
  * fails on a full disk, e.g. "could not write init file: No space left on
  * device". Some of these reports reach the client without a SQLSTATE (raised
@@ -209,6 +219,26 @@ export function isDbStatementTimeoutError(error: unknown, depth = 0): boolean {
 
   const cause = (error as Error & { cause?: unknown }).cause;
   if (cause) return isDbStatementTimeoutError(cause, depth + 1);
+
+  return false;
+}
+
+/**
+ * Determine whether a database error refused text the query carried: a NUL
+ * character, which PostgreSQL text and jsonb cannot store (SQLSTATE 22021
+ * for text, 22P05 for jsonb). The value came from the caller, so this is the
+ * caller's error, not the server's.
+ */
+export function isDbUnstorableTextError(error: unknown, depth = 0): boolean {
+  if (!(error instanceof Error)) return false;
+  if (depth > MAX_CAUSE_DEPTH) return false;
+
+  const errorCode = (error as Error & { code?: string }).code;
+  if (errorCode && UNSTORABLE_TEXT_PG_CODES.has(errorCode)) return true;
+
+  // DrizzleQueryError wraps the underlying pg error as `cause`
+  const cause = (error as Error & { cause?: unknown }).cause;
+  if (cause) return isDbUnstorableTextError(cause, depth + 1);
 
   return false;
 }

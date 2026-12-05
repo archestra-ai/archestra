@@ -785,39 +785,39 @@ describe("extractOwnedAppRender", () => {
     },
   };
 
-  it.each([
-    "edit_app",
-    "render_app",
-  ])("matches archestra__%s with a UUID structuredContent.id", (shortName) => {
-    expect(
-      extractOwnedAppRender({
-        toolName: `archestra__${shortName}`,
-        output,
-        getToolShortName,
-      }),
-    ).toEqual({
-      appId: "947051c7-ea8e-48ed-8077-a3cc904d9d61",
-      appName: "To Do App",
-      latestVersion: 3,
-    });
-  });
+  it.each(["edit_app", "render_app"])(
+    "matches archestra__%s with a UUID structuredContent.id",
+    (shortName) => {
+      expect(
+        extractOwnedAppRender({
+          toolName: `archestra__${shortName}`,
+          output,
+          getToolShortName,
+        }),
+      ).toEqual({
+        appId: "947051c7-ea8e-48ed-8077-a3cc904d9d61",
+        appName: "To Do App",
+        latestVersion: 3,
+      });
+    },
+  );
 
-  it.each([
-    "edit_app",
-    "render_app",
-  ])("matches a bare %s name (run_tool accepts bare archestra short names)", (shortName) => {
-    expect(
-      extractOwnedAppRender({
-        toolName: shortName,
-        output,
-        getToolShortName,
-      }),
-    ).toEqual({
-      appId: "947051c7-ea8e-48ed-8077-a3cc904d9d61",
-      appName: "To Do App",
-      latestVersion: 3,
-    });
-  });
+  it.each(["edit_app", "render_app"])(
+    "matches a bare %s name (run_tool accepts bare archestra short names)",
+    (shortName) => {
+      expect(
+        extractOwnedAppRender({
+          toolName: shortName,
+          output,
+          getToolShortName,
+        }),
+      ).toEqual({
+        appId: "947051c7-ea8e-48ed-8077-a3cc904d9d61",
+        appName: "To Do App",
+        latestVersion: 3,
+      });
+    },
+  );
 
   it.each([
     ["foreign server prefix", "other__edit_app", output],
@@ -1625,7 +1625,7 @@ describe("collectSubagentToolCalls", () => {
         toolName,
         state: "output-available",
       },
-      // biome-ignore lint/suspicious/noExplicitAny: minimal part stub
+      // oxlint-disable-next-line typescript/no-explicit-any -- minimal part stub
     }) as any;
 
   const message = (parts: unknown[]): UIMessage =>
@@ -1698,7 +1698,7 @@ describe("collectSubagentToolCalls", () => {
         {
           type: SUBAGENT_TOOL_CALL_PART_TYPE,
           data: { toolName: "x" },
-          // biome-ignore lint/suspicious/noExplicitAny: malformed stub
+          // oxlint-disable-next-line typescript/no-explicit-any -- malformed stub
         } as any,
       ]),
     ]);
@@ -1717,7 +1717,7 @@ describe("collectSubagentToolCalls", () => {
         errorText: "nope",
         state: "output-error",
       },
-      // biome-ignore lint/suspicious/noExplicitAny: minimal part stub
+      // oxlint-disable-next-line typescript/no-explicit-any -- minimal part stub
     } as any;
     const map = collectSubagentToolCalls([message([richPart])]);
     expect(map.get("P1")?.[0]).toMatchObject({
@@ -1743,15 +1743,12 @@ describe("isBlankAssistantTextPart", () => {
     text,
   });
 
-  it.each([
-    " ",
-    "   ",
-    "\n\n",
-    "\t",
-    "\n  \t ",
-  ])("suppresses whitespace-only assistant text %j", (text) => {
-    expect(isBlankAssistantTextPart(textPart(text), "assistant")).toBe(true);
-  });
+  it.each([" ", "   ", "\n\n", "\t", "\n  \t "])(
+    "suppresses whitespace-only assistant text %j",
+    (text) => {
+      expect(isBlankAssistantTextPart(textPart(text), "assistant")).toBe(true);
+    },
+  );
 
   it("suppresses an empty-string assistant text part", () => {
     expect(isBlankAssistantTextPart(textPart(""), "assistant")).toBe(true);
@@ -1780,16 +1777,12 @@ describe("isBlankAssistantTextPart", () => {
 describe("isBlankReasoningPart", () => {
   const reasoningPart = (text?: string) => ({ type: "reasoning", text });
 
-  it.each([
-    "",
-    " ",
-    "   ",
-    "\n\n",
-    "\t",
-    "\n  \t ",
-  ])("suppresses a reasoning part with no readable text %j", (text) => {
-    expect(isBlankReasoningPart(reasoningPart(text))).toBe(true);
-  });
+  it.each(["", " ", "   ", "\n\n", "\t", "\n  \t "])(
+    "suppresses a reasoning part with no readable text %j",
+    (text) => {
+      expect(isBlankReasoningPart(reasoningPart(text))).toBe(true);
+    },
+  );
 
   it("suppresses a reasoning part with undefined text (redacted thinking)", () => {
     expect(isBlankReasoningPart(reasoningPart(undefined))).toBe(true);

@@ -19,8 +19,10 @@ import { decodeArchivedObject, type LogArchiveKind } from "./content.ee";
  * the row's access check and its decryption, on rows whose content columns
  * may hold the archive marker; other rows pass through unchanged.
  *
- * Failures are errors, never empty content: a deleted provider is 410, a
- * provider that can't be read is 502 with its own explanation.
+ * A provider that can't be read is an error (502, with its own explanation),
+ * never empty content: reading again later may work. A deleted provider is
+ * not an error: that content is gone for good, so the row comes back with its
+ * markers flagged `unavailable` and the page shows the rest of the log.
  */
 
 /**
@@ -43,6 +45,11 @@ export async function loadArchivedInteractionContent(
       id: row.id,
       pointer,
     });
+    if (!object) {
+      row.request = markProviderDeleted(row.request);
+      if ("response" in row) row.response = markProviderDeleted(row.response);
+      return;
+    }
     Object.assign(
       row,
       decryptInteractionRow({
@@ -68,6 +75,17 @@ export async function loadArchivedMcpToolCallContent(row: {
     id: row.id,
     pointer,
   });
+  if (!object) {
+    const toolCall = row.toolCall as { arguments?: unknown } | null;
+    if (toolCall && isLogArchived(toolCall.arguments)) {
+      row.toolCall = {
+        ...toolCall,
+        arguments: markProviderDeleted(toolCall.arguments),
+      };
+    }
+    row.toolResult = markProviderDeleted(row.toolResult);
+    return;
+  }
   Object.assign(
     row,
     decryptMcpToolCallRow({
@@ -101,6 +119,14 @@ function toolCallPointer(row: {
   return null;
 }
 
+/** An archive marker, flagged as unreadable for good; anything else as is. */
+function markProviderDeleted(value: unknown): unknown {
+  return isLogArchived(value)
+    ? { ...value, unavailable: "provider_deleted" }
+    : value;
+}
+
+/** The archived object, or null when its blob provider was deleted. */
 async function readArchivedObject<K extends LogArchiveKind>(params: {
   kind: K;
   id: string;
@@ -113,12 +139,7 @@ async function readArchivedObject<K extends LogArchiveKind>(params: {
       organizationId: params.pointer.organizationId,
     });
   } catch (error) {
-    if (error instanceof ApiError && error.statusCode === 404) {
-      throw new ApiError(
-        410,
-        "This log's content was archived to a blob provider that has since been deleted, so it can't be loaded.",
-      );
-    }
+    if (error instanceof ApiError && error.statusCode === 404) return null;
     throw error;
   }
   let body: Buffer;

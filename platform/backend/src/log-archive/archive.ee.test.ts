@@ -293,6 +293,84 @@ describe("log archive", () => {
       expect(s3.keys()).toEqual([]);
     });
 
+    test("a held-back parent is archived once its child is, on a later run", async ({
+      makeOrganization,
+      makeAgent,
+    }) => {
+      const org = await makeOrganization();
+      const agent = await makeAgent({ organizationId: org.id });
+      const msgs1 = [user("one")];
+      const msgs2 = [...msgs1, assistant("a1"), user("two")];
+      const sessionId = crypto.randomUUID();
+      const r1 = await createInSession({
+        profileId: agent.id,
+        sessionId,
+        messages: msgs1,
+        createdAt: OLD(),
+      });
+      const r2 = await createInSession({
+        profileId: agent.id,
+        sessionId,
+        messages: msgs2,
+        createdAt: RECENT(),
+      });
+      await useArchive(org.id);
+      // The first run passes the parent: its child still needs it.
+      await runLogArchive();
+      expect(isLogArchived((await rawInteraction(r1.id)).request)).toBe(false);
+
+      // Time passes and the child becomes due, still after the cursor.
+      await db
+        .update(schema.interactionsTable)
+        .set({ createdAt: new Date(Date.now() - 39 * DAY) })
+        .where(eq(schema.interactionsTable.id, r2.id));
+      await runLogArchive();
+
+      for (const [row, messages] of [
+        [r1, msgs1],
+        [r2, msgs2],
+      ] as const) {
+        expect(isLogArchived((await rawInteraction(row.id)).request)).toBe(
+          true,
+        );
+        InteractionDeltaManager.reset();
+        const read = await InteractionModel.findById(row.id);
+        expect(
+          (read?.request as { messages: unknown[] } | undefined)?.messages,
+        ).toEqual(messages);
+      }
+    });
+
+    test("fills a missing session preview before archiving, instead of passing the row", async ({
+      makeOrganization,
+      makeAgent,
+    }) => {
+      const org = await makeOrganization();
+      const agent = await makeAgent({ organizationId: org.id });
+      const row = await createInSession({
+        profileId: agent.id,
+        sessionId: crypto.randomUUID(),
+        messages: [user("what the session list shows")],
+        createdAt: OLD(),
+      });
+      // As if the preview backfill had not reached it yet.
+      await db
+        .update(schema.interactionsTable)
+        .set({ sessionPreview: null })
+        .where(eq(schema.interactionsTable.id, row.id));
+      await useArchive(org.id);
+
+      await runLogArchive();
+
+      const { rows } = await db.execute<{ session_preview: unknown }>(
+        sql`SELECT session_preview FROM interactions WHERE id = ${row.id}::uuid`,
+      );
+      expect(JSON.stringify(rows[0].session_preview)).toContain(
+        "what the session list shows",
+      );
+      expect(isLogArchived((await rawInteraction(row.id)).request)).toBe(true);
+    });
+
     test("does not clear a row that changed after it was read", async ({
       makeOrganization,
       makeAgent,
@@ -394,7 +472,7 @@ describe("log archive", () => {
       });
     });
 
-    test("is a 410 once the provider holding it is deleted", async ({
+    test("once the provider holding it is deleted, reads the row with its content flagged unavailable", async ({
       makeOrganization,
       makeAgent,
       makeInteraction,
@@ -411,9 +489,17 @@ describe("log archive", () => {
         moveTo: second,
       });
 
-      await expect(InteractionModel.findById(row.id)).rejects.toMatchObject({
-        statusCode: 410,
-      });
+      // Gone for good, so not an error: the rest of the log still shows.
+      const read = await InteractionModel.findById(row.id);
+      expect(read?.model).toBe(row.model);
+      for (const content of [read?.request, read?.response]) {
+        expect(isLogArchived(content)).toBe(true);
+        expect(content).toMatchObject({ unavailable: "provider_deleted" });
+      }
+      // Never stored: the row itself still holds the plain marker.
+      expect(
+        (await rawInteraction(row.id)).request as Record<string, unknown>,
+      ).not.toHaveProperty("unavailable");
     });
   });
 

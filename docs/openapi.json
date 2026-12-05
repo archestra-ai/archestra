@@ -371,6 +371,12 @@
               "blobProviderId",
               "key"
             ]
+          },
+          "unavailable": {
+            "type": "string",
+            "enum": [
+              "provider_deleted"
+            ]
           }
         },
         "required": [
@@ -28495,6 +28501,12 @@
               "key"
             ],
             "additionalProperties": false
+          },
+          "unavailable": {
+            "type": "string",
+            "enum": [
+              "provider_deleted"
+            ]
           }
         },
         "required": [

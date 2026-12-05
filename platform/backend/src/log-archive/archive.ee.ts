@@ -18,6 +18,7 @@ import {
 import { enterpriseTier } from "@/enterprise-tier";
 import { toolResultOutcome } from "@/log-content";
 import logger from "@/logging";
+import InteractionModel from "@/models/interaction";
 import InteractionDeltaManager from "@/models/interaction-delta-manager";
 import LogArchiveModel, {
   type ArchivableInteractionRow,
@@ -50,6 +51,8 @@ import { encodeArchivedObject, logArchiveObjectKey } from "./content.ee";
 const LOG_ARCHIVE_BATCH_SIZE = 1000;
 /** Uploads in flight at once. */
 const CONCURRENCY = 8;
+/** Reads of a row that keeps changing under the archive before it is left. */
+const CLEAR_ATTEMPTS = 3;
 
 /**
  * Archive every organization that picked a blob provider, when the
@@ -230,31 +233,65 @@ async function archiveInteractionAndAncestors(
   let archived = 0;
   let next: string | null = id;
   while (next) {
-    const row = await LogArchiveModel.findInteraction({
-      organizationId: context.organizationId,
-      id: next,
-      afterDays: context.afterDays,
-    });
-    if (!row || !(await archiveInteraction(context, row))) break;
+    const row = await archiveInteractionWithRetry(context, next);
+    if (!row) break;
     archived += 1;
     next = row.parentId;
   }
   return archived;
 }
 
-/** Write one interaction's content and clear it; false when it stays. */
+/**
+ * Archive one interaction and return it, or null when it stays. The cursor
+ * never comes back to a row it passed, so a row that is only briefly in the
+ * way is dealt with here rather than skipped: one still without a session
+ * preview gets it first (the session list reads it from the content), and
+ * one that changed between the read and the clear (a content key rotation
+ * sweep, a late cost update) is read again.
+ */
+async function archiveInteractionWithRetry(
+  context: ArchiveContext,
+  id: string,
+): Promise<ArchivableInteractionRow | null> {
+  for (let attempt = 0; attempt < CLEAR_ATTEMPTS; attempt += 1) {
+    const read = () =>
+      LogArchiveModel.findInteraction({
+        organizationId: context.organizationId,
+        id,
+        afterDays: context.afterDays,
+      });
+    let row = await read();
+    if (row?.needsPreview) {
+      await InteractionModel.fillSessionPreviews([row.id]);
+      row = await read();
+    }
+    if (!row) return null;
+    const outcome = await archiveInteraction(context, row);
+    if (outcome === "archived") return row;
+    if (outcome === "stays") return null;
+  }
+  logger.warn(
+    { organizationId: context.organizationId, interactionId: id },
+    "Log archive left an interaction that kept changing while it was archived",
+  );
+  return null;
+}
+
+/**
+ * Write one interaction's content and clear it. "changed" when the row was
+ * written to between the read and the clear, so it should be read again.
+ */
 async function archiveInteraction(
   context: ArchiveContext,
   row: ArchivableInteractionRow,
-): Promise<boolean> {
+): Promise<"archived" | "stays" | "changed"> {
   if (
     !row.due ||
-    row.needsPreview ||
     row.hasLiveChild ||
     // Keyed to a browser the server doesn't have: nothing to move.
     row.encryptedChatConversationId !== null
   ) {
-    return false;
+    return "stays";
   }
   const content = readInteractionRow({
     request: row.request,
@@ -266,7 +303,7 @@ async function archiveInteraction(
     isEncryptedChatUnavailableContent(content.response)
   ) {
     // Already archived, or never stored.
-    return false;
+    return "stays";
   }
 
   // The object holds the full request, so reading it back needs no chain.
@@ -309,21 +346,41 @@ async function archiveInteraction(
       ...mediaUsageOf(row.response),
     },
   });
-  return LogArchiveModel.clearInteraction({
+  const cleared = await LogArchiveModel.clearInteraction({
     id: row.id,
     xmin: row.xmin,
     request: markers.request,
     response: markers.response,
   });
+  return cleared ? "archived" : "changed";
 }
 
-/** Write one tool call's content and clear it; returns 1 when archived. */
+/**
+ * Archive one tool call; returns 1 when archived. Like interactions, a row
+ * that changed between the read and the clear is read again.
+ */
 async function archiveMcpToolCall(
   context: ArchiveContext,
   id: string,
 ): Promise<number> {
+  for (let attempt = 0; attempt < CLEAR_ATTEMPTS; attempt += 1) {
+    const outcome = await archiveMcpToolCallOnce(context, id);
+    if (outcome === "archived") return 1;
+    if (outcome === "stays") return 0;
+  }
+  logger.warn(
+    { organizationId: context.organizationId, mcpToolCallId: id },
+    "Log archive left a tool call that kept changing while it was archived",
+  );
+  return 0;
+}
+
+async function archiveMcpToolCallOnce(
+  context: ArchiveContext,
+  id: string,
+): Promise<"archived" | "stays" | "changed"> {
   const row = await LogArchiveModel.findMcpToolCall(id);
-  if (!row || row.encryptedChatConversationId !== null) return 0;
+  if (!row || row.encryptedChatConversationId !== null) return "stays";
   const content = readMcpToolCallRow({
     toolCall: row.toolCall,
     toolResult: row.toolResult,
@@ -335,7 +392,7 @@ async function archiveMcpToolCall(
     isEncryptedChatUnavailableContent(toolCall?.arguments) ||
     isEncryptedChatUnavailableContent(content.toolResult)
   ) {
-    return 0;
+    return "stays";
   }
 
   const stored = encryptMcpToolCallInsert({
@@ -383,7 +440,7 @@ async function archiveMcpToolCall(
     toolName: toolCall?.name ?? null,
     isError: outcome?.isError ?? null,
   });
-  return cleared ? 1 : 0;
+  return cleared ? "archived" : "changed";
 }
 
 function pointerFor(context: ArchiveContext, key: string): LogArchivePointer {

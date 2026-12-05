@@ -83,6 +83,12 @@ function describeUnavailable(value: UnavailableContent): {
       body: "This content is encrypted with a key held only in the browser that started the chat. It can be recovered with the escrow key, which is held offline.",
     };
   }
+  if (isLogArchived(value) && value.unavailable === "provider_deleted") {
+    return {
+      title: "Archived content unavailable",
+      body: "This log's content was archived to a blob provider that has since been deleted, so it can't be loaded. The rest of the log is still here.",
+    };
+  }
   if (isLogArchived(value)) {
     return {
       title: "Archived",

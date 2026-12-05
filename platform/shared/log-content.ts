@@ -101,6 +101,11 @@ export const LogArchivedSchema = LogContentNotStoredSchema.omit({
   .extend({
     __redacted: z.literal(LOG_ARCHIVE_REDACTED_VALUE),
     __archive: LogArchivePointerSchema,
+    /**
+     * Set only in API responses, never stored: the blob provider holding the
+     * content was deleted, so it can no longer be loaded.
+     */
+    unavailable: z.literal("provider_deleted").optional(),
   })
   .meta({ id: "LogArchived" });
 

@@ -365,7 +365,8 @@ function BlobProvidersDescription() {
   return (
     <>
       Object storage that features write files to, such as scheduled cost
-      exports. Configure a bucket once and reuse it everywhere.{" "}
+      exports and archived logs. Configure a bucket once and reuse it
+      everywhere.{" "}
       <ExternalDocsLink href={getDocsUrl(DocsPage.PlatformBlobProviders)}>
         Learn more
       </ExternalDocsLink>

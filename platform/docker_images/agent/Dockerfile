@@ -51,23 +51,34 @@ RUN printf '%s\n' 'Acquire::http::No-Cache "true";' > /etc/apt/apt.conf.d/99dhi-
 
 # Require fixed apt, OpenSSL and Cyrus SASL packages and refresh cached apt layers.
 # CVE-2026-109518 (apt), CVE-2026-84782 (OpenSSL), CVE-2026-107161 (Cyrus SASL).
-# Keep already-installed hardened packages; libssl-dev still pulls in its
-# matching fixed OpenSSL libraries, and the version checks below enforce them.
+# Keep already-installed hardened packages, except OpenSSL: the base ships
+# 3.5.9-1~deb13u1+dhi2 and DHI's mirror has nothing newer, while
+# CVE-2026-84786, CVE-2026-107493 and CVE-2026-107496 are fixed in Debian's
+# 3.5.10-1~deb13u1 (trixie-security). Upgrade every binary of the openssl
+# source package to it, and let the version checks below enforce the floor.
 RUN apt-get update -qq \
  && apt-get install -y --no-upgrade --no-install-recommends \
       apt libapt-pkg7.0 build-essential ca-certificates curl ffmpeg fonts-dejavu-core git jq less \
-      libsasl2-2 libsasl2-modules-db libssl-dev libssl3t64 \
-      openssh-client openssl pkg-config procps python3 python3-venv ripgrep tmux ncurses-term gzip hostname bsdutils \
+      libsasl2-2 libsasl2-modules-db \
+      openssh-client pkg-config procps python3 python3-venv ripgrep tmux ncurses-term gzip hostname bsdutils \
+ && apt-get install -y --no-install-recommends \
+      libssl-dev libssl3t64 openssl openssl-provider-legacy \
  && for package in apt libapt-pkg7.0; do \
       dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '3.0.4' || exit 1; \
     done \
- && for package in openssl libssl3t64 libssl-dev; do \
-      dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '3.5.9-1~deb13u1' || exit 1; \
+ && for package in openssl libssl3t64 libssl-dev openssl-provider-legacy; do \
+      dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '3.5.10-1~deb13u1' || exit 1; \
     done \
  && for package in libsasl2-2 libsasl2-modules-db; do \
       dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '2.1.28+dfsg1-9' || exit 1; \
     done \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /var/lib/apt/lists/* \
+ && for record in /var/lib/dpkg/status.d/*; do \
+      package=$(sed -n 's/^Package: //p' "$record" | head -n 1); \
+      [ -n "$package" ] || continue; \
+      version=$(sed -n 's/^Version: //p' "$record" | head -n 1); \
+      [ "$(dpkg-query -W -f='${Version}' "$package" 2>/dev/null)" = "$version" ] || rm -f "$record"; \
+    done
 
 # A local PostgreSQL with pgvector for projects that need a database. Debian's
 # own postgresql-common enables the PGDG repository: Debian's pgvector

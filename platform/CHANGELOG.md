@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.4.46](https://github.com/archestra-ai/archestra/compare/platform-v1.4.45...platform-v1.4.46) (2026-12-06)
+
+
+### Bug Fixes
+
+* **backend:** answer a conflict or a per-id failure instead of 500 on nine request paths (backport r ([#11714](https://github.com/archestra-ai/archestra/issues/11714)) ([49eb577](https://github.com/archestra-ai/archestra/commit/49eb577d9aa9717bc86e766028524d7e5fa97350))
+* **backend:** show agent tools bound to org-wide installs of global registry  (backport release/1.4) ([#11735](https://github.com/archestra-ai/archestra/issues/11735)) ([83d9f77](https://github.com/archestra-ai/archestra/commit/83d9f7740c05770c301494b2112e4ee099b3229b))
+* **chat:** line the search palette's "Type to search older chats" hint up wit (backport release/1.4) ([#11719](https://github.com/archestra-ai/archestra/issues/11719)) ([dd2101e](https://github.com/archestra-ai/archestra/commit/dd2101ea42a90778784be6bc0964eb4052ff137f))
+* **chat:** load older sidebar runs on scroll instead of a narrow "More runs"  (backport release/1.4) ([#11720](https://github.com/archestra-ai/archestra/issues/11720)) ([c9da118](https://github.com/archestra-ai/archestra/commit/c9da118ac973a97057c3cc224525ba0a94a3e02d))
+* forward absolute-form proxy requests and stop reporting draining refusals (backport release/1.4 ([#11730](https://github.com/archestra-ai/archestra/issues/11730)) ([0048fac](https://github.com/archestra-ai/archestra/commit/0048fac959d9353723194e57fa89f447a2e168d1))
+
+
+### Miscellaneous Chores
+
+* update client versions (release/1.4) ([#11709](https://github.com/archestra-ai/archestra/issues/11709)) ([6ee7697](https://github.com/archestra-ai/archestra/commit/6ee7697452cf4a7b19ce2e7d60170a8769fd3448))
+
 ## [1.4.45](https://github.com/archestra-ai/archestra/compare/platform-v1.4.44...platform-v1.4.45) (2026-12-04)
 
 

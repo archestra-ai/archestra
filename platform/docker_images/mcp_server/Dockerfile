@@ -142,13 +142,10 @@ RUN apk add --no-cache \
    # Network and SSL/TLS support
    curl \
    wget \
-   # DNS resolution
-   bind-tools \
    # Additional SSL/TLS libraries
    openssl-dev && \
    # CVE-2025-55130, CVE-2025-55131: Node.js vulnerabilities fixed in 24.13.0-r0
    # CVE-2026-21637: Node.js vulnerability
-   # CVE-2025-13878: BIND vulnerability fixed in 9.20.18-r0
    # CVE-2026-22796 and 11 others: OpenSSL vulnerabilities fixed in 3.5.5-r0
    # CVE-2026-22184: zlib vulnerability fixed in 1.3.2-r0
    # CVE-2026-32767: expat XML parser vulnerability
@@ -163,13 +160,9 @@ RUN apk add --no-cache \
    # runtime dependency), so it must be upgraded explicitly here.
    # Copy the same Go 1.26.9 toolchain used by the platform builders for the
    # October 2026 stdlib security fixes; Alpine packages can lag upstream patches.
-   apk upgrade --no-cache bind openssl zlib expat sqlite-libs && \
+   apk upgrade --no-cache openssl zlib expat sqlite-libs && \
    # CVE-2026-111497: libcurl links the shared Brotli decoder.
    apk add --no-cache --upgrade "brotli-libs>=1.2.1-r0" && \
-   # The pinned build can keep bind 9.20.26-r0 after Alpine publishes security
-   # fixes. Require 9.20.30-r0 for CVE-2026-94300, CVE-2026-97313,
-   # CVE-2026-96888 and CVE-2026-19630 in addition to the earlier fixes.
-   apk add --no-cache --upgrade "bind>=9.20.30-r0" && \
    apk add --no-cache --upgrade "curl>=8.23.0-r0" "libcurl>=8.23.0-r0" \
        "util-linux>=2.41.6-r1" && \
    # CVE-2026-63076, CVE-2026-63075, CVE-2026-63072, CVE-2026-54874, CVE-2026-18798,
@@ -188,10 +181,6 @@ RUN apk add --no-cache \
    # CVE-2026-103111: require the fixed pcre2 release and invalidate the cached
    # package layer, which otherwise retains the vulnerable 10.48-r0 build.
    apk add --no-cache --upgrade "pcre2>=10.49-r0" && \
-   # Match the fixed bind version above for its installed tools and libraries.
-   # `bind` in the bare `apk upgrade` above has the same cached-layer problem as openssl,
-   # so both installed bind-origin packages get explicit floors.
-   apk add --no-cache --upgrade "bind-tools>=9.20.30-r0" "bind-libs>=9.20.30-r0" && \
    # CVE-2026-85091: zlib vulnerability (HIGH) fixed in 1.3.2-r1. `zlib` is in the bare
    # `apk upgrade` list above, which cannot express a version floor, so the cached layer
    # kept 1.3.2-r0.
@@ -202,9 +191,12 @@ RUN apk add --no-cache \
    apk add --no-cache --upgrade "musl>=1.2.5-r24" "musl-utils>=1.2.5-r24" && \
    # CVE-2026-119079, CVE-2026-112323, CVE-2026-112322, CVE-2026-112321, CVE-2026-112320,
    # CVE-2026-112314, CVE-2026-107778: krb5 vulnerabilities (HIGH) fixed in 1.22.3-r0.
-   # krb5-libs comes in transitively through bind-libs, bind-tools and libtirpc, so no
-   # earlier line upgrades it; it is the only installed krb5-origin package.
-   apk add --no-cache --upgrade "krb5-libs>=1.22.3-r0"
+   # Nothing this stage installs depends on krb5-libs; only a base that ships it
+   # (through libtirpc) has it, and then it is the only krb5-origin package.
+   # Upgrade it only when present, so the floor does not install Kerberos.
+   if apk info -e krb5-libs >/dev/null; then \
+     apk add --no-cache --upgrade "krb5-libs>=1.22.3-r0"; \
+   fi
 
 # Go toolchain sourced from the hardened golang image (Alpine apk currently ships go-1.25.9-r0).
 # DHI keeps GOROOT at /usr/lib/go; it stays at /usr/local/go here, since go finds its root from its own path.

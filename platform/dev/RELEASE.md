@@ -6,7 +6,7 @@ Two release tracks: **RCs** publish from `main` (`1.5.0-rc.N`), **stable** relea
 
 **Publish an RC**
 
-1. Merge the open `chore(main): release platform X.Y.0-rc.N` PR once its checks pass.
+1. Wait until the open `chore(main): release platform X.Y.0-rc.N` PR lists the latest `main` commits, then merge it once its checks pass. Avoid merging to `main` while it sits in the queue (see **Troubleshooting**).
 2. Ask a second Engineering member to approve the publisher run.
 
 **Ship a stable fix**
@@ -18,7 +18,7 @@ Two release tracks: **RCs** publish from `main` (`1.5.0-rc.N`), **stable** relea
 **Cut a new stable line** (a repository admin, usually with an agent running the `managing-archestra-releases` skill; `1.5` as the example)
 
 1. In archestra-ai/infra, add `"1.5"` to `mergeQueue` in `github/org/archestra-release-lines.json` and merge it.
-2. Publish the RC that becomes `1.5.0` (see **Publish an RC**).
+2. Publish the RC that becomes `1.5.0` (see **Publish an RC**). The cut waits for it: `plan` and `cut` refuse an RC that is not published yet.
 3. Preview, then cut:
    ```bash
    python3 .github/scripts/stable-line.py plan --rc-tag platform-v1.5.0-rc.N
@@ -196,6 +196,7 @@ See [migration upgrade checks](../backend/src/database/migrations/README.md) for
 ## Troubleshooting
 
 - **Build failure:** use **Re-run all jobs** on the same run (or the Release Gate message's *Retry*), never **Re-run failed jobs**: digests and candidate selections are per-attempt artifacts, so a partial re-run fails with `Incomplete release digest set`. A full re-run promotes the same queue-scanned archives again without rebuilding, while that scan is under 24 hours old.
+- **Release PR dropped from the queue, or Release Please fails with `Error updating ref heads/release-please--…`:** Release Please cannot push to a release PR's branch while that PR waits in the merge queue. A commit landing on the branch meanwhile fails that Release Please run and leaves the queued PR stale, and the queue then drops it. Take the PR out of the queue if it is still there, re-run the failed Release Please run (all jobs), confirm the PR now sits on the branch head and lists the new commits, then queue it again.
 - **No release PR after a change outside `platform/`:** Release Please logs `No commits for path: platform, skipping`. Merge a small change under `platform/` to the branch.
 - **Qualification fails before merging:** fix the candidate first. If a failed build already created an unpublished draft, abandon it as below.
 - **Abandon an unpublished candidate** (explicit authorization required):

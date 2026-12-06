@@ -366,10 +366,29 @@ class AgentToolModel {
               schema.internalMcpCatalogTable.id,
             ),
           )
+          .leftJoin(
+            schema.membersTable,
+            and(
+              eq(schema.membersTable.userId, schema.mcpServersTable.ownerId),
+              eq(schema.membersTable.organizationId, organizationId),
+            ),
+          )
           .where(
             and(
               eq(schema.mcpServersTable.scope, "org"),
-              eq(schema.internalMcpCatalogTable.organizationId, organizationId),
+              or(
+                eq(
+                  schema.internalMcpCatalogTable.organizationId,
+                  organizationId,
+                ),
+                // A global registry entry (no organization) belongs to every
+                // organization, so its org-wide install is this organization's
+                // when the person who installed it is a member here.
+                and(
+                  isNull(schema.internalMcpCatalogTable.organizationId),
+                  isNotNull(schema.membersTable.id),
+                ),
+              ),
               // Active installs only — a soft-deleted install grants no access.
               notDeleted(schema.mcpServersTable),
             ),

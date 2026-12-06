@@ -121,6 +121,10 @@ RUN npm ci
 
 # Final stage - minimal runtime image with Python 3.12
 FROM dhi.io/python:3.12.16-alpine3.23-dev@sha256:efca22607107f757edbc8e486a850bf6ef47be4c198a0fae1742d71b0db1cb95
+# refresh-os-packages.yml moves this date every week. A new value changes the
+# cache key of every RUN below, so the package installs resolve against the
+# distribution's current index instead of a cached layer's old versions.
+ARG OS_PACKAGES_REFRESHED=2026-12-06
 
 # Install runtime dependencies only (npm copied from node-builder stage to avoid Alpine CVE)
 RUN apk add --no-cache \

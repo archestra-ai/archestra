@@ -176,6 +176,9 @@ workflows:
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
     '.github/workflows/random-issue-pr-assignee.yml':
         - 'actions/github-script@v9.0.0'
+    '.github/workflows/refresh-os-packages.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'archestra-ai/.github@v1.45.6'
     '.github/workflows/release-finalize.yml':
         - 'actions/checkout@v7.0.1'
         - 'archestra-ai/.github@v1.45.6'

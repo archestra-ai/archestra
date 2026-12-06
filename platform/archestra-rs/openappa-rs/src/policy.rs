@@ -4,6 +4,7 @@
 //! derives to a canonical identity (`<catalog>__<tool>` → `mcp/<catalog>/<tool>`), so a
 //! battery rule written canonically reaches an installed catalog through the
 //! `aliases.mcp` table the host composes into the document.
+use appa_engine::analysis::PolicyAnalysis;
 use appa_eventlog::LogStore;
 use appa_package::PackageName;
 use appa_runtime::{
@@ -258,6 +259,49 @@ pub(crate) fn compose_with_rosters(
     batteries: &[ResolvedBattery],
     rosters: &MemberRosters,
 ) -> Result<Composed, String> {
+    let (document, config) = hosted_config(root, batteries, rosters)?;
+    let content = String::from_utf8(config.policy_file().bytes().to_vec())
+        .map_err(|error| error.to_string())?;
+    let content = strip_default_result_cap(&document, content)?;
+    let composed: toml::Table = toml::from_str(&content).map_err(|error| error.to_string())?;
+    crate::fragments::refuse_reserved_authorities(&composed)?;
+    let credentials = config.credentials().clone();
+    Runtime::check_hosted(config, None, crate::adapter::adapter())
+        .map_err(|error| error.to_string())?;
+    Ok(Composed {
+        content,
+        credentials,
+    })
+}
+
+/// One side of a policy change: a root with the batteries and rosters it composes with.
+pub(crate) struct PolicySource {
+    pub root: String,
+    pub batteries: Vec<ResolvedBattery>,
+    pub rosters: MemberRosters,
+}
+
+/// What `proposed` shadows, changes and auto-approves next to `current` (`None`: a
+/// first policy), each composed as [`compose_with_rosters`] composes it, so every rule
+/// keeps its source. Advisory: no call is checked.
+pub(crate) fn analyze(
+    current: Option<&PolicySource>,
+    proposed: &PolicySource,
+) -> Result<PolicyAnalysis, String> {
+    let config = |side: &PolicySource| {
+        hosted_config(&side.root, &side.batteries, &side.rosters).map(|(_, config)| config)
+    };
+    let current = current.map(config).transpose()?;
+    Runtime::analyze_hosted(current, config(proposed)?, crate::adapter::adapter())
+        .map_err(|error| error.to_string())
+}
+
+/// The root as authored, and its composition with `batteries` before any check.
+fn hosted_config(
+    root: &str,
+    batteries: &[ResolvedBattery],
+    rosters: &MemberRosters,
+) -> Result<(toml::Table, Config), String> {
     let document: toml::Table =
         toml::from_str(root).map_err(|error| format!("root policy: {error}"))?;
     refuse_host_variables(&document)?;
@@ -288,18 +332,7 @@ pub(crate) fn compose_with_rosters(
             .ok_or(IncludeResolution::Unknown)
     })
     .map_err(|error| error.to_string())?;
-    let content = String::from_utf8(config.policy_file().bytes().to_vec())
-        .map_err(|error| error.to_string())?;
-    let content = strip_default_result_cap(&document, content)?;
-    let composed: toml::Table = toml::from_str(&content).map_err(|error| error.to_string())?;
-    crate::fragments::refuse_reserved_authorities(&composed)?;
-    let credentials = config.credentials().clone();
-    Runtime::check_hosted(config, None, crate::adapter::adapter())
-        .map_err(|error| error.to_string())?;
-    Ok(Composed {
-        content,
-        credentials,
-    })
+    Ok((document, config))
 }
 
 /// The root with a readers table for every member roster a deployed target sends its
@@ -1375,6 +1408,39 @@ token_env = "APPA_PROVIDER_GITHUB_TOKEN"
             let error = compose(&root, &[battery]).unwrap_err();
             assert!(error.contains(&format!("{name:?}")), "{error}");
         }
+    }
+
+    /// Analysis composes both sides as a composition does, so a root rule that drops a
+    /// battery rule's floor is blamed on the root and the battery by name.
+    #[test]
+    fn analysis_names_the_battery_a_new_root_rule_shadows() {
+        use appa_engine::analysis::{RuleSource, Status};
+        let side = |rules: &str| {
+            PolicySource {
+            root: format!("include = [\"{GITHUB_ENTRY}\"]\n[policy]\nversion = 2\n{rules}"),
+            batteries: vec![ResolvedBattery {
+                policy: "[policy]\nversion = 2\n[[policy.tool]]\nname = \"mcp/github/get_file_contents\"\ndelta = {}\nrequires = { trust = \"trusted\" }\n".into(),
+                ..github_battery()
+            }],
+            rosters: MemberRosters::new(),
+        }
+        };
+        let open = "[[policy.tool]]\nname = \"mcp/github/get_file_contents\"\ndelta = {}\n";
+        let analysis = analyze(Some(&side("")), &side(open)).unwrap();
+        let found: Vec<(Status, RuleSource, RuleSource)> = analysis
+            .shadowing
+            .into_iter()
+            .map(|finding| (finding.status, finding.earlier.source, finding.later.source))
+            .collect();
+        assert_eq!(
+            found,
+            [(
+                Status::New,
+                RuleSource::Root,
+                RuleSource::Included("github".into())
+            )]
+        );
+        assert_eq!(analysis.changes, []);
     }
 
     #[test]

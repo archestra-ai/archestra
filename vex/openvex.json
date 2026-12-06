@@ -3,8 +3,8 @@
   "@id": "https://github.com/archestra-ai/archestra/blob/main/vex/openvex.json",
   "author": "Archestra (https://archestra.ai)",
   "role": "Document Creator",
-  "timestamp": "2026-12-04T21:53:10Z",
-  "version": 332,
+  "timestamp": "2026-12-06T14:02:57Z",
+  "version": 343,
   "statements": [
     {
       "vulnerability": {
@@ -7253,6 +7253,215 @@
       "timestamp": "2026-11-30T17:30:37Z",
       "justification": "vulnerable_code_not_present",
       "impact_statement": "The vulnerable dynaudnorm filter is compiled into libavfilter (libavfilter/af_dynaudnorm.c), not into this package; libavfilter's status is stated separately. Of the image's files, only libavfilter.so contains the dynaudnorm filter."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140229"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-06T14:02:56Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. tar checks an archive's decompression ratio only after zlib has inflated each written chunk, and reads zstd archives without being asked to. npm install of a 65 KB zstd package tarball that inflates to 2 GiB holds about 2.2 GB of memory for about one second, then aborts with TAR_ABORT and installs nothing. No long-running process in the image extracts archives with this tar, and node-gyp's only archive is the Node.js headers from nodejs.org or the mirror the operator configures, so an attacker can only make the install of their own package fail."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140229"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-06T14:02:56Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. tar checks an archive's decompression ratio only after zlib has inflated each written chunk, and reads zstd archives without being asked to. npm install of a 65 KB zstd package tarball that inflates to 2 GiB holds about 2.2 GB of memory for about one second, then aborts with TAR_ABORT and installs nothing. No long-running process in the image extracts archives with this tar, and node-gyp's only archive is the Node.js headers from nodejs.org or the mirror the operator configures, so an attacker can only make the install of their own package fail."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140229"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-06T14:02:56Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. tar checks an archive's decompression ratio only after zlib has inflated each written chunk, and reads zstd archives without being asked to. npm install of a 65 KB zstd package tarball that inflates to 2 GiB holds about 2.2 GB of memory for about one second, then aborts with TAR_ABORT and installs nothing. No long-running process in the image extracts archives with this tar, and node-gyp's only archive is the Node.js headers from nodejs.org or the mirror the operator configures, so an attacker can only make the install of their own package fail."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140229"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-06T14:02:56Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. tar checks an archive's decompression ratio only after zlib has inflated each written chunk, and reads zstd archives without being asked to. npm install of a 65 KB zstd package tarball that inflates to 2 GiB holds about 2.2 GB of memory for about one second, then aborts with TAR_ABORT and installs nothing. No long-running process in the image extracts archives with this tar, and node-gyp's only archive is the Node.js headers from nodejs.org or the mirror the operator configures, so an attacker can only make the install of their own package fail."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140229"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-06T14:02:57Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. tar checks an archive's decompression ratio only after zlib has inflated each written chunk, and reads zstd archives without being asked to. npm install of a 65 KB zstd package tarball that inflates to 2 GiB holds about 2.2 GB of memory for about one second, then aborts with TAR_ABORT and installs nothing. No long-running process in the image extracts archives with this tar, and node-gyp's only archive is the Node.js headers from nodejs.org or the mirror the operator configures, so an attacker can only make the install of their own package fail."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140229"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-06T14:02:57Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. tar checks an archive's decompression ratio only after zlib has inflated each written chunk, and reads zstd archives without being asked to. npm install of a 65 KB zstd package tarball that inflates to 2 GiB holds about 2.2 GB of memory for about one second, then aborts with TAR_ABORT and installs nothing. No long-running process in the image extracts archives with this tar, and node-gyp's only archive is the Node.js headers from nodejs.org or the mirror the operator configures, so an attacker can only make the install of their own package fail."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140229"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-06T14:02:57Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 inside npm 11.21.1, inside the npm 12.2.1 that OpenClaw depends on, inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it, and as a dependency that OpenClaw declares and never loads. tar checks an archive's decompression ratio only after zlib has inflated each written chunk, and reads zstd archives without being asked to. npm install of a 65 KB zstd package tarball that inflates to 2 GiB holds about 2.2 GB of memory for about one second, then aborts with TAR_ABORT and installs nothing. No long-running process in the image extracts archives with this tar, and node-gyp's only archive is the Node.js headers from nodejs.org or the mirror the operator configures, so an attacker can only make the install of their own package fail."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140229"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.21"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-06T14:02:57Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.21 only as a dependency of OpenClaw 2026.7.1-2, which loads it for three jobs: extracting an archive it is about to install and run (a plugin package, a download named in a skill's install spec, or an fd or ripgrep release from GitHub), listing a backup archive in openclaw backup verify, and writing a backup from its own state files. OpenClaw's extraction calls tar.x() with strict: true and checks each entry's path, type and size in onReadEntry, aborting at the first Link or SymbolicLink entry or at a path that is absolute or leaves the destination; it never restores a backup. tar checks an archive's decompression ratio only after zlib has inflated each written chunk, and reads zstd archives without being asked to. tar.x() with strict: true on a 65 KB zstd archive that inflates to 2 GiB holds about 2.2 GB of memory for under a second, writes 63 MB, then aborts with TAR_ABORT. OpenClaw's extraction would fail the same way: the process that fails is the OpenClaw install of that archive's content, and whoever can supply the archive already supplies code OpenClaw is about to run, so failing the install gives them nothing. Listing the archive with tar.t(), as openclaw backup verify does, reaches the same check and fails that one command."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140229"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-06T14:02:57Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. tar checks an archive's decompression ratio only after zlib has inflated each written chunk, and reads zstd archives without being asked to. npm install of a 65 KB zstd package tarball that inflates to 2 GiB holds about 2.2 GB of memory for about one second, then aborts with TAR_ABORT and installs nothing. No long-running process in the image extracts archives with this tar, and node-gyp's only archive is the Node.js headers from nodejs.org or the mirror the operator configures, so an attacker can only make the install of their own package fail."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140229"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/mcp-server-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-06T14:02:57Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.18.0, whose bundled tar the image replaces with it. tar checks an archive's decompression ratio only after zlib has inflated each written chunk, and reads zstd archives without being asked to. npm install of a 65 KB zstd package tarball that inflates to 2 GiB holds about 2.2 GB of memory for about one second, then aborts with TAR_ABORT and installs nothing. No long-running process in the image extracts archives with this tar, and node-gyp's only archive is the Node.js headers from nodejs.org or the mirror the operator configures, so an attacker can only make the install of their own package fail."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140229"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-06T14:02:57Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1. tar checks an archive's decompression ratio only after zlib has inflated each written chunk, and reads zstd archives without being asked to. npm install of a 65 KB zstd package tarball that inflates to 2 GiB holds about 2.2 GB of memory for about one second, then aborts with TAR_ABORT and installs nothing. No long-running process in the image extracts archives with this tar, and node-gyp's only archive is the Node.js headers from nodejs.org or the mirror the operator configures, so an attacker can only make the install of their own package fail."
     },
     {
       "vulnerability": {

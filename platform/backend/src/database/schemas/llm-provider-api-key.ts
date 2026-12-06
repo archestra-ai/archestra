@@ -94,6 +94,7 @@ const llmProviderApiKeysTable = pgTable(
       .$onUpdate(() => new Date()),
   },
   (table) => [
+    index("chat_api_keys_secret_id_idx").on(table.secretId),
     // Index for efficient lookups by organization
     index("chat_api_keys_organization_id_idx").on(table.organizationId),
     // Index for finding keys by org + provider

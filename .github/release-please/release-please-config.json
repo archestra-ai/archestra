@@ -66,9 +66,8 @@
     "platform": {
       "component": "platform",
       "release-type": "node",
-      "versioning": "prerelease",
-      "prerelease-type": "rc",
-      "prerelease": true,
+      "versioning": "always-bump-patch",
+      "prerelease": false,
       "initial-version": "0.0.1",
       "draft": true,
       "extra-files": [
@@ -103,7 +102,8 @@
           "type": "generic",
           "path": "/docs/pages/admin/upgrade-v1-4-to-v1-5.md"
         }
-      ]
+      ],
+      "release-as": "1.5.0"
     }
   },
   "plugins": [],

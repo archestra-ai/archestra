@@ -37,7 +37,37 @@ export function getFrontendBrowserSentryOptions(
     replaysSessionSampleRate: 0,
     replaysOnErrorSampleRate: 0,
     sendDefaultPii: false,
+    beforeSend: (event) => (isBrowserNetworkFailure(event) ? null : event),
   };
+}
+
+/**
+ * What each browser says when a `fetch` never got a response: Chrome,
+ * Firefox, then Safari. The SDK may append the host, as in
+ * "Failed to fetch (localhost:3000)". "Failed to fetch dynamically imported
+ * module" is a missing page file, not a lost connection, and stays reported.
+ */
+const NETWORK_FAILURE_MESSAGE =
+  /^(Failed to fetch|NetworkError when attempting to fetch resource\.|Load failed|The network connection was lost\.)( \([^)]*\))?$/;
+
+/**
+ * A request that never reached the backend: the server was restarting, the
+ * laptop slept, the user went offline or closed the tab mid-request. The
+ * browser reports these as a `TypeError`, and every API call that hit one
+ * (the API error toast, an error boundary, an unhandled rejection) filed it as
+ * an application error. The user still sees the failure; there is no defect
+ * on our side to triage.
+ */
+export function isBrowserNetworkFailure(event: object): boolean {
+  const exceptions = (
+    event as { exception?: { values?: { type?: string; value?: string }[] } }
+  ).exception?.values;
+  if (!exceptions?.length) return false;
+  return exceptions.every(
+    (exception) =>
+      exception.type === "TypeError" &&
+      NETWORK_FAILURE_MESSAGE.test(exception.value ?? ""),
+  );
 }
 
 export function getFrontendServerSentryOptions(

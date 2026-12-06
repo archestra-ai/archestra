@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.0](https://github.com/archestra-ai/archestra/compare/platform-v1.5.0-rc.51...platform-v1.5.0) (2026-12-06)
+
+
+### Miscellaneous Chores
+
+* **release:** configure release/1.5 for the 1.5.0 stable cut ([#11759](https://github.com/archestra-ai/archestra/issues/11759)) ([e38e169](https://github.com/archestra-ai/archestra/commit/e38e169e98bc579d9b9419ac6ce8bb94fb1c7949))
+
 ## [1.5.0-rc.51](https://github.com/archestra-ai/archestra/compare/platform-v1.5.0-rc.50...platform-v1.5.0-rc.51) (2026-12-06)
 
 

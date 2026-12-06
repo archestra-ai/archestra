@@ -999,6 +999,95 @@ describe("AgentToolModel.findAll", () => {
         tool.id,
       );
     });
+
+    test("non-admin users can see org-agent tools bound to an org-wide install of a global registry entry", async ({
+      makeAgent,
+      makeAgentTool,
+      makeInternalMcpCatalog,
+      makeMcpServer,
+      makeMember,
+      makeOrganization,
+      makeTool,
+      makeUser,
+    }) => {
+      const organization = await makeOrganization({ legacyPermissions: true });
+      const installer = await makeUser();
+      await makeMember(installer.id, organization.id);
+      const reader = await makeUser();
+      await makeMember(reader.id, organization.id);
+
+      const globalCatalog = await makeInternalMcpCatalog({
+        organizationId: null,
+      });
+      const agent = await makeAgent({ organizationId: organization.id });
+      const tool = await makeTool({
+        name: "global-catalog-org-installed-tool",
+        catalogId: globalCatalog.id,
+      });
+      const mcpServer = await makeMcpServer({
+        catalogId: globalCatalog.id,
+        scope: "org",
+        ownerId: installer.id,
+      });
+      await makeAgentTool(agent.id, tool.id, { mcpServerId: mcpServer.id });
+
+      const result = await AgentToolModel.findAll({
+        filters: { agentId: agent.id, excludeArchestraTools: true },
+        userId: reader.id,
+        organizationId: organization.id,
+        isAgentAdmin: false,
+        skipPagination: true,
+      });
+
+      expect(result.data.map((assignment) => assignment.tool.id)).toContain(
+        tool.id,
+      );
+    });
+
+    test("an org-wide install of a global registry entry made in another organization stays hidden", async ({
+      makeAgent,
+      makeAgentTool,
+      makeInternalMcpCatalog,
+      makeMcpServer,
+      makeMember,
+      makeOrganization,
+      makeTool,
+      makeUser,
+    }) => {
+      const organization = await makeOrganization({ legacyPermissions: true });
+      const otherOrganization = await makeOrganization();
+      const reader = await makeUser();
+      await makeMember(reader.id, organization.id);
+      const outsider = await makeUser();
+      await makeMember(outsider.id, otherOrganization.id);
+
+      const globalCatalog = await makeInternalMcpCatalog({
+        organizationId: null,
+      });
+      const agent = await makeAgent({ organizationId: organization.id });
+      const tool = await makeTool({
+        name: "global-catalog-foreign-install-tool",
+        catalogId: globalCatalog.id,
+      });
+      const foreignServer = await makeMcpServer({
+        catalogId: globalCatalog.id,
+        scope: "org",
+        ownerId: outsider.id,
+      });
+      await makeAgentTool(agent.id, tool.id, { mcpServerId: foreignServer.id });
+
+      const result = await AgentToolModel.findAll({
+        filters: { agentId: agent.id, excludeArchestraTools: true },
+        userId: reader.id,
+        organizationId: organization.id,
+        isAgentAdmin: false,
+        skipPagination: true,
+      });
+
+      expect(result.data.map((assignment) => assignment.tool.id)).not.toContain(
+        tool.id,
+      );
+    });
   });
 
   describe("Combined Filters, Sorting, and Pagination", () => {

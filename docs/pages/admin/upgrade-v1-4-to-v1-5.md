@@ -7,7 +7,7 @@ order: 11
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
 <!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
-Upgrading to v1.5 takes Archestra offline while the database migrates: v1.4 and v1.5 cannot run against the same database. If you store secrets in read-only Vault, move them first, or the migration stops. Take a backup before you start; it is your only way back to v1.4.
+Upgrading to v1.5 needs a short stop: one migration removes a database column that v1.4 reads for every credential, so stop v1.4 before v1.5 migrates. Take a backup first; it is your only way back to v1.4.
 
 ## What Changes for Your Deployment
 

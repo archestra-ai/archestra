@@ -18,8 +18,13 @@ vi.mock("@sentry/node", () => ({
   captureException: mockSentryCaptureException,
 }));
 
-import { NoSuchToolError, UnsupportedFunctionalityError } from "ai";
+import {
+  APICallError,
+  NoSuchToolError,
+  UnsupportedFunctionalityError,
+} from "ai";
 import { MICROSOFT_365_COPILOT_TOOLS_UNSUPPORTED_MESSAGE } from "@/routes/proxy/adapters/microsoft-365-copilot-graph-translator";
+import { ActiveChatRunShutdownError } from "@/services/active-chat-run";
 import { GithubCopilot } from "@/types";
 import { LlmProviderAuthRequiredError } from "@/utils/llm-provider-auth-error";
 import {
@@ -58,6 +63,46 @@ describe("mapProviderError - aborted run", () => {
     );
 
     expect(result.code).not.toBe(ChatErrorCode.Aborted);
+  });
+});
+
+describe("mapProviderError - run stopped by server shutdown", () => {
+  it("maps the SDK's wrapped shutdown abort to a retryable network error without reporting it", () => {
+    const shutdown = new ActiveChatRunShutdownError();
+    // How the AI SDK surfaces it: the stream read fails after a 200 response,
+    // with the abort reason as the cause.
+    const error = new APICallError({
+      message: "Failed to process successful response",
+      url: "http://127.0.0.1:3000/v1/anthropic/agent/v1/messages",
+      requestBodyValues: {},
+      statusCode: 200,
+      cause: shutdown,
+      isRetryable: false,
+    });
+
+    const result = mapProviderError(error, "anthropic");
+
+    expect(result).toEqual({
+      code: ChatErrorCode.NetworkError,
+      message: shutdown.message,
+      isRetryable: true,
+    });
+    expect(mockSentryCaptureException).not.toHaveBeenCalled();
+  });
+
+  it("still reports the same SDK error when another cause broke the stream", () => {
+    const error = new APICallError({
+      message: "Failed to process successful response",
+      url: "http://127.0.0.1:3000/v1/anthropic/agent/v1/messages",
+      requestBodyValues: {},
+      statusCode: 200,
+      cause: new TypeError("Cannot read properties of undefined"),
+      isRetryable: false,
+    });
+
+    mapProviderError(error, "anthropic");
+
+    expect(mockSentryCaptureException).toHaveBeenCalledTimes(1);
   });
 });
 

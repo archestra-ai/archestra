@@ -36,6 +36,12 @@ function stillArchivingTo(writtenTo: LogArchiveWrittenTo): SQL {
 /** A keyset position: the row's created_at as text (no time zone) and id. */
 export type LogArchiveCursor = { createdAt: string; id: string };
 
+/**
+ * A row the archive will visit, with how many bytes its content takes in the
+ * database, so a run can keep the rows it holds in memory at once bounded.
+ */
+export type LogArchiveCandidate = LogArchiveCursor & { bytes: number };
+
 export type LogArchiveRow = typeof schema.logArchiveTable.$inferSelect;
 
 /** An interaction as the archive reads it: raw columns, before decryption. */
@@ -262,12 +268,15 @@ class LogArchiveModel {
     afterDays: number;
     after: LogArchiveCursor | null;
     limit: number;
-  }): Promise<LogArchiveCursor[]> {
+  }): Promise<LogArchiveCandidate[]> {
     const t = schema.interactionsTable;
     return candidatesPast({
       table: t,
       createdAt: t.createdAt,
       id: t.id,
+      bytes: sql`coalesce(pg_column_size(${t.request}), 0)
+        + coalesce(pg_column_size(${t.processedRequest}), 0)
+        + coalesce(pg_column_size(${t.response}), 0)`,
       // interactions_created_at_idx is (created_at DESC NULLS LAST), which a
       // backward scan reads in this order.
       indexOrder: sql`${t.createdAt} ASC NULLS FIRST`,
@@ -398,12 +407,14 @@ class LogArchiveModel {
     afterDays: number;
     after: LogArchiveCursor | null;
     limit: number;
-  }): Promise<LogArchiveCursor[]> {
+  }): Promise<LogArchiveCandidate[]> {
     const t = schema.mcpToolCallsTable;
     return candidatesPast({
       table: t,
       createdAt: t.createdAt,
       id: t.id,
+      bytes: sql`coalesce(pg_column_size(${t.toolCall}), 0)
+        + coalesce(pg_column_size(${t.toolResult}), 0)`,
       // mcp_tool_calls_created_at_idx is (created_at), read forward.
       indexOrder: sql`${t.createdAt} ASC`,
       matches: sql`NOT ${inArray(t.mcpServerName, archestraMcpBranding.allowedServerNames)}
@@ -511,19 +522,26 @@ async function candidatesPast(params: {
   table: PgTable;
   createdAt: AnyPgColumn;
   id: AnyPgColumn;
+  /** The row's content size as stored; reads the TOAST pointers only. */
+  bytes: SQL;
   indexOrder: SQL;
   matches: SQL;
   afterDays: number;
   after: LogArchiveCursor | null;
   limit: number;
-}): Promise<LogArchiveCursor[]> {
+}): Promise<LogArchiveCandidate[]> {
   const { table, createdAt, id } = params;
   const older = sql`${createdAt} < now()::timestamp - make_interval(days => ${params.afterDays})
         ${afterCursor(createdAt, id, params.after)}
         AND ${params.matches}`;
-  const { rows } = await db.execute<{ id: string; created_at_text: string }>(
+  const { rows } = await db.execute<{
+    id: string;
+    created_at_text: string;
+    bytes: string | number;
+  }>(
     sql`
-      SELECT ${id} AS id, ${createdAt}::text AS created_at_text
+      SELECT ${id} AS id, ${createdAt}::text AS created_at_text,
+        (${params.bytes})::bigint AS bytes
       FROM ${table}
       WHERE ${older}
         AND ${createdAt} <= (
@@ -538,7 +556,11 @@ async function candidatesPast(params: {
       LIMIT ${params.limit}
     `,
   );
-  return rows.map((row) => ({ id: row.id, createdAt: row.created_at_text }));
+  return rows.map((row) => ({
+    id: row.id,
+    createdAt: row.created_at_text,
+    bytes: Number(row.bytes),
+  }));
 }
 
 /**

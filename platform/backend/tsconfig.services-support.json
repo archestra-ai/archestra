@@ -16,6 +16,7 @@
     "src/log-archive/archive.ee.ts",
     "src/log-archive/content.ee.ts",
     "src/log-archive/hydrate.ee.ts",
+    "src/log-archive/sized-groups.ee.ts",
     "src/services/log-archive.ee.ts",
     "src/services/cost-export/focus.ts",
     "src/services/cost-export/index.ts",

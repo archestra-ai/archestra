@@ -1,8 +1,9 @@
 name: Issue Fixer PR State
 
-# Shows the state of each pull request the Issue Fixer agent opened as a
-# reaction on the bug's message in #approvals: open, merged, or closed without
-# merging (.github/scripts/issue_fixer_pr_state.py). Issue Triage posts that
+# Shows the state of each pull request the Issue Fixer agent opened, here and
+# in archestra-ai/OpenAPPA, as a reaction on the bug's message in #approvals:
+# open, merged, or closed without merging
+# (.github/scripts/issue_fixer_pr_state.py). Issue Triage posts that
 # message and hands the bug to Issue Fixer (issue-triage.yml; archestra-ai/infra,
 # archestra/automation/issue-triage.tf).
 #

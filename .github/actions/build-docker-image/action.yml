@@ -80,6 +80,10 @@ inputs:
     description: "Set up a new Buildx builder; disable to reuse the current job builder"
     required: false
     default: "true"
+  import-cache-on-reused-builder:
+    description: "Import cache-from on a reused builder too. For a builder whose earlier build only matched registry layers without pulling them: it holds none of them."
+    required: false
+    default: "false"
 
 outputs:
   digest:
@@ -147,7 +151,7 @@ runs:
         INPUT_CACHE_FROM: ${{ inputs.cache-from }}
         INPUT_CACHE_TO: ${{ inputs.cache-to }}
         INPUT_BUILD_ARGS: ${{ inputs.build-args }}
-        REUSE_BUILDER: ${{ inputs.setup-builder == 'false' }}
+        REUSE_BUILDER: ${{ inputs.setup-builder == 'false' && inputs.import-cache-on-reused-builder != 'true' }}
         SECRET_SENTRY_AUTH_TOKEN: ${{ inputs.sentry-auth-token }}
       run: |
         set -euo pipefail

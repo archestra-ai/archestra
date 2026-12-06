@@ -37,6 +37,10 @@ RUN curl -fsSL --retry 3 \
  && /out/gh auth git-credential --help >/dev/null
 
 FROM node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS agent-base
+# refresh-os-packages.yml moves this date every week. A new value changes the
+# cache key of every RUN below, so the package installs resolve against the
+# distribution's current index instead of a cached layer's old versions.
+ARG OS_PACKAGES_REFRESHED=2026-12-06
 
 # Require fixed apt, OpenSSL, Cyrus SASL, PAM and zlib packages and refresh cached apt layers.
 # CVE-2026-109518 (apt), CVE-2026-84782 (OpenSSL), CVE-2026-107161 (Cyrus SASL).

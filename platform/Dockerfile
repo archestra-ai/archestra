@@ -421,6 +421,10 @@ WORKDIR /app
 
 ARG VERSION=dev
 ARG TARGETARCH
+# refresh-os-packages.yml moves this date every week. A new value changes the
+# cache key of every RUN below, so the package installs resolve against the
+# distribution's current index instead of a cached layer's old versions.
+ARG OS_PACKAGES_REFRESHED=2026-12-06
 
 ENV NODE_ENV=production
 # disable telemetry for next.js

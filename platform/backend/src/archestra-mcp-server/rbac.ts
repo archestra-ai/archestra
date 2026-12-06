@@ -547,18 +547,19 @@ export async function checkToolPermission(
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  // Only whether the action is held at `*` or on any object matters, so the
+  // read stops at the first such object instead of loading every grant.
   if (
     !allowed &&
     scoped &&
     (
-      await ResourcePermissions.resolveAll({
+      await ResourcePermissions.resolveWildcardsAndHeldActions({
         userId: context.userId,
         organizationId: context.organizationId,
+        resources: [scoped.resource],
+        actions: [scoped.action],
       })
-    ).some(
-      (grant) =>
-        grant.resource === scoped.resource && grant.action === scoped.action,
-    )
+    ).heldActions.has(`${scoped.resource}:${scoped.action}`)
   )
     return null;
   // SPDX-SnippetEnd
@@ -665,14 +666,32 @@ export async function filterToolNamesByPermission(
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-  const resourceGrants = toolNames.some(
-    (name) =>
+  // Only whether each scoped tool's action is held at `*` or on any object
+  // matters: read just those pairs, stopping at the first object, instead of
+  // every grant the caller holds on every resource.
+  const scopedResourceTools = toolNames.flatMap((name) => {
+    const scoped =
       SCOPED_RESOURCE_TOOLS[
         archestraMcpBranding.getToolShortName(name) as ArchestraToolShortName
-      ],
-  )
-    ? await ResourcePermissions.resolveAll({ userId, organizationId, lookups })
-    : [];
+      ];
+    return scoped ? [scoped] : [];
+  });
+  const heldScopedResourceActions =
+    scopedResourceTools.length > 0
+      ? (
+          await ResourcePermissions.resolveWildcardsAndHeldActions({
+            userId,
+            organizationId,
+            lookups,
+            resources: [
+              ...new Set(scopedResourceTools.map((tool) => tool.resource)),
+            ],
+            actions: [
+              ...new Set(scopedResourceTools.map((tool) => tool.action)),
+            ],
+          })
+        ).heldActions
+      : new Set<string>();
   // SPDX-SnippetEnd
 
   // Filter tools
@@ -699,13 +718,8 @@ export async function filterToolNamesByPermission(
         ) ??
           false)) ||
       (scopedAction && scopedActions.has(scopedAction)) ||
-      resourceGrants.some(
-        (grant) =>
-          grant.resource ===
-            SCOPED_RESOURCE_TOOLS[shortName as ArchestraToolShortName]
-              ?.resource &&
-          grant.action ===
-            SCOPED_RESOURCE_TOOLS[shortName as ArchestraToolShortName]?.action,
+      heldScopedResourceActions.has(
+        `${SCOPED_RESOURCE_TOOLS[shortName as ArchestraToolShortName]?.resource}:${SCOPED_RESOURCE_TOOLS[shortName as ArchestraToolShortName]?.action}`,
       )
     ) {
       allowed.add(name);

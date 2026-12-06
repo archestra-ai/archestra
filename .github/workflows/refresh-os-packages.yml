@@ -1,0 +1,145 @@
+name: Refresh OS Packages
+
+# The release images install Debian and Alpine packages in RUN layers that
+# BuildKit caches on their instruction text, so a cached layer keeps the
+# package versions of the day it first ran: a fix the distribution has since
+# shipped never reaches the image until someone edits that RUN step. Every
+# week this moves the OS_PACKAGES_REFRESHED date the image Dockerfiles declare
+# (refresh-os-packages.py), which gives those layers a new cache key, and opens
+# or updates one pull request per branch, for main and every supported release
+# line in .github/backport-targets.json. A line whose Dockerfiles do not
+# declare the date yet gets no pull request. The image builds in the pull
+# request's CI install the current packages and run the release scan; each
+# pull request waits for review.
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: refresh-os-packages
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Choose the branches
+    if: github.repository == 'archestra-ai/archestra' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read # Read backport-targets.json.
+    outputs:
+      bases: ${{ steps.bases.outputs.bases }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 1
+          sparse-checkout: .github/backport-targets.json
+          persist-credentials: false
+
+      - name: List main and the supported release lines
+        id: bases
+        run: |
+          set -euo pipefail
+          bases="$(jq -ce '["main"] + .branches | map(select(test("^(main|release/[0-9]+\\.[0-9]+)$")))' .github/backport-targets.json)"
+          echo "bases=$bases" >> "$GITHUB_OUTPUT"
+
+  refresh:
+    name: Refresh the OS packages on ${{ matrix.base }}
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read # Check out the base branch.
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        base: ${{ fromJSON(needs.plan.outputs.bases) }}
+    steps:
+      # The script comes from main; the Dockerfiles from the base.
+      - name: Checkout main's script
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 1
+          path: tools
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Checkout ${{ matrix.base }}
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ matrix.base }}
+          fetch-depth: 1
+          path: target
+          persist-credentials: false
+
+      - name: Move the refresh date
+        id: refresh
+        working-directory: target
+        env:
+          BASE: ${{ matrix.base }}
+        run: |
+          set -euo pipefail
+          python3 -I "$GITHUB_WORKSPACE/tools/.github/scripts/refresh-os-packages.py" --root . | tee "$RUNNER_TEMP/refresh.txt"
+          if [[ -s "$RUNNER_TEMP/refresh.txt" ]]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Nothing to refresh on $BASE."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # The App token makes the push and the new PR trigger ordinary CI.
+      - name: Generate releaser token
+        if: steps.refresh.outputs.changed == 'true'
+        id: token
+        uses: archestra-ai/.github/actions/github-app-token@v1.45.6
+        with:
+          app-id: ${{ secrets.ARCHESTRA_RELEASER_GITHUB_APP_ID }}
+          private-key: ${{ secrets.ARCHESTRA_RELEASER_GITHUB_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Configure Git identity
+        if: steps.refresh.outputs.changed == 'true'
+        uses: $/.github/actions/configure-git-identity
+        with:
+          working-directory: target
+
+      - name: Open or update the pull request
+        if: steps.refresh.outputs.changed == 'true'
+        working-directory: target
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          BASE: ${{ matrix.base }}
+        run: |
+          set -euo pipefail
+          gh auth setup-git --hostname github.com --force
+          branch="automation/refresh-os-packages"
+          title="chore(deps): refresh the OS packages in the release images"
+          if [[ "$BASE" != "main" ]]; then
+            branch+="-${BASE//\//-}"
+            title+=" ($BASE)"
+          fi
+          git switch -c "$branch"
+          # Only the Dockerfiles the script rewrote are modified.
+          git add -u -- platform
+          git -c core.hooksPath=/dev/null commit -m "$title"
+          # The checkout has only the base branch. Without a remote-tracking ref for an
+          # existing bot branch, --force-with-lease rejects the push as stale; fetch it
+          # so a rerun replaces the open pull request's branch. A new branch has none.
+          git fetch --no-tags --depth=1 origin "+refs/heads/$branch:refs/remotes/origin/$branch" || true
+          git push --force-with-lease origin "HEAD:refs/heads/$branch"
+          body="Moves the OS_PACKAGES_REFRESHED date in the image Dockerfiles, so the apt and apk steps run again instead of reusing a cached layer, and install the distributions' current packages. The image builds and scans in this pull request validate them."
+          body+=$'\n\n```\n'"$(cat "$RUNNER_TEMP/refresh.txt")"$'\n```'
+          existing="$(gh api "repos/$GH_REPO/pulls?state=open&head=${GH_REPO%%/*}:$branch&base=$BASE&per_page=1" --jq '.[0].number // empty')"
+          if [[ -z "$existing" ]]; then
+            gh pr create --base "$BASE" --head "$branch" --title "$title" --body "$body"
+          else
+            gh pr edit "$existing" --title "$title" --body "$body"
+          fi

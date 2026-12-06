@@ -209,6 +209,12 @@ function isNonActionableError(error: unknown): boolean {
     ) {
       return true;
     }
+    // Every battery helper sandbox slot stayed taken while the consult waited
+    // (openappa-helpers.routes.ts): deliberate load shedding, answered with a
+    // 503 the OpenAPPA runtime handles. The helper bridge logs each one; how
+    // often it happens is a sizing question for
+    // ARCHESTRA_DAGGER_RUNTIME_MAX_CONCURRENT, not a crash to triage.
+    if (error.internalCode === "openappa_helper_busy") return true;
     // Upstream gateway failures and Anthropic overloads.
     if (
       error.statusCode === 502 ||

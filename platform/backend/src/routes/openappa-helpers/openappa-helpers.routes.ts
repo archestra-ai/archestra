@@ -82,7 +82,11 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         case "timed_out":
           throw new ApiError(504, "Battery helper timed out");
         case "busy":
-          throw new ApiError(503, "Too many battery helper consults in flight");
+          throw new ApiError(
+            503,
+            "Too many battery helper consults in flight",
+            "openappa_helper_busy",
+          );
       }
     },
   );

@@ -98,6 +98,15 @@ describe("classifyErrorForTracking", () => {
     expect(classifyErrorForTracking(error).report).toBe(false);
   });
 
+  test("drops a battery helper consult turned away for lack of a slot", () => {
+    const error = new ApiError(
+      503,
+      "Too many battery helper consults in flight",
+      "openappa_helper_busy",
+    );
+    expect(classifyErrorForTracking(error).report).toBe(false);
+  });
+
   test("drops the handled provider-overload condition", () => {
     const error = new ApiError(
       503,

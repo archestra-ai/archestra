@@ -60,6 +60,8 @@ RUN printf '%s\n' 'Acquire::http::No-Cache "true";' > /etc/apt/apt.conf.d/99dhi-
 # CVE-2026-84786, CVE-2026-107493 and CVE-2026-107496 are fixed in Debian's
 # 3.5.10-1~deb13u1 (trixie-security). Upgrade every binary of the openssl
 # source package to it, and let the version checks below enforce the floor.
+# FFmpeg resolves to Debian's 7:7.1.6-0+deb13u1 (trixie-security), newer than
+# DHI's 7.1.5 builds; the floor below keeps a cached layer from holding 7.1.5.
 RUN apt-get update -qq \
  && apt-get install -y --no-upgrade --no-install-recommends \
       apt libapt-pkg7.0 build-essential ca-certificates curl ffmpeg fonts-dejavu-core git jq less \
@@ -76,6 +78,12 @@ RUN apt-get update -qq \
  && for package in libsasl2-2 libsasl2-modules-db; do \
       dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '2.1.28+dfsg1-9' || exit 1; \
     done \
+ && dpkg-query -W -f='${source:Package} ${Version}\n' | awk '$1 == "ffmpeg" { print $2 }' | sort -u > /tmp/ffmpeg-versions \
+ && test -s /tmp/ffmpeg-versions \
+ && while read -r version; do \
+      dpkg --compare-versions "$version" ge '7:7.1.6-0+deb13u1' || exit 1; \
+    done < /tmp/ffmpeg-versions \
+ && rm /tmp/ffmpeg-versions \
  && rm -rf /var/lib/apt/lists/* \
  && for record in /var/lib/dpkg/status.d/*; do \
       package=$(sed -n 's/^Package: //p' "$record" | head -n 1); \

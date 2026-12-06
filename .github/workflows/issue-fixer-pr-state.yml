@@ -62,7 +62,7 @@ jobs:
 
       - name: Authenticate to read the bot token
         if: steps.select.outputs.pulls != '[]'
-        uses: archestra-ai/.github/actions/google-auth@v1.45.6
+        uses: archestra-ai/.github/actions/google-auth@v1.46.2
         with:
           service_account: ${{ vars.ISSUE_FIXER_PR_STATE_GCP_SERVICE_ACCOUNT }}
           workload_identity_provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}

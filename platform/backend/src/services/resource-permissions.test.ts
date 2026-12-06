@@ -55,7 +55,10 @@ describe("resource permissions", () => {
     expect(skills.every((grant) => grant.resource === "skill")).toBe(true);
     // Same answers as an unshared read, and a repeat is served from the memo.
     expect(skills).toEqual(
-      await ResourcePermissions.resolveAll({ ...context, resources: ["skill"] }),
+      await ResourcePermissions.resolveAll({
+        ...context,
+        resources: ["skill"],
+      }),
     );
     const sizeBefore = memo.size;
     agents.length = 0;

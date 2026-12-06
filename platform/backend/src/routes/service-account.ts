@@ -203,6 +203,10 @@ const serviceAccountRoutes: FastifyPluginAsyncZod = async (fastify) => {
           );
         },
         describe: (account) => account.name,
+        authorize: async (account, id) => {
+          if (!disabled && account.disabled)
+            await requireCredentialAuthority({ ...callerOf(request), id });
+        },
         applyEach: async (account, id) => {
           if (account.disabled === disabled) return;
           const updated = await ServiceAccountModel.update(id, organizationId, {

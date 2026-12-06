@@ -503,6 +503,12 @@ describe("service account routes", () => {
     expect((await patchAccount({ disabled: true })).statusCode).toBe(200);
     expect((await patchAccount({ name: "Renamed" })).statusCode).toBe(200);
     expect((await patchAccount({ disabled: false })).statusCode).toBe(403);
+    const bulk = await app.inject({
+      method: "PATCH",
+      url: "/api/service-accounts/bulk",
+      payload: { ids: [account.id], disabled: false },
+    });
+    expect(bulk.json().succeeded).toEqual([]);
     expect(
       await ServiceAccountModel.findById(account.id, organizationId),
     ).toMatchObject({

@@ -790,6 +790,9 @@ export async function runTaskInAgentRuntime(params: {
   // A lost pod is continued in its workspace (auto-continue.ts), which a
   // start-over retry or a failover to another Agent would throw away.
   let interrupted = false;
+  // A spent run budget ends the turn: a failover would relaunch it on another
+  // Agent with a fresh budget.
+  let budgetExhausted = false;
 
   while (currentCandidate) {
     const candidateAgentId = currentCandidate.agentId;
@@ -883,6 +886,11 @@ export async function runTaskInAgentRuntime(params: {
           break;
         }
 
+        if (classified?.code === "budget.exceeded") {
+          budgetExhausted = true;
+          break;
+        }
+
         // Automatic OOM tier escalation on the same subagent up to its maxTier.
         if (classified?.code === "pod.oom_killed") {
           const escalatedLimits = await resolveNextOomEscalationLimits();
@@ -903,7 +911,7 @@ export async function runTaskInAgentRuntime(params: {
       }
     }
 
-    if (params.abortSignal?.aborted || interrupted) {
+    if (params.abortSignal?.aborted || interrupted || budgetExhausted) {
       break;
     }
     const nextCandidate = await peekNextFallbackCandidate();
@@ -1106,17 +1114,34 @@ async function followAgentRun(params: {
     const text = extractFinalAnswer(output.transcript);
 
     if (completion.outcome === "failed") {
-      // Read the spend cap before teardown revokes the run's virtual key: a
-      // client exits with its own provider error when the proxy refuses it.
+      // Read the spend cap before teardown revokes the run's virtual key. A
+      // client exits with its own provider error when the proxy refuses it
+      // ("the model provider did not answer"), which would send the reader
+      // after credentials and networking instead of the budget. A spent run
+      // fails as `budget.exceeded` whatever ended it: that code is not
+      // retried, so no OOM escalation or retry starts the turn again with a
+      // fresh budget. The failure's own report (an output limit, a refusal,
+      // an OOM kill) follows the budget, so neither hides the other.
+      const exhaustedBudgetUsd = await exhaustedRunBudget(session);
+      if (exhaustedBudgetUsd !== null) {
+        throw tagAgentRunFailure(
+          new ApiError(
+            502,
+            exhaustedBudgetReason({
+              limitUsd: exhaustedBudgetUsd,
+              runReason: completion.reason,
+            }),
+          ),
+          agentRunFailure("budget.exceeded"),
+        );
+      }
       throw tagAgentRunFailure(
         new ApiError(
           502,
           completion.reason ??
             "The Agent Runtime run exited without completing",
         ),
-        (await hasExhaustedRunBudget(session))
-          ? agentRunFailure("budget.exceeded")
-          : (completion.failure ?? agentRunFailure("turn.exit_status")),
+        completion.failure ?? agentRunFailure("turn.exit_status"),
       );
     }
 
@@ -1283,11 +1308,14 @@ async function recordRunFailure(params: {
   await recordLaunchFailure({ taskId: params.taskId, failure: params.failure });
 }
 
-/** Whether the run's virtual key spent its whole `maxCostUsd` cap. */
-async function hasExhaustedRunBudget(
+/**
+ * The run's `maxCostUsd` cap in dollars when its virtual key spent all of
+ * it, else `null`.
+ */
+async function exhaustedRunBudget(
   session: AgentRunRecord,
-): Promise<boolean> {
-  if (!session.virtualApiKeyId) return false;
+): Promise<number | null> {
+  if (!session.virtualApiKeyId) return null;
   try {
     const cap = (
       await LimitModel.findSpendCaps({
@@ -1295,14 +1323,25 @@ async function hasExhaustedRunBudget(
         entityIds: [session.virtualApiKeyId],
       })
     ).get(session.virtualApiKeyId);
-    return cap !== undefined && cap.currentUsage >= cap.limitValue;
+    return cap !== undefined && cap.currentUsage >= cap.limitValue
+      ? cap.limitValue
+      : null;
   } catch (error) {
     logger.warn(
       { error, taskId: session.taskId },
       "Could not read the Agent run spend cap",
     );
-    return false;
+    return null;
   }
+}
+
+function exhaustedBudgetReason(params: {
+  limitUsd: number;
+  runReason: string | undefined;
+}): string {
+  const budget = `The run used its whole metered LLM budget of $${params.limitUsd} for this turn, so it cannot make more model calls. Each new turn gets a new budget of this size; start a new run for a larger one.`;
+  const runReason = params.runReason?.trim();
+  return runReason ? `${budget} The run also reported: ${runReason}` : budget;
 }
 
 function delayMs(ms: number, signal?: AbortSignal): Promise<void> {

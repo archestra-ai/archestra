@@ -17,7 +17,22 @@ SPEC.loader.exec_module(stable_line)
 
 REPO = "o/r"
 CONFIG = Path(__file__).resolve().parents[1] / "release-please" / "release-please-config.json"
-DEPENDABOT = (Path(__file__).resolve().parents[1] / "dependabot.yml").read_text()
+_SET_LINE_SPEC = importlib.util.spec_from_file_location("set_release_line", SCRIPT.with_name("set-release-line.py"))
+set_release_line = importlib.util.module_from_spec(_SET_LINE_SPEC)
+_SET_LINE_SPEC.loader.exec_module(set_release_line)
+
+
+def one_line_dependabot():
+    """The repository's dependabot.yml with release/1.4, the line this file's
+    world supports, as its only release line, whatever lines the real file has
+    right now (two between a stable cut and its X.Y.0)."""
+    github = Path(__file__).resolve().parents[1]
+    [line] = json.loads((github / "backport-targets.json").read_text())["branches"]
+    text = set_release_line.move((github / "dependabot.yml").read_text(), line)[0]
+    return set_release_line.move(text, "release/1.4")[0]
+
+
+DEPENDABOT = one_line_dependabot()
 
 # A `gh` that answers from a JSON world file and logs each call. `api` GETs read
 # world[path]; PUT/PATCH replace it; POST git/refs creates the ref; other writes

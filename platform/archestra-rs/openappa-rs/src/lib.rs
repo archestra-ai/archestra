@@ -28,6 +28,7 @@ mod replay;
 mod retained_refusal;
 mod sealed;
 mod session;
+mod tls;
 
 use crate::{
     admin_api::{ContentEncryption, DispatchPolicy, ReportingOptions},

@@ -72,6 +72,7 @@ describe("getObservableFetch", () => {
       usage: { prompt_tokens: 100, completion_tokens: 50 },
       model: "gpt-4",
     });
+    expect(logger.error).not.toHaveBeenCalled();
 
     expect(histogramObserve).toHaveBeenCalledWith({
       labels: {
@@ -249,6 +250,74 @@ describe("getObservableFetch", () => {
       value: expect.any(Number),
       exemplarLabels: expect.any(Object),
     });
+  });
+
+  test.each([
+    { body: "", state: "empty" },
+    { body: " \n\t", state: "whitespace" },
+    { body: '{"content":"synthetic private text', state: "invalid_json" },
+    { body: "not JSON: synthetic private text 🧪", state: "invalid_json" },
+  ])(
+    "diagnoses $state upstream JSON without recording its content",
+    async ({ body, state }) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue(
+          new Response(body, {
+            status: 201,
+            headers: {
+              "content-type": "application/json",
+              "x-private-header": "synthetic-private-header",
+            },
+          }),
+        ),
+      );
+
+      const response = await getObservableFetch(
+        "openrouter",
+        testAgent,
+        "api",
+      )("https://upstream.example.test/v1/chat/completions?private=value", {
+        method: "POST",
+        body: JSON.stringify({
+          model: "synthetic-model",
+          messages: ["synthetic-private-prompt"],
+        }),
+      });
+
+      expect(response.status).toBe(201);
+      expect(response.headers.get("x-private-header")).toBe(
+        "synthetic-private-header",
+      );
+      expect(await response.text()).toBe(body);
+      expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+        {
+          provider: "openrouter",
+          statusCode: 201,
+          responseBodyBytes: Buffer.byteLength(body),
+          responseBodyState: state,
+        },
+        "Error parsing LLM response JSON for tokens",
+      );
+      expect(counterInc).not.toHaveBeenCalled();
+      expect(histogramObserve).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  test("does not misidentify valid JSON with unusable usage as malformed JSON", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(null)));
+
+    const response = await getObservableFetch(
+      "openai",
+      testAgent,
+      "api",
+    )("https://upstream.example.test/v1/chat/completions", { method: "POST" });
+
+    expect(await response.json()).toBeNull();
+    expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+      "Error extracting LLM response token usage",
+    );
+    expect(counterInc).not.toHaveBeenCalled();
   });
 
   test("records duration with 5xx status code", async () => {

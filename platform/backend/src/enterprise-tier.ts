@@ -112,7 +112,7 @@ class EnterpriseTierService {
   }
 
   private isSmallTeam(): boolean {
-    return this.userCount < SMALL_TEAM_THRESHOLD;
+    return this.userCount <= SMALL_TEAM_THRESHOLD;
   }
 }
 

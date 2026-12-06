@@ -318,8 +318,15 @@ export class ResourcePermissions {
   ): Promise<ManagedScopedPermission[]> {
     if ("userId" in params && params.lookups?.memo) {
       if (params.resources?.length === 0) return [];
-      const all = await params.lookups.memo(
-        `resource-grants\0${params.organizationId}\0${params.userId}`,
+      // Keyed by the resources asked for, and read for those alone: a caller
+      // holds a policy for every agent run and model shared with them, so
+      // loading every resource to answer a question about one returned
+      // thousands of rows (about 5,000, 1 MB, for one staging member).
+      const resources = params.resources
+        ? [...new Set(params.resources)].sort()
+        : undefined;
+      const grants = await params.lookups.memo(
+        `resource-grants\0${params.organizationId}\0${params.userId}\0${resources?.join(",") ?? "*"}`,
         async () => {
           const subjects = await ResourcePermissions.getSubjects({
             organizationId: params.organizationId,
@@ -329,14 +336,13 @@ export class ResourcePermissions {
           const policies = await ResourcePermissionPolicyModel.findForSubjects({
             organizationId: params.organizationId,
             subjects,
+            resources,
           });
           const keys = new Set(subjects.map(subjectKey));
           return expandScopedGrants({ policies, subjectKeys: keys });
         },
       );
-      if (!params.resources) return all;
-      const requested = new Set<ScopedResource>(params.resources);
-      return all.filter((grant) => requested.has(grant.resource));
+      return [...grants];
     }
     const subjects =
       "subjects" in params

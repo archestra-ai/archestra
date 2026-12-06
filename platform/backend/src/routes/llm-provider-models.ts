@@ -425,7 +425,12 @@ const llmModelsRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
       const [objectGrants, wildcard] = await Promise.all([
-        ResourcePermissions.resolveAll(permissionContext),
+        // `resources`, not the `resource` the wildcard lookup takes: without
+        // it this read loaded the caller's grants on every resource.
+        ResourcePermissions.resolveAll({
+          ...permissionContext,
+          resources: [permissionContext.resource],
+        }),
         ResourcePermissions.getEffective({ ...permissionContext, scope: "*" }),
       ]);
       // SPDX-SnippetEnd

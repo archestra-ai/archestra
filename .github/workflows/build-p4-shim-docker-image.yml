@@ -103,7 +103,7 @@ jobs:
       # (build-native-multi-arch-image.yml); this job only reads them.
       - name: Choose build cache registry
         id: build-cache
-        uses: archestra-ai/.github/actions/ci-build-cache@v1.48.0
+        uses: archestra-ai/.github/actions/ci-build-cache@v1.48.1
         with:
           registry: us-docker.pkg.dev/friendly-path-465518-r6/ci-build-cache-trusted
           fallback: ghcr.io/archestra-ai/ci

@@ -2,6 +2,7 @@ import {
   ADMIN_ROLE_NAME,
   ARCHESTRA_TOKEN_PREFIX,
   MEMBER_ROLE_NAME,
+  PLATFORM_ADMIN_ROLE_NAME,
   ROLE_ASSIGNMENT_BLOCKED_CODE,
 } from "@archestra/shared";
 import { adminPermissions } from "@archestra/shared/access-control";
@@ -449,6 +450,92 @@ describe("service account routes", () => {
 
     expect(deleteResponse.statusCode).toBe(200);
     expect(deleteResponse.json()).toEqual({ success: true });
+  });
+
+  test("a maintainer cannot issue or revive keys for an account whose role outranks them", async ({
+    makeUser,
+    makeMember,
+  }) => {
+    const maintainer = await makeUser();
+    await makeMember(maintainer.id, organizationId, {
+      role: PLATFORM_ADMIN_ROLE_NAME,
+    });
+    user = maintainer;
+    const account = (
+      await app.inject({
+        method: "POST",
+        url: "/api/service-accounts",
+        payload: { name: "Provisioner", role: MEMBER_ROLE_NAME },
+      })
+    ).json();
+    const issue = () =>
+      app.inject({
+        method: "POST",
+        url: `/api/service-accounts/${account.id}/tokens`,
+        payload: { name: "key" },
+      });
+    const key = await issue();
+    expect(key.statusCode, key.body).toBe(200);
+    const patchKey = (payload: Record<string, unknown>) =>
+      app.inject({
+        method: "PATCH",
+        url: `/api/service-accounts/${account.id}/tokens/${key.json().id}`,
+        payload,
+      });
+    const shortLived = (
+      await app.inject({
+        method: "POST",
+        url: `/api/service-accounts/${account.id}/tokens`,
+        payload: { name: "short-lived", expiresIn: 3600 },
+      })
+    ).json();
+    const storedTokens = async () =>
+      (await ServiceAccountModel.findById(account.id, organizationId))
+        ?.tokens ?? [];
+    const expiry = async () =>
+      (await storedTokens()).find((token) => token.id === shortLived.id)
+        ?.expiresAt;
+    const issuedExpiry = await expiry();
+    expect(issuedExpiry).toBeInstanceOf(Date);
+    const patchAccount = (payload: Record<string, unknown>) =>
+      app.inject({
+        method: "PATCH",
+        url: `/api/service-accounts/${account.id}`,
+        payload,
+      });
+
+    // An administrator raises the account above its maintainer.
+    await ServiceAccountModel.update(account.id, organizationId, {
+      role: ADMIN_ROLE_NAME,
+    });
+
+    expect((await issue()).statusCode).toBe(403);
+    expect((await patchKey({ name: "renamed" })).statusCode).toBe(200);
+    expect((await patchKey({ disabled: true })).statusCode).toBe(200);
+    expect((await patchKey({ disabled: false })).statusCode).toBe(403);
+    const extended = await app.inject({
+      method: "PATCH",
+      url: `/api/service-accounts/${account.id}/tokens/${shortLived.id}`,
+      payload: { expiresAt: new Date(Date.now() + 30 * 86_400_000) },
+    });
+    expect(extended.statusCode).toBe(403);
+    expect(await expiry()).toEqual(issuedExpiry);
+
+    expect((await patchAccount({ disabled: true })).statusCode).toBe(200);
+    expect((await patchAccount({ name: "Renamed" })).statusCode).toBe(200);
+    expect((await patchAccount({ disabled: false })).statusCode).toBe(403);
+    const bulk = await app.inject({
+      method: "PATCH",
+      url: "/api/service-accounts/bulk",
+      payload: { ids: [account.id], disabled: false },
+    });
+    expect(bulk.json().succeeded).toEqual([]);
+    expect(
+      await ServiceAccountModel.findById(account.id, organizationId),
+    ).toMatchObject({ disabled: true });
+    expect(await storedTokens()).toContainEqual(
+      expect.objectContaining({ id: key.json().id, disabled: true }),
+    );
   });
 
   test("rejects service account creation with an unknown role", async () => {

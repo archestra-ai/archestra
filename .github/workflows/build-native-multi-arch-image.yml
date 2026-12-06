@@ -208,7 +208,7 @@ jobs:
       - name: Choose build cache registry
         id: build-cache
         if: ${{ inputs.auth_provider != 'dockerhub' && !startsWith(inputs.checkout_ref, 'platform-v') }}
-        uses: archestra-ai/.github/actions/ci-build-cache@v1.48.0
+        uses: archestra-ai/.github/actions/ci-build-cache@v1.48.1
         with:
           registry: us-docker.pkg.dev/friendly-path-465518-r6/ci-build-cache-trusted
           fallback: ${{ inputs.image_registry }}

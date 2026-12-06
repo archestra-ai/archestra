@@ -98,6 +98,10 @@
         {
           "type": "generic",
           "path": "/docs/pages/admin/deployment/helm.md"
+        },
+        {
+          "type": "generic",
+          "path": "/docs/pages/admin/upgrade-v1-4-to-v1-5.md"
         }
       ]
     }

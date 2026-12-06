@@ -99,7 +99,8 @@
           "type": "generic",
           "path": "/docs/pages/admin/deployment/helm.md"
         }
-      ]
+      ],
+      "release-as": "1.6.0-rc.1"
     }
   },
   "plugins": [],

@@ -264,6 +264,11 @@ class Plan:
     # Repository rulesets whose required checks the RC commit has not passed:
     # creating the branch needs their do_not_enforce_on_create exemption.
     exemptions: list = field(default_factory=list)
+    # The new branch's merge queue rulesets: GitHub refuses to create a branch
+    # that an active merge queue rule covers, so cut turns them off for the
+    # creation only.
+    queue_rulesets: list = field(default_factory=list)
+    paused_queues: list = field(default_factory=list)
     label_done: bool = False
     config_done: bool = False
     next_rc_done: bool = False
@@ -358,9 +363,19 @@ def check_queue(gh, plan):
         if queue_rule(r) and r["enforcement"] == "active"
         and r["conditions"]["ref_name"]["include"] == [f"refs/heads/{plan.branch}"]
     ]
+    left_off = [
+        r for r in rulesets
+        if queue_rule(r) and r["enforcement"] != "active"
+        and r["conditions"]["ref_name"]["include"] == [f"refs/heads/{plan.branch}"]
+    ]
     if len(main) != 1:
         raise CutError(f"expected one merge queue ruleset on main, found {len(main)}")
-    if not exact:
+    if not exact and left_off:
+        plan.blockers.append(
+            f"ruleset {left_off[0]['id']} ({plan.branch} merge queue) is {left_off[0]['enforcement']}: "
+            "an earlier cut did not put it back; re-apply the infra Terraform that manages it, then rerun"
+        )
+    elif not exact:
         plan.blockers.append(
             f"no active merge queue ruleset for {plan.branch}: in {INFRA_LINES} add "
             f'"{line_name(plan.line)}" to mergeQueue, merge, and wait for Terraform apply'
@@ -368,6 +383,7 @@ def check_queue(gh, plan):
     elif queue_rule(exact[0])["parameters"] != queue_rule(main[0])["parameters"]:
         plan.blockers.append(f"the {plan.branch} merge queue settings differ from main's")
     else:
+        plan.queue_rulesets = [r["id"] for r in exact]
         plan.step(True, f"{plan.branch} merge queue ruleset is in place")
 
 
@@ -379,6 +395,12 @@ def check_branch(gh, plan):
         else:
             plan.blockers.append(f"{plan.branch} exists but does not contain {plan.rc_tag}")
         return
+    plan.paused_queues = list(plan.queue_rulesets)
+    for rid in plan.paused_queues:
+        plan.notes.append(
+            f"GitHub refuses to create a branch that a merge queue rule covers: cut turns off ruleset {rid} "
+            f"({plan.branch} merge queue) for the branch creation only, then restores it"
+        )
     check_runs = gh.pages(f"commits/{plan.rc_commit}/check-runs", key="check_runs")
     statuses = gh.pages(f"commits/{plan.rc_commit}/statuses")
     for rule in gh.pages(f"rules/branches/{quote(plan.branch, safe='')}"):
@@ -519,10 +541,14 @@ def cut(gh, plan):
 
 
 def create_branch(gh, plan):
-    originals = {rid: gh.api(f"rulesets/{rid}") for rid in plan.exemptions}
+    ids = list(dict.fromkeys([*plan.exemptions, *plan.paused_queues]))
+    originals = {rid: gh.api(f"rulesets/{rid}") for rid in ids}
     try:
-        for ruleset in originals.values():
-            gh.api(f"rulesets/{ruleset['id']}", exempt_creation(ruleset, True), method="PUT")
+        for rid, ruleset in originals.items():
+            payload = exempt_creation(ruleset, rid in plan.exemptions)
+            if rid in plan.paused_queues:
+                payload["enforcement"] = "disabled"
+            gh.api(f"rulesets/{rid}", payload, method="PUT")
         gh.api("git/refs", {"ref": f"refs/heads/{plan.branch}", "sha": plan.rc_commit}, method="POST")
     finally:
         restore(gh, originals.values())
@@ -530,7 +556,8 @@ def create_branch(gh, plan):
 
 
 def restore(gh, rulesets):
-    """Put every ruleset back as it was, then read each back; report all that failed."""
+    """Put every ruleset back as it was (checks enforced on creation, enforcement
+    as before), then read each back; report all that failed."""
     failed = []
     for ruleset in rulesets:
         try:

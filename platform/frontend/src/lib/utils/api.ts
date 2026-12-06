@@ -120,6 +120,13 @@ const NON_REPORTABLE_API_ERROR_TYPES = new Set([
   "api_payload_too_large_error",
 ]);
 
+/**
+ * A replica that is shutting down refuses new requests on purpose; the next
+ * request reaches another replica. The backend leaves the refusal out of its
+ * own exception reporting, so it is not filed from this side either.
+ */
+const NON_REPORTABLE_API_ERROR_INTERNAL_CODES = new Set(["server_draining"]);
+
 export function handleApiError(
   error: ApiSdkError,
   options?: { toastOnError?: boolean },
@@ -159,10 +166,13 @@ export function handleApiError(
     toast.error(message, { duration: 12000, id: message });
   }
 
-  if (
-    errorType === undefined ||
-    !NON_REPORTABLE_API_ERROR_TYPES.has(errorType)
-  ) {
+  const internalCode = getApiErrorInternalCode(error);
+  const isExpected =
+    (errorType !== undefined &&
+      NON_REPORTABLE_API_ERROR_TYPES.has(errorType)) ||
+    (internalCode !== undefined &&
+      NON_REPORTABLE_API_ERROR_INTERNAL_CODES.has(internalCode));
+  if (!isExpected) {
     errorReporting.captureException(sentryError, {
       extra: { originalError: error },
     });

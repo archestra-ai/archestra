@@ -138,6 +138,32 @@ describe("handleApiError exception reporting", () => {
     expect(toast.error).not.toHaveBeenCalledWith("sign in", expect.anything());
   });
 
+  it("does not report a shutting-down replica's refusal", async () => {
+    handleApiError({
+      error: {
+        message: "Server is shutting down",
+        type: "api_service_unavailable_error",
+        internal_code: "server_draining",
+      },
+    });
+    await flush();
+
+    expect(captureException).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a service outage", async () => {
+    handleApiError({
+      error: {
+        message: "Database unavailable",
+        type: "api_service_unavailable_error",
+      },
+    });
+    await flush();
+
+    expect(captureException).toHaveBeenCalledTimes(1);
+  });
+
   it("reports a server-side failure", async () => {
     handleApiError({
       error: { message: "boom", type: "api_internal_server_error" },

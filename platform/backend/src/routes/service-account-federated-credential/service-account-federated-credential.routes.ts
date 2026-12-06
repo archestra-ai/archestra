@@ -126,11 +126,26 @@ const serviceAccountFederatedCredentialRoutes: FastifyPluginAsyncZod = async (
     },
     async (request, reply) => {
       const { id: serviceAccountId, credentialId } = request.params;
-      await requireCredentialAuthority({
+      const caller = {
         organizationId: request.organizationId,
         userId: request.user.id,
         id: serviceAccountId,
+      };
+      const existing = await ServiceAccountFederatedCredentialModel.findById({
+        id: credentialId,
+        serviceAccountId,
+        organizationId: request.organizationId,
       });
+      // Renaming hands out nothing; changing whom the credential trusts does.
+      if (
+        existing &&
+        ServiceAccountFederatedCredentialModel.changesTrust(
+          existing,
+          request.body,
+        )
+      )
+        await requireCredentialAuthority(caller);
+      else await requireServiceAccountAccess({ ...caller, action: "update" });
       if (request.body.issuer) assertPublicIssuer(request.body.issuer);
       if (request.body.name)
         await assertNameFree({

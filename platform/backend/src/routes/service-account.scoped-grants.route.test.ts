@@ -304,6 +304,45 @@ describe("service account object grants", () => {
     ).toBe(0);
   });
 
+  test("a caretaker cannot mint a key that reaches what was shared with the account alone", async ({
+    makeServiceAccount,
+    makeInternalAgent,
+  }) => {
+    const account = await makeServiceAccount(organizationId, {
+      role: caretakerRole,
+    });
+    const agent = await makeInternalAgent({ organizationId });
+    await runScopedResourcePermissionCutover();
+    await grant(account.id, ["read", "update"]);
+    const key = {
+      organizationId,
+      resource: "agent" as const,
+      scope: agent.id,
+    };
+    await ResourcePermissionPolicyModel.replace({
+      ...key,
+      revision: (await ResourcePermissionPolicyModel.find(key))?.revision ?? 0,
+      grants: [
+        {
+          subject: { type: "serviceAccount", id: account.id },
+          actions: ["use"],
+        },
+      ],
+    });
+
+    const refused = await app.inject({
+      method: "POST",
+      url: `/api/service-accounts/${account.id}/tokens`,
+      payload: { name: "ci", expiresIn: null },
+    });
+
+    expect(refused.statusCode, refused.body).toBe(403);
+    expect(
+      (await app.inject({ url: `/api/service-accounts/${account.id}` })).json()
+        .tokenCount,
+    ).toBe(0);
+  });
+
   test("a bulk request applies the ids it may and reports the rest", async ({
     makeServiceAccount,
   }) => {

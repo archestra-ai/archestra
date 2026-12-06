@@ -482,6 +482,21 @@ describe("service account routes", () => {
         url: `/api/service-accounts/${account.id}/tokens/${key.json().id}`,
         payload,
       });
+    const shortLived = (
+      await app.inject({
+        method: "POST",
+        url: `/api/service-accounts/${account.id}/tokens`,
+        payload: { name: "short-lived", expiresIn: 3600 },
+      })
+    ).json();
+    const storedTokens = async () =>
+      (await ServiceAccountModel.findById(account.id, organizationId))
+        ?.tokens ?? [];
+    const expiry = async () =>
+      (await storedTokens()).find((token) => token.id === shortLived.id)
+        ?.expiresAt;
+    const issuedExpiry = await expiry();
+    expect(issuedExpiry).toBeInstanceOf(Date);
     const patchAccount = (payload: Record<string, unknown>) =>
       app.inject({
         method: "PATCH",
@@ -498,7 +513,13 @@ describe("service account routes", () => {
     expect((await patchKey({ name: "renamed" })).statusCode).toBe(200);
     expect((await patchKey({ disabled: true })).statusCode).toBe(200);
     expect((await patchKey({ disabled: false })).statusCode).toBe(403);
-    expect((await patchKey({ expiresAt: null })).statusCode).toBe(403);
+    const extended = await app.inject({
+      method: "PATCH",
+      url: `/api/service-accounts/${account.id}/tokens/${shortLived.id}`,
+      payload: { expiresAt: new Date(Date.now() + 30 * 86_400_000) },
+    });
+    expect(extended.statusCode).toBe(403);
+    expect(await expiry()).toEqual(issuedExpiry);
 
     expect((await patchAccount({ disabled: true })).statusCode).toBe(200);
     expect((await patchAccount({ name: "Renamed" })).statusCode).toBe(200);
@@ -511,10 +532,10 @@ describe("service account routes", () => {
     expect(bulk.json().succeeded).toEqual([]);
     expect(
       await ServiceAccountModel.findById(account.id, organizationId),
-    ).toMatchObject({
-      disabled: true,
-      tokens: [expect.objectContaining({ disabled: true })],
-    });
+    ).toMatchObject({ disabled: true });
+    expect(await storedTokens()).toContainEqual(
+      expect.objectContaining({ id: key.json().id, disabled: true }),
+    );
   });
 
   test("rejects service account creation with an unknown role", async () => {

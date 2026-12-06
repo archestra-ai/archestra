@@ -58,7 +58,7 @@ describe("PATCH /api/service-accounts/:id/federated-credentials/:credentialId", 
     await app.close();
   });
 
-  test("refuses to repoint a trust policy on an account whose role outranks the caller", async ({
+  test("renames but does not repoint a trust policy on an account whose role outranks the caller", async ({
     makeUser,
     makeMember,
   }) => {
@@ -86,19 +86,46 @@ describe("PATCH /api/service-accounts/:id/federated-credentials/:credentialId", 
       await ServiceAccountFederatedCredentialModel.create(trust);
     caller = maintainer;
 
-    const refused = await app.inject({
-      method: "PATCH",
-      url: `/api/service-accounts/${account.id}/federated-credentials/${credential.id}`,
-      payload: { subject: "repo:someone/else:ref:refs/heads/main" },
+    const patch = (payload: Record<string, unknown>) =>
+      app.inject({
+        method: "PATCH",
+        url: `/api/service-accounts/${account.id}/federated-credentials/${credential.id}`,
+        payload,
+      });
+
+    for (const payload of [
+      { issuer: "https://issuer.example.com" },
+      { audience: "https://elsewhere.example.com" },
+      { subject: "repo:someone/else:ref:refs/heads/main" },
+      { claimConditions: { environment: "production" } },
+    ]) {
+      const refused = await patch(payload);
+      expect(refused.statusCode, JSON.stringify(payload)).toBe(403);
+    }
+    // The form resends the trust policy it loaded alongside the new name.
+    const renamed = await patch({
+      name: "renamed",
+      issuer: trust.issuer,
+      audience: trust.audience,
+      subject: trust.subject,
+      claimConditions: trust.claimConditions,
     });
 
-    expect(refused.statusCode).toBe(403);
+    expect(renamed.statusCode, renamed.body).toBe(200);
     expect(
       await ServiceAccountFederatedCredentialModel.listForServiceAccount({
         organizationId,
         serviceAccountId: account.id,
       }),
-    ).toMatchObject([{ subject: trust.subject }]);
+    ).toMatchObject([
+      {
+        name: "renamed",
+        issuer: trust.issuer,
+        audience: trust.audience,
+        subject: trust.subject,
+        claimConditions: trust.claimConditions,
+      },
+    ]);
   });
 
   test("updates the trust policy and audits its before and after", async () => {

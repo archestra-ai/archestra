@@ -54,7 +54,8 @@ load_dynamic('./dev/Tiltfile.database')
 
 # Code execution runtime (Dagger Engine) — loaded only when enabled, so a
 # privileged engine is not deployed unless ARCHESTRA_CODE_RUNTIME_ENABLED=true.
-if os.getenv('ARCHESTRA_CODE_RUNTIME_ENABLED') == 'true':
+# Pod sandboxes (ARCHESTRA_EXPERIMENTAL_POD_SANDBOXES=true) load no addon and no engine.
+if os.getenv('ARCHESTRA_CODE_RUNTIME_ENABLED') == 'true' and os.getenv('ARCHESTRA_EXPERIMENTAL_POD_SANDBOXES') != 'true':
   load_dynamic('./dev/Tiltfile.coderuntime')
 
 # S3 file storage (MinIO) — only when the file-storage provider is s3, so the

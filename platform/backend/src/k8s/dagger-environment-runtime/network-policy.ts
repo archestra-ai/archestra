@@ -82,6 +82,20 @@ export function buildDaggerEngineIngressPolicy(
   };
 }
 
+/** Labels only a pod sandbox carries, on top of its engine labels. */
+export const CODE_SANDBOX_POD_LABELS = {
+  "archestra.io/resource": "code-sandbox",
+} as const;
+
+/**
+ * ConfigMap recording that a target's egress policy is applied. A pod sandbox
+ * mounts it, so no sandbox pod starts for a target whose policy is missing:
+ * with an engine, a target that was never reconciled had no engine to run on.
+ */
+export function sandboxPolicyMarkerName(environmentId: string): string {
+  return `code-sandbox-policy-${environmentId}`;
+}
+
 /** A network-policy object ready to apply, tagged with its kind/CRD. */
 export type DaggerEgressPolicyObject =
   | { kind: "NetworkPolicy"; object: k8s.V1NetworkPolicy }

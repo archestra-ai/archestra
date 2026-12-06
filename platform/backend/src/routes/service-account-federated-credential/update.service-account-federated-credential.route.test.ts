@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 // SPDX-FileCopyrightText: 2026 Archestra Inc.
-import { ADMIN_ROLE_NAME } from "@archestra/shared";
+import { ADMIN_ROLE_NAME, PLATFORM_ADMIN_ROLE_NAME } from "@archestra/shared";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
 import { registerAuditLogHook } from "@/middleware/audit-log-hook";
@@ -56,6 +56,49 @@ describe("PATCH /api/service-accounts/:id/federated-credentials/:credentialId", 
 
   afterEach(async () => {
     await app.close();
+  });
+
+  test("refuses to repoint a trust policy on an account whose role outranks the caller", async ({
+    makeUser,
+    makeMember,
+  }) => {
+    const maintainer = await makeUser();
+    await makeMember(maintainer.id, organizationId, {
+      role: PLATFORM_ADMIN_ROLE_NAME,
+    });
+    const account = await ServiceAccountModel.create({
+      organizationId,
+      name: "admin automation",
+      role: ADMIN_ROLE_NAME,
+      createdBy: maintainer.id,
+    });
+    const trust = {
+      organizationId,
+      serviceAccountId: account.id,
+      name: "infra",
+      issuer: "https://token.actions.githubusercontent.com",
+      audience: "https://archestra.example.com",
+      subject: "repo:acme/infra:ref:refs/heads/main",
+      claimConditions: {},
+      createdBy: caller.id,
+    };
+    const credential =
+      await ServiceAccountFederatedCredentialModel.create(trust);
+    caller = maintainer;
+
+    const refused = await app.inject({
+      method: "PATCH",
+      url: `/api/service-accounts/${account.id}/federated-credentials/${credential.id}`,
+      payload: { subject: "repo:someone/else:ref:refs/heads/main" },
+    });
+
+    expect(refused.statusCode).toBe(403);
+    expect(
+      await ServiceAccountFederatedCredentialModel.listForServiceAccount({
+        organizationId,
+        serviceAccountId: account.id,
+      }),
+    ).toMatchObject([{ subject: trust.subject }]);
   });
 
   test("updates the trust policy and audits its before and after", async () => {

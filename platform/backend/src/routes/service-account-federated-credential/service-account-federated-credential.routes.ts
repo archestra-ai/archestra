@@ -3,6 +3,7 @@
 import { RouteId } from "@archestra/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import ServiceAccountFederatedCredentialModel from "@/models/service-account-federated-credential";
+import { requireCredentialAuthority } from "@/services/service-account";
 import { requireServiceAccountAccess } from "@/services/service-account-access";
 import { assertPublicIssuer } from "@/services/workload-identity/federated-token";
 import {
@@ -77,11 +78,10 @@ const serviceAccountFederatedCredentialRoutes: FastifyPluginAsyncZod = async (
     },
     async (request, reply) => {
       const serviceAccountId = request.params.id;
-      await requireServiceAccountAccess({
+      await requireCredentialAuthority({
         organizationId: request.organizationId,
         userId: request.user.id,
         id: serviceAccountId,
-        action: "update",
       });
       assertPublicIssuer(request.body.issuer);
       if (
@@ -126,11 +126,10 @@ const serviceAccountFederatedCredentialRoutes: FastifyPluginAsyncZod = async (
     },
     async (request, reply) => {
       const { id: serviceAccountId, credentialId } = request.params;
-      await requireServiceAccountAccess({
+      await requireCredentialAuthority({
         organizationId: request.organizationId,
         userId: request.user.id,
         id: serviceAccountId,
-        action: "update",
       });
       if (request.body.issuer) assertPublicIssuer(request.body.issuer);
       if (request.body.name)

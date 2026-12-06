@@ -30,6 +30,7 @@ import serviceAccountRoutes from "./service-account";
 describe("service account object grants", () => {
   let app: FastifyInstanceWithZod;
   let caretaker: User;
+  let caretakerRole: string;
   let organizationId: string;
 
   beforeEach(
@@ -39,7 +40,8 @@ describe("service account object grants", () => {
       // A role that withholds every service-account action, so nothing below
       // can pass on resource-wide authority by accident.
       const role = await makeCustomRole(organizationId, { permission: {} });
-      await makeMember(caretaker.id, organizationId, { role: role.role });
+      caretakerRole = role.role;
+      await makeMember(caretaker.id, organizationId, { role: caretakerRole });
       await db.transaction((tx) =>
         ResourcePermissionPolicyModel.initializeOrganization({
           tx,
@@ -255,7 +257,9 @@ describe("service account object grants", () => {
   test("minting a key needs the account's update action, not just read", async ({
     makeServiceAccount,
   }) => {
-    const account = await makeServiceAccount(organizationId);
+    const account = await makeServiceAccount(organizationId, {
+      role: caretakerRole,
+    });
     await runScopedResourcePermissionCutover();
     await grant(account.id, ["read"]);
 
@@ -276,6 +280,28 @@ describe("service account object grants", () => {
     });
     expect(minted.statusCode, minted.body).toBe(200);
     expect(minted.json().token).toBeTruthy();
+  });
+
+  test("a caretaker cannot mint a key that would act with more than they hold", async ({
+    makeServiceAccount,
+  }) => {
+    const account = await makeServiceAccount(organizationId, {
+      role: MEMBER_ROLE_NAME,
+    });
+    await runScopedResourcePermissionCutover();
+    await grant(account.id, ["read", "update"]);
+
+    const refused = await app.inject({
+      method: "POST",
+      url: `/api/service-accounts/${account.id}/tokens`,
+      payload: { name: "ci", expiresIn: null },
+    });
+
+    expect(refused.statusCode, refused.body).toBe(403);
+    expect(
+      (await app.inject({ url: `/api/service-accounts/${account.id}` })).json()
+        .tokenCount,
+    ).toBe(0);
   });
 
   test("a bulk request applies the ids it may and reports the rest", async ({

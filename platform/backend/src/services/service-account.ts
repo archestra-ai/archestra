@@ -121,14 +121,17 @@ export async function updateServiceAccount(params: {
     id,
     action: "update",
   });
-  if (input.role) {
-    await validateRoleOrThrow({ role: input.role, organizationId, userId });
+  const current = await ServiceAccountModel.findAccount(id, organizationId);
+  // Enabling a disabled account puts its keys back to work under its role.
+  const role =
+    input.role ??
+    (input.disabled === false && current?.disabled ? current.role : undefined);
+  if (role) {
+    await validateRoleOrThrow({ role, organizationId, userId });
   }
   await validateTeamLinkOrThrow({
     teamId: input.teamId,
-    linkedTeamId: input.teamId
-      ? (await ServiceAccountModel.findAccount(id, organizationId))?.teamId
-      : null,
+    linkedTeamId: input.teamId ? current?.teamId : null,
     organizationId,
     userId,
   });
@@ -142,6 +145,24 @@ export async function updateServiceAccount(params: {
     throw new ApiError(404, "Service account not found");
   }
   return serviceAccount;
+}
+
+/**
+ * A credential acts with the account's whole role, so issuing or reviving one
+ * takes what assigning that role takes, on top of editing the account.
+ */
+export async function requireCredentialAuthority(
+  params: ServiceAccountCaller & {
+    id: string;
+  },
+) {
+  await requireServiceAccountAccess({ ...params, action: "update" });
+  const account = await ServiceAccountModel.findAccount(
+    params.id,
+    params.organizationId,
+  );
+  if (!account) throw new ApiError(404, "Service account not found");
+  await validateRoleOrThrow({ ...params, role: account.role });
 }
 
 export async function deleteServiceAccount(params: {

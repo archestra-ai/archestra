@@ -12,6 +12,7 @@ import {
   deleteServiceAccount,
   getServiceAccount,
   listServiceAccounts,
+  requireCredentialAuthority,
   updateServiceAccount,
 } from "@/services/service-account";
 import {
@@ -348,11 +349,9 @@ const serviceAccountRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async (request, reply) => {
-      await requireServiceAccountAccess({
-        organizationId: request.organizationId,
-        userId: request.user.id,
+      await requireCredentialAuthority({
+        ...callerOf(request),
         id: request.params.id,
-        action: "update",
       });
       try {
         const token = await ServiceAccountModel.createToken({
@@ -425,12 +424,19 @@ const serviceAccountRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async (request, reply) => {
-      await requireServiceAccountAccess({
-        organizationId: request.organizationId,
-        userId: request.user.id,
-        id: request.params.id,
-        action: "update",
-      });
+      const { disabled, expiresAt } = request.body;
+      // Renaming or disabling a key hands out nothing; reviving or extending one does.
+      if (disabled === false || expiresAt !== undefined)
+        await requireCredentialAuthority({
+          ...callerOf(request),
+          id: request.params.id,
+        });
+      else
+        await requireServiceAccountAccess({
+          ...callerOf(request),
+          id: request.params.id,
+          action: "update",
+        });
       const token = await ServiceAccountModel.updateToken({
         serviceAccountId: request.params.id,
         tokenId: request.params.tokenId,

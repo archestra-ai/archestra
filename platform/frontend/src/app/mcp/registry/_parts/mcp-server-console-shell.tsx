@@ -9,7 +9,10 @@ import type {
 import { type SyntheticEvent, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import styles from "@/components/exec/exec-terminal.module.css";
-import { isUsableTerminalDimensions } from "@/components/exec/exec-terminal.utils";
+import {
+  disposeTerminal,
+  isUsableTerminalDimensions,
+} from "@/components/exec/exec-terminal.utils";
 import { copyToClipboard } from "@/lib/clipboard";
 import { cn } from "@/lib/utils/tailwind";
 import websocketService from "@/lib/websocket/websocket";
@@ -236,7 +239,8 @@ export function useShellSession(serverId: string | null, isActive: boolean) {
       disposed = true;
       clearTimeout(startTimer);
       teardown?.();
-      terminalInstanceRef.current?.dispose();
+      if (terminalInstanceRef.current)
+        disposeTerminal(terminalInstanceRef.current);
       terminalInstanceRef.current = null;
       setStatus("idle");
     };

@@ -89,7 +89,7 @@ A complete cutover: once `X.Y.0` publishes, it is the only supported stable line
 
 **Before cut day**
 
-1. [ ] In archestra-ai/infra, add `"1.5"` to `mergeQueue`, merge, and wait for its Terraform apply. A ruleset for a branch that does not exist yet applies once the branch is created.
+1. [ ] In archestra-ai/infra, add `"1.5"` to `mergeQueue`, merge, and wait for its Terraform apply. `plan` checks it is in place; GitHub also applies it to creating the branch, so `cut` turns it off for that one call.
 2. [ ] Pick the RC to ship. It must be published and contain `stable-line.py` (`plan` rejects an older one, because Release Finalize runs the new line's own copy of the script). To ship the commits in main's open release PR, merge and publish it first; then cut from that RC.
 
 **Cut**
@@ -103,7 +103,7 @@ A complete cutover: once `X.Y.0` publishes, it is the only supported stable line
    ```bash
    python3 .github/scripts/stable-line.py cut --rc-tag platform-v1.5.0-rc.N
    ```
-   - Creates `release/1.5` at the RC's commit and the `backport release/1.5` label. When the RC commit lacks a check the `release/*` ruleset requires (`main` names it `Supply-Chain Policy`, the ruleset requires `Supply Chain Policy`), it sets that ruleset's `do_not_enforce_on_create` for the creation only, then restores and reads it back, even when creation fails.
+   - Creates `release/1.5` at the RC's commit and the `backport release/1.5` label. When the RC commit lacks a check the `release/*` ruleset requires (`main` names it `Supply-Chain Policy`, the ruleset requires `Supply Chain Policy`), it sets that ruleset's `do_not_enforce_on_create` for the creation only. GitHub also refuses to create a branch that an active merge queue rule covers, so it sets the `release/1.5` merge queue ruleset to `disabled` for the creation too. It restores and reads back both, even when creation fails.
    - Creating the branch starts a **Release Please** run on it that fails its release policy check, because the branch still has main's RC configuration. That is expected and changes nothing.
    - Opens a PR to `release/1.5` (branch `automation/stable-cut-1.5`) with the **Stable cut** settings below and a new `platform/release-line.json` recording the cut. The file is under `platform/`, so Release Please opens the `1.5.0` release PR once it merges.
    - Opens a PR to `main` (branch `automation/release-as-1.6.0-rc.1`) with the **Next RC** `release-as`, and a copy of each `release/1.4` Dependabot entry for `release/1.5`. Release Please renames main's open release PR to `1.6.0-rc.1`. **Do not merge main's release PR until this PR merges**: as another `1.5.0-rc` it would ship main commits that `release/1.5` lacks.

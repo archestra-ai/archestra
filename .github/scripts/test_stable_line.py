@@ -254,7 +254,16 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(fake.writes(), [])
         self.assertIn("[ ] create release/1.5 at platform-v1.5.0-rc.44", result.stdout)
         self.assertIn("has not passed Supply Chain Policy", result.stdout)
+        self.assertIn("turns off ruleset 2 (release/1.5 merge queue) for the branch creation only", result.stdout)
         self.assertIn("remove draft: true", result.stdout)
+
+    def test_a_merge_queue_ruleset_left_off_blocks(self):
+        state = world()
+        state[api("rulesets/2")]["enforcement"] = "disabled"
+        result = FakeGitHub(self, state).run("plan", "--rc-tag", "platform-v1.5.0-rc.44")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("ruleset 2 (release/1.5 merge queue) is disabled", result.stdout)
+        self.assertNotIn("to mergeQueue", result.stdout)
 
     def test_missing_queue_ruleset_blocks_with_the_infra_change(self):
         state = world()
@@ -316,14 +325,18 @@ class CutTest(unittest.TestCase):
         writes = fake.writes()
         flags = [
             next(r for r in body["rules"] if r["type"] == "required_status_checks")["parameters"]["do_not_enforce_on_create"]
-            for method, path, body in writes if method == "PUT"
+            for method, path, body in writes if method == "PUT" and path == api("rulesets/10")
         ]
         self.assertEqual(flags, [True, False])
+        queue = [body["enforcement"] for method, path, body in writes if method == "PUT" and path == api("rulesets/2")]
+        self.assertEqual(queue, ["disabled", "active"])
         order = [(method, path) for method, path, _ in writes]
-        self.assertLess(order.index(("PUT", api("rulesets/10"))), order.index(("POST", api("git/refs"))))
-        self.assertEqual(writes[1][2], {"ref": "refs/heads/release/1.5", "sha": "rc"})
-        self.assertEqual(writes[2][0], "PUT")
+        create = order.index(("POST", api("git/refs")))
+        self.assertEqual(order[:create], [("PUT", api("rulesets/10")), ("PUT", api("rulesets/2"))])
+        self.assertEqual(order[create + 1:create + 3], [("PUT", api("rulesets/10")), ("PUT", api("rulesets/2"))])
+        self.assertEqual(writes[create][2], {"ref": "refs/heads/release/1.5", "sha": "rc"})
         self.assertEqual(fake.state()[api("rulesets/10")]["rules"], core_ruleset()["rules"])
+        self.assertEqual(fake.state()[api("rulesets/2")]["enforcement"], "active")
 
         [label] = [body for method, path, body in writes if path == api("labels")]
         self.assertEqual((label["name"], label["color"]), ("backport release/1.5", "0e8a16"))
@@ -355,7 +368,8 @@ class CutTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("Repository rule violations", result.stderr)
         self.assertEqual(fake.state()[api("rulesets/10")]["rules"], core_ruleset()["rules"])
-        self.assertEqual([m for m, _, _ in fake.writes()], ["PUT", "POST", "PUT"])
+        self.assertEqual(fake.state()[api("rulesets/2")]["enforcement"], "active")
+        self.assertEqual([m for m, _, _ in fake.writes()], ["PUT", "PUT", "POST", "PUT", "PUT"])
 
     def test_every_exempted_ruleset_is_restored_even_when_one_restore_fails(self):
         state = world()
@@ -371,7 +385,10 @@ class CutTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("rulesets did not restore: 10", result.stderr)
         self.assertIn("re-apply the infra Terraform", result.stderr)
-        puts = [(path, body["rules"][1]["parameters"]["do_not_enforce_on_create"]) for m, path, body in fake.writes() if m == "PUT"]
+        puts = [
+            (path, body["rules"][1]["parameters"]["do_not_enforce_on_create"])
+            for m, path, body in fake.writes() if m == "PUT" and path != api("rulesets/2")
+        ]
         self.assertEqual(puts, [
             (api("rulesets/10"), True), (api("rulesets/11"), True),
             (api("rulesets/10"), False), (api("rulesets/11"), False),

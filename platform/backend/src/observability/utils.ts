@@ -1,4 +1,5 @@
 import {
+  DESKTOP_TUNNEL_PREFIX,
   HEALTH_PATH,
   MCP_GATEWAY_PREFIX,
   METRICS_PATH,
@@ -42,6 +43,35 @@ export function isPolledLogListRoute(params: {
   return POLLED_LOG_LIST_PATHS.has(path);
 }
 
+/**
+ * The desktop tunnel's long-poll: each connected desktop app asks for its next
+ * request again as soon as one returns, so it is the busiest route there is
+ * and a trace of it shows only the wait.
+ */
+export function isDesktopTunnelPoll(params: {
+  method: string;
+  url: string;
+}): boolean {
+  if (params.method !== "GET") return false;
+  const path = params.url.split("?", 1)[0];
+  return DESKTOP_TUNNEL_POLL.test(path);
+}
+
+/**
+ * A database query that starts a trace of its own: one run outside any request
+ * or traced task, such as the task queue's poll for its next task or a cache
+ * sweep. Each is a one-span trace, and the background loops run them every
+ * few seconds.
+ */
+export function isStandaloneDbQuery(
+  attributes: Record<string, unknown> | undefined,
+): boolean {
+  return (
+    attributes?.["db.system"] !== undefined ||
+    attributes?.["db.system.name"] !== undefined
+  );
+}
+
 export function isNoisyTransactionName(transactionName: string): boolean {
   return (
     transactionName.startsWith(`GET ${HEALTH_PATH}`) ||
@@ -74,6 +104,8 @@ export function isNoisyMcpGatewayTransactionName(
 ): boolean {
   return transactionName.startsWith(`GET ${MCP_GATEWAY_PREFIX}/`);
 }
+
+const DESKTOP_TUNNEL_POLL = new RegExp(`^${DESKTOP_TUNNEL_PREFIX}/[^/]+/poll$`);
 
 const POLLED_LOG_LIST_PATHS: ReadonlySet<string> = new Set([
   "/api/llm-proxy-logs",

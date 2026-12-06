@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { gunzipSync } from "node:zlib";
 import {
   CLAUDE_METADATA_SESSION_SOURCE,
@@ -26,6 +27,7 @@ import { FakeS3Client } from "@/test/fake-s3-client";
 import { type InsertInteraction, SelectInteractionSchema } from "@/types";
 import { runLogArchive } from "./archive.ee";
 import { loadArchivedInteractionContent } from "./hydrate.ee";
+import { sizedGroups } from "./sized-groups.ee";
 
 const DAY = 24 * 60 * 60 * 1000;
 const OLD = () => new Date(Date.now() - 40 * DAY);
@@ -315,6 +317,48 @@ describe("log archive", () => {
       }
 
       expect(seen).toEqual(expected);
+    });
+
+    test("candidates carry their stored content size, and a large row is archived with the rest", async ({
+      makeOrganization,
+      makeAgent,
+      makeInteraction,
+    }) => {
+      const org = await makeOrganization();
+      const agent = await makeAgent({ organizationId: org.id });
+      const small = await makeInteraction(agent.id, { createdAt: OLD() });
+      const large = await makeInteraction(agent.id, { createdAt: OLD() });
+      // Random text, so Postgres can't compress it away.
+      const request = {
+        ...(large.request as Record<string, unknown>),
+        system: randomBytes(1024 * 1024).toString("base64"),
+      };
+      await db
+        .update(schema.interactionsTable)
+        .set({ request: request as never })
+        .where(eq(schema.interactionsTable.id, large.id));
+
+      const candidates = await LogArchiveModel.interactionCandidates({
+        organizationId: org.id,
+        afterDays: 35,
+        after: null,
+        limit: 10,
+      });
+      const bytes = new Map(candidates.map((row) => [row.id, row.bytes]));
+      expect(bytes.get(large.id)).toBeGreaterThan(1024 * 1024);
+      expect(bytes.get(small.id)).toBeLessThan(64 * 1024);
+
+      await useArchive(org.id);
+      await runLogArchive();
+
+      for (const row of [small, large]) {
+        expect(isLogArchived((await rawInteraction(row.id)).request)).toBe(
+          true,
+        );
+      }
+      expect((await InteractionModel.findById(large.id))?.request).toEqual(
+        request,
+      );
     });
 
     test("a request body carrying the marker's fields is content, and is archived", async ({
@@ -787,6 +831,38 @@ describe("log archive", () => {
       expect(status.lastRunError).toContain("s3:PutObject");
       const settings = await LogArchiveModel.findByOrganization(org.id);
       expect(settings?.interactionsCursorId).toBeNull();
+    });
+  });
+
+  describe("groups archived at once", () => {
+    const rows = (...bytes: number[]) =>
+      bytes.map((size, index) => ({ id: String(index), bytes: size }));
+    const ids = (groups: { id: string }[][]) =>
+      groups.map((group) => group.map((row) => row.id));
+
+    test("hold up to the row limit while the rows are small", () => {
+      expect(
+        ids(sizedGroups(rows(1, 1, 1, 1, 1), { rows: 2, bytes: 100 })),
+      ).toEqual([["0", "1"], ["2", "3"], ["4"]]);
+    });
+
+    test("close before the byte budget would be passed", () => {
+      expect(
+        ids(sizedGroups(rows(40, 40, 40, 10), { rows: 8, bytes: 100 })),
+      ).toEqual([
+        ["0", "1"],
+        ["2", "3"],
+      ]);
+    });
+
+    test("a row bigger than the budget goes alone, in order", () => {
+      expect(
+        ids(sizedGroups(rows(1, 500, 1, 1), { rows: 8, bytes: 100 })),
+      ).toEqual([["0"], ["1"], ["2", "3"]]);
+    });
+
+    test("no rows, no groups", () => {
+      expect(sizedGroups([])).toEqual([]);
     });
   });
 

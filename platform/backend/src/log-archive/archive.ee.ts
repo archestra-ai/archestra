@@ -24,6 +24,7 @@ import InteractionModel from "@/models/interaction";
 import InteractionDeltaManager from "@/models/interaction-delta-manager";
 import LogArchiveModel, {
   type ArchivableInteractionRow,
+  type LogArchiveCandidate,
   type LogArchiveCursor,
   type LogArchiveRow,
 } from "@/models/log-archive.ee";
@@ -31,6 +32,7 @@ import { blobProviderService } from "@/services/blob-provider";
 import type { CommonToolCall } from "@/types";
 import { InteractionErrorResponseSchema } from "@/types/interaction";
 import { encodeArchivedObject, logArchiveObjectKey } from "./content.ee";
+import { sizedGroups } from "./sized-groups.ee";
 
 /**
  * Enterprise log archive: moves the content of old LLM and MCP logs out of
@@ -51,8 +53,6 @@ import { encodeArchivedObject, logArchiveObjectKey } from "./content.ee";
 
 /** Rows of each table visited per organization per run. */
 const LOG_ARCHIVE_BATCH_SIZE = 1000;
-/** Uploads in flight at once. */
-const CONCURRENCY = 8;
 /** How long one run keeps taking batches of a table before it stops. */
 const TABLE_TIME_PER_RUN_MS = 2 * 60 * 1000;
 /** Reads of a row that keeps changing under the archive before it is left. */
@@ -208,7 +208,9 @@ async function archiveTable(params: {
   table: "interactions" | "mcpToolCalls";
   after: LogArchiveCursor | null;
   batchSize: number;
-  candidates: (after: LogArchiveCursor | null) => Promise<LogArchiveCursor[]>;
+  candidates: (
+    after: LogArchiveCursor | null,
+  ) => Promise<LogArchiveCandidate[]>;
   archive: (id: string) => Promise<number>;
 }): Promise<{ archived: number; failure: string | null }> {
   const deadline = Date.now() + TABLE_TIME_PER_RUN_MS;
@@ -216,8 +218,7 @@ async function archiveTable(params: {
   let archived = 0;
   for (;;) {
     const rows = await params.candidates(after);
-    for (let start = 0; start < rows.length; start += CONCURRENCY) {
-      const group = rows.slice(start, start + CONCURRENCY);
+    for (const group of sizedGroups(rows)) {
       const results = await Promise.allSettled(
         group.map((row) => params.archive(row.id)),
       );
@@ -231,7 +232,8 @@ async function archiveTable(params: {
           failure: params.context.provider.describeError(failed.reason),
         };
       }
-      after = group[group.length - 1];
+      const last = group[group.length - 1];
+      after = { createdAt: last.createdAt, id: last.id };
       await LogArchiveModel.saveCursor({
         organizationId: params.context.organizationId,
         table: params.table,

@@ -37,7 +37,7 @@ Each change below needs something from you. Handle the first section while v1.4 
 - **Guardrails no longer waives blocks.** If you used [`ARCHESTRA_OPENAPPA_SOFT_BLOCK_MODE=allow`](/docs/admin/deployment/configuration#ARCHESTRA_OPENAPPA_SOFT_BLOCK_MODE) or **Waive the block**, switch **Guardrails mode** to **Observe** under **Settings → Guardrails** after the upgrade.
 - **OTLP export is off by default.** v1.4 exported traces and logs to `http://localhost:4318`. Set [`ARCHESTRA_OTEL_EXPORTER_OTLP_ENDPOINT`](/docs/admin/deployment/configuration#ARCHESTRA_OTEL_EXPORTER_OTLP_ENDPOINT) if you collect them.
 - **Error reports.** Without an enterprise license, analytics now sends errors to Archestra's Sentry, from the backend and from browsers. Allow egress to `*.ingest.de.sentry.io`, or set [`ARCHESTRA_ANALYTICS=disabled`](/docs/admin/deployment/configuration#ARCHESTRA_ANALYTICS).
-- **One port.** The web app, API, and gateways answer on port 3000. Port 9000 still reaches the same server, in the container and on the chart's Service, so existing ingress rules and clients keep working; it is deprecated, so move them to 3000. Worker pods serve the API and metrics on 3000, and their `prometheus.io/port` annotation changes to `3000`.
+- **One port.** The web app, API, and gateways answer on port 3000. Port 9000 still reaches the same server, in the container and on the chart's Service, so existing ingress rules and clients keep working. It is deprecated and v1.6 removes it: move them to 3000 now. Worker pods serve the API and metrics on 3000, and their `prometheus.io/port` annotation changes to `3000`.
 
 ## Before You Upgrade
 

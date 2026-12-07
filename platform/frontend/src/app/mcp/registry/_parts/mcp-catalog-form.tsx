@@ -214,6 +214,11 @@ interface McpCatalogFormProps {
    * labels are shown; the backend refuses the rest.
    */
   detailsOnly?: boolean;
+  /**
+   * Clone source whose stored secrets the new entry receives on save. Its
+   * secret fields show as saved, the same as when editing it.
+   */
+  inheritSecretsFrom?: archestraApiTypes.GetInternalMcpCatalogResponses["200"][number];
 }
 
 export function McpCatalogForm({
@@ -230,6 +235,7 @@ export function McpCatalogForm({
   wizardPanel = false,
   affectedServerCount = 0,
   detailsOnly = false,
+  inheritSecretsFrom,
 }: McpCatalogFormProps) {
   const localConfigSecretId =
     initialValues?.serverType === "local"
@@ -238,17 +244,21 @@ export function McpCatalogForm({
   // Fetch local config secrets only for local MCP catalog items.
   const { data: localConfigSecret } = useGetSecret(localConfigSecretId);
 
+  const savedSecretsSource = initialValues ?? inheritSecretsFrom;
   // Pre-existing secret env-var keys, used to render a `••••••••` placeholder.
   const storedSecretKeys = useMemo(() => {
-    if (initialValues?.serverType !== "local" || !initialValues.localConfig) {
+    if (
+      savedSecretsSource?.serverType !== "local" ||
+      !savedSecretsSource.localConfig
+    ) {
       return new Set<string>();
     }
     return new Set(
-      (initialValues.localConfig.environment ?? [])
+      (savedSecretsSource.localConfig.environment ?? [])
         .filter((env) => env.type === "secret")
         .map((env) => env.key),
     );
-  }, [initialValues]);
+  }, [savedSecretsSource]);
 
   // Get MCP server base image from backend features endpoint
   const mcpServerBaseImage = useFeature("mcpServerBaseImage") ?? "";
@@ -285,6 +295,10 @@ export function McpCatalogForm({
   const defaultIdentityProviderId =
     oidcIdentityProviders.length === 1 ? oidcIdentityProviders[0]?.id : null;
 
+  const hasSavedClientSecret = Boolean(
+    savedSecretsSource?.clientSecretId ||
+      savedSecretsSource?.oauthConfig?.client_secret?.trim(),
+  );
   const form = useForm<McpCatalogFormValues>({
     // biome-ignore lint/suspicious/noExplicitAny: Version mismatch between @hookform/resolvers and Zod
     resolver: zodResolver(formSchema as any),
@@ -356,6 +370,23 @@ export function McpCatalogForm({
 
   const instructions = form.watch("instructions");
   const currentServerType = form.watch("serverType");
+
+  // Secrets set on the server directly that have no value, typed or saved:
+  // e.g. a clone that did not get the source's saved secrets.
+  const watchedEnvironment = form.watch("localConfig.environment");
+  const secretKeysWithoutValue = (
+    currentServerType === "local" ? (watchedEnvironment ?? []) : []
+  )
+    .filter(
+      (env) =>
+        env.type === "secret" &&
+        !env.promptOnInstallation &&
+        !env.credentialId &&
+        !env.value?.trim() &&
+        env.key.trim() &&
+        !storedSecretKeys.has(env.key),
+    )
+    .map((env) => env.key);
   const currentTransportType = form.watch("localConfig.transportType");
   const isMultitenant = Boolean(form.watch("multitenant"));
   const isTenancyLocked = Boolean(initialValues);
@@ -1012,6 +1043,24 @@ export function McpCatalogForm({
                   <span className="font-mono">
                     {envRuleViolations.join(", ")}
                   </span>
+                </InlineNoticeText>
+              </InlineNotice>
+            )}
+
+            {secretKeysWithoutValue.length > 0 && (
+              <InlineNotice>
+                <AlertTriangle aria-hidden="true" />
+                <span className="font-medium">
+                  No value for{" "}
+                  <span className="font-mono">
+                    {secretKeysWithoutValue.join(", ")}
+                  </span>
+                </span>
+                <InlineNoticeText>
+                  The server starts without{" "}
+                  {secretKeysWithoutValue.length === 1 ? "it" : "them"}. Enter a
+                  value under Environment variables, or ask for it at
+                  installation.
                 </InlineNoticeText>
               </InlineNotice>
             )}
@@ -1801,9 +1850,20 @@ export function McpCatalogForm({
                                       render={({ field }) => (
                                         <FormItem>
                                           <FormLabel>Client Secret</FormLabel>
+                                          {hasSavedClientSecret && (
+                                            <FormDescription>
+                                              A value is already stored. Leave
+                                              blank to keep it, or enter a new
+                                              value to replace.
+                                            </FormDescription>
+                                          )}
                                           <FormControl>
                                             <SecretInput
-                                              placeholder="your-client-secret (optional)"
+                                              placeholder={
+                                                hasSavedClientSecret
+                                                  ? "••••••••"
+                                                  : "your-client-secret (optional)"
+                                              }
                                               className="font-mono"
                                               {...field}
                                             />

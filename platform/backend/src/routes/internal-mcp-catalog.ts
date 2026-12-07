@@ -1240,6 +1240,9 @@ const internalMcpCatalogRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // hardcoded admin flag would skip the personal/team scope checks and let
       // any member clone someone else's item to harvest those values, so pass
       // the caller's real privilege instead.
+      // Its stored secrets are copied only for someone who may edit the
+      // source; anyone else who can merely see it gets a clone without them.
+      let inheritSecrets = true;
       if (restBody.clonedFrom) {
         const cloneSource = await InternalMcpCatalogModel.findById(
           restBody.clonedFrom,
@@ -1253,6 +1256,13 @@ const internalMcpCatalogRoutes: FastifyPluginAsyncZod = async (fastify) => {
         if (!cloneSource) {
           throw new ApiError(400, "Clone source catalog item not found");
         }
+        inheritSecrets = await ResourcePermissions.allows({
+          organizationId: request.organizationId,
+          userId: request.user.id,
+          resource: "mcpRegistry",
+          scope: cloneSource.id,
+          action: "update",
+        });
       }
 
       const catalogItem = await withCatalogTeamFkErrorMapped(() =>
@@ -1264,6 +1274,7 @@ const internalMcpCatalogRoutes: FastifyPluginAsyncZod = async (fastify) => {
             organizationId: request.organizationId,
             authorId: request.user.id,
             initialPermissionGrants: initialGrants ?? [],
+            inheritSecrets,
           },
         ),
       );
@@ -1318,6 +1329,9 @@ const internalMcpCatalogRoutes: FastifyPluginAsyncZod = async (fastify) => {
         userId: request.user.id,
         isAdmin,
         organizationId: request.organizationId,
+        // Stored secret values never leave the server: the edit form shows a
+        // placeholder, and a blank field on save keeps the stored value.
+        expandSecrets: false,
         // Hidden runtime variants are never listed. API clients still open
         // one through an install's catalogId; the registry's pages do not.
         rootOnly: request.query.listedOnly === true,

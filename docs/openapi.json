@@ -398635,6 +398635,9 @@
                           "nullable": true,
                           "type": "string"
                         },
+                        "repositoryAccess": {
+                          "type": "boolean"
+                        },
                         "permissions": {
                           "type": "array",
                           "items": {
@@ -398666,6 +398669,7 @@
                         "url",
                         "settingsUrl",
                         "installationUrl",
+                        "repositoryAccess",
                         "permissions"
                       ],
                       "additionalProperties": false
@@ -399120,6 +399124,9 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "repositoryAccess": {
+                      "type": "boolean"
+                    },
                     "permissions": {
                       "type": "array",
                       "items": {
@@ -399151,6 +399158,7 @@
                     "url",
                     "settingsUrl",
                     "installationUrl",
+                    "repositoryAccess",
                     "permissions"
                   ],
                   "additionalProperties": false

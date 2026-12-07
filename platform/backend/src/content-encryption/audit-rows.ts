@@ -6,6 +6,10 @@ import {
   type EncryptedChatContentContext,
   encryptEncryptedChatValue,
 } from "./encrypted-chat";
+import {
+  restoreProcessedRequest,
+  storeProcessedRequestCompactly,
+} from "./processed-request-storage";
 // oxlint-disable-next-line no-restricted-imports -- dual-licensed; server-key at-rest encryption is enterprise and is a no-op without it
 import {
   decryptInteractionRow,
@@ -13,10 +17,6 @@ import {
   encryptInteractionInsert,
   encryptMcpToolCallInsert,
 } from "./rows.ee";
-import {
-  restoreUnchangedProcessedRequest,
-  storeUnchangedProcessedRequestAsMarker,
-} from "./unchanged-processed-request";
 
 /**
  * The single funnel deciding which key an audit row's content is written
@@ -40,9 +40,7 @@ export function encryptInteractionContent<T extends object>(
 ): T {
   // Encrypted-chat rows are read in the browser, which knows no marker.
   if (!audit) {
-    return encryptInteractionInsert(
-      storeUnchangedProcessedRequestAsMarker(values),
-    );
+    return encryptInteractionInsert(storeProcessedRequestCompactly(values));
   }
   return encryptUnderDek(values, INTERACTION_COLUMN_CONTEXTS, audit);
 }
@@ -71,7 +69,7 @@ export function encryptMcpToolCallContent<T extends object>(
 export function readInteractionRow<T extends object>(row: T): T {
   const lockedTo = lockedConversationId(row);
   if (lockedTo === null) {
-    return restoreUnchangedProcessedRequest(decryptInteractionRow(row));
+    return restoreProcessedRequest(decryptInteractionRow(row));
   }
   return applyLockedSentinel(row, INTERACTION_COLUMN_CONTEXTS, lockedTo);
 }
@@ -112,7 +110,7 @@ export function restoreWrittenInteractionContent<T extends object>(
     decryptUnderDek(row, INTERACTION_COLUMN_CONTEXTS, params.audit);
   else decryptInteractionRow(row);
   for (const key of restored) target[key] = plaintext[key];
-  return restoreUnchangedProcessedRequest(row);
+  return restoreProcessedRequest(row);
 }
 
 /** Decrypt an MCP tool-call row written under a known audit context. */

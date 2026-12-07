@@ -326,19 +326,28 @@ describe("audit row content funnel", () => {
       },
     );
 
-    test("a processed request that differs is stored as it is", () => {
+    test("a processed request that differs is stored as a patch from the request and read back whole", () => {
       setServerKey(SERVER_SECRET);
-      const processedRequest = { ...request, model: "claude-haiku-5" };
+      const longRequest = {
+        ...request,
+        messages: Array.from({ length: 20 }, (_, index) => ({
+          role: "user",
+          content: `question ${index} `.repeat(10),
+        })),
+      } as unknown as InteractionRequest;
+      const processedRequest = { ...longRequest, model: "claude-haiku-5" };
 
       const values = encryptInteractionContent(
-        { request, processedRequest, response },
+        { request: longRequest, processedRequest, response },
         null,
       ) as Record<string, unknown>;
 
       expect(
-        decryptInteractionRow({ processedRequest: values.processedRequest })
-          .processedRequest,
-      ).toEqual(processedRequest);
+        Object.keys(
+          decryptInteractionRow({ processedRequest: values.processedRequest })
+            .processedRequest as object,
+        ),
+      ).toEqual(["__diffFromRequest"]);
       expect(readInteractionRow({ ...values }).processedRequest).toEqual(
         processedRequest,
       );

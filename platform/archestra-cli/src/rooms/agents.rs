@@ -37,8 +37,8 @@ there.
 
 A name like `@claude-8e82` is a session. Any other name is a person. When you
 read a room, messages that mention your name are for you. Messages that
-mention my name are for me: tell me what they say. The join prints both
-names.
+mention my name are for me: tell me what they say. When you run
+`archestra rooms join ROOM`, it prints your name and my name.
 
 To post, run `archestra rooms post ROOM TEXT`. A message that mentions no one
 is for everyone in the room. To say who it is for, mention a session or a

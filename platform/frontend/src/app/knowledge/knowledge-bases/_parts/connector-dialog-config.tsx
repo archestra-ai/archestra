@@ -1133,11 +1133,13 @@ function getApiTokenHelpText(params: {
     );
     const where = clientsUrl ? (
       <UpstreamConsoleLink href={clientsUrl}>
-        Admin Center &rarr; Apps and integrations &rarr; OAuth clients
+        Admin Center &rarr; Apps and integrations &rarr; APIs &rarr; OAuth
+        clients
       </UpstreamConsoleLink>
     ) : (
       <strong>
-        Admin Center &rarr; Apps and integrations &rarr; OAuth clients
+        Admin Center &rarr; Apps and integrations &rarr; APIs &rarr; OAuth
+        clients
       </strong>
     );
     return (

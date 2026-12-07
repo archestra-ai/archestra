@@ -7,6 +7,7 @@ import {
   AgentWorkspaceModel,
 } from "@/models";
 import { describe, expect, test, vi } from "@/test";
+import type { AgentRunStartedVia } from "@/types";
 
 test("runtime reconciliation owns stale workloads and recovers an ended run with an unsettled task", async ({
   makeOrganization,
@@ -517,4 +518,125 @@ test("countFailedTurns counts a workspace's turns that failed with the given cod
       since: new Date(Date.now() - 3600_000),
     }),
   ).toBe(2);
+});
+
+test("the run list names, for every turn of a session, the Agent run that started it and what its start recorded", async ({
+  makeOrganization,
+  makeUser,
+  makeAgent,
+}) => {
+  const organization = await makeOrganization();
+  const owner = await makeUser({ name: "Sam Chen" });
+  const caller = await makeAgent({
+    organizationId: organization.id,
+    name: "Issue Triage",
+  });
+  const callee = await makeAgent({ organizationId: organization.id });
+  const context = await A2AContextModel.create({
+    actorKind: "user",
+    actorId: owner.id,
+  });
+  const startTurn = async (params: {
+    agentId: string;
+    workloadName: string;
+    title: string;
+    originLlmSessionId?: string;
+    startedVia?: AgentRunStartedVia;
+  }) => {
+    const task = await A2ATaskModel.create({
+      contextId: context.id,
+      agentId: params.agentId,
+      state: "TASK_STATE_WORKING",
+    });
+    await AgentRunModel.create({
+      organizationId: organization.id,
+      taskId: task.id,
+      agentId: params.agentId,
+      actorKind: "user",
+      actorId: owner.id,
+      actorUserId: owner.id,
+      workloadName: params.workloadName,
+      backend: "kubernetes",
+      runtimeScope: "test",
+      title: params.title,
+      originLlmSessionId: params.originLlmSessionId,
+      startedVia: params.startedVia,
+    });
+    return task.id;
+  };
+  const workflow: AgentRunStartedVia = {
+    kind: "githubWorkflow",
+    workflowRef: "acme/app/.github/workflows/triage.yml@refs/heads/main",
+  };
+
+  const callerRunId = await startTurn({
+    agentId: caller.id,
+    workloadName: "agent-run-issue-triage-1",
+    title: "Triage GitHub Issue #1",
+  });
+  const handedOff = await startTurn({
+    agentId: callee.id,
+    workloadName: "agent-run-fixer-1",
+    title: "Fix #1",
+    originLlmSessionId: "agent-run-issue-triage-1",
+  });
+  // A follow-up turn records neither; its session still has them.
+  const handedOffFollowUp = await startTurn({
+    agentId: callee.id,
+    workloadName: "agent-run-fixer-1",
+    title: "Fix #1",
+  });
+  const fromLaptop = await startTurn({
+    agentId: callee.id,
+    workloadName: "agent-run-fixer-2",
+    title: "Fix #2",
+    originLlmSessionId: "claude-code-laptop-session",
+    startedVia: workflow,
+  });
+  const fromLaptopFollowUp = await startTurn({
+    agentId: callee.id,
+    workloadName: "agent-run-fixer-2",
+    title: "Fix #2",
+  });
+
+  const rows = await AgentRunModel.listForAgent({
+    agentId: callee.id,
+    organizationId: organization.id,
+  });
+  const byTask = new Map(rows.map((row) => [row.taskId, row]));
+  const triage = {
+    agentId: caller.id,
+    agentName: "Issue Triage",
+    runId: callerRunId,
+    runTitle: "Triage GitHub Issue #1",
+    workloadName: "agent-run-issue-triage-1",
+  };
+  for (const turn of [handedOff, handedOffFollowUp]) {
+    expect(byTask.get(turn)?.callerRun).toEqual(triage);
+    expect(byTask.get(turn)?.startedVia).toBeNull();
+  }
+  // A session no Agent run owns is not an Agent caller.
+  for (const turn of [fromLaptop, fromLaptopFollowUp]) {
+    expect(byTask.get(turn)?.callerRun).toBeNull();
+    expect(byTask.get(turn)?.startedVia).toEqual(workflow);
+  }
+
+  // One session read on its own, as the trace walks it.
+  await expect(
+    AgentRunModel.findSessionProvenance({
+      organizationId: organization.id,
+      workloadName: "agent-run-fixer-1",
+    }),
+  ).resolves.toEqual({
+    agentId: callee.id,
+    callerRun: triage,
+    startedVia: null,
+    account: { actorKind: "user", actorId: owner.id, name: "Sam Chen" },
+  });
+  await expect(
+    AgentRunModel.findSessionProvenance({
+      organizationId: organization.id,
+      workloadName: "no-such-session",
+    }),
+  ).resolves.toBeNull();
 });

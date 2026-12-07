@@ -23,6 +23,11 @@ import { type ReactNode, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AgentIcon } from "@/components/agent-icon";
 import { runActionConfirmCopy } from "@/components/agent-pages/agent-run-actions-copy";
+import {
+  RunCallerBadge,
+  type RunCallerFields,
+} from "@/components/agent-pages/run-caller-badge";
+import { hasRunFlow, RunTrace } from "@/components/agent-pages/run-trace";
 import { AgentRunHeader } from "@/components/agent-run-header";
 import { AgentRunLiveness } from "@/components/agent-run-liveness";
 import {
@@ -72,7 +77,7 @@ export function AgentRunChatSession({
   embedded = false,
   headerLeading,
   drawerFooter,
-  initiatorName,
+  startedBy,
   detailsOpen = false,
   onDetailsOpenChange,
   onDeleted,
@@ -81,7 +86,8 @@ export function AgentRunChatSession({
   embedded?: boolean;
   headerLeading?: ReactNode;
   drawerFooter?: ReactNode;
-  initiatorName?: string;
+  /** The run's list row, which names what started it for the details panel. */
+  startedBy?: { run: RunCallerFields; isOwn: boolean };
   detailsOpen?: boolean;
   onDetailsOpenChange?: (open: boolean) => void;
   /** Where to go once the run is deleted; a new chat when omitted. */
@@ -123,6 +129,9 @@ export function AgentRunChatSession({
   const [portCommandCopied, setPortCommandCopied] = useState(false);
   const run = query.data;
   const now = useRuntimeClock(true);
+  // The details panel shows the run's flow when it says more than the
+  // account behind it, and that account otherwise.
+  const showFlow = hasRunFlow(run?.trace, run?.startedRuns);
 
   // The trace link opens the run's LLM session (`llmSessionId`). It is shown
   // to the owner only, and `log:read` lets them open it. `sessionId` stays
@@ -556,12 +565,32 @@ export function AgentRunChatSession({
           >
             <div className="min-h-0 flex-1 overflow-y-auto p-4">
               <dl className="grid grid-cols-2 gap-x-3 gap-y-4 text-sm">
-                <div>
-                  <dt className="text-xs text-muted-foreground">Started by</dt>
-                  <dd className="mt-1">
-                    {initiatorName ?? (isOwner ? "You" : "Run owner")}
-                  </dd>
-                </div>
+                {/* The flow names what started the run; without one, its account. */}
+                {showFlow ? (
+                  <div className="col-span-2 min-w-0">
+                    <dt className="mb-2 text-xs text-muted-foreground">Flow</dt>
+                    <dd className="min-w-0">
+                      <RunTrace
+                        trace={run.trace}
+                        startedRuns={run.startedRuns}
+                        runTitle={run.title}
+                      />
+                    </dd>
+                  </div>
+                ) : (
+                  <div className="col-span-2 min-w-0">
+                    <dt className="text-xs text-muted-foreground">
+                      Started by
+                    </dt>
+                    <dd className="mt-1 flex min-w-0">
+                      {startedBy ? (
+                        <RunCallerBadge {...startedBy} />
+                      ) : (
+                        <span>{isOwner ? "You" : "Run owner"}</span>
+                      )}
+                    </dd>
+                  </div>
+                )}
                 <div>
                   <dt className="text-xs text-muted-foreground">Started</dt>
                   <dd className="mt-1">

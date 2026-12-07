@@ -47,6 +47,7 @@ import type {
   AgentRunCompletionTarget,
   AgentRunLimits,
   AgentRunRecord,
+  AgentRunStartedVia,
   AgentRunTrigger,
 } from "@/types";
 import type { A2AAttachment } from "@/types/a2a-attachment";
@@ -196,6 +197,12 @@ export interface A2ASystemParams {
   source?: InteractionSource;
   routeCategory?: RouteCategory;
   completionTarget?: AgentRunCompletionTarget;
+  /**
+   * What started this turn from outside Archestra, when the entry point knows
+   * it exactly: a GitHub workflow, a chat thread, an email, a schedule. Not
+   * an Agent: a run started by another names it through its origin session.
+   */
+  startedVia?: AgentRunStartedVia;
   /** Awaited after persistence, before launch: register delivery without awaiting network I/O. */
   onRuntimeSessionCreated?: (session: {
     taskId: string;
@@ -736,6 +743,7 @@ export class A2AManager {
                 organizationId: actor.organizationId,
                 projectId: systemParams?.projectId,
                 completionTarget: systemParams?.completionTarget,
+                startedVia: systemParams?.startedVia,
                 onRuntimeSessionCreated: systemParams?.onRuntimeSessionCreated,
                 task: executedTurnText,
                 title: systemParams?.runtimeTitle,

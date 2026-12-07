@@ -185,6 +185,12 @@ export async function handleScheduleTriggerRunExecution(
           projectId: trigger.projectId ?? undefined,
           source: "schedule-trigger",
           runtimeMode: "one_shot",
+          startedVia: {
+            kind: "schedule",
+            triggerId: trigger.id,
+            triggerName: trigger.name,
+            projectId: trigger.projectId ?? null,
+          },
         },
         onTaskCreated: async (taskId) => {
           if (

@@ -130,9 +130,10 @@ describe("AgentRuns", () => {
       "href",
       `/agents/agent-1?section=runs&run=${state.runs[0].taskId}`,
     );
-    expect(screen.getByText("Started by you")).toBeVisible();
+    expect(screen.getAllByText("You")[0]).toBeVisible();
     expect(screen.queryByText("Live terminal")).toBeNull();
-    await user.click(screen.getByText("Started by Sam Chen"));
+    // A badge without a link leaves the click to its row.
+    await user.click(screen.getByText("Sam Chen"));
     expect(
       await screen.findByRole("heading", { name: "Shared review" }),
     ).toBeVisible();
@@ -605,8 +606,61 @@ describe("AgentRuns", () => {
     ];
     renderRuns("agent-1", false, "section=runs");
     expect(await screen.findByText("Waiting for input")).toBeVisible();
-    // On a wide table the title's line names who started it, not the status.
-    expect(screen.getByText("Started by you")).toBeVisible();
+    // On a wide table its own column names who started it.
+    expect(screen.getByText("You")).toBeVisible();
+  });
+  it("links each run, in its Started by column, to the Agent run or GitHub workflow that started it", async () => {
+    state.runs = [
+      {
+        ...createRun(null),
+        caller: {
+          kind: "agent",
+          agentId: "agent-2",
+          agentName: "Issue Triage",
+          runId: "caller-session",
+          runTitle: "Triage GitHub Issue #1",
+        },
+      },
+      {
+        ...createRun(null),
+        id: "run-2",
+        taskId: "second-run",
+        sessionId: "second-run",
+        caller: {
+          kind: "githubWorkflow",
+          workflowRef: "acme/app/.github/workflows/triage.yml@refs/heads/main",
+          url: "https://github.com/acme/app/blob/main/.github/workflows/triage.yml",
+        },
+      },
+    ];
+    renderRuns("agent-1", false, "section=runs");
+    expect(
+      await screen.findByRole("link", { name: "Agent Issue Triage" }),
+    ).toHaveAttribute(
+      "href",
+      "/agents/agent-2?section=runs&run=caller-session",
+    );
+    const workflow = screen.getByRole("link", {
+      name: "GitHub Actions triage.yml (opens in a new tab)",
+    });
+    expect(workflow).toHaveAttribute(
+      "href",
+      "https://github.com/acme/app/blob/main/.github/workflows/triage.yml",
+    );
+    expect(workflow).toHaveAttribute("target", "_blank");
+    const header = screen.getByRole("columnheader", { name: "Started by" });
+    const startedBy = [...(header.parentElement?.children ?? [])].indexOf(
+      header,
+    );
+    for (const link of [
+      screen.getByRole("link", { name: "Agent Issue Triage" }),
+      workflow,
+    ]) {
+      const cell = link.closest("td");
+      expect([...(cell?.parentElement?.children ?? [])].indexOf(cell!)).toBe(
+        startedBy,
+      );
+    }
   });
   it("offers no selection to a viewer who started none of the runs", async () => {
     state.runs = [
@@ -618,7 +672,7 @@ describe("AgentRuns", () => {
       },
     ];
     renderRuns("agent-1", false, "section=runs");
-    expect(await screen.findByText("Started by Sam Chen")).toBeVisible();
+    expect(await screen.findByText("Sam Chen")).toBeVisible();
     expect(screen.queryByRole("checkbox")).toBeNull();
   });
   it("returns to the list after deleting the open run", async () => {
@@ -967,6 +1021,7 @@ function createRun(endedAt: string | null): AgentRunListItem {
     failure: null,
     stateChangedAt: "2026-09-03T20:00:05.000Z",
     initiatorName: "Alex Rivera",
+    caller: null,
     workspace: null,
     shareVisibility: null,
     shareTeamNames: [],

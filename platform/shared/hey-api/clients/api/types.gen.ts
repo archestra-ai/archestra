@@ -26552,6 +26552,33 @@ export type GetAgentRunsResponses = {
         lastModelActivityAt: string | null;
         sessionId: string;
         initiatorName: string | null;
+        caller: {
+            kind: 'agent';
+            agentId: string;
+            agentName: string;
+            runId: string;
+            runTitle: string;
+        } | {
+            kind: 'githubWorkflow';
+            workflowRef: string;
+            url: string | null;
+        } | {
+            kind: 'chat';
+            provider: 'ms-teams' | 'slack' | 'telegram' | 'jira';
+            channelId: string;
+            channelName: string | null;
+            url: string | null;
+        } | {
+            kind: 'email';
+            fromAddress: string;
+            subject: string | null;
+        } | {
+            kind: 'schedule';
+            triggerId: string;
+            triggerName: string;
+            projectId: string | null;
+            agentId: string;
+        } | null;
         workspace: {
             state: 'active' | 'idle' | 'suspending' | 'suspended' | 'resuming' | 'deleting' | 'deleted';
             expiresAt: string;
@@ -27079,6 +27106,81 @@ export type GetMyAgentRunResponses = {
         } | null;
         viewerRole: 'owner' | 'shared';
         canAttach?: boolean;
+        caller?: {
+            kind: 'agent';
+            agentId: string;
+            agentName: string;
+            runId: string;
+            runTitle: string;
+        } | {
+            kind: 'githubWorkflow';
+            workflowRef: string;
+            url: string | null;
+        } | {
+            kind: 'chat';
+            provider: 'ms-teams' | 'slack' | 'telegram' | 'jira';
+            channelId: string;
+            channelName: string | null;
+            url: string | null;
+        } | {
+            kind: 'email';
+            fromAddress: string;
+            subject: string | null;
+        } | {
+            kind: 'schedule';
+            triggerId: string;
+            triggerName: string;
+            projectId: string | null;
+            agentId: string;
+        } | null;
+        trace?: {
+            steps: Array<{
+                kind: 'agent';
+                agentId: string;
+                agentName: string;
+                runId: string;
+                runTitle: string;
+            } | {
+                kind: 'githubWorkflow';
+                workflowRef: string;
+                url: string | null;
+            } | {
+                kind: 'chat';
+                provider: 'ms-teams' | 'slack' | 'telegram' | 'jira';
+                channelId: string;
+                channelName: string | null;
+                url: string | null;
+            } | {
+                kind: 'email';
+                fromAddress: string;
+                subject: string | null;
+            } | {
+                kind: 'schedule';
+                triggerId: string;
+                triggerName: string;
+                projectId: string | null;
+                agentId: string;
+            } | {
+                kind: 'account';
+                actorKind: 'user' | 'team' | 'organization' | 'oauthClient' | 'serviceAccount' | 'system';
+                actorId: string;
+                name: string | null;
+            } | {
+                kind: 'hidden';
+            }>;
+            truncated: boolean;
+        } | null;
+        startedRuns?: {
+            runs: Array<{
+                agentId: string;
+                agentName: string;
+                runId: string;
+                runTitle: string;
+                startedAt: string;
+            }>;
+            hiddenCount: number;
+            truncated: boolean;
+        } | null;
         startupProgress?: {
             phase: 'queued' | 'scheduling' | 'pulling' | 'starting' | 'attaching';
             message: string;
@@ -142770,6 +142872,81 @@ export type GetProjectRunsResponses = {
         } | null;
         viewerRole: 'owner' | 'shared';
         canAttach?: boolean;
+        caller?: {
+            kind: 'agent';
+            agentId: string;
+            agentName: string;
+            runId: string;
+            runTitle: string;
+        } | {
+            kind: 'githubWorkflow';
+            workflowRef: string;
+            url: string | null;
+        } | {
+            kind: 'chat';
+            provider: 'ms-teams' | 'slack' | 'telegram' | 'jira';
+            channelId: string;
+            channelName: string | null;
+            url: string | null;
+        } | {
+            kind: 'email';
+            fromAddress: string;
+            subject: string | null;
+        } | {
+            kind: 'schedule';
+            triggerId: string;
+            triggerName: string;
+            projectId: string | null;
+            agentId: string;
+        } | null;
+        trace?: {
+            steps: Array<{
+                kind: 'agent';
+                agentId: string;
+                agentName: string;
+                runId: string;
+                runTitle: string;
+            } | {
+                kind: 'githubWorkflow';
+                workflowRef: string;
+                url: string | null;
+            } | {
+                kind: 'chat';
+                provider: 'ms-teams' | 'slack' | 'telegram' | 'jira';
+                channelId: string;
+                channelName: string | null;
+                url: string | null;
+            } | {
+                kind: 'email';
+                fromAddress: string;
+                subject: string | null;
+            } | {
+                kind: 'schedule';
+                triggerId: string;
+                triggerName: string;
+                projectId: string | null;
+                agentId: string;
+            } | {
+                kind: 'account';
+                actorKind: 'user' | 'team' | 'organization' | 'oauthClient' | 'serviceAccount' | 'system';
+                actorId: string;
+                name: string | null;
+            } | {
+                kind: 'hidden';
+            }>;
+            truncated: boolean;
+        } | null;
+        startedRuns?: {
+            runs: Array<{
+                agentId: string;
+                agentName: string;
+                runId: string;
+                runTitle: string;
+                startedAt: string;
+            }>;
+            hiddenCount: number;
+            truncated: boolean;
+        } | null;
         startupProgress?: {
             phase: 'queued' | 'scheduling' | 'pulling' | 'starting' | 'attaching';
             message: string;

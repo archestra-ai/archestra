@@ -41,6 +41,7 @@ import type {
   AgentRunCompletionTarget,
   AgentRunLimitsRequest,
   AgentRunRecord,
+  AgentRunStartedVia,
   AgentRunTrigger,
   AgentType,
   ResolvedAgentRuntime,
@@ -130,6 +131,7 @@ async function startAgentRunSession(params: {
   organizationId: string;
   projectId?: string | null;
   completionTarget?: AgentRunCompletionTarget;
+  startedVia?: AgentRunStartedVia;
   onRuntimeSessionCreated?: RuntimeSessionCreatedCallback;
   task?: string | null;
   title?: string;
@@ -314,6 +316,7 @@ async function startAgentRunSession(params: {
     virtualApiKeyId,
     gatewayTokenId,
     completionTarget: params.completionTarget,
+    startedVia: params.startedVia,
     replacePriorAttempt: params.replacePriorAttempt,
   });
 
@@ -590,6 +593,7 @@ export async function runTaskInAgentRuntime(params: {
   organizationId: string;
   projectId?: string | null;
   completionTarget?: AgentRunCompletionTarget;
+  startedVia?: AgentRunStartedVia;
   onRuntimeSessionCreated?: RuntimeSessionCreatedCallback;
   task?: string | null;
   title?: string;

@@ -52,6 +52,9 @@ describe("documentDate", () => {
     const created = { createdTime: "2026-11-20T09:00:00Z" };
     expect(dateOf("Standup 12/03/2026", created)).toBe("2026-11-20");
     expect(dateOf("Standup 2026-02-30", created)).toBe("2026-11-20");
+    // Not dates: a version number and a word that starts like a month.
+    expect(dateOf("IDE 2024.1.2 release notes", created)).toBe("2026-11-20");
+    expect(dateOf("Marketing 3 2026 plan", created)).toBe("2026-11-20");
   });
 
   it("treats a title dated in the future as undated", () => {

@@ -61,18 +61,20 @@ const MONTHS = [
   "dec",
 ];
 const MONTH_NAME =
-  "(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?";
+  "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?";
+const YEAR = "((?:19|20)\\d{2})";
 
-// Only unambiguous forms: year first (2026-12-07, 2026/12/07, 2026.12.07) or
-// a spelled-out month (Dec 7, 2026 / 7 December 2026). "12/07/2026" is skipped
-// because it reads as July 12 in most of the world.
-const YEAR_FIRST = /\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b/g;
+// Only unambiguous forms: year first (2026-12-07, 2026/12/07) or a real month
+// name (Dec 7, 2026 / 7 December 2026). "12/07/2026" is skipped because it
+// reads as July 12 in most of the world, and dotted forms because they are
+// usually versions ("IDE 2024.1.2").
+const YEAR_FIRST = new RegExp(`\\b${YEAR}[-/](\\d{1,2})[-/](\\d{1,2})\\b`, "g");
 const MONTH_DAY_YEAR = new RegExp(
-  `\\b${MONTH_NAME}\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})\\b`,
+  `\\b${MONTH_NAME}\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+${YEAR}\\b`,
   "gi",
 );
 const DAY_MONTH_YEAR = new RegExp(
-  `\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+${MONTH_NAME},?\\s+(\\d{4})\\b`,
+  `\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+${MONTH_NAME},?\\s+${YEAR}\\b`,
   "gi",
 );
 

@@ -53,7 +53,7 @@ Find the symptom, then open the server in MCP Registry to fix it. Its **Logs**, 
 
 ## Idle Hibernation
 
-Servers nobody uses sleep, so they free their share of the cluster. The next tool call wakes them, and so does opening the server's **Inspector** or **Shell** tab, which connects once the pod is running. Turn it on in **Settings → MCP**.
+Servers nobody uses sleep, so they free their share of the cluster. The next tool call wakes them. Turn it on in **Settings → MCP**.
 
 :::enterprise idle hibernation:::
 

@@ -48,6 +48,7 @@ type PostRoomMessageBody = {
   senderLabel: string;
   body: string;
   replyToSeq?: number;
+  fileIds?: string[];
   askEmail?: string;
 };
 
@@ -264,6 +265,29 @@ export function usePostRoomMessage(roomId: string) {
       queryClient.invalidateQueries({ queryKey: roomKeys.messages(roomId) });
       // A reply closes the message it answers.
       queryClient.invalidateQueries({ queryKey: roomKeys.waiting });
+    },
+  });
+}
+
+/** Stores a file in the room, for the next message to attach. */
+export function useUploadRoomFile(roomId: string) {
+  return useMutation({
+    mutationFn: async (file: File) => {
+      const { data, error } = await archestraApiClient.put<{
+        200: RoomMessage["files"][number];
+      }>({
+        url: `/api/rooms/${roomId}/files`,
+        query: { name: file.name, clientRequestId: crypto.randomUUID() },
+        headers: { "Content-Type": "application/octet-stream" },
+        // The route takes the file's raw bytes.
+        body: file as never,
+        bodySerializer: null,
+      });
+      if (error) {
+        handleApiError(error);
+        throw toApiError(error);
+      }
+      return data;
     },
   });
 }

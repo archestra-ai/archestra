@@ -32,9 +32,13 @@ export function askedRoomMember(params: {
 }): string | null {
   const { body, me, replyTo } = params;
   // The server takes a name only one member has; a shared one cannot be asked.
+  // Counted in one pass: a room can have every person of the organization.
+  const holders = new Map<string, number>();
+  for (const name of params.members) {
+    holders.set(name, (holders.get(name) ?? 0) + 1);
+  }
   const askable = params.members.filter(
-    (name) =>
-      name !== me && params.members.filter((m) => m === name).length === 1,
+    (name) => name !== me && holders.get(name) === 1,
   );
 
   const text = body.toLowerCase();
@@ -58,6 +62,31 @@ export function askedRoomMember(params: {
     return replyTo.userName;
   }
   return null;
+}
+
+/**
+ * The calendar day a message was posted on, in the reader's time zone: a key
+ * that is the same for every message of that day, and how the day is named
+ * when it is today or yesterday.
+ */
+export function roomDay(
+  date: string | Date,
+  now: Date = new Date(),
+): { key: string; name: "Today" | "Yesterday" | null } {
+  const key = (day: Date) =>
+    `${day.getFullYear()}-${day.getMonth() + 1}-${day.getDate()}`;
+  const posted = key(new Date(date));
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  return {
+    key: posted,
+    name:
+      posted === key(now)
+        ? "Today"
+        : posted === key(yesterday)
+          ? "Yesterday"
+          : null,
+  };
 }
 
 /** A room name as one argument of a shell command. */

@@ -3,6 +3,7 @@ import { describe, expect, test } from "vitest";
 import {
   askedRoomMember,
   mergeRoomMessages,
+  roomDay,
   roomMessageSender,
   roomThreads,
   shellArgument,
@@ -15,6 +16,26 @@ const ask = (
 ) => askedRoomMember({ body, members, me: "Kesha", replyTo });
 
 describe("askedRoomMember", () => {
+  test("a room with every person of a large organization is answered at once", () => {
+    const everyone = Array.from({ length: 100_000 }, (_, i) => `Person ${i}`);
+    const started = performance.now();
+    expect(
+      askedRoomMember({
+        body: "@Person99999 take a look",
+        members: [...everyone, "Person 7"],
+        me: "Person 0",
+      }),
+    ).toBe("Person 99999");
+    expect(
+      askedRoomMember({
+        body: "@Person7 take a look",
+        members: [...everyone, "Person 7"],
+        me: "Person 0",
+      }),
+    ).toBe(null);
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+
   test("a mention is the name without white space, compared without case", () => {
     expect(ask("@InnokentiiKonstantinov take a look")).toBe(
       "Innokentii Konstantinov",
@@ -133,5 +154,21 @@ describe("roomThreads", () => {
       [4, 4, [5, 7]],
       [1, null, [8]],
     ]);
+  });
+});
+
+describe("roomDay", () => {
+  const now = new Date(2026, 11, 7, 9, 30);
+
+  test("today and yesterday are named, earlier days are not", () => {
+    expect(roomDay(new Date(2026, 11, 7, 0, 5), now).name).toBe("Today");
+    expect(roomDay(new Date(2026, 11, 6, 23, 55), now).name).toBe("Yesterday");
+    expect(roomDay(new Date(2026, 11, 5, 12, 0), now).name).toBe(null);
+  });
+
+  test("messages of one day share a key, and those of another do not", () => {
+    const morning = roomDay(new Date(2026, 11, 5, 8, 0), now).key;
+    expect(roomDay(new Date(2026, 11, 5, 22, 0), now).key).toBe(morning);
+    expect(roomDay(new Date(2026, 11, 4, 22, 0), now).key).not.toBe(morning);
   });
 });

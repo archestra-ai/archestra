@@ -2,6 +2,7 @@ import {
   companyAccountWords,
   DEFAULT_CLAUDE_CODE_MODEL,
   getAgentRuntimeDefaultModelCompatibility,
+  getAgentRuntimeDefaultModelFit,
   getAgentRuntimeModelCompatibility,
   isClaudeCodeRuntimeCommand,
   isCodexRuntimeCommand,
@@ -513,6 +514,19 @@ async function resolveAccount(
           supportedEndpoints: selectedModel?.supportedEndpoints,
         });
 
+  // A model nobody set runs only where it fully fits the runtime: one built
+  // for a provider family runs a default of that family alone. One that
+  // does not fit counts as none, as one the runtime cannot run does.
+  const defaultFits =
+    !modelNobodySet ||
+    getAgentRuntimeDefaultModelFit({
+      inferenceProtocol: runtime.inferenceProtocol,
+      runtimeCommand: runtime.command,
+      provider: llm.selectedProvider,
+      modelId: llm.selectedModel,
+      supportedEndpoints: selectedModel?.supportedEndpoints,
+    }).compatible;
+
   let account: AgentRuntimeRunAccount;
   let accountError: string | null =
     choice && "error" in choice
@@ -600,7 +614,7 @@ async function resolveAccount(
     modelNobodySet &&
     !accountError &&
     !runtimeRunsNoModel(runtime) &&
-    (!compatibility.compatible || !servedBySubscription);
+    (!compatibility.compatible || !servedBySubscription || !defaultFits);
   if (unfitSubscriptionDefault) {
     const signedIn =
       !forPerson ||
@@ -629,7 +643,7 @@ async function resolveAccount(
   // A connection is set and nobody set or chose its model.
   const needsModel = onCompanyOption && !!company?.key && !company.model;
   // No level names a connection, so the organization's default is what
-  // resolved, and this runtime cannot run it. Such a default counts as none
+  // resolved, and this runtime cannot run it or it does not fully fit. Such a default counts as none
   // for this agent: nobody chose it, so it is no incompatibility to report,
   // and the person has a connection to choose.
   const unfitDefault =
@@ -638,7 +652,7 @@ async function resolveAccount(
     !brokenConnection &&
     !company?.key &&
     !fixedPair &&
-    !compatibility.compatible &&
+    (!compatibility.compatible || !defaultFits) &&
     !runtimeRunsNoModel(runtime);
   let accountErrorFromConnection = false;
   if (onCompanyOption && params.companyProblem) {
@@ -785,8 +799,14 @@ export async function organizationDefaultForRuntime(params: {
       : resolved;
   if (!llm || "gone" in llm || !llm.modelId) return null;
   const model = await ModelModel.findById(llm.modelId);
+  // A model set for the connection is held to what the runtime can run; the
+  // default itself must fully fit it.
+  const check =
+    llm === resolved
+      ? getAgentRuntimeDefaultModelFit
+      : getAgentRuntimeModelCompatibility;
   return model &&
-    getAgentRuntimeModelCompatibility({
+    check({
       inferenceProtocol: params.runtime.inferenceProtocol,
       runtimeCommand: params.runtime.command,
       provider: llm.selectedProvider,

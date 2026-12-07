@@ -18,6 +18,7 @@ import {
   getResolvedAgentRuntimeModelCompatibility,
   preflightAgentRuntimeModelCompatibility,
 } from "./model-compatibility";
+import { canLaunchAgentRuntimeModel } from "./preflight";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -490,6 +491,110 @@ test("a custom image uses the Claude subscription only when it declares it", asy
       claudeCode: { authentication: "subscription" },
     }),
   ).resolves.toMatchObject({ usesClaudeCodeSubscription: false });
+});
+
+test("a Grok Build agent runs the organization default only when it is an xAI model; a model someone set keeps today's rule", async ({
+  makeAgent,
+  makeAdmin,
+  makeLlmProviderApiKey,
+  makeMember,
+  makeOrganization,
+  makeSecret,
+}) => {
+  const organization = await makeOrganization();
+  const user = await makeAdmin();
+  await makeMember(user.id, organization.id, { role: "admin" });
+  const claude = await createModelSelection({
+    organizationId: organization.id,
+    provider: "anthropic",
+    modelId: "claude-default-fit-test",
+    makeSecret,
+    makeLlmProviderApiKey,
+  });
+  const grok = await createModelSelection({
+    organizationId: organization.id,
+    provider: "xai",
+    modelId: "grok-default-fit-test",
+    makeSecret,
+    makeLlmProviderApiKey,
+  });
+  const followsDefault = await makeAgent({
+    organizationId: organization.id,
+    authorId: user.id,
+    agentType: "agent",
+    modelId: null,
+    llmApiKeyId: null,
+  });
+  const resolve = (params: {
+    agent: Pick<Agent, "llmApiKeyId" | "modelId">;
+    command: string[] | null;
+  }) =>
+    getResolvedAgentRuntimeModelCompatibility({
+      runtime: {
+        command: params.command,
+        inferenceProtocol: "openai_chat",
+        image: "agent-image:dev",
+        accountLock: null,
+      },
+      agent: params.agent,
+      organizationId: organization.id,
+      userId: user.id,
+    });
+  const useDefault = (set: typeof claude) =>
+    OrganizationModel.patch(organization.id, {
+      defaultModelId: set.model.id,
+      defaultLlmApiKeyId: set.providerKey.id,
+    });
+
+  // A Claude default nobody chose for Grok Build counts as none: the person
+  // is asked to choose, so the agent is not ready and a pool skips it.
+  await useDefault(claude);
+  await expect(
+    resolve({ agent: followsDefault, command: ["archestra-grok"] }),
+  ).resolves.toMatchObject({
+    compatibility: { compatible: true },
+    accountError: "Choose a connection on the agent's page to run this agent.",
+    accountErrorFromConnection: true,
+  });
+  await expect(
+    canLaunchAgentRuntimeModel({
+      runtime: {
+        ...(agentRuntime("openai_chat") as ResolvedAgentRuntime),
+        agentId: followsDefault.id,
+        command: ["archestra-grok"],
+        accountLock: null,
+      },
+      agent: followsDefault,
+      actor: { kind: "user", id: user.id, organizationId: organization.id },
+    }),
+  ).resolves.toBe(false);
+  // A provider-neutral harness keeps running the same default.
+  await expect(
+    resolve({ agent: followsDefault, command: ["archestra-hermes"] }),
+  ).resolves.toMatchObject({
+    accountError: null,
+    llm: { selectedProvider: "anthropic", chatApiKeyId: claude.providerKey.id },
+  });
+  // A Claude model someone set on the Grok Build agent still runs.
+  await expect(
+    resolve({
+      agent: { llmApiKeyId: claude.providerKey.id, modelId: claude.model.id },
+      command: ["archestra-grok"],
+    }),
+  ).resolves.toMatchObject({
+    accountError: null,
+    compatibility: { compatible: true },
+    llm: { selectedProvider: "anthropic", modelId: claude.model.id },
+  });
+
+  // An xAI default fits Grok Build.
+  await useDefault(grok);
+  await expect(
+    resolve({ agent: followsDefault, command: ["archestra-grok"] }),
+  ).resolves.toMatchObject({
+    accountError: null,
+    llm: { selectedProvider: "xai", chatApiKeyId: grok.providerKey.id },
+  });
 });
 
 async function createModelSelection(params: {

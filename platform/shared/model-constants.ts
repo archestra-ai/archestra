@@ -859,6 +859,71 @@ export function getAgentRuntimeModelCompatibility(params: {
   return { compatible: true };
 }
 
+/**
+ * Whether a model nobody set, the organization's default, fully fits an
+ * Agent Runtime: an agent runs it without anyone choosing it only then. A
+ * maintained runtime built for one provider family fits that family's
+ * models alone, served natively by its protocol; a provider-neutral harness
+ * (OpenCode, Hermes, OpenClaw, the Copilot CLI on a custom endpoint, a
+ * custom image) fits whatever it can run. A model someone set or chose is
+ * held to `getAgentRuntimeModelCompatibility` only.
+ */
+export function getAgentRuntimeDefaultModelFit(
+  params: Parameters<typeof getAgentRuntimeModelCompatibility>[0],
+): { compatible: true } | { compatible: false; message: string } {
+  const compatibility = getAgentRuntimeModelCompatibility(params);
+  if (!compatibility.compatible) return compatibility;
+  const native = nativeRuntimeProviders(params.runtimeCommand?.[0]);
+  if (native && !native.providers.includes(params.provider)) {
+    return {
+      compatible: false,
+      message: `The maintained ${native.runtime} runtime runs the organization's default model only when it is ${native.family}, but the default uses ${providerDisplayNames[params.provider]}.`,
+    };
+  }
+  return { compatible: true };
+}
+
+/**
+ * The provider family a maintained runtime is built for, or null for a
+ * provider-neutral one. The Copilot CLI runs any model on the custom
+ * OpenAI-compatible endpoint it is given, so it has none.
+ */
+function nativeRuntimeProviders(command?: string | null): {
+  runtime: string;
+  family: string;
+  providers: readonly SupportedProvider[];
+} | null {
+  if (isClaudeCodeRuntimeCommand(command)) {
+    return {
+      runtime: "Claude Code",
+      family: "an Anthropic model or a Claude model on AWS Bedrock",
+      providers: ["anthropic", "bedrock"],
+    };
+  }
+  if (isCodexRuntimeCommand(command)) {
+    return {
+      runtime: "Codex",
+      family: "an OpenAI model",
+      providers: ["openai"],
+    };
+  }
+  if (isGrokRuntimeCommand(command)) {
+    return {
+      runtime: "Grok Build",
+      family: "an xAI model",
+      providers: ["xai"],
+    };
+  }
+  if (isKimiRuntimeCommand(command)) {
+    return {
+      runtime: "Kimi Code",
+      family: "a Kimi Code model",
+      providers: ["kimi-code"],
+    };
+  }
+  return null;
+}
+
 export function getProvidersWithOptionalApiKey(params?: {
   azureEntraIdEnabled?: boolean;
   anthropicKeylessAuthEnabled?: boolean;

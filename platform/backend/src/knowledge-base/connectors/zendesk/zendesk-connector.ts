@@ -278,17 +278,16 @@ export class ZendeskConnector extends BaseConnector {
   // ===== Help Center articles =====
 
   /**
-   * Published Help Center articles updated since the last article sweep,
-   * oldest first. The high-water mark advances per page, so a run stopped by
-   * its time budget resumes from the last page it finished.
+   * Published Help Center articles updated since the last article sweep.
+   * The article mark is committed only when the sweep ends, so an
+   * interrupted sweep starts over rather than skipping articles.
    */
   private async *syncArticles(params: {
     config: ZendeskConfig;
     headers: HeadersInit;
     checkpoint: ZendeskCheckpoint;
   }): AsyncGenerator<ConnectorSyncBatch> {
-    const { config, headers } = params;
-    let checkpoint = params.checkpoint;
+    const { config, headers, checkpoint } = params;
     const startTime = checkpoint.articlesLastSyncedAt
       ? Math.max(
           0,
@@ -307,16 +306,26 @@ export class ZendeskConnector extends BaseConnector {
       `/api/v2/help_center/incremental/articles.json?${query}`,
     );
     let pageNumber = 1;
+    let highWater = checkpoint.articlesLastSyncedAt;
+    // Time-based exports can hand back a `next_page` on every page, repeating
+    // the boundary article; a URL already read, or a page with no article not
+    // already seen, ends the sweep.
+    const requested = new Set<string>();
+    const seenIds = new Set<number>();
 
     while (url) {
+      requested.add(url);
       const page: ZendeskArticlesPage = await this.getJson<ZendeskArticlesPage>(
         url,
         headers,
       );
-      const articles = page.articles ?? [];
+      const fresh = (page.articles ?? []).filter(
+        (article) => !seenIds.has(article.id),
+      );
 
       const documents: ConnectorDocument[] = [];
-      for (const article of articles) {
+      for (const article of fresh) {
+        seenIds.add(article.id);
         if (article.draft) {
           this.trackSkipped({
             itemId: article.id,
@@ -329,37 +338,34 @@ export class ZendeskConnector extends BaseConnector {
         }
         documents.push(articleToDocument(article, config.zendeskUrl));
       }
+      highWater = laterIso(
+        highWater,
+        latestIso(fresh.map((article) => article.updated_at)),
+      );
 
       // Follow `next_page` when Zendesk sends one; otherwise a full page
       // means there may be another.
       let nextUrl: string | null = null;
-      if (articles.length > 0) {
+      if (fresh.length > 0) {
         if (page.next_page) {
           nextUrl = this.sameOriginUrl(config.zendeskUrl, page.next_page);
-        } else if (page.next_page === undefined) {
-          if (articles.length >= ARTICLES_PAGE_SIZE) {
-            pageNumber++;
-            query.set("page", String(pageNumber));
-            nextUrl = this.joinUrl(
-              config.zendeskUrl,
-              `/api/v2/help_center/incremental/articles.json?${query}`,
-            );
-          }
+        } else if (
+          page.next_page === undefined &&
+          (page.articles?.length ?? 0) >= ARTICLES_PAGE_SIZE
+        ) {
+          pageNumber++;
+          query.set("page", String(pageNumber));
+          nextUrl = this.joinUrl(
+            config.zendeskUrl,
+            `/api/v2/help_center/incremental/articles.json?${query}`,
+          );
         }
       }
-      url = nextUrl;
-
-      checkpoint = zendeskCheckpoint({
-        lastSyncedAt: checkpoint.lastSyncedAt,
-        articlesLastSyncedAt: laterIso(
-          checkpoint.articlesLastSyncedAt,
-          latestIso(articles.map((a) => a.updated_at)),
-        ),
-      });
+      url = nextUrl && !requested.has(nextUrl) ? nextUrl : null;
 
       this.log.debug(
         {
-          articleCount: articles.length,
+          articleCount: fresh.length,
           documentCount: documents.length,
           hasMore: url !== null,
         },
@@ -370,7 +376,12 @@ export class ZendeskConnector extends BaseConnector {
         documents,
         failures: this.flushFailures(),
         skipped: this.flushSkipped(),
-        checkpoint,
+        checkpoint: url
+          ? checkpoint
+          : zendeskCheckpoint({
+              lastSyncedAt: checkpoint.lastSyncedAt,
+              articlesLastSyncedAt: highWater,
+            }),
         hasMore: url !== null,
       };
     }

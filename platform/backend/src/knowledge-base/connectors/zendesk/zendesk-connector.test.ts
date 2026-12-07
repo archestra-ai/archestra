@@ -587,6 +587,81 @@ describe("ZendeskConnector", () => {
       });
     });
 
+    test("stop when Zendesk keeps pointing at the same boundary article", async () => {
+      const boundaryPage = () => ({
+        articles: [
+          {
+            id: 100,
+            title: "Boundary",
+            body: "<p>Same article</p>",
+            draft: false,
+            updated_at: "2026-02-01T00:00:00Z",
+          },
+        ],
+        next_page: `${ZENDESK_URL}/api/v2/help_center/incremental/articles.json?start_time=1769904000`,
+      });
+      routeFetch({
+        "/api/v2/incremental/tickets/cursor": () => exportPage([]),
+        "/api/v2/help_center/incremental/articles": boundaryPage,
+      });
+
+      const batches = await collect(
+        connector.sync({
+          config: { ...config, includeHelpCenterArticles: true },
+          credentials,
+          checkpoint: null,
+        }),
+      );
+
+      const articleRequests = mockFetch.mock.calls.filter(([input]) =>
+        String(input).includes("/help_center/"),
+      );
+      expect(articleRequests).toHaveLength(2);
+      expect(batches.flatMap((b) => b.documents).map((d) => d.id)).toEqual([
+        "article:100",
+      ]);
+      expect(batches.at(-1)?.hasMore).toBe(false);
+    });
+
+    test("commit their mark only when the sweep ends", async () => {
+      routeFetch({
+        "/api/v2/incremental/tickets/cursor": () => exportPage([]),
+        "/api/v2/help_center/incremental/articles": [
+          () => ({
+            articles: [
+              {
+                id: 1,
+                title: "A",
+                draft: false,
+                updated_at: "2026-02-03T00:00:00Z",
+              },
+            ],
+            next_page: `${ZENDESK_URL}/api/v2/help_center/incremental/articles.json?page=2`,
+          }),
+          () => ({ articles: [], next_page: null }),
+        ],
+      });
+
+      const batches = await collect(
+        connector.sync({
+          config: { ...config, includeHelpCenterArticles: true },
+          credentials,
+          checkpoint: {
+            type: "zendesk",
+            articlesLastSyncedAt: "2026-01-01T00:00:00.000Z",
+          },
+        }),
+      );
+
+      const [, firstArticlePage, lastArticlePage] = batches;
+      expect(firstArticlePage.checkpoint).toMatchObject({
+        articlesLastSyncedAt: "2026-01-01T00:00:00.000Z",
+      });
+      expect(lastArticlePage.checkpoint).toMatchObject({
+        articlesLastSyncedAt: "2026-02-03T00:00:00.000Z",
+      });
+    });
+
     test("resume from their own mark less the safety buffer", async () => {
       routeFetch({
         "/api/v2/incremental/tickets/cursor": () => exportPage([]),

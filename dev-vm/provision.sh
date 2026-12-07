@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# zona's provision hook: installs Archestra's dev tools in the zona VM. Runs as
-# root, in the VM copy's platform/ folder, on the first `zona start` of
-# Archestra in a VM and again on `zona provision`. Safe to run again: what is
-# already installed at the wanted version is skipped.
+# Installs Archestra's dev tools in the dev VM and makes its kind cluster.
+# Once per VM, as root, from platform/:
 #
-# zona already installed Docker, git and tmux. Every download is pinned and
+#   dev-vm run sudo ../dev-vm/provision.sh
+#
+# Safe to run again: what is already installed at the wanted version is
+# skipped.
+#
+# The VM's image already has Docker, git and tmux. Every download is pinned and
 # checked against the checksum its project publishes. Node's version is CI's,
 # Rust's is platform/rust-toolchain.toml's; the other tools are pinned here.
 set -euo pipefail
@@ -13,11 +16,11 @@ KIND_VERSION=v0.32.0
 KUBECTL_VERSION=v1.34.1
 HELM_VERSION=v4.0.1
 TILT_VERSION=0.36.0
-# The kind network's gateway, fixed so zona/env-override can name it.
+# The kind network's gateway, fixed so start.sh can name it.
 KIND_SUBNET=172.30.0.0/16
 KIND_GATEWAY=172.30.0.1
-user="${SUDO_USER:?zona runs this with sudo from the VM user}"
-repo="$ZONA_DIR/.."
+user="${SUDO_USER:?run this with sudo, as the VM user}"
+repo="$(cd "$(dirname "$0")/.." && pwd)"
 as_user() { sudo -iu "$user" bash -lc "$1"; }
 
 NODE_VERSION="$(sed -n 's/.*node-version: "\(.*\)".*/\1/p' "$repo/.github/actions/setup-env/action.yml" | head -n 1)"
@@ -114,13 +117,20 @@ if ! as_user 'command -v rustup' >/dev/null 2>&1; then
   sudo -iu "$user" /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain none
   rm -f /tmp/rustup-init
 fi
-# cargo for login shells, which is how zona runs every command. Appended, so a
-# project that pins its own Rust (a mise shim earlier on PATH) keeps it. No
-# CARGO_TARGET_DIR here: it would apply to every project in the VM; the
-# Tiltfile sets Archestra's own.
-cat > /etc/profile.d/zona-archestra.sh <<'EOF'
+# For login shells, which is how dev-vm runs every command: cargo, and in a
+# worktree that start.sh gave a stack, that stack's Tilt port, so `tilt up`,
+# `tilt logs` and `tilt trigger` reach the worktree's own Tilt. cargo is
+# appended, so a project that pins its own Rust keeps it. No CARGO_TARGET_DIR
+# here: it would apply to every project in the VM; the Tiltfile sets
+# Archestra's own.
+cat > /etc/profile.d/archestra-dev-vm.sh <<'EOF'
 case ":$PATH:" in *":$HOME/.cargo/bin:"*) ;; *) [ -d "$HOME/.cargo/bin" ] && PATH="$PATH:$HOME/.cargo/bin" ;; esac
 export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+if [ -r "$HOME/.archestra-dev-vm/stacks" ]; then
+  _stack="$(awk -v pwd="$PWD/" 'index(pwd, $2 "/") == 1 { print $1; exit }' "$HOME/.archestra-dev-vm/stacks")"
+  [ -z "$_stack" ] || export TILT_PORT="$((20350 + 1000 * _stack))"
+  unset _stack
+fi
 EOF
 as_user "cd $(printf %q "$repo/platform") && rustup toolchain install"
 
@@ -131,32 +141,11 @@ if ! docker network inspect kind >/dev/null 2>&1; then
 fi
 gw="$(docker network inspect kind -f '{{range .IPAM.Config}}{{println .Gateway}}{{end}}' | grep -E '^[0-9.]+$' | head -n 1)"
 if [ "$gw" != "$KIND_GATEWAY" ]; then
-  echo "provision.sh: the kind network's gateway is $gw, not $KIND_GATEWAY (zona/env-override names it)." >&2
-  echo "Delete the cluster and the network (kind delete cluster --name archestra; docker network rm kind), then zona provision." >&2
+  echo "provision.sh: the kind network's gateway is $gw, not $KIND_GATEWAY (dev-vm/start.sh names it)." >&2
+  echo "Delete the cluster and the network (kind delete cluster --name archestra; docker network rm kind), then run this again." >&2
   exit 1
 fi
 as_user "kind get clusters 2>/dev/null | grep -qx archestra || kind create cluster --name archestra"
 as_user "kubectl config use-context kind-archestra >/dev/null"
-
-step "bridge from kind to each worktree's backend (Agent Runtime)"
-# Each worktree's backend listens on 127.0.0.1:\$ZONA_PORT_9000 in the VM.
-# Agent Runtime pods call it back (LLM proxy, MCP gateway) through the kind
-# network's gateway. One unit per port: start.sh starts this worktree's,
-# cleanup.sh stops it.
-cat > /etc/systemd/system/archestra-kind-bridge@.service <<EOF
-[Unit]
-Description=Forward ${KIND_GATEWAY}:%i (kind network) to an Archestra backend on 127.0.0.1:%i
-After=docker.service
-Requires=docker.service
-
-[Service]
-ExecStart=/usr/bin/socat TCP-LISTEN:%i,bind=${KIND_GATEWAY},reuseaddr,fork TCP:127.0.0.1:%i
-Restart=always
-RestartSec=5
-
-[Install]
-WantedBy=multi-user.target
-EOF
-systemctl daemon-reload
 
 step "done"

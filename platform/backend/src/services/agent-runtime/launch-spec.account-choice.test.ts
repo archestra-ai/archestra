@@ -46,6 +46,7 @@ describe("a person's own account for their runs", () => {
     vi.spyOn(claudeCodeAccountManager, "status").mockResolvedValue({
       state: "connected",
     } as never);
+    vi.spyOn(claudeCodeAccountManager, "hasAccount").mockResolvedValue(true);
     organizationId = (await makeOrganization()).id;
     author = await makeUser();
     await makeMember(author.id, organizationId, { role: "admin" });
@@ -499,7 +500,7 @@ describe("a person's own account for their runs", () => {
   });
 
   describe("on the maintained Codex runtime", () => {
-    test("a person's company-key choice needs no ChatGPT subscription", async ({
+    test("someone who chose nothing and never connected ChatGPT runs on the agent's key", async ({
       makeAgent,
     }) => {
       const { agent, own } = await agentWith({
@@ -507,13 +508,38 @@ describe("a person's own account for their runs", () => {
         provider: "openai",
         modelId: "gpt-5.4",
       });
+
+      const run = await launch({
+        agent,
+        runtime: codexRuntime(agent),
+        actor: { kind: "user", id: author.id },
+      });
+
+      expect(await boundKeyId(run.virtualApiKeyId)).toEqual([own.key.id]);
+    });
+
+    test("a person's company-key choice sets the ChatGPT subscription they connected aside", async ({
+      makeAgent,
+    }) => {
+      const { agent, own } = await agentWith({
+        makeAgent,
+        provider: "openai",
+        modelId: "gpt-5.4",
+      });
+      const chatGpt = await makeKeyWithModel({
+        organizationId,
+        provider: "openai",
+        modelId: "gpt-5.4",
+        userId: author.id,
+        apiKeyValue: "chatgpt-oauth:example-subscription",
+      });
       const runtime = codexRuntime(agent);
       const actor = { kind: "user" as const, id: author.id };
-      // Without the choice, the maintained runtime needs their ChatGPT.
-      await expect(launch({ agent, runtime, actor })).rejects.toMatchObject({
-        statusCode: 409,
-        message: expect.stringContaining("Connect your own ChatGPT"),
-      });
+      // Without the choice, their runs start on the ChatGPT they connected.
+      const before = await launch({ agent, runtime, actor });
+      expect(await boundKeyId(before.virtualApiKeyId)).toEqual([
+        chatGpt.key.id,
+      ]);
       await chooseCompanyKey(agent, author.id);
 
       const run = await launch({ agent, runtime, actor });

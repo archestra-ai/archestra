@@ -11,6 +11,7 @@ import {
   ModelModel,
   OrganizationModel,
 } from "@/models";
+import { storeClaudeSubscription } from "@/routes/agent-runtime/agent-runtime-account.test-helpers";
 import { afterEach, expect, test, vi } from "@/test";
 import type { Agent, ResolvedAgentRuntime } from "@/types";
 import { kubernetesAgentRuntimeBackendDriver } from "./backends/kubernetes";
@@ -295,6 +296,10 @@ test("uses provider credentials after switching away from the Claude Code runtim
     modelId: model.id,
     llmApiKeyId: providerKey.id,
   });
+  await storeClaudeSubscription({
+    organizationId: organization.id,
+    userId: user.id,
+  });
 
   await expect(
     preflightAgentRuntimeModelCompatibility({
@@ -439,6 +444,10 @@ test("a custom image uses the Claude subscription only when it declares it", asy
     agentType: "agent",
     modelId: model.id,
     llmApiKeyId: providerKey.id,
+  });
+  await storeClaudeSubscription({
+    organizationId: organization.id,
+    userId: user.id,
   });
   const check = (runtime: {
     command: string[];

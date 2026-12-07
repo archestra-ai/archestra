@@ -827,14 +827,16 @@ class KbChunkModel {
     matchedSet: SQL;
     limit: number;
   }): SQL {
+    // Computed in the outer query, once per document rather than once per
+    // matched chunk.
     const datePrefix = (key: string) =>
-      sql`CASE WHEN d.metadata->>${key} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN left(d.metadata->>${key}, 19) END`;
+      sql`CASE WHEN metadata->>${key} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN left(metadata->>${key}, 19) END`;
     const documentDate = sql`COALESCE(${sql.join(
       [...KB_DOCUMENT_CREATED_TIME_KEYS, ...KB_DOCUMENT_MODIFIED_TIME_KEYS].map(
         datePrefix,
       ),
       sql`, `,
-    )}, to_char(d.created_at, 'YYYY-MM-DD"T"HH24:MI:SS'))`;
+    )}, to_char(synced_at, 'YYYY-MM-DD"T"HH24:MI:SS'))`;
 
     return sql`
       SELECT
@@ -847,12 +849,11 @@ class KbChunkModel {
           d.source_id AS "sourceId", d.title, d.source_url AS "sourceUrl", d.metadata,
           kbc.connector_type AS "connectorType",
           0::float8 AS score,
-          ${documentDate} AS document_date,
           d.created_at AS synced_at
         ${params.matchedSet}
         ORDER BY c.document_id, c.chunk_index
       ) per_document
-      ORDER BY document_date DESC, synced_at DESC
+      ORDER BY ${documentDate} DESC, synced_at DESC
       LIMIT ${params.limit}
     `;
   }

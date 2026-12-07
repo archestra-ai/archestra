@@ -67,6 +67,7 @@ If a breaking commit makes Release Please propose a new major version during an 
 ### Backport Targets And Recovery
 
 - `.github/backport-targets.json` lists the branches that accept automatic backports. The automation reads it from the default branch, including for manual retries. Keep the release-line `docker` entries in `.github/dependabot.yml` on the same branches; `test_base_image_pins.py` fails until they agree. The nightly release image scan follows the list on its own.
+- A new line is enabled only once Move Release Line's pull request merges, after `X.Y.0` publishes. A `backport release/X.Y` label added between the cut and then stays: the five-minute schedule opens its backport once the line is enabled. Do not open those backports by hand.
 - Only merged PRs from branches in this repository that target the default branch are eligible. Fork PRs are not, including through retries.
 - Retry with **Open Backport PRs → Run workflow**: the merged main PR number and, optionally, one target. An existing backport PR (open or closed) is not duplicated or reopened, and an existing backport branch is never force-pushed or reset; investigate an unexpected one instead of deleting it.
 - Remove the request label to abandon a backport.

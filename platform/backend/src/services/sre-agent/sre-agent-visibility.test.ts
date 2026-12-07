@@ -342,8 +342,9 @@ describe("the SRE agent and its tools follow object grants", () => {
             `/api/mcp_server/${server.id}/inspect`,
             payload,
           );
-          // Past the gate the inspection fails only because no server runs.
-          expect(statusCode === 404, payload.method).toBe(!canUse);
+          // The Registry gate refuses with 403. Past it, the inspection fails
+          // only because no server runs.
+          expect(statusCode === 403, payload.method).toBe(!canUse);
         }
         expect(
           await lists(`/api/mcp_server/${server.id}/tools`, tools[0].id),

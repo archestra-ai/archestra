@@ -8,6 +8,7 @@ import {
 import {
   Cable,
   Copy,
+  Info,
   MessageSquare,
   MoreHorizontal,
   PackageX,
@@ -50,6 +51,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   UnsavedChangesDialog,
@@ -392,9 +394,11 @@ function CatalogItemDetails({
     mcpServerInstallation: ["update"],
   });
   const isMemberView = !canManageInstallations;
+  const canUseRegistryEntry = item.effectiveActions?.includes("use") ?? false;
   const diagnosticPanels = DIAGNOSTIC_PANELS.filter(
     (panel) =>
       (variant === "local" || !panel.localOnly) &&
+      (panel.id !== "inspector" || canUseRegistryEntry) &&
       !(isPlaywright && panel.id === "yaml") &&
       (panel.id !== "yaml" || userCanViewDeploymentYaml) &&
       // A shell runs commands inside the server's container in the cluster;
@@ -768,6 +772,14 @@ function CatalogItemDetails({
       }
     >
       <div className="space-y-4">
+        {tabParam === "inspector" && !canUseRegistryEntry && (
+          <InlineNotice variant="info">
+            <Info />
+            <InlineNoticeText>
+              You need Can use access to open the Inspector.
+            </InlineNoticeText>
+          </InlineNotice>
+        )}
         {effectiveTab === "logins" && <PlaywrightSavedLoginsTab />}
         {effectiveTab === "usage" && (
           <McpServerPagedUsageTab
@@ -879,7 +891,12 @@ function CatalogItemDetails({
                   browser of each environment and its tools fill the page
                   instead. */}
               {isPlaywright && <PlaywrightEnvironmentBrowsersSection />}
-              {isPlaywright && <McpServerToolsSection catalogId={item.id} />}
+              {isPlaywright && (
+                <McpServerToolsSection
+                  catalogId={item.id}
+                  canOpenInspector={canUseRegistryEntry}
+                />
+              )}
             </SettingsSectionGroup>
           </div>
         )}

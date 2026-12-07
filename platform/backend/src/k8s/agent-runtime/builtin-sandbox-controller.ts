@@ -81,9 +81,9 @@ interface StoredObject {
   apiVersion: string;
   kind: string;
   metadata: k8s.V1ObjectMeta;
-  // biome-ignore lint/suspicious/noExplicitAny: four kinds, each read by field
+  // oxlint-disable-next-line typescript/no-explicit-any -- four kinds, each read by field
   spec: any;
-  // biome-ignore lint/suspicious/noExplicitAny: shaped per kind
+  // oxlint-disable-next-line typescript/no-explicit-any -- shaped per kind
   status?: any;
 }
 
@@ -1418,12 +1418,11 @@ function isPoolMember(entry: Entry, poolName: string): boolean {
 function isReady(pod: k8s.V1Pod | undefined): boolean {
   return Boolean(
     pod &&
-      !pod.metadata?.deletionTimestamp &&
-      pod.status?.phase === "Running" &&
-      pod.status.conditions?.some(
-        (condition) =>
-          condition.type === "Ready" && condition.status === "True",
-      ),
+    !pod.metadata?.deletionTimestamp &&
+    pod.status?.phase === "Running" &&
+    pod.status.conditions?.some(
+      (condition) => condition.type === "Ready" && condition.status === "True",
+    ),
   );
 }
 

@@ -134,7 +134,7 @@ test.skipIf(!clusterContext?.startsWith("kind-"))(
       };
       return { session, spec };
     }
-    // biome-ignore lint/suspicious/noExplicitAny: untyped cluster objects
+    // oxlint-disable-next-line typescript/no-explicit-any -- untyped cluster objects
     function objects(kind: string, selector?: string): any[] {
       return JSON.parse(
         kubectl([

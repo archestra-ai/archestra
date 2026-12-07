@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { ReplayEntry } from "@archestra/sandbox-rs";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { sandboxPolicyMarkerName } from "@/k8s/dagger-environment-runtime/network-policy";
-import { podSandboxBackend } from "./pod-backend";
+import { PodSandboxBackend, podSandboxBackend } from "./pod-backend";
 
 // Opt in on a disposable Kind cluster. The backend reads its kubeconfig from
 // the orchestrator settings, so point those at the cluster too:
@@ -58,11 +58,18 @@ describe.skipIf(!context)("pod sandbox backend on a cluster", () => {
       .filter(Boolean)
       .sort();
 
-  /** A sandbox as the skill service drives it: a growing log of what ran. */
-  function sandbox() {
-    const sandboxKey = randomUUID();
-    const log: ReplayEntry[] = [];
+  /**
+   * A sandbox as the skill service drives it: a growing log of what ran.
+   * `from` is the same sandbox as another replica sees it.
+   */
+  function sandbox(
+    backend: PodSandboxBackend = podSandboxBackend,
+    from?: { sandboxKey: string; log: ReplayEntry[] },
+  ) {
+    const sandboxKey = from?.sandboxKey ?? randomUUID();
+    const log: ReplayEntry[] = from?.log ?? [];
     return {
+      sandboxKey,
       log,
       async run(
         command: string,
@@ -74,7 +81,7 @@ describe.skipIf(!context)("pod sandbox backend on a cluster", () => {
       ) {
         const commandId = randomUUID();
         const timeoutSeconds = extra.timeoutSeconds ?? 30;
-        const result = await podSandboxBackend.run({
+        const result = await backend.run({
           ...LIMITS,
           command,
           commandId,
@@ -95,7 +102,7 @@ describe.skipIf(!context)("pod sandbox backend on a cluster", () => {
         return result;
       },
       readArtifact(path: string) {
-        return podSandboxBackend.readArtifact({
+        return backend.readArtifact({
           ...LIMITS,
           path,
           defaultCwd: HOME,
@@ -217,6 +224,44 @@ describe.skipIf(!context)("pod sandbox backend on a cluster", () => {
     expect(podUids()).not.toEqual(expect.arrayContaining(pods));
   }, 180_000);
 
+  test("two replicas bringing a sandbox back at once share one pod", async () => {
+    const other = new PodSandboxBackend();
+    try {
+      const { box, tokens: before } = await withHistory();
+      const twin = sandbox(other, box);
+      deleteSandboxPods();
+      // A command on one replica and a read on the other: the same history,
+      // so both must land on one pod.
+      const [ran] = await Promise.all([
+        box.run("echo three >> state.txt; hostname"),
+        twin.readArtifact(`${HOME}/first.token`),
+      ]);
+      const claim = createHash("sha256")
+        .update(`${environment.environmentId}\0${box.sandboxKey}`)
+        .digest("hex")
+        .slice(0, 32);
+      const pods = kubectl([
+        "get",
+        "pods",
+        "-n",
+        namespace,
+        "-l",
+        `archestra.io/sandbox-claim=${claim}`,
+        "-o",
+        "jsonpath={.items[*].metadata.name}",
+      ])
+        .split(" ")
+        .filter(Boolean);
+      expect(pods).toEqual([ran.stdout.trim()]);
+      expect(await tokens(box)).toEqual(before);
+      expect((await twin.run("cat state.txt")).stdout).toBe(
+        "one\ntwo\nthree\n",
+      );
+    } finally {
+      other.shutdown();
+    }
+  }, 180_000);
+
   test("runs again only what a lost layer held", async () => {
     const { box, tokens: before } = await withHistory();
     // The newest layer is lost: the restore stops before the second command.
@@ -323,7 +368,7 @@ describe.skipIf(!context)("pod sandbox backend on a cluster", () => {
     });
     expect(live.stdout).toBe("from stdin token=***\n");
     const later = await box.run(
-      // biome-ignore lint/suspicious/noTemplateCurlyInString: shell expansion
+      // oxlint-disable-next-line no-template-curly-in-string -- shell expansion
       'echo "token=${API_TOKEN:-unset}"; cat',
     );
     expect(later.stdout).toBe("token=unset\n");

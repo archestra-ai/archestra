@@ -347,15 +347,17 @@ export class PodSnapshotStore {
   /**
    * Builds a fresh pod's files from the store, as far along the sandbox's log
    * as its layers reach. Returns the journal position the pod is then in, or
-   * null when there is nothing to restore. Throws when a restore started and
-   * failed: the pod's files are then partly written, and it must be replaced.
+   * null when there is nothing to restore, or "applied-elsewhere" when the pod
+   * already has a journal (another request restored it or ran on it first).
+   * Throws when a restore started and failed: the pod's files are then partly
+   * written, and it must be replaced.
    */
   async restore(params: {
     namespace: string;
     claim: string;
     podName: string;
     chain: string[];
-  }): Promise<{ count: number; head: string } | null> {
+  }): Promise<{ count: number; head: string } | "applied-elsewhere" | null> {
     const { namespace, claim, podName, chain } = params;
     if (!CLAIM_NAME.test(claim)) return null;
     if (!(await this.waitForStore(namespace, RESTORE_STORE_WAIT_MS))) {
@@ -414,6 +416,7 @@ export class PodSnapshotStore {
       status: string;
       message?: string;
     };
+    if (response.status === "stale") return "applied-elsewhere";
     if (response.status !== "ok") {
       throw new Error(
         `the sandbox snapshot could not be applied: ${response.message ?? response.status}`,

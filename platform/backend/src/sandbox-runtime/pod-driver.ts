@@ -517,7 +517,8 @@ out.flush()
  * Reads a length-prefixed JSON header (the journal the layers bring the pod
  * to), then the layers as the store sends them. Applies each in order, writes
  * the journal and the index the next layer builds on, and prints one JSON
- * line. A pod that has already applied anything is left as it is.
+ * line. A pod that has already applied anything is left as it is, and
+ * answers "stale".
  */
 export const POD_RESTORE_PY = String.raw`
 import fcntl, re, sys
@@ -596,8 +597,9 @@ def main():
     os.makedirs(STATE, exist_ok=True)
     with open(STATE + "/lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        if read_lines(JOURNAL):
-            return {"status": "stale"}
+        # Another request restored this pod or ran on it first. The layers
+        # are still read off, so the store's side of the transfer ends.
+        stale = bool(read_lines(JOURNAL))
         pythonpath = []
         while True:
             line = stdin.readline().decode().strip()
@@ -607,10 +609,12 @@ def main():
             if not re.fullmatch(r"[0-9]+-[0-9a-f]+-[0-9]+[.]layer", name):
                 raise RuntimeError("bad layer name")
             stream = Exact(stdin, int(size))
-            restored = apply_layer(stream)
+            restored = None if stale else apply_layer(stream)
             stream.drain()
             if restored is not None:
                 pythonpath = restored
+        if stale:
+            return {"status": "stale"}
         journal = header["journal"]
         write_lines(PYTHONPATH_FILE, pythonpath)
         save_index(len(journal), journal[-1] if journal else "", scan())

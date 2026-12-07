@@ -34,7 +34,7 @@ const MERGE = k8s.setHeaderOptions(
 );
 const PULL_TIMEOUT_MS = 20 * 60_000;
 
-// biome-ignore lint/suspicious/noExplicitAny: custom objects are untyped
+// oxlint-disable-next-line typescript/no-explicit-any -- custom objects are untyped
 type Any = any;
 
 describe.skipIf(!context)("every Agent image under each controller", () => {

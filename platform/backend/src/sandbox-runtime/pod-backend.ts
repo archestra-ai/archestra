@@ -24,6 +24,7 @@ import { resolveRuntimeOwnerReferences } from "@/k8s/mcp-server-runtime/runtime-
 import {
   createK8sClients,
   getK8sNamespace,
+  isK8sConflictError,
   isK8sNotFoundError,
   loadKubeConfig,
 } from "@/k8s/shared";
@@ -165,6 +166,14 @@ const EXEC_OVERHEAD_SECONDS = 20;
 const FILE_STEP_BUDGET_SECONDS = 5;
 const SWEEP_INTERVAL_MS = 5 * 60 * 1000;
 const MAX_ATTEMPTS = 4;
+/**
+ * A claim record with no pod yet is its taker's, for this long: past it, the
+ * taker is taken to have failed and another caller takes the pod instead.
+ */
+const CLAIM_RECORD_STALE_MS = 60_000;
+/** How long a caller waits for another caller's pod for the same sandbox. */
+const CLAIM_WAIT_MS = POD_READY_TIMEOUT_MS + CLAIM_RECORD_STALE_MS;
+const CLAIM_RECORD_LABEL = "archestra.io/sandbox-claim-record";
 
 /** @internal exported for tests, which run a second replica beside the shared one */
 export class PodSandboxBackend {
@@ -395,9 +404,15 @@ export class PodSandboxBackend {
       let state = fresh
         ? { count: 0, head: "" }
         : (this.journals.get(cacheKey) ?? expected);
-      // A new pod for a sandbox with history starts from its snapshot, so
-      // only what ran after the last saved layer runs again.
-      if (fresh && params.snapshot && steps.length > 0 && !restoreFailed) {
+      // An empty pod for a sandbox with history starts from its snapshot, so
+      // only what ran after the last saved layer runs again. A pod another
+      // replica took is empty too until one of them restores it.
+      if (
+        state.count === 0 &&
+        params.snapshot &&
+        steps.length > 0 &&
+        !restoreFailed
+      ) {
         try {
           const restored = await this.snapshots.restore({
             namespace,
@@ -405,7 +420,14 @@ export class PodSandboxBackend {
             podName,
             chain,
           });
-          if (restored) state = restored;
+          if (restored === "applied-elsewhere") {
+            // Another request restored it or ran on it first: the pod says
+            // where it is.
+            this.journals.delete(cacheKey);
+            state = expected;
+          } else if (restored) {
+            state = restored;
+          }
         } catch (error) {
           // Its files may be half written: a new pod replays the log instead.
           restoreFailed = true;
@@ -586,13 +608,171 @@ export class PodSandboxBackend {
         return { podName, fresh: false };
       }
       this.podNames.delete(claimKey);
+      const taken = await this.takePodOnce(target, claim);
+      this.podNames.set(claimKey, taken.podName);
+      return taken;
     }
+    const podName = await this.takePod(target, claim);
+    this.podNames.set(claimKey, podName);
+    return { podName, fresh: true };
+  }
+
+  private async takePod(
+    target: EnvironmentTarget,
+    claim: string,
+  ): Promise<string> {
     const podName =
       (await this.claimSpare(target, claim)) ??
       (await this.createPod(target, claim));
-    this.podNames.set(claimKey, podName);
     this.scheduleRefill(target);
-    return { podName, fresh: true };
+    return podName;
+  }
+
+  /**
+   * Takes a pod for a sandbox that has none, once across replicas. Creating
+   * the sandbox's claim record is the lock: the caller that creates it takes
+   * the pod, and the others wait for that pod and use it. The record names
+   * its pod and is deleted with it, so a sandbox whose pod is lost gets a new
+   * one the same way.
+   */
+  private async takePodOnce(
+    target: EnvironmentTarget,
+    claim: string,
+  ): Promise<{ podName: string; fresh: boolean }> {
+    const { namespace } = target;
+    const deadline = Date.now() + CLAIM_WAIT_MS;
+    while (Date.now() < deadline) {
+      if (await this.createClaimRecord(namespace, claim)) {
+        try {
+          const podName = await this.takePod(target, claim);
+          await this.recordClaimPod(namespace, claim, podName);
+          return { podName, fresh: true };
+        } catch (error) {
+          await this.deleteClaimRecord(namespace, claim);
+          throw error;
+        }
+      }
+      const existing = await this.findClaimedPod(namespace, claim);
+      if (existing) {
+        const podName = existing.metadata?.name as string;
+        if (!isRunning(existing)) {
+          await this.waitUntilRunning(namespace, podName);
+        }
+        return { podName, fresh: false };
+      }
+      const record = await this.readClaimRecord(namespace, claim);
+      if (!record) continue;
+      const age = Date.now() - createdAt(record);
+      if (record.data?.pod || age > CLAIM_RECORD_STALE_MS) {
+        // Its pod is gone, or its taker never got one.
+        await this.deleteClaimRecord(
+          namespace,
+          claim,
+          record.metadata?.resourceVersion,
+        );
+        continue;
+      }
+      await sleep(POLL_INTERVAL_MS);
+    }
+    throw unreachable(
+      "another request is still starting this sandbox's pod",
+      new Error("timed out waiting for the sandbox's claim"),
+    );
+  }
+
+  private async createClaimRecord(
+    namespace: string,
+    claim: string,
+  ): Promise<boolean> {
+    try {
+      await this.getClients().coreApi.createNamespacedConfigMap({
+        namespace,
+        body: {
+          metadata: {
+            name: claimRecordName(claim),
+            labels: {
+              "app.kubernetes.io/managed-by": "archestra",
+              [CLAIM_RECORD_LABEL]: "true",
+            },
+          },
+        },
+      });
+      return true;
+    } catch (error) {
+      if (isK8sConflictError(error)) return false;
+      throw unreachable("the sandbox's claim could not be written", error);
+    }
+  }
+
+  private async readClaimRecord(
+    namespace: string,
+    claim: string,
+  ): Promise<k8s.V1ConfigMap | null> {
+    try {
+      return await this.getClients().coreApi.readNamespacedConfigMap({
+        name: claimRecordName(claim),
+        namespace,
+      });
+    } catch (error) {
+      if (isK8sNotFoundError(error)) return null;
+      throw unreachable("the sandbox's claim could not be read", error);
+    }
+  }
+
+  /** Names the record's pod and makes the pod its owner, so it goes with it. */
+  private async recordClaimPod(
+    namespace: string,
+    claim: string,
+    podName: string,
+  ): Promise<void> {
+    const { coreApi } = this.getClients();
+    try {
+      const pod = await coreApi.readNamespacedPod({ name: podName, namespace });
+      await coreApi.patchNamespacedConfigMap(
+        {
+          name: claimRecordName(claim),
+          namespace,
+          body: {
+            metadata: {
+              ownerReferences: [
+                {
+                  apiVersion: "v1",
+                  kind: "Pod",
+                  name: podName,
+                  uid: pod.metadata?.uid as string,
+                },
+              ],
+            },
+            data: { pod: podName },
+          },
+        },
+        setHeaderOptions("Content-Type", PatchStrategy.MergePatch),
+      );
+    } catch (error) {
+      if (isK8sNotFoundError(error)) throw new PodGoneError();
+      throw unreachable("the sandbox's claim could not be written", error);
+    }
+  }
+
+  private async deleteClaimRecord(
+    namespace: string,
+    claim: string,
+    resourceVersion?: string,
+  ): Promise<void> {
+    try {
+      await this.getClients().coreApi.deleteNamespacedConfigMap({
+        name: claimRecordName(claim),
+        namespace,
+        body: resourceVersion ? { preconditions: { resourceVersion } } : {},
+      });
+    } catch (error) {
+      // Gone already, or changed by another caller, which then owns it.
+      if (isK8sNotFoundError(error) || isK8sConflictError(error)) return;
+      logger.warn(
+        { err: error, namespace, claim },
+        "[PodSandbox] could not delete a sandbox's claim record",
+      );
+    }
   }
 
   private async findClaimedPod(
@@ -1096,8 +1276,8 @@ function labelPath(label: string): string {
   return `/metadata/labels/${label.replaceAll("~", "~0").replaceAll("/", "~1")}`;
 }
 
-function createdAt(pod: k8s.V1Pod): number {
-  return new Date(pod.metadata?.creationTimestamp ?? 0).getTime();
+function createdAt(object: { metadata?: k8s.V1ObjectMeta }): number {
+  return new Date(object.metadata?.creationTimestamp ?? 0).getTime();
 }
 
 function isAgedOut(pod: k8s.V1Pod): boolean {
@@ -1224,6 +1404,10 @@ function isUnschedulable(pod: k8s.V1Pod): boolean {
         condition.reason === "Unschedulable",
     ),
   );
+}
+
+function claimRecordName(claim: string): string {
+  return `code-sandbox-claim-${claim}`;
 }
 
 function isUsable(pod: k8s.V1Pod): boolean {

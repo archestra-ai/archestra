@@ -171,7 +171,7 @@ test.skipIf(!clusterContext?.startsWith("kind-"))(
       };
       return { session, spec };
     }
-    // biome-ignore lint/suspicious/noExplicitAny: untyped cluster objects
+    // oxlint-disable-next-line typescript/no-explicit-any -- untyped cluster objects
     async function objects(kind: string): Promise<any[]> {
       const sandboxKind = SANDBOX_KINDS[kind];
       if (!sandboxKind) return clusterObjects(kind);
@@ -192,7 +192,7 @@ test.skipIf(!clusterContext?.startsWith("kind-"))(
         ),
       );
     }
-    // biome-ignore lint/suspicious/noExplicitAny: untyped cluster objects
+    // oxlint-disable-next-line typescript/no-explicit-any -- untyped cluster objects
     function clusterObjects(kind: string): any[] {
       return JSON.parse(kubectl(["-n", namespace, "get", kind, "-o", "json"]))
         .items;

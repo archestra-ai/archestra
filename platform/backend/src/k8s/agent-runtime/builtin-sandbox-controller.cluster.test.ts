@@ -29,7 +29,7 @@ const MERGE = k8s.setHeaderOptions(
   k8s.PatchStrategy.MergePatch,
 );
 
-// biome-ignore lint/suspicious/noExplicitAny: custom objects are untyped
+// oxlint-disable-next-line typescript/no-explicit-any -- custom objects are untyped
 type Any = any;
 
 // Each scenario builds on the one before it.

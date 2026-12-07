@@ -174,6 +174,11 @@ pub(crate) fn install(home: &Path, codex_rule: bool, program: &Path) -> Vec<Stri
         if !folder.is_dir() {
             continue;
         }
+        // A Codex session reaches Archestra only with the rule: without
+        // it, the hook would ask for commands that its sandbox stops.
+        if *harness == Harness::Codex && !files.codex_rule.exists() {
+            continue;
+        }
         let written = hook::install(*harness, file, program);
         said.push(noted("Hook", file, written));
     }
@@ -259,7 +264,9 @@ mod tests {
         fs::write(home.join(".claude/CLAUDE.md"), "# Mine\n\n- A rule.\n").unwrap();
 
         let program = Path::new("/home/.archestra/bin/archestra");
+        // Without the rule, Codex gets no hook.
         install(home, false, program);
+        assert!(!home.join(".codex/hooks.json").exists());
         let said = install(home, true, program).join("\n");
         assert!(!said.contains("warning"), "{said}");
 

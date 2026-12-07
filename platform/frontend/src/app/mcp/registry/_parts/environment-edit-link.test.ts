@@ -91,6 +91,8 @@ describe("clearEnvironmentDialogParams", () => {
     expect(clearEnvironmentDialogParams("edit=env-1")).toBe("");
     expect(clearEnvironmentDialogParams("create=1")).toBe("");
     expect(clearEnvironmentDialogParams("resource-defaults=1")).toBe("");
+    // A closed egress link must not open the next editor on its egress step.
+    expect(clearEnvironmentDialogParams("edit=env-1&section=egress")).toBe("");
   });
 
   it("preserves other params", () => {

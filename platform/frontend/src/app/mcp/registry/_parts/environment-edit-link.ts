@@ -5,6 +5,8 @@ export const ENVIRONMENT_DEFAULTS_PARAM = "resource-defaults";
 // Sentinel `edit` value for the org-level default environment, which is a
 // virtual row (id `"default"`) rather than a real uuid environment.
 export const ENVIRONMENT_DEFAULT_VALUE = "default";
+/** With `edit`, opens the editor on this section, e.g. `egress`. */
+export const ENVIRONMENT_SECTION_PARAM = "section";
 
 /**
  * Search string (without leading `?`) with `?edit=<id>` set, preserving other
@@ -18,6 +20,7 @@ export function setEnvironmentEditParam(
   const params = new URLSearchParams(currentSearch);
   params.delete(ENVIRONMENT_CREATE_PARAM);
   params.delete(ENVIRONMENT_DEFAULTS_PARAM);
+  params.delete(ENVIRONMENT_SECTION_PARAM);
   params.set(ENVIRONMENT_EDIT_PARAM, id);
   return params.toString();
 }
@@ -30,6 +33,7 @@ export function setEnvironmentCreateParam(currentSearch: string): string {
   const params = new URLSearchParams(currentSearch);
   params.delete(ENVIRONMENT_EDIT_PARAM);
   params.delete(ENVIRONMENT_DEFAULTS_PARAM);
+  params.delete(ENVIRONMENT_SECTION_PARAM);
   params.set(ENVIRONMENT_CREATE_PARAM, "1");
   return params.toString();
 }
@@ -42,6 +46,7 @@ export function setEnvironmentDefaultsParam(currentSearch: string): string {
   const params = new URLSearchParams(currentSearch);
   params.delete(ENVIRONMENT_EDIT_PARAM);
   params.delete(ENVIRONMENT_CREATE_PARAM);
+  params.delete(ENVIRONMENT_SECTION_PARAM);
   params.set(ENVIRONMENT_DEFAULTS_PARAM, "1");
   return params.toString();
 }
@@ -55,5 +60,6 @@ export function clearEnvironmentDialogParams(currentSearch: string): string {
   params.delete(ENVIRONMENT_EDIT_PARAM);
   params.delete(ENVIRONMENT_CREATE_PARAM);
   params.delete(ENVIRONMENT_DEFAULTS_PARAM);
+  params.delete(ENVIRONMENT_SECTION_PARAM);
   return params.toString();
 }

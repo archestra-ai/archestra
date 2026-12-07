@@ -40,7 +40,9 @@ export function encryptInteractionContent<T extends object>(
 ): T {
   // Encrypted-chat rows are read in the browser, which knows no marker.
   if (!audit) {
-    return encryptInteractionInsert(storeProcessedRequestCompactly(values));
+    return encryptInteractionInsert(storeProcessedRequestCompactly(values), {
+      compress: true,
+    });
   }
   return encryptUnderDek(values, INTERACTION_COLUMN_CONTEXTS, audit);
 }
@@ -50,7 +52,7 @@ export function encryptMcpToolCallContent<T extends object>(
   values: T,
   audit: EncryptedChatAuditContext | null,
 ): T {
-  if (!audit) return encryptMcpToolCallInsert(values);
+  if (!audit) return encryptMcpToolCallInsert(values, { compress: true });
   return encryptUnderDek(values, MCP_TOOL_CALL_COLUMN_CONTEXTS, audit);
 }
 

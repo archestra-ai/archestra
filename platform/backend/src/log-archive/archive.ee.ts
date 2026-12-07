@@ -354,6 +354,8 @@ async function archiveInteraction(
     );
     return "stays";
   }
+  // Never compressed: BigQuery's views decrypt archived objects and read only
+  // `v1:` envelopes.
   const stored = encryptInteractionInsert({
     request: full.request,
     processedRequest: full.processedRequest ?? null,
@@ -446,6 +448,7 @@ async function archiveMcpToolCallOnce(
     content.toolResult === null || content.toolResult === undefined
       ? null
       : toolResultOutcome(content.toolResult);
+  // Never compressed, as for interactions: BigQuery reads `v1:` only.
   const stored = encryptMcpToolCallInsert({
     toolCall: content.toolCall,
     toolResult: content.toolResult,

@@ -5,6 +5,7 @@ import {
   execAgentRuntimeCommand,
   streamAgentRuntimeCommand,
 } from "@/k8s/agent-runtime/exec";
+import { sandboxScheduling } from "@/k8s/dagger-environment-runtime/scheduling";
 import { resolveRuntimeOwnerReferences } from "@/k8s/mcp-server-runtime/runtime-owner";
 import {
   type createK8sClients,
@@ -12,7 +13,11 @@ import {
   isK8sNotFoundError,
 } from "@/k8s/shared";
 import logger from "@/logging";
-import { POD_EMIT_LAYERS_PY, POD_RESTORE_PY } from "./pod-driver";
+import {
+  POD_EMIT_LAYERS_PY,
+  POD_RESTORE_PY,
+  SANDBOX_PYTHON,
+} from "./pod-driver";
 import { parseLayer, restorePlan } from "./pod-layers";
 
 /**
@@ -62,13 +67,16 @@ export const INLINE_LAYER_BYTES = 512 * 1024;
  * and the least recently used go first when the disk is nearly full.
  */
 const STORE_INIT_PY = `
-import os, shutil, signal, sys, time
+import os, re, shutil, signal, sys, time
 DATA = "${DATA_DIR}"
 RETENTION = float(os.environ["RETENTION_SECONDS"])
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 def sandboxes():
     found = []
     for name in os.listdir(DATA):
+        # Only sandboxes' directories: a volume may hold others (lost+found).
+        if not re.fullmatch(r"[0-9a-f]{32}", name):
+            continue
         path = DATA + "/" + name
         try:
             if os.path.isdir(path) and not os.path.islink(path):
@@ -88,10 +96,13 @@ while True:
                 break
             shutil.rmtree(path, ignore_errors=True)
         for _, path in sandboxes():
-            for name in os.listdir(path):
-                temp = path + "/" + name
-                if name.startswith(".") and now - os.stat(temp).st_mtime > 3600:
-                    os.unlink(temp)
+            try:
+                for name in os.listdir(path):
+                    temp = path + "/" + name
+                    if name.startswith(".") and now - os.stat(temp).st_mtime > 3600:
+                        os.unlink(temp)
+            except OSError:
+                pass
     except OSError:
         pass
     time.sleep(60)
@@ -121,6 +132,9 @@ print(json.dumps(layers))
  */
 const STORE_PUT_PY = `
 import os, re, sys
+# A transfer from one sandbox's pod names that sandbox: the pod writes the
+# frames, and may not write another sandbox's layers.
+only = sys.argv[1] if len(sys.argv) > 1 else None
 stdin = sys.stdin.buffer
 stored = 0
 while True:
@@ -128,14 +142,14 @@ while True:
     if line == "end":
         break
     claim, name, size = line.split(" ")
-    if not re.fullmatch(r"[0-9a-f]{32}", claim):
+    if not re.fullmatch(r"[0-9a-f]{32}", claim) or (only is not None and claim != only):
         raise SystemExit("bad sandbox")
     if not re.fullmatch(r"[0-9]+-[0-9a-f]{64}-[0-9]+[.]layer", name):
         raise SystemExit("bad layer name")
     path = "${DATA_DIR}/" + claim
     os.makedirs(path, exist_ok=True)
     left = int(size)
-    temp = path + "/." + name
+    temp = "%s/.%s.%d" % (path, name, os.getpid())
     with open(temp, "wb") as fp:
         while left:
             chunk = stdin.read(min(left, 1 << 20))
@@ -233,8 +247,15 @@ export class PodSnapshotStore {
     layers: Array<[string, number, string?]>;
   }): void {
     const key = (name: string) => `${params.namespace}/${params.claim}/${name}`;
+    const stored = this.stored.get(`${params.namespace}/${params.podName}`);
     const fresh = params.layers.filter(
-      ([name]) => !this.inFlight.has(key(name)),
+      ([name, size, data]) =>
+        // The reply comes from the sandbox: only names this store made, and
+        // inline bytes of the size they claim, are taken.
+        parseLayer(name, size) !== null &&
+        (data === undefined || Buffer.byteLength(data, "base64") === size) &&
+        !this.inFlight.has(key(name)) &&
+        !stored?.has(name),
     );
     for (const [name] of fresh) this.inFlight.add(key(name));
     const streamed: Array<[string, number]> = [];
@@ -305,7 +326,7 @@ export class PodSnapshotStore {
         namespace,
         podName: STORE_POD,
         container: STORE_CONTAINER,
-        command: ["python3", "-I", "-S", "-c", STORE_PUT_PY],
+        command: [SANDBOX_PYTHON, "-I", "-S", "-c", STORE_PUT_PY],
         stdin: Readable.from([
           Buffer.concat([...frames, Buffer.from("end\n")]),
         ]),
@@ -369,7 +390,7 @@ export class PodSnapshotStore {
         namespace,
         podName: STORE_POD,
         container: STORE_CONTAINER,
-        command: ["python3", "-I", "-S", "-c", STORE_LIST_PY, claim],
+        command: [SANDBOX_PYTHON, "-I", "-S", "-c", STORE_LIST_PY, claim],
         timeoutMs: 30_000,
         maxOutputBytes: 16 * 1024 * 1024,
       }),
@@ -391,7 +412,7 @@ export class PodSnapshotStore {
       namespace,
       podName: STORE_POD,
       container: STORE_CONTAINER,
-      command: ["python3", "-I", "-S", "-c", STORE_GET_PY, claim],
+      command: [SANDBOX_PYTHON, "-I", "-S", "-c", STORE_GET_PY, claim],
       stdin: Readable.from([framed(JSON.stringify(plan.map((l) => l.name)))]),
       timeoutMs,
     });
@@ -405,7 +426,7 @@ export class PodSnapshotStore {
         namespace,
         podName,
         container: this.sandboxContainer,
-        command: ["python3", "-I", "-S", "-c", POD_RESTORE_PY],
+        command: [SANDBOX_PYTHON, "-I", "-S", "-c", POD_RESTORE_PY],
         stdin: input,
         timeoutMs,
         maxOutputBytes: 64 * 1024,
@@ -449,7 +470,7 @@ export class PodSnapshotStore {
       namespace,
       podName,
       container: this.sandboxContainer,
-      command: ["python3", "-I", "-S", "-c", POD_EMIT_LAYERS_PY],
+      command: [SANDBOX_PYTHON, "-I", "-S", "-c", POD_EMIT_LAYERS_PY],
       stdin: Readable.from([
         framed(JSON.stringify({ claim, names: layers.map(([n]) => n) })),
       ]),
@@ -466,7 +487,7 @@ export class PodSnapshotStore {
         namespace,
         podName: STORE_POD,
         container: STORE_CONTAINER,
-        command: ["python3", "-I", "-S", "-c", STORE_PUT_PY],
+        command: [SANDBOX_PYTHON, "-I", "-S", "-c", STORE_PUT_PY, claim],
         stdin: input,
         timeoutMs,
       }),
@@ -548,6 +569,7 @@ export class PodSnapshotStore {
             template: {
               metadata: { labels: STORE_LABELS },
               spec: {
+                ...(await sandboxScheduling()),
                 automountServiceAccountToken: false,
                 enableServiceLinks: false,
                 terminationGracePeriodSeconds: 5,
@@ -563,7 +585,7 @@ export class PodSnapshotStore {
                     name: STORE_CONTAINER,
                     image: config.daggerRuntime.pod.image,
                     imagePullPolicy: "IfNotPresent",
-                    command: ["python3", "-I", "-S", "-c", STORE_INIT_PY],
+                    command: [SANDBOX_PYTHON, "-I", "-S", "-c", STORE_INIT_PY],
                     env: [
                       {
                         name: "RETENTION_SECONDS",

@@ -783,6 +783,7 @@ class BuiltinSandboxController {
           !sandboxName &&
           poolName !== undefined &&
           isPoolMember(entry, poolName) &&
+          !entry.configMap.metadata?.deletionTimestamp &&
           isReady(pods.get(name(entry))),
       )
       .sort((a, b) => createdAt(a.configMap) - createdAt(b.configMap));
@@ -794,6 +795,9 @@ class BuiltinSandboxController {
           "sandboxes",
           name(candidate),
           (object) => {
+            // Another replica took it for this same claim a moment ago:
+            // it is this claim's, so it is used, not given up for a new one.
+            if (object.metadata.labels?.[CLAIM_UID_LABEL] === claimUid) return;
             if (object.metadata.labels?.[POOL_MEMBER_LABEL] !== poolName) {
               throw new TakenError();
             }
@@ -880,7 +884,9 @@ class BuiltinSandboxController {
       },
     );
     const winner: string | undefined = committed.object.status?.sandbox?.name;
-    if (winner !== chosen && chosen !== claimName) {
+    // Whichever this pass chose and lost goes, a new one named after the
+    // claim included: it would otherwise be found by the claim's name.
+    if (winner && winner !== chosen) {
       await this.delete(namespace, "sandboxes", chosen).catch(ignoreNotFound);
     }
   }

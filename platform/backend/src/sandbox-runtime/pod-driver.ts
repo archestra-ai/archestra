@@ -59,7 +59,7 @@ def scan():
     # find stats in C, several times faster than os.scandir here. NUL ends
     # each field, so any file name is safe.
     output = subprocess.run(
-        ["find", *ROOTS, "-xdev", "(", "-path", STATE, "-prune", ")", "-o",
+        ["/usr/bin/find", *ROOTS, "-xdev", "(", "-path", STATE, "-prune", ")", "-o",
          "-printf", "%p\\0%y %m %s %T@ %C@\\0"],
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False,
     ).stdout.split(b"\0")
@@ -99,6 +99,15 @@ def touch_heartbeat():
     except OSError:
         pass
 `;
+
+/**
+ * The interpreter every program in a sandbox pod runs under, by absolute path:
+ * the sandbox's own virtualenv comes first on its PATH and is the sandbox
+ * user's to rewrite.
+ */
+// Root-owned, and present in every image: the Dockerfile links it to the
+// distribution's interpreter.
+export const SANDBOX_PYTHON = "/usr/local/bin/python3";
 
 /**
  * PID 1 of a sandbox pod. It holds the pod open and reaps orphaned processes.
@@ -283,7 +292,7 @@ def run_command(spec, limits, extra_env=None, stdin_text=None):
 
     start = time.monotonic()
     proc = subprocess.Popen(
-        ["bash", "-c", spec["command"]],
+        ["/bin/bash", "-c", spec["command"]],
         cwd=cwd,
         env=env,
         stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,
@@ -390,12 +399,20 @@ def apply_step(step, limits):
 
 def read_artifact(spec):
     path = spec["path"]
-    if not os.path.exists(path):
+    limit = spec["maxBytes"]
+    try:
+        info = os.stat(path)
+    except OSError:
         return {"status": "artifact_not_found"}
-    if os.path.getsize(path) > spec["maxBytes"]:
+    # Only a file's bytes: a device or a pipe would never end or never start.
+    if not stat.S_ISREG(info.st_mode):
+        return {"status": "artifact_not_found"}
+    if info.st_size > limit:
         return {"status": "artifact_too_large"}
     with open(path, "rb") as fp:
-        data = fp.read()
+        data = fp.read(limit + 1)
+    if len(data) > limit:
+        return {"status": "artifact_too_large"}
     return {
         "status": "ok",
         "artifact": {"dataBase64": base64.b64encode(data).decode(), "sizeBytes": len(data)},
@@ -410,23 +427,25 @@ def snapshot(count, head, max_bytes):
         changed = sorted(path for path, entry in files.items() if old.get(path) != entry)
         deleted = sorted((path for path in old if path not in files), reverse=True)
         size = sum(entry_size(files[path]) for path in changed if is_file(files[path]))
-        # Larger than a layer may be: none is kept, so a restore stops before
-        # this request and runs it again.
-        if size <= max_bytes:
-            os.makedirs(LAYERS, exist_ok=True)
-            name = "%d-%s-%d.layer" % (count, head, index["count"])
-            tmp = LAYERS + "/." + name
-            meta = json.dumps({"deleted": deleted, "pythonpath": read_lines(PYTHONPATH_FILE)}).encode()
-            with tarfile.open(tmp, "w:zst") as tar:
-                info = tarfile.TarInfo(LAYER_META)
-                info.size = len(meta)
-                tar.addfile(info, io.BytesIO(meta))
-                for path in changed:
-                    try:
-                        tar.add(path, arcname=path.lstrip("/"), recursive=False)
-                    except OSError:
-                        pass
-            os.replace(tmp, LAYERS + "/" + name)
+        # Larger than a layer may be: none is kept, and the index stays where
+        # the last kept layer left it, so the next layer holds this request's
+        # changes too and the chain of layers stays whole.
+        if size > max_bytes:
+            return
+        os.makedirs(LAYERS, exist_ok=True)
+        name = "%d-%s-%d.layer" % (count, head, index["count"])
+        tmp = LAYERS + "/." + name
+        meta = json.dumps({"deleted": deleted, "pythonpath": read_lines(PYTHONPATH_FILE)}).encode()
+        with tarfile.open(tmp, "w:zst") as tar:
+            info = tarfile.TarInfo(LAYER_META)
+            info.size = len(meta)
+            tar.addfile(info, io.BytesIO(meta))
+            for path in changed:
+                try:
+                    tar.add(path, arcname=path.lstrip("/"), recursive=False)
+                except OSError:
+                    pass
+        os.replace(tmp, LAYERS + "/" + name)
     save_index(count, head, files)
 
 
@@ -547,6 +566,20 @@ for name in request["names"]:
         shutil.copyfileobj(fp, out, 1 << 20)
 out.write(b"end\n")
 out.flush()
+`;
+
+/**
+ * Prints "free" when no request holds the pod's lock, without waiting for it
+ * or keeping it.
+ */
+export const POD_BUSY_PY = `
+import fcntl, os
+try:
+    with open("${STATE_DIR}/lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    print("free")
+except BlockingIOError:
+    print("busy")
 `;
 
 /**

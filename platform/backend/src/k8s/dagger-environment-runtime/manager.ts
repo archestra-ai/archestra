@@ -5,10 +5,6 @@ import config from "@/config";
 import { getK8sCapabilities } from "@/k8s/capabilities";
 import { clusterDnsResolver } from "@/k8s/cluster-dns";
 import { clusterIpFamilyResolver } from "@/k8s/cluster-ip-families";
-import {
-  fetchPlatformPodNodeSelector,
-  fetchPlatformPodTolerations,
-} from "@/k8s/mcp-server-runtime/k8s-deployment";
 import { constructManagedNetworkPolicyName } from "@/k8s/mcp-server-runtime/network-policy";
 import { resolveRuntimeOwnerReferences } from "@/k8s/mcp-server-runtime/runtime-owner";
 import { retiredWorkloadNamespaces } from "@/k8s/retired-namespaces";
@@ -39,6 +35,7 @@ import {
   daggerEnginePodLabels,
   sandboxPolicyMarkerName,
 } from "./network-policy";
+import { type EngineScheduling, resolveEngineScheduling } from "./scheduling";
 
 type PolicyKind = DaggerEgressPolicyObject["kind"];
 const ALL_POLICY_KINDS: PolicyKind[] = [
@@ -86,10 +83,6 @@ interface OrganizationDefaultEngineTarget {
 }
 
 /** Where an engine pod may be scheduled. */
-interface EngineScheduling {
-  nodeSelector: k8s.V1PodSpec["nodeSelector"] | null;
-  tolerations: k8s.V1Toleration[] | null;
-}
 
 const ENGINE_IMAGE = "registry.dagger.io/engine:v0.21.11";
 const ENGINE_CONTAINER = "dagger-engine";
@@ -742,6 +735,45 @@ class DaggerEnvironmentRuntimeManager {
     }
   }
 
+  /**
+   * Removes an engine that ran before pod sandboxes were turned on, with its
+   * cache volume: nothing routes to it any more.
+   */
+  private async retireEngine(
+    clients: ReturnType<typeof createK8sClients>,
+    engineId: string,
+    namespace: string,
+  ): Promise<void> {
+    const name = daggerEngineDeploymentName(engineId);
+    await this.deleteIfPresent("StatefulSet", namespace, name, () =>
+      clients.appsApi.deleteNamespacedStatefulSet({
+        name,
+        namespace,
+        propagationPolicy: "Foreground",
+      }),
+    );
+    await this.deleteIfPresent(
+      "ConfigMap",
+      namespace,
+      engineConfigMapName(engineId),
+      () =>
+        clients.coreApi.deleteNamespacedConfigMap({
+          name: engineConfigMapName(engineId),
+          namespace,
+        }),
+    );
+    await this.deleteIfPresent(
+      "PersistentVolumeClaim",
+      namespace,
+      `varlib-${name}-0`,
+      () =>
+        clients.coreApi.deleteNamespacedPersistentVolumeClaim({
+          name: `varlib-${name}-0`,
+          namespace,
+        }),
+    );
+  }
+
   private async reconcileEngine(target: EngineReconcileTarget): Promise<void> {
     const { engineId, namespace } = target;
     const { kubeConfig } = loadKubeConfig();
@@ -776,9 +808,11 @@ class DaggerEnvironmentRuntimeManager {
         clients.appsApi,
         engineId,
         namespace,
-        await this.resolveEngineScheduling(),
+        await resolveEngineScheduling(),
         ownershipLabels,
       );
+    } else {
+      await this.retireEngine(clients, engineId, namespace);
     }
 
     const effectivePolicy = await this.resolveEngineEffectivePolicy(target);
@@ -896,39 +930,6 @@ class DaggerEnvironmentRuntimeManager {
       environmentNetworkPolicy: target.networkPolicyOverride,
       defaultNetworkPolicy,
     });
-  }
-
-  // Engines land where the platform runs unless an operator names a pool of
-  // their own, matching MCP server pods. Without this, a platform pinned to a
-  // tainted pool leaves its engines Pending (no toleration) or on nodes outside
-  // that pool (no selector). The platform pod lookup is cached and never
-  // throws; a failed lookup falls back to default scheduling.
-  private async resolveEngineScheduling(): Promise<EngineScheduling> {
-    const override = config.daggerRuntime.engine.nodeSelector;
-    if (Object.keys(override).length > 0) {
-      return {
-        nodeSelector: override,
-        tolerations: Object.entries(override).map(([key, value]) => ({
-          key,
-          operator: "Equal",
-          value,
-          effect: "NoSchedule",
-        })),
-      };
-    }
-    const platformNamespace = process.env.POD_NAMESPACE || getK8sNamespace();
-    const { kubeConfig } = loadKubeConfig();
-    const { coreApi } = createK8sClients(kubeConfig, platformNamespace);
-    return {
-      nodeSelector: await fetchPlatformPodNodeSelector(
-        coreApi,
-        platformNamespace,
-      ),
-      tolerations: await fetchPlatformPodTolerations(
-        coreApi,
-        platformNamespace,
-      ),
-    };
   }
 
   private async applyEngineStatefulSet(

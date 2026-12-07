@@ -20,6 +20,7 @@ import {
   daggerEnginePodLabels,
   sandboxPolicyMarkerName,
 } from "@/k8s/dagger-environment-runtime/network-policy";
+import { sandboxScheduling } from "@/k8s/dagger-environment-runtime/scheduling";
 import { resolveRuntimeOwnerReferences } from "@/k8s/mcp-server-runtime/runtime-owner";
 import {
   createK8sClients,
@@ -29,7 +30,12 @@ import {
   loadKubeConfig,
 } from "@/k8s/shared";
 import logger from "@/logging";
-import { POD_DRIVER_PY, POD_INIT_PY } from "./pod-driver";
+import {
+  POD_BUSY_PY,
+  POD_DRIVER_PY,
+  POD_INIT_PY,
+  SANDBOX_PYTHON,
+} from "./pod-driver";
 import { INLINE_LAYER_BYTES, PodSnapshotStore } from "./pod-snapshots";
 import { SandboxRuntimeError } from "./sandbox-runtime-error";
 
@@ -150,10 +156,12 @@ const MAX_POD_LIFETIME_SECONDS = 24 * 60 * 60;
 /** A spare this old is replaced: a sandbox on it would be cut short. */
 const MAX_SPARE_AGE_MS = (MAX_POD_LIFETIME_SECONDS / 2) * 1000;
 const POD_READY_TIMEOUT_MS = 120_000;
-/** When the last command ran in a claimed pod, for evicting the idlest. */
+/** When a claimed pod was last used, for evicting the idlest. */
 const LAST_USED_ANNOTATION = "archestra.io/sandbox-last-used";
 /** How often a pod's last-used time is written: a patch per command is waste. */
 const LAST_USED_WRITE_INTERVAL_MS = 30_000;
+/** How long past its idle limit a claimed pod may sit before it is removed. */
+const ABANDONED_GRACE_MS = 10 * 60_000;
 /** A pod idle this long may give its room to a sandbox that cannot start. */
 const EVICTABLE_IDLE_MS = 60_000;
 /** How often a pod that cannot be scheduled frees room, and how many times. */
@@ -162,6 +170,11 @@ const MAX_EVICTIONS_PER_START = 10;
 const POLL_INTERVAL_MS = 150;
 /** Wall-clock room around a step's own timeout for the exec round trip. */
 const EXEC_OVERHEAD_SECONDS = 20;
+/**
+ * What a request may add to write its snapshot layer, which can be gigabytes:
+ * a command that finished must not be reported failed for it.
+ */
+const SNAPSHOT_OVERHEAD_SECONDS = 180;
 /** Skill mounts and uploads are file writes plus a bytecode compile. */
 const FILE_STEP_BUDGET_SECONDS = 5;
 const SWEEP_INTERVAL_MS = 5 * 60 * 1000;
@@ -450,7 +463,8 @@ export class PodSandboxBackend {
       const budgetSeconds =
         pending.reduce((sum, step) => sum + step.budgetSeconds, 0) +
         params.requestBudgetSeconds +
-        EXEC_OVERHEAD_SECONDS;
+        EXEC_OVERHEAD_SECONDS +
+        (params.snapshot ? SNAPSHOT_OVERHEAD_SECONDS : 0);
       const request = {
         base: state,
         limits: params.limits,
@@ -573,7 +587,7 @@ export class PodSandboxBackend {
       namespace: params.namespace,
       podName: params.podName,
       container: CONTAINER_NAME,
-      command: ["python3", "-I", "-S", "-c", POD_DRIVER_PY],
+      command: [SANDBOX_PYTHON, "-I", "-S", "-c", POD_DRIVER_PY],
       stdin: Readable.from([framed]),
       timeoutMs: params.timeoutMs,
       maxOutputBytes: params.maxOutputBytes,
@@ -845,6 +859,8 @@ export class PodSandboxBackend {
           },
           setHeaderOptions("Content-Type", PatchStrategy.JsonPatch),
         );
+        // A spare that waited long is not idle now that a sandbox has it.
+        this.markUsed(namespace, name, true);
         return name;
       } catch {
         // Taken by another caller, or gone; try the next one.
@@ -870,7 +886,15 @@ export class PodSandboxBackend {
       throw unreachable("the sandbox pod could not be created", error);
     }
     // A spare becomes usable in the background; a claimed pod is needed now.
-    if (claim) await this.waitUntilRunning(namespace, podName);
+    if (claim) {
+      try {
+        await this.waitUntilRunning(namespace, podName);
+      } catch (error) {
+        // Nobody will use it: left, it would hold its room until it aged out.
+        await this.deletePod(namespace, podName).catch(() => {});
+        throw error;
+      }
+    }
     return podName;
   }
 
@@ -914,9 +938,25 @@ export class PodSandboxBackend {
     });
     const ready = spares.items.filter(
       (pod) => isUsable(pod) && !isAgedOut(pod),
-    ).length;
-    for (let missing = size - ready; missing > 0; missing--) {
+    );
+    for (let missing = size - ready.length; missing > 0; missing--) {
       await this.createPod(target, null);
+    }
+    // Replicas refilling at once each add theirs; the newest give way. Only
+    // at the version read: one another caller took since is a sandbox's now.
+    const surplus = ready
+      .sort((a, b) => createdAt(b) - createdAt(a))
+      .slice(0, Math.max(0, ready.length - size));
+    for (const pod of surplus) {
+      await this.getClients()
+        .coreApi.deleteNamespacedPod({
+          name: pod.metadata?.name as string,
+          namespace: target.namespace,
+          body: {
+            preconditions: { resourceVersion: pod.metadata?.resourceVersion },
+          },
+        })
+        .catch(() => {});
     }
   }
 
@@ -976,6 +1016,9 @@ export class PodSandboxBackend {
         ownerReferences,
       },
       spec: {
+        // Where the engines would land: the platform's pool, or the one an
+        // operator names for them.
+        ...(await sandboxScheduling()),
         restartPolicy: "Never",
         automountServiceAccountToken: false,
         enableServiceLinks: false,
@@ -992,7 +1035,7 @@ export class PodSandboxBackend {
             name: CONTAINER_NAME,
             image: config.daggerRuntime.pod.image,
             imagePullPolicy: "IfNotPresent",
-            command: ["python3", "-I", "-S", "-c", POD_INIT_PY],
+            command: [SANDBOX_PYTHON, "-I", "-S", "-c", POD_INIT_PY],
             workingDir: SKILL_SANDBOX_HOME,
             env: [
               { name: "HOME", value: SKILL_SANDBOX_HOME },
@@ -1104,15 +1147,16 @@ export class PodSandboxBackend {
     }
   }
 
-  /** Records that a command ran, at most every LAST_USED_WRITE_INTERVAL_MS. */
-  private markUsed(namespace: string, podName: string): void {
+  /** Records that a pod was used, at most every LAST_USED_WRITE_INTERVAL_MS. */
+  private markUsed(namespace: string, podName: string, force = false): void {
     const key = `${namespace}/${podName}`;
     const now = Date.now();
     if (
-      now - (this.lastUsedWritten.get(key) ?? 0) <
-      LAST_USED_WRITE_INTERVAL_MS
-    )
+      !force &&
+      now - (this.lastUsedWritten.get(key) ?? 0) < LAST_USED_WRITE_INTERVAL_MS
+    ) {
       return;
+    }
     this.lastUsedWritten.set(key, now);
     void this.getClients()
       .coreApi.patchNamespacedPod(
@@ -1130,6 +1174,29 @@ export class PodSandboxBackend {
       .catch(() => {});
   }
 
+  /**
+   * Whether a request is running in a pod now, by any replica: its driver
+   * holds the pod's lock for as long as it runs, restore included.
+   */
+  private async isBusy(namespace: string, podName: string): Promise<boolean> {
+    try {
+      const reply = await execAgentRuntimeCommand({
+        exec: this.getClients().exec,
+        namespace,
+        podName,
+        container: CONTAINER_NAME,
+        command: [SANDBOX_PYTHON, "-I", "-S", "-c", POD_BUSY_PY],
+        stdin: Readable.from([]),
+        timeoutMs: 10_000,
+        maxOutputBytes: 1024,
+      });
+      return reply.trim() !== "free";
+    } catch {
+      // Unknown is taken as busy: evicting a pod mid-command loses its work.
+      return true;
+    }
+  }
+
   /** Deletes the claimed pod idle longest, if any is idle long enough. */
   private async evictIdlest(
     namespace: string,
@@ -1143,7 +1210,7 @@ export class PodSandboxBackend {
       })
       .catch(() => null);
     const now = Date.now();
-    const idlest = (pods?.items ?? [])
+    const candidates = (pods?.items ?? [])
       .filter((pod) => pod.metadata?.name !== exceptPod && isRunning(pod))
       .map((pod) => ({
         name: pod.metadata?.name as string,
@@ -1155,7 +1222,14 @@ export class PodSandboxBackend {
           ),
       }))
       .filter((pod) => pod.idleMs >= EVICTABLE_IDLE_MS)
-      .sort((a, b) => b.idleMs - a.idleMs)[0];
+      .sort((a, b) => b.idleMs - a.idleMs);
+    let idlest: (typeof candidates)[number] | undefined;
+    for (const candidate of candidates) {
+      if (!(await this.isBusy(namespace, candidate.name))) {
+        idlest = candidate;
+        break;
+      }
+    }
     if (!idlest) return false;
     logger.info(
       {
@@ -1201,7 +1275,12 @@ export class PodSandboxBackend {
           const name = pod.metadata?.name;
           const agedSpare =
             pod.metadata?.labels?.[STATE_LABEL] === "spare" && isAgedOut(pod);
-          if (!name || (isUsable(pod) && !agedSpare)) continue;
+          if (
+            !name ||
+            (isUsable(pod) && !agedSpare && !isAbandoned(pod, Date.now()))
+          ) {
+            continue;
+          }
           await coreApi
             .deleteNamespacedPod({ name, namespace })
             .catch(() => {});
@@ -1408,6 +1487,20 @@ function isUnschedulable(pod: k8s.V1Pod): boolean {
 
 function claimRecordName(claim: string): string {
   return `code-sandbox-claim-${claim}`;
+}
+
+/**
+ * A claimed pod nothing has used for well past the idle limit. The pod ends
+ * itself once idle, but only after its first request has told it the limit:
+ * this catches one whose first request never reached it.
+ */
+function isAbandoned(pod: k8s.V1Pod, now: number): boolean {
+  if (pod.metadata?.labels?.[STATE_LABEL] !== "claimed") return false;
+  const lastUsed = Number(
+    pod.metadata?.annotations?.[LAST_USED_ANNOTATION] ?? createdAt(pod),
+  );
+  const idleLimitMs = config.daggerRuntime.pod.idleTimeoutMinutes * 60_000;
+  return now - lastUsed > idleLimitMs + ABANDONED_GRACE_MS;
 }
 
 function isUsable(pod: k8s.V1Pod): boolean {

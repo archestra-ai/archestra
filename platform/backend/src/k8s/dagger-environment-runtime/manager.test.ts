@@ -746,6 +746,19 @@ describe("reconcileOrganizationDefault", () => {
       expect(
         clients.appsApi.createNamespacedStatefulSet,
       ).not.toHaveBeenCalled();
+      // An engine from before the switch goes, with its config and cache.
+      const engine = `dagger-engine-${environment.id}`;
+      expect(clients.appsApi.deleteNamespacedStatefulSet).toHaveBeenCalledWith(
+        expect.objectContaining({ name: engine, namespace: "release-ns" }),
+      );
+      expect(clients.coreApi.deleteNamespacedConfigMap).toHaveBeenCalledWith(
+        expect.objectContaining({ name: `${engine}-config` }),
+      );
+      expect(
+        clients.coreApi.deleteNamespacedPersistentVolumeClaim,
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({ name: `varlib-${engine}-0` }),
+      );
       expect(
         clients.networkingApi.createNamespacedNetworkPolicy,
       ).toHaveBeenCalled();

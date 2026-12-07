@@ -4,6 +4,7 @@ import {
   act,
   cleanup,
   fireEvent,
+  getDefaultNormalizer,
   render,
   screen,
   waitFor,
@@ -236,8 +237,10 @@ test("one Finish setup notice names what still waits, and its wizard takes the p
   };
   show();
   expect(
+    // "PR" and its number wrap as one: a non-breaking space joins them.
     await screen.findByText(
-      "Grant the App's Workflows permission, merge PR #4.",
+      "Grant the App's Workflows permission, merge PR\u00a0#4.",
+      { normalizer: getDefaultNormalizer({ collapseWhitespace: false }) },
     ),
   ).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Finish setup" }));

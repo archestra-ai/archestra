@@ -366,7 +366,8 @@ export function finishSetupSummary(
   if (pieces.pulls.length)
     parts.push(
       `merge ${pieces.pulls
-        .map((pull) => `${changeRequestShort} #${pull.number}`)
+        // A non-breaking space: "PR" and its number wrap as one.
+        .map((pull) => `${changeRequestShort}\u00a0#${pull.number}`)
         .join(" and ")}`,
     );
   const sentence = parts.join(", ");

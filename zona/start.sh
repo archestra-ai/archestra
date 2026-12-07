@@ -19,3 +19,11 @@ sudo systemctl enable --now -q "archestra-kind-bridge@${ZONA_PORT_9000}.service"
 
 # Dependencies, so the commit check and `zona run` work before Tilt does.
 pnpm install --frozen-lockfile --reporter=append-only
+
+# The Rust add-ons the backend loads, so tests and builds work before Tilt
+# does. CI's ready-made copies are x64 only, so on an ARM VM they compile; the
+# Tiltfile's shared cargo folder lets a new worktree reuse earlier work.
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cache/archestra-rs-target}"
+for addon in app-runtime-rs image-rs openappa-rs router-rs sandbox-rs; do
+  node scripts/napi-prebuilt.mjs "$addon" || pnpm --filter "@archestra/$addon" build:dev
+done

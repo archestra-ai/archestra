@@ -39,7 +39,7 @@ const AGENT_RUN_FAILURE_CODES = {
   "pod.image_pull": { retriable: false },
   /** The pod failed for another reason. */
   "pod.failed": { retriable: false },
-  /** The pod was replaced while the turn ran; the turn is never replayed. */
+  /** The pod was replaced or stopped from outside while the turn ran; the turn is never replayed. */
   "turn.interrupted": { retriable: true },
   /** The terminal recording stopped, so the turn was stopped. */
   "turn.recording_failed": { retriable: true },

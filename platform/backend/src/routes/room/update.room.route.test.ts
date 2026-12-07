@@ -40,6 +40,8 @@ describe("PATCH /api/rooms/:roomId", () => {
       topic: "Checkout redesign",
       intro: "Read docs/checkout.md first.",
       remindEvery: 5,
+      autoJoin: true,
+      private: false,
       inviteCode: expect.any(String),
     });
     expect(second.json()).toEqual({ ...first.json(), remindEvery: 20 });
@@ -55,6 +57,35 @@ describe("PATCH /api/rooms/:roomId", () => {
       offset: 0,
     });
     expect(audit.data).toEqual([]);
+  });
+
+  test("any member turns auto-join off and on again, and a room cannot be made private afterwards", async () => {
+    const roomId = await ctx.makeRoom({ withBob: true });
+
+    const off = await update(ctx.bob, roomId, { autoJoin: false });
+    const stillOff = await update(ctx.alice, roomId, {
+      topic: "Checkout redesign",
+      private: true,
+    });
+
+    expect(off.statusCode, off.body).toBe(200);
+    expect(off.json()).toMatchObject({ autoJoin: false, private: false });
+    expect(stillOff.json()).toMatchObject({
+      topic: "Checkout redesign",
+      autoJoin: false,
+      private: false,
+    });
+    expect((await rooms(ctx.bob))[0]).toMatchObject({
+      autoJoin: false,
+      private: false,
+    });
+
+    const on = await update(ctx.alice, roomId, { autoJoin: true });
+
+    expect(on.json()).toMatchObject({ autoJoin: true });
+    expect(
+      (await update(ctx.alice, roomId, { autoJoin: "yes" })).statusCode,
+    ).toBe(400);
   });
 
   test("refuses values out of bounds and changes nothing", async () => {

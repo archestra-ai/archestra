@@ -1,14 +1,20 @@
 "use client";
 
-import { useForm } from "react-hook-form";
+import { Controller, useForm } from "react-hook-form";
 import { StandardFormDialog } from "@/components/standard-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { DialogCancelButton } from "@/components/unsaved-changes-guard";
 import { useCreateRoom } from "./rooms.query";
 
-type CreateFormValues = { name: string; topic: string };
+type CreateFormValues = {
+  name: string;
+  topic: string;
+  autoJoin: boolean;
+  onlyMe: boolean;
+};
 
 export function RoomCreateDialog({
   open,
@@ -19,7 +25,7 @@ export function RoomCreateDialog({
 }) {
   const createRoom = useCreateRoom();
   const form = useForm<CreateFormValues>({
-    defaultValues: { name: "", topic: "" },
+    defaultValues: { name: "", topic: "", autoJoin: true, onlyMe: false },
   });
 
   const handleOpenChange = (next: boolean) => {
@@ -32,6 +38,8 @@ export function RoomCreateDialog({
     await createRoom.mutateAsync({
       name: values.name.trim(),
       ...(topic ? { topic } : {}),
+      autoJoin: values.autoJoin,
+      private: values.onlyMe,
     });
     handleOpenChange(false);
   });
@@ -82,6 +90,46 @@ export function RoomCreateDialog({
           {...form.register("topic", { maxLength: 500 })}
         />
       </div>
+      <Controller
+        control={form.control}
+        name="autoJoin"
+        render={({ field }) => (
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <Label htmlFor="room-auto-join">Auto-join</Label>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                The coding sessions of the room's members are asked to join it
+                by themselves.
+              </p>
+            </div>
+            <Switch
+              id="room-auto-join"
+              checked={field.value}
+              onCheckedChange={field.onChange}
+            />
+          </div>
+        )}
+      />
+      <Controller
+        control={form.control}
+        name="onlyMe"
+        render={({ field }) => (
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <Label htmlFor="room-only-me">Only me</Label>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                Nobody else sees the room or can join it. This cannot be changed
+                after the room is created.
+              </p>
+            </div>
+            <Switch
+              id="room-only-me"
+              checked={field.value}
+              onCheckedChange={field.onChange}
+            />
+          </div>
+        )}
+      />
     </StandardFormDialog>
   );
 }

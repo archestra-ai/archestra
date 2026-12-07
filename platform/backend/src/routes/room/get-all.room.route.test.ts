@@ -19,6 +19,8 @@ describe("GET /api/rooms/all", () => {
       topic: "",
       intro: "",
       remindEvery: 5,
+      autoJoin: true,
+      private: false,
       inviteCode: expect.any(String),
       createdByName: "Alice",
     };
@@ -41,6 +43,30 @@ describe("GET /api/rooms/all", () => {
     const joined = await ctx.join(ctx.bob, listed.json().rooms[0].inviteCode);
 
     expect(joined.statusCode, joined.body).toBe(200);
+  });
+
+  test("leaves out the private rooms other people made, and lists the caller's own", async () => {
+    await ctx.makeRoom({ name: "open" });
+    const created = await ctx.app.inject({
+      method: "POST",
+      url: "/api/rooms",
+      headers: ctx.as(ctx.alice),
+      payload: { name: "alice-notes", private: true },
+    });
+    expect(created.statusCode, created.body).toBe(200);
+    const all = async (user: { id: string }) =>
+      (
+        await ctx.app.inject({
+          method: "GET",
+          url: "/api/rooms/all",
+          headers: ctx.as(user),
+        })
+      )
+        .json()
+        .rooms.map((room: { name: string }) => room.name);
+
+    expect(await all(ctx.bob)).toEqual(["open"]);
+    expect(await all(ctx.alice)).toEqual(["alice-notes", "open"]);
   });
 
   test("lists no room of another organization", async ({

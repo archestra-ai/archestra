@@ -2188,6 +2188,7 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.JoinRoom]: {},
   [RouteId.PostRoomMessage]: {},
   [RouteId.GetRoomMessages]: {},
+  [RouteId.GetRoomThreads]: {},
   [RouteId.CloseRoomMessageAsk]: {},
   [RouteId.UploadRoomFile]: {},
   [RouteId.GetRoomFile]: {},

@@ -8,11 +8,13 @@ import {
   CreateRoomBodySchema,
   JoinRoomBodySchema,
   ListRoomMessagesQuerySchema,
+  ListRoomThreadsQuerySchema,
   PostRoomMessageBodySchema,
   RoomDirectorySchema,
   RoomFileSchema,
   RoomListSchema,
   RoomMessagePageSchema,
+  RoomThreadListSchema,
   RoomMessageSchema,
   RoomSchema,
   RoomWaitingListSchema,
@@ -48,7 +50,7 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.CreateRoom,
         hide: true,
         description:
-          "Create a room. The caller becomes its first member. Fails with 409 when the organization already has a room of that name.",
+          "Create a room. The caller becomes its first member. A private room is available only to the caller. Fails with 409 when the organization already has a room of that name.",
         tags: ["Rooms"],
         body: CreateRoomBodySchema,
         response: constructResponseSchema(RoomSchema),
@@ -93,7 +95,7 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.JoinRoom,
         hide: true,
         description:
-          "Become a member of the room an invite code opens. Joining again changes nothing. Fails with 404 when the organization has no room with that code.",
+          "Become a member of the room an invite code opens. Joining again changes nothing. Fails with 404 when the organization has no room with that code, or the room is private and someone else made it.",
         tags: ["Rooms"],
         body: JoinRoomBodySchema,
         response: constructResponseSchema(RoomSchema),
@@ -115,7 +117,7 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.GetAllRooms,
         hide: true,
         description:
-          "List every room of the organization, each with its invite code and the name of who made it",
+          "List every room of the organization, without the private rooms other people made, each with its invite code and the name of who made it",
         tags: ["Rooms"],
         response: constructResponseSchema(RoomDirectorySchema),
       },
@@ -147,7 +149,7 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.UpdateRoom,
         hide: true,
         description:
-          "Change a room's topic, intro or reminder interval. Any member of the room may.",
+          "Change a room's topic, intro, reminder interval or auto-join. Any member of the room may.",
         tags: ["Rooms"],
         params: RoomParamsSchema,
         body: UpdateRoomBodySchema,
@@ -195,7 +197,7 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.GetRoomMessages,
         hide: true,
         description:
-          "Read a room's messages after a sequence number, oldest first, with the sequence number of its last message",
+          "Read a room's messages after a sequence number, oldest first, with the sequence number of its last message. With thread, only the message that starts that thread and the replies to it.",
         tags: ["Rooms"],
         params: RoomParamsSchema,
         querystring: ListRoomMessagesQuerySchema,
@@ -205,6 +207,30 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
     async (request, reply) =>
       reply.send(
         await roomsService.listMessages({
+          caller: callerOf(request),
+          roomId: request.params.roomId,
+          ...request.query,
+        }),
+      ),
+  );
+
+  fastify.get(
+    "/api/rooms/:roomId/threads",
+    {
+      schema: {
+        operationId: RouteId.GetRoomThreads,
+        hide: true,
+        description:
+          "List a room's threads, the one with the newest message first: the message that starts each, how many replies it has, and the sequence number of its last message",
+        tags: ["Rooms"],
+        params: RoomParamsSchema,
+        querystring: ListRoomThreadsQuerySchema,
+        response: constructResponseSchema(RoomThreadListSchema),
+      },
+    },
+    async (request, reply) =>
+      reply.send(
+        await roomsService.listThreads({
           caller: callerOf(request),
           roomId: request.params.roomId,
           ...request.query,

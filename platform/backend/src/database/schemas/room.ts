@@ -1,4 +1,5 @@
 import {
+  boolean,
   integer,
   pgTable,
   text,
@@ -33,6 +34,13 @@ const roomsTable = pgTable(
     intro: text("intro").notNull().default(""),
     /** How many prompts pass between reminders to share findings here. */
     remindEvery: integer("remind_every").notNull().default(5),
+    /**
+     * When on, the coding sessions of the room's members are asked to join
+     * it by themselves. Only stored here: the client acts on it.
+     */
+    autoJoin: boolean("auto_join").notNull().default(true),
+    /** A private room is available only to the person who made it. */
+    isPrivate: boolean("is_private").notNull().default(false),
     /**
      * The secret a person joins with: whoever holds it and is in the
      * organization becomes a member. Random and unguessable.

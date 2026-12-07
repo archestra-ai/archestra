@@ -17,6 +17,7 @@ import type {
   RoomList,
   RoomMessage,
   RoomMessagePage,
+  RoomThreadList,
   RoomWaitingList,
   UpdateRoomBody,
 } from "@/types/room";
@@ -30,9 +31,11 @@ type RoomMessageRow = NonNullable<
 
 /**
  * Rooms: feeds of messages and files that sessions of several people share.
- * Every person of the organization sees every room and its invite code. What
- * is in a room is for its members only: to anyone else its messages and files
- * answer exactly as those of a room that does not exist.
+ * Every person of the organization sees every room and its invite code,
+ * except a private room: that one is for the person who made it, and to
+ * anyone else it does not exist. What is in a room is for its members only:
+ * to anyone else its messages and files answer exactly as those of a room
+ * that does not exist.
  */
 class RoomsService {
   /** Turned on per deployment. */
@@ -44,8 +47,10 @@ class RoomsService {
     caller: RoomCaller;
     room: CreateRoomBody;
   }): Promise<Room> {
+    const { private: isPrivate, ...settings } = params.room;
     const room = await RoomModel.create({
-      ...params.room,
+      ...settings,
+      isPrivate,
       organizationId: params.caller.organizationId,
       createdBy: params.caller.userId,
       inviteCode: randomBytes(INVITE_CODE_BYTES).toString("base64url"),
@@ -59,7 +64,10 @@ class RoomsService {
     return room;
   }
 
-  /** Any member may change the room's topic, intro and reminder interval. */
+  /**
+   * Any member may change the room's topic, intro, reminder interval and
+   * auto-join.
+   */
   async update(params: {
     caller: RoomCaller;
     roomId: string;
@@ -92,30 +100,37 @@ class RoomsService {
   }
 
   /**
-   * Every room of the organization, with its invite code: any person of the
-   * organization may seat their sessions in any room.
+   * Every room of the organization the caller may join, with its invite
+   * code: any person of the organization may seat their sessions in any room
+   * that is not private, and in the private rooms they made.
    */
   async listAll(params: { caller: RoomCaller }): Promise<RoomDirectory> {
     return {
-      rooms: await RoomModel.findAllForOrganization(
-        params.caller.organizationId,
-      ),
+      rooms: await RoomModel.findAllForOrganization({
+        organizationId: params.caller.organizationId,
+        privateOf: params.caller.userId,
+      }),
     };
   }
 
   /**
    * Become a member of the room an invite code opens. Joining again changes
-   * nothing. A code of another organization's room answers as an unknown one.
+   * nothing. A code of another organization's room, and one of a private
+   * room someone else made, answer as an unknown one.
    */
   async join(params: {
     caller: RoomCaller;
     inviteCode: string;
   }): Promise<Room> {
-    const room = await RoomModel.findByInviteCode({
+    const found = await RoomModel.findByInviteCode({
       organizationId: params.caller.organizationId,
       inviteCode: params.inviteCode,
     });
-    if (!room) throw new ApiError(404, "Room not found");
+    if (!found) throw new ApiError(404, "Room not found");
+    const { createdBy, ...room } = found;
+    if (room.private && createdBy !== params.caller.userId) {
+      throw new ApiError(404, "Room not found");
+    }
 
     await RoomMemberModel.add({
       roomId: room.id,
@@ -148,18 +163,21 @@ class RoomsService {
       fileIds: [...new Set(message.fileIds ?? [])],
     };
 
-    const first = await this.findFirstPost(request);
-    if (first) return first;
-
-    if (
-      request.replyToSeq !== null &&
-      !(await RoomMessageModel.findBySeq({
+    // A reply goes into the thread of the message it answers: a reply to a
+    // reply is kept as a reply to the message that starts that thread.
+    if (request.replyToSeq !== null) {
+      const parent = await RoomMessageModel.findBySeq({
         roomId: room.id,
         seq: request.replyToSeq,
-      }))
-    ) {
-      throw new ApiError(400, "The message to reply to does not exist");
+      });
+      if (!parent) {
+        throw new ApiError(400, "The message to reply to does not exist");
+      }
+      request.replyToSeq = parent.replyToSeq ?? parent.seq;
     }
+
+    const first = await this.findFirstPost(request);
+    if (first) return first;
 
     let appended: { seq: number } | null;
     try {
@@ -191,18 +209,49 @@ class RoomsService {
     roomId: string;
     after: number;
     limit: number;
+    thread?: number;
   }): Promise<RoomMessagePage> {
     const room = await this.requireRoom(params);
     const rows = await RoomMessageModel.findAfter({
       roomId: room.id,
       after: params.after,
       limit: params.limit,
+      thread: params.thread,
     });
     return {
       messages: await this.withFiles(rows),
       // The room row was read first: a message that committed since is in
       // the page already, and the head must not trail it.
       head: Math.max(room.nextMessageSeq - 1, rows.at(-1)?.seq ?? 0),
+    };
+  }
+
+  /** The room's threads, the one with the newest message first. */
+  async listThreads(params: {
+    caller: RoomCaller;
+    roomId: string;
+    before?: number;
+    limit: number;
+  }): Promise<RoomThreadList> {
+    const room = await this.requireRoom(params);
+    const threads = await RoomMessageModel.findThreads({
+      roomId: room.id,
+      before: params.before,
+      limit: params.limit,
+    });
+    const starts = await this.withFiles(
+      await RoomMessageModel.findBySeqs({
+        roomId: room.id,
+        seqs: threads.map((thread) => thread.start),
+      }),
+    );
+    return {
+      threads: threads.flatMap((thread) => {
+        const message = starts.find((start) => start.seq === thread.start);
+        return message
+          ? [{ message, replies: thread.replies, lastSeq: thread.lastSeq }]
+          : [];
+      }),
     };
   }
 

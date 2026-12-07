@@ -168,6 +168,7 @@ export const RouteId = {
   JoinRoom: "joinRoom",
   PostRoomMessage: "postRoomMessage",
   GetRoomMessages: "getRoomMessages",
+  GetRoomThreads: "getRoomThreads",
   CloseRoomMessageAsk: "closeRoomMessageAsk",
   UploadRoomFile: "uploadRoomFile",
   GetRoomFile: "getRoomFile",

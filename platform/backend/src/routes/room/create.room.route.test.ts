@@ -25,6 +25,8 @@ describe("POST /api/rooms", () => {
       topic: "",
       intro: "",
       remindEvery: 5,
+      autoJoin: true,
+      private: false,
       inviteCode: expect.any(String),
     });
 
@@ -72,6 +74,8 @@ describe("POST /api/rooms", () => {
       id: expect.any(String),
       name: "checkout",
       ...settings,
+      autoJoin: true,
+      private: false,
       inviteCode: expect.any(String),
     });
     expect(listed.json().rooms).toEqual([
@@ -80,6 +84,26 @@ describe("POST /api/rooms", () => {
     expect((await createWith("a", { remindEvery: 0 })).statusCode).toBe(400);
     expect((await createWith("b", { remindEvery: 1001 })).statusCode).toBe(400);
     expect((await createWith("c", { remindEvery: 1.5 })).statusCode).toBe(400);
+  });
+
+  test("takes auto-join turned off and a private room, and gives both back", async () => {
+    const created = await ctx.app.inject({
+      method: "POST",
+      url: "/api/rooms",
+      headers: ctx.as(ctx.alice),
+      payload: { name: "notes", autoJoin: false, private: true },
+    });
+    const listed = await ctx.app.inject({
+      method: "GET",
+      url: "/api/rooms",
+      headers: ctx.as(ctx.alice),
+    });
+
+    expect(created.statusCode, created.body).toBe(200);
+    expect(created.json()).toMatchObject({ autoJoin: false, private: true });
+    expect(listed.json().rooms).toEqual([
+      { ...created.json(), members: ["Alice"] },
+    ]);
   });
 
   test("refuses a name the organization already has, whoever asks", async () => {

@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, or } from "drizzle-orm";
 import db, { schema } from "@/database";
 
 class RoomModel {
@@ -14,6 +14,8 @@ class RoomModel {
     topic?: string;
     intro?: string;
     remindEvery?: number;
+    autoJoin?: boolean;
+    isPrivate?: boolean;
   }) {
     return db.transaction(async (tx) => {
       const [room] = await tx
@@ -35,7 +37,12 @@ class RoomModel {
   /** Change what the room says about itself. */
   static async update(
     id: string,
-    changes: { topic?: string; intro?: string; remindEvery?: number },
+    changes: {
+      topic?: string;
+      intro?: string;
+      remindEvery?: number;
+      autoJoin?: boolean;
+    },
   ) {
     const [room] = await db
       .update(schema.roomsTable)
@@ -76,13 +83,13 @@ class RoomModel {
     return room;
   }
 
-  /** The organization's room that this invite code opens. */
+  /** The organization's room that this invite code opens, and who made it. */
   static async findByInviteCode(params: {
     organizationId: string;
     inviteCode: string;
   }) {
     const [room] = await db
-      .select(roomColumns)
+      .select({ ...roomColumns, createdBy: schema.roomsTable.createdBy })
       .from(schema.roomsTable)
       .where(
         and(
@@ -116,10 +123,14 @@ class RoomModel {
   }
 
   /**
-   * Every room of the organization, by name, each with the name of who made
-   * it: null when that person is gone.
+   * The rooms of the organization that are not private, and the private ones
+   * this user made, by name, each with the name of who made it: null when
+   * that person is gone.
    */
-  static async findAllForOrganization(organizationId: string) {
+  static async findAllForOrganization(params: {
+    organizationId: string;
+    privateOf: string;
+  }) {
     return db
       .select({ ...roomColumns, createdByName: schema.usersTable.name })
       .from(schema.roomsTable)
@@ -127,7 +138,15 @@ class RoomModel {
         schema.usersTable,
         eq(schema.usersTable.id, schema.roomsTable.createdBy),
       )
-      .where(eq(schema.roomsTable.organizationId, organizationId))
+      .where(
+        and(
+          eq(schema.roomsTable.organizationId, params.organizationId),
+          or(
+            eq(schema.roomsTable.isPrivate, false),
+            eq(schema.roomsTable.createdBy, params.privateOf),
+          ),
+        ),
+      )
       .orderBy(asc(schema.roomsTable.name));
   }
 }
@@ -144,4 +163,6 @@ const roomColumns = {
   intro: schema.roomsTable.intro,
   remindEvery: schema.roomsTable.remindEvery,
   inviteCode: schema.roomsTable.inviteCode,
+  autoJoin: schema.roomsTable.autoJoin,
+  private: schema.roomsTable.isPrivate,
 };

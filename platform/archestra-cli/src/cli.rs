@@ -8,6 +8,7 @@
 use std::path::PathBuf;
 
 use archestra_cli::bridge::start::StartArgs;
+use archestra_cli::rooms::{RoomsArgs, RoomsCommand};
 
 const MAIN_HELP: &str = "\
 Usage: archestra <command> [options]
@@ -159,6 +160,57 @@ in Archestra.
 Options:
   -h, --help        Show this text.";
 
+/// The line of the main help for rooms, shown only where rooms are on.
+const MAIN_HELP_ROOMS: &str =
+    "  rooms <action>    Rooms: messages that your coding sessions and your
+                    teammates' sessions share. Run `archestra rooms --help`.";
+
+const ROOMS_HELP: &str = "\
+Usage: archestra rooms <action> [options]
+
+Rooms are feeds of messages, with files, that your coding sessions and your
+teammates' sessions share. Archestra keeps them.
+
+Actions:
+  connect --url <url>     Connect this device to Archestra for rooms. The API
+                          key is read from standard input or ARCHESTRA_API_KEY.
+                          It writes how rooms are used into the rule files of
+                          Claude Code, Codex and Antigravity, where they are
+                          installed. With --codex-rule, Codex may run room
+                          commands outside its sandbox.
+  disconnect              Take rooms off this device. Rooms in Archestra stay.
+  list                    Your rooms, and the others that you can join.
+  create <room>           Make a room. Options: --description <text>,
+                          --private (only you reach it), --no-auto-join.
+  set <room>              Change a room: --description <text>,
+                          --auto-join on|off.
+  join <room>             This session joins the room: it then reads it and
+                          posts to it.
+  leave <room>            This session leaves the room.
+  post <room> <text>      Post a message. It says who it is for by mentioning
+                          a session or a person as @name.
+                          Options: --reply <seq> (it goes into the thread of
+                          that message), --file <path> (may repeat),
+                          --request-id <id> (to run a failed post again).
+  read <room> [<seq>]     Show the latest threads of the room: the message
+                          that starts each, and how many replies it has.
+                          With <seq>, the thread of that message in full.
+                          With --after <seq>, only what came after it.
+  wait <room> <seq>       Wait for the next message in the thread of message
+                          <seq>, at most 30 minutes. No reply is not an
+                          answer.
+  file <room> <id> <out>  Save a file posted to the room. It never writes
+                          over a file.
+  close <room> <seq>      Take a message out of your list: one that mentions
+                          you or replies to you.
+
+Options:
+  --session <id>          The session the command is for, when its shell does
+                          not say so (Antigravity).
+  -h, --help              Show this text.
+
+The sessions of a member are told to join the rooms that have auto-join on.";
+
 /// What the command line asks for.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Invocation {
@@ -175,6 +227,7 @@ pub enum Command {
     BridgeDisableAutoStart,
     Update,
     Uninstall,
+    Rooms(RoomsArgs),
 }
 
 /// The help text of the program, of a component, or of one command.
@@ -189,6 +242,7 @@ pub enum Help {
     BridgeDisableAutoStart,
     Update,
     Uninstall,
+    Rooms,
 }
 
 impl Help {
@@ -203,6 +257,17 @@ impl Help {
             Self::BridgeDisableAutoStart => DISABLE_AUTO_START_HELP,
             Self::Update => UPDATE_HELP,
             Self::Uninstall => UNINSTALL_HELP,
+            Self::Rooms => ROOMS_HELP,
+        }
+    }
+
+    /// The text to print. Where rooms are on, the main help names them.
+    pub fn shown(self, rooms: bool) -> String {
+        match (self, rooms) {
+            (Self::Main, true) => {
+                MAIN_HELP.replacen("  update ", &format!("{MAIN_HELP_ROOMS}\n  update "), 1)
+            }
+            _ => self.text().to_owned(),
         }
     }
 }
@@ -219,6 +284,8 @@ pub enum CliError {
     UnknownBridgeAction(String),
     #[error("{0} needs a value")]
     MissingValue(&'static str),
+    #[error("{0}")]
+    Rooms(String),
     #[error("unknown argument of `archestra {command}`: {argument}")]
     UnknownArgument { command: Help, argument: String },
 }
@@ -231,6 +298,7 @@ impl CliError {
             Self::NoBridgeAction | Self::UnknownBridgeAction(_) => Help::Bridge,
             // Only `bridge start` has options with values.
             Self::MissingValue(_) => Help::BridgeStart,
+            Self::Rooms(_) => Help::Rooms,
             Self::UnknownArgument { command, .. } => *command,
         }
     }
@@ -249,6 +317,7 @@ impl std::fmt::Display for Help {
             Self::BridgeDisableAutoStart => "bridge disable-auto-start",
             Self::Update => UPDATE,
             Self::Uninstall => UNINSTALL,
+            Self::Rooms => ROOMS,
         })
     }
 }
@@ -256,8 +325,14 @@ impl std::fmt::Display for Help {
 const BRIDGE: &str = "bridge";
 const UPDATE: &str = "update";
 const UNINSTALL: &str = "uninstall";
+const ROOMS: &str = "rooms";
 
-pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Invocation, CliError> {
+/// `rooms`: rooms are on (`archestra_cli::rooms::enabled`). Where they are
+/// off, `rooms` is an unknown command, as any other word.
+pub fn parse(
+    arguments: impl IntoIterator<Item = String>,
+    rooms: bool,
+) -> Result<Invocation, CliError> {
     let mut arguments = arguments.into_iter();
     let command = arguments.next().ok_or(CliError::NoCommand)?;
     match command.as_str() {
@@ -265,6 +340,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Invocation, 
         BRIDGE => parse_bridge(arguments),
         UPDATE => no_more_arguments(Help::Update, Command::Update, arguments),
         UNINSTALL => no_more_arguments(Help::Uninstall, Command::Uninstall, arguments),
+        ROOMS if rooms => parse_rooms(arguments),
         _ => Err(CliError::UnknownCommand(command)),
     }
 }
@@ -323,6 +399,213 @@ fn parse_bridge_start(mut arguments: impl Iterator<Item = String>) -> Result<Inv
     Ok(Invocation::Run(Command::BridgeStart(args)))
 }
 
+/// The words of an `archestra rooms` command: what is not an option, and
+/// the options with their values. After `--` every word is not an option, so
+/// that the text of a message can start with `--`.
+#[derive(Default)]
+struct RoomsWords {
+    words: std::vec::IntoIter<String>,
+    values: Vec<(&'static str, String)>,
+    switches: Vec<&'static str>,
+}
+
+/// The options of `archestra rooms` that take a value, and those that do not.
+const ROOMS_VALUES: [&str; 8] = [
+    "--session",
+    "--url",
+    "--description",
+    "--auto-join",
+    "--reply",
+    "--file",
+    "--request-id",
+    "--after",
+];
+const ROOMS_SWITCHES: [&str; 3] = ["--codex-rule", "--private", "--no-auto-join"];
+
+impl RoomsWords {
+    fn read(arguments: impl Iterator<Item = String>) -> Result<Option<Self>, CliError> {
+        let (mut words, mut read) = (Vec::new(), Self::default());
+        let mut arguments = arguments;
+        while let Some(argument) = arguments.next() {
+            if argument == "--" {
+                words.extend(arguments);
+                break;
+            }
+            if argument == "-h" || argument == "--help" {
+                return Ok(None);
+            }
+            if let Some(name) = ROOMS_VALUES.iter().find(|name| **name == argument) {
+                let value = arguments
+                    .next()
+                    .ok_or_else(|| CliError::Rooms(format!("{name} needs a value")))?;
+                read.values.push((name, value));
+            } else if let Some(name) = ROOMS_SWITCHES.iter().find(|name| **name == argument) {
+                read.switches.push(name);
+            } else if argument.starts_with('-') && argument.len() > 1 {
+                return Err(CliError::UnknownArgument {
+                    command: Help::Rooms,
+                    argument,
+                });
+            } else {
+                words.push(argument);
+            }
+        }
+        read.words = words.into_iter();
+        Ok(Some(read))
+    }
+
+    /// The next word that is not an option.
+    fn word(&mut self, action: &str, what: &str) -> Result<String, CliError> {
+        self.words
+            .next()
+            .ok_or_else(|| CliError::Rooms(format!("`archestra rooms {action}` needs {what}")))
+    }
+
+    fn number(&mut self, action: &str, what: &str) -> Result<u64, CliError> {
+        let word = self.word(action, what)?;
+        to_number(what, &word)
+    }
+
+    /// The last value of an option, which the action takes.
+    fn value(&mut self, name: &str) -> Option<String> {
+        let mut found = None;
+        self.values.retain(|(given, value)| {
+            if *given == name {
+                found = Some(value.clone());
+            }
+            *given != name
+        });
+        found
+    }
+
+    /// Every value of an option that may be given several times.
+    fn values(&mut self, name: &str) -> Vec<String> {
+        let all = self.values.iter().filter(|(given, _)| *given == name);
+        let found = all.map(|(_, value)| value.clone()).collect();
+        self.values.retain(|(given, _)| *given != name);
+        found
+    }
+
+    fn switch(&mut self, name: &str) -> bool {
+        let before = self.switches.len();
+        self.switches.retain(|given| *given != name);
+        self.switches.len() != before
+    }
+
+    /// What is left is not of this action: an error, never ignored.
+    fn end(mut self, action: &str) -> Result<(), CliError> {
+        let left = self
+            .words
+            .next()
+            .or_else(|| self.values.first().map(|(name, _)| (*name).to_owned()))
+            .or_else(|| self.switches.first().map(|name| (*name).to_owned()));
+        match left {
+            None => Ok(()),
+            Some(argument) => Err(CliError::Rooms(format!(
+                "`archestra rooms {action}` does not take {argument}"
+            ))),
+        }
+    }
+}
+
+fn to_number(what: &str, word: &str) -> Result<u64, CliError> {
+    word.trim_start_matches('#')
+        .parse()
+        .map_err(|_| CliError::Rooms(format!("{what} is a number; {word:?} is not")))
+}
+
+fn parse_rooms(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
+    let Some(action) = arguments.next() else {
+        return Err(CliError::Rooms(
+            "`archestra rooms` needs an action, for example `archestra rooms list`".to_owned(),
+        ));
+    };
+    if action == "-h" || action == "--help" {
+        return Ok(Invocation::Help(Help::Rooms));
+    }
+    let Some(mut words) = RoomsWords::read(arguments)? else {
+        return Ok(Invocation::Help(Help::Rooms));
+    };
+    let session = words.value("--session");
+    let action = action.as_str();
+    let number = |what: &str, value: Option<String>| value.map(|v| to_number(what, &v)).transpose();
+    let command = match action {
+        "connect" => RoomsCommand::Connect {
+            url: words.value("--url").ok_or_else(|| {
+                CliError::Rooms("`archestra rooms connect` needs --url <url>".to_owned())
+            })?,
+            codex_rule: words.switch("--codex-rule"),
+        },
+        "disconnect" => RoomsCommand::Disconnect,
+        "list" => RoomsCommand::List,
+        "create" => RoomsCommand::Create {
+            name: words.word(action, "the name of the room")?,
+            description: words.value("--description"),
+            private: words.switch("--private"),
+            auto_join: !words.switch("--no-auto-join"),
+        },
+        "set" => RoomsCommand::Set {
+            room: words.word(action, "the name of the room")?,
+            description: words.value("--description"),
+            auto_join: match words.value("--auto-join").as_deref() {
+                None => None,
+                Some("on") => Some(true),
+                Some("off") => Some(false),
+                Some(other) => {
+                    return Err(CliError::Rooms(format!(
+                        "--auto-join is on or off; {other:?} is not"
+                    )));
+                }
+            },
+        },
+        "join" => RoomsCommand::Join {
+            room: words.word(action, "the name of the room")?,
+        },
+        "leave" => RoomsCommand::Leave {
+            room: words.word(action, "the name of the room")?,
+        },
+        "post" => RoomsCommand::Post {
+            room: words.word(action, "the name of the room")?,
+            text: words.word(action, "the text of the message")?,
+            reply: number("--reply", words.value("--reply"))?,
+            files: words
+                .values("--file")
+                .into_iter()
+                .map(PathBuf::from)
+                .collect(),
+            request_id: words.value("--request-id"),
+        },
+        "read" => RoomsCommand::Read {
+            room: words.word(action, "the name of the room")?,
+            thread: number("the seq of a message", words.words.next())?,
+            after: number("--after", words.value("--after"))?,
+        },
+        "wait" => RoomsCommand::Wait {
+            room: words.word(action, "the name of the room")?,
+            seq: words.number(action, "the seq of the message")?,
+        },
+        "file" => RoomsCommand::File {
+            room: words.word(action, "the name of the room")?,
+            id: words.word(action, "the id of the file")?,
+            out: PathBuf::from(words.word(action, "the path to save it to")?),
+        },
+        "close" => RoomsCommand::Close {
+            room: words.word(action, "the name of the room")?,
+            seq: words.number(action, "the seq of the message")?,
+        },
+        _ => {
+            return Err(CliError::Rooms(format!(
+                "unknown action of `archestra rooms`: {action}"
+            )));
+        }
+    };
+    words.end(action)?;
+    Ok(Invocation::Run(Command::Rooms(RoomsArgs {
+        command,
+        session,
+    })))
+}
+
 /// A command with no options. These commands stop, replace or remove things: any
 /// argument that is not help is an error, never a run of the command. So
 /// `archestra uninstall bridge` is an error, and not an uninstall of the
@@ -347,7 +630,10 @@ mod tests {
     use super::*;
 
     fn parse_strs(arguments: &[&str]) -> Result<Invocation, CliError> {
-        parse(arguments.iter().map(|argument| (*argument).to_owned()))
+        parse(
+            arguments.iter().map(|argument| (*argument).to_owned()),
+            false,
+        )
     }
 
     #[test]
@@ -593,5 +879,125 @@ mod tests {
         assert!(ENABLE_AUTO_START_HELP.starts_with("Usage: archestra bridge enable-auto-start"));
         assert!(DISABLE_AUTO_START_HELP.starts_with("Usage: archestra bridge disable-auto-start"));
         assert!(UNINSTALL_HELP.starts_with("Usage: archestra uninstall\n"));
+    }
+
+    fn parse_rooms_strs(arguments: &[&str]) -> Result<Invocation, CliError> {
+        parse(
+            arguments.iter().map(|argument| (*argument).to_owned()),
+            true,
+        )
+    }
+
+    fn rooms(command: RoomsCommand, session: Option<&str>) -> Result<Invocation, CliError> {
+        Ok(Invocation::Run(Command::Rooms(RoomsArgs {
+            command,
+            session: session.map(str::to_owned),
+        })))
+    }
+
+    #[test]
+    fn rooms_is_an_unknown_command_where_rooms_are_off() {
+        assert_eq!(
+            parse_strs(&["rooms", "list"]),
+            Err(CliError::UnknownCommand("rooms".to_owned()))
+        );
+        assert!(!Help::Main.shown(false).contains("rooms"));
+        assert!(Help::Main.shown(true).contains("  rooms <action>"));
+        assert_eq!(
+            parse_rooms_strs(&["rooms", "list"]),
+            rooms(RoomsCommand::List, None)
+        );
+    }
+
+    #[test]
+    fn rooms_post_takes_its_text_its_reply_and_its_files() {
+        assert_eq!(
+            parse_rooms_strs(&[
+                "rooms",
+                "post",
+                "design",
+                "--reply",
+                "#4",
+                "--file",
+                "a.txt",
+                "--file",
+                "b.txt",
+                "--session",
+                "s1",
+                "--",
+                "--done",
+            ]),
+            rooms(
+                RoomsCommand::Post {
+                    room: "design".to_owned(),
+                    text: "--done".to_owned(),
+                    reply: Some(4),
+                    files: vec![PathBuf::from("a.txt"), PathBuf::from("b.txt")],
+                    request_id: None,
+                },
+                Some("s1"),
+            )
+        );
+        assert_eq!(
+            parse_rooms_strs(&["rooms", "post", "design"]),
+            Err(CliError::Rooms(
+                "`archestra rooms post` needs the text of the message".to_owned()
+            ))
+        );
+    }
+
+    #[test]
+    fn rooms_actions_take_only_their_own_arguments() {
+        assert_eq!(
+            parse_rooms_strs(&["rooms", "create", "design", "--private", "--no-auto-join"]),
+            rooms(
+                RoomsCommand::Create {
+                    name: "design".to_owned(),
+                    description: None,
+                    private: true,
+                    auto_join: false,
+                },
+                None,
+            )
+        );
+        assert_eq!(
+            parse_rooms_strs(&["rooms", "set", "design", "--auto-join", "off"]),
+            rooms(
+                RoomsCommand::Set {
+                    room: "design".to_owned(),
+                    description: None,
+                    auto_join: Some(false),
+                },
+                None,
+            )
+        );
+        assert_eq!(
+            parse_rooms_strs(&["rooms", "wait", "design", "7"]),
+            rooms(
+                RoomsCommand::Wait {
+                    room: "design".to_owned(),
+                    seq: 7
+                },
+                None
+            )
+        );
+        for wrong in [
+            &["rooms", "join", "design", "extra"][..],
+            &["rooms", "list", "--private"],
+            &["rooms", "join", "design", "--reply", "3"],
+            &["rooms", "connect"],
+            &["rooms", "wait", "design", "soon"],
+            &["rooms", "sing"],
+            &["rooms"],
+        ] {
+            assert!(
+                matches!(parse_rooms_strs(wrong), Err(CliError::Rooms(_))),
+                "{wrong:?}"
+            );
+        }
+        assert_eq!(
+            parse_rooms_strs(&["rooms", "post", "--help"]),
+            Ok(Invocation::Help(Help::Rooms))
+        );
     }
 }

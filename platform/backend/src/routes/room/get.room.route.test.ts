@@ -28,6 +28,8 @@ describe("GET /api/rooms", () => {
           topic: "",
           intro: "",
           remindEvery: 5,
+          autoJoin: true,
+          private: false,
           inviteCode: expect.any(String),
           members: ["Alice", "Bob"],
         },

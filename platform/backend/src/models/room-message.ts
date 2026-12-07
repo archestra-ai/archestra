@@ -1,4 +1,18 @@
-import { and, asc, eq, gt, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  lt,
+  max,
+  ne,
+  or,
+  sql,
+} from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import db, { schema } from "@/database";
 
@@ -150,21 +164,70 @@ class RoomMessageModel {
     return message;
   }
 
-  /** The room's messages after a seq, oldest first. */
+  /**
+   * The room's messages after a seq, oldest first. With `thread`, only the
+   * message that starts that thread and the replies to it.
+   */
   static async findAfter(params: {
     roomId: string;
     after: number;
     limit: number;
+    thread?: number;
   }) {
     return selectMessages()
       .where(
         and(
           eq(schema.roomMessagesTable.roomId, params.roomId),
           gt(schema.roomMessagesTable.seq, params.after),
+          params.thread === undefined
+            ? undefined
+            : or(
+                eq(schema.roomMessagesTable.seq, params.thread),
+                eq(schema.roomMessagesTable.replyToSeq, params.thread),
+              ),
         ),
       )
       .orderBy(asc(schema.roomMessagesTable.seq))
       .limit(params.limit);
+  }
+
+  /**
+   * The room's threads, the one with the newest message first: for each, the
+   * seq of the message that starts it, how many replies it has, and the seq
+   * of its last message. With `before`, only threads whose last message is
+   * before that seq.
+   */
+  static async findThreads(params: {
+    roomId: string;
+    before?: number;
+    limit: number;
+  }) {
+    const start = sql<number>`coalesce(${schema.roomMessagesTable.replyToSeq}, ${schema.roomMessagesTable.seq})`;
+    const lastSeq = max(schema.roomMessagesTable.seq);
+    return db
+      .select({
+        start,
+        replies: count(schema.roomMessagesTable.replyToSeq),
+        lastSeq: sql<number>`${lastSeq}`,
+      })
+      .from(schema.roomMessagesTable)
+      .where(eq(schema.roomMessagesTable.roomId, params.roomId))
+      .groupBy(start)
+      .having(
+        params.before === undefined ? undefined : lt(lastSeq, params.before),
+      )
+      .orderBy(desc(lastSeq))
+      .limit(params.limit);
+  }
+
+  static async findBySeqs(params: { roomId: string; seqs: number[] }) {
+    if (params.seqs.length === 0) return [];
+    return selectMessages().where(
+      and(
+        eq(schema.roomMessagesTable.roomId, params.roomId),
+        inArray(schema.roomMessagesTable.seq, params.seqs),
+      ),
+    );
   }
 
   /**

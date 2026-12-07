@@ -39,6 +39,8 @@ describe("POST /api/rooms/join", () => {
       topic: "",
       intro: "",
       remindEvery: 5,
+      autoJoin: true,
+      private: false,
       inviteCode: room.inviteCode,
     });
     expect((await ctx.post(ctx.bob, room.id, { body: "hi" })).statusCode).toBe(
@@ -107,6 +109,32 @@ describe("POST /api/rooms/join", () => {
     expect((await ctx.post(outsider, room.id, { body: "hi" })).statusCode).toBe(
       404,
     );
+  });
+
+  test("the code of a private room someone else made gets the 404 of an unknown code, and its creator still joins", async () => {
+    const created = await ctx.app.inject({
+      method: "POST",
+      url: "/api/rooms",
+      headers: ctx.as(ctx.alice),
+      payload: { name: "notes", private: true },
+    });
+    const room: { id: string; inviteCode: string } = created.json();
+
+    const unknown = await ctx.join(ctx.bob, "no-such-code");
+    const byAnother = await ctx.join(ctx.bob, room.inviteCode);
+    const byCreator = await ctx.join(ctx.alice, room.inviteCode);
+
+    expect(byAnother.statusCode).toBe(404);
+    expect(byAnother.json()).toEqual(unknown.json());
+    expect(byAnother.json().error.message).toBe("Room not found");
+    expect(await rooms(ctx.bob)).toEqual([]);
+    expect((await ctx.post(ctx.bob, room.id, { body: "hi" })).statusCode).toBe(
+      404,
+    );
+    expect(byCreator.statusCode, byCreator.body).toBe(200);
+    expect(await rooms(ctx.alice)).toEqual([
+      { ...created.json(), members: ["Alice"] },
+    ]);
   });
 
   test("a room id is not a way in", async () => {

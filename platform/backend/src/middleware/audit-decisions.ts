@@ -506,6 +506,11 @@ export const AUDIT_DECISIONS = {
     audited: false,
     reason: "join: agent × skill assignment; parent (agent) audited",
   },
+  agentMcpSkillsTable: {
+    audited: false,
+    reason:
+      "join: agent × upstream MCP skill publication; parent (agent) audited",
+  },
   agentIdentityBindingsTable: {
     audited: false,
     reason:

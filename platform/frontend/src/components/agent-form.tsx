@@ -142,6 +142,11 @@ import {
 import { EnvironmentSelector } from "@/components/environment-selector";
 import { ExternalDocsLink } from "@/components/external-docs-link";
 import {
+  GatewayMcpSkillsEditor,
+  mcpSkillFromKey,
+  mcpSkillKey,
+} from "@/components/gateway-mcp-skills-editor";
+import {
   GitHubActionsAccessSection,
   gitHubActionsAccessError,
 } from "@/components/github-actions-access-section";
@@ -1913,6 +1918,9 @@ export function AgentForm({
   const [accessAllSkills, setAccessAllSkills] = useState(false);
   const [assignedSkillIds, setAssignedSkillIds] = useState<string[]>([]);
   const [excludedSkillIds, setExcludedSkillIds] = useState<string[]>([]);
+  // Upstream MCP skills the gateway republishes, as `mcpSkillKey` strings.
+  // Always an explicit pick, independent of the mode above.
+  const [mcpSkillKeys, setMcpSkillKeys] = useState<string[]>([]);
   // Auto-mode exclusions dirty tracking: { initial, current } normalized
   // payloads reported by the exclusions editor (null until it initializes and
   // after it unmounts when the dialog closes).
@@ -2365,6 +2373,7 @@ export function AgentForm({
       setAccessAllSkills(false);
       setAssignedSkillIds([]);
       setExcludedSkillIds([]);
+      setMcpSkillKeys([]);
     }
     initialSnapshotRef.current = buildAgentFormSnapshot(nextValues);
 
@@ -2449,16 +2458,25 @@ export function AgentForm({
   ).join(",");
   const currentSavedAccessAllSkills =
     currentSkillAssignments?.accessAllSkills ?? false;
+  // Sorted keys, serialized so the effect below reseeds on content, not on
+  // every refetch's new array.
+  const savedMcpSkillKeys = useMemo(
+    () => (currentSkillAssignments?.mcpSkills ?? []).map(mcpSkillKey).sort(),
+    [currentSkillAssignments],
+  );
+  const currentMcpSkillKeys = JSON.stringify(savedMcpSkillKeys);
 
   useEffect(() => {
     if (agentId && skillAssignmentsLoaded) {
       setAssignedSkillIds(currentAssignedSkillIds.split(",").filter(Boolean));
       setAccessAllSkills(currentSavedAccessAllSkills);
+      setMcpSkillKeys(JSON.parse(currentMcpSkillKeys) as string[]);
     }
   }, [
     agentId,
     currentAssignedSkillIds,
     currentSavedAccessAllSkills,
+    currentMcpSkillKeys,
     skillAssignmentsLoaded,
   ]);
 
@@ -3235,16 +3253,31 @@ export function AgentForm({
     // succeeded: the sets on screen are then defaults, not the gateway's.
     const savePublishedSkills = async (targetAgentId: string) => {
       if (!showSkills || !skillsLoaded || !targetAgentId) return;
+      // Sent only when edited: the field is optional precisely so a save of
+      // the other settings never reverts upstream picks another admin made
+      // after this form loaded.
+      const mcpSkillsChanged = hasUnsavedChanges(
+        savedMcpSkillKeys,
+        [...mcpSkillKeys].sort(),
+      );
       if (
         hasUnsavedChanges(
           [...(currentSkillAssignments?.skillIds ?? [])].sort(),
           [...assignedSkillIds].sort(),
         ) ||
-        (currentSkillAssignments?.accessAllSkills ?? false) !== accessAllSkills
+        (currentSkillAssignments?.accessAllSkills ?? false) !==
+          accessAllSkills ||
+        mcpSkillsChanged
       ) {
         await syncSkills.mutateAsync({
           agentId: targetAgentId,
-          assignments: { accessAllSkills, skillIds: assignedSkillIds },
+          assignments: {
+            accessAllSkills,
+            skillIds: assignedSkillIds,
+            ...(mcpSkillsChanged
+              ? { mcpSkills: mcpSkillKeys.map(mcpSkillFromKey) }
+              : {}),
+          },
         });
       }
       if (
@@ -3720,6 +3753,8 @@ export function AgentForm({
     accessAllSkills,
     assignedSkillIds,
     excludedSkillIds,
+    mcpSkillKeys,
+    savedMcpSkillKeys,
     currentSkillAssignments,
     currentSkillExclusions,
     syncSkills,
@@ -3914,6 +3949,7 @@ export function AgentForm({
         ) ||
           (currentSkillAssignments?.accessAllSkills ?? false) !==
             accessAllSkills ||
+          hasUnsavedChanges(savedMcpSkillKeys, [...mcpSkillKeys].sort()) ||
           hasUnsavedChanges(
             [...(currentSkillExclusions?.excludedSkillIds ?? [])].sort(),
             [...excludedSkillIds].sort(),
@@ -5848,6 +5884,25 @@ export function AgentForm({
                         </div>
                       }
                     />
+                  )}
+                  {!skillsFailed && skillsLoaded && (
+                    <div className="space-y-1.5 pt-4">
+                      <h4 className="text-sm font-medium">
+                        From connected MCP servers
+                      </h4>
+                      <p className="text-xs text-muted-foreground">
+                        Skills your MCP servers publish, served with their
+                        connection&apos;s credentials. Pick each one; All mode
+                        never includes them. You can publish skills only from
+                        connections you manage.
+                      </p>
+                      <GatewayMcpSkillsEditor
+                        selectedKeys={mcpSkillKeys}
+                        onSelectionChange={setMcpSkillKeys}
+                        storedSkills={currentSkillAssignments?.mcpSkills ?? []}
+                        environmentId={environmentId ?? null}
+                      />
+                    </div>
                   )}
                 </SettingsSection>
               )}

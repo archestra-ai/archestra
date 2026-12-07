@@ -6,6 +6,7 @@ import { SKILL_MANIFEST_FILENAME } from "./parser";
  *     skill://archestra/<authorId>/<name>/<file>      the address of a skill
  *     skill://archestra/shared/<name>/<file>          bare: resolved by name
  *     skill://archestra/personal/<authorId>/<name>/…  earlier author form
+ *     skill://archestra/mcp/<publicationId>/<name>/…  republished upstream skill
  *
  * The spec requires the last path segment before the file to equal the skill's
  * frontmatter `name`, so a client can read the name straight off the URI
@@ -26,6 +27,14 @@ import { SKILL_MANIFEST_FILENAME } from "./parser";
  *
  * Note the disclosure this carries: a published skill exposes its author's
  * user id in the URI to everyone holding that gateway's token.
+ *
+ * The `mcp` form names a skill an upstream MCP server publishes, republished
+ * by one gateway (an `agent_mcp_skills` row). It lives inside this authority
+ * rather than under the upstream's own URI so every byte the gateway serves
+ * under `skill://archestra` is one it resolved itself, and so two upstream
+ * servers that happen to publish the same URI can never be confused. It is a
+ * separate grammar with its own parser: {@link parseSkillUri} answers null
+ * for it, and {@link parseMcpSkillUri} answers null for everything else.
  *
  * @see https://agentskills.io/specification
  */
@@ -123,6 +132,34 @@ export function parseSkillUri(uri: string): ParsedSkillUri | null {
   return rebuilt === uri ? parsed : null;
 }
 
+/** An upstream MCP skill republished by a gateway, as its URI names it. */
+interface ParsedMcpSkillUri {
+  /** The `agent_mcp_skills` row that publishes the skill on one gateway. */
+  publicationId: string;
+  name: string;
+  /** As {@link ParsedSkillUri.filePath}: `SKILL.md`, a file, or `""`. */
+  filePath: string;
+}
+
+/** Build the URI of one file inside a republished upstream skill. */
+export function buildMcpSkillUri(params: ParsedMcpSkillUri): string {
+  const root = `${SKILL_URI_PREFIX}/${MCP_SEGMENT}/${encodeURIComponent(params.publicationId)}/${encodeURIComponent(params.name)}`;
+  return params.filePath ? `${root}/${encodePath(params.filePath)}` : root;
+}
+
+/**
+ * Parse a republished upstream skill's URI, or return null for any other URI.
+ * Canonical spellings only, for the reasons {@link parseSkillUri} gives.
+ */
+export function parseMcpSkillUri(uri: string): ParsedMcpSkillUri | null {
+  const segments = decodedPathSegments(uri);
+  if (!segments) return null;
+  const [first, publicationId, name, ...filePath] = segments;
+  if (first !== MCP_SEGMENT || !publicationId || !name) return null;
+  const parsed = { publicationId, name, filePath: filePath.join("/") };
+  return buildMcpSkillUri(parsed) === uri ? parsed : null;
+}
+
 // ===== Internal =====
 
 /** Host, lowercased, of every skill URI this platform publishes. */
@@ -182,8 +219,8 @@ function skillUriHost(uri: string): string | null {
   return (host.endsWith(".") ? host.slice(0, -1) : host).toLowerCase();
 }
 
-/** Split a canonical-shaped skill URI into its parts, ignoring canonicality. */
-function parseSkillUriSegments(uri: string): ParsedSkillUri | null {
+/** The decoded, non-empty path segments under this authority, or null. */
+function decodedPathSegments(uri: string): string[] | null {
   if (!uri.startsWith(`${SKILL_URI_PREFIX}/`)) return null;
 
   const segments: string[] = [];
@@ -195,9 +232,21 @@ function parseSkillUriSegments(uri: string): ParsedSkillUri | null {
     if (decoded === null) return null;
     segments.push(decoded);
   }
+  return segments;
+}
+
+/**
+ * Split a canonical-shaped skill URI into its parts, ignoring canonicality.
+ * Null for the republished-upstream form too: it is not one of Archestra's
+ * own skills, and {@link parseMcpSkillUri} parses it.
+ */
+function parseSkillUriSegments(uri: string): ParsedSkillUri | null {
+  const segments = decodedPathSegments(uri);
+  if (!segments) return null;
 
   const [first, ...rest] = segments;
   if (!first) return null;
+  if (first === MCP_SEGMENT) return null;
 
   if (first === BARE_SEGMENT) {
     const [name, ...filePath] = rest;
@@ -255,7 +304,11 @@ function buildLegacyPersonalUri(params: {
 }
 
 function isReservedSegment(segment: string): boolean {
-  return segment === BARE_SEGMENT || segment === LEGACY_PERSONAL_SEGMENT;
+  return (
+    segment === BARE_SEGMENT ||
+    segment === LEGACY_PERSONAL_SEGMENT ||
+    segment === MCP_SEGMENT
+  );
 }
 
 /** First path segment of the bare, name-only form. */
@@ -263,6 +316,9 @@ const BARE_SEGMENT = "shared";
 
 /** First path segment of the earlier author form. */
 const LEGACY_PERSONAL_SEGMENT = "personal";
+
+/** First path segment of a republished upstream MCP skill. */
+const MCP_SEGMENT = "mcp";
 
 /** Encode a skill-relative path segment-by-segment, the mirror of parsing. */
 function encodePath(filePath: string): string {

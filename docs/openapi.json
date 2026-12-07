@@ -88356,6 +88356,71 @@
                       },
                       "description": "Skills explicitly assigned to the agent (Custom mode)"
                     },
+                    "mcpSkills": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "mcpServerId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                            "description": "The MCP installation serving the skill"
+                          },
+                          "uri": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 2048,
+                            "description": "The upstream server's URI of the skill's SKILL.md"
+                          },
+                          "name": {
+                            "nullable": true,
+                            "description": "Null while the upstream's synced listing no longer carries it",
+                            "type": "string"
+                          },
+                          "description": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "serverName": {
+                            "nullable": true,
+                            "description": "Null once the installation has been removed",
+                            "type": "string"
+                          },
+                          "catalogId": {
+                            "nullable": true,
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "scope": {
+                            "nullable": true,
+                            "type": "string",
+                            "enum": [
+                              "personal",
+                              "team",
+                              "org"
+                            ]
+                          },
+                          "published": {
+                            "type": "boolean",
+                            "description": "Whether the gateway serves this skill right now"
+                          }
+                        },
+                        "required": [
+                          "mcpServerId",
+                          "uri",
+                          "name",
+                          "description",
+                          "serverName",
+                          "catalogId",
+                          "scope",
+                          "published"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "The upstream MCP skills the gateway republishes"
+                    },
                     "skills": {
                       "type": "array",
                       "items": {
@@ -88409,6 +88474,7 @@
                   "required": [
                     "accessAllSkills",
                     "skillIds",
+                    "mcpSkills",
                     "skills"
                   ],
                   "additionalProperties": false
@@ -88661,7 +88727,7 @@
         "tags": [
           "Agents"
         ],
-        "description": "Replace the skills this gateway publishes over MCP (full replace of the assigned set) and set Auto mode\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`skill:read`](/docs/reference/permissions#skill:read): Open Skills",
+        "description": "Replace the skills this gateway publishes over MCP (full replace of the assigned set), set Auto mode, and optionally replace the upstream MCP skills it republishes\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`skill:read`](/docs/reference/permissions#skill:read): Open Skills",
         "requestBody": {
           "required": true,
           "content": {
@@ -88682,6 +88748,32 @@
                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                     },
                     "description": "Skills explicitly assigned to the agent (Custom mode)"
+                  },
+                  "mcpSkills": {
+                    "description": "Upstream MCP skills the gateway republishes (full replace). Always an explicit opt-in: Auto mode never publishes an upstream skill. Omit to leave the stored selection unchanged.",
+                    "maxItems": 1000,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "mcpServerId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                          "description": "The MCP installation serving the skill"
+                        },
+                        "uri": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 2048,
+                          "description": "The upstream server's URI of the skill's SKILL.md"
+                        }
+                      },
+                      "required": [
+                        "mcpServerId",
+                        "uri"
+                      ]
+                    }
                   }
                 },
                 "required": [
@@ -88725,6 +88817,71 @@
                         "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                       },
                       "description": "Skills explicitly assigned to the agent (Custom mode)"
+                    },
+                    "mcpSkills": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "mcpServerId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                            "description": "The MCP installation serving the skill"
+                          },
+                          "uri": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 2048,
+                            "description": "The upstream server's URI of the skill's SKILL.md"
+                          },
+                          "name": {
+                            "nullable": true,
+                            "description": "Null while the upstream's synced listing no longer carries it",
+                            "type": "string"
+                          },
+                          "description": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "serverName": {
+                            "nullable": true,
+                            "description": "Null once the installation has been removed",
+                            "type": "string"
+                          },
+                          "catalogId": {
+                            "nullable": true,
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "scope": {
+                            "nullable": true,
+                            "type": "string",
+                            "enum": [
+                              "personal",
+                              "team",
+                              "org"
+                            ]
+                          },
+                          "published": {
+                            "type": "boolean",
+                            "description": "Whether the gateway serves this skill right now"
+                          }
+                        },
+                        "required": [
+                          "mcpServerId",
+                          "uri",
+                          "name",
+                          "description",
+                          "serverName",
+                          "catalogId",
+                          "scope",
+                          "published"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "The upstream MCP skills the gateway republishes"
                     },
                     "skills": {
                       "type": "array",
@@ -88779,6 +88936,7 @@
                   "required": [
                     "accessAllSkills",
                     "skillIds",
+                    "mcpSkills",
                     "skills"
                   ],
                   "additionalProperties": false
@@ -231095,13 +231253,24 @@
         "parameters": [
           {
             "schema": {
-              "type": "string",
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "default"
+                  ]
+                }
+              ]
             },
             "in": "query",
             "name": "environmentId",
-            "required": false
+            "required": false,
+            "description": "Restrict to installations in this environment. Use `default` for the Default environment; omit for every environment."
           }
         ],
         "responses": {

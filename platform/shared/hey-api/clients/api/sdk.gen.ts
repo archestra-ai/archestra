@@ -753,7 +753,7 @@ export const patchAgentActivationSkillPolicy = <ThrowOnError extends boolean = f
 export const getAgentSkills = <ThrowOnError extends boolean = false>(options: Options<GetAgentSkillsData, ThrowOnError>) => (options.client ?? client).get<GetAgentSkillsResponses, GetAgentSkillsErrors, ThrowOnError>({ url: '/api/agents/{id}/skills', ...options });
 
 /**
- * Replace the skills this gateway publishes over MCP (full replace of the assigned set) and set Auto mode
+ * Replace the skills this gateway publishes over MCP (full replace of the assigned set), set Auto mode, and optionally replace the upstream MCP skills it republishes
  *
  * Authentication:
  *

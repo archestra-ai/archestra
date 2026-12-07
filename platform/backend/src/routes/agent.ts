@@ -2061,7 +2061,7 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.UpdateAgentSkills,
         description:
-          "Replace the skills this gateway publishes over MCP (full replace of the assigned set) and set Auto mode",
+          "Replace the skills this gateway publishes over MCP (full replace of the assigned set), set Auto mode, and optionally replace the upstream MCP skills it republishes",
         tags: ["Agents"],
         params: z.object({
           id: UuidIdSchema,

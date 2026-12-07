@@ -2,23 +2,34 @@ import type { ScopedPermission } from "@archestra/shared";
 import { withDbTransaction } from "@/database";
 import {
   AgentExcludedSkillModel,
+  AgentMcpSkillModel,
   AgentModel,
   AgentSkillModel,
   SkillModel,
   SkillTeamModel,
 } from "@/models";
+import { mcpSkillSelectionKey } from "@/models/agent-mcp-skill";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import ResourcePermissionSubjectModel from "@/models/resource-permission-subject";
 import {
   explainAssignmentRejection,
   publishesSkills,
 } from "@/services/agent-skill-resolution";
+import {
+  explainMcpSkillListingRejection,
+  resolvePublishedMcpSkills,
+} from "@/services/gateway-mcp-skill-publication";
+import { assertScopedLifecycleAuthorization } from "@/services/mcp-installation-access";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import {
+  type Agent,
   type AgentSkillAssignments,
   type AgentSkillAssignmentsResponse,
   type AgentSkillExclusionsResponse,
   ApiError,
+  type AssignedMcpSkill,
+  MAX_SKILLS_PER_AGENT,
+  type McpSkillSelection,
 } from "@/types";
 import { isForeignKeyConstraintError } from "@/utils/db";
 
@@ -60,6 +71,14 @@ import { isForeignKeyConstraintError } from "@/utils/db";
  * id alone. Stored ids skip this too: the GET already returns them, rows
  * included, to anyone who can open the editor, so re-accepting them discloses
  * nothing new.
+ *
+ * Upstream MCP skills (`mcpSkills`) follow the same rules with their own
+ * gates: always an explicit selection (Auto mode never publishes one), and an
+ * added selection must name a skill the installation's synced listing
+ * carries, from an installation in the gateway's organization and
+ * environment, whose skills the caller may publish — the reach of managing
+ * that installation, since the gateway serves them with its credential — and
+ * whose listing can be republished faithfully.
  */
 class AgentSkillAssignmentService {
   /** Publication delegates content access to every user of the gateway. */
@@ -122,15 +141,17 @@ class AgentSkillAssignmentService {
   ): Promise<AgentSkillAssignmentsResponse> {
     // The ids are derived from the rows rather than queried separately, so the
     // list and what it names can never disagree.
-    const [agent, skills] = await Promise.all([
+    const [agent, skills, mcpSkills] = await Promise.all([
       AgentModel.findGatewayAgentById(agentId),
       AgentSkillModel.findSkillSummariesByAgent(agentId),
+      this.getMcpSkillAssignments(agentId),
     ]);
 
     return {
       accessAllSkills: agent?.accessAllSkills ?? false,
       skillIds: skills.map((skill) => skill.id),
       skills,
+      mcpSkills,
     };
   }
 
@@ -173,6 +194,14 @@ class AgentSkillAssignmentService {
         throw new ApiError(422, rejection);
       }
     }
+    const { mcpSkills } = params.assignments;
+    if (mcpSkills) {
+      await this.requireMcpSkillsPublishable({
+        agent,
+        userId: params.userId,
+        mcpSkills,
+      });
+    }
 
     // One transaction: a half-applied change would leave the gateway
     // publishing a set nobody chose.
@@ -192,12 +221,21 @@ class AgentSkillAssignmentService {
           { agentId: params.agentId, skillIds: params.assignments.skillIds },
           tx,
         );
+        if (mcpSkills) {
+          await AgentMcpSkillModel.replace(
+            { agentId: params.agentId, skills: mcpSkills },
+            tx,
+          );
+        }
       });
     } catch (error) {
       // TOCTOU: a skill permanently deleted between validation and insert
       // surfaces as an FK violation — map it to a client error, not a 500.
       if (isForeignKeyConstraintError(error)) {
-        throw new ApiError(400, "One or more skills no longer exist");
+        throw new ApiError(
+          400,
+          "One or more skills or MCP installations no longer exist",
+        );
       }
       throw error;
     }
@@ -261,6 +299,92 @@ class AgentSkillAssignmentService {
   }
 
   // ===== Internal =====
+
+  /**
+   * Every stored upstream-skill selection, flagged with whether the gateway
+   * serves it right now: the publication resolver's verdict, so the editor
+   * and the gateway can never disagree about what is published.
+   */
+  private async getMcpSkillAssignments(
+    agentId: string,
+  ): Promise<AssignedMcpSkill[]> {
+    const [assignments, published] = await Promise.all([
+      AgentMcpSkillModel.findAssignmentsByAgent(agentId),
+      resolvePublishedMcpSkills({ agentId, limit: MAX_SKILLS_PER_AGENT }),
+    ]);
+    const publishedIds = new Set(
+      published?.skills.map((skill) => skill.publicationId),
+    );
+    return assignments.map((assignment) => ({
+      mcpServerId: assignment.mcpServerId,
+      uri: assignment.uri,
+      name: assignment.skill?.name ?? null,
+      description: assignment.skill?.description ?? null,
+      serverName: assignment.server?.name ?? null,
+      catalogId: assignment.server?.catalogId ?? null,
+      scope: assignment.server?.scope ?? null,
+      published: publishedIds.has(assignment.publicationId),
+    }));
+  }
+
+  /**
+   * Reject the first ADDED upstream-skill selection the gateway could not
+   * publish. Stored selections are exempt for the reasons the class comment
+   * gives for stored skill ids.
+   *
+   * A selection naming no publishable skill — an unknown, removed, other
+   * organization's or other environment's installation, or a URI its listing
+   * does not carry — is `404`, identical whatever the reason. The caller's
+   * authority over the installation is the lifecycle check that guards
+   * reinstalling or re-authenticating it, with its own `403`s.
+   *
+   * NOTE: as for the gateway's own skills, this is a write-time check only.
+   * A publication outlives its publisher's authority over the installation;
+   * re-checking at serve time is the same known follow-up.
+   */
+  private async requireMcpSkillsPublishable(params: {
+    agent: Agent;
+    userId: string;
+    mcpSkills: McpSkillSelection[];
+  }): Promise<void> {
+    const stored = new Set(
+      (await AgentMcpSkillModel.findAssignmentsByAgent(params.agent.id)).map(
+        mcpSkillSelectionKey,
+      ),
+    );
+    const added = new Map(
+      params.mcpSkills
+        .filter((selection) => !stored.has(mcpSkillSelectionKey(selection)))
+        .map((selection) => [mcpSkillSelectionKey(selection), selection]),
+    );
+
+    const candidates = await AgentMcpSkillModel.findCandidates({
+      organizationId: params.agent.organizationId,
+      environmentId: params.agent.environmentId,
+      selections: [...added.values()],
+    });
+    for (const [key, selection] of added) {
+      if (!candidates.has(key)) {
+        throw new ApiError(404, `MCP skill not found: ${selection.uri}`);
+      }
+    }
+
+    // Once per installation: every skill of one connection shares its verdict.
+    const authorized = new Set<string>();
+    for (const candidate of candidates.values()) {
+      if (!authorized.has(candidate.server.id)) {
+        await assertScopedLifecycleAuthorization({
+          mcpServer: candidate.server,
+          userId: params.userId,
+          organizationId: params.agent.organizationId,
+          action: "publish skills of",
+        });
+        authorized.add(candidate.server.id);
+      }
+      const rejection = explainMcpSkillListingRejection(candidate.skill);
+      if (rejection) throw new ApiError(422, rejection);
+    }
+  }
 
   private async requireAgent(params: {
     agentId: string;

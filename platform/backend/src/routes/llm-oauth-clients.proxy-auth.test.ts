@@ -211,7 +211,7 @@ describe("LLM OAuth authorization_code proxy authorization", () => {
         expectedProvider: "openai",
         agent: proxy,
       }),
-    ).rejects.toMatchObject({ statusCode: 403 });
+    ).rejects.toMatchObject({ statusCode: 404 });
   });
 
   test("validates a user-bound token for a proxy the user's own RBAC can reach", async ({
@@ -315,6 +315,6 @@ describe("LLM OAuth authorization_code proxy authorization", () => {
         expectedProvider: "openai",
         agent: privateProxy,
       }),
-    ).rejects.toThrow("Service account cannot access");
+    ).rejects.toMatchObject({ statusCode: 404 });
   });
 });

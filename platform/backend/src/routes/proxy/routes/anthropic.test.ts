@@ -2289,7 +2289,7 @@ describe("Claude Code subscription run one-off virtual key resolution", () => {
         observedAt: expect.any(String),
       });
 
-      // 6. If the owner loses access to the agent, model listing is refused with 403
+      // 6. If the owner loses access to the agent, model listing answers as if it did not exist
       const agentPolicy = await ResourcePermissionPolicyModel.find({
         organizationId: agent.organizationId,
         resource: "agent",
@@ -2310,7 +2310,7 @@ describe("Claude Code subscription run one-off virtual key resolution", () => {
           "anthropic-version": "2023-06-01",
         },
       });
-      expect(restrictedModels.statusCode).toBe(403);
+      expect(restrictedModels.statusCode).toBe(404);
 
       // Restore owner's use grant on the agent for the remaining checks
       const revokedPolicy = await ResourcePermissionPolicyModel.find({

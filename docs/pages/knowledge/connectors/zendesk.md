@@ -11,7 +11,7 @@ Let agents answer from your Zendesk tickets: "Has anyone seen this SSO error bef
 
 **Indexed:** one document per ticket, with its subject, description, and every comment. Optionally, published Help Center articles.
 
-**Authentication:** a Zendesk OAuth client, since Zendesk is retiring API tokens. A Zendesk admin creates a **Confidential** client under **Admin Center → Apps and integrations → APIs → OAuth clients** and copies its secret, which Zendesk shows only once. The connector reads as that admin, so it stops working if they lose admin rights.
+**Authentication:** a confidential [Zendesk OAuth client](https://developer.zendesk.com/documentation/authentication/creating-and-using-oauth-tokens-with-the-api/). The connector acts as the admin who created it, so it stops working if they lose admin rights.
 
 ## Connecting Zendesk
 

@@ -4436,6 +4436,10 @@ const config = {
     secretPrevious:
       process.env.ARCHESTRA_CONTENT_ENCRYPTION_SECRET_PREVIOUS?.trim() ||
       undefined,
+    // Compress LLM and MCP log content before encrypting it (`v2:`
+    // envelopes). Every version that reads `v2:` reads both, so this only
+    // gates writes. Intentionally undocumented while it is dogfooded.
+    compress: process.env.ARCHESTRA_CONTENT_ENCRYPTION_COMPRESS === "true",
   },
   /**
    * Encrypted chats: per-conversation encryption under a browser-held key.

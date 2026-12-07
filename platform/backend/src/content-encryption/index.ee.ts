@@ -60,10 +60,17 @@ export type ContentEncryptionContext =
 /**
  * Encrypt an arbitrary JSON value for storage. Returns the value unchanged
  * when content encryption is disabled or the value is null/undefined.
+ *
+ * `compress` asks for a compressed `v2:` envelope. It takes effect only for
+ * the log columns ({@link COMPRESSED_CONTEXTS}) and while
+ * ARCHESTRA_CONTENT_ENCRYPTION_COMPRESS is on. Writers whose envelopes are
+ * read outside this app leave it off: the log archive's objects are decrypted
+ * by BigQuery, which reads `v1:` only.
  */
 export function encryptContentValue<T>(
   value: T,
   context: ContentEncryptionContext,
+  options: { compress?: boolean } = {},
 ): T | ContentEnvelope {
   if (!isContentEncryptionEnabled()) return value;
   if (value === null || value === undefined) return value;
@@ -74,12 +81,18 @@ export function encryptContentValue<T>(
     JSON.stringify({ v: value }),
     getCurrentKey(),
     context,
+    {
+      compress:
+        options.compress === true &&
+        config.contentEncryption.compress &&
+        COMPRESSED_CONTEXTS.has(context),
+    },
   );
   return { __encrypted: envelope };
 }
 
 /**
- * Decrypt a stored value. Plaintext rows (no strict `v1:` envelope) pass
+ * Decrypt a stored value. Plaintext rows (no strict `v1:`/`v2:` envelope) pass
  * through untouched. Envelopes are tried under the current key, then the
  * previous key. An envelope that no configured key can open throws — serving
  * ciphertext as content would corrupt every consumer downstream.
@@ -163,6 +176,18 @@ export function _resetContentKeys(): void {
 // === Internal ===
 
 type ContentEnvelope = { __encrypted: string };
+
+/**
+ * The log columns, where content runs to megabytes and compresses several
+ * times over. Chat messages and session previews stay `v1:`.
+ */
+const COMPRESSED_CONTEXTS: ReadonlySet<ContentEncryptionContext> = new Set([
+  "interactions.request",
+  "interactions.processed_request",
+  "interactions.response",
+  "mcp_tool_calls.tool_call",
+  "mcp_tool_calls.tool_result",
+]);
 
 const CONTENT_HKDF_INFO = "archestra-content-encryption-v1";
 

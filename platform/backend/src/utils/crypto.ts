@@ -4,6 +4,7 @@ import {
   hkdfSync,
   randomBytes,
 } from "node:crypto";
+import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
 import config from "@/config";
 import { SecretDecryptionError } from "./secret-decryption-error";
 
@@ -14,6 +15,8 @@ const KEY_LENGTH = 32;
 const SALT = "archestra-hkdf-salt-v1";
 const INFO = "archestra-secret-encryption-v1";
 const VERSION_PREFIX = "v1";
+/** Same shape as `v1`, with the plaintext zstd-compressed before encryption. */
+const COMPRESSED_VERSION_PREFIX = "v2";
 
 /**
  * Exact envelope shape: `v1:<iv>:<authTag>:<ciphertext>`, all base64url.
@@ -21,6 +24,8 @@ const VERSION_PREFIX = "v1";
  * `__encrypted` key can never be misread as ciphertext.
  */
 const ENVELOPE_PATTERN = /^v1:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+$/;
+const COMPRESSED_ENVELOPE_PATTERN =
+  /^v2:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+$/;
 
 /** Version byte leading the binary envelope; `v1` in one byte. */
 const BYTES_ENVELOPE_VERSION = 1;
@@ -49,13 +54,22 @@ export function deriveKeyFromSecret(
  * a context such as `"<table>.<column>"` — decryption with a different AAD
  * fails authentication, so a valid envelope cannot be transplanted between
  * contexts by a database-level writer.
+ *
+ * With `compress`, the plaintext is zstd-compressed first and the envelope is
+ * `v2:` — ciphertext does not compress, so it has to happen before. A string
+ * that compression would not shrink is still written as `v1:`.
  * @public — used by content-encryption
  */
 export function encryptStringWithKey(
   plaintext: string,
   key: Buffer,
   aad?: string,
+  options: { compress?: boolean } = {},
 ): string {
+  const bytes = Buffer.from(plaintext, "utf8");
+  const compressed = options.compress ? zstdCompressSync(bytes) : null;
+  const useCompressed = compressed !== null && compressed.length < bytes.length;
+
   const iv = randomBytes(IV_LENGTH);
   const cipher = createCipheriv(ALGORITHM, key, iv, {
     authTagLength: AUTH_TAG_LENGTH,
@@ -65,17 +79,18 @@ export function encryptStringWithKey(
   }
 
   const encrypted = Buffer.concat([
-    cipher.update(plaintext, "utf8"),
+    cipher.update(useCompressed ? compressed : bytes),
     cipher.final(),
   ]);
   const authTag = cipher.getAuthTag();
+  const version = useCompressed ? COMPRESSED_VERSION_PREFIX : VERSION_PREFIX;
 
-  return `${VERSION_PREFIX}:${toBase64Url(iv)}:${toBase64Url(authTag)}:${toBase64Url(encrypted)}`;
+  return `${version}:${toBase64Url(iv)}:${toBase64Url(authTag)}:${toBase64Url(encrypted)}`;
 }
 
 /**
- * Decrypt a `v1:` envelope string under an explicit key. Throws on format or
- * authentication failure (wrong key OR wrong AAD).
+ * Decrypt a `v1:` or `v2:` envelope string under an explicit key. Throws on
+ * format or authentication failure (wrong key OR wrong AAD).
  * @public — used by content-encryption
  */
 export function decryptStringWithKey(
@@ -84,7 +99,8 @@ export function decryptStringWithKey(
   aad?: string,
 ): string {
   const parts = envelope.split(":");
-  if (parts.length !== 4 || parts[0] !== VERSION_PREFIX) {
+  const compressed = parts[0] === COMPRESSED_VERSION_PREFIX;
+  if (parts.length !== 4 || (parts[0] !== VERSION_PREFIX && !compressed)) {
     throw new Error("Invalid encrypted value format");
   }
 
@@ -105,7 +121,9 @@ export function decryptStringWithKey(
     decipher.update(ciphertext),
     decipher.final(),
   ]);
-  return decrypted.toString("utf8");
+  return (compressed ? zstdDecompressSync(decrypted) : decrypted).toString(
+    "utf8",
+  );
 }
 
 /**
@@ -179,9 +197,9 @@ export function isEncryptedEnvelope(value: unknown): value is string {
 }
 
 /**
- * Strict envelope-object check: exactly `{ __encrypted: "<v1 envelope>" }`
- * and nothing else, so arbitrary user JSON that merely contains an
- * `__encrypted` key can never be misread as ciphertext. Shared by the
+ * Strict envelope-object check: exactly `{ __encrypted: "<v1 or v2
+ * envelope>" }` and nothing else, so arbitrary user JSON that merely contains
+ * an `__encrypted` key can never be misread as ciphertext. Shared by the
  * encrypted-chat layer and the enterprise at-rest layer (which re-exports it).
  */
 export function isContentEnvelope(
@@ -192,7 +210,7 @@ export function isContentEnvelope(
     value !== null &&
     !Array.isArray(value) &&
     Object.keys(value).length === 1 &&
-    isEncryptedEnvelope((value as Record<string, unknown>).__encrypted)
+    isContentEnvelopeString((value as Record<string, unknown>).__encrypted)
   );
 }
 
@@ -287,6 +305,13 @@ export function _resetCachedKey(): void {
 }
 
 // === Internal ===
+
+function isContentEnvelopeString(value: unknown): boolean {
+  return (
+    typeof value === "string" &&
+    (ENVELOPE_PATTERN.test(value) || COMPRESSED_ENVELOPE_PATTERN.test(value))
+  );
+}
 
 function getEncryptionKey(): Buffer {
   if (cachedKey) return cachedKey;

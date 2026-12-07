@@ -20,6 +20,7 @@ import { isAzureOpenAiFirstPartyModelName } from "@/clients/azure-url";
 import { getProviderConfiguredBaseUrl } from "@/config";
 import logger from "@/logging";
 import {
+  AgentRunModel,
   ManagedOauthClientModel as LlmOauthClientModel,
   LlmProviderApiKeyModel,
   LlmProviderApiKeyModelLinkModel,
@@ -148,6 +149,7 @@ import {
   resolveModelRoute,
 } from "../model-router-resolver";
 import { rejectUnsupportedProxyFileReferences } from "../provider-file-handler";
+import { getRunId } from "../utils/headers/run-id";
 import { registerMediaMultipartParser } from "../utils/media-multipart";
 import { decodeSignedToolCallId } from "../utils/tool-call-ids";
 import {
@@ -855,6 +857,13 @@ async function routeChatCompletion(
   const provider = getOpenAiChatProviderForResolution({
     provider: resolution.provider,
     body: routedBody,
+    // Agent Runtime harnesses that speak Chat Completions (Grok Build,
+    // Kimi Code, Hermes, OpenClaw, the Copilot CLI) send no cache markers,
+    // so a Claude model behind them would bill every request of the loop
+    // uncached.
+    addCacheBreakpoints:
+      resolution.provider === "anthropic" &&
+      (await isAgentRuntimeRunRequest({ request, auth })),
   });
   await applyModelRouterAuthOverride({
     request,
@@ -863,6 +872,27 @@ async function routeChatCompletion(
   });
 
   return handleModelRouterProvider(provider, request, reply);
+}
+
+/**
+ * Whether a request is one an Agent Runtime run makes: it is authenticated
+ * with a virtual key minted for a run, which only a run's launch creates.
+ * The key alone proves it, as it does for the run's runtime identity. Every
+ * maintained harness also sends `X-Archestra-Run-Id`; its presence only
+ * spares other traffic the lookup, and its value is not compared: a later
+ * turn in a retained workspace can still send an earlier turn's id.
+ */
+async function isAgentRuntimeRunRequest(params: {
+  request: FastifyRequest;
+  auth: ModelRouterAuth;
+}): Promise<boolean> {
+  if (params.auth.authMethod !== "virtual_key") return false;
+  if (!getRunId(params.request.headers)) return false;
+  // One row or several: the key belongs to a run either way.
+  return (
+    (await AgentRunModel.findByVirtualApiKeyId(params.auth.virtualKeyId)) !==
+    null
+  );
 }
 
 async function routeResponse(request: FastifyRequest, reply: FastifyReply) {
@@ -1159,6 +1189,7 @@ function assertModelServesChatCompletions(
 function getOpenAiChatProviderForResolution(params: {
   provider: SupportedProvider;
   body: OpenAi.Types.ChatCompletionsRequest;
+  addCacheBreakpoints?: boolean;
 }): ModelRouterProvider {
   const provider = openAiWireProviders[params.provider];
   if (provider) {
@@ -1169,6 +1200,7 @@ function getOpenAiChatProviderForResolution(params: {
     return getTranslatedModelRouterProvider({
       provider: params.provider,
       body: params.body,
+      addCacheBreakpoints: params.addCacheBreakpoints,
     });
   }
 
@@ -1210,10 +1242,13 @@ function scrubClientWireBeforeTranslation(params: {
 function getTranslatedModelRouterProvider(params: {
   provider: TranslatedModelRouterProvider;
   body: OpenAi.Types.ChatCompletionsRequest;
+  addCacheBreakpoints?: boolean;
 }): ModelRouterProvider {
   switch (params.provider) {
     case "anthropic": {
-      const { anthropicBody, openaiContext } = openaiToAnthropic(params.body);
+      const { anthropicBody, openaiContext } = openaiToAnthropic(params.body, {
+        addCacheBreakpoints: params.addCacheBreakpoints,
+      });
       return {
         kind: "anthropic",
         body: anthropicBody,

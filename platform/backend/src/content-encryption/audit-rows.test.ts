@@ -297,6 +297,95 @@ describe("audit row content funnel", () => {
     });
   });
 
+  describe("unchanged processed request", () => {
+    test.each([
+      ["off", undefined],
+      ["on", SERVER_SECRET],
+    ])(
+      "with at-rest encryption %s, a processed request equal to the request is stored as the marker and read back as the request",
+      (_, secret) => {
+        setServerKey(secret);
+        const plaintext = {
+          request,
+          processedRequest: structuredClone(request),
+          response,
+        };
+
+        const values = encryptInteractionContent(
+          { ...plaintext },
+          null,
+        ) as Record<string, unknown>;
+
+        expect(
+          decryptInteractionRow({ processedRequest: values.processedRequest })
+            .processedRequest,
+        ).toEqual({ __sameAsRequest: true });
+        const read = readInteractionRow({ ...values });
+        expect(read.processedRequest).toEqual(request);
+        expect(read.request).toEqual(request);
+      },
+    );
+
+    test("a processed request that differs is stored as it is", () => {
+      setServerKey(SERVER_SECRET);
+      const processedRequest = { ...request, model: "claude-haiku-5" };
+
+      const values = encryptInteractionContent(
+        { request, processedRequest, response },
+        null,
+      ) as Record<string, unknown>;
+
+      expect(
+        decryptInteractionRow({ processedRequest: values.processedRequest })
+          .processedRequest,
+      ).toEqual(processedRequest);
+      expect(readInteractionRow({ ...values }).processedRequest).toEqual(
+        processedRequest,
+      );
+    });
+
+    test("a request that was never forwarded keeps NULL", () => {
+      setServerKey(SERVER_SECRET);
+
+      const values = encryptInteractionContent(
+        { request, processedRequest: null, response },
+        null,
+      ) as Record<string, unknown>;
+
+      expect(values.processedRequest).toBeNull();
+      expect(readInteractionRow({ ...values }).processedRequest).toBeNull();
+    });
+
+    test("an encrypted-chat row keeps its own copy: the browser reading it knows no marker", () => {
+      const values = encryptInteractionContent(
+        { request, processedRequest: structuredClone(request), response },
+        audit,
+      ) as Record<string, unknown>;
+
+      expect(
+        decryptEncryptedChatValue(values.processedRequest, {
+          ...audit,
+          context: "interactions.processed_request",
+        }),
+      ).toEqual(request);
+    });
+
+    test("raw SQL rows (snake_case) get the request back too", () => {
+      setServerKey(SERVER_SECRET);
+      const values = encryptInteractionContent(
+        { request, processedRequest: structuredClone(request) },
+        null,
+      ) as Record<string, unknown>;
+
+      const read = readInteractionRow({
+        request: values.request,
+        processed_request: values.processedRequest,
+      });
+
+      expect(read.processed_request).toEqual(request);
+    });
+  });
+
   describe("at-rest backfill inertness", () => {
     test("the sweep leaves encrypted-chat rows byte-identical", async () => {
       const [interaction] = await db

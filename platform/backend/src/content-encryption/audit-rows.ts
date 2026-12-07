@@ -13,6 +13,10 @@ import {
   encryptInteractionInsert,
   encryptMcpToolCallInsert,
 } from "./rows.ee";
+import {
+  restoreUnchangedProcessedRequest,
+  storeUnchangedProcessedRequestAsMarker,
+} from "./unchanged-processed-request";
 
 /**
  * The single funnel deciding which key an audit row's content is written
@@ -34,7 +38,12 @@ export function encryptInteractionContent<T extends object>(
   values: T,
   audit: EncryptedChatAuditContext | null,
 ): T {
-  if (!audit) return encryptInteractionInsert(values);
+  // Encrypted-chat rows are read in the browser, which knows no marker.
+  if (!audit) {
+    return encryptInteractionInsert(
+      storeUnchangedProcessedRequestAsMarker(values),
+    );
+  }
   return encryptUnderDek(values, INTERACTION_COLUMN_CONTEXTS, audit);
 }
 
@@ -61,7 +70,9 @@ export function encryptMcpToolCallContent<T extends object>(
  */
 export function readInteractionRow<T extends object>(row: T): T {
   const lockedTo = lockedConversationId(row);
-  if (lockedTo === null) return decryptInteractionRow(row);
+  if (lockedTo === null) {
+    return restoreUnchangedProcessedRequest(decryptInteractionRow(row));
+  }
   return applyLockedSentinel(row, INTERACTION_COLUMN_CONTEXTS, lockedTo);
 }
 
@@ -101,7 +112,7 @@ export function restoreWrittenInteractionContent<T extends object>(
     decryptUnderDek(row, INTERACTION_COLUMN_CONTEXTS, params.audit);
   else decryptInteractionRow(row);
   for (const key of restored) target[key] = plaintext[key];
-  return row;
+  return restoreUnchangedProcessedRequest(row);
 }
 
 /** Decrypt an MCP tool-call row written under a known audit context. */

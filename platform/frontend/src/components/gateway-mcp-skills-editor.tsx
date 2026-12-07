@@ -50,7 +50,9 @@ export function GatewayMcpSkillsEditor({
   environmentId: string | null;
 }) {
   const { data: candidates = [], isFetching } = useExternalMcpSkills({
-    environmentId: environmentId ?? undefined,
+    // Null is the Default environment, which the API names `default`;
+    // omitting it would list every environment's installations.
+    environmentId: environmentId ?? "default",
   });
 
   const items = new Map<string, SkillSelectionItem>();

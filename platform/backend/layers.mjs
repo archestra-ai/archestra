@@ -717,7 +717,6 @@ const layerTable = [
       "src/services/mcp-runtime-tier-settings.ts",
       "src/services/agent-runtime/title.ts",
       "src/services/agent-runtime/transcript-store.ts",
-      "src/services/agent-skill-assignment.ts",
       "src/services/agent-skill-resolution.ts",
       "src/services/agent-subagent-exclusions.ts",
       "src/services/agent-tool-exclusions.ts",

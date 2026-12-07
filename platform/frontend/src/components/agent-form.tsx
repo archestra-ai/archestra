@@ -3253,6 +3253,13 @@ export function AgentForm({
     // succeeded: the sets on screen are then defaults, not the gateway's.
     const savePublishedSkills = async (targetAgentId: string) => {
       if (!showSkills || !skillsLoaded || !targetAgentId) return;
+      // Sent only when edited: the field is optional precisely so a save of
+      // the other settings never reverts upstream picks another admin made
+      // after this form loaded.
+      const mcpSkillsChanged = hasUnsavedChanges(
+        savedMcpSkillKeys,
+        [...mcpSkillKeys].sort(),
+      );
       if (
         hasUnsavedChanges(
           [...(currentSkillAssignments?.skillIds ?? [])].sort(),
@@ -3260,14 +3267,16 @@ export function AgentForm({
         ) ||
         (currentSkillAssignments?.accessAllSkills ?? false) !==
           accessAllSkills ||
-        hasUnsavedChanges(savedMcpSkillKeys, [...mcpSkillKeys].sort())
+        mcpSkillsChanged
       ) {
         await syncSkills.mutateAsync({
           agentId: targetAgentId,
           assignments: {
             accessAllSkills,
             skillIds: assignedSkillIds,
-            mcpSkills: mcpSkillKeys.map(mcpSkillFromKey),
+            ...(mcpSkillsChanged
+              ? { mcpSkills: mcpSkillKeys.map(mcpSkillFromKey) }
+              : {}),
           },
         });
       }

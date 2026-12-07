@@ -29,7 +29,14 @@ const externalMcpSkillRoutes: FastifyPluginAsyncZod = async (fastify) => {
         description:
           "List Skills dynamically projected from the caller's accessible MCP server installations.",
         tags: ["Skills"],
-        querystring: z.object({ environmentId: UuidIdSchema.optional() }),
+        querystring: z.object({
+          environmentId: z
+            .union([UuidIdSchema, z.literal("default")])
+            .optional()
+            .describe(
+              "Restrict to installations in this environment. Use `default` for the Default environment; omit for every environment.",
+            ),
+        }),
         response: constructResponseSchema(
           z.array(ExternalMcpSkillListItemSchema),
         ),
@@ -46,7 +53,8 @@ const externalMcpSkillRoutes: FastifyPluginAsyncZod = async (fastify) => {
           userId: user.id,
           organizationId,
           isMcpServerAdmin,
-          environmentId: query.environmentId,
+          environmentId:
+            query.environmentId === "default" ? null : query.environmentId,
           includeUsage: true,
         }),
       );

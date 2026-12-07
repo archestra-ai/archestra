@@ -337,6 +337,10 @@ class AgentSkillAssignmentService {
    * does not carry — is `404`, identical whatever the reason. The caller's
    * authority over the installation is the lifecycle check that guards
    * reinstalling or re-authenticating it, with its own `403`s.
+   *
+   * NOTE: as for the gateway's own skills, this is a write-time check only.
+   * A publication outlives its publisher's authority over the installation;
+   * re-checking at serve time is the same known follow-up.
    */
   private async requireMcpSkillsPublishable(params: {
     agent: Agent;

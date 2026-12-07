@@ -49,7 +49,6 @@ describe("log archive", () => {
     afterDays: config.logArchive.afterDays,
     core: config.enterpriseFeatures.core,
     secret: config.contentEncryption.secret,
-    compress: config.contentEncryption.compress,
   };
 
   beforeEach(() => {
@@ -67,7 +66,6 @@ describe("log archive", () => {
     config.logArchive.afterDays = original.afterDays;
     config.enterpriseFeatures.core = original.core;
     config.contentEncryption.secret = original.secret;
-    config.contentEncryption.compress = original.compress;
     _resetContentKeys();
   });
 
@@ -815,7 +813,6 @@ describe("log archive", () => {
       makeInteraction,
     }) => {
       config.contentEncryption.secret = "a".repeat(64);
-      config.contentEncryption.compress = true;
       _resetContentKeys();
       const org = await makeOrganization();
       const agent = await makeAgent({ organizationId: org.id });

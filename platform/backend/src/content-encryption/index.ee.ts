@@ -62,8 +62,7 @@ export type ContentEncryptionContext =
  * when content encryption is disabled or the value is null/undefined.
  *
  * `compress` asks for a compressed `v2:` envelope. It takes effect only for
- * the log columns ({@link COMPRESSED_CONTEXTS}) and while
- * ARCHESTRA_CONTENT_ENCRYPTION_COMPRESS is on. Writers whose envelopes are
+ * the log columns ({@link COMPRESSED_CONTEXTS}). Writers whose envelopes are
  * read outside this app leave it off: the log archive's objects are decrypted
  * by BigQuery, which reads `v1:` only.
  */
@@ -82,10 +81,7 @@ export function encryptContentValue<T>(
     getCurrentKey(),
     context,
     {
-      compress:
-        options.compress === true &&
-        config.contentEncryption.compress &&
-        COMPRESSED_CONTEXTS.has(context),
+      compress: options.compress === true && COMPRESSED_CONTEXTS.has(context),
     },
   );
   return { __encrypted: envelope };

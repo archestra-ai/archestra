@@ -95,7 +95,6 @@ describe("content encryption", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     config.enterpriseFeatures.core = true;
-    config.contentEncryption.compress = false;
     setKeys(undefined, undefined);
   });
 
@@ -153,7 +152,6 @@ describe("content encryption", () => {
 
     test("a log column written with compress on is a smaller `v2:` envelope that reads back", () => {
       setKeys(SECRET_A);
-      config.contentEncryption.compress = true;
       const compressed = encryptContentValue(
         longRequest,
         "interactions.request",
@@ -173,24 +171,22 @@ describe("content encryption", () => {
 
     test.each([
       [
-        "the deployment flag is off",
+        "the writer does not ask for it, as the log archive",
         false,
         "interactions.request",
         longRequest,
       ],
       ["the column is not a log column", true, "messages.content", longRequest],
       ["compressing would not shrink it", true, "interactions.request", "x"],
-    ] as const)("stays `v1:` when %s", (_, flag, context, value) => {
+    ] as const)("stays `v1:` when %s", (_, compress, context, value) => {
       setKeys(SECRET_A);
-      config.contentEncryption.compress = flag;
-      const stored = encryptContentValue(value, context, { compress: true });
+      const stored = encryptContentValue(value, context, { compress });
       expect(versionOf(stored)).toBe("v1:");
       expect(decryptContentValue(stored, context)).toEqual(value);
     });
 
     test("a rotation finds `v2:` values under the previous key and they still read", () => {
       setKeys(SECRET_A);
-      config.contentEncryption.compress = true;
       const stored = encryptContentValue(longRequest, "interactions.response", {
         compress: true,
       });
@@ -205,7 +201,6 @@ describe("content encryption", () => {
 
     test("an envelope relabelled to the other version does not read", () => {
       setKeys(SECRET_A);
-      config.contentEncryption.compress = true;
       const v2 = encryptContentValue(longRequest, "interactions.request", {
         compress: true,
       }) as { __encrypted: string };
@@ -539,7 +534,6 @@ describe("content encryption", () => {
         .values({ request: longRequest, response, type: "anthropic:messages" })
         .returning({ id: schema.interactionsTable.id });
       setKeys(SECRET_A);
-      config.contentEncryption.compress = true;
       await dropTrgmIndex();
       await runContentEncryptionBackfill({});
 

@@ -84,9 +84,6 @@ archestra:
     # Settings -> LLM, so the database stops paying for prompts nobody opens.
     # Nothing moves until a provider is picked there.
     ARCHESTRA_LOG_ARCHIVE_AFTER_DAYS: "35"
-    # Compress log content before encrypting it (undocumented, dogfooded here
-    # first). The log archive still writes uncompressed envelopes for BigQuery.
-    ARCHESTRA_CONTENT_ENCRYPTION_COMPRESS: "true"
     ARCHESTRA_API_BASE_URL: "https://frontend.archestra.dev,https://backend.archestra.dev"
     # Dedicated origin for MCP App sandboxes so browser device permissions
     # (camera/mic/geolocation/clipboard) can be delegated to app iframes. Each

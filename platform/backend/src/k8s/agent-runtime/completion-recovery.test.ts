@@ -659,6 +659,94 @@ test.for(["Finished", "SandboxExpired"])(
   },
 );
 
+const POD_SUCCEEDED_SANDBOX = {
+  status: {
+    conditions: [
+      {
+        type: "Finished",
+        status: "True",
+        reason: "PodSucceeded",
+        message: "Pod completed successfully",
+      },
+    ],
+  },
+};
+
+test("a pod that exited cleanly under a turn and is gone is an interrupted turn, not a failed pod", async ({
+  run,
+}) => {
+  server.use(
+    http.get(sandboxUrl, () => HttpResponse.json(POD_SUCCEEDED_SANDBOX)),
+    http.get(podsUrl, () => HttpResponse.json({ items: [] })),
+  );
+  const exec = completeExec();
+  const completion = await manager.waitForCompletion({
+    session: run,
+    pollIntervalMs: 1,
+  });
+  expect(completion.outcome).toBe("failed");
+  expect(completion.failure).toEqual({
+    code: "turn.interrupted",
+    retriable: true,
+  });
+  expect(completion.reason).toContain(
+    "The run's pod stopped before the turn finished.",
+  );
+  expect(completion.reason).toContain("Spot VM preemption");
+  expect(completion.reason).not.toContain("Pod completed successfully");
+  expect(exec).not.toHaveBeenCalled();
+});
+
+test("a pod the kubelet stopped for a node shutdown is reported as evicted", async ({
+  run,
+}) => {
+  server.use(
+    http.get(sandboxUrl, () => HttpResponse.json(POD_SUCCEEDED_SANDBOX)),
+    http.get(podsUrl, () =>
+      HttpResponse.json({
+        items: [
+          {
+            metadata: { name: "worker" },
+            status: {
+              phase: "Succeeded",
+              reason: "Terminated",
+              message:
+                "Pod was terminated in response to imminent node shutdown.",
+              conditions: [
+                {
+                  type: "DisruptionTarget",
+                  status: "True",
+                  reason: "TerminationByKubelet",
+                  message:
+                    "Pod was terminated in response to imminent node shutdown.",
+                },
+              ],
+              containerStatuses: [
+                {
+                  name: "agent-runtime",
+                  state: { terminated: { exitCode: 0, reason: "Completed" } },
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    ),
+  );
+  const exec = completeExec();
+  const completion = await manager.waitForCompletion({
+    session: run,
+    pollIntervalMs: 1,
+  });
+  expect(completion.outcome).toBe("failed");
+  expect(completion.failure).toEqual({ code: "pod.evicted", retriable: true });
+  expect(completion.reason).toContain("test/worker");
+  expect(completion.reason).toContain("TerminationByKubelet");
+  expect(completion.reason).toContain("imminent node shutdown");
+  expect(completion.reason).not.toContain("Pod completed successfully");
+  expect(exec).not.toHaveBeenCalled();
+});
+
 test.for([
   {
     name: "container memory termination",

@@ -27,7 +27,7 @@ def one_line_dependabot():
     world supports, as its only release line, whatever lines the real file has
     right now (two between a stable cut and its X.Y.0)."""
     github = Path(__file__).resolve().parents[1]
-    [line] = json.loads((github / "backport-targets.json").read_text())["branches"]
+    line = json.loads((github / "backport-targets.json").read_text())["branches"][0]
     text = set_release_line.move((github / "dependabot.yml").read_text(), line)[0]
     return set_release_line.move(text, "release/1.4")[0]
 

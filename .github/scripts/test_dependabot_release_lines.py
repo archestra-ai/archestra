@@ -18,7 +18,7 @@ MAIN_ONLY = {("cargo", "ai-labs")}
 def one_line_dependabot():
     """dependabot.yml as it is outside a stable cut: the supported line's entries
     only. Between a cut and its X.Y.0 the real file also has the new line's."""
-    [line] = json.loads((ROOT / ".github/backport-targets.json").read_text())["branches"]
+    line = json.loads((ROOT / ".github/backport-targets.json").read_text())["branches"][0]
     module = load(ROOT / ".github/scripts/set-release-line.py")
     return module.move((ROOT / ".github/dependabot.yml").read_text(), line)[0]
 
@@ -67,7 +67,7 @@ class DependabotReleaseLineTest(unittest.TestCase):
     def test_a_cut_line_gets_its_own_entries_and_then_replaces_the_old_ones(self):
         module = load(ROOT / ".github/scripts/set-release-line.py")
         text = one_line_dependabot()
-        [line] = json.loads((ROOT / ".github/backport-targets.json").read_text())["branches"]
+        line = json.loads((ROOT / ".github/backport-targets.json").read_text())["branches"][0]
         added = module.add_line(text, line, "release/9.8")
         before, after = parse(text), parse(added)
         old = [entry for entry in before if entry["target"] == line]

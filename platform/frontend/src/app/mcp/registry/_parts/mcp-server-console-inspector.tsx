@@ -58,6 +58,10 @@ export function useInspector(serverId: string | null, isActive: boolean) {
   const [toolSearch, setToolSearch] = useState("");
   const [requestLog, setRequestLog] = useState<RequestLogEntry[]>([]);
   const logIdRef = useRef(0);
+  // The requests of the connection on screen. Switching connections or leaving
+  // the tab aborts them: a wake can keep a request open for a minute or more,
+  // and its late answer must not land on another connection.
+  const requestsRef = useRef(new AbortController());
 
   const addLogEntry = useCallback(
     (
@@ -82,6 +86,7 @@ export function useInspector(serverId: string | null, isActive: boolean) {
 
   const loadTools = useCallback(async () => {
     if (!serverId) return;
+    const { signal } = requestsRef.current;
     setIsLoading(true);
     setLoadError(null);
     const body = { method: "tools/list" as const };
@@ -90,7 +95,9 @@ export function useInspector(serverId: string | null, isActive: boolean) {
       const { data, error } = await archestraApiSdk.inspectMcpServer({
         path: { id: serverId },
         body,
+        signal,
       });
+      if (signal.aborted) return;
       const durationMs = Math.round(performance.now() - start);
       if (error) {
         const msg =
@@ -113,17 +120,22 @@ export function useInspector(serverId: string | null, isActive: boolean) {
         );
       }
     } catch {
+      if (signal.aborted) return;
       const durationMs = Math.round(performance.now() - start);
       addLogEntry(body, null, "Failed to connect to MCP server", durationMs);
       setLoadError("Failed to connect to MCP server");
       setConnected(false);
     } finally {
-      setIsLoading(false);
+      if (!signal.aborted) setIsLoading(false);
     }
   }, [serverId, addLogEntry]);
 
   useEffect(() => {
     if (isActive && serverId) {
+      requestsRef.current = new AbortController();
+      setIsLoading(false);
+      setIsCallingTool(false);
+      setLoadError(null);
       setTools([]);
       setSelectedTool(null);
       setParamValues({});
@@ -133,6 +145,8 @@ export function useInspector(serverId: string | null, isActive: boolean) {
       logIdRef.current = 0;
       loadTools();
     }
+    const requests = requestsRef.current;
+    return () => requests.abort();
   }, [isActive, serverId, loadTools]);
 
   const selectTool = useCallback((tool: McpTool) => {
@@ -159,11 +173,14 @@ export function useInspector(serverId: string | null, isActive: boolean) {
       toolArguments: args,
     };
     const start = performance.now();
+    const { signal } = requestsRef.current;
     try {
       const { data, error } = await archestraApiSdk.inspectMcpServer({
         path: { id: serverId },
         body,
+        signal,
       });
+      if (signal.aborted) return;
       const durationMs = Math.round(performance.now() - start);
       if (error) {
         const msg =
@@ -174,6 +191,7 @@ export function useInspector(serverId: string | null, isActive: boolean) {
       }
       addLogEntry(body, data, undefined, durationMs);
     } catch (err) {
+      if (signal.aborted) return;
       const durationMs = Math.round(performance.now() - start);
       toast.error("Tool call failed");
       addLogEntry(
@@ -183,7 +201,7 @@ export function useInspector(serverId: string | null, isActive: boolean) {
         durationMs,
       );
     } finally {
-      setIsCallingTool(false);
+      if (!signal.aborted) setIsCallingTool(false);
     }
   }, [selectedTool, paramValues, serverId, addLogEntry]);
 
@@ -214,12 +232,24 @@ export function useInspector(serverId: string | null, isActive: boolean) {
   };
 }
 
-export function InspectorStatus({ inspector }: { inspector: Inspector }) {
+export function InspectorStatus({
+  inspector,
+  waking = false,
+}: {
+  inspector: Inspector;
+  /** The server is asleep, so the first request is waking it. */
+  waking?: boolean;
+}) {
   const last = inspector.requestLog[0];
   return (
     <>
       <StatusItem>
-        {inspector.isLoading ? (
+        {inspector.isLoading && waking ? (
+          <>
+            <Pulse tone="warn" />
+            <span>Waking server</span>
+          </>
+        ) : inspector.isLoading ? (
           <>
             <Pulse tone="warn" />
             <span>Connecting</span>
@@ -272,7 +302,14 @@ export function InspectorStatus({ inspector }: { inspector: Inspector }) {
   );
 }
 
-export function InspectorBody({ inspector }: { inspector: Inspector }) {
+export function InspectorBody({
+  inspector,
+  waking = false,
+}: {
+  inspector: Inspector;
+  /** The server is asleep, so the first request is waking it. */
+  waking?: boolean;
+}) {
   const fieldIdPrefix = useId();
   const [logRatio, setLogRatio] = useState(0.34);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -317,6 +354,15 @@ export function InspectorBody({ inspector }: { inspector: Inspector }) {
     [logRatio],
   );
 
+  if (inspector.isLoading && inspector.tools.length === 0 && waking) {
+    return (
+      <ConsoleState
+        tone="loading"
+        title="Waking the server"
+        detail="It scaled down while idle. The Inspector connects on its own once the pod is running."
+      />
+    );
+  }
   if (inspector.isLoading && inspector.tools.length === 0) {
     return (
       <ConsoleState

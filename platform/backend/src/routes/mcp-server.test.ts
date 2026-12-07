@@ -100,7 +100,9 @@ vi.mock("@/k8s/mcp-server-runtime", () => ({
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
   McpServerWakeError: class McpServerWakeError extends Error {},
+  McpServerWakePendingError: class McpServerWakePendingError extends Error {},
   // SPDX-SnippetEnd
+  McpServerDeploymentFailedError: class McpServerDeploymentFailedError extends Error {},
 }));
 
 const hasPermissionMock = vi.mocked(hasPermission);
@@ -3873,6 +3875,70 @@ describe("mcp server inspect route", () => {
         type: "api_conflict_error",
       },
     });
+  });
+
+  test("wakes a local server through the inspection, named and cancellable", async ({
+    makeInternalMcpCatalog,
+    makeMcpServer,
+  }) => {
+    const catalog = await makeInternalMcpCatalog({
+      organizationId,
+      serverType: "local",
+    });
+    const mcpServer = await makeMcpServer({
+      name: "orbit-tracker",
+      ownerId: user.id,
+      catalogId: catalog.id,
+    });
+    inspectServerMock.mockResolvedValueOnce({ tools: [] });
+
+    const response = await app.inject({
+      method: "POST",
+      url: `/api/mcp_server/${mcpServer.id}/inspect`,
+      payload: { method: "tools/list" },
+    });
+
+    expect(response.statusCode).toBe(200);
+    const [call] = inspectServerMock.mock.calls[0];
+    expect(call).toMatchObject({
+      mcpServerId: mcpServer.id,
+      mcpServerName: "orbit-tracker",
+    });
+    expect(call.abortSignal).toBeInstanceOf(AbortSignal);
+    expect(call.abortSignal.aborted).toBe(false);
+  });
+
+  test("returns 409 in the Shell tab's wording when the server cannot wake", async ({
+    makeInternalMcpCatalog,
+    makeMcpServer,
+  }) => {
+    const { McpServerDeploymentFailedError } =
+      await import("@/k8s/mcp-server-runtime");
+    const catalog = await makeInternalMcpCatalog({
+      organizationId,
+      serverType: "local",
+    });
+    const mcpServer = await makeMcpServer({
+      name: "orbit-tracker",
+      ownerId: user.id,
+      catalogId: catalog.id,
+    });
+    inspectServerMock.mockRejectedValueOnce(
+      new McpServerDeploymentFailedError(
+        "Deployment orbit failed: ImagePullBackOff",
+      ),
+    );
+
+    const response = await app.inject({
+      method: "POST",
+      url: `/api/mcp_server/${mcpServer.id}/inspect`,
+      payload: { method: "tools/list" },
+    });
+
+    expect(response.statusCode).toBe(409);
+    expect(response.json().error.message).toBe(
+      "orbit-tracker cannot start until its image or configuration is fixed. ImagePullBackOff",
+    );
   });
 
   test("returns 409 when the MCP server times out during inspection", async ({

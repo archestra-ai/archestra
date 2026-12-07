@@ -26,8 +26,10 @@ import {
 } from "@/enterprise-tier";
 // SPDX-SnippetEnd
 import {
+  McpServerDeploymentFailedError,
   McpServerHardResetHeldElsewhereError,
   McpServerRuntimeManager,
+  McpServerWakeError,
 } from "@/k8s/mcp-server-runtime";
 import { writeHardResetStatuses } from "@/k8s/mcp-server-runtime/hard-reset-status";
 import logger from "@/logging";
@@ -81,6 +83,12 @@ import {
   syncDeviceAfterDesktopInstallChange,
   uninstallMcpServer,
 } from "@/services/mcp-server-uninstall";
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE wake wording
+import { describeConsoleWakeFailure } from "@/services/mcp-server-wake.ee";
+// SPDX-SnippetEnd
 import { mintCatalogToolNames } from "@/services/mcp-tool-names";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { refreshMcpSkillMetadata } from "@/skills/mcp-external";
@@ -2173,111 +2181,168 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         response: constructResponseSchema(z.record(z.string(), z.unknown())),
       },
     },
-    async ({ params: { id }, body, user, organizationId }, reply) => {
-      const mcpServer = await findAccessibleMcpServer({
-        mcpServerId: id,
-        userId: user.id,
+    async (request, reply) => {
+      const {
+        params: { id },
+        body,
+        user,
         organizationId,
-      });
-      if (!mcpServer) {
-        throw new ApiError(404, "MCP server not found");
-      }
-
-      // Inspecting sends real requests upstream signed with this install's
-      // stored credential, so it is gated on being able to *use* that
-      // credential, not merely to see the install. The listing deliberately
-      // shows an installation admin every connection in the organization,
-      // other members' personal ones included — without this, picking one of
-      // those in the Inspector authenticated as its owner.
-      if (!(await McpServerModel.userCanUseCredential(user.id, mcpServer.id))) {
-        throw new ApiError(
-          403,
-          "This connection belongs to another user. You can only inspect your own connections, or ones shared with you.",
-        );
-      }
-
-      const catalogItem = mcpServer.catalogId
-        ? await InternalMcpCatalogModel.findById(mcpServer.catalogId)
-        : null;
-      if (!catalogItem) {
-        throw new ApiError(400, "No catalog item found for this MCP server");
-      }
-
-      let secrets: Record<string, unknown> = {};
-      if (mcpServer.secretId) {
-        const secretRecord = await secretManager().getSecret(
-          mcpServer.secretId,
-        );
-        if (secretRecord) {
-          secrets = secretRecord.secret;
-        }
-      }
-
-      // The inspector talks to the same upstream as the MCP Gateway, so it has
-      // to present the same credential. Without this it connected with only the
-      // install's static secrets — for an enterprise-managed catalog that means
-      // no auth header at all, and none of the configured injection mode.
-      const enterpriseTransportCredential = buildDiscoveryTransportCredential({
-        enterpriseManagedConfig: catalogItem.enterpriseManagedConfig,
-        accessToken: catalogItem.enterpriseManagedConfig
-          ? await getInstallDiscoveryAccessToken({
-              catalogItem,
-              userId: user.id,
-            })
-          : undefined,
-      });
-      if (
-        catalogItem.enterpriseManagedConfig &&
-        !enterpriseTransportCredential
-      ) {
-        const identityProvider = catalogItem.enterpriseManagedConfig
-          .identityProviderId
-          ? await findExternalIdentityProviderById(
-              catalogItem.enterpriseManagedConfig.identityProviderId,
-            )
-          : null;
-        throw new ApiError(
-          401,
-          identityProvider
-            ? `Connect ${identityProvider.providerId} before inspecting this MCP server.`
-            : "Sign in with SSO to link your identity provider before inspecting this MCP server.",
-        );
-      }
-
+      } = request;
+      // A hibernated server is woken first, which can take a minute; stop
+      // waiting for it once the person has left the Inspector. Listening from
+      // the start covers a disconnect during the lookups below too.
+      const requestGone = new AbortController();
+      const onClose = () => {
+        if (!reply.raw.writableFinished) requestGone.abort();
+      };
+      reply.raw.on("close", onClose);
+      if (reply.raw.destroyed) requestGone.abort();
       try {
-        const result = await mcpClient.inspectServer({
-          caller: { kind: "caller", userId: user.id, organizationId },
-          catalogItem,
-          mcpServerId: mcpServer.id,
-          secrets,
-          method: body.method,
-          toolName: body.toolName,
-          toolArguments: body.toolArguments,
-          enterpriseTransportCredential,
-        });
+        return await inspectMcpServer();
+      } finally {
+        reply.raw.off("close", onClose);
+      }
 
-        return reply.send(result as Record<string, unknown>);
-      } catch (error) {
-        if (error instanceof ApiError) throw error;
-        if (
-          error instanceof McpServerNotReadyError ||
-          error instanceof McpServerConnectionTimeoutError
-        ) {
-          logger.warn(
-            { err: error, mcpServerId: mcpServer.id, statusCode: 409 },
-            `MCP server ${mcpServer.name} is not ready for inspection`,
-          );
-          throw new ApiError(409, error.message);
+      async function inspectMcpServer() {
+        const mcpServer = await findAccessibleMcpServer({
+          mcpServerId: id,
+          userId: user.id,
+          organizationId,
+        });
+        if (!mcpServer) {
+          throw new ApiError(404, "MCP server not found");
         }
 
-        logger.error(
-          { err: error },
-          `Failed to inspect MCP server ${mcpServer.name}`,
+        // Inspecting sends real requests upstream signed with this install's
+        // stored credential, so it is gated on being able to *use* that
+        // credential, not merely to see the install. The listing deliberately
+        // shows an installation admin every connection in the organization,
+        // other members' personal ones included — without this, picking one of
+        // those in the Inspector authenticated as its owner.
+        if (
+          !(await McpServerModel.userCanUseCredential(user.id, mcpServer.id))
+        ) {
+          throw new ApiError(
+            403,
+            "This connection belongs to another user. You can only inspect your own connections, or ones shared with you.",
+          );
+        }
+
+        const catalogItem = mcpServer.catalogId
+          ? await InternalMcpCatalogModel.findById(mcpServer.catalogId)
+          : null;
+        if (!catalogItem) {
+          throw new ApiError(400, "No catalog item found for this MCP server");
+        }
+
+        let secrets: Record<string, unknown> = {};
+        if (mcpServer.secretId) {
+          const secretRecord = await secretManager().getSecret(
+            mcpServer.secretId,
+          );
+          if (secretRecord) {
+            secrets = secretRecord.secret;
+          }
+        }
+
+        // The inspector talks to the same upstream as the MCP Gateway, so it has
+        // to present the same credential. Without this it connected with only the
+        // install's static secrets — for an enterprise-managed catalog that means
+        // no auth header at all, and none of the configured injection mode.
+        const enterpriseTransportCredential = buildDiscoveryTransportCredential(
+          {
+            enterpriseManagedConfig: catalogItem.enterpriseManagedConfig,
+            accessToken: catalogItem.enterpriseManagedConfig
+              ? await getInstallDiscoveryAccessToken({
+                  catalogItem,
+                  userId: user.id,
+                })
+              : undefined,
+          },
         );
-        throw new ApiError(
-          502,
-          `Failed to inspect MCP server: ${error instanceof Error ? error.message : "Unknown error"}`,
-        );
+        if (
+          catalogItem.enterpriseManagedConfig &&
+          !enterpriseTransportCredential
+        ) {
+          const identityProvider = catalogItem.enterpriseManagedConfig
+            .identityProviderId
+            ? await findExternalIdentityProviderById(
+                catalogItem.enterpriseManagedConfig.identityProviderId,
+              )
+            : null;
+          throw new ApiError(
+            401,
+            identityProvider
+              ? `Connect ${identityProvider.providerId} before inspecting this MCP server.`
+              : "Sign in with SSO to link your identity provider before inspecting this MCP server.",
+          );
+        }
+
+        if (requestGone.signal.aborted) {
+          throw new ApiError(409, "The inspection was cancelled.");
+        }
+        try {
+          const result = await mcpClient.inspectServer({
+            caller: { kind: "caller", userId: user.id, organizationId },
+            catalogItem,
+            mcpServerId: mcpServer.id,
+            mcpServerName: mcpServer.name,
+            secrets,
+            method: body.method,
+            toolName: body.toolName,
+            toolArguments: body.toolArguments,
+            enterpriseTransportCredential,
+            abortSignal: requestGone.signal,
+          });
+
+          return reply.send(result as Record<string, unknown>);
+        } catch (error) {
+          if (error instanceof ApiError) throw error;
+          // SPDX-SnippetBegin
+          // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+          // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+          if (requestGone.signal.aborted) {
+            logger.info(
+              { mcpServerId: mcpServer.id },
+              "Inspection left before its MCP server woke",
+            );
+            throw new ApiError(409, "The inspection was cancelled.");
+          }
+          if (
+            error instanceof McpServerWakeError ||
+            error instanceof McpServerDeploymentFailedError
+          ) {
+            const { message } = describeConsoleWakeFailure(
+              error,
+              mcpServer.name,
+            );
+            logger.warn(
+              { err: error, mcpServerId: mcpServer.id, statusCode: 409 },
+              `Could not wake MCP server ${mcpServer.name} for inspection`,
+            );
+            throw new ApiError(409, message);
+          }
+          // SPDX-SnippetEnd
+          if (
+            error instanceof McpServerNotReadyError ||
+            error instanceof McpServerConnectionTimeoutError
+          ) {
+            logger.warn(
+              { err: error, mcpServerId: mcpServer.id, statusCode: 409 },
+              `MCP server ${mcpServer.name} is not ready for inspection`,
+            );
+            throw new ApiError(409, error.message);
+          }
+
+          logger.error(
+            { err: error },
+            `Failed to inspect MCP server ${mcpServer.name}`,
+          );
+          throw new ApiError(
+            502,
+            `Failed to inspect MCP server: ${error instanceof Error ? error.message : "Unknown error"}`,
+          );
+        }
       }
     },
   );

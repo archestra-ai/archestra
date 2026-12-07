@@ -111,7 +111,10 @@ function setupEmbeddingConfig() {
 
 function setupSingleQueryExpansion() {
   mockExpandQuery.mockImplementation(({ queryText }: { queryText: string }) =>
-    Promise.resolve([{ queryText, weight: 1.0, type: "semantic" }]),
+    Promise.resolve({
+      queries: [{ queryText, weight: 1.0, type: "semantic" }],
+      wantsLatest: false,
+    }),
   );
 }
 
@@ -773,9 +776,60 @@ describe("QueryService", () => {
       chunks: expect.any(Array),
       organizationId: org.id,
       connectorId: connector.id,
+      orderByRecency: false,
     });
     expect(results[0].content).toBe("Second result");
     expect(results[1].content).toBe("First result");
+
+    vectorSearchSpy.mockRestore();
+    fullTextSearchSpy.mockRestore();
+  });
+
+  test("asks the reranker to order by recency when expansion flags a latest-item query", async ({
+    makeOrganization,
+    makeKnowledgeBase,
+    makeKnowledgeBaseConnector,
+  }) => {
+    const org = await makeOrganization();
+    const kb = await makeKnowledgeBase(org.id);
+    const connector = await makeKnowledgeBaseConnector(kb.id, org.id);
+    setupEmbeddingConfig();
+    mockExpandQuery.mockResolvedValueOnce({
+      queries: [
+        { queryText: "our last daily meeting", weight: 1, type: "semantic" },
+      ],
+      wantsLatest: true,
+    });
+    const chunk: VectorSearchResult = {
+      id: "r-1",
+      content: "Daily meeting notes",
+      chunkIndex: 0,
+      parentIndex: null,
+      documentId: "doc-1",
+      title: "Daily meeting 2026-12-07",
+      sourceUrl: null,
+      metadata: null,
+      connectorType: null,
+      score: 0.9,
+    };
+    const vectorSearchSpy = vi
+      .spyOn(KbChunkModel, "vectorSearch")
+      .mockResolvedValueOnce([chunk]);
+    const fullTextSearchSpy = vi
+      .spyOn(KbChunkModel, "fullTextSearch")
+      .mockResolvedValueOnce([chunk]);
+    embeddingQueue.push(makeFakeEmbedding(1));
+
+    await queryService.query({
+      connectorIds: [connector.id],
+      organizationId: org.id,
+      queryText: "our last daily meeting",
+      userAcl: ["org:*"],
+    });
+
+    expect(mockRerank).toHaveBeenCalledWith(
+      expect.objectContaining({ orderByRecency: true }),
+    );
 
     vectorSearchSpy.mockRestore();
     fullTextSearchSpy.mockRestore();
@@ -816,11 +870,14 @@ describe("QueryService", () => {
     setupEmbeddingConfig();
 
     // Return multiple expanded queries
-    mockExpandQuery.mockResolvedValueOnce([
-      { queryText: "original query", weight: 0.5, type: "semantic" },
-      { queryText: "rephrased query", weight: 1.3, type: "semantic" },
-      { queryText: "keyword search", weight: 1.0, type: "keyword" },
-    ]);
+    mockExpandQuery.mockResolvedValueOnce({
+      queries: [
+        { queryText: "original query", weight: 0.5, type: "semantic" },
+        { queryText: "rephrased query", weight: 1.3, type: "semantic" },
+        { queryText: "keyword search", weight: 1.0, type: "keyword" },
+      ],
+      wantsLatest: false,
+    });
 
     const chunkA: VectorSearchResult = {
       id: "chunk-a",

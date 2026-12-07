@@ -135,12 +135,13 @@ export class QueryService {
 
     // Resolved once and passed down: the keyword search needs the languages as
     // bound parameters to keep its tsquery index-eligible (see fullTextSearch).
-    const [expandedQueries, searchLanguages] = await Promise.all([
-      expandQuery({ queryText, organizationId, connectorId }),
-      hybridEnabled
-        ? this.retrievalBackend.getTextSearchLanguages(connectorIds)
-        : Promise.resolve([]),
-    ]);
+    const [{ queries: expandedQueries, wantsLatest }, searchLanguages] =
+      await Promise.all([
+        expandQuery({ queryText, organizationId, connectorId }),
+        hybridEnabled
+          ? this.retrievalBackend.getTextSearchLanguages(connectorIds)
+          : Promise.resolve([]),
+      ]);
 
     const bm25 = hybridEnabled
       ? await this.resolveBm25(organizationId, searchLanguages, connectorIds)
@@ -245,6 +246,7 @@ export class QueryService {
       chunks: topResults,
       organizationId,
       connectorId,
+      orderByRecency: wantsLatest,
     });
     topResults = topResults.slice(0, limit);
 

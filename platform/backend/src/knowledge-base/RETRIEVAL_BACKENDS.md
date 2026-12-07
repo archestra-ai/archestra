@@ -79,7 +79,11 @@ Media chunks are never stitched into text passages.
 ### Ranking and Timeouts
 
 Search methods return rows in rank order. Verification preserves that order and
-the backend score. Vector and keyword lanes run independently. A backend timeout
+the backend score.
+
+Date-aware ordering for queries that ask for the latest item ("our last daily
+meeting") runs in the query pipeline, after reranking, on the title and
+document metadata reloaded from PostgreSQL. Backends implement nothing for it. Vector and keyword lanes run independently. A backend timeout
 must be recognized by `isSearchTimeout`; the query service drops that lane and
 uses the other one. Other errors fail the query.
 

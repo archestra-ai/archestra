@@ -83,7 +83,7 @@ describe("expandQuery", () => {
   it("returns single query when no reranker config", async () => {
     mockResolveRerankerConfig.mockResolvedValue(null);
 
-    const result = await expandQuery({
+    const { queries: result } = await expandQuery({
       queryText: "test query",
       organizationId: "org-1",
     });
@@ -104,7 +104,7 @@ describe("expandQuery", () => {
       provider: "azure",
     });
 
-    const result = await expandQuery({
+    const { queries: result } = await expandQuery({
       queryText: "test query",
       organizationId: "org-1",
     });
@@ -122,7 +122,7 @@ describe("expandQuery", () => {
       keyword: "keyword one\nkeyword two\nkeyword three",
     });
 
-    const result = await expandQuery({
+    const { queries: result } = await expandQuery({
       queryText: "test query",
       organizationId: "org-1",
     });
@@ -165,7 +165,7 @@ describe("expandQuery", () => {
       keyword: "unique keyword\ntest query",
     });
 
-    const result = await expandQuery({
+    const { queries: result } = await expandQuery({
       queryText: "test query",
       organizationId: "org-1",
     });
@@ -191,7 +191,7 @@ describe("expandQuery", () => {
       keyword: "keyword one\nkeyword two",
     });
 
-    const result = await expandQuery({
+    const { queries: result } = await expandQuery({
       queryText: "test query",
       organizationId: "org-1",
     });
@@ -212,7 +212,7 @@ describe("expandQuery", () => {
       keyword: { fail: true },
     });
 
-    const result = await expandQuery({
+    const { queries: result } = await expandQuery({
       queryText: "test query",
       organizationId: "org-1",
     });
@@ -231,7 +231,7 @@ describe("expandQuery", () => {
       keyword: "kw1\nkw2\nkw3\nkw4\nkw5",
     });
 
-    const result = await expandQuery({
+    const { queries: result } = await expandQuery({
       queryText: "test query",
       organizationId: "org-1",
     });
@@ -248,7 +248,7 @@ describe("expandQuery", () => {
       keyword: "keyword one",
     });
 
-    const result = await expandQuery({
+    const { queries: result } = await expandQuery({
       queryText: "test query",
       organizationId: "org-1",
     });
@@ -267,7 +267,7 @@ describe("expandQuery", () => {
       keyword: "kw1\n\n  \nkw2\n",
     });
 
-    const result = await expandQuery({
+    const { queries: result } = await expandQuery({
       queryText: "test query",
       organizationId: "org-1",
     });
@@ -337,7 +337,7 @@ describe("expandQuery", () => {
         "standup notes 2026-12\nstandup notes December 2026\nstandup 2026-12-07\nstandup 2026-12-06",
       );
 
-      const result = await expandQuery({
+      const { queries: result } = await expandQuery({
         queryText: "notes from our latest standup",
         organizationId: "org-1",
       });
@@ -354,6 +354,48 @@ describe("expandQuery", () => {
         "standup notes December 2026",
         "standup 2026-12-07",
       ]);
+    });
+  });
+
+  describe("latest-item intent", () => {
+    it("flags the query and keeps the marker out of the keyword queries", async () => {
+      mockResolveRerankerConfig.mockResolvedValue(MOCK_RERANKER_CONFIG);
+      // Models decorate lines, and the marker must not take a keyword slot
+      // even when it comes first and there are three keyword lines after it.
+      serveExpansion({
+        semantic: "last daily meeting",
+        keyword:
+          "**LATEST**\ndaily meeting\ndaily meeting 2026-12\ndaily meeting December 2026",
+      });
+
+      const { queries, wantsLatest } = await expandQuery({
+        queryText: "what was our last daily meeting about",
+        organizationId: "org-1",
+      });
+
+      expect(wantsLatest).toBe(true);
+      expect(
+        queries.filter((q) => q.type === "keyword").map((q) => q.queryText),
+      ).toEqual([
+        "daily meeting",
+        "daily meeting 2026-12",
+        "daily meeting December 2026",
+      ]);
+    });
+
+    it("is not flagged when the model adds no marker", async () => {
+      mockResolveRerankerConfig.mockResolvedValue(MOCK_RERANKER_CONFIG);
+      serveExpansion({
+        semantic: "last resort database restore",
+        keyword: "database restore\nlast resort recovery",
+      });
+
+      const { wantsLatest } = await expandQuery({
+        queryText: "the last resort for restoring the database",
+        organizationId: "org-1",
+      });
+
+      expect(wantsLatest).toBe(false);
     });
   });
 

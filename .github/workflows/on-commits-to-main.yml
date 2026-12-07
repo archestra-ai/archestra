@@ -91,8 +91,19 @@ jobs:
               --jq .workflow_run_id
           )
           echo "Infra deploy run: https://github.com/archestra-ai/infra/actions/runs/$run_id"
-          gh run watch "$run_id" --repo archestra-ai/infra --interval 30 >/dev/null || true
-          conclusion=$(gh run view "$run_id" --repo archestra-ai/infra --json conclusion --jq .conclusion)
+          # Poll the run itself: a just-dispatched run waiting for its
+          # concurrency slot can 404 on the jobs endpoint `gh run watch`
+          # reads. A failed read is retried; the job timeout bounds the wait.
+          while :; do
+            sleep 30
+            if ! state=$(gh api "repos/archestra-ai/infra/actions/runs/$run_id" \
+              --jq '"\(.status) \(.conclusion // "")"' 2>&1); then
+              echo "::warning::Could not read run $run_id, retrying: $state"
+              continue
+            fi
+            read -r status conclusion <<<"$state"
+            [[ "$status" == completed ]] && break
+          done
           case "$conclusion" in
             success) ;;
             cancelled)

@@ -313,7 +313,7 @@ describe("expandQuery", () => {
       expect(captured.system).toContain("The current date is 2027-01-01.");
       expect(captured.user).toContain("(2027-01-01)");
       expect(captured.user).toContain('"standup notes 2027-01"');
-      expect(captured.user).toContain('"standup notes 2026-12"');
+      expect(captured.user).toContain('"standup notes January 2027"');
       expect(captured.user).toContain('"incident report 2026-12-31"');
       expect(captured.user).not.toMatch(/\{[a-z_]+\}/);
       expect(captured.user).toContain("notes from our latest standup");
@@ -334,7 +334,7 @@ describe("expandQuery", () => {
     it("keeps the undated query when the model returns only dated keywords", async () => {
       mockResolveRerankerConfig.mockResolvedValue(MOCK_RERANKER_CONFIG);
       captureKeywordPrompt(
-        "standup notes 2026-12\nstandup notes 2026-11\nstandup 2026-12-07\nstandup 2026-12-06",
+        "standup notes 2026-12\nstandup notes December 2026\nstandup 2026-12-07\nstandup 2026-12-06",
       );
 
       const result = await expandQuery({
@@ -351,7 +351,7 @@ describe("expandQuery", () => {
         result.filter((q) => q.type === "keyword").map((q) => q.queryText),
       ).toEqual([
         "standup notes 2026-12",
-        "standup notes 2026-11",
+        "standup notes December 2026",
         "standup 2026-12-07",
       ]);
     });

@@ -258,14 +258,16 @@ function fillPromptDates(template: string, now: Date): string {
   const isoDay = (date: Date) => date.toISOString().slice(0, 10);
   const yesterday = new Date(now);
   yesterday.setUTCDate(now.getUTCDate() - 1);
-  const lastMonth = new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1),
-  );
+  const monthName = now.toLocaleString("en-US", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
   return template
     .replaceAll("{current_date}", isoDay(now))
     .replaceAll("{yesterday}", isoDay(yesterday))
     .replaceAll("{this_month}", isoDay(now).slice(0, 7))
-    .replaceAll("{last_month}", isoDay(lastMonth).slice(0, 7));
+    .replaceAll("{this_month_name}", monthName);
 }
 
 function buildQueryExpansionInteraction(
@@ -346,7 +348,7 @@ Rules:
 - Never paraphrase identifiers, ticket numbers, error codes, or domain-specific jargon — use them verbatim
 - Vary the terms across queries; do not repeat the same keywords
 - When the query contains a date or time period, expand it into the specific dates it covers. For example, for "september 2025" produce queries like "2025-09", "Sep 2025", "September 2025", "09/2025"
-- When the query asks for the most recent item or for a period relative to now ("latest", "last", "most recent", "newest", "today", "yesterday", "this week"), resolve it against the current date ({current_date}). Put the topic keywords alone on the first line, with no date, so undated documents still match. Then add up to two lines that each pair the same topic keywords with one resolved date or month (repeating the topic keywords here is fine). For example, "notes from our latest standup" gives "standup notes", "standup notes {this_month}", "standup notes {last_month}"; "yesterday's incident report" gives "incident report", "incident report {yesterday}"
+- When the query asks for the most recent item or for a period relative to now ("latest", "last", "most recent", "newest", "today", "yesterday", "this week"), resolve it against the current date ({current_date}). Put the topic keywords alone on the first line, with no date, so undated documents still match. Then add up to two lines that each pair the same topic keywords with one resolved date or month, written in a different date format on each line (repeating the topic keywords here is fine). For example, "notes from our latest standup" gives "standup notes", "standup notes {this_month}", "standup notes {this_month_name}"; "yesterday's incident report" gives "incident report", "incident report {yesterday}"
 - "last" that means an order or a figure of speech rather than a time ("last resort", "the last step of the runbook") is not a date: give ordinary keywords and no dates
 
 CRITICAL: Output ONLY the keyword queries, one per line. No numbering, bullets, or commentary.

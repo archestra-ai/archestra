@@ -20,6 +20,7 @@ import { getChatRosterBootstrap } from "@/routes/agent";
 import { secretManager } from "@/secrets-manager";
 import { createGitlabToken } from "@/services/git-credentials";
 import { guardrailsPolicyService } from "@/services/guardrails-policy";
+import { githubJson } from "@/services/openappa-github";
 import { resolveOpenAppaGithubAccess } from "@/services/openappa-github-access";
 import {
   checkDueAppaGithubSyncs,
@@ -40,6 +41,7 @@ import { expect, test, vi } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
 import { FakeGitlab } from "@/test/fake-gitlab";
 import { useMswServer } from "@/test/msw";
+import { ApiError } from "@/types";
 import {
   ensureSelfServiceInclude,
   followPolicyChangeStatus,
@@ -282,8 +284,9 @@ async function connectApp(params: {
             },
             { status: 422 },
           );
+        // Each token is new, as GitHub's are.
         return HttpResponse.json({
-          token: `token-${Object.keys(asked.permissions ?? {})
+          token: `token-${tokens.length}-${Object.keys(asked.permissions ?? {})
             .sort()
             .join("-")}`,
           expires_at: new Date(Date.now() + 3_600_000).toISOString(),
@@ -2117,6 +2120,58 @@ test("a request GitHub refuses for its own reason keeps its error, and checks th
     expect((await OpenAppaGithubSyncModel.find(org.id))?.lastSyncError).toBe(
       error,
     );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a token GitHub refuses on every request checks the App's grants once a minute, not once a request", async ({
+  makeOrganization,
+}) => {
+  config.openappa.enabled = true;
+  const org = await makeOrganization();
+  await connectApp({ organizationId: org.id });
+  // GitHub mints a new token each time.
+  let minted = 0;
+  server.use(
+    http.post(
+      "https://api.github.com/app/installations/:installation/access_tokens",
+      () => {
+        minted += 1;
+        return HttpResponse.json({
+          token: `token-${minted}`,
+          expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+        });
+      },
+    ),
+    http.get(
+      `${REPO}/contents/missing.toml`,
+      () => new Response(null, { status: 404 }),
+    ),
+  );
+  const { token } = await resolveOpenAppaGithubAccess(
+    {
+      organizationId: org.id,
+      githubPatId: null,
+      githubAppConfigId: (await OpenAppaGithubSyncModel.find(org.id))
+        ?.githubAppConfigId as string,
+      repo: "example/policies",
+    },
+    { contents: "read" },
+  );
+  const read = () =>
+    githubJson({
+      url: `${REPO}/contents/missing.toml`,
+      token,
+      errors: async () => new ApiError(404, "missing.toml not found"),
+    });
+  vi.setSystemTime(Date.now() + 2 * 60_000);
+  try {
+    // The first refusal checks the grants with a fresh token; the job's
+    // next requests within the minute trust that check.
+    for (let request = 0; request < 3; request++)
+      await expect(read()).rejects.toThrow("missing.toml not found");
+    expect(minted).toBe(2);
   } finally {
     vi.useRealTimers();
   }

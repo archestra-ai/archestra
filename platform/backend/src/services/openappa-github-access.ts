@@ -305,13 +305,16 @@ async function jobAccess(params: {
     Math.max(0, expiresAt - mintedAt - JOB_TOKEN_MARGIN_MS),
   );
   // Refused later, the token may have outlived what GitHub grants: a fresh
-  // one says what the installation lacks now. One minted within the minute
-  // already did, so a request refused for its own reasons, such as a file
-  // not found, costs at most one token a minute.
+  // one says what the installation lacks now. A token minted within the
+  // minute already did. A job keeps its token for all its requests, so each
+  // token checks at most once a minute. A request refused for its own
+  // reasons, such as a file not found, then costs at most one token a minute.
+  let checkedAt = mintedAt;
   checkGrantsOnRefusal(
     minted.token,
     async () => {
-      if (Date.now() - mintedAt < TOKEN_RECHECK_AFTER_MS) return;
+      if (Date.now() - checkedAt < TOKEN_RECHECK_AFTER_MS) return;
+      checkedAt = Date.now();
       await jobAccess({ ...params, definition, fresh: true });
     },
     Math.max(0, expiresAt - mintedAt),

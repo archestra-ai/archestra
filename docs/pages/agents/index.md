@@ -57,4 +57,4 @@ You help {{user.name}}. Today is {{currentDate}}.
 
 ## Code Sandbox in Archestra Agent Runtime
 
-Archestra's native runtime can run shell commands and Python with [`run_command`](/docs/reference/archestra-mcp-server#run_command). Under the hood it runs on [Dagger](https://dagger.io), which makes it very fast, but it can make deploying the platform harder, because it needs [privileged pods](/docs/admin/deployment/networking#code-sandbox-requirements).
+Archestra's native runtime can run shell commands and Python with [`run_command`](/docs/reference/archestra-mcp-server#run_command). Each conversation's sandbox runs as an unprivileged pod in your cluster; see [Code Sandbox Requirements](/docs/admin/deployment/networking#code-sandbox-requirements).

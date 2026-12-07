@@ -10,7 +10,7 @@ describe("Kubernetes capability inspection", () => {
     clearK8sCapabilitiesCache();
   });
 
-  test("reports the Agent Sandbox controller installed when every resource is served", async () => {
+  test("reports Agent Runtime available when every resource is served", async () => {
     const customObjectsApi = {
       getAPIResources: vi.fn(async ({ group }: { group: string }) => {
         if (group === "agents.x-k8s.io") {
@@ -36,11 +36,11 @@ describe("Kubernetes capability inspection", () => {
     expect(agentSandbox).toEqual({
       installed: true,
       missingResources: [],
-      message: expect.stringContaining("is installed"),
+      message: expect.stringContaining("dedicated runtimes"),
     });
   });
 
-  test("names the missing Agent Sandbox resources when the extensions group is absent", async () => {
+  test("names the missing sandbox resources when the extensions group is absent", async () => {
     const customObjectsApi = {
       getAPIResources: vi.fn(async ({ group }: { group: string }) => {
         if (group === "agents.x-k8s.io") {
@@ -62,7 +62,7 @@ describe("Kubernetes capability inspection", () => {
         "sandboxtemplates.extensions.agents.x-k8s.io",
         "sandboxwarmpools.extensions.agents.x-k8s.io",
       ],
-      message: expect.stringContaining("not installed"),
+      message: expect.stringContaining("no Kubernetes cluster"),
     });
   });
 

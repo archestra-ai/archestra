@@ -163,7 +163,7 @@ describe("AgentCreatePage", () => {
       expect(screen.queryByText(label)).not.toBeInTheDocument();
   });
 
-  it("greys out Popular agents and explains how to enable them when the cluster lacks the Agent Sandbox controller", async () => {
+  it("greys out Popular agents and explains how to enable them when Agent Runtime is unavailable", async () => {
     const user = userEvent.setup();
     vi.mocked(useK8sCapabilities).mockReturnValue({
       data: {
@@ -203,9 +203,7 @@ describe("AgentCreatePage", () => {
     ]) {
       const card = screen.getByRole("button", { name: new RegExp(name, "i") });
       expect(card).toBeDisabled();
-      expect(card).toHaveAccessibleDescription(
-        "Requires the Agent Sandbox controller.",
-      );
+      expect(card).toHaveAccessibleDescription("Requires Agent Runtime.");
     }
     await user.click(screen.getByRole("button", { name: /claude code/i }));
     expect(formProps).not.toHaveBeenCalled();

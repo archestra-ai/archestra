@@ -27,7 +27,7 @@ const server = setupServer(
       agentSandbox: {
         installed: false,
         missingResources: ["sandboxclaims.extensions.agents.x-k8s.io"],
-        message: "The Agent Sandbox controller is not installed.",
+        message: "Agent Runtime has no Kubernetes cluster to run on.",
       },
     });
   }),
@@ -63,7 +63,7 @@ describe("Agent Runtime unavailable notice", () => {
   it("toggles the diagnostic disclosure state", async () => {
     renderNotice();
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "Some agent options are unavailable. The Agent Sandbox controller is not installed.",
+      "Some agent options are unavailable. Agent Runtime has no Kubernetes cluster to run on.",
     );
     const toggle = await screen.findByRole("button", { name: "Show details" });
     expect(toggle).toHaveAttribute("aria-expanded", "false");

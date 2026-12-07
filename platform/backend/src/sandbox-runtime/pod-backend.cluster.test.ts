@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import type { ReplayEntry } from "@archestra/sandbox-rs";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { sandboxPolicyMarkerName } from "@/k8s/dagger-environment-runtime/network-policy";
+import { sandboxPolicyMarkerName } from "@/k8s/code-sandbox/network-policy";
+import type { ReplayEntry } from "@/sandbox-runtime/types";
 import { PodSandboxBackend, podSandboxBackend } from "./pod-backend";
 
 // Opt in on a disposable Kind cluster. The backend reads its kubeconfig from

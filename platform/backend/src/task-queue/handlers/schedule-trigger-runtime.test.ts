@@ -1,5 +1,6 @@
 import { KubeConfig } from "@kubernetes/client-node";
 import { HttpResponse, http } from "msw";
+import { vi } from "vitest";
 import { serviceAccountUserId } from "@/auth/service-account-user-id";
 import config from "@/config";
 import { agentSandboxApi } from "@/k8s/agent-runtime/sandbox-api";
@@ -14,10 +15,22 @@ import {
 } from "@/models";
 import { kubernetesAgentRuntimeBackendDriver as backend } from "@/services/agent-runtime/backends/kubernetes";
 import type { AgentRunCompletion } from "@/services/agent-runtime/backends/types";
-import { afterEach, expect, test, vi } from "@/test";
+import { afterEach, expect, test } from "@/test";
 import { useMswServer } from "@/test/msw";
 import { handleCheckDueScheduleTriggers } from "./check-due-schedule-triggers-handler";
 import { handleScheduleTriggerRunExecution } from "./schedule-trigger-run-handler";
+
+// The manager's own requests, as the cluster sees them: the built-in
+// controller that serves these kinds has suites of its own.
+vi.mock(
+  "@/k8s/agent-runtime/builtin-sandbox-controller",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("@/k8s/agent-runtime/builtin-sandbox-controller")
+    >()),
+    withBuiltinSandboxes: (customObjectsApi: unknown) => customObjectsApi,
+  }),
+);
 
 const server = useMswServer();
 const clusterOrigin = "https://kubernetes.example.test";
@@ -239,14 +252,14 @@ test.for([
     ).toEqual(settled?.completedAt);
 
     // Runtime configuration must never silently fall back to foreground
-    // execution when the cluster loses the Agent Sandbox controller.
+    // execution when Agent Runtime becomes unavailable.
     agentSandboxApi.reset();
     serveController(false);
     const disabled = await makeScheduleTriggerRun(trigger.id);
     await handleScheduleTriggerRunExecution({ runId: disabled.id });
     expect(await ScheduleTriggerRunModel.findById(disabled.id)).toMatchObject({
       status: "failed",
-      error: expect.stringContaining("Agent Sandbox controller"),
+      error: expect.stringContaining("no Kubernetes cluster"),
       runtimeTaskId: null,
     });
   },

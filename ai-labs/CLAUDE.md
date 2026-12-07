@@ -46,16 +46,13 @@ behavior when unset:
   not `<repo>/platform`. (Its local-dev sibling is `--branch` / `ARCHESTRA_BENCH_BACKEND_BRANCH`, which
   builds the backend from a git worktree of a ref; the two conflict. See the README lifecycle section.)
 - `ARCHESTRA_BENCH_MIGRATE_CMD` — the prod image has no pnpm; it runs `drizzle-kit migrate` directly.
-- The Dagger runner host + CLI bin arrive via **process env**, not `/app/.env`: `build_backend_env`
-  force-overwrites those two keys, so `.env` can't steer them (it seeds from `std::env::vars()`, so
-  other container env vars — feature flags — do flow through).
+- Sandbox settings arrive via **process env** (the Job's container env): `build_backend_env` seeds
+  from `std::env::vars()`, so container env vars — sandbox namespace, feature flags — flow through.
 
 Gotchas: the bench resolves its Postgres from `ARCHESTRA_BENCH_DATABASE_URL` and creates its own
-per-run DB on it. The bench supplies an explicit Dagger host
-(`ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST`) for sandbox execution, but
-`ARCHESTRA_CODE_RUNTIME_ENABLED=false` disables it even when that host is set.
-Outside this explicit-host mode, `ARCHESTRA_CODE_RUNTIME_ENABLED=true` plus a configured
-orchestrator enables code-managed engines; see `platform/backend/src/config.ts` from the repo root.
+per-run DB on it. Code sandboxes are pods: `ARCHESTRA_CODE_RUNTIME_ENABLED=true` (the bench's
+default) plus a configured orchestrator enables them; see `platform/backend/src/config.ts` from the
+repo root.
 
 The prod image runs `NODE_ENV=production`, where better-auth
 hard-exits on its default secret — set `ARCHESTRA_AUTH_SECRET` (the entrypoint generates a throwaway

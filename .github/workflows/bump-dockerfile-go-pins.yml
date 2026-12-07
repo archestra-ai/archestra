@@ -1,7 +1,7 @@
 name: Bump Dockerfile Go Pins
 
 # The Dockerfiles pin Go modules of the third-party CLIs they build (docker,
-# dagger, kind, kubectl, git tooling) with `go get module@vX.Y.Z`, mostly past
+# kind, kubectl, git tooling) with `go get module@vX.Y.Z`, mostly past
 # a vulnerable version. Dependabot reads go.mod files only, so it never moves
 # them. Every week this opens or updates one pull request per branch, for main
 # and every supported release line in .github/backport-targets.json, with each

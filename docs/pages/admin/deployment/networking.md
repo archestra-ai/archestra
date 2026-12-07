@@ -83,6 +83,6 @@ Normally, the exception points at the DNS server by its pod label. On EKS Auto M
 
 ## Code Sandbox Requirements
 
-Managed Dagger engines need Linux nodes that allow privileged root pods with all Linux capabilities and dynamically provisioned `ReadWriteOnce` storage. These engines run separately from coding agent containers.
+Code sandboxes are unprivileged pods that run as a non-root user, so a namespace that enforces the `baseline` Pod Security level admits them. Each namespace that runs sandboxes also needs dynamically provisioned `ReadWriteOnce` storage for its snapshot store (20 GiB by default, [`ARCHESTRA_CODE_RUNTIME_SNAPSHOT_STORAGE_SIZE`](/docs/admin/deployment/configuration#ARCHESTRA_CODE_RUNTIME_SNAPSHOT_STORAGE_SIZE)). Sandbox pods accept no inbound connections: the platform reaches them through the Kubernetes API.
 
-If your cluster cannot admit them, configure an external engine with [`ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST`](/docs/admin/deployment/configuration#ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST), or disable the sandbox with [`ARCHESTRA_CODE_RUNTIME_ENABLED=false`](/docs/admin/deployment/configuration#ARCHESTRA_CODE_RUNTIME_ENABLED) or `archestra.codeRuntime.enabled: false` in Helm.
+To run without a sandbox, set [`ARCHESTRA_CODE_RUNTIME_ENABLED=false`](/docs/admin/deployment/configuration#ARCHESTRA_CODE_RUNTIME_ENABLED) or `archestra.codeRuntime.enabled: false` in Helm.

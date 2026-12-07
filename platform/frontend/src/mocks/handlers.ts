@@ -649,7 +649,7 @@ export const handlers: HttpHandler[] = [
         "sandboxtemplates.extensions.agents.x-k8s.io",
         "sandboxwarmpools.extensions.agents.x-k8s.io",
       ],
-      message: "The Agent Sandbox controller is not installed.",
+      message: "Agent Runtime has no Kubernetes cluster to run on.",
     },
     networkPolicy: {
       kubernetesNetworkPolicy: true,

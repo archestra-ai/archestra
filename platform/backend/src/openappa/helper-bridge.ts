@@ -1,12 +1,12 @@
-import type { EnvironmentTarget } from "@archestra/sandbox-rs";
 import config from "@/config";
-import { daggerEnvironmentRuntimeManager } from "@/k8s/dagger-environment-runtime/manager";
+import { codeSandboxManager } from "@/k8s/code-sandbox/manager";
 import { withDeadline } from "@/k8s/mcp-server-runtime";
 import logger from "@/logging";
 import OpenAppaBatteryInstallModel from "@/models/openappa-battery-install";
 import OpenAppaEffectivePolicyModel from "@/models/openappa-effective-policy";
 import OrganizationModel from "@/models/organization";
 import { sandboxRuntimeService } from "@/sandbox-runtime/sandbox-runtime-service";
+import type { EnvironmentTarget } from "@/sandbox-runtime/types";
 import { resolveCredentialValue } from "@/services/credentials";
 import { skillRootPath } from "@/skills-sandbox/runtime-image";
 import { shellQuote } from "@/utils/shell-quote";
@@ -46,7 +46,7 @@ export type HelperConsultOutcome =
  * Runs a battery's helper script for one consult: the install named in the
  * URL supplies the organization, the credential bindings and the battery whose
  * files are mounted read-only into a fresh sandbox. The consult envelope goes in
- * on stdin, the credential as a Dagger secret, and the helper's stdout comes
+ * on stdin, the credential as a secret environment variable, and the helper's stdout comes
  * back as the answer, with the last line of its stderr as diagnostics. Nothing
  * about the run is persisted here.
  */
@@ -303,21 +303,14 @@ class OpenAppaHelperBridge {
       : { credential, value };
   }
 
-  /**
-   * The engine the organization's own sandbox runs use, carrying its egress
-   * policy. An operator-supplied runner host serves every run from the
-   * process default instead, as it does for unbound agents.
-   */
+  /** The target the organization's own sandbox runs use, with its egress policy. */
   private async organizationEngine(
     organizationId: string,
   ): Promise<EnvironmentTarget | undefined> {
-    if (config.daggerRuntime.runnerHost) return undefined;
     const organization =
       await OrganizationModel.getDefaultEngineTarget(organizationId);
     if (!organization) return undefined;
-    return daggerEnvironmentRuntimeManager.organizationDefaultTarget(
-      organization,
-    );
+    return codeSandboxManager.organizationDefaultTarget(organization);
   }
 }
 
@@ -374,7 +367,7 @@ function sectionForKind(kind: string | undefined): string | undefined {
 }
 
 function helperConsultCap(): number {
-  return Math.max(1, Math.floor(config.daggerRuntime.maxConcurrent / 2));
+  return Math.max(1, Math.floor(config.codeRuntime.maxConcurrent / 2));
 }
 
 class HelperDeadlineError extends Error {}

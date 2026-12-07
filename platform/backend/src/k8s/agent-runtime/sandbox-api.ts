@@ -9,7 +9,7 @@ import logger from "@/logging";
 import type { K8sAgentSandboxCapabilities } from "@/types";
 import { AGENT_SANDBOX_API } from "./manifests";
 
-/** The upstream extensions group: warm pools, templates and claims. */
+/** The extensions group: warm pools, templates and claims. */
 export const AGENT_SANDBOX_EXTENSIONS_API = {
   group: "extensions.agents.x-k8s.io",
   version: "v1beta1",
@@ -43,7 +43,7 @@ export async function inspectAgentSandboxApi(
     installed,
     missingResources,
     message: installed
-      ? "The Agent Sandbox controller is installed. Agents can run in dedicated runtimes."
+      ? "Agents can run in dedicated runtimes."
       : AGENT_SANDBOX_MISSING_MESSAGE,
   };
 }
@@ -143,9 +143,7 @@ class AgentSandboxApiDetector {
     }
     const { installed } = await inspectAgentSandboxApi(this.customObjectsApi);
     if (installed && !this.installed) {
-      logger.info(
-        "Agent Sandbox controller detected; Agent Runtime is available",
-      );
+      logger.info("Agent Runtime is available");
     }
     this.installed = installed;
     return installed;
@@ -167,7 +165,7 @@ const STARTUP_POLL_INTERVAL_MS = 2_000;
 const STARTUP_POLL_WINDOW_MS = 10 * 60_000;
 
 const AGENT_SANDBOX_MISSING_MESSAGE =
-  "The Agent Sandbox controller is not installed on this cluster, so agents cannot run in dedicated runtimes. Install the controller to enable Agent Runtime.";
+  "Agent Runtime has no Kubernetes cluster to run on, so agents cannot run in dedicated runtimes. Configure the orchestrator to enable it.";
 
 const REQUIRED_RESOURCES = [
   {

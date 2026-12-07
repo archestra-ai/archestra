@@ -58,8 +58,6 @@ def platform_rust(path):
     """Platform Rust checks: a run list over the Rust workspace and its toolchain.
 
     Mirrors the inputs that warm-rust-check-caches.yml publishes caches for.
-    The Dagger version sync these checks used to carry now runs in the lint
-    job, so its inputs elsewhere in the tree no longer matter here.
     """
     return path.startswith(("platform/archestra-rs/",) + CI_INPUTS) or path == "platform/rust-toolchain.toml"
 

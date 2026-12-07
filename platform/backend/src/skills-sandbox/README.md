@@ -1,21 +1,21 @@
 # Skill Sandbox Runtime
 
-DB-backed, Dagger-materialized execution sandbox for Agent Skills.
+DB-backed execution sandbox for Agent Skills, run as an unprivileged
+Kubernetes pod (`../sandbox-runtime/`).
 
-> Gated behind the sandbox feature flag (`config.skillsSandbox`, enabled when a
-> Dagger runner host (`ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST`) is
-> configured, off otherwise).
+> Gated behind the sandbox feature flag (`config.skillsSandbox`, enabled when
+> `ARCHESTRA_CODE_RUNTIME_ENABLED=true` and the orchestrator has a cluster,
+> off otherwise).
 
 ## What this directory contains
 
-- `skill-sandbox-runtime-service.ts` — singleton service that owns the Dagger
-  client. Materializes a sandbox from its DB replay log, replays it, executes a
+- `skill-sandbox-runtime-service.ts` — singleton service in front of the
+  sandbox runtime. Materializes a sandbox from its DB replay log, replays it, executes a
   new command, and exports files as artifacts (status FSM, per-sandbox queue,
   lifecycle hooks).
 - `runtime-image.ts` — container path layout: skill root (`/skills/<skill-name>`),
   sandbox home, and attachment staging dir. The image itself (base image,
-  apt-package baseline, non-root user) is defined in the Rust Dagger backend
-  (`platform/archestra-rs/sandbox-core/src/backends/dagger.rs`).
+  apt-package baseline, non-root user) is `platform/docker_images/sandbox_base/`.
 - `types.ts` — `SkillSandboxLimits`, `CommandResult`, `ArtifactRef`,
   `UploadRef`, `SkillSandboxError`, runtime status enum. Tool-layer code in
   `../archestra-mcp-server/sandbox.ts` re-uses these so the service/tool
@@ -42,9 +42,9 @@ DB-backed, Dagger-materialized execution sandbox for Agent Skills.
     an event's `file_id` to only ever reference an `upload`-kind file row
   - skill bytes themselves live in `skill_versions` + `skill_version_files`
     (immutable per version); a mount references a version, not the live skill
-- Dagger owns ephemeral filesystem state. There is no retention guarantee; if
-  the engine restarts or evicts a cached layer, replay rebuilds the container
-  from the DB recipe.
+- A sandbox's pod and its snapshot hold ephemeral filesystem state. There is no
+  retention guarantee; if the pod is gone and its snapshot expired, replay
+  rebuilds the sandbox from the DB recipe.
 
 Uploads vs artifacts: an **upload** must live in the replay log (not as an
 artifact), otherwise a later cache-cold rebuild would reconstruct a sandbox
@@ -70,7 +70,7 @@ Interleaving is preserved, so a file uploaded between command A and command B is
 **not** present while A replays — the on-disk order always matches the order
 operations were accepted.
 
-`upload_file` does no Dagger work itself; it persists the bytes as an upload
+`upload_file` does no sandbox work itself; it persists the bytes as an upload
 event (serialized through the same per-sandbox queue as commands, so its
 sequence lands deterministically relative to in-flight runs). The file
 materializes on the next `run_command` / `download_file` replay.
@@ -114,12 +114,12 @@ replayed network command, so version resolution can drift across cold replays �
 pin versions when determinism matters.
 
 Each mounted skill root (`/skills/<name>`) is appended to `PYTHONPATH` at its
-mount step (in `archestra-rs/sandbox-core/src/backends/dagger.rs`), so a skill's
+mount step (in `../sandbox-runtime/pod-driver.ts`), so a skill's
 modules import directly from anywhere — no `sys.path` edits. The default cwd
 stays `/home/sandbox` (never the skill root), so a bundled script that reads its
 own files by relative path must be run with `cwd: /skills/<name>`.
 
-Dagger's layer cache keeps the hot path fast; on a cold cache replay is slower
+A sandbox's pod and snapshot keep the hot path fast; a full replay is slower
 but still deterministic for deterministic commands. Non-deterministic commands
 (network calls, time/RNG) are accepted as a v1 limitation — the recorded
 `stdout` remains the canonical observation for the original run, even if a later

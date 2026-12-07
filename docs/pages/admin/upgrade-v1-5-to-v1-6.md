@@ -1,0 +1,79 @@
+---
+title: Upgrade from v1.5 to v1.6
+description: What v1.6 changes for your deployment, and the exact steps to upgrade from v1.5 with Helm or Docker
+order: 12
+draft: true
+---
+
+<!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
+
+<!-- Draft: add each change an operator must act on as it lands on main. Finish the page at the release/1.6 cut (see the archestra-upgrade-guide skill). -->
+
+Take a backup first; it is your only way back to v1.5.
+
+## What Changes for Your Deployment
+
+Skip any item for a feature you do not use.
+
+### Removed
+
+- **Dagger engines.** Each [code sandbox](/docs/agents#code-sandbox) runs as an unprivileged pod. On first start, v1.6 deletes every Dagger engine it created, with its config and its cache volume. Each sandbox replays its history once, on its next command, so that first command is slower.
+- **External Dagger engine** (`ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST`, `archestra.codeRuntime.dagger.runnerHost`). The chart refuses to render while either is set. Remove them, and shut down your engine after the upgrade.
+- **Agent Sandbox controller.** [Agent Runtime](/docs/agents/runtime) no longer uses it. Runs started on v1.5 end at the upgrade; let them finish first. After the upgrade, uninstall the controller and its CRDs; see [After You Upgrade](#after-you-upgrade).
+
+### Renamed
+
+- **Code sandbox settings:** `ARCHESTRA_DAGGER_RUNTIME_*` settings are now `ARCHESTRA_CODE_RUNTIME_*`, and `archestra.orchestrator.kubernetes.daggerRuntimeNamespace` is now `codeRuntimeNamespace`. v1.6 ignores the old variables and the chart refuses the old value. See [Helm Values](#helm-values) and [Environment Variables](#environment-variables).
+
+### Behavior
+
+- **Code sandbox pods** are unprivileged, so their namespace can enforce the `baseline` Pod Security level instead of `privileged`. Each namespace that runs sandboxes gets a snapshot store with a 20 GiB `ReadWriteOnce` volume ([`ARCHESTRA_CODE_RUNTIME_SNAPSHOT_STORAGE_SIZE`](/docs/admin/deployment/configuration#ARCHESTRA_CODE_RUNTIME_SNAPSHOT_STORAGE_SIZE)); make sure the cluster can provision it.
+- **No `kubectl` in the `-slim` image.** Run cluster commands from outside the platform pods.
+
+## Before You Upgrade
+
+1. Let Agent Runtime runs finish. Runs still going at the upgrade end.
+2. Update [Helm Values](#helm-values) and [Environment Variables](#environment-variables).
+
+## Upgrade With Helm
+
+<!-- Finish at the cut: the stop, the backup, the upgrade and the start, as in upgrade-v1-4-to-v1-5.md. -->
+
+## Upgrade With Docker
+
+<!-- Finish at the cut: as in upgrade-v1-4-to-v1-5.md. -->
+
+## After You Upgrade
+
+1. Start a run with a dedicated runtime and a [`run_command`](/docs/reference/archestra-mcp-server#run_command) in chat, and check both succeed.
+2. Uninstall the Agent Sandbox controller and its CRDs, which deletes what is left of runs started on v1.5:
+
+   ```bash
+   kubectl delete -f https://github.com/kubernetes-sigs/agent-sandbox/releases/download/v1.0.1/sandbox-with-extensions.yaml --ignore-not-found
+   ```
+
+## Helm Values
+
+- `archestra.orchestrator.kubernetes.daggerRuntimeNamespace`: rename it to `codeRuntimeNamespace`.
+- `archestra.codeRuntime.dagger.runnerHost`: delete it.
+
+## Environment Variables
+
+Rename these:
+
+- `ARCHESTRA_DAGGER_RUNTIME_K8S_NAMESPACE`: [`ARCHESTRA_CODE_RUNTIME_K8S_NAMESPACE`](/docs/admin/deployment/configuration#ARCHESTRA_CODE_RUNTIME_K8S_NAMESPACE).
+- `ARCHESTRA_DAGGER_RUNTIME_ENGINE_ADDITIONAL_DENIED_CIDRS`: [`ARCHESTRA_CODE_RUNTIME_ADDITIONAL_DENIED_CIDRS`](/docs/admin/deployment/configuration#ARCHESTRA_CODE_RUNTIME_ADDITIONAL_DENIED_CIDRS).
+- `ARCHESTRA_DAGGER_RUNTIME_ENGINE_NODE_SELECTOR`: [`ARCHESTRA_CODE_RUNTIME_NODE_SELECTOR`](/docs/admin/deployment/configuration#ARCHESTRA_CODE_RUNTIME_NODE_SELECTOR).
+- `ARCHESTRA_DAGGER_RUNTIME_MAX_CONCURRENT` and `_MAX_QUEUE_LENGTH`: [`ARCHESTRA_CODE_RUNTIME_MAX_CONCURRENT`](/docs/admin/deployment/configuration#ARCHESTRA_CODE_RUNTIME_MAX_CONCURRENT) and [`ARCHESTRA_CODE_RUNTIME_MAX_QUEUE_LENGTH`](/docs/admin/deployment/configuration#ARCHESTRA_CODE_RUNTIME_MAX_QUEUE_LENGTH).
+
+Remove these; v1.6 ignores them:
+
+- `ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST`.
+- `ARCHESTRA_DAGGER_RUNTIME_IMAGE` and `ARCHESTRA_CODE_RUNTIME_BASE_PREBUILT`. To pull the sandbox image from your own registry, set [`ARCHESTRA_CODE_RUNTIME_IMAGE`](/docs/admin/deployment/configuration#ARCHESTRA_CODE_RUNTIME_IMAGE) to a copy of `ghcr.io/archestra-ai/sandbox-base`.
+- `ARCHESTRA_DAGGER_RUNTIME_ENGINE_CPU_REQUEST`, `_MEMORY_REQUEST`, `_MEMORY_LIMIT`, `_CACHE_STORAGE`, and `_SANDBOX_MEMORY_MAX`. Size sandbox pods with [`ARCHESTRA_CODE_RUNTIME_CPU_REQUEST`](/docs/admin/deployment/configuration#ARCHESTRA_CODE_RUNTIME_CPU_REQUEST) and [`ARCHESTRA_CODE_RUNTIME_MEMORY_REQUEST`](/docs/admin/deployment/configuration#ARCHESTRA_CODE_RUNTIME_MEMORY_REQUEST).
+- `ARCHESTRA_DAGGER_RUNTIME_CLI_BIN` and `ARCHESTRA_CODE_RUNTIME_DAGGER_CLI_BIN`.
+
+## Roll Back
+
+Rolling back means restoring the backup. v1.5 creates its Dagger engines again at startup; reinstall the Agent Sandbox controller first if you removed it.

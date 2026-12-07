@@ -1,4 +1,4 @@
-import type { EnvironmentTarget } from "@archestra/sandbox-rs";
+import type { EnvironmentTarget } from "@/sandbox-runtime/types";
 import type { SandboxFileOrigin, SandboxId } from "@/types";
 
 /**

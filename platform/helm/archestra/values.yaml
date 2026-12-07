@@ -212,8 +212,8 @@ archestra:
   # the chart's init containers with a read-only root filesystem. The chart
   # mounts an emptyDir at each path the platform image writes: /tmp
   # (the backend's temporary files), /run/archestra (the entrypoint's state),
-  # /app/data (Node diagnostic reports), and /home/archestra (HOME: the skill marketplace, Dagger
-  # CLI, and kubectl caches). A volume of your own mounted at one of these paths
+  # /app/data (Node diagnostic reports), and /home/archestra (HOME: the skill marketplace
+  # cache). A volume of your own mounted at one of these paths
   # through extraVolumes and extraVolumeMounts, or the file-storage volume,
   # replaces its emptyDir, for example to set a sizeLimit. Set false if a
   # custom image or command writes anywhere else; readOnlyRootFilesystem in
@@ -438,21 +438,19 @@ archestra:
   #         optional: true
   envFrom: []
 
-  # code execution runtime configuration. The chart deploys no Dagger Engine: the
-  # backend provisions one per organization (and per environment) through the
-  # Kubernetes API, using the mcp-manager Role below.
+  # code execution runtime configuration. The backend runs each code sandbox
+  # as an unprivileged pod through the Kubernetes API, using the mcp-manager
+  # Role below.
   codeRuntime:
     # backend gate for the code execution runtime, surfaced as
     # ARCHESTRA_CODE_RUNTIME_ENABLED. Enabled by default: with the orchestrator
-    # (Kubernetes) configured, the backend provisions per-organization Dagger
-    # engines in code. Set to false to deploy without a code sandbox.
+    # (Kubernetes) configured, sandboxes run as pods. Set to false to deploy
+    # without a code sandbox.
     enabled: true
 
-    # runtime limits (timeouts, concurrency, output caps) and engine sizing are
-    # env-driven via ARCHESTRA_SKILLS_SANDBOX_* / ARCHESTRA_DAGGER_RUNTIME_* in
-    # archestra.env. To run your own engine instead of the code-managed ones, set
-    # archestra.env.ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST and grant the
-    # platform ServiceAccount pods/exec in that engine's namespace.
+    # runtime limits (timeouts, concurrency, output caps) and pod sizing are
+    # env-driven via ARCHESTRA_SKILLS_SANDBOX_* / ARCHESTRA_CODE_RUNTIME_* in
+    # archestra.env.
 
   # Additional volumes to mount into the platform and worker pods, and into the
   # migration Job (except persistentVolumeClaim volumes, which the Job skips
@@ -878,13 +876,12 @@ archestra:
       # permissions there.
       agentRuntimeNamespace: ""
 
-      # Namespace for the code sandbox's Dagger engines
-      # (ARCHESTRA_DAGGER_RUNTIME_K8S_NAMESPACE). Engines run privileged, so
-      # keeping them here lets the MCP namespaces enforce a stricter Pod
-      # Security level. When set, every engine runs here, whatever its
-      # Environment's namespace. Create this namespace before installing; the
-      # chart grants its platform ServiceAccount the same permissions there.
-      daggerRuntimeNamespace: ""
+      # Namespace for code sandbox pods and their snapshot stores
+      # (ARCHESTRA_CODE_RUNTIME_K8S_NAMESPACE), apart from MCP servers. When
+      # set, every sandbox runs here, whatever its Environment's namespace.
+      # Create this namespace before installing; the chart grants its platform
+      # ServiceAccount the same permissions there.
+      codeRuntimeNamespace: ""
 
       # Kubernetes cluster DNS domain for internal service URL construction (streamable-http MCP servers)
       # If not set, defaults to cluster.local
@@ -988,11 +985,11 @@ archestra:
         #     - production
         environmentNamespaces: []
         # Namespaces workloads ran in before you changed `namespace`,
-        # `agentRuntimeNamespace`, `daggerRuntimeNamespace` or an environment
+        # `agentRuntimeNamespace`, `codeRuntimeNamespace` or an environment
         # namespace. List the old namespace here instead of just dropping it:
         # the chart keeps the platform's Roles there, so Agent Runtime sessions
         # still running there can finish, and the platform cleans up what it
-        # left (MCP servers, warm pools, code sandbox engines and their disks).
+        # left (MCP servers, warm pools, code sandboxes and their snapshots).
         # Once the platform logs that a namespace is clean, remove it from this
         # list. Only objects this release created are deleted. A namespace that
         # is still in use above is ignored. Surfaced to the app as

@@ -49,7 +49,7 @@ To skip the sign-in screen, set [`ARCHESTRA_AUTH_DEV_AUTO_AUTHENTICATE_EMAIL=adm
 
 Two features need extra services, which start only when you turn them on:
 
-- [`ARCHESTRA_CODE_RUNTIME_ENABLED=true`](/docs/admin/deployment/configuration#ARCHESTRA_CODE_RUNTIME_ENABLED) turns on the [Code Sandbox](/docs/agents#code-sandbox). Tilt builds its native addon, and the backend starts a Dagger engine in your cluster.
+- [`ARCHESTRA_CODE_RUNTIME_ENABLED=true`](/docs/admin/deployment/configuration#ARCHESTRA_CODE_RUNTIME_ENABLED) turns on the [Code Sandbox](/docs/agents#code-sandbox). The backend runs each sandbox as a pod in your cluster.
 - [`ARCHESTRA_FILE_STORAGE_PROVIDER=s3`](/docs/admin/deployment/configuration#ARCHESTRA_FILE_STORAGE_PROVIDER) deploys MinIO as the file store.
 
 ## Everyday Commands

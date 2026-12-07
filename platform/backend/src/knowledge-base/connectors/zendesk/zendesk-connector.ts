@@ -673,9 +673,11 @@ function ticketToDocument(
   // Zendesk stores the description as the ticket's first comment, but sorts
   // comments by creation second and then id, so a reply made in the same
   // second can come before it. Drop the comment that matches it instead.
-  const description = normalizeWhitespace(ticket.description ?? "");
+  // The description is Markdown while `plain_body` keeps HTML entities, so
+  // compare letters and digits only. Without a match, keep every comment.
+  const description = comparableText(ticket.description ?? "");
   const descriptionIndex = description
-    ? comments.findIndex((c) => normalizeWhitespace(c.body) === description)
+    ? comments.findIndex((c) => comparableText(c.body) === description)
     : -1;
   const replies = comments.filter(
     (c, index) => index !== descriptionIndex && c.body,
@@ -806,8 +808,12 @@ function toUnixSeconds(iso: string): number {
   return Math.floor(Date.parse(iso) / 1000);
 }
 
-function normalizeWhitespace(text: string): string {
-  return text.replace(/\s+/g, " ").trim();
+/** Letters and digits only, without HTML entities, for loose text equality. */
+function comparableText(text: string): string {
+  return text
+    .replace(/&(?:#\d+|#x[\da-f]+|[a-z]+);/gi, " ")
+    .replace(/[^\p{L}\p{N}]+/gu, "")
+    .toLowerCase();
 }
 
 function retryAfterMs(header: string | null): number {

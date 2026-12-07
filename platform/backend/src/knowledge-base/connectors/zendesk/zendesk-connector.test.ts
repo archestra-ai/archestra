@@ -406,6 +406,41 @@ describe("ZendeskConnector", () => {
       expect(content.match(/Description\s+7/g)).toHaveLength(1);
     });
 
+    test("recognises a rich-text description in its comment", async () => {
+      // Shapes seen live: the description is Markdown, plain_body keeps entities.
+      routeFetch({
+        "/api/v2/incremental/tickets/cursor": () =>
+          exportPage([
+            ticket(7, {
+              description:
+                "First paragraph & more.\n- Step one\n- Step **two**\n\nSee the docs.",
+            }),
+          ]),
+        "/api/v2/tickets/7/comments": () => ({
+          comments: [
+            {
+              id: 1,
+              author_id: 10,
+              plain_body:
+                "First paragraph &amp; more.   Step one  Step two   See the docs.",
+            },
+            { id: 2, author_id: 10, plain_body: "A reply." },
+          ],
+          users: [{ id: 10, name: "Requester" }],
+          meta: { has_more: false },
+        }),
+      });
+
+      const [batch] = await collect(
+        connector.sync({ config, credentials, checkpoint: null }),
+      );
+
+      const { content } = batch.documents[0];
+      expect(content).not.toContain("&amp;");
+      expect(content.match(/First paragraph/g)).toHaveLength(1);
+      expect(content).toContain("A reply.");
+    });
+
     test("follows comment pagination on the configured host only", async () => {
       routeFetch({
         "/api/v2/incremental/tickets/cursor": () => exportPage([ticket(7)]),

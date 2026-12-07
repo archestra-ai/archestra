@@ -899,8 +899,9 @@ class BuiltinSandboxController {
           .deleteNamespacedPod({ name: sandboxName, namespace })
           .catch(ignoreNotFound);
       }
-      // An expired sandbox keeps its volume and gives up its address.
-      if (expired && spec.service && pod) {
+      // An expired sandbox keeps its volume and gives up its address, also
+      // when it was suspended (no pod) before it expired.
+      if (expired && spec.service) {
         await this.coreApi
           .deleteNamespacedService({ name: sandboxName, namespace })
           .catch(ignoreNotFound);

@@ -249,6 +249,7 @@ async function connectApp(params: {
     repositories?: string[];
     permissions?: Record<string, string>;
   }> = [];
+  let repositoryAccess = !params.noAccess;
   server.use(
     // The App as GitHub names it: the policy check is named after it.
     http.get("https://api.github.com/app", () =>
@@ -261,7 +262,7 @@ async function connectApp(params: {
       async ({ request }) => {
         const asked = (await request.json()) as (typeof tokens)[number];
         tokens.push(asked);
-        if (params.noAccess)
+        if (!repositoryAccess)
           return HttpResponse.json(
             {
               message:
@@ -290,7 +291,13 @@ async function connectApp(params: {
       },
     ),
   );
-  return { tokens };
+  return {
+    tokens,
+    /** The repository leaves the installation: GitHub refuses new tokens for it. */
+    removeRepository: () => {
+      repositoryAccess = false;
+    },
+  };
 }
 
 /** A sync, which brings the repository's protection in line, and what it found. */
@@ -2035,6 +2042,84 @@ test("an App whose installation does not include the policy repository is told a
   expect(grants?.permissions.every((permission) => !permission.granted)).toBe(
     true,
   );
+});
+
+test("a token minted before the installation lost the repository is refused with the missing access named, not GitHub's bare 404", async ({
+  makeOrganization,
+}) => {
+  config.openappa.enabled = true;
+  const org = await makeOrganization();
+  const { tokens, removeRepository } = await connectApp({
+    organizationId: org.id,
+  });
+  serveRepository({
+    head: FIRST,
+    files: { [FIRST]: { "appa.toml": RULES } },
+  });
+  await syncAppaGithubPolicy(org.id);
+  expect((await OpenAppaGithubSyncModel.find(org.id))?.lastSyncError).toBe(
+    null,
+  );
+
+  // The repository leaves the installation: GitHub answers the token the
+  // last sync kept with 404, and refuses a new one.
+  removeRepository();
+  server.use(
+    http.get(`${REPO}/commits/:ref`, () => new Response(null, { status: 404 })),
+  );
+  vi.setSystemTime(Date.now() + 2 * 60_000);
+  try {
+    await syncAppaGithubPolicy(org.id);
+    expect((await OpenAppaGithubSyncModel.find(org.id))?.lastSyncError).toBe(
+      "The GitHub App has no access to example/policies. Add the repository to the App's installation on GitHub.",
+    );
+    // The refused token is dropped: the next sync asks GitHub at once.
+    const asked = tokens.length;
+    await syncAppaGithubPolicy(org.id);
+    expect(tokens.length).toBeGreaterThan(asked);
+    expect((await OpenAppaGithubSyncModel.find(org.id))?.lastSyncError).toBe(
+      "The GitHub App has no access to example/policies. Add the repository to the App's installation on GitHub.",
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a request GitHub refuses for its own reason keeps its error, and checks the App's grants at most once a minute", async ({
+  makeOrganization,
+}) => {
+  config.openappa.enabled = true;
+  const org = await makeOrganization();
+  const { tokens } = await connectApp({ organizationId: org.id });
+  serveRepository({
+    head: FIRST,
+    files: { [FIRST]: { "appa.toml": RULES } },
+  });
+  await syncAppaGithubPolicy(org.id);
+  // The App keeps every grant; the branch itself answers 404.
+  server.use(
+    http.get(`${REPO}/commits/:ref`, () => new Response(null, { status: 404 })),
+  );
+  vi.setSystemTime(Date.now() + 2 * 60_000);
+  try {
+    const before = tokens.length;
+    await syncAppaGithubPolicy(org.id);
+    const error = (await OpenAppaGithubSyncModel.find(org.id))?.lastSyncError;
+    expect(error).toBe(
+      "Repository not found: example/policies, or its main branch. It may have been deleted or renamed, or the App lost access. Pick another with Edit source.",
+    );
+    // One fresh token showed the grants intact; a sync within the minute
+    // trusts it and asks for none.
+    const rechecked = tokens.length;
+    expect(rechecked).toBeGreaterThan(before);
+    await syncAppaGithubPolicy(org.id);
+    expect(tokens.length).toBe(rechecked);
+    expect((await OpenAppaGithubSyncModel.find(org.id))?.lastSyncError).toBe(
+      error,
+    );
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("a job asking for several permissions names only those the App lacks", async ({

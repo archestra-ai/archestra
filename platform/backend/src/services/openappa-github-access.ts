@@ -34,7 +34,7 @@ import {
 } from "@/openappa/policy-text";
 import { OPENAPPA_TEMPLATE } from "@/openappa/template.generated";
 import { readResponseBodyWithLimit } from "@/plugins/bounded-response";
-import { githubFetch } from "@/services/openappa-github";
+import { checkGrantsOnRefusal, githubFetch } from "@/services/openappa-github";
 import {
   resolveGithubPatToken,
   resolveGithubSkillAppCredentials,
@@ -220,6 +220,9 @@ const jobTokens = new LRUCacheManager<{ token: string; expiresAt: number }>({
 /** A token minted is reused while it has this long left. */
 const JOB_TOKEN_MARGIN_MS = 5 * 60_000;
 
+/** A refused token older than this has its job's grants checked anew. */
+const TOKEN_RECHECK_AFTER_MS = 60_000;
+
 async function jobAccess(params: {
   organizationId: string;
   githubAppConfigId: string;
@@ -278,24 +281,40 @@ async function jobAccess(params: {
     });
   } catch (error) {
     // GitHub answers 422 for a permission the installation was not granted,
-    // or a repository it does not cover.
-    if (error instanceof ApiError && /HTTP 422\b/.test(error.message))
+    // or a repository it does not cover. A token minted before then is
+    // refused too, so it goes.
+    if (error instanceof ApiError && /HTTP 422\b/.test(error.message)) {
+      jobTokens.delete(key);
       throw await refusalOf({
         ...params,
         definition,
         permissions,
         message: error.message,
       });
+    }
     throw error;
   }
   const expiresAt =
     typeof minted.expires_at === "string" ? Date.parse(minted.expires_at) : NaN;
   if (typeof minted.token !== "string" || Number.isNaN(expiresAt))
     throw new ApiError(502, "GitHub returned an invalid installation token");
+  const mintedAt = Date.now();
   jobTokens.set(
     key,
     { token: minted.token, expiresAt },
-    Math.max(0, expiresAt - Date.now() - JOB_TOKEN_MARGIN_MS),
+    Math.max(0, expiresAt - mintedAt - JOB_TOKEN_MARGIN_MS),
+  );
+  // Refused later, the token may have outlived what GitHub grants: a fresh
+  // one says what the installation lacks now. One minted within the minute
+  // already did, so a request refused for its own reasons, such as a file
+  // not found, costs at most one token a minute.
+  checkGrantsOnRefusal(
+    minted.token,
+    async () => {
+      if (Date.now() - mintedAt < TOKEN_RECHECK_AFTER_MS) return;
+      await jobAccess({ ...params, definition, fresh: true });
+    },
+    Math.max(0, expiresAt - mintedAt),
   );
   return { token: minted.token, api, web };
 }
@@ -313,7 +332,6 @@ async function refusalOf(params: {
   githubAppConfigId: string;
   repo: string;
   permissions: GithubJobPermissions;
-  fresh?: boolean;
   definition: RuntimeCredentialDefinition;
   /** GitHub's answer to the token the job asked for. */
   message: string;
@@ -334,7 +352,8 @@ async function refusalOf(params: {
           organizationId: params.organizationId,
           githubAppConfigId: params.githubAppConfigId,
           definition: params.definition,
-          fresh: params.fresh,
+          // What GitHub grants now, past a token minted before a change.
+          fresh: true,
           repo,
           permissions: { [name]: level },
         });

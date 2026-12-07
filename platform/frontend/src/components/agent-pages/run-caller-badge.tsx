@@ -13,6 +13,10 @@ export type RunTrace = NonNullable<
   archestraApiTypes.GetMyAgentRunResponses["200"]["trace"]
 >;
 type RunTraceStep = RunTrace["steps"][number];
+export type RunStartedRuns = NonNullable<
+  archestraApiTypes.GetMyAgentRunResponses["200"]["startedRuns"]
+>;
+type RunStartedRun = RunStartedRuns["runs"][number];
 
 /**
  * What started a run, as one linked badge: the most specific caller the run
@@ -22,30 +26,27 @@ type RunTraceStep = RunTrace["steps"][number];
 export function RunCallerBadge({
   run,
   isOwn = false,
-  compact = false,
   plain = false,
 }: {
   run: RunCallerFields;
   /** The viewer started it: their own account reads "You". */
   isOwn?: boolean;
-  compact?: boolean;
   /** Text rather than a chip, for a table column. "You" is muted there. */
   plain?: boolean;
 }) {
-  const look = { compact, plain };
-  if (run.caller) return <CallerBadge caller={run.caller} {...look} />;
+  if (run.caller) return <CallerBadge caller={run.caller} plain={plain} />;
   return (
     <AccountBadge
       actorKind={run.actorKind}
       actorId={run.actorId}
       name={isOwn ? "You" : run.initiatorName}
       className={plain && isOwn ? "text-muted-foreground" : undefined}
-      {...look}
+      plain={plain}
     />
   );
 }
 
-type BadgeLook = { compact?: boolean; plain?: boolean };
+type BadgeLook = { plain?: boolean };
 
 /** One step of a run's chain, linked like the run's own caller. */
 export function RunTraceStepBadge({ step }: { step: RunTraceStep }) {
@@ -62,7 +63,7 @@ export function RunTraceStepBadge({ step }: { step: RunTraceStep }) {
     return (
       <EntityBadge
         kind="hiddenAgent"
-        name="One you can't open"
+        name="An Agent you can't open"
         details="You don't have access to this Agent, so what started it stays hidden too."
       />
     );
@@ -70,7 +71,30 @@ export function RunTraceStepBadge({ step }: { step: RunTraceStep }) {
   return <CallerBadge caller={step} />;
 }
 
+/** A run this one started, linked to that run. */
+export function StartedRunBadge({ run }: { run: RunStartedRun }) {
+  return (
+    <EntityBadge
+      kind="agent"
+      name={run.agentName}
+      href={agentRunHref(run)}
+      details={
+        <span>
+          This run started its run{" "}
+          <span className="font-medium text-foreground">{run.runTitle}</span>.
+          Opens that run.
+        </span>
+      }
+    />
+  );
+}
+
 // ===
+
+/** An Agent's run, as its Runs tab opens it. */
+function agentRunHref(run: { agentId: string; runId: string }): string {
+  return `/agents/${run.agentId}?${new URLSearchParams({ section: "runs", run: run.runId })}`;
+}
 
 const CHAT_KINDS = {
   slack: "slack",
@@ -94,11 +118,12 @@ function CallerBadge({
         <EntityBadge
           kind="agent"
           name={caller.agentName}
-          href={`/agents/${caller.agentId}?${new URLSearchParams({ section: "runs", run: caller.runId })}`}
+          href={agentRunHref(caller)}
           {...look}
+          // A step of a chain need not have started this run itself.
           details={
             <span>
-              Started this from its run{" "}
+              Handed off from its run{" "}
               <span className="font-medium text-foreground">
                 {caller.runTitle}
               </span>

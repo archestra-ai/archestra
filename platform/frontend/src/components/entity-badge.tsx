@@ -55,10 +55,9 @@ export type EntityKind = keyof typeof ENTITY_KINDS;
  * One entity, tagged with its kind: the kind's icon and label, then its name.
  * With `href` the whole badge is the link, marked with an arrow; `external`
  * opens it in a new tab. `details` adds a hover card with a little more about
- * the entity. `compact` leaves the kind's label to the tooltip, for tight
- * spots. `plain` drops the chip for a table cell: the icon and name read as
- * text, an internal link shows on hover and only one leaving the app keeps
- * its arrow.
+ * the entity. `plain` drops the chip for a table cell: the icon and name
+ * read as text, the kind's label moves to the tooltip, an internal link
+ * shows on hover and only one leaving the app keeps its arrow.
  */
 export function EntityBadge({
   kind,
@@ -66,7 +65,6 @@ export function EntityBadge({
   href,
   external = false,
   details,
-  compact = false,
   plain = false,
   className,
 }: {
@@ -75,12 +73,11 @@ export function EntityBadge({
   href?: string;
   external?: boolean;
   details?: ReactNode;
-  compact?: boolean;
   plain?: boolean;
   className?: string;
 }) {
   const { label, icon: Icon } = ENTITY_KINDS[kind];
-  const showLabel = !compact && !plain;
+  const showLabel = !plain;
   const content = (
     <>
       <Icon aria-hidden className="shrink-0 text-muted-foreground" />

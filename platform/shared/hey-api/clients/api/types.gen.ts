@@ -27170,6 +27170,17 @@ export type GetMyAgentRunResponses = {
             }>;
             truncated: boolean;
         } | null;
+        startedRuns?: {
+            runs: Array<{
+                agentId: string;
+                agentName: string;
+                runId: string;
+                runTitle: string;
+                startedAt: string;
+            }>;
+            hiddenCount: number;
+            truncated: boolean;
+        } | null;
         startupProgress?: {
             phase: 'queued' | 'scheduling' | 'pulling' | 'starting' | 'attaching';
             message: string;
@@ -142923,6 +142934,17 @@ export type GetProjectRunsResponses = {
             } | {
                 kind: 'hidden';
             }>;
+            truncated: boolean;
+        } | null;
+        startedRuns?: {
+            runs: Array<{
+                agentId: string;
+                agentName: string;
+                runId: string;
+                runTitle: string;
+                startedAt: string;
+            }>;
+            hiddenCount: number;
             truncated: boolean;
         } | null;
         startupProgress?: {

@@ -2,6 +2,7 @@ import { AgentModel, AgentRunModel } from "@/models";
 import ServiceAccountFederatedCredentialModel from "@/models/service-account-federated-credential";
 import type {
   AgentRunCaller,
+  AgentRunStartedRuns,
   AgentRunStartedVia,
   AgentRunTrace,
   SelectServiceAccountToken,
@@ -12,6 +13,9 @@ const GITHUB_ACTIONS_OIDC_ISSUER =
 
 /** Deep enough for any real delegation chain; a longer one is cut short. */
 const MAX_TRACE_HOPS = 10;
+
+/** More runs than anyone reads in a run's details; the rest are cut. */
+const MAX_STARTED_RUNS = 25;
 
 /** The Agent run whose session started another, as the run model reads it. */
 type CallerRun = {
@@ -126,18 +130,56 @@ async function resolveRunTrace(params: {
   return { steps, truncated: true };
 }
 
-/** One run's chain, and its caller: the step right before it. */
+/**
+ * The runs a run's session started. Those in an Agent the viewer cannot read
+ * are only counted, never named.
+ */
+async function resolveStartedRuns(params: {
+  workloadName: string;
+  userId: string;
+  organizationId: string;
+}): Promise<AgentRunStartedRuns> {
+  const canRead = agentReadabilityChecker(params);
+  const sessions = await AgentRunModel.findStartedSessions({
+    organizationId: params.organizationId,
+    workloadName: params.workloadName,
+    limit: MAX_STARTED_RUNS + 1,
+  });
+  const listed = sessions.slice(0, MAX_STARTED_RUNS);
+  const runs: AgentRunStartedRuns["runs"] = [];
+  for (const session of listed) {
+    if (await canRead(session.agentId)) runs.push(session);
+  }
+  return {
+    runs,
+    hiddenCount: listed.length - runs.length,
+    truncated: sessions.length > MAX_STARTED_RUNS,
+  };
+}
+
+/**
+ * One run's chain, its caller (the step right before it), and the runs it
+ * started in turn.
+ */
 export async function resolveRunProvenance(params: {
   workloadName: string;
   userId: string;
   organizationId: string;
-}): Promise<{ caller: AgentRunCaller | null; trace: AgentRunTrace }> {
-  const trace = await resolveRunTrace(params);
+}): Promise<{
+  caller: AgentRunCaller | null;
+  trace: AgentRunTrace;
+  startedRuns: AgentRunStartedRuns;
+}> {
+  const [trace, startedRuns] = await Promise.all([
+    resolveRunTrace(params),
+    resolveStartedRuns(params),
+  ]);
   const last = trace.steps.at(-1);
   return {
     caller:
       last && last.kind !== "account" && last.kind !== "hidden" ? last : null,
     trace,
+    startedRuns,
   };
 }
 

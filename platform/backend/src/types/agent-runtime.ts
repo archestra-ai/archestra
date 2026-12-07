@@ -288,6 +288,22 @@ export const AgentRunTraceSchema = z.object({
 });
 export type AgentRunTrace = z.infer<typeof AgentRunTraceSchema>;
 
+/**
+ * The runs a run's session started, oldest first: those in Agents the viewer
+ * can open, and how many more are in Agents they cannot.
+ */
+export const AgentRunStartedRunsSchema = z.object({
+  runs: z.array(
+    AgentRunCallerAgentSchema.omit({ kind: true }).extend({
+      startedAt: z.date(),
+    }),
+  ),
+  hiddenCount: z.number().int().nonnegative(),
+  /** It started more runs than are listed. */
+  truncated: z.boolean(),
+});
+export type AgentRunStartedRuns = z.infer<typeof AgentRunStartedRunsSchema>;
+
 // ===================== Credential declarations =====================
 
 /**
@@ -679,6 +695,7 @@ export const GetAgentRunResponseSchema = AgentRunSessionResponseSchema.extend({
   /** The run's most specific stored caller; null leaves it to its account. */
   caller: AgentRunCallerSchema.nullable().optional(),
   trace: AgentRunTraceSchema.nullable().optional(),
+  startedRuns: AgentRunStartedRunsSchema.nullable().optional(),
   /** Present on the detail endpoint while an owned run is starting. */
   startupProgress: AgentRunStartupProgressSchema.nullable().optional(),
 });

@@ -11,8 +11,6 @@ type AgentRunHeaderProps = {
   agentImage: ReactNode;
   started: string;
   startedTitle: string;
-  /** What called the run, after the start time; omitted when unknown. */
-  caller?: ReactNode;
   actions: ReactNode;
 };
 
@@ -24,7 +22,6 @@ export function AgentRunHeader({
   agentImage,
   started,
   startedTitle,
-  caller,
   actions,
 }: AgentRunHeaderProps) {
   return (
@@ -51,12 +48,6 @@ export function AgentRunHeader({
           <span>Session</span>
           <span aria-hidden className="mx-1 h-3 border-l" />
           <time title={startedTitle}>{started}</time>
-          {caller && (
-            <>
-              <span aria-hidden className="mx-1 h-3 border-l" />
-              {caller}
-            </>
-          )}
         </nav>
         <h1
           className="col-span-2 row-start-1 min-w-0 truncate text-sm font-medium leading-5 lg:col-span-1 lg:row-start-2"

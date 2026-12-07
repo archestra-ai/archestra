@@ -37,7 +37,7 @@ describe("RunTrace", () => {
     );
 
     const steps = within(
-      screen.getByRole("list", { name: "How this run started" }),
+      screen.getByRole("list", { name: "Run flow" }),
     ).getAllByRole("listitem");
     expect(steps).toHaveLength(4);
     expect(
@@ -80,12 +80,48 @@ describe("RunTrace", () => {
     );
 
     expect(screen.getByText("Earlier steps not shown")).toBeVisible();
-    expect(screen.getByText("One you can't open")).toBeVisible();
+    expect(screen.getByText("An Agent you can't open")).toBeVisible();
     expect(
-      screen.queryByRole("link", { name: /One you can't open/ }),
+      screen.queryByRole("link", { name: /An Agent you can't open/ }),
     ).toBeNull();
     expect(
       screen.getByRole("link", { name: "Schedule Nightly triage" }),
     ).toHaveAttribute("href", "/projects/project-1/schedules/trigger-1");
+  });
+
+  it("goes on past this run to the runs it started, and only counts those it may not name", () => {
+    render(
+      <RunTrace
+        runTitle="Fix CSV export"
+        trace={{ truncated: false, steps: [] }}
+        startedRuns={{
+          truncated: false,
+          hiddenCount: 1,
+          runs: [
+            {
+              agentId: "agent-tester",
+              agentName: "Test Runner",
+              runId: "run-tester",
+              runTitle: "Prove the CSV fix",
+              startedAt: "2026-12-01T10:00:00.000Z",
+            },
+          ],
+        }}
+      />,
+    );
+
+    const steps = within(
+      screen.getByRole("list", { name: "Run flow" }),
+    ).getAllByRole("listitem");
+    expect(steps).toHaveLength(3);
+    expect(steps[0]).toHaveTextContent("This run");
+    expect(steps[1]).toHaveTextContent("Started");
+    expect(
+      within(steps[1]).getByRole("link", { name: "Agent Test Runner" }),
+    ).toHaveAttribute(
+      "href",
+      "/agents/agent-tester?section=runs&run=run-tester",
+    );
+    expect(steps[2]).toHaveTextContent("1 run in an Agent you can't open");
   });
 });

@@ -252,9 +252,68 @@ describe("resolveRunProvenance", () => {
       expect.objectContaining({ kind: "agent", agentId: triage.id }),
     ]);
     const afterHidden = await provenance("agent-run-after-hidden");
-    expect(afterHidden).toEqual({
+    expect(afterHidden).toMatchObject({
       caller: null,
       trace: { steps: [{ kind: "hidden" }], truncated: false },
+    });
+  });
+
+  test("names each session a run started once, and only counts those in Agents the viewer cannot read", async ({
+    makeOrganization,
+    makeUser,
+    makeAgent,
+  }) => {
+    const organization = await makeOrganization();
+    const otherOrganization = await makeOrganization();
+    const viewer = await makeUser();
+    const fixer = await makeAgent({
+      organizationId: organization.id,
+      name: "Issue Fixer",
+    });
+    const tester = await makeAgent({
+      organizationId: organization.id,
+      name: "Test Runner",
+    });
+    const foreign = await makeAgent({ organizationId: otherOrganization.id });
+    const start = turnStarter({ organizationId: organization.id, viewer });
+
+    await start({ agentId: fixer.id, workloadName: "agent-run-fixer" });
+    const testRun = await start({
+      agentId: tester.id,
+      workloadName: "agent-run-tester",
+      title: "Prove the CSV fix",
+      originLlmSessionId: "agent-run-fixer",
+    });
+    // A follow-up turn of the same session is still one run.
+    await start({
+      agentId: tester.id,
+      workloadName: "agent-run-tester",
+      originLlmSessionId: "agent-run-fixer",
+    });
+    await start({
+      agentId: foreign.id,
+      workloadName: "agent-run-hidden-child",
+      originLlmSessionId: "agent-run-fixer",
+    });
+
+    const { startedRuns } = await resolveRunProvenance({
+      workloadName: "agent-run-fixer",
+      userId: viewer.id,
+      organizationId: organization.id,
+    });
+
+    expect(startedRuns).toEqual({
+      runs: [
+        {
+          agentId: tester.id,
+          agentName: "Test Runner",
+          runId: testRun,
+          runTitle: "Prove the CSV fix",
+          startedAt: expect.any(Date),
+        },
+      ],
+      hiddenCount: 1,
+      truncated: false,
     });
   });
 });

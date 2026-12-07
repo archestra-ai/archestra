@@ -61,9 +61,8 @@ test("lists an Agent's runs and opens one from its row", async ({
   await expect(
     table.getByRole("link", { name: runs[0].title, exact: true }),
   ).toBeVisible({ timeout: 60_000 });
-  await expect(
-    table.getByText("Started by Priya Raman", { exact: true }),
-  ).toBeVisible();
+  // The Started by column names the colleague who started it.
+  await expect(table.getByText("Priya Raman", { exact: true })).toBeVisible();
   await expect(
     page.getByRole("checkbox", { name: `Select ${runs[3].title}` }),
   ).toBeDisabled();

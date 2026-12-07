@@ -467,7 +467,7 @@ export function AgentRunList({
           onClearFilters={clearFilters}
           fixedWidthColumnIds={["status", "startedBy", "startedAt"]}
           flexibleColumnIds={["title"]}
-          columnDropOrder={["startedBy", "startedAt", "status"]}
+          columnDropOrder={["startedAt", "status"]}
         />
 
         {confirming && confirmCopy && (
@@ -523,14 +523,13 @@ function useRunList() {
 }
 
 function RunTitleCell({ row, table }: CellContext<AgentRunListItem, unknown>) {
-  const { isOwn, runHref } = useRunList();
+  const { runHref } = useRunList();
   const run = row.original;
-  // A narrow table drops the Started by, Started and then Status columns.
-  // Their facts move into the row: what started it, its age and status into
-  // the subline, and its status into the icon, which turns into its state icon.
+  // A narrow table drops the Started and then Status columns; Started by
+  // stays. Their facts move into the row: its age and status into the
+  // subline, and its status into the icon, which turns into its state icon.
   const hidden = (id: string) => table.getColumn(id)?.getIsVisible() === false;
   const narrow = hidden("status");
-  const showCaller = hidden("startedBy");
   const marks = runStatusMarks(run);
   const facts = [
     ...(narrow ? [marks.chip?.label ?? marks.label] : []),
@@ -547,15 +546,7 @@ function RunTitleCell({ row, table }: CellContext<AgentRunListItem, unknown>) {
           <TerminalSquare className="size-5 text-muted-foreground" />
         )
       }
-      description={
-        showCaller || facts ? (
-          <span className="flex min-w-0 items-center gap-1.5">
-            {/* A linked badge keeps its own click; a plain one opens the row. */}
-            {showCaller && <RunCallerBadge run={run} isOwn={isOwn(run)} />}
-            {facts && <span className="min-w-0 truncate">{facts}</span>}
-          </span>
-        ) : undefined
-      }
+      description={facts || undefined}
     />
   );
 }

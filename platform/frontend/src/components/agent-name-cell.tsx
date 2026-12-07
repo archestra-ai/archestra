@@ -34,8 +34,7 @@ export function AgentNameCell({
   /** Open an entity dialog when it has no separate detail page. */
   onClick?: () => void;
   builtIn?: boolean;
-  /** One line under the name; a string also becomes its tooltip. */
-  description?: ReactNode;
+  description?: string | null;
   labels?: AgentLabels;
   extraBadges?: ReactNode;
   /** Compact trailing affordance that stays visible when metadata badges wrap. */
@@ -142,7 +141,7 @@ export function AgentNameCell({
             // it: the owner line renders nothing for an org-wide record.
             <span
               className="min-w-0 !max-w-none !shrink truncate [&:not(:first-child)]:before:content-['·_']"
-              title={typeof description === "string" ? description : undefined}
+              title={description}
             >
               {description}
             </span>

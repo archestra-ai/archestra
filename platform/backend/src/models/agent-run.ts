@@ -204,6 +204,67 @@ class AgentRunModel {
     return { agentId, callerRun, startedVia, account };
   }
 
+  /**
+   * The sessions a run's session started, oldest first: each session whose
+   * first turn to record an origin names this one, read as that turn. The
+   * same turn decides the session's caller in `callerRunExpression`.
+   */
+  static async findStartedSessions(params: {
+    organizationId: string;
+    workloadName: string;
+    limit: number;
+  }): Promise<
+    {
+      agentId: string;
+      agentName: string;
+      /** The session's id, as its Agent's Runs tab opens it. */
+      runId: string;
+      runTitle: string;
+      startedAt: Date;
+    }[]
+  > {
+    const rows = await db.execute<{
+      agent_id: string;
+      agent_name: string;
+      run_id: string;
+      run_title: string;
+      started_at: string;
+    }>(sql`
+      SELECT * FROM (
+        SELECT DISTINCT ON (turn.workload_name)
+          turn.agent_id,
+          agent.name AS agent_name,
+          coalesce(workspace.id, turn.task_id) AS run_id,
+          turn.title AS run_title,
+          turn.started_at,
+          turn.origin_llm_session_id
+        FROM agent_runs turn
+        JOIN agents agent ON agent.id = turn.agent_id
+        LEFT JOIN agent_workspaces workspace
+          ON workspace.workload_name = turn.workload_name
+        WHERE turn.organization_id = ${params.organizationId}
+          AND turn.origin_llm_session_id IS NOT NULL
+          AND turn.workload_name <> ${params.workloadName}
+          AND turn.workload_name IN (
+            SELECT named.workload_name FROM agent_runs named
+            WHERE named.organization_id = ${params.organizationId}
+              AND named.origin_llm_session_id = ${params.workloadName}
+          )
+        ORDER BY turn.workload_name, turn.started_at ASC
+      ) started
+      WHERE started.origin_llm_session_id = ${params.workloadName}
+      ORDER BY started.started_at ASC
+      LIMIT ${params.limit}
+    `);
+    return rows.rows.map((row) => ({
+      agentId: row.agent_id,
+      agentName: row.agent_name,
+      runId: row.run_id,
+      runTitle: row.run_title,
+      startedAt: new Date(row.started_at),
+    }));
+  }
+
   static async setOriginLlmSessionId(params: {
     taskId: string;
     originLlmSessionId: string;

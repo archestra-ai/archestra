@@ -71,11 +71,11 @@ import {
   preflightAgentRuntimeModelReadiness,
   runSetsOwnClaudeToken,
 } from "@/services/agent-runtime/preflight";
-import { slackThreadUrl } from "@/services/agent-runtime/run-caller";
 import {
   mayAttachAgentRun,
   mayReadAgentRunOutput,
 } from "@/services/agent-runtime/run-access";
+import { slackThreadUrl } from "@/services/agent-runtime/run-caller";
 import {
   agentRunUrl,
   submittedRunNextStep,

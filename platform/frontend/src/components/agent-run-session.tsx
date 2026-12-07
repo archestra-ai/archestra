@@ -27,7 +27,7 @@ import {
   RunCallerBadge,
   type RunCallerFields,
 } from "@/components/agent-pages/run-caller-badge";
-import { RunTrace } from "@/components/agent-pages/run-trace";
+import { hasRunFlow, RunTrace } from "@/components/agent-pages/run-trace";
 import { AgentRunHeader } from "@/components/agent-run-header";
 import { AgentRunLiveness } from "@/components/agent-run-liveness";
 import {
@@ -129,18 +129,9 @@ export function AgentRunChatSession({
   const [portCommandCopied, setPortCommandCopied] = useState(false);
   const run = query.data;
   const now = useRuntimeClock(true);
-  // What called the run, when it stored more than its account.
-  const callerBadge = run?.caller ? (
-    <RunCallerBadge
-      run={{
-        caller: run.caller,
-        actorKind: run.actorKind,
-        actorId: run.actorId,
-        initiatorName: null,
-      }}
-      compact
-    />
-  ) : null;
+  // The details panel shows the run's flow when it says more than the
+  // account behind it, and that account otherwise.
+  const showFlow = hasRunFlow(run?.trace, run?.startedRuns);
 
   // The trace link opens the run's LLM session (`llmSessionId`). It is shown
   // to the owner only, and `log:read` lets them open it. `sessionId` stays
@@ -476,7 +467,6 @@ export function AgentRunChatSession({
                       compact
                     />
                   </span>
-                  {callerBadge}
                 </div>
               </div>
               {headerActions}
@@ -503,7 +493,6 @@ export function AgentRunChatSession({
               agentImage={<AgentIcon icon={run.agent.icon} size={20} />}
               started={`Started ${formatDistance(new Date(run.startedAt), now, { addSuffix: true })}`}
               startedTitle={new Date(run.startedAt).toLocaleString()}
-              caller={callerBadge}
               actions={headerActions}
             />
           )
@@ -576,16 +565,32 @@ export function AgentRunChatSession({
           >
             <div className="min-h-0 flex-1 overflow-y-auto p-4">
               <dl className="grid grid-cols-2 gap-x-3 gap-y-4 text-sm">
-                <div className="col-span-2 min-w-0">
-                  <dt className="text-xs text-muted-foreground">Started by</dt>
-                  <dd className="mt-1 flex min-w-0">
-                    {startedBy ? (
-                      <RunCallerBadge {...startedBy} />
-                    ) : (
-                      <span>{isOwner ? "You" : "Run owner"}</span>
-                    )}
-                  </dd>
-                </div>
+                {/* The flow names what started the run; without one, its account. */}
+                {showFlow ? (
+                  <div className="col-span-2 min-w-0">
+                    <dt className="mb-2 text-xs text-muted-foreground">Flow</dt>
+                    <dd className="min-w-0">
+                      <RunTrace
+                        trace={run.trace}
+                        startedRuns={run.startedRuns}
+                        runTitle={run.title}
+                      />
+                    </dd>
+                  </div>
+                ) : (
+                  <div className="col-span-2 min-w-0">
+                    <dt className="text-xs text-muted-foreground">
+                      Started by
+                    </dt>
+                    <dd className="mt-1 flex min-w-0">
+                      {startedBy ? (
+                        <RunCallerBadge {...startedBy} />
+                      ) : (
+                        <span>{isOwner ? "You" : "Run owner"}</span>
+                      )}
+                    </dd>
+                  </div>
+                )}
                 <div>
                   <dt className="text-xs text-muted-foreground">Started</dt>
                   <dd className="mt-1">
@@ -594,16 +599,6 @@ export function AgentRunChatSession({
                     })}
                   </dd>
                 </div>
-                {run.trace && run.trace.steps.length > 1 && (
-                  <div className="col-span-2 min-w-0">
-                    <dt className="mb-2 text-xs text-muted-foreground">
-                      How it started
-                    </dt>
-                    <dd className="min-w-0">
-                      <RunTrace trace={run.trace} runTitle={run.title} />
-                    </dd>
-                  </div>
-                )}
                 <div className="col-span-2">
                   <dt className="mb-2 text-xs text-muted-foreground">Run ID</dt>
                   <dd>

@@ -2808,7 +2808,7 @@ test("an App without access to the policy repository is asked for that access, n
       ...source,
       githubAppConfigId: "app-1",
       lastSyncError:
-        "The GitHub App has no access to example/policies. Add the repository to the App's installation on GitHub.",
+        "The GitHub App has no access to example/policies. Add the repository to the App's installation on GitHub. If example/policies was deleted or renamed, pick another with Edit source.",
     },
   };
   server.use(

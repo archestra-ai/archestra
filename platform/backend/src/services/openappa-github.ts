@@ -25,8 +25,10 @@ export type GithubErrorPolicy = (response: Response) => Promise<ApiError>;
  * 403 or 404 then names neither. The check mints the job's token anew and
  * throws GitHub's refusal of that one, which does.
  */
+// One entry for each token minted, grant checks' included: room for an
+// hour of them, so a job's token keeps its check until the token expires.
 const tokenChecks = new LRUCacheManager<() => Promise<void>>({
-  maxSize: 256,
+  maxSize: 4096,
   defaultTtl: 60 * 60_000,
 });
 

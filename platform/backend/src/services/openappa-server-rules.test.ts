@@ -2036,7 +2036,7 @@ test("an App whose installation does not include the policy repository is told a
 
   await syncAppaGithubPolicy(org.id);
   expect((await OpenAppaGithubSyncModel.find(org.id))?.lastSyncError).toBe(
-    "The GitHub App has no access to example/policies. Add the repository to the App's installation on GitHub.",
+    "The GitHub App has no access to example/policies. Add the repository to the App's installation on GitHub. If example/policies was deleted or renamed, pick another with Edit source.",
   );
   // Every permission is refused, but none is named: the access is what
   // the App lacks.
@@ -2074,14 +2074,14 @@ test("a token minted before the installation lost the repository is refused with
   try {
     await syncAppaGithubPolicy(org.id);
     expect((await OpenAppaGithubSyncModel.find(org.id))?.lastSyncError).toBe(
-      "The GitHub App has no access to example/policies. Add the repository to the App's installation on GitHub.",
+      "The GitHub App has no access to example/policies. Add the repository to the App's installation on GitHub. If example/policies was deleted or renamed, pick another with Edit source.",
     );
     // The refused token is dropped: the next sync asks GitHub at once.
     const asked = tokens.length;
     await syncAppaGithubPolicy(org.id);
     expect(tokens.length).toBeGreaterThan(asked);
     expect((await OpenAppaGithubSyncModel.find(org.id))?.lastSyncError).toBe(
-      "The GitHub App has no access to example/policies. Add the repository to the App's installation on GitHub.",
+      "The GitHub App has no access to example/policies. Add the repository to the App's installation on GitHub. If example/policies was deleted or renamed, pick another with Edit source.",
     );
   } finally {
     vi.useRealTimers();
@@ -2172,6 +2172,46 @@ test("a token GitHub refuses on every request checks the App's grants once a min
     for (let request = 0; request < 3; request++)
       await expect(read()).rejects.toThrow("missing.toml not found");
     expect(minted).toBe(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a check that cannot get a fresh token leaves the request its own error", async ({
+  makeOrganization,
+}) => {
+  config.openappa.enabled = true;
+  const org = await makeOrganization();
+  await connectApp({ organizationId: org.id });
+  const { token } = await resolveOpenAppaGithubAccess(
+    {
+      organizationId: org.id,
+      githubPatId: null,
+      githubAppConfigId: (await OpenAppaGithubSyncModel.find(org.id))
+        ?.githubAppConfigId as string,
+      repo: "example/policies",
+    },
+    { contents: "read" },
+  );
+  server.use(
+    http.post(
+      "https://api.github.com/app/installations/:installation/access_tokens",
+      () => new Response(null, { status: 503 }),
+    ),
+    http.get(
+      `${REPO}/contents/missing.toml`,
+      () => new Response(null, { status: 404 }),
+    ),
+  );
+  vi.setSystemTime(Date.now() + 2 * 60_000);
+  try {
+    await expect(
+      githubJson({
+        url: `${REPO}/contents/missing.toml`,
+        token,
+        errors: async () => new ApiError(404, "missing.toml not found"),
+      }),
+    ).rejects.toThrow("missing.toml not found");
   } finally {
     vi.useRealTimers();
   }

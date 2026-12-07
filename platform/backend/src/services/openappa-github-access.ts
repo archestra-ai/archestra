@@ -82,7 +82,7 @@ export class MissingGithubPermission extends ApiError {
       403,
       "missing" in params
         ? `The GitHub App is missing the ${describePermissions(missing)} permission${count > 1 ? "s" : ""}. Grant ${count > 1 ? "them" : "it"} in the App's settings on GitHub, then accept the change on its installation.`
-        : `The GitHub App has no access to ${params.repo}. Add the repository to the App's installation on GitHub.`,
+        : `The GitHub App has no access to ${params.repo}. Add the repository to the App's installation on GitHub. If ${params.repo} was deleted or renamed, pick another with Edit source.`,
     );
     this.repo = params.repo;
     this.missing = missing;
@@ -315,7 +315,16 @@ async function jobAccess(params: {
     async () => {
       if (Date.now() - checkedAt < TOKEN_RECHECK_AFTER_MS) return;
       checkedAt = Date.now();
-      await jobAccess({ ...params, definition, fresh: true });
+      try {
+        await jobAccess({ ...params, definition, fresh: true });
+      } catch (error) {
+        // Only a refusal says more than the request's own error.
+        if (error instanceof MissingGithubPermission) throw error;
+        logger.warn(
+          { err: error, repo: params.repo },
+          "OpenAPPA could not check the GitHub App's grants",
+        );
+      }
     },
     Math.max(0, expiresAt - mintedAt),
   );

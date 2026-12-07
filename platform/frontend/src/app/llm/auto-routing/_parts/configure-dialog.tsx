@@ -42,7 +42,9 @@ import {
   useSimulateAutoRouting,
   useUpdateAutoRouter,
 } from "@/lib/auto-routing.query";
+import { useFeature } from "@/lib/config/config.query";
 import { useDebouncedValue } from "@/lib/hooks/use-debounced-value";
+import { useModelProviderCatalog } from "@/lib/integration-overrides";
 import { useModelsWithApiKeys } from "@/lib/llm-models.query";
 import { useLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
 import { formatCurrency } from "@/lib/utils/format-currency";
@@ -182,16 +184,28 @@ function ConfigureForm({
   const limitedTier =
     limitedTiers.find((limit) => limit.kind === "responses-only") ??
     limitedTiers[0];
+  const noOrganizationKey =
+    options.keysLoaded &&
+    !options.keys.some((key) => options.eligible.has(key.id));
+  const missingKeyProblem =
+    noOrganizationKey && tiersEdited
+      ? "Add a provider key shared with the whole organization first."
+      : null;
   const problem =
     nameError ??
-    (missingTier && tiersEdited
-      ? `Choose a ${missingTier} model and key.`
-      : unsharedKey && tiersEdited
-        ? `Share "${unsharedKey.name}" with the whole organization, or pick another key.`
-        : !values.decision.model
-          ? "Choose a decision model."
-          : (budgetError ?? factorError));
+    (missingKeyProblem
+      ? missingKeyProblem
+      : missingTier && tiersEdited
+        ? `Choose a ${missingTier} model and key.`
+        : unsharedKey && tiersEdited
+          ? `Share "${unsharedKey.name}" with the whole organization, or pick another key.`
+          : !values.decision.model
+            ? "Choose a decision model."
+            : (budgetError ?? factorError));
   const isDirty = form.formState.isDirty;
+  // Without an organization key no edit can fix the form, so say why Create
+  // is off before any edit.
+  const footerProblem = isDirty ? problem : missingKeyProblem;
 
   const onSubmit = form.handleSubmit((submitted) => {
     const close = (saved: unknown) => {
@@ -229,19 +243,17 @@ function ConfigureForm({
           <section className="space-y-3">
             <div className="space-y-1">
               <h3 className="text-sm font-medium">Models</h3>
-              <p className="text-xs text-muted-foreground">
-                Only provider keys shared with the whole organization can run a
-                router, since every chat, agent and virtual key on it uses them.{" "}
-                {!options.keys.some((key) => options.eligible.has(key.id)) && (
-                  <Link
-                    href="/llm/model-providers"
-                    className="text-primary hover:underline"
-                  >
-                    Add an organization key
-                  </Link>
-                )}
-              </p>
+              {!noOrganizationKey && (
+                <p className="text-xs text-muted-foreground">
+                  Only provider keys shared with the whole organization can run
+                  a router, since every chat, agent and virtual key on it uses
+                  them.
+                </p>
+              )}
             </div>
+            {noOrganizationKey && (
+              <NoOrganizationKeyNotice personalKeys={options.personalKeys} />
+            )}
             <ul className="divide-y rounded-md border">
               {TIER_NAMES.map((tier) => (
                 <TierRow
@@ -313,9 +325,9 @@ function ConfigureForm({
           />
         </DialogBody>
         <DialogStickyFooter className="mt-0">
-          {problem && isDirty ? (
+          {footerProblem ? (
             <p className="mr-auto text-xs text-destructive">
-              <span>{problem}</span>
+              <span>{footerProblem}</span>
             </p>
           ) : null}
           <DialogCancelButton>Cancel</DialogCancelButton>
@@ -914,6 +926,67 @@ function TierSplit({
 
 type TierOptions = ReturnType<typeof useTierOptions>;
 
+/**
+ * Why no tier can be picked, and the way forward: a router runs every caller
+ * on its tiers' keys, so a personal subscription or key cannot back one. A
+ * caller holding one is offered an API key of the same provider, shared with
+ * the organization.
+ */
+function NoOrganizationKeyNotice({
+  personalKeys,
+}: {
+  personalKeys: TierOptions["personalKeys"];
+}) {
+  // Fresh, as Model providers reads it, so the link never names a provider
+  // the admins just turned off.
+  const catalog = useModelProviderCatalog({ fresh: true });
+  const geminiVertexAiEnabled = useFeature("geminiVertexAiEnabled");
+  const provider = personalKeys.find(
+    (key) =>
+      catalog.canAddApiKey(key.provider) &&
+      !(key.provider === "gemini" && geminiVertexAiEnabled),
+  )?.provider;
+  const names = [...new Set(personalKeys.map((key) => key.name))];
+  return (
+    <InlineNotice variant="warning" data-testid="auto-routing-no-org-key">
+      <TriangleAlert aria-hidden />
+      <InlineNoticeBody>
+        <span className="font-medium">
+          No provider key is shared with the whole organization
+        </span>
+        <InlineNoticeText>
+          Every chat, agent and virtual key on a router runs on its tiers' keys.{" "}
+          {names.length > 0 ? (
+            <span>
+              {formatList(names)} {names.length === 1 ? "is" : "are"} only
+              yours, so {names.length === 1 ? "it" : "they"} can't run a
+              router.{" "}
+            </span>
+          ) : null}
+          Add an API key or an enterprise plan for the whole organization.
+        </InlineNoticeText>
+      </InlineNoticeBody>
+      <Button asChild variant="outline" size="xs" className="ml-auto">
+        <Link
+          href={
+            provider
+              ? `/llm/model-providers?create=${provider}&access=organization`
+              : "/llm/model-providers?create=any&access=organization"
+          }
+        >
+          {provider
+            ? `Add ${catalog.label(provider)} API key`
+            : "Add a provider key"}
+        </Link>
+      </Button>
+    </InlineNotice>
+  );
+}
+
+function formatList(items: string[]): string {
+  return new Intl.ListFormat("en", { type: "conjunction" }).format(items);
+}
+
 function TierRow({
   tier,
   form,
@@ -940,7 +1013,7 @@ function TierRow({
         selectedApiKeyId={keyId || null}
         open={keyOpen}
         onOpenChange={setKeyOpen}
-        disabled={disabled}
+        disabled={disabled || options.keys.length === 0}
         onSelectKey={(next) => {
           form.setValue(`tiers.${tier}.providerApiKeyId`, next, {
             shouldDirty: true,
@@ -951,7 +1024,11 @@ function TierRow({
         triggerVariant="select"
         triggerClassName="w-full"
         triggerAriaLabel={`${TIER_LABELS[tier]} provider key`}
-        emptyTriggerLabel="Select provider key..."
+        emptyTriggerLabel={
+          options.keysLoaded && options.keys.length === 0
+            ? "No organization key yet"
+            : "Select provider key..."
+        }
       />
       <Controller
         control={form.control}
@@ -981,7 +1058,8 @@ function TierRow({
 function useTierOptions(router: AutoRouter | null, state: AutoRoutingState) {
   const { eligibleApiKeyIds } = state;
   const tiers = router?.tiers;
-  const { data: allKeys = [] } = useLlmProviderApiKeys();
+  // Only a key list that loaded proves the organization has no key.
+  const { data: allKeys = [], isSuccess: keysLoaded } = useLlmProviderApiKeys();
   const { data: models = [] } = useModelsWithApiKeys({
     includeAssignments: false,
   });
@@ -1037,7 +1115,26 @@ function useTierOptions(router: AutoRouter | null, state: AutoRoutingState) {
       ),
     [models],
   );
-  return { keys, eligible, modelsByKey, chatLimits };
+  // The caller's own chat credentials (personal subscriptions and keys): they
+  // cannot run a router, which every caller on it would spend.
+  const personalKeys = useMemo(
+    () =>
+      allKeys.filter(
+        (key) =>
+          key.scope === "personal" &&
+          !eligible.has(key.id) &&
+          providerSupportsChat(key.provider),
+      ),
+    [allKeys, eligible],
+  );
+  return {
+    keys,
+    keysLoaded,
+    eligible,
+    modelsByKey,
+    chatLimits,
+    personalKeys,
+  };
 }
 
 /**

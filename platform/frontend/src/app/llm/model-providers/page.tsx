@@ -227,25 +227,24 @@ export default function ApiKeysPage() {
 
   // Dialog states
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
-  // `?create=<provider>&access=organization` opens the create dialog shared org-wide, which background callers (the auto-routing scorer) need.
+  // `?create=<provider>&access=organization` opens the create dialog shared org-wide, which background callers (the auto-routing scorer) and auto router tiers need. `?create=any` leaves the provider to the person.
   const createProvider = searchParams.get("create");
   const createShared = searchParams.get("access") === "organization";
-  const linkedCreate = useMemo(
-    (): Partial<LlmProviderApiKeyFormValues> | undefined =>
-      isSupportedProvider(createProvider) &&
+  const linkedCreate = useMemo(():
+    | Partial<LlmProviderApiKeyFormValues>
+    | undefined => {
+    const initialGrants = createShared
+      ? DEFAULT_CREDENTIAL_GRANTS.map((grant) => ({
+          ...grant,
+          name: "Everyone in the organization",
+        }))
+      : [];
+    if (createProvider === "any") return { initialGrants };
+    return isSupportedProvider(createProvider) &&
       providerCatalog.canAddApiKey(createProvider)
-        ? {
-            provider: createProvider,
-            initialGrants: createShared
-              ? DEFAULT_CREDENTIAL_GRANTS.map((grant) => ({
-                  ...grant,
-                  name: "Everyone in the organization",
-                }))
-              : [],
-          }
-        : undefined,
-    [createProvider, createShared, providerCatalog],
-  );
+      ? { provider: createProvider, initialGrants }
+      : undefined;
+  }, [createProvider, createShared, providerCatalog]);
   const [subscriptionToConnect, setSubscriptionToConnect] =
     useState<SubscriptionOffer | null>(null);
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);

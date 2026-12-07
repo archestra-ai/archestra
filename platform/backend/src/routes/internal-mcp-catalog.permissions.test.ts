@@ -351,6 +351,70 @@ describe("internal MCP catalog built-in protection & ownership gates", () => {
       }
     });
 
+    test("a secret keeps no default, and no value when each installer enters one", async ({
+      makeUser,
+      makeMember,
+    }) => {
+      const reader = await makeUser();
+      await makeMember(reader.id, organizationId, { role: "member" });
+      const environment = [
+        {
+          key: "ASKED",
+          type: "secret" as const,
+          promptOnInstallation: true,
+          value: "plain-asked",
+          default: "plain-asked-default",
+        },
+        {
+          key: "SET",
+          type: "secret" as const,
+          promptOnInstallation: false,
+          default: "plain-set-default",
+        },
+      ];
+
+      // Saved through the API: neither is stored.
+      const saved = await app.inject({
+        method: "POST",
+        url: "/api/internal_mcp_catalog",
+        payload: {
+          name: `inline-${crypto.randomUUID().slice(0, 8)}`,
+          serverType: "local",
+          localConfig: { command: "node", environment },
+        },
+      });
+      expect(saved.statusCode).toBe(200);
+      const stored = await InternalMcpCatalogModel.findById(saved.json().id);
+      expect(JSON.stringify(stored?.localConfig)).not.toContain("plain-");
+
+      // Saved before this rule: stored, but not served.
+      const older = await InternalMcpCatalogModel.create(
+        {
+          name: `inline-old-${crypto.randomUUID().slice(0, 8)}`,
+          serverType: "local",
+          scope: "personal",
+          localConfig: { command: "node", environment },
+        },
+        {
+          organizationId,
+          authorId: user.id,
+          initialPermissionGrants: [
+            {
+              subject: { type: "user", id: reader.id },
+              actions: ["read", "use"],
+            },
+          ],
+        },
+      );
+      user = reader;
+      const served = await app.inject({
+        method: "GET",
+        url: `/api/internal_mcp_catalog/${older.id}`,
+      });
+      expect(served.statusCode).toBe(200);
+      expect(served.body).not.toContain("plain-");
+    });
+
     test("a clone by someone who may not edit the source gets none of its secrets", async ({
       makeUser,
       makeMember,

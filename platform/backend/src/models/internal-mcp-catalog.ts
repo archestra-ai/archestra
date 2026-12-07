@@ -829,6 +829,8 @@ class InternalMcpCatalogModel {
 
     if (expandSecrets) {
       await InternalMcpCatalogModel.expandSecrets(catalogItems);
+    } else {
+      InternalMcpCatalogModel.hideInlineSecretValues(catalogItems);
     }
 
     await InternalMcpCatalogModel.populateAuthorNames(catalogItems);
@@ -929,6 +931,8 @@ class InternalMcpCatalogModel {
 
     if (expandSecrets) {
       await InternalMcpCatalogModel.expandSecrets(catalogItems);
+    } else {
+      InternalMcpCatalogModel.hideInlineSecretValues(catalogItems);
     }
 
     await InternalMcpCatalogModel.populateAuthorNames(catalogItems);
@@ -1002,6 +1006,8 @@ class InternalMcpCatalogModel {
 
     if (expandSecrets) {
       await InternalMcpCatalogModel.expandSecrets([catalogItem]);
+    } else {
+      InternalMcpCatalogModel.hideInlineSecretValues([catalogItem]);
     }
 
     await InternalMcpCatalogModel.populateGrantedScope([catalogItem]);
@@ -2393,6 +2399,28 @@ class InternalMcpCatalogModel {
       return { bag: resolved.secret, isVault: true };
     }
     return { bag: source.secret, isVault: false };
+  }
+
+  /**
+   * Entries saved before secrets lost their default (and their value when
+   * each installer enters one) may still hold them in plain text: leave them
+   * out of what is served.
+   */
+  private static hideInlineSecretValues(
+    catalogItems: Array<Pick<InternalMcpCatalog, "localConfig">>,
+  ): void {
+    for (const item of catalogItems) {
+      const environment = item.localConfig?.environment;
+      if (!item.localConfig || !environment) continue;
+      item.localConfig = {
+        ...item.localConfig,
+        environment: environment.map((envVar) => {
+          if (envVar.type !== "secret") return envVar;
+          const { default: _default, value, ...rest } = envVar;
+          return envVar.promptOnInstallation ? rest : { ...rest, value };
+        }),
+      };
+    }
   }
 
   private static async expandSecrets(

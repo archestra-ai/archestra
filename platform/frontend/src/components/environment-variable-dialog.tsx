@@ -620,7 +620,8 @@ function StaticValueEditor({
       <Label htmlFor="env-var-value">Value</Label>
       {hasStoredSecret && (
         <FieldDescription>
-          Stored. Leave blank to keep it, or enter a new value to replace.
+          A value is already stored. Leave blank to keep it, or enter a new
+          value to replace.
         </FieldDescription>
       )}
       <SecretInput

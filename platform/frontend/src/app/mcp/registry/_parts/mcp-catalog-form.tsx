@@ -356,6 +356,24 @@ export function McpCatalogForm({
 
   const instructions = form.watch("instructions");
   const currentServerType = form.watch("serverType");
+
+  // Secrets set on the server directly that have no value, typed or saved:
+  // e.g. a clone that did not get the source's saved secrets.
+  const watchedEnvironment = form.watch("localConfig.environment");
+  const secretKeysWithoutValue = (
+    currentServerType === "local" ? (watchedEnvironment ?? []) : []
+  )
+    .filter(
+      (env) =>
+        env.type === "secret" &&
+        !env.promptOnInstallation &&
+        !env.credentialId &&
+        !env.value?.trim() &&
+        env.key.trim() &&
+        !storedSecretKeys.has(env.key),
+    )
+    .map((env) => env.key);
+
   const requiresOAuthClientCredentials =
     authMethod === "oauth" &&
     getRequiredOAuthAppCredentialState({
@@ -995,6 +1013,24 @@ export function McpCatalogForm({
                   <span className="font-mono">
                     {envRuleViolations.join(", ")}
                   </span>
+                </InlineNoticeText>
+              </InlineNotice>
+            )}
+
+            {secretKeysWithoutValue.length > 0 && (
+              <InlineNotice>
+                <AlertTriangle aria-hidden="true" />
+                <span className="font-medium">
+                  No value for{" "}
+                  <span className="font-mono">
+                    {secretKeysWithoutValue.join(", ")}
+                  </span>
+                </span>
+                <InlineNoticeText>
+                  The server starts without{" "}
+                  {secretKeysWithoutValue.length === 1 ? "it" : "them"}. Enter a
+                  value under Environment variables, or ask for it at
+                  installation.
                 </InlineNoticeText>
               </InlineNotice>
             )}
@@ -1830,8 +1866,9 @@ export function McpCatalogForm({
                                           </FormLabel>
                                           {hasSavedClientSecret && (
                                             <FormDescription>
-                                              Stored. Leave blank to keep it, or
-                                              enter a new value to replace.
+                                              A value is already stored. Leave
+                                              blank to keep it, or enter a new
+                                              value to replace.
                                             </FormDescription>
                                           )}
                                           <FormControl>

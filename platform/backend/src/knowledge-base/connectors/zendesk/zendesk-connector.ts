@@ -670,8 +670,16 @@ function ticketToDocument(
   if (tags.length > 0) lines.push(`Tags: ${tags.join(", ")}`);
   lines.push("", "## Description", "", ticket.description?.trim() ?? "");
 
-  // Zendesk stores the description as the ticket's first comment.
-  const replies = comments.slice(1).filter((c) => c.body);
+  // Zendesk stores the description as the ticket's first comment, but sorts
+  // comments by creation second and then id, so a reply made in the same
+  // second can come before it. Drop the comment that matches it instead.
+  const description = normalizeWhitespace(ticket.description ?? "");
+  const descriptionIndex = description
+    ? comments.findIndex((c) => normalizeWhitespace(c.body) === description)
+    : -1;
+  const replies = comments.filter(
+    (c, index) => index !== descriptionIndex && c.body,
+  );
   if (replies.length > 0) {
     lines.push("", "## Comments");
     for (const comment of replies) {
@@ -796,6 +804,10 @@ function laterIso(
 
 function toUnixSeconds(iso: string): number {
   return Math.floor(Date.parse(iso) / 1000);
+}
+
+function normalizeWhitespace(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
 }
 
 function retryAfterMs(header: string | null): number {

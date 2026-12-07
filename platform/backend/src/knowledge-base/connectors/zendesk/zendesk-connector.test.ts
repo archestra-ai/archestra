@@ -379,6 +379,33 @@ describe("ZendeskConnector", () => {
       expect(doc.content).toContain("### Requester\n\nThat fixed it.");
     });
 
+    test("keeps a reply that Zendesk sorts ahead of the description", async () => {
+      // Seen live: a reply made in the same second as the ticket came first.
+      routeFetch({
+        "/api/v2/incremental/tickets/cursor": () => exportPage([ticket(7)]),
+        "/api/v2/tickets/7/comments": () => ({
+          comments: [
+            {
+              id: 9,
+              author_id: 10,
+              plain_body: "Clearing cookies did not help.",
+            },
+            { id: 3, author_id: 10, plain_body: "Description  7\n" },
+          ],
+          users: [{ id: 10, name: "Requester" }],
+          meta: { has_more: false },
+        }),
+      });
+
+      const [batch] = await collect(
+        connector.sync({ config, credentials, checkpoint: null }),
+      );
+
+      const { content } = batch.documents[0];
+      expect(content).toContain("Clearing cookies did not help.");
+      expect(content.match(/Description\s+7/g)).toHaveLength(1);
+    });
+
     test("follows comment pagination on the configured host only", async () => {
       routeFetch({
         "/api/v2/incremental/tickets/cursor": () => exportPage([ticket(7)]),

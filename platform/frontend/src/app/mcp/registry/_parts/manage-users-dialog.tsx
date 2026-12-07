@@ -106,6 +106,7 @@ import {
   DeploymentStatusDot,
   getDeploymentLabel,
   STATE_PRIORITY,
+  toDeploymentState,
 } from "./deployment-status";
 import { DesktopMcpArgumentsDialog } from "./desktop-mcp-arguments-dialog";
 import {
@@ -1832,9 +1833,7 @@ function resolveDeploymentState(
 ): DeploymentState {
   const state =
     (status.podName && canonicalStateByPod.get(status.podName)) || status.state;
-  return (
-    state === "not_created" || state === "succeeded" ? "running" : state
-  ) as DeploymentState;
+  return toDeploymentState(state);
 }
 
 // `scope` is nullable on rows created before it existed; a team id implies a

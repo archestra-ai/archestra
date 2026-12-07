@@ -9,6 +9,18 @@ export const ENVIRONMENT_DEFAULT_VALUE = "default";
 export const ENVIRONMENT_SECTION_PARAM = "section";
 
 /**
+ * Settings link that opens an environment's editor on its Network Egress
+ * Policy. Pass {@link ENVIRONMENT_DEFAULT_VALUE} for the default environment.
+ */
+export function environmentEgressHref(id: string): string {
+  const params = new URLSearchParams({
+    [ENVIRONMENT_EDIT_PARAM]: id,
+    [ENVIRONMENT_SECTION_PARAM]: "egress",
+  });
+  return `/settings/environments?${params.toString()}`;
+}
+
+/**
  * Search string (without leading `?`) with `?edit=<id>` set, preserving other
  * params, so an open environment editor is shareable via the address bar. The
  * `create` param is removed since the two dialogs are mutually exclusive.

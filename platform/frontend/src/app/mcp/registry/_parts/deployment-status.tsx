@@ -22,6 +22,16 @@ export type DeploymentState =
   | "hibernated"
   | "waking";
 
+/**
+ * The state a pod's dot and label show: a pod that never needed creating, or
+ * that finished, counts as running.
+ */
+export function toDeploymentState(state: string): DeploymentState {
+  return (
+    state === "not_created" || state === "succeeded" ? "running" : state
+  ) as DeploymentState;
+}
+
 export const HIBERNATED_STATUS_DESCRIPTION =
   "Scaled down after being idle — wakes automatically on next use";
 

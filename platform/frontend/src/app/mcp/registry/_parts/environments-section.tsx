@@ -580,7 +580,11 @@ function NamespaceCell({ namespace }: { namespace: string | null }) {
   return <span className="text-muted-foreground">—</span>;
 }
 
-function NetworkPolicyCell({ policy }: { policy: NetworkPolicy | null }) {
+export function NetworkPolicyCell({
+  policy,
+}: {
+  policy: NetworkPolicy | null;
+}) {
   if (!policy) {
     return (
       <ExternalDocsLink

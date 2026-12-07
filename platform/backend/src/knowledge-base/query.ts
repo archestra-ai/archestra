@@ -5,7 +5,7 @@ import {
 } from "@archestra/shared";
 import config from "@/config";
 import logger from "@/logging";
-import { OrganizationModel } from "@/models";
+import { KbChunkModel, OrganizationModel } from "@/models";
 import type { Bm25Tuning, VectorSearchResult } from "@/models/kb-chunk";
 import KbDocumentAccessModel from "@/models/kb-document-access";
 import type { GrantPrincipal } from "@/models/resource-permission-subject";
@@ -159,6 +159,28 @@ export class QueryService {
       ? await this.resolveBm25(organizationId, searchLanguages, connectorIds)
       : undefined;
 
+    // A latest-item query also fetches the newest documents matching its topic
+    // (the undated first keyword query), alongside the ranked lanes. In a long
+    // series of near-identical documents the newest is often not among the
+    // best text matches, so neither lane would ever surface it.
+    const recentTopic =
+      wantsLatest && hybridEnabled
+        ? expandedQueries.find((eq) => eq.type === "keyword")?.queryText
+        : undefined;
+    const recentMatchesPromise = recentTopic
+      ? this.findRecentMatches({
+          connectorIds,
+          queryText: recentTopic,
+          languages: searchLanguages,
+          userAcl: params.userAcl,
+          grantPrincipals,
+          bypassAcl,
+          environmentId,
+          metadataFilter,
+          limit,
+        })
+      : Promise.resolve([]);
+
     const perQueryResults = await Promise.all(
       expandedQueries.map((eq) =>
         this.searchSingleQuery({
@@ -252,6 +274,15 @@ export class QueryService {
 
     let topResults = deduped.slice(0, candidateLimit);
 
+    // The newest matching documents join the candidates the reranker scores,
+    // once per document, so ordering by date can pick the latest of them.
+    const seenDocuments = new Set(topResults.map((row) => row.documentId));
+    for (const row of await recentMatchesPromise) {
+      if (seenDocuments.has(row.documentId)) continue;
+      seenDocuments.add(row.documentId);
+      topResults.push(row);
+    }
+
     const preRerankCount = topResults.length;
     topResults = await rerank({
       queryText,
@@ -339,6 +370,27 @@ export class QueryService {
     });
 
     return this.mapResults(topResults);
+  }
+
+  /**
+   * The newest documents matching a latest-item query's topic. Reads
+   * PostgreSQL directly, which holds the canonical chunks, ACLs and metadata
+   * whatever retrieval backend is configured, so its rows need no external
+   * verification. Strictly an enhancement: a failure or timeout leaves the
+   * ranked lanes to answer alone.
+   */
+  private async findRecentMatches(
+    params: Parameters<typeof KbChunkModel.findRecentMatches>[0],
+  ): Promise<VectorSearchResult[]> {
+    try {
+      return await KbChunkModel.findRecentMatches(params);
+    } catch (error) {
+      logger.warn(
+        { error: error instanceof Error ? error.message : String(error) },
+        "[QueryService] Recent documents search failed, continuing without it",
+      );
+      return [];
+    }
   }
 
   private async searchSingleQuery(params: {

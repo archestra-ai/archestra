@@ -1,3 +1,8 @@
+import {
+  KB_DOCUMENT_CREATED_TIME_KEYS,
+  KB_DOCUMENT_MODIFIED_TIME_KEYS,
+} from "@/types/knowledge-connector";
+
 /**
  * The date a knowledge document is about, for ranking "our last daily
  * meeting" style queries. Returns epoch milliseconds (UTC), or null when the
@@ -26,25 +31,12 @@ export function documentDate(
   }
   const metadata = document.metadata ?? {};
   return (
-    firstMetadataDate(metadata, CREATED_KEYS) ??
-    firstMetadataDate(metadata, MODIFIED_KEYS)
+    firstMetadataDate(metadata, KB_DOCUMENT_CREATED_TIME_KEYS) ??
+    firstMetadataDate(metadata, KB_DOCUMENT_MODIFIED_TIME_KEYS)
   );
 }
 
 // ===== Internal helpers =====
-
-// The metadata keys connectors store these timestamps under (Google Drive,
-// Notion, OneDrive/SharePoint, Jira, Dropbox, Salesforce).
-const CREATED_KEYS = ["createdTime", "createdDateTime", "created"];
-const MODIFIED_KEYS = [
-  "modifiedTime",
-  "lastModifiedDateTime",
-  "lastEditedTime",
-  "lastModifiedDate",
-  "clientModified",
-  "serverModified",
-  "updated",
-];
 
 const MONTHS = [
   "jan",
@@ -124,7 +116,7 @@ function latestLocalToday(now: Date): number {
 
 function firstMetadataDate(
   metadata: Record<string, unknown>,
-  keys: string[],
+  keys: readonly string[],
 ): number | null {
   for (const key of keys) {
     const value = metadata[key];

@@ -47,8 +47,6 @@ ARCHESTRA_CHAT_ANTHROPIC_API_KEY=sk-ant-...
 
 To skip the sign-in screen, set [`ARCHESTRA_AUTH_DEV_AUTO_AUTHENTICATE_EMAIL=admin@example.com`](/docs/admin/deployment/configuration#ARCHESTRA_AUTH_DEV_AUTO_AUTHENTICATE_EMAIL). It has no effect in a production build.
 
-To try S3 file storage, set [`ARCHESTRA_FILE_STORAGE_PROVIDER=s3`](/docs/admin/deployment/configuration#ARCHESTRA_FILE_STORAGE_PROVIDER): Tilt then starts MinIO as the store.
-
 ## Everyday Commands
 
 Run these from `platform/`:

@@ -27,6 +27,7 @@ import logger from "@/logging";
 import {
   AgentRunModel,
   AgentRunTranscriptModel,
+  InternalMcpCatalogModel,
   McpServerModel,
   ProjectAccessModel,
   ProjectModel,
@@ -52,7 +53,19 @@ import {
 } from "@/services/agent-runtime/terminal-audit";
 import { agentRunTranscriptStore } from "@/services/agent-runtime/transcript-store";
 import { isPredefinedAdmin } from "@/services/agent-tool-assignment";
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
+import { mcpActiveUseTracker } from "@/services/mcp-active-use.ee";
 import { projectMcpDeploymentStatuses } from "@/services/mcp-deployment-statuses";
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
+import {
+  CONSOLE_WAKE_BUDGET_MS,
+  describeConsoleWakeFailure,
+  wakeMcpServerForDemand,
+} from "@/services/mcp-server-wake.ee";
+// SPDX-SnippetEnd
 import {
   createPollingNotifyHub,
   createPostgresNotifyHub,
@@ -109,6 +122,8 @@ interface McpExecSubscription {
     on: (event: string, listener: (...args: unknown[]) => void) => void;
     send: (data: Buffer | string) => void;
   };
+  /** Ends the demand an open shell holds on a local server's pod. */
+  endDemand?: () => void;
 }
 
 interface McpDeploymentStatusSubscription {
@@ -151,6 +166,15 @@ export class WebSocketService {
   } | null = null;
   private mcpLogsSubscriptions: Map<WebSocket, McpLogsSubscription> = new Map();
   private mcpExecSubscriptions: Map<WebSocket, McpExecSubscription> = new Map();
+  // The shell request a client is opening, from its first lookup until it has
+  // a subscription (a hibernated server's wake is the long part). Closing or
+  // re-opening the shell aborts it, so a superseded request opens nothing.
+  private mcpExecOpenings: Map<WebSocket, AbortController> = new Map();
+  // Shell open/close requests numbered in the order they arrived on each
+  // socket, before any lookup can reorder them: a request that a later one
+  // overtook while both waited on lookups is out of date.
+  private mcpExecLatestArrival: WeakMap<WebSocket, number> = new WeakMap();
+  private mcpExecArrivals: WeakMap<object, number> = new WeakMap();
   private agentRunAttachSubscriptions: Map<
     WebSocket,
     AgentRunAttachSubscription
@@ -227,11 +251,12 @@ export class WebSocketService {
     },
     subscribe_mcp_exec: (ws, message, clientContext) => {
       if (message.type !== "subscribe_mcp_exec") return;
-      return this.handleSubscribeMcpExec(
+      return this.handleSubscribeMcpExec({
         ws,
-        message.payload.serverId,
+        serverId: message.payload.serverId,
         clientContext,
-      );
+        arrival: this.mcpExecArrivals.get(message),
+      });
     },
     unsubscribe_mcp_exec: (ws) => {
       this.unsubscribeMcpExec(ws);
@@ -483,6 +508,14 @@ export class WebSocketService {
     message: ClientWebSocketMessage,
     ws: WebSocket,
   ): Promise<void> {
+    if (
+      message.type === "subscribe_mcp_exec" ||
+      message.type === "unsubscribe_mcp_exec"
+    ) {
+      const arrival = (this.mcpExecLatestArrival.get(ws) ?? 0) + 1;
+      this.mcpExecLatestArrival.set(ws, arrival);
+      this.mcpExecArrivals.set(message, arrival);
+    }
     const clientContext = this.getClientContext(ws);
     if (!clientContext) {
       return;
@@ -1375,18 +1408,45 @@ export class WebSocketService {
     });
   }
 
-  private async handleSubscribeMcpExec(
-    ws: WebSocket,
-    serverId: string,
-    clientContext: WebSocketClientContext,
-  ): Promise<void> {
+  private async handleSubscribeMcpExec(params: {
+    ws: WebSocket;
+    serverId: string;
+    clientContext: WebSocketClientContext;
+    arrival?: number;
+  }): Promise<void> {
+    const { ws, serverId, clientContext, arrival } = params;
+    const overtaken =
+      arrival !== undefined && arrival !== this.mcpExecLatestArrival.get(ws);
+    // A request that a later open or close overtook must not undo it.
+    if (overtaken) return;
     this.unsubscribeMcpExec(ws);
+    const opening = new AbortController();
+    this.mcpExecOpenings.set(ws, opening);
+    // The client may have gone while this message waited behind earlier
+    // checks; its close cleanup ran before there was an opening to abort.
+    if (ws.readyState !== WS.OPEN) opening.abort();
+    try {
+      await this.openMcpExecSession({ ws, serverId, clientContext, opening });
+    } finally {
+      if (this.mcpExecOpenings.get(ws) === opening) {
+        this.mcpExecOpenings.delete(ws);
+      }
+    }
+  }
 
+  private async openMcpExecSession(params: {
+    ws: WebSocket;
+    serverId: string;
+    clientContext: WebSocketClientContext;
+    opening: AbortController;
+  }): Promise<void> {
+    const { ws, serverId, clientContext, opening } = params;
     const mcpServer = await McpServerModel.findById(
       serverId,
       clientContext.userId,
       clientContext.userIsMcpServerAdmin,
     );
+    if (opening.signal.aborted) return;
 
     if (!mcpServer) {
       this.sendToClient(ws, {
@@ -1407,6 +1467,7 @@ export class WebSocketService {
         "mcpServerInstallation",
         "update",
       ));
+    if (opening.signal.aborted) return;
     if (!mayOpenShell) {
       this.sendToClient(ws, {
         type: "mcp_exec_error",
@@ -1422,6 +1483,14 @@ export class WebSocketService {
       { serverId, userId: clientContext.userId },
       "Exec session starting",
     );
+
+    const wake = await this.wakeMcpExecServer({
+      ws,
+      serverId,
+      mcpServer,
+      signal: opening.signal,
+    });
+    if (!wake.open) return;
 
     const stdin = new PassThrough();
     const stdout = new PassThrough();
@@ -1454,12 +1523,28 @@ export class WebSocketService {
           },
         );
 
+      // The client left or re-opened the shell while the exec was attaching.
+      if (opening.signal.aborted) {
+        stdin.destroy();
+        stdout.destroy();
+        stderr.destroy();
+        if (k8sWs.readyState <= 1) k8sWs.close();
+        return;
+      }
+
       this.mcpExecSubscriptions.set(ws, {
         serverId,
         stdin,
         stdout,
         stderr,
         k8sWs,
+        endDemand:
+          mcpServer.serverType === "local"
+            ? this.holdMcpExecDemand({
+                serverId,
+                renewableCredentials: wake.renewableCredentials,
+              })
+            : undefined,
       });
 
       const command = McpServerRuntimeManager.getExecCommand(serverId);
@@ -1492,7 +1577,13 @@ export class WebSocketService {
       });
 
       // K8s WS close -> notify client
+      // A replaced session's socket closes after the new one has started; it
+      // must not end the new session.
+      const ownsSession = () =>
+        this.mcpExecSubscriptions.get(ws)?.k8sWs === k8sWs;
+
       k8sWs.on("close", () => {
+        if (!ownsSession()) return;
         const reason = describeExecFailure(execStatus, capturedOutput);
         logger.info({ serverId, reason }, "K8s exec WebSocket closed");
         if (ws.readyState === WS.OPEN) {
@@ -1506,6 +1597,7 @@ export class WebSocketService {
 
       k8sWs.on("error", (err: unknown) => {
         logger.error({ err, serverId }, "K8s exec WebSocket error");
+        if (!ownsSession()) return;
         if (ws.readyState === WS.OPEN) {
           this.sendToClient(ws, {
             type: "mcp_exec_error",
@@ -1515,10 +1607,11 @@ export class WebSocketService {
         this.unsubscribeMcpExec(ws);
       });
     } catch (error) {
-      logger.error({ error, serverId }, "Failed to start exec session");
       stdin.destroy();
       stdout.destroy();
       stderr.destroy();
+      if (opening.signal.aborted) return;
+      logger.error({ error, serverId }, "Failed to start exec session");
 
       let errorMsg = "Failed to exec into pod";
       if (error instanceof Error) {
@@ -1536,6 +1629,112 @@ export class WebSocketService {
         payload: { serverId, error: errorMsg },
       });
     }
+  }
+
+  /**
+   * Wake the server's pod before a shell attaches to it, through the same wake
+   * a tool call uses. Returns false when the shell must not open: the wake
+   * failed (the client has been told) or the client left while it waited.
+   */
+  private async wakeMcpExecServer(params: {
+    ws: WebSocket;
+    serverId: string;
+    mcpServer: { name: string; serverType: string; catalogId: string | null };
+    signal: AbortSignal;
+  }): Promise<{ open: boolean; renewableCredentials: boolean }> {
+    const { ws, serverId, mcpServer, signal } = params;
+    const closed = { open: false, renewableCredentials: false };
+    // Only a local server has a pod to wake.
+    if (mcpServer.serverType !== "local") {
+      return { open: true, renewableCredentials: false };
+    }
+    if (signal.aborted) return closed;
+
+    // A wake that has not settled this fast has real work to do, so the client
+    // is told to show it; an awake server answers well within it.
+    const wakingNotice = setTimeout(() => {
+      if (signal.aborted || ws.readyState !== WS.OPEN) return;
+      this.sendToClient(ws, {
+        type: "mcp_exec_waking",
+        payload: { serverId },
+      });
+    }, MCP_EXEC_WAKING_NOTICE_DELAY_MS);
+
+    // SPDX-SnippetBegin
+    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+    try {
+      const catalogItem = mcpServer.catalogId
+        ? await InternalMcpCatalogModel.findById(mcpServer.catalogId, {
+            expandSecrets: false,
+          })
+        : null;
+      if (signal.aborted) return closed;
+      const renewableCredentials = Boolean(
+        catalogItem?.localConfig?.environment?.some(
+          (entry) => entry.credentialId,
+        ),
+      );
+      await wakeMcpServerForDemand({
+        mcpServerId: serverId,
+        mcpServerName: mcpServer.name,
+        hasCredentialEnvironment: renewableCredentials,
+        abortSignal: signal,
+        budgetMs: CONSOLE_WAKE_BUDGET_MS,
+      });
+      return { open: !signal.aborted, renewableCredentials };
+    } catch (error) {
+      if (signal.aborted) return closed;
+      const { message, unexpected } = describeConsoleWakeFailure(
+        error,
+        mcpServer.name,
+      );
+      logger[unexpected ? "error" : "warn"](
+        { err: error, serverId },
+        "Could not wake the MCP server for a shell",
+      );
+      this.sendToClient(ws, {
+        type: "mcp_exec_error",
+        payload: { serverId, error: message },
+      });
+      return closed;
+    } finally {
+      clearTimeout(wakingNotice);
+    }
+    // SPDX-SnippetEnd
+  }
+
+  /**
+   * An open shell is use of the server: hold its demand until the session
+   * ends, so idle hibernation does not scale the pod away under the shell.
+   * Returns the function that releases it.
+   */
+  private holdMcpExecDemand(params: {
+    serverId: string;
+    renewableCredentials: boolean;
+  }): () => void {
+    const { serverId, renewableCredentials } = params;
+    let endDemand: () => void = () => {};
+    const sessionOpen = new Promise<void>((resolve) => {
+      endDemand = resolve;
+    });
+    // SPDX-SnippetBegin
+    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+    // A server with renewable credentials also counts the shell as use of its
+    // credential, so a credential rotation elsewhere waits instead of
+    // replacing the pod under the shell, as it does for a tool call.
+    (renewableCredentials
+      ? mcpActiveUseTracker.trackCredentialUse(serverId, () => sessionOpen)
+      : mcpActiveUseTracker.trackActiveUse(serverId, () => sessionOpen)
+    ).catch((error) => {
+      logger.warn(
+        { err: error, serverId },
+        "Could not record an open shell as use of the MCP server",
+      );
+    });
+    // SPDX-SnippetEnd
+    return endDemand;
   }
 
   private handleMcpExecInput(
@@ -1567,9 +1766,12 @@ export class WebSocketService {
   }
 
   private unsubscribeMcpExec(ws: WebSocket): void {
+    this.mcpExecOpenings.get(ws)?.abort();
+    this.mcpExecOpenings.delete(ws);
     const sub = this.mcpExecSubscriptions.get(ws);
     if (!sub) return;
 
+    sub.endDemand?.();
     sub.stdin.destroy();
     sub.stdout.destroy();
     sub.stderr.destroy();
@@ -1942,6 +2144,8 @@ export class WebSocketService {
     for (const [ws] of this.mcpLogsSubscriptions) {
       this.unsubscribeMcpLogs(ws);
     }
+    for (const opening of this.mcpExecOpenings.values()) opening.abort();
+    this.mcpExecOpenings.clear();
     for (const [ws] of this.mcpExecSubscriptions) {
       this.unsubscribeMcpExec(ws);
     }
@@ -2294,6 +2498,10 @@ const MCP_DEPLOYMENT_STATUS_WATCH_RESYNC_MS = 60_000;
 // How much exec output we keep to diagnose why a session ended. The OCI
 // start-failure error is short and arrives first, so a small head is plenty.
 const EXEC_OUTPUT_CAPTURE_LIMIT = 4096;
+
+// A server that is already awake answers the wake at once; only a wake still
+// running after this delay is reported to the client as "waking".
+const MCP_EXEC_WAKING_NOTICE_DELAY_MS = 750;
 
 // Markers the container runtime emits when it can't start the exec'd binary
 // (i.e. the shell itself is missing). Deliberately specific — these are

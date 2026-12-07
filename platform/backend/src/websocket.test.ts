@@ -18,7 +18,11 @@ import { auth as betterAuth } from "@/auth/better-auth";
 import db, { schema } from "@/database";
 import { browserStreamFeature } from "@/features/browser-stream/services/browser-stream.feature";
 import { agentRuntimeManager } from "@/k8s/agent-runtime";
-import McpServerRuntimeManager from "@/k8s/mcp-server-runtime/manager";
+import { McpServerDeploymentFailedError } from "@/k8s/mcp-server-runtime";
+import McpServerRuntimeManager, {
+  McpServerWakeError,
+  McpServerWakePendingError,
+} from "@/k8s/mcp-server-runtime/manager";
 import {
   A2AContextModel,
   A2ATaskModel,
@@ -28,6 +32,8 @@ import {
 } from "@/models";
 import AgentModel from "@/models/agent";
 import { agentRunTranscriptStore } from "@/services/agent-runtime/transcript-store";
+// oxlint-disable-next-line no-restricted-imports -- test of the EE demand hold
+import { mcpActiveUseTracker } from "@/services/mcp-active-use.ee";
 import { type PgClient, PostgresNotifyHub } from "@/services/pg-notify-hub";
 import { projectService } from "@/services/project";
 import { softDeletedUsers } from "@/services/soft-deleted-users";
@@ -3491,6 +3497,677 @@ describe("websocket MCP exec", () => {
       expect.objectContaining({ type: "mcp_exec_started" }),
     );
     expect(service.mcpExecSubscriptions.has(editorWs)).toBe(true);
+  });
+
+  describe("waking a hibernated server", () => {
+    function connect(params: { userId: string; organizationId: string }) {
+      const ws = {
+        readyState: WS.OPEN,
+        send: vi.fn(),
+        close: vi.fn(),
+        on: vi.fn(),
+      } as unknown as WS;
+      service.clientContexts.set(ws, {
+        ...params,
+        userIsMcpServerAdmin: true,
+      });
+      return ws;
+    }
+    const sent = (ws: WS) =>
+      (ws.send as ReturnType<typeof vi.fn>).mock.calls.map((call) =>
+        JSON.parse(call[0] as string),
+      );
+    const types = (ws: WS) => sent(ws).map((m) => m.type);
+
+    test("tells the client it is waking, then opens the shell once the pod is ready", async ({
+      makeOrganization,
+      makeUser,
+      makeMcpServer,
+      makeInternalMcpCatalog,
+    }) => {
+      const org = await makeOrganization();
+      const user = await makeUser();
+      const catalog = await makeInternalMcpCatalog({ organizationId: org.id });
+      const mcpServer = await makeMcpServer({
+        scope: "org",
+        catalogId: catalog.id,
+        ownerId: user.id,
+      });
+      let podReady: (() => void) | undefined;
+      const ensureAwake = vi
+        .spyOn(McpServerRuntimeManager, "ensureAwake")
+        .mockImplementation(
+          () =>
+            new Promise<void>((resolve) => {
+              podReady = resolve;
+            }),
+        );
+      const execIntoMcpServer = vi
+        .spyOn(McpServerRuntimeManager, "execIntoMcpServer")
+        .mockResolvedValue({
+          k8sWs: makeMockK8sWs(),
+          podName: "mcp-test-pod-abc123",
+        });
+      vi.spyOn(McpServerRuntimeManager, "getExecCommand").mockReturnValue(
+        "kubectl exec -it ...",
+      );
+      const ws = connect({ userId: user.id, organizationId: org.id });
+
+      const opening = service.handleMessage(
+        { type: "subscribe_mcp_exec", payload: { serverId: mcpServer.id } },
+        ws,
+      );
+
+      await vi.waitFor(() =>
+        expect(sent(ws)).toContainEqual({
+          type: "mcp_exec_waking",
+          payload: { serverId: mcpServer.id },
+        }),
+      );
+      expect(ensureAwake).toHaveBeenCalledWith(mcpServer.id);
+      expect(execIntoMcpServer).not.toHaveBeenCalled();
+
+      podReady?.();
+      await opening;
+
+      expect(execIntoMcpServer).toHaveBeenCalledTimes(1);
+      expect(types(ws)).toEqual(["mcp_exec_waking", "mcp_exec_started"]);
+      expect(service.mcpExecSubscriptions.has(ws)).toBe(true);
+    });
+
+    test("does not announce a wake for a server that is already awake", async ({
+      makeOrganization,
+      makeUser,
+      makeMcpServer,
+      makeInternalMcpCatalog,
+    }) => {
+      const org = await makeOrganization();
+      const user = await makeUser();
+      const catalog = await makeInternalMcpCatalog({ organizationId: org.id });
+      const mcpServer = await makeMcpServer({
+        scope: "org",
+        catalogId: catalog.id,
+        ownerId: user.id,
+      });
+      vi.spyOn(McpServerRuntimeManager, "ensureAwake").mockResolvedValue();
+      vi.spyOn(McpServerRuntimeManager, "execIntoMcpServer").mockResolvedValue({
+        k8sWs: makeMockK8sWs(),
+        podName: "mcp-test-pod-abc123",
+      });
+      vi.spyOn(McpServerRuntimeManager, "getExecCommand").mockReturnValue(
+        "kubectl exec -it ...",
+      );
+      const ws = connect({ userId: user.id, organizationId: org.id });
+
+      await service.handleMessage(
+        { type: "subscribe_mcp_exec", payload: { serverId: mcpServer.id } },
+        ws,
+      );
+
+      expect(types(ws)).toEqual(["mcp_exec_started"]);
+    });
+
+    test("reports a deployment that cannot start and opens no shell", async ({
+      makeOrganization,
+      makeUser,
+      makeMcpServer,
+      makeInternalMcpCatalog,
+    }) => {
+      const org = await makeOrganization();
+      const user = await makeUser();
+      const catalog = await makeInternalMcpCatalog({ organizationId: org.id });
+      const mcpServer = await makeMcpServer({
+        name: "orbit-tracker",
+        scope: "org",
+        catalogId: catalog.id,
+        ownerId: user.id,
+      });
+      vi.spyOn(McpServerRuntimeManager, "ensureAwake").mockRejectedValue(
+        new McpServerDeploymentFailedError(
+          "Deployment orbit failed: ImagePullBackOff",
+        ),
+      );
+      const execIntoMcpServer = vi.spyOn(
+        McpServerRuntimeManager,
+        "execIntoMcpServer",
+      );
+      const ws = connect({ userId: user.id, organizationId: org.id });
+
+      await service.handleMessage(
+        { type: "subscribe_mcp_exec", payload: { serverId: mcpServer.id } },
+        ws,
+      );
+
+      expect(sent(ws)).toEqual([
+        {
+          type: "mcp_exec_error",
+          payload: {
+            serverId: mcpServer.id,
+            error:
+              "orbit-tracker cannot start until its image or configuration is fixed. ImagePullBackOff",
+          },
+        },
+      ]);
+      expect(execIntoMcpServer).not.toHaveBeenCalled();
+      expect(service.mcpExecSubscriptions.has(ws)).toBe(false);
+    });
+
+    test("reports a wake that lost its race as a retryable failure", async ({
+      makeOrganization,
+      makeUser,
+      makeMcpServer,
+      makeInternalMcpCatalog,
+    }) => {
+      const org = await makeOrganization();
+      const user = await makeUser();
+      const catalog = await makeInternalMcpCatalog({ organizationId: org.id });
+      const mcpServer = await makeMcpServer({
+        scope: "org",
+        catalogId: catalog.id,
+        ownerId: user.id,
+      });
+      vi.spyOn(McpServerRuntimeManager, "ensureAwake").mockRejectedValue(
+        new McpServerWakePendingError("orbit-tracker", 90_000),
+      );
+      const ws = connect({ userId: user.id, organizationId: org.id });
+
+      await service.handleMessage(
+        { type: "subscribe_mcp_exec", payload: { serverId: mcpServer.id } },
+        ws,
+      );
+
+      expect(sent(ws)).toEqual([
+        {
+          type: "mcp_exec_error",
+          payload: {
+            serverId: mcpServer.id,
+            error: expect.stringContaining("try again in a moment"),
+          },
+        },
+      ]);
+    });
+
+    test("does not wake a server for someone who may not open a shell", async ({
+      makeOrganization,
+      makeUser,
+      makeMember,
+      makeMcpServer,
+      makeInternalMcpCatalog,
+    }) => {
+      const org = await makeOrganization();
+      const member = await makeUser();
+      await makeMember(member.id, org.id, { role: MEMBER_ROLE_NAME });
+      const catalog = await makeInternalMcpCatalog({ organizationId: org.id });
+      const mcpServer = await makeMcpServer({
+        scope: "org",
+        catalogId: catalog.id,
+        ownerId: member.id,
+      });
+      const ensureAwake = vi.spyOn(McpServerRuntimeManager, "ensureAwake");
+      const ws = connect({ userId: member.id, organizationId: org.id });
+      service.clientContexts.set(ws, {
+        userId: member.id,
+        organizationId: org.id,
+        userIsMcpServerAdmin: false,
+      });
+
+      await service.handleMessage(
+        { type: "subscribe_mcp_exec", payload: { serverId: mcpServer.id } },
+        ws,
+      );
+
+      expect(types(ws)).toEqual(["mcp_exec_error"]);
+      expect(ensureAwake).not.toHaveBeenCalled();
+    });
+
+    test("opens no shell when the client leaves while the pod wakes", async ({
+      makeOrganization,
+      makeUser,
+      makeMcpServer,
+      makeInternalMcpCatalog,
+    }) => {
+      const org = await makeOrganization();
+      const user = await makeUser();
+      const catalog = await makeInternalMcpCatalog({ organizationId: org.id });
+      const mcpServer = await makeMcpServer({
+        scope: "org",
+        catalogId: catalog.id,
+        ownerId: user.id,
+      });
+      const ensureAwake = vi
+        .spyOn(McpServerRuntimeManager, "ensureAwake")
+        .mockImplementation(() => new Promise<void>(() => {}));
+      const execIntoMcpServer = vi.spyOn(
+        McpServerRuntimeManager,
+        "execIntoMcpServer",
+      );
+      const ws = connect({ userId: user.id, organizationId: org.id });
+
+      const opening = service.handleMessage(
+        { type: "subscribe_mcp_exec", payload: { serverId: mcpServer.id } },
+        ws,
+      );
+      await vi.waitFor(() => expect(ensureAwake).toHaveBeenCalled());
+
+      await service.handleMessage(
+        { type: "unsubscribe_mcp_exec", payload: { serverId: mcpServer.id } },
+        ws,
+      );
+      await opening;
+
+      expect(execIntoMcpServer).not.toHaveBeenCalled();
+      expect(types(ws)).not.toContain("mcp_exec_error");
+      expect(service.mcpExecSubscriptions.has(ws)).toBe(false);
+    });
+
+    test("opens no shell when the client leaves before the server is looked up", async ({
+      makeOrganization,
+      makeUser,
+      makeMcpServer,
+      makeInternalMcpCatalog,
+    }) => {
+      const org = await makeOrganization();
+      const user = await makeUser();
+      const catalog = await makeInternalMcpCatalog({ organizationId: org.id });
+      const mcpServer = await makeMcpServer({
+        scope: "org",
+        catalogId: catalog.id,
+        ownerId: user.id,
+      });
+      const ensureAwake = vi.spyOn(McpServerRuntimeManager, "ensureAwake");
+      const execIntoMcpServer = vi.spyOn(
+        McpServerRuntimeManager,
+        "execIntoMcpServer",
+      );
+      const ws = connect({ userId: user.id, organizationId: org.id });
+
+      // Sent back to back: the close arrives while the open is still reading
+      // the server and the caller's permissions.
+      const opening = service.handleMessage(
+        { type: "subscribe_mcp_exec", payload: { serverId: mcpServer.id } },
+        ws,
+      );
+      const leaving = service.handleMessage(
+        { type: "unsubscribe_mcp_exec", payload: { serverId: mcpServer.id } },
+        ws,
+      );
+      await Promise.all([opening, leaving]);
+
+      expect(ensureAwake).not.toHaveBeenCalled();
+      expect(execIntoMcpServer).not.toHaveBeenCalled();
+      expect(types(ws)).toEqual([]);
+    });
+
+    test("an earlier shell's socket closing late does not end the reopened shell", async ({
+      makeOrganization,
+      makeUser,
+      makeMcpServer,
+      makeInternalMcpCatalog,
+    }) => {
+      const org = await makeOrganization();
+      const user = await makeUser();
+      const catalog = await makeInternalMcpCatalog({ organizationId: org.id });
+      const mcpServer = await makeMcpServer({
+        scope: "org",
+        catalogId: catalog.id,
+        ownerId: user.id,
+      });
+      vi.spyOn(McpServerRuntimeManager, "ensureAwake").mockResolvedValue();
+      const firstSocket = makeMockK8sWs();
+      const secondSocket = makeMockK8sWs();
+      vi.spyOn(McpServerRuntimeManager, "execIntoMcpServer")
+        .mockResolvedValueOnce({ k8sWs: firstSocket, podName: "pod-a" })
+        .mockResolvedValueOnce({ k8sWs: secondSocket, podName: "pod-a" });
+      vi.spyOn(McpServerRuntimeManager, "getExecCommand").mockReturnValue(
+        "kubectl exec -it ...",
+      );
+      const ws = connect({ userId: user.id, organizationId: org.id });
+      const open = () =>
+        service.handleMessage(
+          { type: "subscribe_mcp_exec", payload: { serverId: mcpServer.id } },
+          ws,
+        );
+
+      await open();
+      await open();
+      firstSocket.emit("close");
+      firstSocket.emit("error", new Error("socket reset"));
+
+      expect(service.mcpExecSubscriptions.get(ws)?.k8sWs).toBe(secondSocket);
+      expect(types(ws)).toEqual(["mcp_exec_started", "mcp_exec_started"]);
+    });
+
+    test("retries a credential-bound server whose first wake lost a race", async ({
+      makeOrganization,
+      makeUser,
+      makeMcpServer,
+      makeInternalMcpCatalog,
+    }) => {
+      const org = await makeOrganization();
+      const user = await makeUser();
+      const catalog = await makeInternalMcpCatalog({
+        organizationId: org.id,
+        localConfig: {
+          command: "node",
+          environment: [
+            {
+              key: "API_TOKEN",
+              type: "secret",
+              credentialId: "orbit-token",
+              promptOnInstallation: false,
+            },
+          ],
+        },
+      });
+      const mcpServer = await makeMcpServer({
+        scope: "org",
+        catalogId: catalog.id,
+        ownerId: user.id,
+      });
+      // The credential path wakes the deployment itself before it runs the
+      // caller's work, as the runtime manager does after refreshing.
+      vi.spyOn(
+        McpServerRuntimeManager,
+        "withFreshCredentials",
+      ).mockImplementation(async (id, run) => {
+        await McpServerRuntimeManager.ensureAwake(id);
+        return run();
+      });
+      vi.spyOn(McpServerRuntimeManager, "ensureAwake")
+        .mockRejectedValueOnce(new McpServerWakeError("orbit-tracker"))
+        .mockResolvedValue();
+      vi.spyOn(McpServerRuntimeManager, "execIntoMcpServer").mockResolvedValue({
+        k8sWs: makeMockK8sWs(),
+        podName: "mcp-test-pod-abc123",
+      });
+      vi.spyOn(McpServerRuntimeManager, "getExecCommand").mockReturnValue(
+        "kubectl exec -it ...",
+      );
+      const ws = connect({ userId: user.id, organizationId: org.id });
+
+      await service.handleMessage(
+        { type: "subscribe_mcp_exec", payload: { serverId: mcpServer.id } },
+        ws,
+      );
+
+      expect(types(ws)).toEqual(["mcp_exec_waking", "mcp_exec_started"]);
+    });
+
+    test("holds the server awake while its shell is open", async ({
+      makeOrganization,
+      makeUser,
+      makeMcpServer,
+      makeInternalMcpCatalog,
+    }) => {
+      const org = await makeOrganization();
+      const user = await makeUser();
+      const catalog = await makeInternalMcpCatalog({ organizationId: org.id });
+      const mcpServer = await makeMcpServer({
+        scope: "org",
+        catalogId: catalog.id,
+        ownerId: user.id,
+      });
+      vi.spyOn(McpServerRuntimeManager, "ensureAwake").mockResolvedValue();
+      vi.spyOn(McpServerRuntimeManager, "execIntoMcpServer").mockResolvedValue({
+        k8sWs: makeMockK8sWs(),
+        podName: "mcp-test-pod-abc123",
+      });
+      vi.spyOn(McpServerRuntimeManager, "getExecCommand").mockReturnValue(
+        "kubectl exec -it ...",
+      );
+      const ws = connect({ userId: user.id, organizationId: org.id });
+
+      await service.handleMessage(
+        { type: "subscribe_mcp_exec", payload: { serverId: mcpServer.id } },
+        ws,
+      );
+      await vi.waitFor(() =>
+        expect(mcpActiveUseTracker.getActiveUseCount(mcpServer.id)).toBe(1),
+      );
+
+      await service.handleMessage(
+        { type: "unsubscribe_mcp_exec", payload: { serverId: mcpServer.id } },
+        ws,
+      );
+      await vi.waitFor(() =>
+        expect(mcpActiveUseTracker.getActiveUseCount(mcpServer.id)).toBe(0),
+      );
+    });
+
+    test("does not wake a server for a client that has already gone", async ({
+      makeOrganization,
+      makeUser,
+      makeMcpServer,
+      makeInternalMcpCatalog,
+    }) => {
+      const org = await makeOrganization();
+      const user = await makeUser();
+      const catalog = await makeInternalMcpCatalog({ organizationId: org.id });
+      const mcpServer = await makeMcpServer({
+        scope: "org",
+        catalogId: catalog.id,
+        ownerId: user.id,
+      });
+      const ensureAwake = vi.spyOn(McpServerRuntimeManager, "ensureAwake");
+      const execIntoMcpServer = vi.spyOn(
+        McpServerRuntimeManager,
+        "execIntoMcpServer",
+      );
+      const ws = connect({ userId: user.id, organizationId: org.id });
+      (ws as { readyState: number }).readyState = WS.CLOSED;
+
+      await service.handleMessage(
+        { type: "subscribe_mcp_exec", payload: { serverId: mcpServer.id } },
+        ws,
+      );
+
+      expect(ensureAwake).not.toHaveBeenCalled();
+      expect(execIntoMcpServer).not.toHaveBeenCalled();
+    });
+
+    test("keeps waking a credential-bound server after a wake that ran out of time", async ({
+      makeOrganization,
+      makeUser,
+      makeMcpServer,
+      makeInternalMcpCatalog,
+    }) => {
+      const org = await makeOrganization();
+      const user = await makeUser();
+      const catalog = await makeInternalMcpCatalog({
+        organizationId: org.id,
+        localConfig: {
+          command: "node",
+          environment: [
+            {
+              key: "API_TOKEN",
+              type: "secret",
+              credentialId: "orbit-token",
+              promptOnInstallation: false,
+            },
+          ],
+        },
+      });
+      const mcpServer = await makeMcpServer({
+        scope: "org",
+        catalogId: catalog.id,
+        ownerId: user.id,
+      });
+      vi.spyOn(
+        McpServerRuntimeManager,
+        "withFreshCredentials",
+      ).mockImplementation(async (id, run) => {
+        await McpServerRuntimeManager.ensureAwake(id);
+        return run();
+      });
+      // A cold image pull outlasts one wake's readiness wait.
+      vi.spyOn(McpServerRuntimeManager, "ensureAwake")
+        .mockRejectedValueOnce(
+          new McpServerWakeError("orbit-tracker", {
+            concluded: true,
+            detail: "its image has not finished pulling",
+          }),
+        )
+        .mockResolvedValue();
+      vi.spyOn(McpServerRuntimeManager, "execIntoMcpServer").mockResolvedValue({
+        k8sWs: makeMockK8sWs(),
+        podName: "mcp-test-pod-abc123",
+      });
+      vi.spyOn(McpServerRuntimeManager, "getExecCommand").mockReturnValue(
+        "kubectl exec -it ...",
+      );
+      const ws = connect({ userId: user.id, organizationId: org.id });
+
+      await service.handleMessage(
+        { type: "subscribe_mcp_exec", payload: { serverId: mcpServer.id } },
+        ws,
+      );
+
+      expect(types(ws)).toEqual(["mcp_exec_waking", "mcp_exec_started"]);
+    });
+
+    test("does not open a shell whose close overtook it during the first lookup", async ({
+      makeOrganization,
+      makeUser,
+      makeMcpServer,
+      makeInternalMcpCatalog,
+    }) => {
+      const org = await makeOrganization();
+      const user = await makeUser();
+      const catalog = await makeInternalMcpCatalog({ organizationId: org.id });
+      const mcpServer = await makeMcpServer({
+        scope: "org",
+        catalogId: catalog.id,
+        ownerId: user.id,
+      });
+      // A cold cache: the open's lookup is slow, the close's is not.
+      let finishOpenLookup: (() => void) | undefined;
+      vi.spyOn(softDeletedUsers, "isSoftDeleted")
+        .mockImplementationOnce(
+          () =>
+            new Promise<boolean>((resolve) => {
+              finishOpenLookup = () => resolve(false);
+            }),
+        )
+        .mockResolvedValue(false);
+      const ensureAwake = vi.spyOn(McpServerRuntimeManager, "ensureAwake");
+      const execIntoMcpServer = vi.spyOn(
+        McpServerRuntimeManager,
+        "execIntoMcpServer",
+      );
+      const ws = connect({ userId: user.id, organizationId: org.id });
+
+      const opening = service.handleMessage(
+        { type: "subscribe_mcp_exec", payload: { serverId: mcpServer.id } },
+        ws,
+      );
+      await service.handleMessage(
+        { type: "unsubscribe_mcp_exec", payload: { serverId: mcpServer.id } },
+        ws,
+      );
+      finishOpenLookup?.();
+      await opening;
+
+      expect(ensureAwake).not.toHaveBeenCalled();
+      expect(execIntoMcpServer).not.toHaveBeenCalled();
+      expect(service.mcpExecSubscriptions.has(ws)).toBe(false);
+    });
+
+    test("counts an open shell as use of a renewable credential", async ({
+      makeOrganization,
+      makeUser,
+      makeMcpServer,
+      makeInternalMcpCatalog,
+    }) => {
+      const org = await makeOrganization();
+      const user = await makeUser();
+      const catalog = await makeInternalMcpCatalog({
+        organizationId: org.id,
+        localConfig: {
+          command: "node",
+          environment: [
+            {
+              key: "API_TOKEN",
+              type: "secret",
+              credentialId: "orbit-token",
+              promptOnInstallation: false,
+            },
+          ],
+        },
+      });
+      const mcpServer = await makeMcpServer({
+        scope: "org",
+        catalogId: catalog.id,
+        ownerId: user.id,
+      });
+      vi.spyOn(
+        McpServerRuntimeManager,
+        "withFreshCredentials",
+      ).mockImplementation(async (_id, run) => run());
+      vi.spyOn(McpServerRuntimeManager, "ensureAwake").mockResolvedValue();
+      vi.spyOn(McpServerRuntimeManager, "execIntoMcpServer").mockResolvedValue({
+        k8sWs: makeMockK8sWs(),
+        podName: "mcp-test-pod-abc123",
+      });
+      vi.spyOn(McpServerRuntimeManager, "getExecCommand").mockReturnValue(
+        "kubectl exec -it ...",
+      );
+      const credentialUse = vi.spyOn(mcpActiveUseTracker, "trackCredentialUse");
+      const ws = connect({ userId: user.id, organizationId: org.id });
+
+      await service.handleMessage(
+        { type: "subscribe_mcp_exec", payload: { serverId: mcpServer.id } },
+        ws,
+      );
+
+      expect(types(ws)).toEqual(["mcp_exec_started"]);
+      expect(credentialUse).toHaveBeenCalledWith(
+        mcpServer.id,
+        expect.any(Function),
+      );
+      await vi.waitFor(() =>
+        expect(mcpActiveUseTracker.getActiveUseCount(mcpServer.id)).toBe(1),
+      );
+      await service.handleMessage(
+        { type: "unsubscribe_mcp_exec", payload: { serverId: mcpServer.id } },
+        ws,
+      );
+      await vi.waitFor(() =>
+        expect(mcpActiveUseTracker.getActiveUseCount(mcpServer.id)).toBe(0),
+      );
+    });
+
+    test("opens a remote server's shell request without waking anything", async ({
+      makeOrganization,
+      makeUser,
+      makeMcpServer,
+      makeInternalMcpCatalog,
+    }) => {
+      const org = await makeOrganization();
+      const user = await makeUser();
+      const catalog = await makeInternalMcpCatalog({
+        organizationId: org.id,
+        serverType: "remote",
+      });
+      const mcpServer = await makeMcpServer({
+        scope: "org",
+        serverType: "remote",
+        catalogId: catalog.id,
+        ownerId: user.id,
+      });
+      const ensureAwake = vi.spyOn(McpServerRuntimeManager, "ensureAwake");
+      vi.spyOn(McpServerRuntimeManager, "execIntoMcpServer").mockRejectedValue(
+        new Error("No running pod found for this deployment"),
+      );
+      const ws = connect({ userId: user.id, organizationId: org.id });
+
+      await service.handleMessage(
+        { type: "subscribe_mcp_exec", payload: { serverId: mcpServer.id } },
+        ws,
+      );
+
+      expect(ensureAwake).not.toHaveBeenCalled();
+      expect(types(ws)).toEqual(["mcp_exec_error"]);
+    });
   });
 
   test("allows MCP server admin to exec and creates subscription", async ({

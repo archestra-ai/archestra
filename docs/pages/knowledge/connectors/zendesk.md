@@ -11,9 +11,7 @@ Let agents answer from your Zendesk tickets: "Has anyone seen this SSO error bef
 
 **Indexed:** one document per ticket, with its subject, description, and every comment. Optionally, published Help Center articles.
 
-**Authentication:** a Zendesk OAuth client. Zendesk is retiring API tokens: accounts created since July 28, 2026 cannot use them, and every token stops working on April 30, 2027. The connector uses the client's identifier and secret to get short-lived access tokens, and asks for a new one when a token expires.
-
-A Zendesk admin creates the client in **Admin Center → Apps and integrations → APIs → OAuth clients**. Set **Client kind** to **Confidential**, save, and copy the secret, which Zendesk shows only once. Zendesk counts the connector's requests as that admin's, and only admins can read the ticket export this connector uses, so Test Connection fails if that person is no longer an admin. If you set **Allowed scopes** on the client, include `read`.
+**Authentication:** a Zendesk OAuth client, since Zendesk is retiring API tokens. A Zendesk admin creates a **Confidential** client under **Admin Center → Apps and integrations → APIs → OAuth clients** and copies its secret, which Zendesk shows only once. The connector reads as that admin, so it stops working if they lose admin rights.
 
 ## Connecting Zendesk
 

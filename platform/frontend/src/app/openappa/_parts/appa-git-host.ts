@@ -8,11 +8,18 @@ import {
 
 /**
  * Whether a failure GitHub reported is GitHub refusing the App: a 403, or a
- * token its installation would not grant. The server reports a failure as
- * its message only, so the message is what tells.
+ * token its installation would not grant (a missing permission, or no
+ * access to the repository; "cannot act on" is how earlier versions said
+ * either). The server reports a failure as its message only, so the message
+ * is what tells.
  */
 export function isAccessRefusal(error: string | null | undefined): boolean {
-  return !!error && /\bHTTP 403\b|^The GitHub App cannot act on /.test(error);
+  return (
+    !!error &&
+    /\bHTTP 403\b|^The GitHub App (cannot act on|is missing the|has no access to) /.test(
+      error,
+    )
+  );
 }
 
 /**

@@ -47,8 +47,8 @@ This image adds:
   the task checkout. The repository owns the stack commands; the image only
   warms caches.
 
-Native addons (`app-runtime-rs`, `image-rs`, `openappa-rs`, `router-rs`,
-`sandbox-rs`) are not in the image. `dev-lite.sh` installs the ones CI
+Native addons (`app-runtime-rs`, `image-rs`, `openappa-rs`, `router-rs`) are
+not in the image. `dev-lite.sh` installs the ones CI
 publishes for main's `platform/archestra-rs` tree (`scripts/napi-prebuilt.mjs`,
 about a second) and builds them with cargo only for a changed tree (about 6
 minutes at 16 CPUs, longer at 2 or 4).

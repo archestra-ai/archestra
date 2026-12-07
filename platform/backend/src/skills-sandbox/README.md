@@ -53,17 +53,19 @@ for download.
 
 ## Replay semantics
 
-Every `run_command` materializes a fresh container from the base image, then
-replays the full ordered `skill_sandbox_replay_events` log before executing the
-new command. Each event is applied in `sequence` order: a command re-executes,
+A sandbox's pod keeps its files between commands. When the pod is gone (idle
+timeout, eviction), the next command starts a new pod and restores the
+sandbox's latest snapshot from its namespace's snapshot store. Only when no
+snapshot is left does the new pod replay the full ordered
+`skill_sandbox_replay_events` log before the new command. Each event is applied
+in `sequence` order: a command re-executes,
 an upload re-writes its bytes at its absolute path, a skill mount writes the
 pinned version's `SKILL.md` (+ its version files) under `/skills/<name>`.
 Small uploads inline their bytes in the recipe; large ones (over
 `SPOOL_MIN_BYTES` in `upload-spool.ts`) are spooled to a fixed local cache dir
 (`archestra-sandbox-attachments` under the OS temp dir — deliberately not
-configurable, like sandbox file storage generally) and referenced by path, so
-BuildKit filesync ships the bytes to the engine once per content instead of on
-every materialize — and a spool hit skips the Postgres payload read entirely.
+configurable, like sandbox file storage generally) and referenced by path, so a
+replay reads them from disk instead of Postgres.
 The spool is pure cache: recreated from the DB on demand, evicted LRU past its
 size cap, safe to clear.
 Interleaving is preserved, so a file uploaded between command A and command B is
@@ -139,17 +141,10 @@ can tune them via env vars:
 Fixed API limits live in `types.ts` (`SKILL_SANDBOX_LIMITS`), including command
 input length and the per-sandbox pending queue length.
 
-There is also a ceiling on **replay length**: every replayed step adds overlay
-filesystem layers, and a long enough chain overflows the kernel's overlay
-mount-options limit. The native core (`archestra-rs/sandbox-core`) guards against
-this and fails such a `run_command` with a terminal, per-sandbox
-`ARCHESTRA_SANDBOX_HISTORY_LIMIT` error telling the model to start a fresh
-sandbox — rather than the opaque mount failure it would otherwise surface.
-
-When the engine is up but cannot pull the sandbox base image (for example, a
-network egress policy blocks the registry), the core fails with
-`ARCHESTRA_SANDBOX_IMAGE_PULL_FAILED`, naming the image and registry host. It is
-not an engine outage: the session is kept and the runtime stays ready.
+When the cluster cannot pull the sandbox image (for example, a network egress
+policy blocks the registry), `run_command` fails with
+`ARCHESTRA_SANDBOX_IMAGE_PULL_FAILED`, naming the image. It is not a runtime
+outage: the session is kept and the runtime stays ready.
 
 The sandbox always runs as the non-root user from `runtime-image.ts`, with no
 host mounts and no backend env exposed inside the container. Network access is

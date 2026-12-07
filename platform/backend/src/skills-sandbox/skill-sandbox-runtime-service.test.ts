@@ -903,13 +903,11 @@ describe("uploadFile dedupeId idempotency (db)", () => {
   });
 });
 
-describe("path validation vectors (mirrored with sandbox-core)", () => {
-  // mirrored with UPLOAD_PATH_VECTORS / ARTIFACT_PATH_VECTORS in
-  // archestra-rs/sandbox-core/src/validation.rs — keep the two tables in sync
-  // when adding cases. the Rust module is the trust boundary and stays
+describe("path validation vectors (mirrored with the sandbox boundary)", () => {
+  // sandbox-runtime/validation.ts is the trust boundary and stays
   // authoritative; this layer rejects early for friendlier errors and to keep
-  // unreplayable events out of the log. the third column documents the Rust
-  // verdict on the same string so divergences are explicit.
+  // unreplayable events out of the log. the third column documents the
+  // boundary's verdict on the same string so divergences are explicit.
   const DEFAULT_CWD = "/home/sandbox";
 
   // (path, acceptedHere, acceptedByRust)

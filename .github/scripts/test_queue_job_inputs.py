@@ -53,7 +53,7 @@ class ClassificationTests(unittest.TestCase):
         self.assertEqual(runs("platform/e2e-tests/tests/chat.spec.ts"), set())
 
     def test_rust_inputs(self):
-        self.assertEqual(runs("platform/archestra-rs/sandbox-core/src/lib.rs"), {"backend", "platform_rust"})
+        self.assertEqual(runs("platform/archestra-rs/router-core/src/lib.rs"), {"backend", "platform_rust"})
         self.assertEqual(runs("platform/rust-toolchain.toml"),
                          {"backend", "frontend", "platform_rust", "archestra_cli"})
         self.assertEqual(runs("ai-labs/runner/src/main.rs"), {"ai_labs"})

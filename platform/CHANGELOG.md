@@ -1,5 +1,29 @@
 # Changelog
 
+## [1.4.47](https://github.com/archestra-ai/archestra/compare/platform-v1.4.46...platform-v1.4.47) (2026-12-07)
+
+
+### Bug Fixes
+
+* **bedrock:** cap GPT tool schema string lengths (backport release/1.4) ([#11798](https://github.com/archestra-ai/archestra/issues/11798)) ([54a221f](https://github.com/archestra-ai/archestra/commit/54a221f44bfc456d1119f47f8f6d94fbb920589c))
+* **knowledge:** validate embedding endpoint output before storing it (backport release/1.4) ([#11808](https://github.com/archestra-ai/archestra/issues/11808)) ([e9ba870](https://github.com/archestra-ai/archestra/commit/e9ba8704ed4d0ef2e74ba2d46b60136321b4886d))
+* **mcp-apps:** unify MCP Apps endpoint RBAC with the MCP Gateway (backport release/1.4) ([#11807](https://github.com/archestra-ai/archestra/issues/11807)) ([2f65f66](https://github.com/archestra-ai/archestra/commit/2f65f669f58077d06d2640855d4ad0dc2681878d))
+* **mcp-catalog:** tidy up catalog entry cloning (backport release/1.4) ([#11815](https://github.com/archestra-ai/archestra/issues/11815)) ([434f677](https://github.com/archestra-ai/archestra/commit/434f67793f2eab82c20c9918f0b392dfa7bdba9a))
+* **mcp:** check tool access in the Inspector and MCP Apps (backport release/1.4) ([#11812](https://github.com/archestra-ai/archestra/issues/11812)) ([d11a4b3](https://github.com/archestra-ai/archestra/commit/d11a4b3c1a193e70d36cb3ad722e31f93cb8f4fd))
+* **mcp:** require registry-wide update to approve MCP server images (backport release/1.4) ([#11809](https://github.com/archestra-ai/archestra/issues/11809)) ([2ff0bb5](https://github.com/archestra-ai/archestra/commit/2ff0bb5e980f99fb919a716b817e5f0238e11ae7))
+* **metrics:** start worker process metrics before startup work (backport release/1.4) ([#11785](https://github.com/archestra-ai/archestra/issues/11785)) ([a3fc804](https://github.com/archestra-ai/archestra/commit/a3fc804c180856ecd268169703e5c958fb36a970))
+* require the same session to finish linking an identity provider (backport release/1.4) ([#11806](https://github.com/archestra-ai/archestra/issues/11806)) ([8e55c9e](https://github.com/archestra-ai/archestra/commit/8e55c9e0302de20a27332dccb2d31be33baaeb8a))
+
+
+### Code Refactoring
+
+* **llm-proxy:** share one agent access check across proxy routes (backport release/1.4) ([#11814](https://github.com/archestra-ai/archestra/issues/11814)) ([fc0f8ed](https://github.com/archestra-ai/archestra/commit/fc0f8ed1118f29f55178474acdffa42d170c091f))
+
+
+### Miscellaneous Chores
+
+* **observability:** log why upstream LLM JSON failed to parse (backport release/1.4) ([#11771](https://github.com/archestra-ai/archestra/issues/11771)) ([201893e](https://github.com/archestra-ai/archestra/commit/201893e53799018a8db9202a727189605405979f))
+
 ## [1.4.46](https://github.com/archestra-ai/archestra/compare/platform-v1.4.45...platform-v1.4.46) (2026-12-06)
 
 

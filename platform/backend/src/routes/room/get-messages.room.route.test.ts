@@ -16,7 +16,7 @@ describe("GET /api/rooms/:roomId/messages", () => {
     response.json().messages.map((message) => message.seq);
 
   test("returns the messages after the cursor, oldest first, up to the limit", async () => {
-    const roomId = await ctx.makeRoom({ withBob: true });
+    const roomId = await ctx.makeRoom();
     for (const body of ["one", "two", "three", "four", "five"]) {
       await ctx.post(ctx.alice, roomId, { body });
     }
@@ -40,7 +40,7 @@ describe("GET /api/rooms/:roomId/messages", () => {
   });
 
   test("a reader paging by cursor while others post never skips a message", async () => {
-    const roomId = await ctx.makeRoom({ withBob: true });
+    const roomId = await ctx.makeRoom();
     const seen: number[] = [];
     const poll = async () => {
       const page = await read(
@@ -91,14 +91,15 @@ describe("GET /api/rooms/:roomId/messages", () => {
     });
   });
 
-  test("a non-member and a missing room get the same 404", async () => {
-    const roomId = await ctx.makeRoom();
+  test("a private room someone else made and a missing room get the same 404", async () => {
+    const roomId = await ctx.makeRoom({ private: true });
     await ctx.post(ctx.alice, roomId, { body: "private" });
 
-    const nonMember = await read(ctx.bob, roomId);
+    const notTheirs = await read(ctx.bob, roomId);
     const missingRoom = await read(ctx.bob, randomUUID());
 
-    expect(nonMember.statusCode).toBe(404);
-    expect(nonMember.json()).toEqual(missingRoom.json());
+    expect(notTheirs.statusCode).toBe(404);
+    expect(notTheirs.json()).toEqual(missingRoom.json());
+    expect(seqs(await read(ctx.alice, roomId))).toEqual([1]);
   });
 });

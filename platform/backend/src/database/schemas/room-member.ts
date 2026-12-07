@@ -9,7 +9,7 @@ import {
 import roomsTable from "./room";
 import usersTable from "./user";
 
-/** Who may read a room, post to it and fetch its files. */
+/** No longer used: kept until a later migration drops it. */
 const roomMembersTable = pgTable(
   "room_members",
   {

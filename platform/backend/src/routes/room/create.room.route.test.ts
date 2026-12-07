@@ -14,7 +14,7 @@ describe("POST /api/rooms", () => {
       payload: { name },
     });
 
-  test("creates a room whose creator is a member, and nothing is audited", async () => {
+  test("creates a room every person of the organization is in, and nothing is audited", async () => {
     const response = await create(ctx.alice, "design");
 
     expect(response.statusCode, response.body).toBe(200);
@@ -25,16 +25,17 @@ describe("POST /api/rooms", () => {
       topic: "",
       intro: "",
       remindEvery: 5,
-      inviteCode: expect.any(String),
+      autoJoin: true,
+      private: false,
     });
 
-    // The creator can use it straight away; nobody else can.
+    // Everyone can use it straight away.
     expect(
       (await ctx.post(ctx.alice, room.id, { body: "hello" })).statusCode,
     ).toBe(200);
     expect(
       (await ctx.post(ctx.bob, room.id, { body: "hello" })).statusCode,
-    ).toBe(404);
+    ).toBe(200);
 
     // Rooms are not audited.
     await drainBackgroundWork();
@@ -72,14 +73,35 @@ describe("POST /api/rooms", () => {
       id: expect.any(String),
       name: "checkout",
       ...settings,
-      inviteCode: expect.any(String),
+      autoJoin: true,
+      private: false,
     });
     expect(listed.json().rooms).toEqual([
-      { ...created.json(), members: ["Alice"] },
+      { ...created.json(), members: ["Alice", "Bob"] },
     ]);
     expect((await createWith("a", { remindEvery: 0 })).statusCode).toBe(400);
     expect((await createWith("b", { remindEvery: 1001 })).statusCode).toBe(400);
     expect((await createWith("c", { remindEvery: 1.5 })).statusCode).toBe(400);
+  });
+
+  test("takes auto-join turned off and a private room, and gives both back", async () => {
+    const created = await ctx.app.inject({
+      method: "POST",
+      url: "/api/rooms",
+      headers: ctx.as(ctx.alice),
+      payload: { name: "notes", autoJoin: false, private: true },
+    });
+    const listed = await ctx.app.inject({
+      method: "GET",
+      url: "/api/rooms",
+      headers: ctx.as(ctx.alice),
+    });
+
+    expect(created.statusCode, created.body).toBe(200);
+    expect(created.json()).toMatchObject({ autoJoin: false, private: true });
+    expect(listed.json().rooms).toEqual([
+      { ...created.json(), members: ["Alice"] },
+    ]);
   });
 
   test("refuses a name the organization already has, whoever asks", async () => {
@@ -103,7 +125,7 @@ describe("POST /api/rooms", () => {
     expect((await create(outsider, "design")).statusCode).toBe(200);
   });
 
-  test("refuses a service account: rooms have people as members", async ({
+  test("refuses a service account: rooms are for people", async ({
     makeServiceAccountToken,
   }) => {
     const account = await makeServiceAccountToken({

@@ -2179,15 +2179,15 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetDevFeedbackReplies]: {},
   [RouteId.CreateDevFeedbackReply]: {},
   [RouteId.ResolveDevFeedbackComment]: {},
-  // Rooms: any signed-in user; the service checks room membership.
+  // Rooms: any signed-in user; the service checks who is in a room.
   [RouteId.CreateRoom]: {},
   [RouteId.GetRooms]: {},
   [RouteId.UpdateRoom]: {},
   [RouteId.GetRoomsWaiting]: {},
   [RouteId.GetAllRooms]: {},
-  [RouteId.JoinRoom]: {},
   [RouteId.PostRoomMessage]: {},
   [RouteId.GetRoomMessages]: {},
+  [RouteId.GetRoomThreads]: {},
   [RouteId.CloseRoomMessageAsk]: {},
   [RouteId.UploadRoomFile]: {},
   [RouteId.GetRoomFile]: {},

@@ -64,13 +64,10 @@ const HOOK_CHARS: usize = 700;
 pub enum RoomsCommand {
     Connect {
         url: String,
-        codex_rule: bool,
     },
     Disconnect,
     /// Writes how rooms are used, and the hook, into the coding agents.
-    Init {
-        codex_rule: bool,
-    },
+    Init,
     /// Takes them out again.
     Clean,
     List,
@@ -335,9 +332,9 @@ struct Rooms {
 impl Rooms {
     async fn run(&self, command: RoomsCommand) -> Result<ExitCode> {
         match command {
-            RoomsCommand::Connect { url, codex_rule } => self.connect(&url, codex_rule).await?,
+            RoomsCommand::Connect { url } => self.connect(&url).await?,
             RoomsCommand::Disconnect => self.disconnect()?,
-            RoomsCommand::Init { codex_rule } => self.init(codex_rule),
+            RoomsCommand::Init => self.init(),
             RoomsCommand::Clean => self.clean(),
             RoomsCommand::List => self.list().await?,
             RoomsCommand::Create {
@@ -399,7 +396,7 @@ impl Rooms {
     /// rule files of the coding agents on this device. With a new
     /// address or key the sessions leave their rooms: those were another
     /// account's.
-    async fn connect(&self, url: &str, codex_rule: bool) -> Result<()> {
+    async fn connect(&self, url: &str) -> Result<()> {
         let url = api::base(url).map_err(RoomsError::Message)?;
         let key = api_key()?;
         // The key is tried before it is kept.
@@ -432,15 +429,15 @@ impl Rooms {
             connection.url,
             one_line(&connection.user, 100)
         );
-        self.init(codex_rule);
+        self.init();
         Ok(())
     }
 
     /// Writes how rooms are used into the rule file of each coding agent on
     /// this device, and the hook into its settings, in place of what was
     /// written before.
-    fn init(&self, codex_rule: bool) {
-        for line in agents::install(&self.home, codex_rule, &program(&self.home)) {
+    fn init(&self) {
+        for line in agents::install(&self.home, &program(&self.home)) {
             println!("{line}");
         }
         println!(

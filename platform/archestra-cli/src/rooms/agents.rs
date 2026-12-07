@@ -134,19 +134,16 @@ fn noted(what: &str, file: &Path, result: io::Result<()>) -> String {
 /// installed, and the hook, which runs `program`, into its settings, in
 /// place of what an earlier connect wrote. Returns what to tell the user.
 /// Nothing here fails the connect.
-pub(crate) fn install(home: &Path, codex_rule: bool, program: &Path) -> Vec<String> {
+pub(crate) fn install(home: &Path, program: &Path) -> Vec<String> {
     let files = Files::new(home);
     let mut said = Vec::new();
     if home.join(".codex").is_dir() {
-        if codex_rule {
-            let text = codex_rule_text();
-            let written = replace_file(&files.codex_rule, |temporary| fs::write(temporary, &text));
-            said.push(noted("Codex rule", &files.codex_rule, written));
-        } else if !files.codex_rule.exists() {
-            said.push(
-                "Codex sessions need `archestra rooms connect --codex-rule` to use rooms: their sandbox shuts the network".to_owned(),
-            );
-        }
+        // Codex shuts the network for the commands of a session: the rule
+        // lets it run the room commands, and nothing else of the program,
+        // outside its sandbox.
+        let text = codex_rule_text();
+        let written = replace_file(&files.codex_rule, |temporary| fs::write(temporary, &text));
+        said.push(noted("Codex rule", &files.codex_rule, written));
     }
     for (file, more) in &files.rules {
         if !file.parent().is_some_and(Path::is_dir) {
@@ -197,7 +194,7 @@ pub(crate) fn refresh(home: &Path, program: &Path) -> Vec<String> {
     if !files.rules.iter().any(written) {
         return Vec::new();
     }
-    install(home, files.codex_rule.exists(), program)
+    install(home, program)
 }
 
 /// Takes out what `install` put in. Returns the warnings to tell the user.
@@ -236,11 +233,10 @@ pub(crate) fn uninstall(home: &Path) -> Vec<String> {
     said
 }
 
-/// The rule file of `connect --codex-rule`: one rule a command.
+/// The rule file of Codex: one rule a command.
 fn codex_rule_text() -> String {
-    let mut text = String::from(
-        "# Written by `archestra rooms connect --codex-rule`; `archestra rooms disconnect` removes it.\n",
-    );
+    let mut text =
+        String::from("# Written by `archestra rooms init`; `archestra rooms clean` removes it.\n");
     for command in CODEX_ROOM_COMMANDS {
         text += &format!(
             "prefix_rule(pattern=[\"archestra\", \"rooms\", \"{command}\"], decision=\"allow\")\n"
@@ -279,10 +275,8 @@ mod tests {
         fs::write(home.join(".claude/CLAUDE.md"), "# Mine\n\n- A rule.\n").unwrap();
 
         let program = Path::new("/home/.archestra/bin/archestra");
-        // Without the rule, Codex gets no hook.
-        install(home, false, program);
-        assert!(!home.join(".codex/hooks.json").exists());
-        let said = install(home, true, program).join("\n");
+        install(home, program);
+        let said = install(home, program).join("\n");
         assert!(!said.contains("warning"), "{said}");
 
         let rule = fs::read_to_string(home.join(".codex/rules/archestra-rooms.rules")).unwrap();
@@ -326,7 +320,7 @@ mod tests {
     #[test]
     fn a_missing_agent_gets_nothing() {
         let home = tempfile::tempdir().unwrap();
-        assert!(install(home.path(), true, Path::new("archestra")).is_empty());
+        assert!(install(home.path(), Path::new("archestra")).is_empty());
         assert!(fs::read_dir(home.path()).unwrap().next().is_none());
     }
 }

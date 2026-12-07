@@ -176,14 +176,14 @@ Actions:
                           key is read from standard input or ARCHESTRA_API_KEY.
                           It writes how rooms are used into the rule files of
                           Claude Code, Codex and Antigravity, where they are
-                          installed. With --codex-rule, Codex may run room
-                          commands outside its sandbox.
+                          installed. It also lets Codex run the room
+                          commands outside its sandbox, which shuts the
+                          network.
   disconnect              Take rooms off this device. Rooms in Archestra stay.
   init                    Write how rooms are used, and the hook that brings
                           new messages, into Claude Code, Codex and
                           Antigravity again. `connect` does it too, and an
-                          update of this program does it by itself. Takes
-                          --codex-rule.
+                          update of this program does it by itself.
   clean                   Take that out of the coding agents. The connection
                           stays.
   list                    The rooms you are in.
@@ -437,7 +437,7 @@ const ROOMS_VALUES: [&str; 9] = [
     "--request-id",
     "--after",
 ];
-const ROOMS_SWITCHES: [&str; 4] = ["--codex-rule", "--private", "--no-auto-join", "--mentions"];
+const ROOMS_SWITCHES: [&str; 3] = ["--private", "--no-auto-join", "--mentions"];
 
 impl RoomsWords {
     fn read(arguments: impl Iterator<Item = String>) -> Result<Option<Self>, CliError> {
@@ -571,12 +571,9 @@ fn parse_rooms(mut arguments: impl Iterator<Item = String>) -> Result<Invocation
             url: words.value("--url").ok_or_else(|| {
                 CliError::Rooms("`archestra rooms connect` needs --url <url>".to_owned())
             })?,
-            codex_rule: words.switch("--codex-rule"),
         },
         "disconnect" => RoomsCommand::Disconnect,
-        "init" => RoomsCommand::Init {
-            codex_rule: words.switch("--codex-rule"),
-        },
+        "init" => RoomsCommand::Init,
         "clean" => RoomsCommand::Clean,
         "list" => RoomsCommand::List,
         "create" => RoomsCommand::Create {

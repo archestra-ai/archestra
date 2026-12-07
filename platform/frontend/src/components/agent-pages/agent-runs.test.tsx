@@ -606,10 +606,10 @@ describe("AgentRuns", () => {
     ];
     renderRuns("agent-1", false, "section=runs");
     expect(await screen.findByText("Waiting for input")).toBeVisible();
-    // On a wide table the title's line names who started it, not the status.
+    // On a wide table its own column names who started it.
     expect(screen.getByText("You")).toBeVisible();
   });
-  it("links each run to the Agent run or GitHub workflow that started it", async () => {
+  it("links each run, in its Started by column, to the Agent run or GitHub workflow that started it", async () => {
     state.runs = [
       {
         ...createRun(null),
@@ -648,6 +648,19 @@ describe("AgentRuns", () => {
       "https://github.com/acme/app/blob/main/.github/workflows/triage.yml",
     );
     expect(workflow).toHaveAttribute("target", "_blank");
+    const header = screen.getByRole("columnheader", { name: "Started by" });
+    const startedBy = [...(header.parentElement?.children ?? [])].indexOf(
+      header,
+    );
+    for (const link of [
+      screen.getByRole("link", { name: "Agent Issue Triage" }),
+      workflow,
+    ]) {
+      const cell = link.closest("td");
+      expect([...(cell?.parentElement?.children ?? [])].indexOf(cell!)).toBe(
+        startedBy,
+      );
+    }
   });
   it("offers no selection to a viewer who started none of the runs", async () => {
     state.runs = [

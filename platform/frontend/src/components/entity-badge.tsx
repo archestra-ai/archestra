@@ -19,7 +19,8 @@ import {
   User,
   Users,
 } from "lucide-react";
-import type { MouseEvent, ReactNode } from "react";
+import { Slot } from "radix-ui";
+import type { ComponentProps, MouseEvent, ReactNode } from "react";
 import Link from "@/components/link";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -55,7 +56,9 @@ export type EntityKind = keyof typeof ENTITY_KINDS;
  * With `href` the whole badge is the link, marked with an arrow; `external`
  * opens it in a new tab. `details` adds a hover card with a little more about
  * the entity. `compact` leaves the kind's label to the tooltip, for tight
- * spots.
+ * spots. `plain` drops the chip for a table cell: the icon and name read as
+ * text, an internal link shows on hover and only one leaving the app keeps
+ * its arrow.
  */
 export function EntityBadge({
   kind,
@@ -64,6 +67,7 @@ export function EntityBadge({
   external = false,
   details,
   compact = false,
+  plain = false,
   className,
 }: {
   kind: EntityKind;
@@ -72,19 +76,21 @@ export function EntityBadge({
   external?: boolean;
   details?: ReactNode;
   compact?: boolean;
+  plain?: boolean;
   className?: string;
 }) {
   const { label, icon: Icon } = ENTITY_KINDS[kind];
+  const showLabel = !compact && !plain;
   const content = (
     <>
       <Icon aria-hidden className="shrink-0 text-muted-foreground" />
-      {!compact && (
+      {showLabel && (
         <span className="shrink-0 font-normal text-muted-foreground">
           {label}
         </span>
       )}
       <span className="min-w-0 truncate">{name}</span>
-      {href && (
+      {href && (external || !plain) && (
         <ArrowUpRight aria-hidden className="shrink-0 text-muted-foreground" />
       )}
     </>
@@ -93,16 +99,17 @@ export function EntityBadge({
   const badgeClassName = cn("min-w-0 max-w-full shrink", className);
   // The badge often sits inside a clickable row; its own click is its own.
   const keepClick = (event: MouseEvent) => event.stopPropagation();
+  const Shell = plain ? PlainEntity : Badge;
   const badge = !href ? (
-    <Badge
+    <Shell
       variant="secondary"
       className={badgeClassName}
-      title={compact ? label : undefined}
+      title={showLabel ? undefined : label}
     >
       {content}
-    </Badge>
+    </Shell>
   ) : external ? (
-    <Badge variant="secondary" className={badgeClassName} asChild>
+    <Shell variant="secondary" className={badgeClassName} asChild>
       <a
         href={href}
         target="_blank"
@@ -112,13 +119,13 @@ export function EntityBadge({
       >
         {content}
       </a>
-    </Badge>
+    </Shell>
   ) : (
-    <Badge variant="secondary" className={badgeClassName} asChild>
+    <Shell variant="secondary" className={badgeClassName} asChild>
       <Link href={href} aria-label={`${label} ${name}`} onClick={keepClick}>
         {content}
       </Link>
-    </Badge>
+    </Shell>
   );
   if (!details) return badge;
   return (
@@ -141,5 +148,24 @@ export function EntityBadge({
         <div className="text-muted-foreground">{details}</div>
       </HoverCardContent>
     </HoverCard>
+  );
+}
+
+/** The badge's shape without the chip: inline text, its link shown on hover. */
+function PlainEntity({
+  asChild = false,
+  className,
+  variant: _variant,
+  ...props
+}: ComponentProps<typeof Badge>) {
+  const Component = asChild ? Slot.Root : "span";
+  return (
+    <Component
+      className={cn(
+        "inline-flex w-fit items-center gap-1.5 whitespace-nowrap text-sm [&>svg]:pointer-events-none [&>svg]:size-3.5 [a&]:underline-offset-4 [a&]:hover:underline",
+        className,
+      )}
+      {...props}
+    />
   );
 }

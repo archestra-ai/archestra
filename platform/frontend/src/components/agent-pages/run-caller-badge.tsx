@@ -23,22 +23,29 @@ export function RunCallerBadge({
   run,
   isOwn = false,
   compact = false,
+  plain = false,
 }: {
   run: RunCallerFields;
   /** The viewer started it: their own account reads "You". */
   isOwn?: boolean;
   compact?: boolean;
+  /** Text rather than a chip, for a table column. "You" is muted there. */
+  plain?: boolean;
 }) {
-  if (run.caller) return <CallerBadge caller={run.caller} compact={compact} />;
+  const look = { compact, plain };
+  if (run.caller) return <CallerBadge caller={run.caller} {...look} />;
   return (
     <AccountBadge
       actorKind={run.actorKind}
       actorId={run.actorId}
       name={isOwn ? "You" : run.initiatorName}
-      compact={compact}
+      className={plain && isOwn ? "text-muted-foreground" : undefined}
+      {...look}
     />
   );
 }
+
+type BadgeLook = { compact?: boolean; plain?: boolean };
 
 /** One step of a run's chain, linked like the run's own caller. */
 export function RunTraceStepBadge({ step }: { step: RunTraceStep }) {
@@ -77,11 +84,10 @@ const CHAT_KINDS = {
 
 function CallerBadge({
   caller,
-  compact = false,
+  ...look
 }: {
   caller: RunCaller;
-  compact?: boolean;
-}) {
+} & BadgeLook) {
   switch (caller.kind) {
     case "agent":
       return (
@@ -89,7 +95,7 @@ function CallerBadge({
           kind="agent"
           name={caller.agentName}
           href={`/agents/${caller.agentId}?${new URLSearchParams({ section: "runs", run: caller.runId })}`}
-          compact={compact}
+          {...look}
           details={
             <span>
               Started this from its run{" "}
@@ -108,7 +114,7 @@ function CallerBadge({
           name={workflowFileName(caller.workflowRef)}
           href={caller.url ?? undefined}
           external
-          compact={compact}
+          {...look}
           details={<span className="break-all">{caller.workflowRef}</span>}
         />
       );
@@ -121,7 +127,7 @@ function CallerBadge({
           // Without a stable link to the thread, open the channel's setup.
           href={caller.url ?? `/settings/messaging-channels/${caller.provider}`}
           external={Boolean(caller.url)}
-          compact={compact}
+          {...look}
           details={
             caller.url
               ? "A message in this channel started the chain. Opens its thread."
@@ -135,7 +141,7 @@ function CallerBadge({
         <EntityBadge
           kind="email"
           name={caller.subject ?? caller.fromAddress}
-          compact={compact}
+          {...look}
           details={<span className="break-all">From {caller.fromAddress}</span>}
         />
       );
@@ -149,7 +155,7 @@ function CallerBadge({
               ? `/projects/${caller.projectId}/schedules/${caller.triggerId}`
               : `/agents/${caller.agentId}#agent-schedules`
           }
-          compact={compact}
+          {...look}
           details="Ran on this schedule. Opens the schedule and its runs."
         />
       );
@@ -160,26 +166,33 @@ function AccountBadge({
   actorKind,
   actorId,
   name,
-  compact = false,
+  className,
+  ...look
 }: {
   actorKind: RunCallerFields["actorKind"];
   actorId: string;
   name: string | null;
-  compact?: boolean;
-}) {
+  className?: string;
+} & BadgeLook) {
   if (actorKind === "serviceAccount") {
     return (
       <EntityBadge
         kind="serviceAccount"
         name={name ?? "Service account"}
         href={`/settings/service-accounts/${actorId}`}
-        compact={compact}
+        className={className}
+        {...look}
       />
     );
   }
   const [kind, fallbackName] = ACCOUNT_KINDS[actorKind];
   return (
-    <EntityBadge kind={kind} name={name ?? fallbackName} compact={compact} />
+    <EntityBadge
+      kind={kind}
+      name={name ?? fallbackName}
+      className={className}
+      {...look}
+    />
   );
 }
 

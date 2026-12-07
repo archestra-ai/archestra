@@ -240,6 +240,14 @@ export function AgentRunList({
         cell: RunStatusCell,
       },
       {
+        id: "startedBy",
+        header: "Started by",
+        // Room for "Agent Issue Triage"-length names; longer ones truncate.
+        size: 200,
+        enableSorting: false,
+        cell: RunStartedByCell,
+      },
+      {
         id: "startedAt",
         accessorFn: (run) => run.startedAt,
         header: ({ column }) => (
@@ -457,9 +465,9 @@ export function AgentRunList({
           hasActiveFilters={hasActiveFilters}
           filteredEmptyMessage="No runs match your filters"
           onClearFilters={clearFilters}
-          fixedWidthColumnIds={["status", "startedAt"]}
+          fixedWidthColumnIds={["status", "startedBy", "startedAt"]}
           flexibleColumnIds={["title"]}
-          columnDropOrder={["startedAt", "status"]}
+          columnDropOrder={["startedBy", "startedAt", "status"]}
         />
 
         {confirming && confirmCopy && (
@@ -517,11 +525,12 @@ function useRunList() {
 function RunTitleCell({ row, table }: CellContext<AgentRunListItem, unknown>) {
   const { isOwn, runHref } = useRunList();
   const run = row.original;
-  // A narrow table drops the Started and then the Status column. Their facts
-  // move into the row: its age and status into the subline after what
-  // started it, and its status into the icon, which turns into its state icon.
+  // A narrow table drops the Started by, Started and then Status columns.
+  // Their facts move into the row: what started it, its age and status into
+  // the subline, and its status into the icon, which turns into its state icon.
   const hidden = (id: string) => table.getColumn(id)?.getIsVisible() === false;
   const narrow = hidden("status");
+  const showCaller = hidden("startedBy");
   const marks = runStatusMarks(run);
   const facts = [
     ...(narrow ? [marks.chip?.label ?? marks.label] : []),
@@ -539,13 +548,25 @@ function RunTitleCell({ row, table }: CellContext<AgentRunListItem, unknown>) {
         )
       }
       description={
-        <span className="flex min-w-0 items-center gap-1.5">
-          {/* A linked badge keeps its own click; a plain one opens the row. */}
-          <RunCallerBadge run={run} isOwn={isOwn(run)} />
-          {facts && <span className="min-w-0 truncate">{facts}</span>}
-        </span>
+        showCaller || facts ? (
+          <span className="flex min-w-0 items-center gap-1.5">
+            {/* A linked badge keeps its own click; a plain one opens the row. */}
+            {showCaller && <RunCallerBadge run={run} isOwn={isOwn(run)} />}
+            {facts && <span className="min-w-0 truncate">{facts}</span>}
+          </span>
+        ) : undefined
       }
     />
+  );
+}
+
+function RunStartedByCell({ row }: CellContext<AgentRunListItem, unknown>) {
+  const { isOwn } = useRunList();
+  // A link keeps its own click; plain text opens the row like the rest of it.
+  return (
+    <div className="flex min-w-0">
+      <RunCallerBadge run={row.original} isOwn={isOwn(row.original)} plain />
+    </div>
   );
 }
 

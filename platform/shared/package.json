@@ -1,6 +1,6 @@
 {
   "name": "@archestra/shared",
-  "version": "1.4.46",
+  "version": "1.4.47",
   "description": "",
   "type": "module",
   "sideEffects": false,

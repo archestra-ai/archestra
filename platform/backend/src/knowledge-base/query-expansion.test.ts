@@ -278,6 +278,85 @@ describe("expandQuery", () => {
     expect(keywords[1].queryText).toBe("kw2");
   });
 
+  describe("relative dates", () => {
+    // Captures what the keyword call sends, while answering like the model.
+    function captureKeywordPrompt(keyword: string) {
+      const captured = { system: "", user: "" };
+      server.use(
+        http.post(`${TEST_BASE_URL}/chat/completions`, async ({ request }) => {
+          const body = (await request.json()) as {
+            messages: Array<{ role: string; content: string }>;
+          };
+          const system =
+            body.messages.find((m) => m.role === "system")?.content ?? "";
+          if (!system.includes("BM25")) return chatCompletion("rephrased");
+          captured.system = system;
+          captured.user =
+            body.messages.find((m) => m.role === "user")?.content ?? "";
+          return chatCompletion(keyword);
+        }),
+      );
+      return captured;
+    }
+
+    it("fills the recency examples from the real date, across a year boundary", async () => {
+      mockResolveRerankerConfig.mockResolvedValue(MOCK_RERANKER_CONFIG);
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2027-01-01T03:00:00Z"));
+      const captured = captureKeywordPrompt("standup notes");
+
+      await expandQuery({
+        queryText: "notes from our latest standup",
+        organizationId: "org-1",
+      });
+
+      expect(captured.system).toContain("The current date is 2027-01-01.");
+      expect(captured.user).toContain("(2027-01-01)");
+      expect(captured.user).toContain('"standup notes 2027-01"');
+      expect(captured.user).toContain('"standup notes 2026-12"');
+      expect(captured.user).toContain('"incident report 2026-12-31"');
+      expect(captured.user).not.toMatch(/\{[a-z_]+\}/);
+      expect(captured.user).toContain("notes from our latest standup");
+    });
+
+    it("passes a query that contains placeholder text through unchanged", async () => {
+      mockResolveRerankerConfig.mockResolvedValue(MOCK_RERANKER_CONFIG);
+      const captured = captureKeywordPrompt("template");
+
+      await expandQuery({
+        queryText: "where is {yesterday} used in templates",
+        organizationId: "org-1",
+      });
+
+      expect(captured.user).toContain("where is {yesterday} used in templates");
+    });
+
+    it("keeps the undated query when the model returns only dated keywords", async () => {
+      mockResolveRerankerConfig.mockResolvedValue(MOCK_RERANKER_CONFIG);
+      captureKeywordPrompt(
+        "standup notes 2026-12\nstandup notes 2026-11\nstandup 2026-12-07\nstandup 2026-12-06",
+      );
+
+      const result = await expandQuery({
+        queryText: "notes from our latest standup",
+        organizationId: "org-1",
+      });
+
+      expect(result[0]).toEqual({
+        queryText: "notes from our latest standup",
+        weight: 0.5,
+        type: "semantic",
+      });
+      expect(
+        result.filter((q) => q.type === "keyword").map((q) => q.queryText),
+      ).toEqual([
+        "standup notes 2026-12",
+        "standup notes 2026-11",
+        "standup 2026-12-07",
+      ]);
+    });
+  });
+
   it("tags both expansion calls with the connector the query was scoped to", async () => {
     mockResolveRerankerConfig.mockResolvedValue(MOCK_RERANKER_CONFIG);
     vi.mocked(withKbObservability).mockClear();

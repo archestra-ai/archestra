@@ -440,7 +440,7 @@ export class ResourcePermissions {
   static async getCatalogActions(params: {
     organizationId: string;
     userId: string;
-    targets: ListInternalMcpCatalog[];
+    targets: Pick<ListInternalMcpCatalog, "id" | "organizationId">[];
     /** A request's memoized lookups, so the caller is resolved once. */
     lookups?: Pick<RequestLookups, "principal" | "permissions">;
   }): Promise<Map<string, ResourcePermissionAction[]>> {
@@ -551,6 +551,51 @@ export class ResourcePermissions {
       from: subjectForUserId(params.previousOwnerId),
       to: { type: "user", id: params.ownerId },
     });
+  }
+
+  /** Require the Registry grant for an interactive call on an installed server. */
+  static async requireMcpCatalogUse(params: {
+    organizationId: string;
+    userId: string;
+    catalogId: string;
+  }): Promise<void> {
+    const { catalogId, organizationId, userId } = params;
+    const target = await InternalMcpCatalogModel.findNameCheckTarget(catalogId);
+    if (
+      target &&
+      (target.organizationId === null ||
+        target.organizationId === organizationId)
+    ) {
+      const rootId = target.parentCatalogItemId ?? target.id;
+      if (!isBuiltInCatalogId(rootId)) {
+        await ResourcePermissions.require({
+          organizationId,
+          userId,
+          resource: "mcpRegistry",
+          scope: catalogId,
+          action: "use",
+        });
+        return;
+      }
+
+      // Managed runtimes inherit the root entry's implicit built-in access.
+      const root =
+        rootId === catalogId
+          ? target
+          : await InternalMcpCatalogModel.findNameCheckTarget(rootId);
+      if (root) {
+        const actions = await ResourcePermissions.getCatalogActions({
+          organizationId,
+          userId,
+          targets: [root],
+        });
+        if (actions.get(rootId)?.includes("use")) return;
+      }
+    }
+    throw new ApiError(
+      403,
+      "You don't have access to this MCP server's registry entry.",
+    );
   }
 
   static async require(

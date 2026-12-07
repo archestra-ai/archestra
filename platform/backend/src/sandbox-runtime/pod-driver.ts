@@ -178,31 +178,62 @@ def append_line(path, value):
         fp.write(value + "\n")
 
 
-def kill_leftovers(pgid, command_id):
+def parents():
+    table = {}
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        try:
+            with open("/proc/" + name + "/stat", "rb") as fp:
+                stat_line = fp.read()
+        except OSError:
+            continue
+        # The name may hold spaces or parentheses: fields follow the last ")".
+        table[int(name)] = int(stat_line[stat_line.rindex(b")") + 2 :].split()[1])
+    return table
+
+
+def exec_root(pid, table):
+    # Every process an exec starts has parent 0 in the pod; one a command left
+    # behind is under its driver or, orphaned, under PID 1. A command cannot
+    # change its parent, so this holds where an environment marker would not.
+    seen = set()
+    while pid in table and pid not in seen:
+        seen.add(pid)
+        if table[pid] == 0:
+            return pid
+        pid = table[pid]
+    return None
+
+
+def kill_leftovers(pgid):
     try:
         os.killpg(pgid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError):
         pass
-    marker = (ID_ENV + "=" + command_id).encode()
     me = os.getpid()
-    for _ in range(3):
-        found = False
-        for name in os.listdir("/proc"):
-            if not name.isdigit() or int(name) in (1, me):
-                continue
-            try:
-                with open("/proc/" + name + "/environ", "rb") as fp:
-                    env = fp.read().split(b"\0")
-            except OSError:
-                continue
-            if marker in env:
-                found = True
-                try:
-                    os.kill(int(name), signal.SIGKILL)
-                except (ProcessLookupError, PermissionError):
-                    pass
-        if not found:
+    for _ in range(5):
+        table = parents()
+        mine = exec_root(me, table)
+        ancestors = set()
+        pid = me
+        while pid in table and pid not in ancestors:
+            ancestors.add(pid)
+            pid = table[pid]
+        # This driver's descendants and PID 1's orphans; other execs (another
+        # request waiting on the lock, a snapshot transfer) are left alone.
+        victims = [
+            pid
+            for pid in table
+            if pid != 1 and pid not in ancestors and exec_root(pid, table) in (1, mine)
+        ]
+        if not victims:
             return
+        for pid in victims:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
         time.sleep(0.05)
 
 
@@ -228,16 +259,16 @@ def run_command(spec, limits, extra_env=None, stdin_text=None):
     streams = {}
 
     def drain(name, fp):
+        # Kept as it is read, so a reply sent before the pipe closes has it.
         buf = bytearray()
-        total = 0
+        seen = streams[name] = [buf, 0]
         while True:
             chunk = fp.read(65536)
             if not chunk:
                 break
-            total += len(chunk)
+            seen[1] += len(chunk)
             if len(buf) < cap:
                 buf.extend(chunk[: cap - len(buf)])
-        streams[name] = (bytes(buf), total > cap)
 
     def feed(fp, data):
         try:
@@ -261,11 +292,13 @@ def run_command(spec, limits, extra_env=None, stdin_text=None):
         preexec_fn=preexec,
     )
     threads = [
-        threading.Thread(target=drain, args=("out", proc.stdout)),
-        threading.Thread(target=drain, args=("err", proc.stderr)),
+        threading.Thread(target=drain, args=("out", proc.stdout), daemon=True),
+        threading.Thread(target=drain, args=("err", proc.stderr), daemon=True),
     ]
     if stdin_text is not None:
-        threads.append(threading.Thread(target=feed, args=(proc.stdin, stdin_text.encode())))
+        threads.append(
+            threading.Thread(target=feed, args=(proc.stdin, stdin_text.encode()), daemon=True)
+        )
     for thread in threads:
         thread.start()
     timed_out = False
@@ -275,13 +308,17 @@ def run_command(spec, limits, extra_env=None, stdin_text=None):
         timed_out = True
     # Whatever the command left behind would hold the output pipes open and
     # keep running in the pod; a Dagger container took it down on exit.
-    kill_leftovers(proc.pid, spec["id"])
+    kill_leftovers(proc.pid)
     proc.wait()
+    # Nothing should hold the pipes now; if something still does, the reply
+    # goes without the rest of its output rather than never.
     for thread in threads:
-        thread.join()
+        thread.join(timeout=5)
     duration_ms = int((time.monotonic() - start) * 1000)
-    out_bytes, out_trunc = streams.get("out", (b"", False))
-    err_bytes, err_trunc = streams.get("err", (b"", False))
+    out_buf, out_total = streams.get("out", (b"", 0))
+    err_buf, err_total = streams.get("err", (b"", 0))
+    out_bytes, out_trunc = bytes(out_buf), out_total > cap
+    err_bytes, err_trunc = bytes(err_buf), err_total > cap
     rc = proc.returncode
     if timed_out:
         exit_code = 124

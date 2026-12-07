@@ -345,6 +345,20 @@ describe.skipIf(!context)("pod sandbox backend on a cluster", () => {
     expect(after.stdout.trim()).toBe("0");
   }, 180_000);
 
+  test("ends what a command leaves running, even detached from it", async () => {
+    const box = sandbox();
+    const started = Date.now();
+    // Its own session, no command marker, and the command's stdout held open.
+    const result = await box.run(
+      "env -u ARCHESTRA_SANDBOX_COMMAND_ID setsid bash -c 'while true; do date +%s%N > beat; sleep 0.1; done' & echo started",
+    );
+    expect(result.stdout).toBe("started\n");
+    expect(Date.now() - started).toBeLessThan(15_000);
+    const first = (await box.run("sleep 1; cat beat")).stdout;
+    const second = (await box.run("sleep 1; cat beat")).stdout;
+    expect(second).toBe(first);
+  }, 180_000);
+
   test("caps output and the memory a process may map", async () => {
     const box = sandbox();
     const loud = await box.run("head -c 100000 /dev/zero | tr '\\0' x");

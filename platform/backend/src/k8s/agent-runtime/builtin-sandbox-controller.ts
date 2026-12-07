@@ -636,7 +636,17 @@ class BuiltinSandboxController {
       pool.object.spec.sandboxTemplateRef?.name,
     );
     if (!template) return;
-    const members = sandboxes.filter((entry) => isPoolMember(entry, poolName));
+    const all = sandboxes.filter((entry) => isPoolMember(entry, poolName));
+    // A spare whose pod has finished can never be claimed: it gives way to a
+    // new one instead of holding its place in the pool.
+    const members: Entry[] = [];
+    for (const entry of all) {
+      if (isFinished(pods.get(name(entry)))) {
+        await this.deleteSpare(namespace, entry, sandboxes);
+      } else {
+        members.push(entry);
+      }
+    }
     const wanted = Number(pool.object.spec.replicas ?? 0);
     for (let missing = wanted - members.length; missing > 0; missing--) {
       const created = await this.createEntry(
@@ -663,26 +673,34 @@ class BuiltinSandboxController {
       )
       .slice(0, members.length - wanted);
     for (const entry of surplus) {
-      // Only at the version read: another replica may have handed this spare
-      // to a claim since, and a taken sandbox is a run's, not the pool's.
-      await this.coreApi
-        .deleteNamespacedConfigMap({
-          name: entry.configMap.metadata?.name as string,
-          namespace,
-          propagationPolicy: "Foreground",
-          body: {
-            preconditions: {
-              resourceVersion: entry.configMap.metadata?.resourceVersion,
-            },
-          },
-        })
-        .catch((error) => {
-          if (!isK8sNotFoundError(error) && !isK8sConflictError(error)) {
-            throw error;
-          }
-        });
-      sandboxes.splice(sandboxes.indexOf(entry), 1);
+      await this.deleteSpare(namespace, entry, sandboxes);
     }
+  }
+
+  private async deleteSpare(
+    namespace: string,
+    entry: Entry,
+    sandboxes: Entry[],
+  ): Promise<void> {
+    // Only at the version read: another replica may have handed this spare
+    // to a claim since, and a taken sandbox is a run's, not the pool's.
+    await this.coreApi
+      .deleteNamespacedConfigMap({
+        name: entry.configMap.metadata?.name as string,
+        namespace,
+        propagationPolicy: "Foreground",
+        body: {
+          preconditions: {
+            resourceVersion: entry.configMap.metadata?.resourceVersion,
+          },
+        },
+      })
+      .catch((error) => {
+        if (!isK8sNotFoundError(error) && !isK8sConflictError(error)) {
+          throw error;
+        }
+      });
+    sandboxes.splice(sandboxes.indexOf(entry), 1);
   }
 
   /**
@@ -1413,6 +1431,11 @@ function isPoolMember(entry: Entry, poolName: string): boolean {
     entry.plural === "sandboxes" &&
     entry.object.metadata.labels?.[POOL_MEMBER_LABEL] === poolName
   );
+}
+
+function isFinished(pod: k8s.V1Pod | undefined): boolean {
+  const phase = pod?.status?.phase;
+  return phase === "Failed" || phase === "Succeeded";
 }
 
 function isReady(pod: k8s.V1Pod | undefined): boolean {

@@ -32,6 +32,7 @@ import {
 } from "@/types";
 import { isApprovedAsSent } from "../utils/approved-as-sent";
 import { wordToolCallId } from "../utils/tool-call-ids";
+import { mapJsonSchemaChildren } from "./json-schema-children";
 import {
   type SamplingParam,
   withSamplingParamFallback,
@@ -104,6 +105,8 @@ const eventStreamCodec = new EventStreamCodec(toUtf8, fromUtf8);
 const PADDING_ALPHABET =
   "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 const BEDROCK_MAX_TOOL_NAME_LENGTH = 64;
+const BEDROCK_MAX_SCHEMA_STRING_LENGTH = 1_000_000;
+const BEDROCK_GPT_MODEL = /(?:^|[./])openai\.gpt-/;
 // Bedrock constrains toolSpec names to ^[a-zA-Z0-9_-]{1,64}$. Anything outside
 // that set collapses to a single underscore.
 const BEDROCK_INVALID_TOOL_NAME_CHARS = /[^a-zA-Z0-9_-]+/g;
@@ -1758,6 +1761,7 @@ function buildBedrockCommandContext(
 
   const shouldEncodeHyphens = isNovaModel(request.modelId);
   const toolNameMapping = buildToolNameMapping(request);
+  const capToolSchemas = BEDROCK_GPT_MODEL.test(request.modelId);
 
   const context = {
     commandInput: {
@@ -1794,7 +1798,11 @@ function buildBedrockCommandContext(
                           description: t.toolSpec.description,
                           inputSchema: t.toolSpec.inputSchema
                             ? {
-                                json: t.toolSpec.inputSchema.json,
+                                json: capToolSchemas
+                                  ? capSchemaMaxLength(
+                                      t.toolSpec.inputSchema.json,
+                                    )
+                                  : t.toolSpec.inputSchema.json,
                               }
                             : undefined,
                         }
@@ -1823,6 +1831,21 @@ function buildBedrockCommandContext(
  */
 export function getCommandInput(request: BedrockRequest): BedrockCommandInput {
   return buildBedrockCommandContext(request).commandInput;
+}
+
+function capSchemaMaxLength<T>(schema: T): T {
+  if (schema === null || typeof schema !== "object" || Array.isArray(schema)) {
+    return schema;
+  }
+  const capped = { ...(schema as Record<string, unknown>) };
+  if (
+    typeof capped.maxLength === "number" &&
+    capped.maxLength > BEDROCK_MAX_SCHEMA_STRING_LENGTH
+  ) {
+    capped.maxLength = BEDROCK_MAX_SCHEMA_STRING_LENGTH;
+  }
+  mapJsonSchemaChildren(capped, capSchemaMaxLength);
+  return capped as T;
 }
 
 // =============================================================================

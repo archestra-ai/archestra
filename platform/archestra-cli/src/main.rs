@@ -15,6 +15,14 @@ fn main() -> ExitCode {
     // Rooms are off by default: where they are off, the command line does
     // not know the word.
     let rooms_enabled = rooms::enabled();
+    // The hook of a device where rooms were turned off again says nothing.
+    let mut words = std::env::args().skip(1);
+    if !rooms_enabled
+        && words.next().as_deref() == Some("rooms")
+        && words.next().as_deref() == Some("hook")
+    {
+        return ExitCode::SUCCESS;
+    }
     let command = match cli::parse(std::env::args().skip(1), rooms_enabled) {
         Ok(Invocation::Run(command)) => command,
         Ok(Invocation::Help(help)) => {

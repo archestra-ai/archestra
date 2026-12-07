@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 
 use archestra_cli::bridge::start::StartArgs;
-use archestra_cli::rooms::{RoomsArgs, RoomsCommand};
+use archestra_cli::rooms::{Harness, RoomsArgs, RoomsCommand};
 
 const MAIN_HELP: &str = "\
 Usage: archestra <command> [options]
@@ -593,6 +593,10 @@ fn parse_rooms(mut arguments: impl Iterator<Item = String>) -> Result<Invocation
         },
         "leave" => RoomsCommand::Leave {
             room: words.word(action, "the name of the room")?,
+        },
+        // What the coding agents run with each prompt; not in the help.
+        "hook" => RoomsCommand::Hook {
+            harness: Harness::from_word(&words.word(action, "the agent")?),
         },
         "name" => RoomsCommand::Name {
             name: words.word(action, "a word that says what the session works on")?,

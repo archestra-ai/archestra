@@ -7,7 +7,7 @@
 //! file has a lock beside it. The lock is never held while Archestra is
 //! asked.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -49,6 +49,10 @@ pub(crate) struct Session {
     /// Room id -> the name the room had when the session joined: a
     /// session names a room it joined by it.
     pub names: BTreeMap<String, String>,
+    /// Room id -> the seq of the last message the hook gave the session.
+    pub shown: BTreeMap<String, u64>,
+    /// The rooms the hook asked the session to join: each is asked once.
+    pub asked: BTreeSet<String>,
 }
 
 /// Everything `state.json` holds.

@@ -30,7 +30,7 @@ impl Harness {
         }
     }
 
-    pub(crate) fn from_word(word: &str) -> Self {
+    pub fn from_word(word: &str) -> Self {
         match word {
             "codex" => Self::Codex,
             "antigravity" => Self::Antigravity,

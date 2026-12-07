@@ -832,7 +832,7 @@
     "searchText": "update edit modify lifecycle hook script, change event session start, pre tool use, post tool use, rename Python or shell script file, replace script content, Python dependencies requirements, enable disable hook, toggle automation"
   },
   "update_integration_settings": {
-    "definitionHash": "d6f54b5c182d4c741245babd79dc32c0cd9c6d715723ee24464ada9c9425725a",
+    "definitionHash": "92dbad711e0a02afd36b1528d6c8eb29b6c0d059ad7f4233f5b770ac2c321dee",
     "searchText": "hide or rename built-in integrations, model providers display names, messaging channels Slack Teams, knowledge connectors, coding agent templates order"
   },
   "update_knowledge_base": {

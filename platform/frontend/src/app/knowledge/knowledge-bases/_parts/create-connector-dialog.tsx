@@ -305,9 +305,9 @@ export function CreateConnectorDialog({
   ) : undefined;
   // Sources whose credential is minted inside the customer's own workspace
   // link to that workspace, taken from the URL field above.
-  const connectorInstanceUrl = form.watch("config.outlineUrl") as
-    | string
-    | undefined;
+  const connectorInstanceUrl = form.watch(
+    connectorType === "zendesk" ? "config.zendeskUrl" : "config.outlineUrl",
+  ) as string | undefined;
   const requirementSlot = autoSyncRequirementSlot({
     type: connectorType,
     authMethod,

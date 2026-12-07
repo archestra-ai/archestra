@@ -12,7 +12,7 @@ A knowledge connector copies one source, such as Confluence or Google Drive, and
 
 ![Connectors page with seven connectors, their sync schedules, and the status of each last sync](/docs/automated_screenshots/knowledge_connectors.webp)
 
-- Pick from 17 sources. Each has its own setup page.
+- Pick from 18 sources. Each has its own setup page.
 - Set how often it syncs. Answers are only as current as the last sync.
 - Search keeps access rules. With permission sync on, a private Confluence space stays private.
 
@@ -43,6 +43,7 @@ Each source page lists its credential, its fields, and its permission setup. The
 | <span id="servicenow"></span><span id="servicenow-auto-sync-permissions"></span>[ServiceNow](/docs/knowledge/connectors/servicenow) | Limited: ITSM participant audiences only, and advanced criteria are not supported |
 | <span id="sharepoint"></span><span id="sharepoint-auto-sync-permissions"></span>[SharePoint](/docs/knowledge/connectors/sharepoint) | Limited: site pages use library audiences, and site groups are not resolved |
 | <span id="web-crawler"></span>[Web Crawler](/docs/knowledge/connectors/web-crawler) | Not supported |
+| <span id="zendesk"></span>[Zendesk](/docs/knowledge/connectors/zendesk) | Not supported |
 
 ## Create a Connector
 

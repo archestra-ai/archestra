@@ -41,6 +41,7 @@ import { ServiceNowConfigFields } from "./servicenow-config-fields";
 import { SharePointConfigFields } from "./sharepoint-config-fields";
 import { joinIfArray } from "./transform-config-array-fields";
 import { WebCrawlerConfigFields } from "./web-crawler-config-fields";
+import { ZendeskConfigFields } from "./zendesk-config-fields";
 
 export type ConnectorType =
   archestraApiTypes.CreateConnectorData["body"]["connectorType"];
@@ -96,6 +97,7 @@ const CONNECTOR_DISPLAY_LABELS: Record<ConnectorType, string> = {
   web_crawler: CONNECTOR_TYPE_LABELS.web_crawler,
   perforce: CONNECTOR_TYPE_LABELS.perforce,
   mfiles: CONNECTOR_TYPE_LABELS.mfiles,
+  zendesk: CONNECTOR_TYPE_LABELS.zendesk,
 };
 
 const CONNECTOR_DOC_ANCHORS: Partial<Record<ConnectorType, string>> = {
@@ -191,6 +193,11 @@ export const CONNECTOR_OPTIONS: ConnectorOption[] = [
     label: CONNECTOR_DISPLAY_LABELS.mfiles,
     description: "Sync documents and permissions from an M-Files vault",
   },
+  {
+    type: "zendesk",
+    label: CONNECTOR_DISPLAY_LABELS.zendesk,
+    description: "Sync tickets and Help Center articles from Zendesk",
+  },
 ];
 
 const CONNECTOR_URL_CONFIGS: Record<ConnectorType, ConnectorUrlConfig | null> =
@@ -275,6 +282,12 @@ const CONNECTOR_URL_CONFIGS: Record<ConnectorType, ConnectorUrlConfig | null> =
     // everything in the connection workflow, so its section must sit above
     // the URL field — outside the shared slot's reach.
     mfiles: null,
+    zendesk: {
+      fieldName: "config.zendeskUrl",
+      label: "Zendesk URL",
+      placeholder: "https://your-subdomain.zendesk.com",
+      description: "Your Zendesk account URL.",
+    },
   };
 
 const CREATE_ADVANCED_CONFIG_FIELDS: Record<
@@ -302,6 +315,7 @@ const CREATE_ADVANCED_CONFIG_FIELDS: Record<
   web_crawler: ({ form }) => <WebCrawlerConfigFields form={form} />,
   perforce: ({ form }) => <PerforceConfigFields form={form} />,
   mfiles: ({ form }) => <MFilesConfigFields form={form} />,
+  zendesk: ({ form }) => <ZendeskConfigFields form={form} />,
 };
 
 const EDIT_ADVANCED_CONFIG_FIELDS: Record<
@@ -749,6 +763,7 @@ export function getDefaultConnectorConfig(
       oauthAuthConfig: "Technical Credentials",
       oauthAuthConfigScope: "technical",
     },
+    zendesk: { type },
   };
 
   return { ...defaultConfigs[type] };
@@ -820,6 +835,7 @@ export function getConnectorCredentialConfig(params: {
     web_crawler: undefined,
     perforce: "Login Ticket",
     mfiles: mfilesUsesOAuth ? "Client Secret" : "Password",
+    zendesk: "API Token",
   };
 
   const createApiTokenPlaceholders: Record<ConnectorType, string | undefined> =
@@ -849,6 +865,7 @@ export function getConnectorCredentialConfig(params: {
       mfiles: mfilesUsesOAuth
         ? "Your Application Account client secret"
         : "Your M-Files service account password",
+      zendesk: "Your Zendesk API token",
     };
 
   const editApiTokenPlaceholders: Record<ConnectorType, string | undefined> = {
@@ -877,6 +894,7 @@ export function getConnectorCredentialConfig(params: {
     mfiles: mfilesUsesOAuth
       ? "Leave empty to keep existing client secret"
       : "Leave empty to keep existing password",
+    zendesk: "Leave empty to keep existing token",
   };
 
   const apiTokenRequiredMessages: Record<ConnectorType, string | undefined> = {
@@ -905,6 +923,7 @@ export function getConnectorCredentialConfig(params: {
     mfiles: mfilesUsesOAuth
       ? "Client secret is required"
       : "Password is required",
+    zendesk: "API token is required",
   };
 
   const apiTokenHelpText = getApiTokenHelpText({
@@ -1104,6 +1123,28 @@ function getApiTokenHelpText(params: {
         execution user. Use the app's consumer secret, not a password or
         security token.
       </span>
+    );
+  }
+
+  if (type === "zendesk") {
+    const settingsUrl = workspaceSettingsUrl(
+      params.instanceUrl,
+      "/admin/apps-integrations/apis/zendesk-api/settings",
+    );
+    const where = settingsUrl ? (
+      <UpstreamConsoleLink href={settingsUrl}>
+        Admin Center &rarr; Apps and integrations &rarr; Zendesk API
+      </UpstreamConsoleLink>
+    ) : (
+      <strong>
+        Admin Center &rarr; Apps and integrations &rarr; Zendesk API
+      </strong>
+    );
+    return (
+      <>
+        Create one under {where}
+        {"."}
+      </>
     );
   }
 
@@ -1659,6 +1700,38 @@ const INLINE_CONFIG_FIELDS: Record<
     </>
   ),
   mfiles: ({ form, mode }) => <MFilesInlineFields form={form} mode={mode} />,
+  zendesk: ({ form, mode }) => (
+    <FormField
+      control={form.control}
+      name="email"
+      rules={mode === "create" ? { required: "Email is required" } : undefined}
+      render={({ field }) => (
+        <FormItem>
+          <FormLabel>Email</FormLabel>
+          <FormDescription>
+            {mode === "create"
+              ? "The email of the Zendesk admin the API token belongs to."
+              : "Leave empty to keep existing credentials unchanged."}
+          </FormDescription>
+          <FormControl>
+            <Input
+              type="email"
+              placeholder={
+                mode === "create"
+                  ? "admin@example.com"
+                  : "Leave empty to keep existing credentials"
+              }
+              autoComplete="off"
+              data-1p-ignore
+              data-lpignore="true"
+              {...field}
+            />
+          </FormControl>
+          <FormMessage />
+        </FormItem>
+      )}
+    />
+  ),
 };
 
 export function ConnectorInlineConfigFields({

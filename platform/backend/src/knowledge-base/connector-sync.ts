@@ -580,8 +580,12 @@ class ConnectorSyncService {
         if (batch.skipped?.length) {
           itemsSkipped += batch.skipped.length;
           documentsProcessed += batch.skipped.length;
-          const noTextRetirementTargets = batch.skipped
-            .filter((item) => item.category === "no_extractable_text")
+          const retirementTargets = batch.skipped
+            .filter(
+              (item) =>
+                item.category === "no_extractable_text" ||
+                item.category === "removed_upstream",
+            )
             .map((item) => ({
               sourceId: item.sourceId ?? String(item.itemId),
               sourceScope: item.sourceScope,
@@ -589,12 +593,12 @@ class ConnectorSyncService {
           const removedStaleDocuments =
             await KbDocumentModel.deleteByConnectorAndSources({
               connectorId,
-              targets: noTextRetirementTargets,
+              targets: retirementTargets,
             });
           if (removedStaleDocuments > 0) {
             runLog.info(
               { removedStaleDocuments },
-              "Retired stale indexed documents for definitive no-text skips",
+              "Retired stale indexed documents for definitive skips",
             );
           }
           for (const s of batch.skipped) {
@@ -613,6 +617,11 @@ class ConnectorSyncService {
                   reason: s.reason,
                 },
                 "Document yielded no extractable text and was not indexed",
+              );
+            } else if (s.category === "removed_upstream") {
+              runLog.debug(
+                { itemId: s.itemId, name: s.name, reason: s.reason },
+                "Item removed upstream or out of scope; retired any indexed copy",
               );
             } else if (s.category === "unsupported_type") {
               unsupportedItemsSkipped++;

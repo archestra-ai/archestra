@@ -74323,6 +74323,12 @@
                             {
                               "type": "string",
                               "enum": [
+                                "zendesk"
+                              ]
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
                                 "file_upload"
                               ]
                             }
@@ -83738,6 +83744,12 @@
                                 "type": "string",
                                 "enum": [
                                   "mfiles"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "zendesk"
                                 ]
                               },
                               {
@@ -398178,6 +398190,12 @@
                                     {
                                       "type": "string",
                                       "enum": [
+                                        "zendesk"
+                                      ]
+                                    },
+                                    {
+                                      "type": "string",
+                                      "enum": [
                                         "file_upload"
                                       ]
                                     }
@@ -401631,6 +401649,12 @@
                 {
                   "type": "string",
                   "enum": [
+                    "zendesk"
+                  ]
+                },
+                {
+                  "type": "string",
+                  "enum": [
                     "file_upload"
                   ]
                 }
@@ -401872,6 +401896,12 @@
                                 "type": "string",
                                 "enum": [
                                   "mfiles"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "zendesk"
                                 ]
                               },
                               {
@@ -402807,6 +402837,44 @@
                                       "vaultGuid"
                                     ],
                                     "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "type": {
+                                        "type": "string",
+                                        "enum": [
+                                          "zendesk"
+                                        ]
+                                      },
+                                      "zendeskUrl": {},
+                                      "ticketStatuses": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "tagsToSkip": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "includeHelpCenterArticles": {
+                                        "type": "boolean"
+                                      },
+                                      "batchSize": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "exclusiveMinimum": true,
+                                        "maximum": 1000
+                                      }
+                                    },
+                                    "required": [
+                                      "type",
+                                      "zendeskUrl"
+                                    ],
+                                    "additionalProperties": false
                                   }
                                 ]
                               },
@@ -403489,6 +403557,12 @@
                         "type": "string",
                         "enum": [
                           "mfiles"
+                        ]
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "zendesk"
                         ]
                       }
                     ]
@@ -404420,6 +404494,45 @@
                           "baseUrl",
                           "vaultGuid"
                         ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "enum": [
+                              "zendesk"
+                            ]
+                          },
+                          "zendeskUrl": {
+                            "type": "string"
+                          },
+                          "ticketStatuses": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "tagsToSkip": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "includeHelpCenterArticles": {
+                            "type": "boolean"
+                          },
+                          "batchSize": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "exclusiveMinimum": true,
+                            "maximum": 1000
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "zendeskUrl"
+                        ]
                       }
                     ]
                   },
@@ -404849,6 +404962,12 @@
                           "type": "string",
                           "enum": [
                             "mfiles"
+                          ]
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "zendesk"
                           ]
                         },
                         {
@@ -405782,6 +405901,44 @@
                             "vaultGuid"
                           ],
                           "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "zendesk"
+                              ]
+                            },
+                            "zendeskUrl": {},
+                            "ticketStatuses": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "tagsToSkip": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "includeHelpCenterArticles": {
+                              "type": "boolean"
+                            },
+                            "batchSize": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "exclusiveMinimum": true,
+                              "maximum": 1000
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "zendeskUrl"
+                          ],
+                          "additionalProperties": false
                         }
                       ]
                     },
@@ -406411,6 +406568,12 @@
                           "type": "string",
                           "enum": [
                             "mfiles"
+                          ]
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "zendesk"
                           ]
                         },
                         {
@@ -407344,6 +407507,44 @@
                                 "type",
                                 "baseUrl",
                                 "vaultGuid"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "type": {
+                                  "type": "string",
+                                  "enum": [
+                                    "zendesk"
+                                  ]
+                                },
+                                "zendeskUrl": {},
+                                "ticketStatuses": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "tagsToSkip": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "includeHelpCenterArticles": {
+                                  "type": "boolean"
+                                },
+                                "batchSize": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "exclusiveMinimum": true,
+                                  "maximum": 1000
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "zendeskUrl"
                               ],
                               "additionalProperties": false
                             }
@@ -408785,6 +408986,45 @@
                           "baseUrl",
                           "vaultGuid"
                         ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "enum": [
+                              "zendesk"
+                            ]
+                          },
+                          "zendeskUrl": {
+                            "type": "string"
+                          },
+                          "ticketStatuses": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "tagsToSkip": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "includeHelpCenterArticles": {
+                            "type": "boolean"
+                          },
+                          "batchSize": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "exclusiveMinimum": true,
+                            "maximum": 1000
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "zendeskUrl"
+                        ]
                       }
                     ]
                   },
@@ -409053,6 +409293,12 @@
                           "type": "string",
                           "enum": [
                             "mfiles"
+                          ]
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "zendesk"
                           ]
                         },
                         {
@@ -409984,6 +410230,44 @@
                             "type",
                             "baseUrl",
                             "vaultGuid"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "zendesk"
+                              ]
+                            },
+                            "zendeskUrl": {},
+                            "ticketStatuses": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "tagsToSkip": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "includeHelpCenterArticles": {
+                              "type": "boolean"
+                            },
+                            "batchSize": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "exclusiveMinimum": true,
+                              "maximum": 1000
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "zendeskUrl"
                           ],
                           "additionalProperties": false
                         }
@@ -410971,6 +411255,12 @@
                               {
                                 "type": "string",
                                 "enum": [
+                                  "zendesk"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
                                   "file_upload"
                                 ]
                               }
@@ -411490,6 +411780,12 @@
                           "type": "string",
                           "enum": [
                             "mfiles"
+                          ]
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "zendesk"
                           ]
                         },
                         {

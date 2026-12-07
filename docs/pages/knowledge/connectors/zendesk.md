@@ -7,7 +7,7 @@ order: 18
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
 <!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
-Support tickets hold what your team learned the hard way: which bugs keep coming back, the workaround that got a customer unblocked, and how the last escalation was resolved. Let agents answer from that history, so "has anyone seen this SSO error before?" finds the ticket that solved it.
+Let agents answer from your Zendesk tickets: "Has anyone seen this SSO error before?" finds the ticket that solved it. The connector syncs tickets and, optionally, Help Center articles.
 
 **Indexed:** one document per ticket, with its subject, description, and every comment. Optionally, published Help Center articles.
 

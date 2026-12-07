@@ -365,6 +365,8 @@ class CutTest(unittest.TestCase):
         })
         self.assertEqual(stable_line.release_as(stable[stable_line.CONFIG_PATH]), "1.5.0")
         self.assertEqual(stable_line.release_as(main[stable_line.CONFIG_PATH]), "1.6.0-rc.1")
+        self.assertEqual(json.loads(main[stable_line.TARGETS_PATH]), {"branches": ["release/1.4", "release/1.5"]})
+        self.assertEqual(main[stable_line.TARGETS_PATH], '{\n  "branches": ["release/1.4", "release/1.5"]\n}\n')
         dependabot = main[stable_line.DEPENDABOT_PATH]
         self.assertEqual(dependabot.count("target-branch: release/1.5"), DEPENDABOT.count("target-branch: release/1.4"))
         self.assertEqual(dependabot.count("target-branch: release/1.4"), DEPENDABOT.count("target-branch: release/1.4"))
@@ -426,6 +428,25 @@ class CutTest(unittest.TestCase):
         self.assertEqual(fake.writes(), [])
         self.assertEqual([call for call in fake.calls() if call["args"][0] == "pr"], [])
 
+    def test_backport_targets_name_the_supported_line_and_then_the_line_being_cut(self):
+        cases = {
+            '["release/1.4", "release/1.5"]': None,
+            '["release/1.4", "release/1.6"]': "must name the one supported release/X.Y line",
+            '["release/1.3", "release/1.4", "release/1.5"]': "must name the one supported release/X.Y line",
+            "[]": "must name the one supported release/X.Y line",
+        }
+        for branches, expected in cases.items():
+            with self.subTest(branches):
+                state = world()
+                state[contents(".github/backport-targets.json", "main")] = f'{{"branches": {branches}}}'
+                result = FakeGitHub(self, state).run("plan", "--rc-tag", "platform-v1.5.0-rc.44")
+                if expected is None:
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertIn("1.5.0 on release/1.5 after release/1.4", result.stdout)
+                else:
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn(expected, result.stderr)
+
     def test_a_pull_request_with_other_changes_is_not_reused(self):
         state = world()
         state[api("git/ref/heads/release/1.5")] = {"object": {"sha": "cutsha"}}
@@ -454,6 +475,7 @@ class CutTest(unittest.TestCase):
                 stable_line.CONFIG_PATH: stable_line.release_as_config(main_config, "1.6.0-rc.1"),
                 stable_line.DEPENDABOT_PATH: stable_line.set_release_line().add_line(
                     DEPENDABOT, "release/1.4", "release/1.5"),
+                stable_line.TARGETS_PATH: '{\n  "branches": ["release/1.4", "release/1.5"]\n}\n',
             }),
         }
         for number, (head, base, files) in expected.items():

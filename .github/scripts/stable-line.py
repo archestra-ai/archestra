@@ -316,9 +316,18 @@ def build_plan(gh, rc_tag):
     if not match:
         raise CutError(f"{rc_tag} is not a release candidate tag such as platform-v1.5.0-rc.44")
     line = (int(match[1]), int(match[2]))
+    # The supported line, and the line being cut once cut's main pull request
+    # has added it (Move Release Line drops the older one at X.Y.0).
     targets = json.loads(gh.file(TARGETS_PATH, "main"))["branches"]
-    if len(targets) != 1 or not re.fullmatch(r"release/\d+\.\d+", targets[0]):
-        raise CutError(f"{TARGETS_PATH} on main must name exactly one release/X.Y line, not {targets}")
+    new_line = f"release/{line_name(line)}"
+    if (
+        len(targets) not in (1, 2) or len(targets) == 2 and targets[1] != new_line
+        or not re.fullmatch(r"release/\d+\.\d+", targets[0])
+    ):
+        raise CutError(
+            f"{TARGETS_PATH} on main must name the one supported release/X.Y line "
+            f"(and {new_line} once its cut has started), not {targets}"
+        )
     previous = parse_line(targets[0].removeprefix("release/"))
     plan = Plan(rc_tag, line, previous, f"{line[0]}.{line[1] + 1}.0-rc.1")
     if line == previous:
@@ -458,8 +467,14 @@ def next_line_dependabot(gh, plan):
         raise CutError(f"{DEPENDABOT_PATH} on main: {error}") from error
 
 
+def next_line_targets(plan):
+    """backport-targets.json with the new line after the supported one, so backports
+    start once the cut's main pull request merges, not when X.Y.0 publishes."""
+    return f'{{\n  "branches": {json.dumps([f"release/{line_name(plan.previous)}", plan.branch])}\n}}\n'
+
+
 def check_next_rc(gh, plan):
-    title = f"start {plan.next_rc} on main and point Dependabot at {plan.branch} too"
+    title = f"start {plan.next_rc} on main and point backports and Dependabot at {plan.branch} too"
     manifest = json.loads(gh.file(MANIFEST_PATH, "main"))["platform"]
     override = release_as(gh.file(CONFIG_PATH, "main"))
     plan.next_rc_done = manifest.startswith(f"{plan.line[0]}.{plan.line[1] + 1}.") or override == plan.next_rc
@@ -524,13 +539,17 @@ def cut(gh, plan):
             f"`{plan.branch}` is cut from `{plan.rc_tag}`, so main's next release candidate is "
             f"`{plan.next_rc}`. Release Please renames the open release candidate PR. Release "
             f"Finalize removes `release-as` once `{plan.next_rc}` publishes.\n\n"
-            f"Dependabot also updates `{plan.branch}`, with the same entries as `release/{line_name(plan.previous)}`, "
-            f"so `{plan.version}` gets the fixes the current line gets. Move Release Line removes the "
-            f"`release/{line_name(plan.previous)}` entries once `{plan.version}` publishes. Made by "
+            f"Backports and Dependabot also target `{plan.branch}`, alongside `release/{line_name(plan.previous)}`: "
+            f"`{plan.label}` opens backport pull requests once this merges, and Dependabot gets the same "
+            f"entries as `release/{line_name(plan.previous)}`. Fixes merged to `{plan.branch}` before "
+            f"`{plan.version}` publishes ship in `{line_name(plan.line)}.1`: Release Please opens no new release PR "
+            f"while `release-as: {plan.version}` is set. Move Release Line removes "
+            f"`release/{line_name(plan.previous)}` from both once `{plan.version}` publishes. Made by "
             "`.github/scripts/stable-line.py cut`.",
             {
                 CONFIG_PATH: release_as_config(gh.file(CONFIG_PATH, "main"), plan.next_rc),
                 DEPENDABOT_PATH: next_line_dependabot(gh, plan),
+                TARGETS_PATH: next_line_targets(plan),
             },
         )
         print(f"main {plan.next_rc}: {pull['html_url']}")

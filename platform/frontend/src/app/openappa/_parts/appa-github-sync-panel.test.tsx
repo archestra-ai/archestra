@@ -2859,6 +2859,53 @@ test("an App without access to the policy repository is asked for that access, n
   ).toBeDisabled();
 });
 
+test("the App step keeps saying what it opened for once GitHub grants the repository, while a pull request still waits", async () => {
+  let access = false;
+  state = {
+    ...state,
+    source: { ...source, githubAppConfigId: "app-1" },
+    templateFiles: {
+      templateCommit: "2302fc9b4a9921ea73910047fd1e98535c321112",
+      state: "pull_open",
+      paths: ["README.md"],
+      pull: { number: 4, url: "https://github.com/example/policies/pull/4" },
+      checkedAt: "2026-11-13T09:00:00Z",
+    },
+  };
+  server.use(
+    http.get(`${url}/app-permissions`, () =>
+      HttpResponse.json({
+        name: "Policy App",
+        url: "https://github.com/apps/policy-app",
+        settingsUrl: "https://github.com/settings/apps/policy-app/permissions",
+        installationUrl: "https://github.com/settings/installations/7",
+        repositoryAccess: access,
+        permissions: ["contents", "pull_requests", "checks", "workflows"].map(
+          (name) => ({ name, granted: access }),
+        ),
+      }),
+    ),
+  );
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Finish setup" }));
+  const dialog = await screen.findByRole("dialog", {
+    name: "Finish the GitHub App setup",
+  });
+  await within(dialog).findByText("Select repositories");
+  access = true;
+  fireEvent.click(within(dialog).getByRole("button", { name: "Check again" }));
+  expect(
+    await within(dialog).findByText(/has the required permissions/),
+  ).toBeVisible();
+  expect(dialog).toHaveTextContent(
+    "The GitHub App has no access to example/policies",
+  );
+  expect(dialog).not.toHaveTextContent("needs more permissions");
+  expect(
+    within(dialog).getByRole("button", { name: "Continue" }),
+  ).toBeEnabled();
+});
+
 test("asks for the GitHub and the organization, each error in place of its hint", async () => {
   state = { ...state, hasPolicy: false, source: null };
   server.use(

@@ -451,6 +451,10 @@ function FinishSetupDialog({
     (name) => !needed.includes(name),
   );
   if (unseen.length > 0) setNeeded([...needed, ...unseen]);
+  // The same for the App's access to the policy repository.
+  const [neededAccess, setNeededAccess] = useState(initial.repositoryAccess);
+  if (!neededAccess && live?.repositoryAccess)
+    setNeededAccess(live.repositoryAccess);
   const index = Math.max(steps.indexOf(current), 0);
   const step = steps[index] ?? "finish";
   const last = index >= steps.length - 1;
@@ -508,7 +512,7 @@ function FinishSetupDialog({
     step,
     {
       ...initial,
-      repositoryAccess: live ? live.repositoryAccess : initial.repositoryAccess,
+      repositoryAccess: neededAccess,
       permissions: needed,
       pulls: live?.pulls ?? initial.pulls,
     },

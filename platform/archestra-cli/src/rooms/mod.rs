@@ -1263,7 +1263,7 @@ fn api_key() -> Result<String> {
     let key = match std::env::var(API_KEY_VARIABLE) {
         Ok(key) if !key.trim().is_empty() => key,
         _ => {
-            eprintln!("The API key of your Archestra account, then Enter:");
+            eprintln!("INPUT ARCHESTRA API KEY");
             let mut key = String::new();
             io::stdin().take(4096).read_to_string(&mut key)?;
             key

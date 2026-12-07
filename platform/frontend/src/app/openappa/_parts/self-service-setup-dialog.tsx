@@ -98,6 +98,7 @@ export function SelfServiceSetupDialog({
   const folderValid = isSelfServiceFolder(chosen);
   const grants = useAppaGithubAppGrants(open);
   const ready = appReady(grants.data);
+  const repo = useAppaGithubSync().data?.source?.repo;
   const policyFile = policyPath.slice(policyPath.lastIndexOf("/") + 1);
   const header = headerFor(step, appName, grants.data?.name ?? null);
   return (
@@ -168,6 +169,7 @@ export function SelfServiceSetupDialog({
       {step === "app" ? (
         <GithubAppPermissionsStep
           grants={grants.data ?? null}
+          repo={repo}
           loading={grants.isPending}
           error={grants.isError ? grants.error.message : undefined}
           checking={grants.isFetching}

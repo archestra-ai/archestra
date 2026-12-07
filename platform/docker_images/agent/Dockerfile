@@ -47,7 +47,7 @@ ARG TARGETARCH
 # refresh-os-packages.yml moves this date every week. A new value changes the
 # cache key of every RUN below, so the package installs resolve against the
 # distribution's current index instead of a cached layer's old versions.
-ARG OS_PACKAGES_REFRESHED=2026-12-06
+ARG OS_PACKAGES_REFRESHED=2026-12-07
 # DHI's apt mirror can serve a stale archive after its signed index changes.
 # Request fresh packages while retaining apt's index and archive verification.
 RUN printf '%s\n' 'Acquire::http::No-Cache "true";' > /etc/apt/apt.conf.d/99dhi-no-cache \

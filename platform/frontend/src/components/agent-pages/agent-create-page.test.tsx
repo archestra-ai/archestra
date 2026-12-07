@@ -169,8 +169,7 @@ describe("AgentCreatePage", () => {
       data: {
         agentSandbox: {
           installed: false,
-          missingResources: ["sandboxes.agents.x-k8s.io"],
-          message: "not installed",
+          message: "Configure the orchestrator to enable it.",
         },
       },
     } as unknown as ReturnType<typeof useK8sCapabilities>);
@@ -188,9 +187,9 @@ describe("AgentCreatePage", () => {
       screen.getByRole("button", { name: "Show details" }),
     ).toHaveAttribute("aria-expanded", "false");
     await user.click(screen.getByRole("button", { name: "Show details" }));
-    expect(screen.getByText(/Missing API resources/)).toHaveTextContent(
-      "sandboxes.agents.x-k8s.io",
-    );
+    expect(
+      screen.getByText("Configure the orchestrator to enable it."),
+    ).toBeInTheDocument();
     for (const name of [
       "Claude Code",
       "Codex",

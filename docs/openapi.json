@@ -387863,19 +387863,12 @@
                         "installed": {
                           "type": "boolean"
                         },
-                        "missingResources": {
-                          "type": "array",
-                          "items": {
-                            "type": "string"
-                          }
-                        },
                         "message": {
                           "type": "string"
                         }
                       },
                       "required": [
                         "installed",
-                        "missingResources",
                         "message"
                       ],
                       "additionalProperties": false

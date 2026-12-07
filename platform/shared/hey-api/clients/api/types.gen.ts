@@ -98380,7 +98380,6 @@ export type GetK8sCapabilitiesResponses = {
         };
         agentSandbox: {
             installed: boolean;
-            missingResources: Array<string>;
             message: string;
         };
     };

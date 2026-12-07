@@ -18,14 +18,11 @@ export function AgentRuntimeUnavailableNotice({
     environment: ["update"],
   });
   const { data: capabilities } = useK8sCapabilities(canInspectCluster === true);
-  const missingResources = capabilities?.agentSandbox?.missingResources ?? [];
   const setupDocsUrl = getFrontendDocsUrl(
     `${DocsPage.PlatformAgentRuntime}/setup`,
     "cluster-prerequisites",
   );
-  const diagnostics = missingResources.length
-    ? `Missing API resources:\n${missingResources.join("\n")}`
-    : capabilities?.agentSandbox?.message;
+  const diagnostics = capabilities?.agentSandbox?.message;
 
   return (
     <InlineNotice variant="info" mobileLayout="stacked" className={className}>

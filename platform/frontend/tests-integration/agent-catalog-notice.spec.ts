@@ -23,7 +23,7 @@ test("runtime notice stacks its action and opens diagnostics on mobile", async (
     { exact: true },
   );
   const install = notice.getByRole("link", { name: "Set up Agent Runtime" });
-  const diagnostics = notice.getByText(/Missing API resources:/);
+  const diagnostics = notice.getByText(/Configure the orchestrator/);
   const toggle = notice.getByRole("button", { name: "Show details" });
 
   await expect(install).toBeVisible();

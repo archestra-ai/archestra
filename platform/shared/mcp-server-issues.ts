@@ -253,16 +253,14 @@ export function attentionKindCounts(
 export function attentionSortRank(
   issues: McpServerIssue[] | undefined,
 ): number {
-  const live = (issues ?? []).filter((issue) => !issue.muted);
-  if (live.some((issue) => issue.audience === "you")) return 0;
-  if (live.length > 0) return 1;
-  return 2;
+  return facetIssues(issues ?? [], "you").length > 0 ? 0 : 2;
 }
 
 /**
- * The attention order as rank tiers: items the viewer must act on, then items
- * somebody else must; everything else follows unranked. Each tier is sorted,
- * so equal inputs give equal tiers wherever they are computed.
+ * The attention order as rank tiers: only items the viewer must act on are
+ * ranked; other people's and dismissed issues follow unranked with healthy
+ * items. Each tier is sorted, so equal inputs give equal tiers wherever they
+ * are computed.
  */
 export function attentionRankTiers(
   issuesByCatalog: Map<string, McpServerIssue[]>,

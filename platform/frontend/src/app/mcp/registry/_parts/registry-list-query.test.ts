@@ -151,7 +151,7 @@ describe("buildRegistryListQuery", () => {
     ]);
     const live = attentionRankTiers(issues);
 
-    expect(live).toEqual([["cat-yours"], ["cat-others"]]);
+    expect(live).toEqual([["cat-yours"], []]);
     expect(build("", issues)).not.toHaveProperty("rankTiers");
     expect(build("", issues, live).rankTiers).toEqual(live);
     // Only the attention order takes them.

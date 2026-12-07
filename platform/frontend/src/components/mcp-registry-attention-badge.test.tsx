@@ -78,6 +78,42 @@ describe("McpRegistryAttentionBadge", () => {
     render(<McpRegistryAttentionBadge />);
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
+
+  it("does not count other users' or dismissed alerts", () => {
+    const informational = {
+      kind: "needs-reauth",
+      catalogId: "informational",
+      detail: null,
+      since: null,
+      fingerprint: "informational",
+      mutedReason: null,
+    } as const;
+    vi.mocked(useMcpServerIssues).mockReturnValue({
+      issuesByCatalog: new Map([
+        [
+          "informational",
+          [{ ...informational, audience: "others", muted: false }],
+        ],
+        [
+          "dismissed",
+          [
+            {
+              ...informational,
+              catalogId: "dismissed",
+              fingerprint: "dismissed",
+              audience: "you",
+              muted: true,
+            },
+          ],
+        ],
+      ]),
+      facetCounts: { you: 0, others: 1, muted: 1 },
+    });
+
+    render(<McpRegistryAttentionBadge />);
+
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
 });
 
 /** Every listed catalog item carries the given kinds, all the viewer's to fix. */

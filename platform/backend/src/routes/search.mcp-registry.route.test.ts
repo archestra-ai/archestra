@@ -1539,14 +1539,12 @@ describe("MCP registry list routes", () => {
       const browserTiers = attentionRankTiers(browserIssues);
 
       expect(page.attentionTiers).toEqual(browserTiers);
-      // Every case lands somewhere specific: the viewer's own faults first,
-      // somebody else's next, muted and healthy items unranked.
+      // Only the viewer's own faults are ranked. Other people's, muted and
+      // healthy items stay informational and follow the actionable rows.
       expect(browserTiers[0]).toEqual(
         [ownFailed.id, ownReauth.id, notRunning.id].sort(),
       );
-      expect(browserTiers[1]).toEqual(
-        [orgFailed.id, orgReauth.id, teamReauth.id].sort(),
-      );
+      expect(browserTiers[1]).toEqual([]);
       // Within a tier, by name.
       expect(names(page)).toEqual([
         "a-own-failed",
@@ -1554,9 +1552,9 @@ describe("MCP registry list routes", () => {
         "e-own-not-running",
         "b-org-failed",
         "d-org-reauth",
-        "h-team-reauth",
         "f-own-muted",
         "g-healthy",
+        "h-team-reauth",
       ]);
     });
 

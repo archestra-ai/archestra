@@ -695,11 +695,11 @@ describe("facets", () => {
     ]);
   });
 
-  it("ranks actionable items ahead of other issues and healthy rows", () => {
+  it("ranks only items the viewer can act on", () => {
     const issues = mixedFleet();
 
     expect(attentionSortRank(issues.get("mine"))).toBe(0);
-    expect(attentionSortRank(issues.get("theirs"))).toBe(1);
+    expect(attentionSortRank(issues.get("theirs"))).toBe(2);
     expect(attentionSortRank(issues.get("healthy"))).toBe(2);
   });
 

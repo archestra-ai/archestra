@@ -13,7 +13,13 @@ import { cn } from "@/lib/utils/tailwind";
  * The tools a server gives agents, with a pointer to the Inspector for trying
  * one. Hidden when the server has none.
  */
-export function McpServerToolsSection({ catalogId }: { catalogId: string }) {
+export function McpServerToolsSection({
+  catalogId,
+  canOpenInspector,
+}: {
+  catalogId: string;
+  canOpenInspector: boolean;
+}) {
   const { data: tools, isLoading } = useCatalogTools(catalogId);
   const [expanded, setExpanded] = useState(false);
   const inspectorHref = useInspectorHref();
@@ -37,14 +43,20 @@ export function McpServerToolsSection({ catalogId }: { catalogId: string }) {
       }
       description={
         <>
-          What agents can call on this server. To try one yourself, open the{" "}
-          <Link
-            href={inspectorHref}
-            className="text-foreground underline decoration-muted-foreground/50 underline-offset-4 transition-colors hover:decoration-foreground"
-          >
-            Inspector
-          </Link>
-          .
+          What agents can call on this server.
+          {canOpenInspector && (
+            <span>
+              {" "}
+              To try one yourself, open the{" "}
+              <Link
+                href={inspectorHref}
+                className="text-foreground underline decoration-muted-foreground/50 underline-offset-4 transition-colors hover:decoration-foreground"
+              >
+                Inspector
+              </Link>
+              .
+            </span>
+          )}
         </>
       }
     >

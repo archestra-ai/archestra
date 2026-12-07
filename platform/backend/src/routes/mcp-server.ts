@@ -2228,9 +2228,17 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
           );
         }
 
-        const catalogItem = mcpServer.catalogId
-          ? await InternalMcpCatalogModel.findById(mcpServer.catalogId)
-          : null;
+        if (!mcpServer.catalogId) {
+          throw new ApiError(400, "No catalog item found for this MCP server");
+        }
+        await ResourcePermissions.requireMcpCatalogUse({
+          organizationId,
+          userId: user.id,
+          catalogId: mcpServer.catalogId,
+        });
+        const catalogItem = await InternalMcpCatalogModel.findForToolCall(
+          mcpServer.catalogId,
+        );
         if (!catalogItem) {
           throw new ApiError(400, "No catalog item found for this MCP server");
         }

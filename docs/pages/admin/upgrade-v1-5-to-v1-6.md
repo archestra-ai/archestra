@@ -18,6 +18,8 @@ Skip any item for a feature you do not use.
 
 ### Removed
 
+Code sandboxes and Agent Runtime now run as plain pods, without Dagger or the Agent Sandbox controller, so they need far less memory and nothing extra installed in your cluster.
+
 - **Dagger engines.** Each [code sandbox](/docs/agents#code-sandbox) runs as an unprivileged pod. On first start, v1.6 deletes every Dagger engine it created, with its config and its cache volume. Each sandbox replays its history once, on its next command, so that first command is slower.
 - **External Dagger engine** (`ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST`, `archestra.codeRuntime.dagger.runnerHost`). The chart refuses to render while either is set. Remove them, and shut down your engine after the upgrade.
 - **Agent Sandbox controller.** [Agent Runtime](/docs/agents/runtime) no longer uses it. Runs started on v1.5 end at the upgrade; let them finish first. After the upgrade, uninstall the controller and its CRDs; see [After You Upgrade](#after-you-upgrade).

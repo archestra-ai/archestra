@@ -70,6 +70,9 @@ interface ChunkResult {
   };
 }
 
+/** How many times the usual candidate window a latest-item query searches. */
+const LATEST_QUERY_WINDOW_MULTIPLIER = 2;
+
 /** @public — extension point for alternate knowledge retrieval backends. */
 export class QueryService {
   constructor(
@@ -143,6 +146,15 @@ export class QueryService {
           : Promise.resolve([]),
       ]);
 
+    // A query for the latest item ("our last daily meeting") is ordered by
+    // document date after reranking, but only among the candidates that reach
+    // the reranker. The newest document is often not the best text match, so
+    // these queries reach further down each lane's ranking. Other queries keep
+    // the usual window, and so the usual rerank cost.
+    const candidateLimit = wantsLatest
+      ? overFetchLimit * LATEST_QUERY_WINDOW_MULTIPLIER
+      : overFetchLimit;
+
     const bm25 = hybridEnabled
       ? await this.resolveBm25(organizationId, searchLanguages, connectorIds)
       : undefined;
@@ -154,7 +166,7 @@ export class QueryService {
           embeddingConfig,
           connectorIds,
           connectorId,
-          limit: overFetchLimit,
+          limit: candidateLimit,
           userAcl: params.userAcl,
           grantPrincipals,
           bypassAcl,
@@ -238,7 +250,7 @@ export class QueryService {
     const deduped = collapseParentSiblings(merged);
     const collapsedCount = preCollapseCount - deduped.length;
 
-    let topResults = deduped.slice(0, overFetchLimit);
+    let topResults = deduped.slice(0, candidateLimit);
 
     const preRerankCount = topResults.length;
     topResults = await rerank({

@@ -785,6 +785,107 @@ describe("QueryService", () => {
     fullTextSearchSpy.mockRestore();
   });
 
+  describe("candidate window", () => {
+    // Six daily meeting notes in fused rank order. The newest one ranks last,
+    // like the same-day note in issue #7981 that never reached the reranker.
+    function meetingChunks(): VectorSearchResult[] {
+      return [1, 2, 3, 4, 5, 6].map((n) => ({
+        id: `meeting-${n}`,
+        content: `Daily meeting notes ${n}`,
+        chunkIndex: 0,
+        parentIndex: null,
+        documentId: `doc-meeting-${n}`,
+        title:
+          n === 6 ? "Daily meeting 2026-12-07" : `Daily meeting 2026-11-0${n}`,
+        sourceUrl: null,
+        metadata: null,
+        connectorType: null,
+        score: 1 - n / 10,
+      }));
+    }
+
+    async function rerankedIds(
+      fixtures: {
+        makeOrganization: () => Promise<{ id: string }>;
+        makeKnowledgeBase: (orgId: string) => Promise<{ id: string }>;
+        makeKnowledgeBaseConnector: (
+          kbId: string,
+          orgId: string,
+        ) => Promise<{ id: string }>;
+      },
+      wantsLatest: boolean,
+    ) {
+      const org = await fixtures.makeOrganization();
+      const kb = await fixtures.makeKnowledgeBase(org.id);
+      const connector = await fixtures.makeKnowledgeBaseConnector(
+        kb.id,
+        org.id,
+      );
+      setupEmbeddingConfig();
+      mockExpandQuery.mockResolvedValueOnce({
+        queries: [
+          { queryText: "our last daily meeting", weight: 1, type: "semantic" },
+        ],
+        wantsLatest,
+      });
+      const vectorSearchSpy = vi
+        .spyOn(KbChunkModel, "vectorSearch")
+        .mockResolvedValueOnce(meetingChunks());
+      const fullTextSearchSpy = vi
+        .spyOn(KbChunkModel, "fullTextSearch")
+        .mockResolvedValueOnce(meetingChunks());
+      embeddingQueue.push(makeFakeEmbedding(1));
+
+      await queryService.query({
+        connectorIds: [connector.id],
+        organizationId: org.id,
+        queryText: "our last daily meeting",
+        userAcl: ["org:*"],
+        limit: 2,
+      });
+
+      const lastCall = mockRerank.mock.calls.at(-1)?.[0] as {
+        chunks: VectorSearchResult[];
+      };
+      const searchLimit = vectorSearchSpy.mock.calls[0]?.[0].limit;
+      vectorSearchSpy.mockRestore();
+      fullTextSearchSpy.mockRestore();
+      return { ids: lastCall.chunks.map((c) => c.id), searchLimit };
+    }
+
+    test("reaches further down the ranking for a latest-item query", async ({
+      makeOrganization,
+      makeKnowledgeBase,
+      makeKnowledgeBaseConnector,
+    }) => {
+      const fixtures = {
+        makeOrganization,
+        makeKnowledgeBase,
+        makeKnowledgeBaseConnector,
+      };
+      const { ids, searchLimit } = await rerankedIds(fixtures, true);
+
+      expect(searchLimit).toBe(8);
+      expect(ids).toContain("meeting-6");
+    });
+
+    test("keeps today's window for any other query", async ({
+      makeOrganization,
+      makeKnowledgeBase,
+      makeKnowledgeBaseConnector,
+    }) => {
+      const fixtures = {
+        makeOrganization,
+        makeKnowledgeBase,
+        makeKnowledgeBaseConnector,
+      };
+      const { ids, searchLimit } = await rerankedIds(fixtures, false);
+
+      expect(searchLimit).toBe(4);
+      expect(ids).toEqual(["meeting-1", "meeting-2", "meeting-3", "meeting-4"]);
+    });
+  });
+
   test("asks the reranker to order by recency when expansion flags a latest-item query", async ({
     makeOrganization,
     makeKnowledgeBase,

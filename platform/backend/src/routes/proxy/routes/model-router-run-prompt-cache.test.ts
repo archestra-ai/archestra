@@ -16,6 +16,8 @@ import modelRouterRoutes from "./model-router";
 const server = useMswServer();
 const ORIGIN = "https://anthropic.run-cache.example.test";
 const MODEL = "claude-sonnet-4-6";
+/** A model a third-party Anthropic-compatible endpoint serves. */
+const OTHER_MODEL = "glm-4.6";
 const added = { type: "ephemeral" };
 
 test("adds cache breakpoints to an Agent Runtime run's Claude requests and to nothing else", async ({
@@ -46,7 +48,17 @@ test("adds cache breakpoints to an Agent Runtime run's Claude requests and to no
     provider: "anthropic",
     baseUrl: ORIGIN,
   });
-  await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(key.id, [model.id]);
+  const otherModel = await ModelModel.create({
+    externalId: `anthropic/${OTHER_MODEL}`,
+    provider: "anthropic",
+    modelId: OTHER_MODEL,
+    inputModalities: ["text"],
+    outputModalities: ["text"],
+  });
+  await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(key.id, [
+    model.id,
+    otherModel.id,
+  ]);
   const virtualKey = () =>
     VirtualApiKeyModel.create({
       organizationId: organization.id,
@@ -98,21 +110,30 @@ test("adds cache breakpoints to an Agent Runtime run's Claude requests and to no
   const send = async (params: {
     token: string;
     runId?: string;
+    model?: string;
+    responses?: true;
   }): Promise<Record<string, unknown>> => {
+    const model = `anthropic:${params.model ?? MODEL}`;
     const response = await app.inject({
       method: "POST",
-      url: `/v1/model-router/${agent.id}/chat/completions`,
+      url: `/v1/model-router/${agent.id}/${params.responses ? "responses" : "chat/completions"}`,
       headers: {
         authorization: `Bearer ${params.token}`,
         ...(params.runId ? { [RUN_ID_HEADER]: params.runId } : {}),
       },
-      payload: {
-        model: `anthropic:${MODEL}`,
-        messages: [
-          { role: "system", content: "You are a coding agent." },
-          { role: "user", content: "Fix the bug." },
-        ],
-      },
+      payload: params.responses
+        ? {
+            model,
+            instructions: "You are a coding agent.",
+            input: [{ role: "user", content: "Fix the bug." }],
+          }
+        : {
+            model,
+            messages: [
+              { role: "system", content: "You are a coding agent." },
+              { role: "user", content: "Fix the bug." },
+            ],
+          },
     });
     expect(response.statusCode, response.body).toBe(200);
     const body = sent.at(-1);
@@ -164,14 +185,25 @@ test("adds cache breakpoints to an Agent Runtime run's Claude requests and to no
       await AgentRunModel.findByVirtualApiKeyId(runKey.virtualKey.id),
     ).toBe("ambiguous");
     cached(await send({ token: runKey.value, runId: task.id }));
+    // A harness on the Responses API (OpenClaw can be one) gets the same.
+    cached(
+      await send({ token: runKey.value, runId: task.id, responses: true }),
+    );
 
     // Not the run's traffic: another key naming the run, or the run's key
-    // without its header.
+    // without its header. And not an Anthropic-compatible endpoint serving
+    // another model, which rejects the markers.
     for (const other of [
       await send({ token: otherKey.value, runId: task.id }),
       await send({ token: runKey.value }),
+      await send({ token: runKey.value, runId: task.id, model: OTHER_MODEL }),
+      await send({
+        token: runKey.value,
+        runId: task.id,
+        model: OTHER_MODEL,
+        responses: true,
+      }),
     ]) {
-      expect(other.system).toBe("You are a coding agent.");
       expect(JSON.stringify(other)).not.toContain("cache_control");
     }
   } finally {

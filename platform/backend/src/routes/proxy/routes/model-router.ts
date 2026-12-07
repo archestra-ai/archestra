@@ -16,6 +16,7 @@ import {
   availableAutoRouterNames,
   resolveAutoModel,
 } from "@/auto-routing/router";
+import { isAnthropicNativeEndpoint } from "@/clients/anthropic-endpoint";
 import { isAzureOpenAiFirstPartyModelName } from "@/clients/azure-url";
 import { getProviderConfiguredBaseUrl } from "@/config";
 import logger from "@/logging";
@@ -854,21 +855,25 @@ async function routeChatCompletion(
     family: "openai:chatCompletions",
     body: routedBody,
   });
+  const selectedKey = await applyModelRouterAuthOverride({
+    request,
+    auth: routedAuth,
+    resolution,
+  });
   const provider = getOpenAiChatProviderForResolution({
     provider: resolution.provider,
     body: routedBody,
     // Agent Runtime harnesses that speak Chat Completions (Grok Build,
     // Kimi Code, Hermes, OpenClaw, the Copilot CLI) send no cache markers,
     // so a Claude model behind them would bill every request of the loop
-    // uncached.
+    // uncached. An Anthropic-compatible endpoint serving another model
+    // rejects the markers, so it gets none.
     addCacheBreakpoints:
-      resolution.provider === "anthropic" &&
-      (await isAgentRuntimeRunRequest({ request, auth })),
-  });
-  await applyModelRouterAuthOverride({
-    request,
-    auth: routedAuth,
-    resolution,
+      isAnthropicNativeEndpoint({
+        provider: resolution.provider,
+        model: resolution.modelId,
+        baseUrl: selectedKey.baseUrl,
+      }) && (await isAgentRuntimeRunRequest({ request, auth })),
   });
 
   return handleModelRouterProvider(provider, request, reply);
@@ -888,11 +893,20 @@ async function isAgentRuntimeRunRequest(params: {
 }): Promise<boolean> {
   if (params.auth.authMethod !== "virtual_key") return false;
   if (!getRunId(params.request.headers)) return false;
-  // One row or several: the key belongs to a run either way.
-  return (
-    (await AgentRunModel.findByVirtualApiKeyId(params.auth.virtualKeyId)) !==
-    null
-  );
+  try {
+    // One row or several: the key belongs to a run either way.
+    return (
+      (await AgentRunModel.findByVirtualApiKeyId(params.auth.virtualKeyId)) !==
+      null
+    );
+  } catch (error) {
+    // Caching only saves cost: the request goes out as it would otherwise.
+    logger.warn(
+      { error },
+      "[ModelRouterProxy] Could not check whether the request is an Agent Runtime run's",
+    );
+    return false;
+  }
 }
 
 async function routeResponse(request: FastifyRequest, reply: FastifyReply) {
@@ -999,6 +1013,14 @@ async function routeResponse(request: FastifyRequest, reply: FastifyReply) {
   const provider = getOpenAiChatProviderForResolution({
     provider: resolution.provider,
     body: routedChatBody,
+    // OpenClaw can speak Responses: the same breakpoints as on Chat
+    // Completions, for the same reason.
+    addCacheBreakpoints:
+      isAnthropicNativeEndpoint({
+        provider: resolution.provider,
+        model: resolution.modelId,
+        baseUrl: selectedKey.baseUrl,
+      }) && (await isAgentRuntimeRunRequest({ request, auth })),
   });
   await applyModelRouterAuthOverride({
     request,

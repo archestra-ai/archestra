@@ -3281,7 +3281,9 @@ describe("AgentForm published skills", () => {
     await waitFor(() => expect(syncSkills).toHaveBeenCalled());
     expect(syncSkills).toHaveBeenCalledWith({
       agentId: baseAgent.id,
-      assignments: { accessAllSkills: false, skillIds: [], mcpSkills: [] },
+      // The upstream picks did not change, so they are left out of the
+      // write rather than re-asserted over anyone else's edit.
+      assignments: { accessAllSkills: false, skillIds: [] },
     });
     expect(syncSkillExclusions).not.toHaveBeenCalled();
   });

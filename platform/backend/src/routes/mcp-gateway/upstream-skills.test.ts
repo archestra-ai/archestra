@@ -480,6 +480,45 @@ describe("upstream MCP skills on the gateway", () => {
     expect((await call(agent.id, "skills/list")).skills).toEqual([]);
   });
 
+  test("never carries one organization's shared connection into another through an owner in both", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeAgent,
+    makeInternalMcpCatalog,
+    makeMcpServer,
+  }) => {
+    upstream = await startUpstream(refundsSkill());
+    const agent = await makeGateway({ makeOrganization, makeAgent });
+    const owner = await makeUser();
+    const otherOrg = await makeOrganization();
+    await makeMember(owner.id, otherOrg.id);
+    await makeMember(owner.id, agent.organizationId);
+    const catalog = await makeInternalMcpCatalog({
+      serverType: "remote",
+      serverUrl: upstream.url,
+      organizationId: null,
+      environmentId: agent.environmentId,
+    });
+    // The other organization's shared connection, installed by its member.
+    const server = await makeMcpServer({
+      catalogId: catalog.id,
+      serverType: "remote",
+      scope: "org",
+      ownerId: owner.id,
+    });
+    await refreshMcpSkillMetadata({
+      catalogId: catalog.id,
+      mcpServerId: server.id,
+    });
+    await AgentMcpSkillModel.replace({
+      agentId: agent.id,
+      skills: [{ mcpServerId: server.id, uri: `${UPSTREAM_ROOT}/SKILL.md` }],
+    });
+
+    expect((await call(agent.id, "skills/list")).skills).toEqual([]);
+  });
+
   test("withholds an upstream skill whose resources cannot be laid out as one skill directory", async ({
     makeOrganization,
     makeUser,
@@ -541,6 +580,83 @@ describe("upstream MCP skills on the gateway", () => {
     expect(second.nextCursor).toBeUndefined();
   });
 
+  test("pages through the gateway's own skills and upstream skills as one listing", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeAgent,
+    makeInternalMcpCatalog,
+    makeMcpServer,
+  }) => {
+    const fixtures: Fixtures = {
+      makeOrganization,
+      makeUser,
+      makeMember,
+      makeAgent,
+      makeInternalMcpCatalog,
+      makeMcpServer,
+    };
+    const upstreamSkills = Array.from({ length: 50 }, (_, i) =>
+      namedSkill(`skill-${String(i).padStart(2, "0")}`),
+    );
+    upstream = await startUpstream(...upstreamSkills);
+    const { agent } = await publishRefunds(
+      fixtures,
+      upstream,
+      upstreamSkills.map((skill) => skill.uri),
+    );
+    await makeOwnSkill(agent);
+
+    // One of the gateway's own skills, then upstream skills fill the page...
+    const first = await call(agent.id, "skills/list");
+    expect(first.skills).toHaveLength(50);
+    expect(first.skills?.[0]?.uri).not.toMatch(/^skill:\/\/archestra\/mcp\//);
+    expect(first.nextCursor).toEqual(expect.any(String));
+
+    // ...and the upstream phase resumes after the last one it emitted.
+    const second = await call(agent.id, "skills/list", {
+      cursor: first.nextCursor,
+    });
+    expect(second.skills).toHaveLength(1);
+    expect(second.nextCursor).toBeUndefined();
+
+    const upstreamNames = [
+      ...(first.skills ?? []).slice(1),
+      ...(second.skills ?? []),
+    ].map((entry) => (entry.frontmatter as { name: string }).name);
+    expect(upstreamNames.sort()).toEqual(
+      upstreamSkills.map((skill) => skill.frontmatter.name).sort(),
+    );
+  });
+
+  test("answers an uppercase spelling of a publication id as not found", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeAgent,
+    makeInternalMcpCatalog,
+    makeMcpServer,
+  }) => {
+    const fixtures: Fixtures = {
+      makeOrganization,
+      makeUser,
+      makeMember,
+      makeAgent,
+      makeInternalMcpCatalog,
+      makeMcpServer,
+    };
+    upstream = await startUpstream(refundsSkill());
+    const { agent, publicationId } = await publishRefunds(fixtures, upstream);
+
+    expect(
+      await serveSkillResource({
+        uri: gatewayUri(publicationId.toUpperCase(), "SKILL.md"),
+        agentId: agent.id,
+        callerUserId: null,
+      }),
+    ).toBeNull();
+  });
+
   test("rejects an upstream-phase cursor it could never have issued", async ({
     makeOrganization,
     makeUser,
@@ -600,6 +716,21 @@ interface UpstreamSkill {
   uppercaseDigests?: boolean;
 }
 
+/** A minimal upstream skill named `name`, rooted at skill://acme/<name>. */
+function namedSkill(name: string): UpstreamSkill {
+  const uri = `skill://acme/${name}/SKILL.md`;
+  return {
+    uri,
+    frontmatter: { name, description: `The ${name} skill` },
+    resources: [
+      {
+        uri,
+        content: `---\nname: ${name}\ndescription: The ${name} skill\n---\n`,
+      },
+    ],
+  };
+}
+
 function refundsSkill(): UpstreamSkill {
   return {
     uri: `${UPSTREAM_ROOT}/SKILL.md`,
@@ -611,7 +742,9 @@ function refundsSkill(): UpstreamSkill {
   };
 }
 
-async function makeGateway(fixtures: Fixtures): Promise<Agent> {
+async function makeGateway(
+  fixtures: Pick<Fixtures, "makeOrganization" | "makeAgent">,
+): Promise<Agent> {
   const organization = await fixtures.makeOrganization();
   return await fixtures.makeAgent({
     organizationId: organization.id,
@@ -622,11 +755,13 @@ async function makeGateway(fixtures: Fixtures): Promise<Agent> {
 /**
  * A gateway, an org-scoped installation of the upstream owned by a member of
  * the gateway's organization, the upstream's metadata synced the production
- * way, and the refunds skill selected on the gateway.
+ * way, and the given skills (by default the refunds skill) selected on the
+ * gateway.
  */
 async function publishRefunds(
   fixtures: Fixtures,
   upstream: Awaited<ReturnType<typeof startUpstream>>,
+  uris: string[] = [`${UPSTREAM_ROOT}/SKILL.md`],
 ) {
   const agent = await makeGateway(fixtures);
   const owner = await fixtures.makeUser();
@@ -649,7 +784,7 @@ async function publishRefunds(
   });
   await AgentMcpSkillModel.replace({
     agentId: agent.id,
-    skills: [{ mcpServerId: server.id, uri: `${UPSTREAM_ROOT}/SKILL.md` }],
+    skills: uris.map((uri) => ({ mcpServerId: server.id, uri })),
   });
   const [publication] = await AgentMcpSkillModel.findAssignmentsByAgent(
     agent.id,
@@ -726,9 +861,11 @@ function sha256(content: string): string {
  * skill, and serves its files — whose content the test can change after the
  * gateway has synced the listing.
  */
-async function startUpstream(skill: UpstreamSkill) {
+async function startUpstream(...skills: UpstreamSkill[]) {
   const files = new Map(
-    skill.resources.map((resource) => [resource.uri, resource.content]),
+    skills.flatMap((skill) =>
+      skill.resources.map((resource) => [resource.uri, resource.content]),
+    ),
   );
   const reads: string[] = [];
   const transports = new Map<string, StreamableHTTPServerTransport>();
@@ -760,18 +897,16 @@ async function startUpstream(skill: UpstreamSkill) {
           },
         });
         mcp.setRequestHandler(SkillsListRequestSchema, async () => ({
-          skills: [
-            {
-              uri: skill.uri,
-              frontmatter: skill.frontmatter,
-              resources: skill.resources.map((resource) => ({
-                uri: resource.uri,
-                digest: skill.uppercaseDigests
-                  ? `sha256:${sha256(resource.content).slice(7).toUpperCase()}`
-                  : sha256(resource.content),
-              })),
-            },
-          ],
+          skills: skills.map((skill) => ({
+            uri: skill.uri,
+            frontmatter: skill.frontmatter,
+            resources: skill.resources.map((resource) => ({
+              uri: resource.uri,
+              digest: skill.uppercaseDigests
+                ? `sha256:${sha256(resource.content).slice(7).toUpperCase()}`
+                : sha256(resource.content),
+            })),
+          })),
         }));
         mcp.setRequestHandler(ReadResourceRequestSchema, async (request) => {
           const uri = request.params.uri;

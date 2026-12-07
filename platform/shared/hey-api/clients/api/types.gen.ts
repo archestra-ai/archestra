@@ -62153,7 +62153,10 @@ export type GetExternalMcpSkillsData = {
     body?: never;
     path?: never;
     query?: {
-        environmentId?: string;
+        /**
+         * Restrict to installations in this environment. Use `default` for the Default environment; omit for every environment.
+         */
+        environmentId?: string | 'default';
     };
     url: '/api/skills/external';
 };

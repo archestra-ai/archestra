@@ -280,8 +280,6 @@ class AgentMcpSkillModel {
 
 export default AgentMcpSkillModel;
 
-// ===== Internal =====
-
 /** One string per (installation, upstream URI) selection, for set lookups. */
 export function mcpSkillSelectionKey(skill: {
   mcpServerId: string;
@@ -289,6 +287,8 @@ export function mcpSkillSelectionKey(skill: {
 }): string {
   return `${skill.mcpServerId}\u0000${skill.uri}`;
 }
+
+// ===== Internal =====
 
 const skillColumns = {
   uri: schema.mcpCatalogSkillsTable.uri,
@@ -373,10 +373,15 @@ function publishedPredicate(params: {
  * remote installation of this organization whose catalog the environment can
  * see, and whose catalog's synced listing carries the skill (the inner join).
  *
- * The installation must belong to the organization on its own evidence — its
- * team, or its owner's membership — and an installation with neither must
- * come from a catalog row the organization owns. A catalog row being global
- * proves nothing: global catalog rows are shared by every organization.
+ * An installation has no organization column, so membership is proved by
+ * evidence that names this organization alone: a catalog row it owns, or a
+ * team in it. The one exception is a personal installation, which belongs to
+ * its owner wherever the owner is a member — it is published with the owner's
+ * own credential, and only the owner may select it. An owner's membership
+ * proves nothing for a shared installation: a user in two organizations
+ * would otherwise carry one organization's connection, and its credential,
+ * into the other's gateways. Global catalog rows likewise prove nothing,
+ * being shared by every organization.
  */
 function installationPredicate(params: {
   organizationId: string;
@@ -391,18 +396,11 @@ function installationPredicate(params: {
       eq(schema.internalMcpCatalogTable.organizationId, params.organizationId),
     ),
     or(
+      eq(schema.internalMcpCatalogTable.organizationId, params.organizationId),
       eq(schema.teamsTable.organizationId, params.organizationId),
       and(
-        isNull(schema.mcpServersTable.teamId),
+        eq(schema.mcpServersTable.scope, "personal"),
         isNotNull(schema.membersTable.id),
-      ),
-      and(
-        isNull(schema.mcpServersTable.teamId),
-        isNull(schema.mcpServersTable.ownerId),
-        eq(
-          schema.internalMcpCatalogTable.organizationId,
-          params.organizationId,
-        ),
       ),
     ),
   );

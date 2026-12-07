@@ -125,7 +125,6 @@ export function isPlatformSkillUri(uri: string): boolean {
  */
 export function parseSkillUri(uri: string): ParsedSkillUri | null {
   const parsed = parseSkillUriSegments(uri);
-  if (parsed === "mcp") return null;
   if (!parsed) return null;
   const rebuilt = parsed.legacyPersonal
     ? buildLegacyPersonalUri(parsed)
@@ -238,16 +237,16 @@ function decodedPathSegments(uri: string): string[] | null {
 
 /**
  * Split a canonical-shaped skill URI into its parts, ignoring canonicality.
- * Answers `"mcp"` for the republished-upstream form, which is not one of
- * Archestra's own skills and has its own parser.
+ * Null for the republished-upstream form too: it is not one of Archestra's
+ * own skills, and {@link parseMcpSkillUri} parses it.
  */
-function parseSkillUriSegments(uri: string): ParsedSkillUri | "mcp" | null {
+function parseSkillUriSegments(uri: string): ParsedSkillUri | null {
   const segments = decodedPathSegments(uri);
   if (!segments) return null;
 
   const [first, ...rest] = segments;
   if (!first) return null;
-  if (first === MCP_SEGMENT) return "mcp";
+  if (first === MCP_SEGMENT) return null;
 
   if (first === BARE_SEGMENT) {
     const [name, ...filePath] = rest;

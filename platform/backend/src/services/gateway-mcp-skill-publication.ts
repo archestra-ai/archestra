@@ -15,6 +15,7 @@ import {
   layOutMcpSkillResources,
   type McpSkillLayout,
 } from "@/skills/mcp-external";
+import { isUuid } from "@/utils/uuid";
 
 /** An upstream skill one gateway republishes, ready to render and serve. */
 export interface PublishedMcpSkill {
@@ -102,8 +103,15 @@ export async function resolvePublishedMcpSkill(params: {
   name: string;
 }): Promise<PublishedMcpSkill | null> {
   // The id lands in a comparison against a uuid column; any other spelling
-  // would make Postgres raise rather than answer not-found.
-  if (!UUID_PATTERN.test(params.publicationId)) return null;
+  // would make Postgres raise rather than answer not-found. Lowercase only,
+  // because that is how it is published: Postgres would match an uppercase
+  // spelling too, serving one skill under a second, never-listed URI.
+  if (
+    !isUuid(params.publicationId) ||
+    params.publicationId !== params.publicationId.toLowerCase()
+  ) {
+    return null;
+  }
 
   const agent = await AgentModel.findGatewayAgentById(params.agentId);
   if (!agent || !publishesSkills(agent.agentType)) return null;
@@ -129,32 +137,18 @@ export function explainMcpSkillListingRejection(
     "uri" | "name" | "description" | "frontmatter" | "resources"
   >,
 ): string | null {
-  if (!isSpecCompliantSkillName(skill.name)) {
-    return `Skill "${skill.name}" has a name the Agent Skills specification does not allow (1-64 characters; lowercase letters, digits, and single hyphens), so MCP hosts would refuse it.`;
-  }
-  if (!isSpecCompliantSkillDescription(skill.description)) {
-    return `Skill "${skill.name}" has a description outside the Agent Skills limits, so MCP hosts would refuse it.`;
-  }
-  const compatibility = skill.frontmatter.compatibility;
-  if (
-    !(compatibility === undefined || typeof compatibility === "string") ||
-    !isSpecCompliantSkillCompatibility(compatibility ?? null)
-  ) {
-    return `Skill "${skill.name}" has a compatibility field outside the Agent Skills limits, so MCP hosts would refuse it.`;
-  }
-  if (!layOutMcpSkillResources(skill)) {
-    return `Skill "${skill.name}" lists resources that cannot be republished as one skill directory (a single SKILL.md at its root, every file under it on a distinct path).`;
-  }
-  return null;
+  return (
+    explainSpecRejection(skill) ??
+    (layOutMcpSkillResources(skill) ? null : LAYOUT_REJECTION(skill.name))
+  );
 }
-
 // ===== Internal =====
 
 function toPublishedMcpSkill(
   row: PublishedMcpSkillRow,
 ): PublishedMcpSkill | null {
-  const rejection = explainMcpSkillListingRejection(row);
-  const layout = rejection === null ? layOutMcpSkillResources(row) : null;
+  const specRejection = explainSpecRejection(row);
+  const layout = specRejection === null ? layOutMcpSkillResources(row) : null;
   if (!layout) {
     // Throttled: the upstream can keep advertising the same unpublishable
     // listing indefinitely, and every listing page would repeat the warning.
@@ -165,7 +159,7 @@ function toPublishedMcpSkill(
           publicationId: row.publicationId,
           mcpServerId: row.mcpServerId,
           uri: row.uri,
-          reason: rejection,
+          reason: specRejection ?? LAYOUT_REJECTION(row.name),
         },
         "Upstream MCP skill withheld from gateway listing: its synced listing cannot be republished faithfully",
       );
@@ -181,11 +175,31 @@ function toPublishedMcpSkill(
   };
 }
 
+/** The Agent Skills spec checks of a listing: name, description, compatibility. */
+function explainSpecRejection(
+  skill: Pick<PublishedMcpSkillRow, "name" | "description" | "frontmatter">,
+): string | null {
+  if (!isSpecCompliantSkillName(skill.name)) {
+    return `Skill "${skill.name}" has a name the Agent Skills specification does not allow (1-64 characters; lowercase letters, digits, and single hyphens), so MCP hosts would refuse it.`;
+  }
+  if (!isSpecCompliantSkillDescription(skill.description)) {
+    return `Skill "${skill.name}" has a description outside the Agent Skills limits, so MCP hosts would refuse it.`;
+  }
+  const compatibility = skill.frontmatter.compatibility;
+  if (
+    !(compatibility === undefined || typeof compatibility === "string") ||
+    !isSpecCompliantSkillCompatibility(compatibility ?? null)
+  ) {
+    return `Skill "${skill.name}" has a compatibility field outside the Agent Skills limits, so MCP hosts would refuse it.`;
+  }
+  return null;
+}
+
+const LAYOUT_REJECTION = (name: string) =>
+  `Skill "${name}" lists resources that cannot be republished as one skill directory (a single SKILL.md at its root, every file under it on a distinct path).`;
+
 /** One withheld-skill warning per publication per hour. */
 const withheldWarnThrottle = new LRUCacheManager<true>({
   maxSize: 1_000,
   defaultTtl: TimeInMs.Hour,
 });
-
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

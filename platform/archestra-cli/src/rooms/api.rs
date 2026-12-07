@@ -150,6 +150,8 @@ struct Posted {
 #[derive(Debug, Deserialize)]
 pub(crate) struct Page {
     pub messages: Vec<Message>,
+    /// The seq of the room's last message, 0 for none.
+    pub head: u64,
 }
 
 /// A thread of a room: the message that starts it, how many replies it has,

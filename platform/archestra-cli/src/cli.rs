@@ -196,8 +196,13 @@ Actions:
                           that starts each, and how many replies it has.
                           With <seq>, the thread of that message in full.
                           With --after <seq>, only what came after it.
-  wait <room> <seq>       Wait for the next message in the thread of message
-                          <seq>, at most 30 minutes. No reply is not an
+  wait [<room>] [<seq>]   Wait for the next message from someone else: in the
+                          thread of message <seq>, or with no <seq> in the
+                          whole room. With --mentions, only one that mentions
+                          this session or you; then <room> may be left out,
+                          for every room the session joined. Options:
+                          --timeout <time> (30s, 10m, 1h; 30 minutes if not
+                          given), --after <seq>. Nothing in time is not an
                           answer.
   file <room> <id> <out>  Save a file posted to the room. It never writes
                           over a file.
@@ -410,7 +415,8 @@ struct RoomsWords {
 }
 
 /// The options of `archestra rooms` that take a value, and those that do not.
-const ROOMS_VALUES: [&str; 8] = [
+const ROOMS_VALUES: [&str; 9] = [
+    "--timeout",
     "--session",
     "--url",
     "--description",
@@ -420,7 +426,7 @@ const ROOMS_VALUES: [&str; 8] = [
     "--request-id",
     "--after",
 ];
-const ROOMS_SWITCHES: [&str; 3] = ["--codex-rule", "--private", "--no-auto-join"];
+const ROOMS_SWITCHES: [&str; 4] = ["--codex-rule", "--private", "--no-auto-join", "--mentions"];
 
 impl RoomsWords {
     fn read(arguments: impl Iterator<Item = String>) -> Result<Option<Self>, CliError> {
@@ -514,6 +520,26 @@ fn to_number(what: &str, word: &str) -> Result<u64, CliError> {
         .map_err(|_| CliError::Rooms(format!("{what} is a number; {word:?} is not")))
 }
 
+/// A time to wait: `30s`, `10m`, `1h`, or a number of seconds.
+fn to_duration(word: &str) -> Result<std::time::Duration, CliError> {
+    let (number, unit) = match word.char_indices().next_back() {
+        Some((at, 's')) => (&word[..at], 1),
+        Some((at, 'm')) => (&word[..at], 60),
+        Some((at, 'h')) => (&word[..at], 60 * 60),
+        _ => (word, 1),
+    };
+    number
+        .parse::<u64>()
+        .ok()
+        .and_then(|number| number.checked_mul(unit))
+        .map(std::time::Duration::from_secs)
+        .ok_or_else(|| {
+            CliError::Rooms(format!(
+                "--timeout is a time such as 30s, 10m or 1h; {word:?} is not"
+            ))
+        })
+}
+
 fn parse_rooms(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
     let Some(action) = arguments.next() else {
         return Err(CliError::Rooms(
@@ -580,10 +606,31 @@ fn parse_rooms(mut arguments: impl Iterator<Item = String>) -> Result<Invocation
             thread: number("the seq of a message", words.words.next())?,
             after: number("--after", words.value("--after"))?,
         },
-        "wait" => RoomsCommand::Wait {
-            room: words.word(action, "the name of the room")?,
-            seq: words.number(action, "the seq of the message")?,
-        },
+        "wait" => {
+            let wait = RoomsCommand::Wait {
+                room: words.words.next(),
+                seq: number("the seq of a message", words.words.next())?,
+                mentions: words.switch("--mentions"),
+                after: number("--after", words.value("--after"))?,
+                timeout: words
+                    .value("--timeout")
+                    .map(|value| to_duration(&value))
+                    .transpose()?,
+            };
+            if matches!(
+                wait,
+                RoomsCommand::Wait {
+                    room: None,
+                    mentions: false,
+                    ..
+                }
+            ) {
+                return Err(CliError::Rooms(
+                    "`archestra rooms wait` needs the name of a room, or --mentions".to_owned(),
+                ));
+            }
+            wait
+        }
         "file" => RoomsCommand::File {
             room: words.word(action, "the name of the room")?,
             id: words.word(action, "the id of the file")?,
@@ -975,8 +1022,24 @@ mod tests {
             parse_rooms_strs(&["rooms", "wait", "design", "7"]),
             rooms(
                 RoomsCommand::Wait {
-                    room: "design".to_owned(),
-                    seq: 7
+                    room: Some("design".to_owned()),
+                    seq: Some(7),
+                    mentions: false,
+                    after: None,
+                    timeout: None,
+                },
+                None
+            )
+        );
+        assert_eq!(
+            parse_rooms_strs(&["rooms", "wait", "--mentions", "--timeout", "10m"]),
+            rooms(
+                RoomsCommand::Wait {
+                    room: None,
+                    seq: None,
+                    mentions: true,
+                    after: None,
+                    timeout: Some(std::time::Duration::from_secs(600)),
                 },
                 None
             )
@@ -987,6 +1050,8 @@ mod tests {
             &["rooms", "join", "design", "--reply", "3"],
             &["rooms", "connect"],
             &["rooms", "wait", "design", "soon"],
+            &["rooms", "wait"],
+            &["rooms", "wait", "design", "--timeout", "later"],
             &["rooms", "sing"],
             &["rooms"],
         ] {

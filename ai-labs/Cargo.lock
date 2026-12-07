@@ -2408,10 +2408,10 @@ dependencies = [
  "mime",
  "mime_guess",
  "ordered-float",
- "rig-derive 0.47.2",
- "rig-http 0.47.2",
- "rig-reqwest 0.47.2",
- "rig-tungstenite 0.47.2",
+ "rig-derive 0.47.1",
+ "rig-http 0.47.1",
+ "rig-reqwest 0.47.1",
+ "rig-tungstenite 0.47.1",
  "schemars",
  "serde",
  "serde_json",
@@ -2439,9 +2439,9 @@ dependencies = [
 
 [[package]]
 name = "rig-derive"
-version = "0.47.2"
+version = "0.47.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "470c414a9b856a1c9ae0f556fd3910ec16749f1af9041462175e003ab27cd268"
+checksum = "44c6574c1c31b6700e6030cee43bdb63eff9b9d555e1b1be3eb571bdc40f5c39"
 dependencies = [
  "convert_case",
  "proc-macro-crate",
@@ -2468,9 +2468,9 @@ dependencies = [
 
 [[package]]
 name = "rig-http"
-version = "0.47.2"
+version = "0.47.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d10b99f1b145617c76292507290ac44dd719c41dae0b0fe765157da5c07ec58"
+checksum = "06e3c63862bb7f08460f95815ee82dc883a59409883c4e60aa19ade0556864a8"
 dependencies = [
  "bytes",
  "futures",
@@ -2501,15 +2501,15 @@ dependencies = [
 
 [[package]]
 name = "rig-reqwest"
-version = "0.47.2"
+version = "0.47.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "696257bfd164df114a08bb023be5702a40afbd84d7bf22acfd9901e53855f503"
+checksum = "aac938aaebb4c0ab051444da7846c128fec2648c82826dd938ee2af02fbc1963"
 dependencies = [
  "bytes",
  "futures",
  "http",
  "reqwest",
- "rig-http 0.47.2",
+ "rig-http 0.47.1",
  "thiserror 2.0.21",
  "tracing",
  "url",
@@ -2531,12 +2531,12 @@ dependencies = [
 
 [[package]]
 name = "rig-tungstenite"
-version = "0.47.2"
+version = "0.47.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b74b93730fb0f1a048431ae8ff8181c4fcd31b50ff8b5cdc7e64f1f9ca9b480e"
+checksum = "a75c531f43d4f8783c20158337508004853267288a44bd252dfcbdd362187bd7"
 dependencies = [
  "futures",
- "rig-http 0.47.2",
+ "rig-http 0.47.1",
  "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite",

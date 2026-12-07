@@ -111,6 +111,8 @@ const eventStreamCodec = new EventStreamCodec(toUtf8, fromUtf8);
 const PADDING_ALPHABET =
   "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 const BEDROCK_MAX_TOOL_NAME_LENGTH = 64;
+const BEDROCK_MAX_SCHEMA_STRING_LENGTH = 1_000_000;
+const BEDROCK_GPT_MODEL = /(?:^|[./])openai\.gpt-/;
 // Bedrock constrains toolSpec names to ^[a-zA-Z0-9_-]{1,64}$. Anything outside
 // that set collapses to a single underscore.
 const BEDROCK_INVALID_TOOL_NAME_CHARS = /[^a-zA-Z0-9_-]+/g;
@@ -1769,6 +1771,7 @@ function buildBedrockCommandContext(
 
   const shouldEncodeHyphens = isNovaModel(request.modelId);
   const toolNameMapping = buildToolNameMapping(request);
+  const capToolSchemas = BEDROCK_GPT_MODEL.test(request.modelId);
 
   const context = {
     commandInput: {
@@ -1814,7 +1817,11 @@ function buildBedrockCommandContext(
                           description: t.toolSpec.description,
                           inputSchema: t.toolSpec.inputSchema
                             ? {
-                                json: t.toolSpec.inputSchema.json,
+                                json: capToolSchemas
+                                  ? capSchemaMaxLength(
+                                      t.toolSpec.inputSchema.json,
+                                    )
+                                  : t.toolSpec.inputSchema.json,
                               }
                             : undefined,
                         }
@@ -1843,6 +1850,73 @@ function buildBedrockCommandContext(
  */
 export function getCommandInput(request: BedrockRequest): BedrockCommandInput {
   return buildBedrockCommandContext(request).commandInput;
+}
+
+/**
+ * Traverse schema positions only. A property called maxLength is not a
+ * keyword, and arbitrary examples, enum values and defaults are data.
+ */
+function capSchemaMaxLength<T>(schema: T): T {
+  if (!isSchemaObject(schema)) return schema;
+
+  return Object.fromEntries(
+    Object.entries(schema).map(([key, value]) => {
+      switch (key) {
+        case "maxLength":
+          return [
+            key,
+            typeof value === "number"
+              ? Math.min(value, BEDROCK_MAX_SCHEMA_STRING_LENGTH)
+              : value,
+          ];
+        case "properties":
+        case "patternProperties":
+        case "$defs":
+        case "definitions":
+        case "dependentSchemas":
+        case "dependencies":
+          return [
+            key,
+            isSchemaObject(value)
+              ? Object.fromEntries(
+                  Object.entries(value).map(([name, child]) => [
+                    name,
+                    capSchemaMaxLength(child),
+                  ]),
+                )
+              : value,
+          ];
+        case "allOf":
+        case "anyOf":
+        case "oneOf":
+        case "prefixItems":
+        case "items":
+          return [
+            key,
+            Array.isArray(value)
+              ? value.map(capSchemaMaxLength)
+              : capSchemaMaxLength(value),
+          ];
+        case "additionalItems":
+        case "additionalProperties":
+        case "unevaluatedItems":
+        case "unevaluatedProperties":
+        case "contains":
+        case "propertyNames":
+        case "not":
+        case "if":
+        case "then":
+        case "else":
+          return [key, capSchemaMaxLength(value)];
+        default:
+          return [key, value];
+      }
+    }),
+  ) as T;
+}
+
+function isSchemaObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value));
 }
 
 // =============================================================================

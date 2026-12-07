@@ -185,6 +185,21 @@ pub(crate) fn install(home: &Path, codex_rule: bool, program: &Path) -> Vec<Stri
     said
 }
 
+/// Writes again what `install` wrote, where it wrote: after an update of
+/// the program, the agents get how rooms are used as the new program says
+/// it. A device where nothing was written, or where it was taken out, gets
+/// nothing. Returns what to tell the user.
+pub(crate) fn refresh(home: &Path, program: &Path) -> Vec<String> {
+    let files = Files::new(home);
+    let written = |(file, _): &(PathBuf, &str)| {
+        fs::read_to_string(file).is_ok_and(|text| text.contains(RULES_START))
+    };
+    if !files.rules.iter().any(written) {
+        return Vec::new();
+    }
+    install(home, files.codex_rule.exists(), program)
+}
+
 /// Takes out what `install` put in. Returns the warnings to tell the user.
 pub(crate) fn uninstall(home: &Path) -> Vec<String> {
     let files = Files::new(home);
@@ -285,11 +300,23 @@ mod tests {
         assert_eq!(codex.matches(" rooms hook codex").count(), 1);
         assert!(home.join(".gemini/config/hooks.json").exists());
 
+        // After an update, what an older program wrote is written again.
+        let old = rules.replace("Archestra keeps the rooms.", "An older text.");
+        fs::write(home.join(".claude/CLAUDE.md"), old).unwrap();
+        refresh(home, program);
+        assert_eq!(
+            fs::read_to_string(home.join(".claude/CLAUDE.md")).unwrap(),
+            rules
+        );
+
         assert!(uninstall(home).is_empty());
         assert_eq!(
             fs::read_to_string(home.join(".claude/CLAUDE.md")).unwrap(),
             "# Mine\n\n- A rule.\n"
         );
+        // Where it was taken out, an update writes nothing.
+        assert!(refresh(home, program).is_empty());
+        assert!(!home.join(".codex/rules/archestra-rooms.rules").exists());
         assert!(!home.join(".codex/rules/archestra-rooms.rules").exists());
         let settings = fs::read_to_string(home.join(".claude/settings.json")).unwrap();
         assert_eq!(settings.trim(), "{}");

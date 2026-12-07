@@ -67,6 +67,12 @@ pub enum RoomsCommand {
         codex_rule: bool,
     },
     Disconnect,
+    /// Writes how rooms are used, and the hook, into the coding agents.
+    Init {
+        codex_rule: bool,
+    },
+    /// Takes them out again.
+    Clean,
     List,
     Create {
         name: String,
@@ -245,6 +251,27 @@ struct Wait<'a> {
     after: Option<u64>,
 }
 
+/// The program the hook of the coding agents runs: the installed one, which
+/// updates replace; where there is none, the one that runs now.
+fn program(home: &Path) -> PathBuf {
+    let installed = crate::layout::program_path(home);
+    if installed.is_file() {
+        return installed;
+    }
+    std::env::current_exe().unwrap_or(installed)
+}
+
+/// After an update of the program: where rooms are on and the coding agents
+/// have how rooms are used, it is written again as this program says it.
+pub fn refresh(home: &Path) {
+    if !enabled_in(home) {
+        return;
+    }
+    for line in agents::refresh(home, &program(home)) {
+        tracing::info!("rooms: {line}");
+    }
+}
+
 /// Runs an `archestra rooms` command.
 pub fn run(args: RoomsArgs) -> Result<ExitCode> {
     let home = std::env::home_dir().ok_or(RoomsError::NoHome)?;
@@ -310,6 +337,8 @@ impl Rooms {
         match command {
             RoomsCommand::Connect { url, codex_rule } => self.connect(&url, codex_rule).await?,
             RoomsCommand::Disconnect => self.disconnect()?,
+            RoomsCommand::Init { codex_rule } => self.init(codex_rule),
+            RoomsCommand::Clean => self.clean(),
             RoomsCommand::List => self.list().await?,
             RoomsCommand::Create {
                 name,
@@ -403,14 +432,31 @@ impl Rooms {
             connection.url,
             one_line(&connection.user, 100)
         );
-        let program = std::env::current_exe()?;
-        for line in agents::install(&self.home, codex_rule, &program) {
+        self.init(codex_rule);
+        Ok(())
+    }
+
+    /// Writes how rooms are used into the rule file of each coding agent on
+    /// this device, and the hook into its settings, in place of what was
+    /// written before.
+    fn init(&self, codex_rule: bool) {
+        for line in agents::install(&self.home, codex_rule, &program(&self.home)) {
             println!("{line}");
         }
         println!(
             "With each prompt, the sessions of your coding agents get the new messages of their rooms, and are asked once to join each room that has auto-join on."
         );
-        Ok(())
+    }
+
+    /// Takes out of the coding agents what `init` wrote. The connection to
+    /// Archestra stays.
+    fn clean(&self) {
+        for warning in agents::uninstall(&self.home) {
+            eprintln!("{warning}");
+        }
+        println!(
+            "What rooms wrote into the files of the coding agents is removed. `archestra rooms init` writes it again."
+        );
     }
 
     /// Takes rooms off this device. The rooms in Archestra stay.

@@ -179,6 +179,13 @@ Actions:
                           installed. With --codex-rule, Codex may run room
                           commands outside its sandbox.
   disconnect              Take rooms off this device. Rooms in Archestra stay.
+  init                    Write how rooms are used, and the hook that brings
+                          new messages, into Claude Code, Codex and
+                          Antigravity again. `connect` does it too, and an
+                          update of this program does it by itself. Takes
+                          --codex-rule.
+  clean                   Take that out of the coding agents. The connection
+                          stays.
   list                    The rooms you are in.
   create <room>           Make a room. Options: --description <text>,
                           --private (only you reach it), --no-auto-join.
@@ -567,6 +574,10 @@ fn parse_rooms(mut arguments: impl Iterator<Item = String>) -> Result<Invocation
             codex_rule: words.switch("--codex-rule"),
         },
         "disconnect" => RoomsCommand::Disconnect,
+        "init" => RoomsCommand::Init {
+            codex_rule: words.switch("--codex-rule"),
+        },
+        "clean" => RoomsCommand::Clean,
         "list" => RoomsCommand::List,
         "create" => RoomsCommand::Create {
             name: words.word(action, "the name of the room")?,

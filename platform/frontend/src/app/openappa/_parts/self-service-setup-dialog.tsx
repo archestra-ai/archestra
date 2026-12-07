@@ -312,12 +312,16 @@ export function appPermissionList(names: readonly AppPermission[]): string {
 
 /**
  * Where the App's settings page on GitHub grants the permissions it lacks:
- * one pass for all of them, each set to Read and write, then one save.
+ * one pass for all of them, each set to Read and write, then one save. The
+ * names go alphabetically, the order GitHub lists them in.
  */
 function permissionsPath(names: readonly AppPermission[]) {
+  const alphabetical = [...names].sort((a, b) =>
+    APP_PERMISSION_LABELS[a].localeCompare(APP_PERMISSION_LABELS[b], "en"),
+  );
   return [
     "Repository permissions",
-    { key: "permissions", label: <PermissionNames names={names} /> },
+    { key: "permissions", label: <PermissionNames names={alphabetical} /> },
     "Read and write",
     "Save changes",
   ];

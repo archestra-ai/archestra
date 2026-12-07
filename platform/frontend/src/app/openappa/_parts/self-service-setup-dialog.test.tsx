@@ -58,7 +58,7 @@ test("shows only missing permission paths and opens the App and installation", (
   );
 });
 
-test("several missing permissions read as one path: every name in one step, one save", () => {
+test("several missing permissions read as one path: every name in one step, alphabetically, one save", () => {
   render(
     <GithubAppPermissionsStep
       grants={{
@@ -76,7 +76,7 @@ test("several missing permissions read as one path: every name in one step, one 
   );
   expect(
     clickPath(
-      "Repository permissions → Contents, Pull requests, Checks and Workflows → Read and write → Save changes",
+      "Repository permissions → Checks, Contents, Pull requests and Workflows → Read and write → Save changes",
     ),
   ).toBeVisible();
   expect(screen.getAllByText("Repository permissions")).toHaveLength(1);

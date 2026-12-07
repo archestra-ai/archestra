@@ -79,7 +79,6 @@ export default function RoomsPage() {
               <RoomCard
                 key={room.id}
                 room={room}
-                isMember={joined.some((mine) => mine.id === room.id)}
                 onOpen={() => setOpened({ roomId: room.id, seq: null })}
               />
             ))}
@@ -89,7 +88,7 @@ export default function RoomsPage() {
         <EmptyState
           icon={DoorOpen}
           title="No rooms yet"
-          description="Create a room, then give its join line to the sessions that should share it."
+          description="Create a room. Everyone in your organization is in it, unless you make it only yours."
           action={createButton}
         />
       )}

@@ -15,6 +15,7 @@ import {
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import db, { schema } from "@/database";
+import { roomHasUser } from "./room";
 
 /**
  * Thrown inside the append transaction to roll it back when the files named
@@ -232,7 +233,7 @@ class RoomMessageModel {
 
   /**
    * The messages still waiting for this user, in the organization's rooms the
-   * user is a member of: oldest first, at most `limit`.
+   * user is in: oldest first, at most `limit`.
    */
   static async findOpenAsksFor(params: {
     organizationId: string;
@@ -240,16 +241,10 @@ class RoomMessageModel {
     limit: number;
   }) {
     return selectMessages()
-      .innerJoin(
-        schema.roomMembersTable,
-        and(
-          eq(schema.roomMembersTable.roomId, schema.roomMessagesTable.roomId),
-          eq(schema.roomMembersTable.userId, params.userId),
-        ),
-      )
       .where(
         and(
           eq(schema.roomsTable.organizationId, params.organizationId),
+          roomHasUser(params.userId),
           eq(schema.roomMessagesTable.askUserId, params.userId),
           isNull(schema.roomMessagesTable.askClosedAt),
         ),
@@ -269,7 +264,7 @@ export default RoomMessageModel;
 const askedUsersTable = alias(schema.usersTable, "asked_user");
 
 /**
- * A message with its room and the names of its sender and of the member it
+ * A message with its room and the names of its sender and of the person it
  * waits for.
  */
 function selectMessages() {

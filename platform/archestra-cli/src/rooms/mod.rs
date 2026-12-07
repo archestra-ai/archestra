@@ -1,5 +1,5 @@
 //! Rooms: feeds of messages, with files, that the coding sessions of several
-//! people share. Archestra keeps the rooms, their members, messages and
+//! people share. Archestra keeps the rooms, their messages and
 //! files; this module is the client of a device: the `archestra rooms`
 //! commands. Nothing runs by itself: a session sees the messages of a room
 //! when it reads them.
@@ -423,10 +423,9 @@ impl Rooms {
         let state = self.store.load()?;
         let client = Self::client(&state, READ)?;
         let mine = client.rooms().await?;
-        let all = client.all().await?;
         let session = state.sessions.get(&self.caller.session);
         println!(
-            "Your rooms in Archestra (you are @{}):",
+            "The rooms in Archestra (you are @{}):",
             one_line(&person_handle(&mine.me.user_name), 60)
         );
         if mine.rooms.is_empty() {
@@ -445,16 +444,6 @@ impl Rooms {
                 notes.push("this session joined");
             }
             println!("  {}", room_line(room, &notes.join(", ")));
-        }
-        let others: Vec<&Room> = all
-            .iter()
-            .filter(|room| !mine.rooms.iter().any(|joined| joined.id == room.id))
-            .collect();
-        if !others.is_empty() {
-            println!("Other rooms, which `archestra rooms join ROOM` makes you a member of:");
-            for room in others {
-                println!("  {}", room_line(room, ""));
-            }
         }
         Ok(())
     }
@@ -484,7 +473,7 @@ impl Rooms {
         let who = if made.private {
             "only you reach it"
         } else {
-            "everyone in your organization can join it"
+            "everyone in your organization is in it"
         };
         println!(
             "Room {} is made; {who}. A session joins it with `archestra rooms join {}`.",
@@ -516,24 +505,20 @@ impl Rooms {
         Ok(())
     }
 
-    /// A session joins the room called `name`: the person becomes a member
-    /// of it, if they are not one, and the room gets a message that says
-    /// so. From the user's own
-    /// terminal, only the person becomes a member.
+    /// A session joins the room called `name`: the room gets a message
+    /// that says so, and the session's waits for mentions cover it. A
+    /// person joins nothing: they are in every room that is not private.
     async fn join(&self, name: &str) -> Result<()> {
+        if !self.caller.is_session() {
+            return fail(
+                "only a session joins a room; you are in every room that `archestra rooms list` shows",
+            );
+        }
         let state = self.store.load()?;
         let connection = Self::connection(&state)?.clone();
         let client = Self::client(&state, WRITE)?;
-        let all = client.all().await?;
-        let Some(found) = all.iter().find(|room| room.name == name) else {
-            return Err(no_room(name));
-        };
-        let room = client.join(&found.invite_code).await?;
+        let room = Self::mine(&client, name).await?;
         let shown = one_line(&room.name, 100);
-        if !self.caller.is_session() {
-            println!("You are a member of room {shown}.");
-            return Ok(());
-        }
         let me = self.sender(&state);
         let session = state.sessions.get(&self.caller.session);
         if session.is_some_and(|session| session.joined.contains_key(&room.id)) {
@@ -917,7 +902,7 @@ fn about(room: &str, description: &str, user: &str) -> String {
     );
     if !description.trim().is_empty() {
         out += &format!(
-            "    About this room, written by its members:\n    {}\n",
+            "    About this room, written by the people in it:\n    {}\n",
             text::lines(description.trim()).replace('\n', "\n    ")
         );
     }
@@ -1079,18 +1064,17 @@ mod tests {
     use axum::{Json, Router};
     use serde_json::{Value, json};
 
-    /// An Archestra with one room, `design`, that the person is a member of.
+    /// An Archestra with one room, `design`.
     #[derive(Default)]
     struct Mock {
         messages: Vec<Value>,
-        joins: usize,
     }
 
     type MockState = Arc<Mutex<Mock>>;
 
     fn room_json() -> Value {
         json!({"id": "r1", "name": "design", "topic": "the design of the app", "intro": "",
-            "inviteCode": "code-1", "autoJoin": true, "private": false,
+            "autoJoin": true, "private": false,
             "members": ["Grace Hopper", "Ada Lovelace"]})
     }
 
@@ -1100,11 +1084,6 @@ mod tests {
             Json(
                 json!({"me": {"userName": "Grace Hopper", "email": "g@example.com"}, "rooms": [room_json()]}),
             )
-        };
-        let all = || async { Json(json!({"rooms": [room_json()]})) };
-        let join = |Shared(state): Shared<MockState>| async move {
-            state.lock().unwrap().joins += 1;
-            Json(room_json())
         };
         let post_message = |Shared(state): Shared<MockState>,
                             UrlPath(_room): UrlPath<String>,
@@ -1169,8 +1148,6 @@ mod tests {
         };
         let app = Router::new()
             .route("/api/rooms", get(rooms))
-            .route("/api/rooms/all", get(all))
-            .route("/api/rooms/join", post(join))
             .route("/api/rooms/{room}/threads", get(threads))
             .route(
                 "/api/rooms/{room}/messages",
@@ -1260,7 +1237,6 @@ mod tests {
         claude.read("design", None, None).await.unwrap();
         {
             let mock = mock.lock().unwrap();
-            assert_eq!(mock.joins, 2);
             assert_eq!(mock.messages[0]["senderLabel"], me.as_str());
             assert_eq!(mock.messages[0]["body"], "joined (Claude Code, blog)");
             assert_eq!(mock.messages[1]["body"], "joined (Codex, blog)");

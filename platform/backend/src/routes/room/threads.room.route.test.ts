@@ -13,7 +13,7 @@ describe("room threads", () => {
     });
 
   test("a reply to a reply goes into the thread of the first message", async () => {
-    const roomId = await ctx.makeRoom({ withBob: true });
+    const roomId = await ctx.makeRoom();
     await ctx.post(ctx.alice, roomId, { body: "is main frozen?" });
     await ctx.post(ctx.bob, roomId, { body: "yes", replyToSeq: 1 });
 
@@ -27,7 +27,7 @@ describe("room threads", () => {
   });
 
   test("reads one thread, and lists the threads with the newest message first", async () => {
-    const roomId = await ctx.makeRoom({ withBob: true });
+    const roomId = await ctx.makeRoom();
     await ctx.post(ctx.alice, roomId, { body: "is main frozen?" });
     await ctx.post(ctx.alice, roomId, { body: "tests are green" });
     await ctx.post(ctx.bob, roomId, { body: "yes", replyToSeq: 1 });
@@ -76,14 +76,14 @@ describe("room threads", () => {
     ).toEqual([2]);
   });
 
-  test("a non-member and a missing room get the same 404", async () => {
-    const roomId = await ctx.makeRoom();
+  test("a private room someone else made and a missing room get the same 404", async () => {
+    const roomId = await ctx.makeRoom({ private: true });
     await ctx.post(ctx.alice, roomId, { body: "private" });
 
-    const nonMember = await get(ctx.bob, roomId, "threads");
+    const notTheirs = await get(ctx.bob, roomId, "threads");
     const missingRoom = await get(ctx.bob, randomUUID(), "threads");
 
-    expect(nonMember.statusCode).toBe(404);
-    expect(nonMember.json()).toEqual(missingRoom.json());
+    expect(notTheirs.statusCode).toBe(404);
+    expect(notTheirs.json()).toEqual(missingRoom.json());
   });
 });

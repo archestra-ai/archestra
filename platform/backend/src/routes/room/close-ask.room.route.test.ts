@@ -24,8 +24,8 @@ describe("room asks", () => {
       payload: {},
     });
 
-  test("a message can wait for a member, named by email or by name", async () => {
-    const roomId = await ctx.makeRoom({ withBob: true });
+  test("a message can wait for a person in the room, named by email or by name", async () => {
+    const roomId = await ctx.makeRoom();
 
     const byEmail = await ctx.post(ctx.alice, roomId, {
       body: "can you review?",
@@ -47,41 +47,53 @@ describe("room asks", () => {
     ]);
   });
 
-  test("an ask must name a member of the room", async ({
+  test("an ask must name a person in the room", async ({
+    makeOrganization,
     makeUser,
     makeMember,
   }) => {
     const roomId = await ctx.makeRoom();
-    const colleague = await makeUser({ name: "Carol" });
-    await makeMember(colleague.id, ctx.organizationId);
+    const privateRoomId = await ctx.makeRoom({ name: "notes", private: true });
+    const outsider = await makeUser({ name: "Carol" });
+    await makeMember(outsider.id, (await makeOrganization()).id);
 
-    const notInRoom = await ctx.post(ctx.alice, roomId, {
+    const otherOrganization = await ctx.post(ctx.alice, roomId, {
       body: "hello?",
-      askEmail: colleague.email,
+      askEmail: outsider.email,
     });
     const nobody = await ctx.post(ctx.alice, roomId, {
       body: "hello?",
       askEmail: "nobody@example.com",
     });
+    // Only who made a private room is in it.
+    const notInPrivateRoom = await ctx.post(ctx.alice, privateRoomId, {
+      body: "hello?",
+      askEmail: ctx.bob.email,
+    });
+    const creatorOfPrivateRoom = await ctx.post(ctx.alice, privateRoomId, {
+      body: "note to self",
+      askEmail: ctx.alice.email,
+    });
 
-    expect(notInRoom.statusCode).toBe(404);
+    expect(otherOrganization.statusCode).toBe(404);
     expect(nobody.statusCode).toBe(404);
+    expect(notInPrivateRoom.statusCode).toBe(404);
+    expect(notInPrivateRoom.json().error.message).toBe(
+      `No one in this room is "${ctx.bob.email}"`,
+    );
+    expect(creatorOfPrivateRoom.statusCode, creatorOfPrivateRoom.body).toBe(
+      200,
+    );
     expect(await asks(roomId)).toEqual([]);
   });
 
-  test("a name two members share is refused; their emails still work", async ({
+  test("a name two people in the room share is refused; their emails still work", async ({
     makeUser,
     makeMember,
   }) => {
-    const roomId = await ctx.makeRoom({ withBob: true });
+    const roomId = await ctx.makeRoom();
     const otherBob = await makeUser({ name: "Bob" });
     await makeMember(otherBob.id, ctx.organizationId);
-    const listed = await ctx.app.inject({
-      method: "GET",
-      url: "/api/rooms",
-      headers: ctx.as(ctx.alice),
-    });
-    await ctx.join(otherBob, listed.json().rooms[0].inviteCode);
 
     const byName = await ctx.post(ctx.alice, roomId, {
       body: "Bob?",
@@ -96,8 +108,8 @@ describe("room asks", () => {
     expect(byEmail.statusCode, byEmail.body).toBe(200);
   });
 
-  test("the asked member's reply in the thread closes the ask; other replies do not", async () => {
-    const roomId = await ctx.makeRoom({ withBob: true });
+  test("the asked person's reply in the thread closes the ask; other replies do not", async () => {
+    const roomId = await ctx.makeRoom();
     await ctx.post(ctx.alice, roomId, {
       body: "can you review?",
       askEmail: ctx.bob.email,
@@ -122,8 +134,8 @@ describe("room asks", () => {
     expect(await asks(roomId)).toEqual([closed, closed, open, null, null]);
   });
 
-  test("only the asked member can close an ask", async () => {
-    const roomId = await ctx.makeRoom({ withBob: true });
+  test("only the asked person can close an ask", async () => {
+    const roomId = await ctx.makeRoom();
     await ctx.post(ctx.alice, roomId, {
       body: "can you review?",
       askEmail: ctx.bob.email,
@@ -154,19 +166,14 @@ describe("room asks", () => {
     expect((await close(ctx.bob, roomId, 9)).statusCode).toBe(404);
   });
 
-  test("a non-member cannot close anything", async ({
-    makeUser,
-    makeMember,
-  }) => {
-    const roomId = await ctx.makeRoom({ withBob: true });
+  test("nobody else can close anything in a private room", async () => {
+    const roomId = await ctx.makeRoom({ private: true });
     await ctx.post(ctx.alice, roomId, {
-      body: "can you review?",
-      askEmail: ctx.bob.email,
+      body: "note to self",
+      askEmail: ctx.alice.email,
     });
-    const colleague = await makeUser();
-    await makeMember(colleague.id, ctx.organizationId);
 
-    const response = await close(colleague, roomId, 1);
+    const response = await close(ctx.bob, roomId, 1);
 
     expect(response.statusCode).toBe(404);
     expect(response.json().error.message).toBe("Room not found");

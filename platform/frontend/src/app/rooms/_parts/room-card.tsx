@@ -13,20 +13,10 @@ import {
 } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { type Room, useJoinRoom, useUpdateRoom } from "./rooms.query";
+import { type Room, useUpdateRoom } from "./rooms.query";
 import { shellArgument } from "./rooms.utils";
 
-export function RoomCard({
-  room,
-  isMember,
-  onOpen,
-}: {
-  room: Room;
-  /** Whether the person is a member: only a member opens and changes it. */
-  isMember: boolean;
-  onOpen: () => void;
-}) {
-  const joinRoom = useJoinRoom();
+export function RoomCard({ room, onOpen }: { room: Room; onOpen: () => void }) {
   const updateRoom = useUpdateRoom();
   const autoJoinId = `room-auto-join-${room.id}`;
 
@@ -56,8 +46,7 @@ export function RoomCard({
             {room.autoJoin ? (
               <span>
                 {" "}
-                Auto-join is on: the sessions of the room's members are asked to
-                join by themselves.
+                Auto-join is on: coding sessions are told to join by themselves.
               </span>
             ) : null}
           </div>
@@ -67,34 +56,20 @@ export function RoomCard({
           />
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          {isMember ? (
-            <>
-              <div className="flex items-center gap-2">
-                <Switch
-                  id={autoJoinId}
-                  checked={room.autoJoin}
-                  disabled={updateRoom.isPending}
-                  onCheckedChange={(autoJoin) =>
-                    updateRoom.mutate({ roomId: room.id, autoJoin })
-                  }
-                />
-                <Label htmlFor={autoJoinId}>Auto-join</Label>
-              </div>
-              <Button variant="outline" size="sm" onClick={onOpen}>
-                Open
-              </Button>
-            </>
-          ) : (
-            <Button
-              variant="outline"
-              size="sm"
-              className="ml-auto"
-              disabled={joinRoom.isPending}
-              onClick={() => joinRoom.mutate(room.inviteCode)}
-            >
-              Join
-            </Button>
-          )}
+          <div className="flex items-center gap-2">
+            <Switch
+              id={autoJoinId}
+              checked={room.autoJoin}
+              disabled={updateRoom.isPending}
+              onCheckedChange={(autoJoin) =>
+                updateRoom.mutate({ roomId: room.id, autoJoin })
+              }
+            />
+            <Label htmlFor={autoJoinId}>Auto-join</Label>
+          </div>
+          <Button variant="outline" size="sm" onClick={onOpen}>
+            Open
+          </Button>
         </div>
       </CardContent>
     </Card>

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-/** What a member may set on a room besides its name. */
+/** What a person in a room may set on it besides its name. */
 const RoomSettingsSchema = z.object({
   /** What the room is for, in a line. */
   topic: z.string().trim().max(500),
@@ -9,8 +9,8 @@ const RoomSettingsSchema = z.object({
   /** How many prompts pass between reminders to share findings in the room. */
   remindEvery: z.number().int().min(1).max(1000),
   /**
-   * When on, the coding sessions of the room's members are asked to join it
-   * by themselves.
+   * When on, the coding sessions of the people in the room are asked to join
+   * it by themselves.
    */
   autoJoin: z.boolean(),
 });
@@ -20,8 +20,6 @@ export const RoomSchema = RoomSettingsSchema.extend({
   name: z.string(),
   /** A private room is available only to the person who made it. */
   private: z.boolean(),
-  /** What a person of the organization joins the room with. */
-  inviteCode: z.string(),
 });
 
 export const RoomListSchema = z.object({
@@ -29,13 +27,16 @@ export const RoomListSchema = z.object({
   me: z.object({ userName: z.string(), email: z.string() }),
   rooms: z.array(
     RoomSchema.extend({
-      /** The names of the room's members, so a machine can address them. */
+      /**
+       * The names of the people in the room, so a machine can address them:
+       * every person of the organization, or only who made a private room.
+       */
       members: z.array(z.string()),
     }),
   ),
 });
 
-/** Every room of the organization, as the Rooms page shows them. */
+/** The rooms the caller is in, as the Rooms page shows them. */
 export const RoomDirectorySchema = z.object({
   rooms: z.array(
     RoomSchema.extend({
@@ -53,10 +54,6 @@ export const CreateRoomBodySchema = RoomSettingsSchema.partial().extend({
 
 export const UpdateRoomBodySchema = RoomSettingsSchema.partial();
 
-export const JoinRoomBodySchema = z.object({
-  inviteCode: z.string().trim().min(1).max(200),
-});
-
 export const RoomFileSchema = z.object({
   id: z.string().uuid(),
   name: z.string(),
@@ -71,7 +68,7 @@ export const RoomMessageSchema = z.object({
   /** The message that starts its thread; null on one that starts a thread. */
   replyToSeq: z.number().int().nullable(),
   files: z.array(RoomFileSchema),
-  /** The member this message waits for, and whether they have answered. */
+  /** The person this message waits for, and whether they have answered. */
   ask: z.object({ userName: z.string(), closed: z.boolean() }).nullable(),
   createdAt: z.date(),
 });
@@ -83,7 +80,7 @@ export const PostRoomMessageBodySchema = z.object({
   body: z.string().min(1).max(100_000),
   replyToSeq: z.number().int().positive().optional(),
   fileIds: z.array(z.string().uuid()).max(20).optional(),
-  /** Email, or name, of the room member this message waits for. */
+  /** Email, or name, of the person in the room this message waits for. */
   askEmail: z.string().trim().min(1).max(320).optional(),
 });
 

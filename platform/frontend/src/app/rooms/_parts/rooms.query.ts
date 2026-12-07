@@ -10,8 +10,7 @@ export type Room = {
   id: string;
   name: string;
   topic: string;
-  inviteCode: string;
-  /** The coding sessions of the room's members are asked to join it. */
+  /** Coding sessions are told to join it by themselves. */
   autoJoin: boolean;
   /** Available only to the person who made it. */
   private: boolean;
@@ -19,7 +18,7 @@ export type Room = {
   createdByName: string | null;
 };
 
-/** What the caller is a member of, and who the caller is there. */
+/** The rooms the caller is in, and who the caller is there. */
 type Membership = {
   me: { userName: string; email: string };
   rooms: (Omit<Room, "createdByName"> & { members: string[] })[];
@@ -78,7 +77,7 @@ export function useRooms({ enabled }: { enabled: boolean }) {
   });
 }
 
-/** The rooms the person is a member of, each with its members' names. */
+/** The rooms the person is in, each with the names of the people in it. */
 export function useRoomMembership({ enabled }: { enabled: boolean }) {
   return useQuery({
     queryKey: roomKeys.membership,
@@ -117,30 +116,6 @@ export function useCreateRoom() {
     },
     onSuccess: () => {
       toast.success("Room created");
-      queryClient.invalidateQueries({ queryKey: roomKeys.all });
-    },
-  });
-}
-
-export function useJoinRoom() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (inviteCode: string) => {
-      const { data, error } = await archestraApiClient.post<{
-        200: Omit<Room, "createdByName">;
-      }>({
-        url: "/api/rooms/join",
-        body: { inviteCode },
-        headers: { "Content-Type": "application/json" },
-      });
-      if (error) {
-        handleApiError(error);
-        throw toApiError(error);
-      }
-      return data;
-    },
-    onSuccess: () => {
-      toast.success("Room joined");
       queryClient.invalidateQueries({ queryKey: roomKeys.all });
     },
   });

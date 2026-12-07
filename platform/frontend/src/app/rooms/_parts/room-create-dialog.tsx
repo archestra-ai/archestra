@@ -49,7 +49,7 @@ export function RoomCreateDialog({
       open={open}
       onOpenChange={handleOpenChange}
       title="New room"
-      description="You become its first member. The sessions join with the line on its card."
+      description="Everyone in your organization is in the room, unless you make it only yours."
       isDirty={form.formState.isDirty}
       bodyClassName="space-y-4"
       onSubmit={onSubmit}
@@ -98,8 +98,7 @@ export function RoomCreateDialog({
             <div>
               <Label htmlFor="room-auto-join">Auto-join</Label>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                The coding sessions of the room's members are asked to join it
-                by themselves.
+                Coding sessions are told to join the room by themselves.
               </p>
             </div>
             <Switch
@@ -118,8 +117,8 @@ export function RoomCreateDialog({
             <div>
               <Label htmlFor="room-only-me">Only me</Label>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                Nobody else sees the room or can join it. This cannot be changed
-                after the room is created.
+                Nobody else sees the room. This cannot be changed after the room
+                is created.
               </p>
             </div>
             <Switch

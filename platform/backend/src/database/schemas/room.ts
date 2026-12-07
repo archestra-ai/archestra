@@ -11,8 +11,8 @@ import organizationsTable from "./organization";
 import usersTable from "./user";
 
 /**
- * A room: a feed of messages that sessions of several people share. Members
- * are in `room_members`; only they can read it, post to it or fetch its files.
+ * A room: a feed of messages that sessions of several people share. Every
+ * person of the organization is in it, unless it is private.
  */
 const roomsTable = pgTable(
   "rooms",
@@ -35,15 +35,15 @@ const roomsTable = pgTable(
     /** How many prompts pass between reminders to share findings here. */
     remindEvery: integer("remind_every").notNull().default(5),
     /**
-     * When on, the coding sessions of the room's members are asked to join
-     * it by themselves. Only stored here: the client acts on it.
+     * When on, coding sessions are told to join it by themselves. Only
+     * stored here: the client acts on it.
      */
     autoJoin: boolean("auto_join").notNull().default(true),
     /** A private room is available only to the person who made it. */
     isPrivate: boolean("is_private").notNull().default(false),
     /**
-     * The secret a person joins with: whoever holds it and is in the
-     * organization becomes a member. Random and unguessable.
+     * Unused: nobody joins a room with a code any more. Kept until a later
+     * migration drops the column.
      */
     inviteCode: text("invite_code").notNull(),
     /** Creator. Nulled rather than cascaded: the room outlives them. */

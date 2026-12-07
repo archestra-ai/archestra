@@ -400,7 +400,6 @@ const AUDIT_DENYLIST: readonly AuditDenylistEntry[] = [
   { kind: "route", value: "/api/projects/:id/instructions" },
   // Rooms are not audited (audited:false in AUDIT_DECISIONS).
   { kind: "route", value: "/api/rooms" },
-  { kind: "route", value: "/api/rooms/join" },
   { kind: "route", value: "/api/rooms/:roomId" },
   { kind: "route", value: "/api/rooms/:roomId/messages" },
   { kind: "route", value: "/api/rooms/:roomId/messages/:seq/close" },

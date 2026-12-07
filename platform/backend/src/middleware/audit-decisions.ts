@@ -170,7 +170,7 @@ export const AUDIT_DECISIONS = {
   roomFilesTable: {
     audited: false,
     reason:
-      "files attached to room messages; high-volume content, read only by the room's members",
+      "files attached to room messages; high-volume content, read only by the people in the room",
   },
   runtimeCredentialDefinitionsTable: {
     audited: true,

@@ -1,7 +1,7 @@
 //! What the program keeps of rooms on this device, in
 //! `~/.archestra/rooms/state.json`: the connection to Archestra, and for
 //! each session the rooms it joined. The rooms, their
-//! members, messages and files are in Archestra and are never kept here.
+//! messages and files are in Archestra and are never kept here.
 //!
 //! Each command is a process of its own, so the
 //! file has a lock beside it. The lock is never held while Archestra is

@@ -179,7 +179,7 @@ Actions:
                           installed. With --codex-rule, Codex may run room
                           commands outside its sandbox.
   disconnect              Take rooms off this device. Rooms in Archestra stay.
-  list                    Your rooms, and the others that you can join.
+  list                    The rooms you are in.
   create <room>           Make a room. Options: --description <text>,
                           --private (only you reach it), --no-auto-join.
   set <room>              Change a room: --description <text>,
@@ -214,7 +214,8 @@ Options:
                           not say so (Antigravity).
   -h, --help              Show this text.
 
-The sessions of a member are told to join the rooms that have auto-join on.";
+Everyone in your organization is in every room that is not private.
+Sessions are told to join the rooms that have auto-join on.";
 
 /// What the command line asks for.
 #[derive(Debug, PartialEq, Eq)]

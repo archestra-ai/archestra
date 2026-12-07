@@ -23,8 +23,8 @@ describe("PATCH /api/rooms/:roomId", () => {
       })
     ).json().rooms;
 
-  test("any member changes the topic, intro and reminder interval, and nothing is audited", async () => {
-    const roomId = await ctx.makeRoom({ withBob: true });
+  test("anyone in the room changes the topic, intro and reminder interval, and nothing is audited", async () => {
+    const roomId = await ctx.makeRoom();
 
     const first = await update(ctx.bob, roomId, {
       topic: "Checkout redesign",
@@ -42,7 +42,6 @@ describe("PATCH /api/rooms/:roomId", () => {
       remindEvery: 5,
       autoJoin: true,
       private: false,
-      inviteCode: expect.any(String),
     });
     expect(second.json()).toEqual({ ...first.json(), remindEvery: 20 });
     expect(await rooms(ctx.alice)).toEqual([
@@ -59,8 +58,8 @@ describe("PATCH /api/rooms/:roomId", () => {
     expect(audit.data).toEqual([]);
   });
 
-  test("any member turns auto-join off and on again, and a room cannot be made private afterwards", async () => {
-    const roomId = await ctx.makeRoom({ withBob: true });
+  test("anyone in the room turns auto-join off and on again, and a room cannot be made private afterwards", async () => {
+    const roomId = await ctx.makeRoom();
 
     const off = await update(ctx.bob, roomId, { autoJoin: false });
     const stillOff = await update(ctx.alice, roomId, {
@@ -107,16 +106,16 @@ describe("PATCH /api/rooms/:roomId", () => {
     expect(await rooms(ctx.alice)).toEqual(before);
   });
 
-  test("a non-member and a missing room get the same 404, and nothing changes", async () => {
-    const roomId = await ctx.makeRoom();
+  test("a private room someone else made and a missing room get the same 404, and nothing changes", async () => {
+    const roomId = await ctx.makeRoom({ private: true });
 
-    const nonMember = await update(ctx.bob, roomId, { topic: "mine now" });
+    const notTheirs = await update(ctx.bob, roomId, { topic: "mine now" });
     const missingRoom = await update(ctx.bob, randomUUID(), {
       topic: "mine now",
     });
 
-    expect(nonMember.statusCode).toBe(404);
-    expect(nonMember.json()).toEqual(missingRoom.json());
+    expect(notTheirs.statusCode).toBe(404);
+    expect(notTheirs.json()).toEqual(missingRoom.json());
     expect((await rooms(ctx.alice))[0].topic).toBe("");
   });
 });

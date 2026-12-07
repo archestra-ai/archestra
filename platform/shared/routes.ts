@@ -165,7 +165,6 @@ export const RouteId = {
   UpdateRoom: "updateRoom",
   GetRoomsWaiting: "getRoomsWaiting",
   GetAllRooms: "getAllRooms",
-  JoinRoom: "joinRoom",
   PostRoomMessage: "postRoomMessage",
   GetRoomMessages: "getRoomMessages",
   GetRoomThreads: "getRoomThreads",

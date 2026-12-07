@@ -62,15 +62,14 @@ pub(crate) struct Room {
     pub topic: String,
     #[serde(default, deserialize_with = "or_default")]
     pub intro: String,
-    /// What a person joins the room with.
-    pub invite_code: String,
-    /// The sessions of its members are asked to join it by themselves.
+    /// Sessions are told to join it by themselves.
     #[serde(default = "yes")]
     pub auto_join: bool,
     /// Only the person who made it reaches it.
     #[serde(default)]
     pub private: bool,
-    /// The names of its members, where the answer lists the person's rooms.
+    /// The names of the people in it: everyone of the organization, or for
+    /// a private room the person who made it.
     #[serde(default, deserialize_with = "or_default")]
     pub members: Vec<String>,
 }
@@ -112,17 +111,11 @@ pub(crate) struct Me {
     pub user_name: String,
 }
 
-/// The answer of `GET /api/rooms`: the person, and the rooms they are a
-/// member of.
+/// The answer of `GET /api/rooms`: the person, and the rooms they are in.
 #[derive(Debug, Deserialize)]
 pub(crate) struct RoomList {
     pub me: Me,
     pub rooms: Vec<Room>,
-}
-
-#[derive(Deserialize)]
-struct Directory {
-    rooms: Vec<Room>,
 }
 
 /// The body of `POST /api/rooms/:roomId/messages`.
@@ -136,7 +129,7 @@ pub(crate) struct NewMessage<'a> {
     pub reply_to_seq: Option<u64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub file_ids: Vec<String>,
-    /// The name of the member of the room in whose list the message is.
+    /// The name of the person in whose list the message is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ask_email: Option<&'a str>,
 }
@@ -307,33 +300,19 @@ impl Client {
         })
     }
 
-    /// The person, and the rooms they are a member of.
+    /// The person, and the rooms they are in: every room of the
+    /// organization that is not private, and the private ones they made.
     pub(crate) async fn rooms(&self) -> Result<RoomList, Failure> {
         self.json(reqwest::Method::GET, "", None).await
     }
 
-    /// Every room the person can join: those of the organization, and the
-    /// private ones they made.
-    pub(crate) async fn all(&self) -> Result<Vec<Room>, Failure> {
-        let directory: Directory = self.json(reqwest::Method::GET, "/all", None).await?;
-        Ok(directory.rooms)
-    }
-
-    /// Makes a room; the person becomes its member.
+    /// Makes a room.
     pub(crate) async fn create(&self, fields: &Fields<'_>) -> Result<Room, Failure> {
         let body = serde_json::to_vec(fields).expect("fields are JSON");
         self.json(reqwest::Method::POST, "", Some(body)).await
     }
 
-    /// Makes the person a member of the room with this invite code, if
-    /// they are not one, and gives the room.
-    pub(crate) async fn join(&self, code: &str) -> Result<Room, Failure> {
-        let body = serde_json::json!({ "inviteCode": code }).to_string();
-        self.json(reqwest::Method::POST, "/join", Some(body.into_bytes()))
-            .await
-    }
-
-    /// Sets the fields given of a room; any member may.
+    /// Sets the fields given of a room; anyone in it may.
     pub(crate) async fn set(&self, room: &str, fields: &Fields<'_>) -> Result<Room, Failure> {
         let body = serde_json::to_vec(fields).expect("fields are JSON");
         let path = format!("/{}", encode(room));

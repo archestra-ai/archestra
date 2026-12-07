@@ -60,21 +60,41 @@ export type GithubJobPermissions = Partial<
 
 /**
  * A GitHub App installation that was not granted what a job asks for, or does
- * not cover the policy repository: the job reports it rather than failing.
+ * not include the policy repository: the job reports it rather than failing.
+ * The message names exactly what is missing: the permissions the
+ * installation lacks (`missing`), or access to the repository itself
+ * (`repositoryAccess` false).
  */
 export class MissingGithubPermission extends ApiError {
+  readonly repo: string;
+  /** The permissions the installation lacks, of those the job asked for. */
+  readonly missing: GithubJobPermissions;
+  /** False when the installation does not include the repository. */
+  readonly repositoryAccess: boolean;
   constructor(
-    readonly repo: string,
-    readonly permissions: GithubJobPermissions,
+    params:
+      | { repo: string; missing: GithubJobPermissions }
+      | { repo: string; repositoryAccess: false },
   ) {
+    const missing = "missing" in params ? params.missing : {};
+    const count = Object.keys(missing).length;
     super(
       403,
-      `The GitHub App cannot act on ${repo} with ${describePermissions(permissions)}. Add the missing permissions in the App's settings on GitHub and accept the change on its installation, or install the App on the repository.`,
+      "missing" in params
+        ? `The GitHub App is missing the ${describePermissions(missing)} permission${count > 1 ? "s" : ""}. Grant ${count > 1 ? "them" : "it"} in the App's settings on GitHub, then accept the change on its installation.`
+        : `The GitHub App has no access to ${params.repo}. Add the repository to the App's installation on GitHub.`,
     );
+    this.repo = params.repo;
+    this.missing = missing;
+    this.repositoryAccess = "missing" in params;
   }
 }
 
-/** Permissions as GitHub's App settings name them, e.g. "Checks (write)". */
+/**
+ * Permissions as GitHub's App settings name them, e.g. "Checks (read and
+ * write)" or "Contents (read), Pull requests (read) and Checks (read and
+ * write)".
+ */
 function describePermissions(permissions: GithubJobPermissions): string {
   const names: Record<keyof GithubJobPermissions, string> = {
     contents: "Contents",
@@ -83,12 +103,13 @@ function describePermissions(permissions: GithubJobPermissions): string {
     metadata: "Metadata",
     workflows: "Workflows",
   };
-  return Object.entries(permissions)
-    .map(
-      ([name, level]) =>
-        `${names[name as keyof GithubJobPermissions]} (${level === "write" ? "read and write" : "read"})`,
-    )
-    .join(" and ");
+  const labels = Object.entries(permissions).map(
+    ([name, level]) =>
+      `${names[name as keyof GithubJobPermissions]} (${level === "write" ? "read and write" : "read"})`,
+  );
+  return labels.length > 1
+    ? `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}`
+    : (labels[0] ?? "");
 }
 
 /**
@@ -149,6 +170,11 @@ export async function resolveOpenAppaGithubAccess(
   return { token: undefined, ...origins };
 }
 
+/**
+ * Each permission tried as its own job token: GitHub refuses a token for a
+ * permission the installation was not granted. An installation that does
+ * not include the repository refuses every one (`repositoryAccess` false).
+ */
 export async function githubAppPermissionGrants<
   Name extends keyof GithubJobPermissions,
 >(params: {
@@ -157,12 +183,16 @@ export async function githubAppPermissionGrants<
   repo: string;
   permissions: readonly Name[];
   fresh?: boolean;
-}) {
+}): Promise<{
+  repositoryAccess: boolean;
+  permissions: { name: Name; granted: boolean }[];
+}> {
   const definition = await RuntimeCredentialDefinitionModel.findById({
     id: params.githubAppConfigId,
     organizationId: params.organizationId,
   });
-  return Promise.all(
+  let repositoryAccess = true;
+  const permissions = await Promise.all(
     params.permissions.map(async (name) => {
       try {
         await jobAccess({
@@ -172,12 +202,13 @@ export async function githubAppPermissionGrants<
         });
         return { name, granted: true };
       } catch (error) {
-        if (error instanceof MissingGithubPermission)
-          return { name, granted: false };
-        throw error;
+        if (!(error instanceof MissingGithubPermission)) throw error;
+        if (!error.repositoryAccess) repositoryAccess = false;
+        return { name, granted: false };
       }
     }),
   );
+  return { repositoryAccess, permissions };
 }
 
 /** Job tokens by App, installation, repository and permissions. */
@@ -249,7 +280,12 @@ async function jobAccess(params: {
     // GitHub answers 422 for a permission the installation was not granted,
     // or a repository it does not cover.
     if (error instanceof ApiError && /HTTP 422\b/.test(error.message))
-      throw new MissingGithubPermission(repo, permissions);
+      throw await refusalOf({
+        ...params,
+        definition,
+        permissions,
+        message: error.message,
+      });
     throw error;
   }
   const expiresAt =
@@ -263,6 +299,72 @@ async function jobAccess(params: {
   );
   return { token: minted.token, api, web };
 }
+
+/**
+ * What GitHub refused a job's token for. GitHub says when the installation
+ * does not include the repository; for permissions it says only that some
+ * were not granted, so each one the job asked for is tried alone and the
+ * refused ones are named. When the tries do not settle it (one fails for
+ * another reason, or none is refused because the grants changed in
+ * between), the whole set is named.
+ */
+async function refusalOf(params: {
+  organizationId: string;
+  githubAppConfigId: string;
+  repo: string;
+  permissions: GithubJobPermissions;
+  fresh?: boolean;
+  definition: RuntimeCredentialDefinition;
+  /** GitHub's answer to the token the job asked for. */
+  message: string;
+}): Promise<MissingGithubPermission> {
+  const { repo, permissions } = params;
+  if (NO_REPOSITORY_ACCESS.test(params.message))
+    return new MissingGithubPermission({ repo, repositoryAccess: false });
+  const asked = Object.entries(permissions) as [
+    keyof GithubJobPermissions,
+    "read" | "write",
+  ][];
+  if (asked.length < 2)
+    return new MissingGithubPermission({ repo, missing: permissions });
+  const tries = await Promise.all(
+    asked.map(async ([name, level]) => {
+      try {
+        await jobAccess({
+          organizationId: params.organizationId,
+          githubAppConfigId: params.githubAppConfigId,
+          definition: params.definition,
+          fresh: params.fresh,
+          repo,
+          permissions: { [name]: level },
+        });
+        return null;
+      } catch (error) {
+        return error instanceof MissingGithubPermission ? error : undefined;
+      }
+    }),
+  );
+  if (tries.some((refusal) => refusal && !refusal.repositoryAccess))
+    return new MissingGithubPermission({ repo, repositoryAccess: false });
+  const missing: GithubJobPermissions = {};
+  asked.forEach(([name, level], index) => {
+    if (tries[index]) missing[name] = level;
+  });
+  return new MissingGithubPermission({
+    repo,
+    missing:
+      tries.includes(undefined) || Object.keys(missing).length === 0
+        ? permissions
+        : missing,
+  });
+}
+
+/**
+ * GitHub's answer when a token names a repository the installation does not
+ * include: "There is at least one repository that does not exist or is not
+ * accessible to the parent installation."
+ */
+const NO_REPOSITORY_ACCESS = /not accessible to the parent installation/i;
 
 /** What GitHub says of a source's App: who it acts as, and where it is managed. */
 type GithubAppProfile = {

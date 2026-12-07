@@ -20,6 +20,7 @@ const grants: Grants = {
   url: "https://github.com/apps/policy-sync",
   settingsUrl: "https://github.com/settings/apps/policy-sync/permissions",
   installationUrl: "https://github.com/settings/installations/7",
+  repositoryAccess: true,
   permissions: [
     { name: "contents", granted: true },
     { name: "pull_requests", granted: true },

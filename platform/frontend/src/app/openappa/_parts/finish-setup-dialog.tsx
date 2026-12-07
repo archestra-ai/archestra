@@ -37,7 +37,9 @@ import { cn } from "@/lib/utils/tailwind";
 import { appaGitHost, shownFailure } from "./appa-git-host";
 import {
   type AppPermission,
+  appLacksRepositoryAccess,
   appPermissionList,
+  appReady,
   GithubAppPermissionsStep,
   missingAppPermissions,
   SetupChecklist,
@@ -64,6 +66,11 @@ export type SetupPull = {
  * requests to merge. Null when nothing does.
  */
 export type FinishSetupPieces = {
+  /**
+   * The App's installation does not include the policy repository: adding
+   * it is what waits, and no permission is named meanwhile.
+   */
+  repositoryAccess: { repo: string } | null;
   permissions: Permission[];
   /**
    * The App's settings already ask for every missing permission: what waits
@@ -95,6 +102,10 @@ export function finishSetupPieces(
   const git = appaGitHost(status);
   const urls = git.urls(source.repo);
   const files = status.templateFiles;
+  const repositoryAccess =
+    grants && grants !== "pending" && appLacksRepositoryAccess(grants)
+      ? { repo: source.repo }
+      : null;
   const permissions: Permission[] = [];
   const permissionsAsked =
     !!grants &&
@@ -150,9 +161,21 @@ export function finishSetupPieces(
           policyFile: source.path.slice(source.path.lastIndexOf("/") + 1),
         }
       : null;
-  if (permissions.length === 0 && !selfService && pulls.length === 0)
+  if (
+    !repositoryAccess &&
+    permissions.length === 0 &&
+    !selfService &&
+    pulls.length === 0
+  )
     return null;
-  return { permissions, permissionsAsked, selfService, pulls, includeMissing };
+  return {
+    repositoryAccess,
+    permissions,
+    permissionsAsked,
+    selfService,
+    pulls,
+    includeMissing,
+  };
 }
 
 /**
@@ -219,7 +242,8 @@ export function useRefusalHold(
   const connected = !!source?.interval;
   const viaApp = connected && !!source?.githubAppConfigId;
   const grants = useAppaGithubAppGrants(viaApp);
-  const waits = connected && !!pieces?.permissions.length;
+  const waits =
+    connected && (!!pieces?.repositoryAccess || !!pieces?.permissions.length);
   // When the permissions stopped waiting, as this surface saw it.
   const [waited, setWaited] = useState(waits);
   const [seenSettlesAt, setSeenSettlesAt] = useState(0);
@@ -332,6 +356,8 @@ export function finishSetupSummary(
   changeRequestShort: string,
 ): string {
   const parts: string[] = [];
+  if (pieces.repositoryAccess)
+    parts.push(`give the App access to ${pieces.repositoryAccess.repo}`);
   if (pieces.permissions.length)
     parts.push(
       `${pieces.permissionsAsked ? "accept" : "grant"} the App's ${appPermissionList(pieces.permissions)} permission${pieces.permissions.length > 1 ? "s" : ""}`,
@@ -472,11 +498,15 @@ function FinishSetupDialog({
   const includePending =
     include.phase === "opening" || (includeNeeded && include.phase === "idle");
   // Fine only when GitHub grants everything: the Finish step reads the same.
-  const ready =
-    !!grants.data && missingAppPermissions(grants.data).length === 0;
+  const ready = appReady(grants.data);
   const header = headerFor(
     step,
-    { ...initial, permissions: needed, pulls: live?.pulls ?? initial.pulls },
+    {
+      ...initial,
+      repositoryAccess: live ? live.repositoryAccess : initial.repositoryAccess,
+      permissions: needed,
+      pulls: live?.pulls ?? initial.pulls,
+    },
     git.changeRequest,
   );
   return (
@@ -527,6 +557,7 @@ function FinishSetupDialog({
       {step === "app" ? (
         <GithubAppPermissionsStep
           grants={grants.data ?? null}
+          repo={query.data?.source?.repo}
           loading={grants.isPending}
           error={grants.isError ? grants.error.message : undefined}
           checking={grants.isFetching}
@@ -554,11 +585,14 @@ const STEP_ORDER: Step[] = ["app", "pulls", "finish"];
 function stepsFor(pieces: FinishSetupPieces | null): Step[] {
   if (!pieces) return ["finish"];
   return [
-    ...(pieces.permissions.length ? (["app"] as const) : []),
+    ...(pieces.repositoryAccess || pieces.permissions.length
+      ? (["app"] as const)
+      : []),
     // A permission granted here proposes a pull request on the next sync,
     // and a missing include is opened as one, so either takes the pull
     // requests step.
     ...(pieces.pulls.length ||
+    pieces.repositoryAccess ||
     pieces.permissions.length ||
     pieces.includeMissing
       ? (["pulls"] as const)
@@ -574,6 +608,11 @@ function headerFor(
   pieces: FinishSetupPieces,
   changeRequest: string,
 ): { title: string; description: string } {
+  if (step === "app" && pieces.repositoryAccess && !pieces.permissions.length)
+    return {
+      title: "Finish the GitHub App setup",
+      description: `The GitHub App has no access to ${pieces.repositoryAccess.repo}, where it reads the policy and opens a ${changeRequest} for each change.`,
+    };
   if (step === "app")
     return {
       title: "Finish the GitHub App setup",

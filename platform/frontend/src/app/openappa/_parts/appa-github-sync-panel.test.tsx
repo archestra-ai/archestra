@@ -213,6 +213,7 @@ test("one Finish setup notice names what still waits, and its wizard takes the p
         url: "https://github.com/apps/policy-app",
         settingsUrl: "https://github.com/settings/apps/policy-app/permissions",
         installationUrl: "https://github.com/settings/installations/7",
+        repositoryAccess: true,
         permissions: ["contents", "pull_requests", "checks", "workflows"].map(
           (name) => ({ name, granted: !lacking.includes(name) }),
         ),
@@ -482,6 +483,7 @@ test("right after a permission is granted, the pull requests step holds GitHub's
         url: "https://github.com/apps/policy-app",
         settingsUrl: "https://github.com/settings/apps/policy-app/permissions",
         installationUrl: "https://github.com/settings/installations/7",
+        repositoryAccess: true,
         permissions: [
           { name: "contents", granted: true },
           { name: "pull_requests", granted: true },
@@ -714,6 +716,7 @@ test("Finish setup lists the permissions an existing GitHub App lacks, with wher
         url: "https://github.com/apps/policy-app",
         settingsUrl: "https://github.com/settings/apps/policy-app/permissions",
         installationUrl: "https://github.com/settings/installations/7",
+        repositoryAccess: true,
         permissions: [
           { name: "contents", granted: true },
           { name: "pull_requests", granted: true },
@@ -789,6 +792,7 @@ test("Finish setup opened before GitHub has answered on the App's permissions mo
         url: "https://github.com/apps/policy-app",
         settingsUrl: "https://github.com/settings/apps/policy-app/permissions",
         installationUrl: "https://github.com/settings/installations/7",
+        repositoryAccess: true,
         permissions: [
           { name: "contents", granted: true },
           { name: "pull_requests", granted: true },
@@ -881,6 +885,7 @@ test("Enable walks through the App's permission, the folder, the include pull re
         url: "https://github.com/apps/policy-app",
         settingsUrl: "https://github.com/settings/apps/policy-app/permissions",
         installationUrl: "https://github.com/settings/installations/7",
+        repositoryAccess: true,
         permissions: [
           { name: "contents", granted: true },
           { name: "pull_requests", granted: true },
@@ -1069,6 +1074,7 @@ test("Enable turns self-service on and leaves auto-merge as the repository has i
         url: "https://github.com/apps/policy-app",
         settingsUrl: "https://github.com/settings/apps/policy-app/permissions",
         installationUrl: "https://github.com/settings/installations/7",
+        repositoryAccess: true,
         permissions: [{ name: "checks", granted: true }],
       }),
     ),
@@ -2479,6 +2485,7 @@ test("a permission taken away on GitHub shows with the next Sync now, named as G
         url: "https://github.com/apps/policy-app",
         settingsUrl: "https://github.com/settings/apps/policy-app/permissions",
         installationUrl: "https://github.com/settings/installations/7",
+        repositoryAccess: true,
         permissions: [
           { name: "contents", granted: true },
           { name: "pull_requests", granted: pullRequests },
@@ -2686,6 +2693,7 @@ test("a failed sync that no permission explains shows beside the Finish setup no
             settingsUrl:
               "https://github.com/settings/apps/policy-app/permissions",
             installationUrl: "https://github.com/settings/installations/7",
+            repositoryAccess: true,
             permissions: [
               { name: "contents", granted: true },
               { name: "pull_requests", granted: true },
@@ -2753,6 +2761,66 @@ test("a failed sync that no permission explains shows beside the Finish setup no
   expect(screen.getByText(PLAIN_REFUSAL)).toBeVisible();
   expect(screen.queryByText("Could not sync policy")).toBeNull();
   expect(document.body).not.toHaveTextContent("HTTP 403");
+});
+
+test("an App without access to the policy repository is asked for that access, not for every permission", async () => {
+  state = {
+    ...state,
+    source: {
+      ...source,
+      githubAppConfigId: "app-1",
+      lastSyncError:
+        "The GitHub App has no access to example/policies. Add the repository to the App's installation on GitHub.",
+    },
+  };
+  server.use(
+    http.get(`${url}/app-permissions`, () =>
+      HttpResponse.json({
+        name: "Policy App",
+        url: "https://github.com/apps/policy-app",
+        settingsUrl: "https://github.com/settings/apps/policy-app/permissions",
+        installationUrl: "https://github.com/settings/installations/7",
+        // GitHub refuses every permission when the repository is not
+        // included in the installation.
+        repositoryAccess: false,
+        permissions: ["contents", "pull_requests", "checks", "workflows"].map(
+          (name) => ({ name, granted: false }),
+        ),
+      }),
+    ),
+  );
+  show();
+  expect(
+    await screen.findByText("Give the App access to example/policies."),
+  ).toBeVisible();
+  // The notice says it; no failure card repeats it, and no permission is
+  // named.
+  expect(screen.queryByText("Could not sync policy")).toBeNull();
+  expect(document.body).not.toHaveTextContent(/Contents|Workflows/);
+  fireEvent.click(screen.getByRole("button", { name: "Finish setup" }));
+  const dialog = await screen.findByRole("dialog", {
+    name: "Finish the GitHub App setup",
+  });
+  expect(dialog).toHaveTextContent(
+    "The GitHub App has no access to example/policies",
+  );
+  expect(dialog).toHaveTextContent(
+    "Give the Policy App App access to the policy repository",
+  );
+  expect(
+    within(dialog).getByText("Repository access").parentElement,
+  ).toHaveTextContent(
+    "Repository access → Only select repositories → Select repositories → example/policies → Save",
+  );
+  expect(
+    within(dialog).getByRole("button", { name: "Configure" }),
+  ).toBeVisible();
+  expect(
+    within(dialog).queryByRole("button", { name: "Update App" }),
+  ).toBeNull();
+  expect(
+    within(dialog).getByRole("button", { name: "Continue" }),
+  ).toBeDisabled();
 });
 
 test("asks for the GitHub and the organization, each error in place of its hint", async () => {
@@ -2923,6 +2991,7 @@ test("links the pull request that includes the servers' folder while it waits, a
         url: "https://github.com/apps/policy-app",
         settingsUrl: "https://github.com/settings/apps/policy-app/permissions",
         installationUrl: "https://github.com/settings/installations/7",
+        repositoryAccess: true,
         permissions: [
           { name: "contents", granted: true },
           { name: "pull_requests", granted: true },

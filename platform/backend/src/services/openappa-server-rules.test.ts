@@ -20,6 +20,7 @@ import { getChatRosterBootstrap } from "@/routes/agent";
 import { secretManager } from "@/secrets-manager";
 import { createGitlabToken } from "@/services/git-credentials";
 import { guardrailsPolicyService } from "@/services/guardrails-policy";
+import { resolveOpenAppaGithubAccess } from "@/services/openappa-github-access";
 import {
   checkDueAppaGithubSyncs,
   configureAppaGithubSync,
@@ -30,6 +31,7 @@ import {
   getAppaGithubSync,
   getAppaSelfService,
   getRepositoryProtection,
+  POLICY_CHECK_NAME,
   rulesFileRefusal,
   syncAppaGithubPolicy,
   updateAppaGithubSync,
@@ -208,6 +210,8 @@ function serveRepository(state: {
 async function connectApp(params: {
   organizationId: string;
   refuse?: string[];
+  /** The installation does not include the repository: every token is refused. */
+  noAccess?: boolean;
   /** The policy file's path; a folder puts the policy in a shared repository. */
   path?: string;
   /** Whether the servers' editors change their own rules; on unless told otherwise. */
@@ -257,6 +261,14 @@ async function connectApp(params: {
       async ({ request }) => {
         const asked = (await request.json()) as (typeof tokens)[number];
         tokens.push(asked);
+        if (params.noAccess)
+          return HttpResponse.json(
+            {
+              message:
+                "There is at least one repository that does not exist or is not accessible to the parent installation.",
+            },
+            { status: 422 },
+          );
         if (
           Object.keys(asked.permissions ?? {}).some((name) =>
             params.refuse?.includes(name),
@@ -1989,17 +2001,90 @@ test("each job's GitHub App token covers the policy repository and its own permi
     ]),
   );
   const protection = await getRepositoryProtection(org.id);
+  // The check's token asks for Pull requests and Checks; only Checks is
+  // missing, and only Checks is named.
   expect(protection?.branchRules).toMatchObject({
     state: "needs_permission",
-    detail: expect.stringContaining("Checks (read and write)"),
+    detail: `The GitHub App cannot post the ${POLICY_CHECK_NAME} check: The GitHub App is missing the Checks (read and write) permission. Grant it in the App's settings on GitHub, then accept the change on its installation.`,
   });
 
   // A check token the App was not granted backs off instead of failing.
+  const asked = tokens.length;
   await checkDueAppaGithubSyncs();
-  expect(tokens.at(-1)?.permissions).toEqual({
+  expect(tokens.slice(asked).map((token) => token.permissions)).toContainEqual({
     checks: "write",
     pull_requests: "read",
   });
+});
+
+test("an App whose installation does not include the policy repository is told apart from a missing permission", async ({
+  makeOrganization,
+}) => {
+  config.openappa.enabled = true;
+  const org = await makeOrganization();
+  await connectApp({ organizationId: org.id, noAccess: true });
+
+  await syncAppaGithubPolicy(org.id);
+  expect((await OpenAppaGithubSyncModel.find(org.id))?.lastSyncError).toBe(
+    "The GitHub App has no access to example/policies. Add the repository to the App's installation on GitHub.",
+  );
+  // Every permission is refused, but none is named: the access is what
+  // the App lacks.
+  const grants = await getAppaGithubAppGrants(org.id);
+  expect(grants?.repositoryAccess).toBe(false);
+  expect(grants?.permissions.every((permission) => !permission.granted)).toBe(
+    true,
+  );
+});
+
+test("a job asking for several permissions names only those the App lacks", async ({
+  makeOrganization,
+}) => {
+  config.openappa.enabled = true;
+  const org = await makeOrganization();
+  await connectApp({
+    organizationId: org.id,
+    refuse: ["checks", "workflows"],
+  });
+  serveRepository({
+    head: FIRST,
+    files: { [FIRST]: { "appa.toml": RULES } },
+  });
+  const grants = await getAppaGithubAppGrants(org.id);
+  expect(grants?.repositoryAccess).toBe(true);
+  expect(
+    grants?.permissions
+      .filter((permission) => !permission.granted)
+      .map((permission) => permission.name),
+  ).toEqual(["checks", "workflows"]);
+  await expect(
+    resolveOpenAppaGithubAccess(
+      {
+        organizationId: org.id,
+        githubPatId: null,
+        githubAppConfigId: (await OpenAppaGithubSyncModel.find(org.id))
+          ?.githubAppConfigId as string,
+        repo: "example/policies",
+      },
+      { contents: "write", pull_requests: "write", workflows: "write" },
+    ),
+  ).rejects.toThrow(
+    "The GitHub App is missing the Workflows (read and write) permission.",
+  );
+  await expect(
+    resolveOpenAppaGithubAccess(
+      {
+        organizationId: org.id,
+        githubPatId: null,
+        githubAppConfigId: (await OpenAppaGithubSyncModel.find(org.id))
+          ?.githubAppConfigId as string,
+        repo: "example/policies",
+      },
+      { checks: "write", contents: "read", workflows: "write" },
+    ),
+  ).rejects.toThrow(
+    "The GitHub App is missing the Checks (read and write) and Workflows (read and write) permissions. Grant them",
+  );
 });
 
 test("Archestra reads the branch's rules and writes none: a missing rule comes with the ruleset to import and the Rulesets page, a rule from any source or from another app is incomplete, and the imported rule, in a repository or an organization ruleset, is active and linked", async ({

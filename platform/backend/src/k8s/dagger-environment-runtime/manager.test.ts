@@ -789,9 +789,14 @@ describe("reconcileOrganizationDefault", () => {
 
     it("ends an environment's sandbox pods before removing its egress policy", async () => {
       const environment = makeEnv({ namespace: "env-ns" });
-      clients.coreApi.listNamespacedPod.mockResolvedValue({
+      const sandboxPod = {
         items: [{ metadata: { name: "code-sandbox-abc" } }],
-      });
+      };
+      // Listed for deletion, still terminating once, then gone.
+      clients.coreApi.listNamespacedPod
+        .mockResolvedValueOnce(sandboxPod)
+        .mockResolvedValueOnce(sandboxPod)
+        .mockResolvedValue({ items: [] });
       await daggerEnvironmentRuntimeManager.teardownEnvironmentEngine(
         environment,
       );
@@ -818,6 +823,32 @@ describe("reconcileOrganizationDefault", () => {
           .invocationCallOrder,
       );
       expect(podRemoved).toBeLessThan(policyRemoved);
+      // The policy goes only after the pod has left the listing.
+      const lastListed = Math.max(
+        ...clients.coreApi.listNamespacedPod.mock.invocationCallOrder,
+      );
+      expect(lastListed).toBeLessThan(policyRemoved);
+    });
+
+    it("keeps the egress policy while a sandbox pod has not exited", async () => {
+      vi.useFakeTimers();
+      try {
+        const environment = makeEnv({ namespace: "env-ns" });
+        clients.coreApi.listNamespacedPod.mockResolvedValue({
+          items: [{ metadata: { name: "code-sandbox-abc" } }],
+        });
+        const teardown =
+          daggerEnvironmentRuntimeManager.teardownEnvironmentEngine(
+            environment,
+          );
+        await vi.advanceTimersByTimeAsync(40_000);
+        await teardown;
+        expect(
+          clients.networkingApi.deleteNamespacedNetworkPolicy,
+        ).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 

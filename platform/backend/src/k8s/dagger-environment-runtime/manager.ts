@@ -600,6 +600,12 @@ class DaggerEnvironmentRuntimeManager {
         }),
     );
     if (!markerRemoved) return;
+    const sandboxPodSelector = Object.entries({
+      ...daggerEnginePodLabels(engineId),
+      ...CODE_SANDBOX_POD_LABELS,
+    })
+      .map(([key, value]) => `${key}=${value}`)
+      .join(",");
     const sandboxPodsRemoved = await this.deleteIfPresent(
       "Pod",
       namespace,
@@ -608,12 +614,7 @@ class DaggerEnvironmentRuntimeManager {
         // The chart's Role grants delete on pods, not deletecollection.
         const pods = await clients.coreApi.listNamespacedPod({
           namespace,
-          labelSelector: Object.entries({
-            ...daggerEnginePodLabels(engineId),
-            ...CODE_SANDBOX_POD_LABELS,
-          })
-            .map(([key, value]) => `${key}=${value}`)
-            .join(","),
+          labelSelector: sandboxPodSelector,
         });
         for (const pod of pods.items) {
           const podName = pod.metadata?.name;
@@ -631,6 +632,26 @@ class DaggerEnvironmentRuntimeManager {
       },
     );
     if (!sandboxPodsRemoved) return;
+    // DELETE acknowledges termination, not pod exit: a sandbox command may
+    // still run, so its egress policy stays until its pod is gone.
+    const sandboxDeadline = Date.now() + 35_000;
+    while (
+      (
+        await clients.coreApi.listNamespacedPod({
+          namespace,
+          labelSelector: sandboxPodSelector,
+        })
+      ).items.length > 0
+    ) {
+      if (Date.now() >= sandboxDeadline) {
+        logger.warn(
+          { engineId, namespace },
+          "[DaggerEnvRuntime] sandbox pods still terminating; retaining their egress policy for the next startup",
+        );
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
 
     const workloadRemoved = await this.deleteIfPresent(
       "StatefulSet",

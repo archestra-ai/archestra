@@ -12,7 +12,7 @@
 # in a throwaway stage, then copy the process reaper into the runtime image.
 FROM dhi.io/debian-base:trixie-debian13-dev@sha256:c0157ccf600227f3f7dd2e58136f4b924f32292773284d13496913ca43fd3258 AS tini-build
 RUN apt-get update && apt-get install -y --no-install-recommends tini
-FROM dhi.io/node:24.22.3-debian13@sha256:873f89d5345578fe721ce9329924aea5e76028930eb18fa9cd59d036468fc693
+FROM dhi.io/node:24.23.0-debian13@sha256:39abd6f77768d1ff7de438c9eaee1304be3e359ce9f5a8598e4f43023e5546e5
 COPY --from=tini-build /usr/bin/tini /usr/bin/tini
 
 # Explicit world-readable mode: COPY preserves the build context's file mode,

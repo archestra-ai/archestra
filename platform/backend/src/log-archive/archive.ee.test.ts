@@ -810,7 +810,6 @@ describe("log archive", () => {
     test("archives uncompressed `v1:` envelopes for BigQuery while the database holds compressed ones", async ({
       makeOrganization,
       makeAgent,
-      makeInteraction,
     }) => {
       config.contentEncryption.secret = "a".repeat(64);
       _resetContentKeys();
@@ -821,9 +820,13 @@ describe("log archive", () => {
         max_tokens: 10,
         messages: [{ role: "user", content: "a long question ".repeat(500) }],
       };
-      const row = await makeInteraction(agent.id, {
+      // Through the model, the write path that compresses.
+      const row = await InteractionModel.create({
+        profileId: agent.id,
+        type: "anthropic:messages",
+        request: request as unknown as InsertInteraction["request"],
+        response: RESPONSE as unknown as InsertInteraction["response"],
         createdAt: OLD(),
-        request,
       });
       const call = await McpToolCallModel.create({
         agentId: agent.id,

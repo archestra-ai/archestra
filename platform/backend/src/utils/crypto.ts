@@ -235,6 +235,13 @@ export function decryptSecretValueWithKey(
   encrypted: { __encrypted: string },
   key: Buffer,
 ): Record<string, unknown> {
+  // Secrets are only ever written as `v1:`; `v2:` is for log content.
+  if (!encrypted.__encrypted.startsWith(`${VERSION_PREFIX}:`)) {
+    throw new SecretDecryptionError(
+      "Invalid encrypted secret format",
+      undefined,
+    );
+  }
   let decrypted: string;
   try {
     decrypted = decryptStringWithKey(encrypted.__encrypted, key);

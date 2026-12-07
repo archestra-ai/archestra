@@ -358,9 +358,13 @@ export function finishSetupSummary(
   const parts: string[] = [];
   if (pieces.repositoryAccess)
     parts.push(`give the App access to ${pieces.repositoryAccess.repo}`);
+  // Asked for in the App's settings, they wait for one approval on the
+  // installation, which names them itself.
   if (pieces.permissions.length)
     parts.push(
-      `${pieces.permissionsAsked ? "accept" : "grant"} the App's ${appPermissionList(pieces.permissions)} permission${pieces.permissions.length > 1 ? "s" : ""}`,
+      pieces.permissionsAsked
+        ? "accept the App's permissions"
+        : `grant the App's ${appPermissionList(pieces.permissions)} permission${pieces.permissions.length > 1 ? "s" : ""}`,
     );
   if (pieces.selfService) parts.push("finish the self-service protection");
   if (pieces.pulls.length)

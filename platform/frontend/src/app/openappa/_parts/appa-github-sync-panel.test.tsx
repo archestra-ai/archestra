@@ -773,6 +773,39 @@ test("Finish setup lists the permissions an existing GitHub App lacks, with wher
   ).toBeVisible();
 });
 
+test("permissions the App's settings already ask for wait for one approval: the notice says to accept them without naming each", async () => {
+  state = { ...state, source: { ...source, githubAppConfigId: "app-1" } };
+  server.use(
+    http.get(`${url}/protection`, () =>
+      HttpResponse.json({
+        checkName: "Guardrails Policy Admission",
+        include: { folder: "mcp", state: "included" },
+        branchRules: { state: "needs_permission" },
+      }),
+    ),
+    http.get(`${url}/app-permissions`, () =>
+      HttpResponse.json({
+        name: "Policy App",
+        url: "https://github.com/apps/policy-app",
+        settingsUrl: "https://github.com/settings/apps/policy-app/permissions",
+        installationUrl: "https://github.com/settings/installations/7",
+        repositoryAccess: true,
+        permissions: [
+          { name: "contents", granted: true, requested: true },
+          { name: "pull_requests", granted: false, requested: true },
+          { name: "checks", granted: false, requested: true },
+        ],
+      }),
+    ),
+  );
+  show();
+  expect(
+    await screen.findByText(
+      "Accept the App's permissions, finish the self-service protection.",
+    ),
+  ).toBeVisible();
+});
+
 test("Finish setup opened before GitHub has answered on the App's permissions moves to the GitHub App step once one turns out missing", async () => {
   state = { ...state, source: { ...source, githubAppConfigId: "app-1" } };
   let answered = false;

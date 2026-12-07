@@ -30,8 +30,9 @@ What was set up for the work counts whether this session or an earlier one
 created it, or the user created the worktree for the task:
 
 1. **Dev stack.** In the worktree's `platform/`: `pnpm dev:stack:down` for a
-   parallel stack on the Mac. With zona (`IS_ZONA_USED=1`, see `zona/`),
-   `zona tilt stop` in the worktree instead; the rest goes in step 4.
+   parallel stack on the Mac. With the dev VM (`IS_DEV_VM_USED=1`, see
+   `dev-vm/`), `dev-vm run tilt down`, then `dev-vm run ../dev-vm/cleanup.sh`
+   and `dev-vm sync stop`, all before the worktree's folder is removed.
 2. **Worktree.** Check `git status` in it first. Uncommitted or unpushed work
    that is not in the merged PR stops the teardown: report it instead. Then
    `git worktree remove ../<folder>` from another checkout. For the main
@@ -39,15 +40,9 @@ created it, or the user created the worktree for the task:
 3. **Local branch.** `git branch -d <branch>`. After a squash merge `-d`
    refuses; use `-D` only once GitHub shows the PR merged and the local branch
    has no commits beyond the PR head. Leave the remote branch alone.
-4. **zona.** After removing the worktree, run `zona status`, then
-   `zona cleanup`. `cleanup` handles only worktrees whose Mac folder is gone,
-   so other checkouts' leftovers it finds are garbage too: run it and list
-   them in your report. For the main checkout, keep its zona worktree: only
-   `zona tilt stop`.
 
 Leave everything else: worktrees, branches and stacks of other work or that
 other sessions use, and any stack whose Tilt is running for another checkout.
-If you started the zona VM for this work, stop it (`zona vm stop`) only when
-no other worktree runs anything in it (`zona status`); otherwise leave it
-running and say so. Report what you removed and what
+With the dev VM, leave the VM itself running: other worktrees use it.
+Report what you removed and what
 you kept.

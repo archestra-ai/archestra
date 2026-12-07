@@ -172,6 +172,7 @@ import {
   type FastifyInstanceWithZod,
 } from "./fastify-instance";
 import {
+  initializeProcessMetrics,
   registerMetricsPlugin,
   registerStandaloneMetricsEndpoint,
 } from "./metrics-registration";
@@ -1543,6 +1544,7 @@ const startWorker = async () => {
       includeMcpMetrics: true,
       includeAgentRunMetrics: false,
     });
+    initializeProcessMetrics();
 
     // The periodic recompile is one of the handlers registered below, and it
     // deletes every install row the policy text does not declare: the worker
@@ -1632,7 +1634,7 @@ const startWorker = async () => {
 
     await registerStandaloneMetricsEndpoint({
       fastify: healthServer,
-      enableDefaultMetrics: true,
+      enableDefaultMetrics: false,
     });
 
     const workerDeprecatedPorts = deprecatedPortListeners(healthServer);

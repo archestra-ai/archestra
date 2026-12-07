@@ -20,7 +20,9 @@ import {
   McpServerModel,
   PlaywrightRuntimeModel,
 } from "@/models";
+import EnvironmentModel from "@/models/environment";
 import McpServerUserModel from "@/models/mcp-server-user";
+import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import { secretManager } from "@/secrets-manager";
 import {
   getMcpOAuthCallerBinding,
@@ -485,6 +487,87 @@ describe("mcp server inspect route", () => {
 
       expect(response.statusCode).toBe(403);
       expect(inspectServerMock).not.toHaveBeenCalled();
+    });
+
+    test("rechecks a direct Registry grant on every tool call", async ({
+      makeInternalMcpCatalog,
+      makeMcpServer,
+      makeUser,
+    }) => {
+      hasPermissionMock.mockResolvedValue({ success: false, error: null });
+      const owner = await makeUser();
+      const catalog = await makeInternalMcpCatalog({
+        organizationId,
+        authorId: owner.id,
+        access: { users: [user.id], preset: "manage" },
+      });
+      const server = await makeMcpServer({
+        catalogId: catalog.id,
+        scope: "org",
+      });
+      inspectServerMock.mockResolvedValueOnce({ content: [] });
+      const call = () =>
+        app.inject({
+          method: "POST",
+          url: `/api/mcp_server/${server.id}/inspect`,
+          payload: { method: "tools/call", toolName: "list_docs" },
+        });
+
+      expect((await call()).statusCode).toBe(200);
+
+      const key = {
+        organizationId,
+        resource: "mcpRegistry" as const,
+        scope: catalog.id,
+      };
+      const policy = mustExist(await ResourcePermissionPolicyModel.find(key));
+      const updated = await ResourcePermissionPolicyModel.replace({
+        ...key,
+        revision: policy.revision,
+        grants: policy.grants.map((grant) =>
+          grant.subject.type === "user" && grant.subject.id === user.id
+            ? { ...grant, actions: ["read"] }
+            : grant,
+        ),
+      });
+      expect(updated).not.toBeNull();
+      expect((await call()).statusCode).toBe(403);
+      expect(inspectServerMock).toHaveBeenCalledTimes(1);
+    });
+
+    test("inspects both Playwright runtimes with the built-in Registry grant", async ({
+      makeInternalMcpCatalog,
+    }) => {
+      hasPermissionMock.mockResolvedValue({ success: false, error: null });
+      await makeInternalMcpCatalog({
+        id: PLAYWRIGHT_MCP_CATALOG_ID,
+        organizationId: null,
+        serverType: "local",
+      });
+      const environment = await EnvironmentModel.create({
+        organizationId,
+        name: "Browser test",
+      });
+      await PlaywrightRuntimeModel.reconcileAll();
+
+      for (const environmentId of [null, environment.id]) {
+        const runtime = mustExist(
+          await PlaywrightRuntimeModel.findForEnvironment(environmentId),
+        );
+        vi.mocked(getPermissionsForUserContext).mockResolvedValueOnce({
+          mcpRegistry: ["read"],
+        });
+        inspectServerMock.mockResolvedValueOnce({ content: [] });
+
+        const response = await app.inject({
+          method: "POST",
+          url: `/api/mcp_server/${runtime.id}/inspect`,
+          payload: { method: "tools/call", toolName: "browser_snapshot" },
+        });
+
+        expect(response.statusCode).toBe(200);
+      }
+      expect(inspectServerMock).toHaveBeenCalledTimes(2);
     });
 
     test("inspects an org-scoped connection whose registry entry is shared with everyone", async ({

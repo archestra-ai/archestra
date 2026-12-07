@@ -72,6 +72,17 @@ Give every MCP client the same [skills](/docs/agents/skills), from one place. Th
 
 **Manual** says why a skill cannot be published. **All skills** skips it. Templated skills, other people's personal skills, and names that break the [Agent Skills specification](https://agentskills.io/specification) cannot be published.
 
+<span id="publish-mcp-server-skills"></span>
+
+### Skills From Your MCP Servers
+
+Some MCP servers publish skills of their own. The gateway can pass them on, so a client gets them without connecting to each server.
+
+1. In **Skills over MCP**, under **From connected MCP servers**, pick the skills you want.
+2. Save.
+
+You pick each one. The gateway never adds them by itself, not even with **All skills**. Every holder of the gateway's token gets what you pick, read from the server with that connection's credentials, so you can only pick skills from connections you manage. If a skill's files change after the server last listed them, the gateway refuses to serve them until the listing catches up, which happens when the connection's tools are refreshed.
+
 <span id="custom-headers"></span><span id="elicitation"></span><span id="access-control"></span><span id="version-history"></span>
 
 ## What to Know

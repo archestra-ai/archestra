@@ -2,13 +2,13 @@ import type { FastifyInstance } from "fastify";
 
 import { isCrossOriginRequestAllowed } from "@/config";
 
-import { isPublicOAuthCorsPath, isSamlAssertionPost } from "./oauth-cors";
+import { isSamlAssertionPost } from "./oauth-cors";
 
 /**
  * Refuses state-changing requests (POST, PUT, PATCH, DELETE) that carry
  * cookies and come from a page on another origin — see
- * isCrossOriginRequestAllowed. The public OAuth endpoints and the SAML
- * assertion POST are exempt: neither acts on the session cookie.
+ * isCrossOriginRequestAllowed. The SAML assertion POST is exempt: the identity
+ * provider's page submits it, and it does not act on the session cookie.
  */
 export function registerCrossOriginProtection(
   fastify: FastifyInstance,
@@ -16,9 +16,7 @@ export function registerCrossOriginProtection(
 ): void {
   fastify.addHook("onRequest", async (request, reply) => {
     if (SAFE_METHODS.has(request.method)) return;
-    if (isPublicOAuthCorsPath(request.url) || isSamlAssertionPost(request)) {
-      return;
-    }
+    if (isSamlAssertionPost(request)) return;
     if (
       isCrossOriginRequestAllowed({
         headers: request.headers,

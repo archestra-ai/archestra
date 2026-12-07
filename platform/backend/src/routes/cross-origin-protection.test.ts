@@ -17,7 +17,6 @@ const buildApp = async () => {
   app.post("/api/teams", async () => ({ ok: true }));
   app.delete("/api/teams/:id", async () => ({ ok: true }));
   app.get("/api/teams", async () => ({ ok: true }));
-  app.post("/api/auth/oauth2/token", async () => ({ ok: true }));
   app.post("/api/auth/sso/saml2/sp/acs/:id", async () => ({ ok: true }));
   return app;
 };
@@ -115,16 +114,6 @@ const cases: Case[] = [
       cookie: COOKIE,
       origin: SAME_SITE_ATTACKER,
       "sec-fetch-site": "same-site",
-    },
-    status: 200,
-  },
-  {
-    name: "allows the public OAuth token endpoint from any origin",
-    url: "/api/auth/oauth2/token",
-    headers: {
-      cookie: COOKIE,
-      origin: SAME_SITE_ATTACKER,
-      "sec-fetch-site": "cross-site",
     },
     status: 200,
   },

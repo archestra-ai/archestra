@@ -1,7 +1,9 @@
 //! The hook: `archestra rooms hook <agent>`, which a coding agent runs with
 //! each prompt of the person and after a session is compacted. What it
 //! prints is added to what the session reads: the new messages of its
-//! rooms, and the rooms it is asked to join.
+//! rooms, and the rooms it is asked to join. Claude Code also runs it in
+//! the background when a turn ends: there it waits for a message that
+//! mentions the session, and wakes the session with it.
 //!
 //! Here is how the report of each agent is read, how each is answered, and
 //! how the hook is put into the settings of each agent and taken out.
@@ -31,14 +33,28 @@ const ANTIGRAVITY_HOOK: &str = "archestra-rooms";
 /// Seconds an agent gives the hook.
 const SECONDS: u64 = 10;
 
+/// Seconds Claude Code gives the hook that waits after a turn: a little
+/// more than the hook waits by itself.
+const WAKE_SECONDS: u64 = 31 * 60;
+
+/// When an agent runs the hook.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Event {
+    /// With a prompt of the person.
+    Prompt,
+    /// The session starts, or starts again after it was compacted: it has
+    /// forgotten its name and its rooms.
+    Start,
+    /// The turn of the session ended.
+    Stop,
+}
+
 /// What an agent tells the hook.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Report {
     pub session: String,
     pub folder: String,
-    /// The session starts, or starts again after it was compacted: it has
-    /// forgotten its name and its rooms.
-    pub start: bool,
+    pub event: Event,
 }
 
 /// The report of an agent, as it gives it on standard input. `None` for
@@ -76,7 +92,11 @@ pub(crate) fn report(harness: Harness, input: &str) -> Option<Report> {
     Some(Report {
         session,
         folder,
-        start: event == "SessionStart",
+        event: match event.as_str() {
+            "SessionStart" => Event::Start,
+            "Stop" => Event::Stop,
+            _ => Event::Prompt,
+        },
     })
 }
 
@@ -206,7 +226,25 @@ fn antigravity_hook(command: &str) -> Value {
 pub(crate) fn install(harness: Harness, path: &Path, program: &Path) -> io::Result<()> {
     let command = command(program, harness);
     match harness {
-        Harness::Claude => add(path, &command, &CLAUDE_EVENTS),
+        Harness::Claude => {
+            add(path, &command, &CLAUDE_EVENTS)?;
+            // After a turn the hook runs in the background, and wakes the
+            // session when it ends with exit code 2.
+            let mut settings = read(path)?;
+            let wake = json!({"hooks": [{"type": "command", "command": command, "asyncRewake": true, "timeout": WAKE_SECONDS}]});
+            if let Some(Value::Object(hooks)) = settings.get_mut("hooks") {
+                match hooks.entry("Stop").or_insert_with(|| json!([])) {
+                    Value::Array(groups) => groups.push(wake),
+                    _ => {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "its hooks.Stop is not a list",
+                        ));
+                    }
+                }
+            }
+            save(path, settings)
+        }
         Harness::Codex => add(path, &command, &CODEX_EVENTS),
         Harness::Antigravity => {
             let mut hooks = read(path)?;
@@ -258,6 +296,9 @@ mod tests {
             command(program, Harness::Claude)
         );
         assert_eq!(settings["hooks"]["SessionStart"][0]["matcher"], "compact");
+        let stop = settings["hooks"]["Stop"].as_array().unwrap();
+        assert_eq!(stop.len(), 1);
+        assert_eq!(stop[0]["hooks"][0]["asyncRewake"], true);
         assert_eq!(settings["model"], "opus");
 
         uninstall(Harness::Claude, &path).unwrap();
@@ -290,7 +331,7 @@ mod tests {
             Some(Report {
                 session: "c1".to_owned(),
                 folder: "/w/blog".to_owned(),
-                start: true
+                event: Event::Start,
             })
         );
         assert_eq!(answer(Harness::Antigravity, ""), "{}");
@@ -310,7 +351,7 @@ mod tests {
             Some(Report {
                 session: "s1".to_owned(),
                 folder: "/w/blog".to_owned(),
-                start: false
+                event: Event::Prompt,
             })
         );
         assert_eq!(report(Harness::Claude, "not json"), None);

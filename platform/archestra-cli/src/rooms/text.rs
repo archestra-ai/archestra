@@ -221,7 +221,12 @@ pub(crate) fn show(message: &Message, max: usize) -> String {
     if let Some(to) = message.reply_to_seq {
         shown += &format!(", reply to #{to}");
     }
-    if let Some(ask) = &message.ask {
+    // A message whose text mentions the person says itself whose list it
+    // is in; it is said only for a reply, and for one that is closed.
+    if let Some(ask) = &message.ask
+        && (ask.closed
+            || !mentioned(&message.body).contains(&squash(&person_handle(&ask.user_name))))
+    {
         let state = if ask.closed { ", closed" } else { "" };
         let user = one_line(&person_handle(&ask.user_name), 60);
         shown += &format!(", in the list of @{user}{state}");
@@ -320,6 +325,24 @@ mod tests {
             show(&message(8, "", "hi"), usize::MAX),
             "#8 @AdaLovelace: hi"
         );
+        // Whose list a message is in is said where its text does not.
+        let mut asked = message(10, "claude-8e82", "@GraceHopper which branch?");
+        let ask = |closed| {
+            Some(Ask {
+                user_name: "Grace Hopper".to_owned(),
+                closed,
+            })
+        };
+        asked.ask = ask(false);
+        assert_eq!(
+            show(&asked, usize::MAX),
+            "#10 @claude-8e82 via @AdaLovelace: @GraceHopper which branch?"
+        );
+        asked.ask = ask(true);
+        assert!(show(&asked, usize::MAX).contains(", in the list of @GraceHopper, closed:"));
+        asked.body = "main".to_owned();
+        asked.ask = ask(false);
+        assert!(show(&asked, usize::MAX).contains(", in the list of @GraceHopper:"));
         assert_eq!(
             show(&message(9, "", "abcdef"), 3),
             "#9 @AdaLovelace: abc..."

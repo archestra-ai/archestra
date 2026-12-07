@@ -53,6 +53,9 @@ pub(crate) struct Session {
     pub shown: BTreeMap<String, u64>,
     /// The rooms the hook asked the session to join: each is asked once.
     pub asked: BTreeSet<String>,
+    /// The hook that waits after the session's last turn: an older one
+    /// sees that it is not this one, and ends.
+    pub waiter: String,
 }
 
 /// Everything `state.json` holds.

@@ -266,12 +266,30 @@ pub fn run(args: RoomsArgs) -> Result<ExitCode> {
                     folder: report.folder,
                 },
             };
+            let start = report.event == hook::Event::Start;
+            if report.event == hook::Event::Stop {
+                // A text here wakes the session: Claude Code reads it from
+                // the errors of a hook that ends with exit code 2.
+                return runtime.block_on(rooms.watch(WAIT)).map(Err);
+            }
             // The timer is made inside the runtime.
-            let given = async { tokio::time::timeout(HOOK_ALL, rooms.deliver(report.start)).await };
-            runtime.block_on(given).ok()?.ok()
+            let given = async { tokio::time::timeout(HOOK_ALL, rooms.deliver(start)).await };
+            runtime.block_on(given).ok()?.ok().map(Ok)
         });
-        print!("{}", hook::answer(harness, &text.unwrap_or_default()));
-        return Ok(ExitCode::SUCCESS);
+        return Ok(match text {
+            Some(Err(wake)) => {
+                eprint!("{wake}");
+                ExitCode::from(2)
+            }
+            Some(Ok(text)) => {
+                print!("{}", hook::answer(harness, &text));
+                ExitCode::SUCCESS
+            }
+            None => {
+                print!("{}", hook::answer(harness, ""));
+                ExitCode::SUCCESS
+            }
+        });
     }
     let rooms = Rooms {
         store: Store::new(&home),
@@ -1056,6 +1074,63 @@ impl Rooms {
         Ok(said.join("\n"))
     }
 
+    /// Waits, after a turn of the session, for a message in a room it
+    /// joined that mentions the session, and gives what `deliver` gives
+    /// then. `None` when the time is over, when the session joined no
+    /// room, and when a later turn of the session started a wait of its
+    /// own.
+    async fn watch(&self, limit: Duration) -> Option<String> {
+        let joined = |state: &State| {
+            let session = state.sessions.get(&self.caller.session)?;
+            (!session.joined.is_empty()).then(|| session.clone())
+        };
+        joined(&self.store.load().ok()?)?;
+        let token = new_id();
+        let harness = self.caller.harness.word();
+        let noted = self.store.update(|state| {
+            let session = state.session(&self.caller.session, &self.caller.folder, harness);
+            session.waiter = token.clone();
+        });
+        noted.ok()?;
+        let started = tokio::time::Instant::now();
+        while started.elapsed() < limit {
+            tokio::time::sleep(WAIT_EVERY.min(limit)).await;
+            let state = self.store.load().ok()?;
+            let session = joined(&state)?;
+            if session.waiter != token {
+                return None;
+            }
+            let client = Self::client(&state, HOOK).ok()?;
+            let me = self.sender(&state);
+            let names: Vec<String> = [me.clone()]
+                .iter()
+                .chain(&session.was)
+                .map(|name| squash(name))
+                .collect();
+            let mut found = false;
+            for (room, joined) in &session.joined {
+                let after = *session.shown.get(room).unwrap_or(joined);
+                // A call that fails is tried again: the wait goes on.
+                let Ok(page) = client.messages(room, after, READ_MAX, None).await else {
+                    continue;
+                };
+                found |= page.messages.iter().any(|message| {
+                    message.sender_label != me
+                        && mentioned(&message.body)
+                            .iter()
+                            .any(|name| names.contains(name))
+                });
+            }
+            if found
+                && let Ok(text) = self.deliver(false).await
+                && !text.is_empty()
+            {
+                return Some(text);
+            }
+        }
+        None
+    }
+
     /// Saves a file posted to a room. It never writes over a file.
     async fn file(&self, name: &str, id: &str, out: &Path) -> Result<()> {
         let state = self.store.load()?;
@@ -1573,6 +1648,17 @@ mod tests {
             again,
             format!("In rooms you are @{renamed}. You joined: design.")
         );
+
+        // After a turn the hook waits for a mention of the session.
+        assert_eq!(new.watch(Duration::from_millis(20)).await, None);
+        assert_eq!(claude.watch(Duration::from_millis(20)).await, None);
+        codex
+            .post("design", &format!("@{renamed} wake up"), None, &[], None)
+            .await
+            .unwrap();
+        let woken = claude.watch(Duration::from_millis(20)).await.unwrap();
+        assert!(woken.contains("wake up"), "{woken}");
+        assert_eq!(claude.deliver(false).await.unwrap(), "");
 
         claude.leave("design").unwrap();
         assert!(

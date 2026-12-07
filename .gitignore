@@ -45,5 +45,3 @@ ai-labs/**/.trajectory-analysis-*/
 .amp/
 .superpowers/
 
-# A person's own zona settings (the VM name); never committed.
-zona/zona.local.json

@@ -267,6 +267,18 @@ class BackportTests(unittest.TestCase):
         self.assertEqual(self.bot.pulls, [])
         self.assertIn("not enabled", self.bot.comments[0]["body"])
 
+    def test_upcoming_line_says_the_label_is_picked_up_later(self):
+        self.git("push", "origin", "origin/release/1.4:refs/heads/release/1.5")
+        self.bot.run(42, "release/1.5")
+        self.assertEqual(self.bot.pulls, [])
+        body = self.bot.comments[0]["body"]
+        self.assertIn("once `platform-v1.5.0` is published", body)
+        self.assertNotIn("by hand if", body)
+
+    def test_older_line_still_points_to_a_hand_made_backport(self):
+        self.bot.run(42, "release/1.2")
+        self.assertIn("open one by hand", self.bot.comments[0]["body"])
+
     def test_existing_unrelated_branch_is_not_overwritten(self):
         self.git("push", "origin", "origin/release/1.3:refs/heads/backport/release-1.3/pr-42")
         self.bot.run(42)

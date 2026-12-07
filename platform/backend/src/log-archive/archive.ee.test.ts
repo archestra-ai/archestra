@@ -807,6 +807,72 @@ describe("log archive", () => {
       expect(after?.request).toEqual(before?.request);
     });
 
+    test("archives uncompressed `v1:` envelopes for BigQuery while the database holds compressed ones", async ({
+      makeOrganization,
+      makeAgent,
+    }) => {
+      config.contentEncryption.secret = "a".repeat(64);
+      _resetContentKeys();
+      const org = await makeOrganization();
+      const agent = await makeAgent({ organizationId: org.id });
+      const request = {
+        model: "claude-test",
+        max_tokens: 10,
+        messages: [{ role: "user", content: "a long question ".repeat(500) }],
+      };
+      // Through the model, the write path that compresses.
+      const row = await InteractionModel.create({
+        profileId: agent.id,
+        type: "anthropic:messages",
+        request: request as unknown as InsertInteraction["request"],
+        response: RESPONSE as unknown as InsertInteraction["response"],
+        createdAt: OLD(),
+      });
+      const call = await McpToolCallModel.create({
+        agentId: agent.id,
+        mcpServerName: "github",
+        method: "tools/call",
+        toolCall: { id: "call-1", name: "github__get", arguments: {} },
+        toolResult: {
+          content: [{ type: "text", text: "a long result ".repeat(500) }],
+        },
+      });
+      await ageMcpToolCall(call.id);
+      const envelopeOf = (value: unknown) =>
+        isContentEnvelope(value) ? value.__encrypted.slice(0, 3) : null;
+      expect(envelopeOf((await rawInteraction(row.id)).request)).toBe("v2:");
+      expect(envelopeOf((await rawMcpToolCall(call.id)).tool_result)).toBe(
+        "v2:",
+      );
+      await useArchive(org.id);
+
+      await runLogArchive();
+
+      const objects = s3
+        .keys()
+        .map((key) =>
+          JSON.parse(
+            gunzipSync(s3.readBytes(key) ?? Buffer.alloc(0)).toString(),
+          ),
+        );
+      const interaction = objects.find(
+        (object) => object.kind === "interaction",
+      );
+      const toolCall = objects.find(
+        (object) => object.kind === "mcp_tool_call",
+      );
+      expect(envelopeOf(interaction.request)).toBe("v1:");
+      expect(envelopeOf(interaction.response)).toBe("v1:");
+      expect(envelopeOf(toolCall.toolCall)).toBe("v1:");
+      expect(envelopeOf(toolCall.toolResult)).toBe("v1:");
+      expect((await InteractionModel.findById(row.id))?.request).toEqual(
+        request,
+      );
+      expect(
+        JSON.stringify((await McpToolCallModel.findById(call.id))?.toolResult),
+      ).toContain("a long result");
+    });
+
     test("a provider that rejects writes fails the run and changes no row", async ({
       makeOrganization,
       makeAgent,

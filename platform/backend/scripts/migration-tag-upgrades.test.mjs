@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -39,11 +40,13 @@ const repoRoot = execFileSync("git", ["rev-parse", "--show-toplevel"], {
 // statements; some early migrations rely on that. PGlite's query path uses the
 // extended protocol and rejects them, poisoning the surrounding transaction,
 // so multi-command statements must be routed to exec (simple protocol) before
-// PGlite parses them. The executed SQL text is unchanged, and Drizzle's ledger
-// hash is computed from the migration file, not per-statement chunks, so
-// replay fidelity is preserved.
+// PGlite parses them. The executed SQL text is unchanged except for
+// CONCURRENTLY (see withoutConcurrently), and Drizzle's ledger hash is computed
+// from the migration file, not per-statement chunks, so replay fidelity is
+// preserved.
 class MigrationPGlite extends PGlite {
   async query(query, params, options) {
+    query = withoutConcurrently(query);
     if ((!params || params.length === 0) && hasMultipleStatements(query)) {
       await super.exec(query);
       return { rows: [], fields: [], affectedRows: 0 };
@@ -55,6 +58,7 @@ class MigrationPGlite extends PGlite {
     return super.transaction(async (tx) => {
       const original = tx.query.bind(tx);
       tx.query = async (query, params, options) => {
+        query = withoutConcurrently(query);
         if ((!params || params.length === 0) && hasMultipleStatements(query)) {
           await tx.exec(query);
           return { rows: [], fields: [], affectedRows: 0 };
@@ -64,6 +68,15 @@ class MigrationPGlite extends PGlite {
       return callback(tx);
     });
   }
+}
+
+// PGlite cannot build or drop an index concurrently ("tuple concurrently
+// updated"). The plain statement creates the same index, so both installs
+// still converge on the same catalog.
+function withoutConcurrently(text) {
+  return typeof text === "string"
+    ? text.replace(/\b(CREATE|DROP)\s+INDEX\s+CONCURRENTLY\b/gi, "$1 INDEX")
+    : text;
 }
 
 // Counts top-level semicolons, skipping string literals, quoted identifiers,
@@ -222,6 +235,12 @@ test("from-scratch install and every released stable upgrade converge", async (t
 });
 
 function latestStableTags() {
+  // A newer stable line is a downgrade from this checkout, which is not a
+  // supported path, so only this checkout's line and older ones are sources.
+  const ownLine = /^(\d+\.\d+)\./.exec(
+    JSON.parse(readFileSync(path.join(repoRoot, "platform/package.json"), "utf8"))
+      .version,
+  )[1];
   const branches = git([
     "for-each-ref",
     "--format=%(refname:short)",
@@ -229,7 +248,8 @@ function latestStableTags() {
   ])
     .split("\n")
     .map((ref) => /^origin\/release\/(\d+\.\d+)$/.exec(ref)?.[1])
-    .filter(Boolean);
+    .filter(Boolean)
+    .filter((line) => compareVersions(line, ownLine) <= 0);
   const tags = [];
   for (const line of branches) {
     const candidates = git(["tag", "--list", `platform-v${line}.*`])

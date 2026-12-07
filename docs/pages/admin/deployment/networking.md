@@ -80,9 +80,3 @@ Plain Kubernetes [`NetworkPolicy`](https://kubernetes.io/docs/concepts/services-
 A network policy also blocks DNS lookups. Without DNS, an MCP server can't turn `api.github.com` into an address, so Archestra adds an exception to every policy: lookups to the cluster's DNS server are allowed.
 
 Normally, the exception points at the DNS server by its pod label. On EKS Auto Mode, the network policy doesn't support pod labels, so the exception must contain the IP address of the DNS server. Archestra normally finds this address by itself. If it can't, it adds no DNS lookup exception to the policy, and lookups fail. To fix it, set the address yourself in the Helm value `archestra.orchestrator.kubernetes.clusterDnsIps`: see [Helm DNS discovery](/docs/admin/deployment/helm#dns-discovery).
-
-## Code Sandbox Requirements
-
-Code sandboxes are unprivileged pods that run as a non-root user, so a namespace that enforces the `baseline` Pod Security level admits them. Each namespace that runs sandboxes also needs dynamically provisioned `ReadWriteOnce` storage for its snapshot store (20 GiB by default, [`ARCHESTRA_CODE_RUNTIME_SNAPSHOT_STORAGE_SIZE`](/docs/admin/deployment/configuration#ARCHESTRA_CODE_RUNTIME_SNAPSHOT_STORAGE_SIZE)). Sandbox pods accept no inbound connections: the platform reaches them through the Kubernetes API.
-
-To run without a sandbox, set [`ARCHESTRA_CODE_RUNTIME_ENABLED=false`](/docs/admin/deployment/configuration#ARCHESTRA_CODE_RUNTIME_ENABLED) or `archestra.codeRuntime.enabled: false` in Helm.

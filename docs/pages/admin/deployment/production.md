@@ -46,7 +46,7 @@ Archestra runs code other people wrote: MCP servers, agent runs, and code sandbo
 
 Size the web pods, workers, and database for your organization with [Sizing and High Availability](/docs/admin/deployment/scaling), which also sets them up to survive a lost node or zone. Validate the size against realistic requests, payloads, and background work in staging before serving production traffic.
 
-- Reserve separate capacity for the [code sandbox](/docs/admin/deployment/networking#code-sandbox-requirements).
+- Reserve separate capacity for the [code sandbox](/docs/admin/deployment/configuration#code-sandbox).
 
 ### MCP Servers
 

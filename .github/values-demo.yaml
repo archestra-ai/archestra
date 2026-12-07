@@ -24,9 +24,11 @@ archestra:
           iam.gke.io/gcp-service-account: archestra-demo-platform@friendly-path-465518-r6.iam.gserviceaccount.com
   worker:
     enabled: false
+  # CPU peaked at 0.18 over three days (7 Dec 2026). A larger request holds
+  # room on the default pool that keeps it from draining to one node.
   resources:
     requests:
-      cpu: "500m"
+      cpu: "200m"
       memory: "1Gi"
     limits:
       memory: "4Gi"

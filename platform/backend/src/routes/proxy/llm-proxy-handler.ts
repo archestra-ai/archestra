@@ -918,6 +918,7 @@ export async function handleLLMProxy<
         requestedModel: requestAdapter.getModel(),
         agentId,
         agent: resolvedAgent,
+        agentAccessDecided: internalCall,
       });
       await virtualKeyRateLimiter.recordSuccess({ credential: rawApiKey });
       apiKey = virtualResult.apiKey;

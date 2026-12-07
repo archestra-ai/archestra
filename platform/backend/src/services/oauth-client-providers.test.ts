@@ -264,7 +264,7 @@ describe("OAuth client provider access", () => {
         expectedProvider: "openai",
         agent: privateProxy,
       }),
-    ).rejects.toMatchObject({ statusCode: 403 });
+    ).rejects.toMatchObject({ statusCode: 404 });
     expect(
       await validateLlmOAuthAccessToken({
         tokenValue: token,

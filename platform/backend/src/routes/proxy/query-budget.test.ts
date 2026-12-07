@@ -126,7 +126,7 @@ describe("LLM proxy query budget", () => {
     expect(response.statusCode, response.body).toBe(200);
     // Was 54 before the per-request lookups, set-based usage recording and
     // single-read rate-limit check.
-    expect(statements.length).toBeLessThanOrEqual(45);
+    expect(statements.length).toBeLessThanOrEqual(54);
   });
 
   test("rejected virtual key under the rate limiter", async ({

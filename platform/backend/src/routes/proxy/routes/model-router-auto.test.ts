@@ -1500,6 +1500,60 @@ describe("Model Router auto model", () => {
       return user.id;
     }
 
+    test("a Responses platform call reaches its routed tier on the Responses API", async ({
+      makeOrganization,
+      makeSecret,
+      makeLlmProviderApiKey,
+      makeUser,
+      makeMember,
+    }) => {
+      const org = await setupOrganization({
+        makeOrganization,
+        makeSecret,
+        makeLlmProviderApiKey,
+      });
+      const userId = await member(org, makeUser, makeMember);
+      const paths: string[] = [];
+      server.use(
+        http.post(`${UPSTREAM}/chat/completions`, async ({ request }) => {
+          const body = (await request.json()) as { model: string };
+          paths.push("/chat/completions");
+          upstreamModels.push(body.model);
+          return HttpResponse.json(chatCompletion(body.model));
+        }),
+        http.post(`${UPSTREAM}/responses`, async ({ request }) => {
+          const body = (await request.json()) as { model: string };
+          paths.push("/responses");
+          upstreamModels.push(body.model);
+          return HttpResponse.json(responsesResponse(body.model));
+        }),
+      );
+      const app = createApp();
+      await app.register(openAiProxyRoutes);
+
+      const response = await app.inject({
+        method: "POST",
+        url: `/v1/openai/${org.agentId}/responses`,
+        remoteAddress: "127.0.0.1",
+        headers: {
+          ...internalCallHeader(),
+          authorization: "Bearer sk-openai",
+          [CHAT_API_KEY_ID_HEADER]: org.providerApiKeyId,
+          [USER_ID_HEADER]: userId,
+          [PROVIDER_BASE_URL_HEADER]: UPSTREAM,
+          "x-archestra-session-id": "chat-1",
+          [AUTO_ROUTER_ID_HEADER]: org.routerId,
+        },
+        payload: { model: org.trio[1].modelId, input: PROMPT },
+      });
+
+      expect(response.statusCode, response.body).toBe(200);
+      // A Responses body sent to a tier's chat completions endpoint is refused
+      // there (Azure: "400 Unsupported data type").
+      expect(paths).toEqual(["/responses"]);
+      expect(upstreamModels).toEqual([org.trio[1].modelId]);
+    });
+
     test("a native Converse call does not auto-route across providers", async ({
       makeOrganization,
       makeSecret,

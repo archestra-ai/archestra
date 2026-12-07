@@ -158,6 +158,8 @@ const MAX_SPARE_AGE_MS = (MAX_POD_LIFETIME_SECONDS / 2) * 1000;
 const POD_READY_TIMEOUT_MS = 120_000;
 /** When a claimed pod was last used, for evicting the idlest. */
 const LAST_USED_ANNOTATION = "archestra.io/sandbox-last-used";
+const SAFE_TO_EVICT_ANNOTATION =
+  "cluster-autoscaler.kubernetes.io/safe-to-evict";
 /** How often a pod's last-used time is written: a patch per command is waste. */
 const LAST_USED_WRITE_INTERVAL_MS = 30_000;
 /** How long past its idle limit a claimed pod may sit before it is removed. */
@@ -1013,6 +1015,10 @@ export class PodSandboxBackend {
           [STATE_LABEL]: claim ? "claimed" : "spare",
           ...(claim ? { [CLAIM_LABEL]: claim } : {}),
         },
+        // No controller backs the pod, so without this the cluster autoscaler
+        // never drains its node. A sandbox survives eviction as it survives
+        // node loss: its next request rebuilds it on a new pod.
+        annotations: { [SAFE_TO_EVICT_ANNOTATION]: "true" },
         ownerReferences,
       },
       spec: {

@@ -321,15 +321,13 @@ function permissionPath(name: AppPermission) {
 /** Where the App's installation accepts permissions its settings now ask for. */
 const ACCEPT_PATH = ["Review request", "Accept new permissions"];
 
-/** Where the App's installation adds a repository it may act on. */
+/**
+ * Where the App's installation adds a repository it may act on. An
+ * installation without the repository already takes only selected ones, so
+ * the path starts at the picker.
+ */
 function repositoryAccessPath(repo: string) {
-  return [
-    "Repository access",
-    "Only select repositories",
-    "Select repositories",
-    { key: "repository", label: repo },
-    "Save",
-  ];
+  return ["Select repositories", { key: "repository", label: repo }, "Save"];
 }
 
 /**

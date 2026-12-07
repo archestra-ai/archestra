@@ -2811,10 +2811,8 @@ test("an App without access to the policy repository is asked for that access, n
     "Give the Policy App App access to the policy repository",
   );
   expect(
-    within(dialog).getByText("Repository access").parentElement,
-  ).toHaveTextContent(
-    "Repository access → Only select repositories → Select repositories → example/policies → Save",
-  );
+    within(dialog).getByText("Select repositories").parentElement,
+  ).toHaveTextContent("Select repositories → example/policies → Save");
   expect(
     within(dialog).getByRole("button", { name: "Configure" }),
   ).toBeVisible();

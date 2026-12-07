@@ -33,6 +33,7 @@ import {
 import { fetchWithAbortSignal } from "@/utils/client-disconnect-signal";
 import { isApprovedAsSent } from "../utils/approved-as-sent";
 import { wordToolCallId } from "../utils/tool-call-ids";
+import { mapJsonSchemaChildren } from "./json-schema-children";
 import {
   type SamplingParam,
   withSamplingParamFallback,
@@ -1852,71 +1853,19 @@ export function getCommandInput(request: BedrockRequest): BedrockCommandInput {
   return buildBedrockCommandContext(request).commandInput;
 }
 
-/**
- * Traverse schema positions only. A property called maxLength is not a
- * keyword, and arbitrary examples, enum values and defaults are data.
- */
 function capSchemaMaxLength<T>(schema: T): T {
-  if (!isSchemaObject(schema)) return schema;
-
-  return Object.fromEntries(
-    Object.entries(schema).map(([key, value]) => {
-      switch (key) {
-        case "maxLength":
-          return [
-            key,
-            typeof value === "number"
-              ? Math.min(value, BEDROCK_MAX_SCHEMA_STRING_LENGTH)
-              : value,
-          ];
-        case "properties":
-        case "patternProperties":
-        case "$defs":
-        case "definitions":
-        case "dependentSchemas":
-        case "dependencies":
-          return [
-            key,
-            isSchemaObject(value)
-              ? Object.fromEntries(
-                  Object.entries(value).map(([name, child]) => [
-                    name,
-                    capSchemaMaxLength(child),
-                  ]),
-                )
-              : value,
-          ];
-        case "allOf":
-        case "anyOf":
-        case "oneOf":
-        case "prefixItems":
-        case "items":
-          return [
-            key,
-            Array.isArray(value)
-              ? value.map(capSchemaMaxLength)
-              : capSchemaMaxLength(value),
-          ];
-        case "additionalItems":
-        case "additionalProperties":
-        case "unevaluatedItems":
-        case "unevaluatedProperties":
-        case "contains":
-        case "propertyNames":
-        case "not":
-        case "if":
-        case "then":
-        case "else":
-          return [key, capSchemaMaxLength(value)];
-        default:
-          return [key, value];
-      }
-    }),
-  ) as T;
-}
-
-function isSchemaObject(value: unknown): value is Record<string, unknown> {
-  return Boolean(value && typeof value === "object" && !Array.isArray(value));
+  if (schema === null || typeof schema !== "object" || Array.isArray(schema)) {
+    return schema;
+  }
+  const capped = { ...(schema as Record<string, unknown>) };
+  if (
+    typeof capped.maxLength === "number" &&
+    capped.maxLength > BEDROCK_MAX_SCHEMA_STRING_LENGTH
+  ) {
+    capped.maxLength = BEDROCK_MAX_SCHEMA_STRING_LENGTH;
+  }
+  mapJsonSchemaChildren(capped, capSchemaMaxLength);
+  return capped as T;
 }
 
 // =============================================================================

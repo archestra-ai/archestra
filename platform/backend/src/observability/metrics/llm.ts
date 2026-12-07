@@ -818,8 +818,12 @@ export function getObservableFetch(
       response.headers.get("content-type")?.includes("application/json")
     ) {
       const cloned = response.clone();
+      let text: string | undefined;
+      let jsonParsed = false;
       try {
-        const data = await cloned.json();
+        text = await cloned.text();
+        const data = JSON.parse(text);
+        jsonParsed = true;
         // Extract model from response if not in request
         if (!model && data.model) {
           model = data.model;
@@ -855,7 +859,26 @@ export function getObservableFetch(
           );
         }
       } catch (_parseError) {
-        logger.error("Error parsing LLM response JSON for tokens");
+        if (jsonParsed) {
+          logger.error("Error extracting LLM response token usage");
+        } else if (text === undefined) {
+          logger.error("Error parsing LLM response JSON for tokens");
+        } else {
+          logger.error(
+            {
+              provider,
+              statusCode: response.status,
+              responseBodyBytes: Buffer.byteLength(text),
+              responseBodyState:
+                text.length === 0
+                  ? "empty"
+                  : text.trim().length === 0
+                    ? "whitespace"
+                    : "invalid_json",
+            },
+            "Error parsing LLM response JSON for tokens",
+          );
+        }
       }
     }
 

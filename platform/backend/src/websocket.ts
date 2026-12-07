@@ -20,7 +20,7 @@ import { userHasPermission } from "@/auth";
 import { auth as betterAuth } from "@/auth/better-auth";
 import { isMcpInstallationAdmin } from "@/auth/mcp-catalog-permissions";
 import { serviceAccountUserId } from "@/auth/service-account-user-id";
-import config from "@/config";
+import config, { isCrossOriginRequestAllowed } from "@/config";
 import { BrowserStreamSocketClientContext } from "@/features/browser-stream/websocket/browser-stream.websocket";
 import McpServerRuntimeManager from "@/k8s/mcp-server-runtime/manager";
 import logger from "@/logging";
@@ -2185,6 +2185,20 @@ export class WebSocketService {
   private async authenticateConnection(
     request: IncomingMessage,
   ): Promise<WebSocketClientContext | null> {
+    // A page on another origin of the same site gets the session cookie on
+    // its handshake; refuse it like a cross-origin form post.
+    if (
+      !isCrossOriginRequestAllowed({
+        headers: request.headers,
+        configuredOrigins: config.api.corsOrigins,
+      })
+    ) {
+      logger.warn(
+        { origin: request.headers.origin },
+        "Refused cross-origin WebSocket connection carrying cookies",
+      );
+      return null;
+    }
     const headers = new Headers(request.headers as HeadersInit);
 
     try {

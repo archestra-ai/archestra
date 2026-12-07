@@ -73,6 +73,7 @@
     "src/routes/microsoft-365-copilot-auth/microsoft-365-copilot-auth.routes.ts",
     "src/routes/model-pool/model-pool.routes.ts",
     "src/routes/oauth-client/oauth-client.routes.ts",
+    "src/routes/cross-origin-protection.ts",
     "src/routes/oauth-cors.ts",
     "src/routes/oauth-server.ts",
     "src/routes/onboarding/onboarding.routes.ts",

@@ -156,6 +156,41 @@ describe("websocket authentication", () => {
     expect(result).toBeNull();
   });
 
+  test("authenticateConnection refuses a session cookie sent from another origin of the same site", async ({
+    makeUser,
+    makeOrganization,
+    makeMember,
+  }) => {
+    const user = await makeUser();
+    const org = await makeOrganization();
+    await makeMember(user.id, org.id);
+    vi.spyOn(betterAuth.api, "getSession").mockResolvedValue({
+      user: { id: user.id },
+      session: { id: "session-ws" },
+    } as never);
+    const handshake = (origin: string, secFetchSite: string) =>
+      ({
+        headers: {
+          host: "localhost:3000",
+          cookie: "archestra.session_token=abc",
+          origin,
+          "sec-fetch-site": secFetchSite,
+        },
+        socket: { remoteAddress: "127.0.0.1" },
+      }) as unknown as IncomingMessage;
+
+    await expect(
+      service.authenticateConnection(
+        handshake("http://localhost:8765", "same-site"),
+      ),
+    ).resolves.toBeNull();
+    await expect(
+      service.authenticateConnection(
+        handshake("http://localhost:3000", "same-origin"),
+      ),
+    ).resolves.toMatchObject({ userId: user.id });
+  });
+
   test("authenticateConnection refuses a session of a user the identity provider deactivated", async ({
     makeUser,
     makeOrganization,

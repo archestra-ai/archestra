@@ -467,6 +467,37 @@ export const resolveAllowedOrigins = (params: {
   ]);
 };
 
+/** CSRF check for cookie-carrying requests, as in Go's http.CrossOriginProtection. */
+export const isCrossOriginRequestAllowed = (params: {
+  headers: Record<string, string | string[] | undefined>;
+  configuredOrigins: string[];
+}): boolean => {
+  const header = (name: string) => {
+    const value = params.headers[name];
+    return Array.isArray(value) ? value[0] : value;
+  };
+  if (!header("cookie")) return true;
+
+  const origin = header("origin");
+  const allowedOrigins = resolveAllowedOrigins({
+    configuredOrigins: params.configuredOrigins,
+    forwardedHost: header("x-forwarded-host"),
+    host: header("host"),
+  });
+  if (origin && allowedOrigins.includes(origin)) return true;
+
+  const secFetchSite = header("sec-fetch-site");
+  if (secFetchSite) {
+    return secFetchSite === "same-origin" || secFetchSite === "none";
+  }
+  if (!origin) return true;
+  try {
+    return new URL(origin).host === header("host");
+  } catch {
+    return false;
+  }
+};
+
 /**
  * Parse incoming email provider from environment variable
  */

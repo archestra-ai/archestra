@@ -179,6 +179,7 @@ import {
 import * as routes from "./routes";
 import { msTeamsWebhookRoutes } from "./routes/chatops";
 import { publicConfigRoutes } from "./routes/config";
+import { registerCrossOriginProtection } from "./routes/cross-origin-protection";
 import { createOAuthAwareCorsDelegate } from "./routes/oauth-cors";
 import { HEALTH_PATH } from "./routes/route-paths";
 import { registerApiCompression } from "./server/api-compression";
@@ -1188,6 +1189,9 @@ const startWebServer = async () => {
         authorizeDisabled: authorizeDisabledCorsOptions,
       }),
     );
+    // CORS only guards responses; this refuses cross-site form posts that
+    // carry the session cookie (see routes/cross-origin-protection.ts).
+    registerCrossOriginProtection(fastify, corsOrigins);
 
     logger.debug(
       {

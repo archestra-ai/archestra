@@ -1,5 +1,6 @@
 import {
   type CursorQuery,
+  isLogArchived,
   type PaginationQuery,
   redactCatalogToolArguments,
 } from "@archestra/shared";
@@ -53,6 +54,7 @@ import {
 } from "./log-organization";
 import { MCP_TOOL_CALL_TOOL_NAME } from "./mcp-tool-call-name";
 import OrganizationModel from "./organization";
+import { port } from "./ports";
 
 /**
  * Builds a search condition for MCP tool calls across server name, method,
@@ -628,8 +630,23 @@ class McpToolCallModel {
       }
     }
 
+    const readable = readMcpToolCallRow(mcpToolCall);
+    // SPDX-SnippetBegin
+    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+    // After the access check: only a reader of the row reads its archive.
+    if (
+      isLogArchived(readable.toolResult) ||
+      isLogArchived(
+        (readable.toolCall as { arguments?: unknown } | null)?.arguments,
+      )
+    ) {
+      const archive = await port("archivedLogContent");
+      await archive.loadArchivedMcpToolCallContent(readable);
+    }
+    // SPDX-SnippetEnd
     const [visible] = await McpToolCallModel.withRunSessions(
-      [toVisibleMcpToolCall(readMcpToolCallRow(mcpToolCall))],
+      [toVisibleMcpToolCall(readable)],
       { organizationId, ownUserId },
     );
     return visible;

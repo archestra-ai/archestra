@@ -165,9 +165,16 @@ export class PerforceConnector extends BaseConnector {
       target,
       isResume,
     });
-    // Only honor the offset when it belongs to this sweep — an orphaned
-    // filesOffset (no targetChangelist) must not skip files of a fresh sweep.
-    const startOffset = isResume ? (checkpoint.filesOffset ?? 0) : 0;
+    // Only honor the resume point when it belongs to this sweep — an orphaned
+    // one (no targetChangelist) must not skip files of a fresh sweep. Resume
+    // after the last finished depot path: an offset would shift if files were
+    // obliterated or renamed mid-sweep, and the skipped file would not be
+    // listed again until it next changes.
+    const startOffset = !isResume
+      ? 0
+      : checkpoint.lastDepotFile !== undefined
+        ? countFilesAtOrBefore(files, checkpoint.lastDepotFile)
+        : (checkpoint.filesOffset ?? 0);
 
     this.log.info(
       {
@@ -234,6 +241,7 @@ export class PerforceConnector extends BaseConnector {
               targetChangelist: target,
               targetChangeTime: targetTime,
               filesOffset: nextOffset,
+              lastDepotFile: files[nextOffset - 1]?.depotFile,
             },
         hasMore: !isLastBatch,
       };
@@ -589,10 +597,7 @@ export class PerforceConnector extends BaseConnector {
       }
     }
 
-    // Sorted by depot path so `filesOffset` resumes are stable. The offset
-    // assumes the pinned listing is immutable; an admin `p4 obliterate` or
-    // rename mid-sweep can shift it, which heals on the next sweep when the
-    // cursor advances.
+    // Sorted by depot path: a resume starts after `lastDepotFile`.
     return [...byDepotFile.values()].sort((a, b) =>
       a.depotFile < b.depotFile ? -1 : a.depotFile > b.depotFile ? 1 : 0,
     );
@@ -1007,3 +1012,18 @@ type P4DocumentBuckets = Map<
   Map<string, { signature: P4ProtectionLine[]; sourceIds: string[] }>
 >;
 // SPDX-SnippetEnd
+
+/** Number of files in a depot-path-sorted listing at or before `depotFile`. */
+function countFilesAtOrBefore(
+  files: Array<{ depotFile: string }>,
+  depotFile: string,
+): number {
+  let low = 0;
+  let high = files.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (files[mid].depotFile <= depotFile) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}

@@ -533,7 +533,11 @@ function cleanOwnFiles() {
     for (const name of entries) fs.rmSync(path.join(ownDir, name), { recursive: true, force: true, maxRetries: 3 });
     if (!unfinished) fs.rmSync(ownDir, { recursive: true, force: true, maxRetries: 3 });
     if (entries.length > 0) done.push("Deleted the Guardrails helper, its credential and the web tools in " + ownDir + (unfinished ? ", except this helper." : "."));
-  } catch {
+  } catch (error) {
+    // A person's run and the waiting copy can finish at the same moment: the
+    // other one deleted the folder between the check above and this run's
+    // read of it.
+    if (error && error.code === "ENOENT") return;
     failed.push("Could not delete " + ownDir + ". Delete it by hand: it holds a credential.");
   }
 }

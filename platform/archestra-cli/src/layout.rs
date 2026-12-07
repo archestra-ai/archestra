@@ -7,6 +7,9 @@
 //! ~/.archestra/mcp-bridge/mcp-bridge.log.1 the log file before it, put aside when it grew large
 //! ~/.archestra/mcp-bridge/mcp-bridge.lock  held by the MCP bridge in the background
 //! ~/.archestra/mcp-bridge/mcp-bridge.pid   its process id
+//! ~/.archestra/config.yaml              what is turned on for this device: `rooms: {enabled: true}`
+//! ~/.archestra/rooms/state.json            the rooms: the connection, and what each session joined
+//! ~/.archestra/rooms/state.lock            held while the file above is read and written
 //! ```
 //!
 //! On Windows the home folder is `%USERPROFILE%` and the program is
@@ -50,6 +53,18 @@ pub fn bridge_lock_path(home: &Path) -> PathBuf {
 /// The process id of the MCP bridge that holds the lock.
 pub fn bridge_pid_path(home: &Path) -> PathBuf {
     bridge_dir(home).join("mcp-bridge.pid")
+}
+
+/// What is turned on for this device. The user writes it; the program only
+/// reads it.
+pub fn device_config_path(home: &Path) -> PathBuf {
+    archestra_dir(home).join("config.yaml")
+}
+
+/// The folder of the rooms: the connection to Archestra, and what each
+/// session joined.
+pub fn rooms_dir(home: &Path) -> PathBuf {
+    archestra_dir(home).join("rooms")
 }
 
 /// The folder of all the files above. Other Archestra tools can keep files

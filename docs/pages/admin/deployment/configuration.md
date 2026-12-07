@@ -1112,6 +1112,9 @@ Agent Runtime turns on when the orchestrator's cluster has the Agent Sandbox con
 - **`ARCHESTRA_AGENT_RUNTIME_WARM_POOL_MAX_POOLS`** - Maximum number of warm pools. Agents outside them start containers on demand.
   - Default: `4`
 
+- **`ARCHESTRA_AGENT_RUNTIME_AUTO_CONTINUE_INTERRUPTED_TURNS`** - Continues a run whose pod was lost mid-turn (a reclaimed spot node, a drain, an eviction) with a new turn in the same workspace, instead of leaving it failed. Recommended for spot or preemptible runtime nodes. See [Spot Nodes and Node Loss](/docs/agents/runtime/setup#spot-nodes-and-node-loss).
+  - Default: `false`
+
 - **`ARCHESTRA_AGENT_RUNTIME_IMAGE_PREFETCH_ENABLED`** - Pulls every catalog Agent image onto each runtime node at startup and after each upgrade, so the first run of an Agent does not wait for its image. Turn it off when node disk or registry bandwidth is tight; each run then pulls only its own image.
   - Default: `true`
 
@@ -1575,12 +1578,20 @@ The backend does not start when a window is set without an Enterprise license. E
 - **`ARCHESTRA_LLM_LOGS_RETENTION_DAYS`** - Days to keep LLM proxy logs and Guardrails consult records.
   - Default: `0` (keep forever)
   - Under 32 days logs a startup warning: monthly cost limits count these records, so usage can be under-counted.
+  - Can't be set together with [`ARCHESTRA_LOG_ARCHIVE_AFTER_DAYS`](/docs/admin/deployment/configuration#ARCHESTRA_LOG_ARCHIVE_AFTER_DAYS): old logs are either deleted or archived.
 
 - **`ARCHESTRA_MCP_LOGS_RETENTION_DAYS`** - Days to keep MCP gateway tool call logs.
   - Default: `0` (keep forever)
+  - Can't be set together with [`ARCHESTRA_LOG_ARCHIVE_AFTER_DAYS`](/docs/admin/deployment/configuration#ARCHESTRA_LOG_ARCHIVE_AFTER_DAYS).
 
 - **`ARCHESTRA_CHAT_CONVERSATIONS_RETENTION_DAYS`** - Days without a new message before a conversation is deleted with its messages, attachments, files, and code sandboxes.
   - Default: `0` (keep forever)
+
+- **`ARCHESTRA_LOG_ARCHIVE_AFTER_DAYS`** - Days after which the prompts, responses, and tool results of LLM and MCP logs move to the organization's blob provider, keeping the rest of each row. See [Archive Old Logs](/docs/insights/logs#archive-old-logs).
+  - Default: `0` (off)
+  - Nothing moves until an admin also picks a blob provider in **Settings → LLM**.
+  - At least `35`: auto-routing learns from the last 35 days of sessions.
+  - An alternative to [`ARCHESTRA_LLM_LOGS_RETENTION_DAYS`](/docs/admin/deployment/configuration#ARCHESTRA_LLM_LOGS_RETENTION_DAYS) and [`ARCHESTRA_MCP_LOGS_RETENTION_DAYS`](/docs/admin/deployment/configuration#ARCHESTRA_MCP_LOGS_RETENTION_DAYS), not an addition: with either of them set, the backend does not start. To delete archived content after a while, add a lifecycle rule to the bucket.
 
 - **`ARCHESTRA_AUDIT_LOG_OTEL_ENABLED`** - Set to `true` to export persisted administrative audit event metadata as OTLP logs through the configured OpenTelemetry endpoint. Default: `false`. Delivery is best-effort; see [Audit log export](/docs/admin/observability/audit-logs).
 
@@ -1626,20 +1637,18 @@ The backend does not start when a window is set without an Enterprise license. E
   - Default: unset (the saved setting applies, off unless changed).
   - Values: `enabled`, `disabled`. Other values stop startup.
 
-- **`ARCHESTRA_OPENAPPA_HUMAN_APPROVAL_MODE`** - Sets **Human approval** under [Break the glass](/docs/agents/guardrails/policies#yells) for the whole deployment. While it is set, it overrides the value saved in **Settings → Guardrails**, and the setting cannot be edited there. Unset it to edit the setting again.
+- **`ARCHESTRA_OPENAPPA_HUMAN_APPROVAL_MODE`** - Sets **Approvals** under **Settings → Guardrails** (`personApproval` in the Guardrails deployment API; see [Off, Observe, and Enforce](/docs/agents/guardrails#off-observe-and-enforce)). While it is set, it overrides the saved setting, locks the control in **Settings → Guardrails**, and makes the API refuse changes to it.
   - Default: unset (the saved setting applies, `block` unless changed)
-  - Values: `block`, `unattended`, `everywhere`. Other values stop startup.
-  - Release 1.4 configures this setting only with this variable. Keep it set when you upgrade from 1.4 to keep the same behaviour.
+  - Values: `block` (`ask`), `unattended` (`auto_unattended`), `everywhere` (`auto_everywhere`). Other values stop startup.
+  - Release 1.4 configures this setting only with this variable. Keep it set when you upgrade from 1.4 to keep the same setting.
 
-- **`ARCHESTRA_OPENAPPA_SOFT_BLOCK_MODE`** - Sets **Other blocked calls** under [Break the glass](/docs/agents/guardrails/policies#yells): an emergency override for soft refusals across tool calls and results, child returns, runtime exports, peer messages, failed helpers, and fork or compaction admission. `allow` releases the operation and turns Guardrails off for the session, even at its first refusal and even if yell reporting is disabled or fails. Platform authentication and access checks remain enforced. While it is set, it overrides the value saved in **Settings → Guardrails**, and the setting cannot be edited there. An explicit `blocked` refusal cannot trigger a waiver. After a soft refusal turns Guardrails off, subsequent operations bypass all policy checks, including explicit `blocked` marks.
-  - Default: unset (the saved setting applies, `refuse` unless changed)
+- **`ARCHESTRA_OPENAPPA_SOFT_BLOCK_MODE`** - Still read, so a deployment configured with it keeps starting, but it waives nothing: a refused call stays refused, and Guardrails stay on for the session. While it is set, the API refuses to change `unapprovableBlockMode`.
+  - Default: unset
   - Values: `refuse`, `allow`. Other values stop startup.
-  - Release 1.4 configures this setting only with this variable. Keep it set when you upgrade from 1.4 to keep the same behaviour.
 
 - **`ARCHESTRA_OPENAPPA_YELL_ENABLED`** - Lets agents report confusing blocks with the [`yell`](/docs/reference/archestra-mcp-server#yell) tool. Reports are stored locally.
   - Default: `true`
   - Values: `true`, `false`
-  - With reports off, no yell is recorded. [`ARCHESTRA_OPENAPPA_SOFT_BLOCK_MODE=allow`](/docs/admin/deployment/configuration#ARCHESTRA_OPENAPPA_SOFT_BLOCK_MODE) still waives soft refusals and turns session enforcement off.
 
 - **`ARCHESTRA_OPENAPPA_YELL_FORWARDING_ENABLED`** - Forwards agent reports to the shared OpenAPPA reporting service, independently of [`ARCHESTRA_ANALYTICS`](/docs/admin/deployment/configuration#ARCHESTRA_ANALYTICS). Requires [`ARCHESTRA_OPENAPPA_YELL_ENABLED`](/docs/admin/deployment/configuration#ARCHESTRA_OPENAPPA_YELL_ENABLED).
   - Default: `false`, including after upgrades. Values: `true`, `false`; unset or empty means off, and invalid values stop startup.
@@ -1651,11 +1660,13 @@ The backend does not start when a window is set without an Enterprise license. E
   - A step that waits more than 30 seconds for a free connection fails.
 
 - **`ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_PROVIDER`** - Provider of the model that writes a short summary on each Guardrails approval request.
+  - Deprecated, and removed in v1.6.0. Pick the model in **Settings → Guardrails → Review summary model** instead. A model picked there is used over this variable. On startup, the pair is saved there when an organization-wide key for the provider serves the model. Remove both variables once the setting shows your model.
   - Default: unset (no summaries)
   - Values: a chat provider ID, such as `anthropic`, `openai`, or `kimi`. Its key must be set in that provider's `ARCHESTRA_CHAT_<PROVIDER>_API_KEY` variable. A key saved in **Settings** is not used.
   - Set it with [`ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_MODEL`](/docs/admin/deployment/configuration#ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_MODEL). Setting only one stops startup.
   - Summaries are limited to five per user and twenty per organization per minute. Past the limit, the review shows without a summary.
 
 - **`ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_MODEL`** - Model name for review summaries, served by [`ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_PROVIDER`](/docs/admin/deployment/configuration#ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_PROVIDER).
+  - Deprecated, and removed in v1.6.0, with [`ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_PROVIDER`](/docs/admin/deployment/configuration#ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_PROVIDER).
   - Default: unset (summaries disabled)
   - Must be set together with [`ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_PROVIDER`](/docs/admin/deployment/configuration#ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_PROVIDER); a partial value stops startup.

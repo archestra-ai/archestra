@@ -80,6 +80,29 @@ export function followAgentCatalogImage(params: {
 }
 
 /**
+ * Whether a retained workspace saved on `saved` may continue its run on
+ * `next`, the image its Agent launches now. A maintained image follows the
+ * deployment's catalog (see `followAgentCatalogImage`). Any image also moves
+ * to another tag or digest of its own repository: that is how a release of an
+ * Agent's own image ships, the same Agent on a newer build. An image from
+ * another repository is a different Agent, whose run starts again instead.
+ */
+export function workspaceFollowsImage(params: {
+  saved: string;
+  next: string;
+  catalogImages: Record<AgentCatalogId, string>;
+}): boolean {
+  return (
+    params.saved === params.next ||
+    followAgentCatalogImage({
+      image: params.saved,
+      catalogImages: params.catalogImages,
+    }) === params.next ||
+    imageRepository(params.saved) === imageRepository(params.next)
+  );
+}
+
+/**
  * The maintained template whose image a saved runtime launches, or null for
  * any other image. Matches the same references `followAgentCatalogImage`
  * moves to the current catalog image.

@@ -335,6 +335,11 @@ class InternalMcpCatalogModel {
       grantAuthor?: boolean;
       /** Publish to the whole organization; for system callers only. */
       publishToOrganization?: boolean;
+      /**
+       * Whether a clone copies the source's stored secrets. Defaults to true;
+       * callers pass false when the person cloning may not edit the source.
+       */
+      inheritSecrets?: boolean;
     },
   ): Promise<InternalMcpCatalog> {
     const { labels, teams, ...dbValues } = catalogItem;
@@ -431,8 +436,10 @@ class InternalMcpCatalogModel {
         targetCatalogId: createdItem.id,
         targetCatalogName: createdItem.name,
       });
-      createdItem =
-        await InternalMcpCatalogModel.cloneSecretsFromSource(createdItem);
+      if (context?.inheritSecrets !== false) {
+        createdItem =
+          await InternalMcpCatalogModel.cloneSecretsFromSource(createdItem);
+      }
     }
 
     const result: InternalMcpCatalog = {
@@ -822,6 +829,8 @@ class InternalMcpCatalogModel {
 
     if (expandSecrets) {
       await InternalMcpCatalogModel.expandSecrets(catalogItems);
+    } else {
+      InternalMcpCatalogModel.hideInlineSecretValues(catalogItems);
     }
 
     await InternalMcpCatalogModel.populateAuthorNames(catalogItems);
@@ -922,6 +931,8 @@ class InternalMcpCatalogModel {
 
     if (expandSecrets) {
       await InternalMcpCatalogModel.expandSecrets(catalogItems);
+    } else {
+      InternalMcpCatalogModel.hideInlineSecretValues(catalogItems);
     }
 
     await InternalMcpCatalogModel.populateAuthorNames(catalogItems);
@@ -995,6 +1006,8 @@ class InternalMcpCatalogModel {
 
     if (expandSecrets) {
       await InternalMcpCatalogModel.expandSecrets([catalogItem]);
+    } else {
+      InternalMcpCatalogModel.hideInlineSecretValues([catalogItem]);
     }
 
     await InternalMcpCatalogModel.populateGrantedScope([catalogItem]);
@@ -1766,9 +1779,21 @@ class InternalMcpCatalogModel {
        */
       scope?: ResourceVisibilityScope;
       teams?: CatalogTeamInput[];
+      expectedEnvironmentId?: string | null;
     },
   ): Promise<InternalMcpCatalog | null> {
-    const { labels, teams, ...dbValues } = catalogItem;
+    const { labels, teams, expectedEnvironmentId, ...dbValues } = catalogItem;
+    const condition = and(
+      eq(schema.internalMcpCatalogTable.id, id),
+      expectedEnvironmentId === undefined
+        ? undefined
+        : expectedEnvironmentId === null
+          ? isNull(schema.internalMcpCatalogTable.environmentId)
+          : eq(
+              schema.internalMcpCatalogTable.environmentId,
+              expectedEnvironmentId,
+            ),
+    );
 
     // Name immutability at the generic-update layer: renames flow
     // EXCLUSIVELY through `renameCascade`, which also renames install rows,
@@ -1867,7 +1892,7 @@ class InternalMcpCatalogModel {
           const [updated] = await tx
             .update(schema.internalMcpCatalogTable)
             .set(setValues)
-            .where(eq(schema.internalMcpCatalogTable.id, id))
+            .where(condition)
             .returning();
           return updated;
         });
@@ -1875,14 +1900,14 @@ class InternalMcpCatalogModel {
         [dbItem] = await db
           .update(schema.internalMcpCatalogTable)
           .set(setValues)
-          .where(eq(schema.internalMcpCatalogTable.id, id))
+          .where(condition)
           .returning();
       }
     } else {
       [dbItem] = await db
         .select()
         .from(schema.internalMcpCatalogTable)
-        .where(eq(schema.internalMcpCatalogTable.id, id));
+        .where(condition);
     }
 
     if (!dbItem) {
@@ -2374,6 +2399,28 @@ class InternalMcpCatalogModel {
       return { bag: resolved.secret, isVault: true };
     }
     return { bag: source.secret, isVault: false };
+  }
+
+  /**
+   * Entries saved before secrets lost their default (and their value when
+   * each installer enters one) may still hold them in plain text: leave them
+   * out of what is served.
+   */
+  private static hideInlineSecretValues(
+    catalogItems: Array<Pick<InternalMcpCatalog, "localConfig">>,
+  ): void {
+    for (const item of catalogItems) {
+      const environment = item.localConfig?.environment;
+      if (!item.localConfig || !environment) continue;
+      item.localConfig = {
+        ...item.localConfig,
+        environment: environment.map((envVar) => {
+          if (envVar.type !== "secret") return envVar;
+          const { default: _default, value, ...rest } = envVar;
+          return envVar.promptOnInstallation ? rest : { ...rest, value };
+        }),
+      };
+    }
   }
 
   private static async expandSecrets(

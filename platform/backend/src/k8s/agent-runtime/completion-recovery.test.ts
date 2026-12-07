@@ -211,11 +211,13 @@ test("fails a pending workspace at the configured timeout without executing its 
   expect(exec).not.toHaveBeenCalled();
 });
 
+// Another repository is a different Agent; a new tag of the same one moves
+// the workspace instead (below).
 test.for([
-  ["registry.example/agent:2", false, "software image"],
+  ["registry.example/other-agent:2", false, "software image"],
   ["registry.example/agent:1", true, "access to the host system"],
   [
-    "registry.example/agent:2",
+    "registry.example/other-agent:2",
     true,
     "software image and access to the host system",
   ],
@@ -267,6 +269,84 @@ test.for([
     expect(exec).not.toHaveBeenCalled();
   },
 );
+
+test("moves the saved workspace to a new tag of its Agent's own image", async ({
+  run,
+}) => {
+  let savedImage = "registry.example/agent:1";
+  const patches: unknown[] = [];
+  server.use(
+    http.get(sandboxUrl, () =>
+      HttpResponse.json({
+        metadata: { name: run.workloadName },
+        spec: {
+          podTemplate: {
+            spec: {
+              containers: [{ name: "agent-runtime", image: savedImage }],
+            },
+          },
+        },
+      }),
+    ),
+    http.patch(sandboxUrl, async ({ request }) => {
+      const body = (await request.json()) as {
+        spec?: {
+          podTemplate?: { spec?: { containers?: { image: string }[] } };
+        };
+      };
+      patches.push(body);
+      const moved = body.spec?.podTemplate?.spec?.containers?.[0]?.image;
+      if (moved) savedImage = moved;
+      return HttpResponse.json({});
+    }),
+    http.get(podsUrl, () => HttpResponse.json({ items: [] })),
+  );
+  const spec: AgentRunLaunchSpec = {
+    taskId: run.taskId,
+    agentRuntimeId: run.agentId,
+    frozenName: run.workloadName,
+    runtimeScope: run.runtimeScope,
+    image: "registry.example/agent:2",
+    privileged: false,
+    command: ["/bin/true"],
+    resources: { cpuRequest: "100m", memoryRequest: "128Mi" },
+    tier: null,
+    warmTiers: [],
+    env: {},
+    secretEnv: {},
+    activeDeadlineSeconds: 600,
+    workspaceStorageSize: "1Gi",
+    nodeSelector: {},
+    imagePullSecrets: [],
+    inputFileCount: 0,
+    effectiveNetworkPolicy: { source: "built_in", policy: null },
+  };
+  completeExec();
+
+  // The turn itself needs more of the cluster than this test serves; what
+  // matters is that the workspace moved rather than the run being refused.
+  const error = await manager.continueRun({ session: run, spec }).then(
+    () => null,
+    (e: unknown) => e,
+  );
+  expect(String((error as Error | null)?.message)).not.toContain(
+    "This run cannot resume",
+  );
+  expect(patches.slice(0, 2)).toEqual([
+    { spec: { operatingMode: "Suspended" } },
+    {
+      spec: {
+        podTemplate: {
+          spec: {
+            containers: [
+              { name: "agent-runtime", image: "registry.example/agent:2" },
+            ],
+          },
+        },
+      },
+    },
+  ]);
+});
 
 test.for([60, 900])(
   "keeps image migration's five-minute pod-removal budget with a %i-second startup timeout",
@@ -578,6 +658,94 @@ test.for(["Finished", "SandboxExpired"])(
     });
   },
 );
+
+const POD_SUCCEEDED_SANDBOX = {
+  status: {
+    conditions: [
+      {
+        type: "Finished",
+        status: "True",
+        reason: "PodSucceeded",
+        message: "Pod completed successfully",
+      },
+    ],
+  },
+};
+
+test("a pod that exited cleanly under a turn and is gone is an interrupted turn, not a failed pod", async ({
+  run,
+}) => {
+  server.use(
+    http.get(sandboxUrl, () => HttpResponse.json(POD_SUCCEEDED_SANDBOX)),
+    http.get(podsUrl, () => HttpResponse.json({ items: [] })),
+  );
+  const exec = completeExec();
+  const completion = await manager.waitForCompletion({
+    session: run,
+    pollIntervalMs: 1,
+  });
+  expect(completion.outcome).toBe("failed");
+  expect(completion.failure).toEqual({
+    code: "turn.interrupted",
+    retriable: true,
+  });
+  expect(completion.reason).toContain(
+    "The run's pod stopped before the turn finished.",
+  );
+  expect(completion.reason).toContain("Spot VM preemption");
+  expect(completion.reason).not.toContain("Pod completed successfully");
+  expect(exec).not.toHaveBeenCalled();
+});
+
+test("a pod the kubelet stopped for a node shutdown is reported as evicted", async ({
+  run,
+}) => {
+  server.use(
+    http.get(sandboxUrl, () => HttpResponse.json(POD_SUCCEEDED_SANDBOX)),
+    http.get(podsUrl, () =>
+      HttpResponse.json({
+        items: [
+          {
+            metadata: { name: "worker" },
+            status: {
+              phase: "Succeeded",
+              reason: "Terminated",
+              message:
+                "Pod was terminated in response to imminent node shutdown.",
+              conditions: [
+                {
+                  type: "DisruptionTarget",
+                  status: "True",
+                  reason: "TerminationByKubelet",
+                  message:
+                    "Pod was terminated in response to imminent node shutdown.",
+                },
+              ],
+              containerStatuses: [
+                {
+                  name: "agent-runtime",
+                  state: { terminated: { exitCode: 0, reason: "Completed" } },
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    ),
+  );
+  const exec = completeExec();
+  const completion = await manager.waitForCompletion({
+    session: run,
+    pollIntervalMs: 1,
+  });
+  expect(completion.outcome).toBe("failed");
+  expect(completion.failure).toEqual({ code: "pod.evicted", retriable: true });
+  expect(completion.reason).toContain("test/worker");
+  expect(completion.reason).toContain("TerminationByKubelet");
+  expect(completion.reason).toContain("imminent node shutdown");
+  expect(completion.reason).not.toContain("Pod completed successfully");
+  expect(exec).not.toHaveBeenCalled();
+});
 
 test.for([
   {

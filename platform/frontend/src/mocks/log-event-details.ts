@@ -961,6 +961,8 @@ function yellRecord(session: Session, yell: Session["yells"][number]): Yell {
     id: e.id,
     organizationId: ORG_ID,
     callerId: caller,
+    agentId: null,
+    agent: null,
     sessionId: `${caller}|${session.id}`,
     toolCallId: yell.use ? `call:${yell.use.id}` : `call:${shortHash(e.id)}`,
     message: [

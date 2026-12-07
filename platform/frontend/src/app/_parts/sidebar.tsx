@@ -67,6 +67,7 @@ import { prefetchApps } from "@/lib/app.query";
 import { useIsAuthenticated } from "@/lib/auth/use-is-authenticated";
 import config from "@/lib/config/config";
 import { useDocsScreenshotMode } from "@/lib/docs-screenshot-mode";
+import { readDocumentBoot } from "@/lib/document-boot";
 import { useGithubStars } from "@/lib/github/github.query";
 import { useAppIconLogo } from "@/lib/hooks/use-app-name";
 import { useConnectNavigation } from "@/lib/hooks/use-connect-navigation";
@@ -84,7 +85,7 @@ const SIDEBAR_MODE_STORAGE_KEY = "archestra-sidebar-mode";
 
 /** Which tab a route belongs to; null = no opinion (keep the current tab). */
 function routeSidebarMode(pathname: string): SidebarMode | null {
-  const chatPrefixes = ["/chat", "/projects", "/apps", "/connection"];
+  const chatPrefixes = ["/chat", "/projects", "/apps", "/rooms", "/connection"];
   if (
     chatPrefixes.some((p) => pathname === p || pathname.startsWith(`${p}/`))
   ) {
@@ -530,6 +531,7 @@ export function AppSidebar() {
   const permissionMap = useNavPermissionMap();
   const appIconLogo = useAppIconLogo();
   const { visible: showConnect } = useConnectNavigation();
+  const showRooms = readDocumentBoot().env.roomsEnabled === true;
 
   const [sidebarMode, pickSidebarMode] = useSidebarMode(pathname);
   const chatListFadeIn = useOnce();
@@ -548,9 +550,10 @@ export function AppSidebar() {
     () =>
       chatsNavItems.filter((item) => {
         if (item.url === "/connection") return showConnect;
+        if (item.url === "/rooms") return showRooms;
         return true;
       }),
-    [showConnect],
+    [showConnect, showRooms],
   );
 
   // Advertising a page this deployment turned off sends the reader looking for

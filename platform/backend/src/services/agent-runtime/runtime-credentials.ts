@@ -1,4 +1,9 @@
-import type { ResourcePermissionGrant } from "@archestra/shared";
+import {
+  type ResourcePermissionGrant,
+  ResourcePermissionGrantSchema,
+} from "@archestra/shared";
+import { z } from "zod";
+import { userHasPermission } from "@/auth/utils";
 import {
   RuntimeCredentialConnectionModel,
   RuntimeCredentialDefinitionModel,
@@ -15,7 +20,7 @@ import type {
   RuntimeCredentialDefinitionView,
   UpdateRuntimeCredentialDefinition,
 } from "@/types";
-import { ApiError } from "@/types";
+import { ApiError, InsertRuntimeCredentialDefinitionSchema } from "@/types";
 
 export async function listRuntimeCredentialDefinitions(params: {
   organizationId: string;
@@ -117,7 +122,10 @@ export async function createRuntimeCredentialDefinition(params: {
     definition: params.definition,
     initialPermissionGrants:
       params.initialGrants ??
-      (await ResourcePermissions.defaultCredentialGrants(params)),
+      (await ResourcePermissions.defaultCredentialGrants({
+        ...params,
+        allowOrganization: params.definition.allowOrganization ?? false,
+      })),
   });
 }
 
@@ -407,4 +415,75 @@ async function copilotUsage(params: { organizationId: string; key: string }) {
       credentialId: definition.id,
     })
   ).map((key) => ({ ...key, kind: "copilot" as const }));
+}
+
+// === Credentials as a caller adds and reads them ===
+
+export const CreateRuntimeCredentialBodySchema =
+  InsertRuntimeCredentialDefinitionSchema.extend({
+    initialGrants: z.array(ResourcePermissionGrantSchema).max(200).optional(),
+  });
+
+/**
+ * A credential definition the caller adds. One just for them is
+ * self-service; organization and shared ones need credential:create.
+ */
+export async function createRuntimeCredentialForCaller(params: {
+  organizationId: string;
+  userId: string;
+  body: z.infer<typeof CreateRuntimeCredentialBodySchema>;
+}) {
+  const { organizationId, userId } = params;
+  const { initialGrants, ...definitionInput } = params.body;
+  // A credential just for you is self-service: each person connects
+  // their own value, and only its author can reach it. Organization
+  // credentials and shared ones need the create permission.
+  const canCreateShared = await userHasPermission(
+    userId,
+    organizationId,
+    "credential",
+    "create",
+  );
+  if (!canCreateShared) {
+    // Both flags must be sent, so a schema default never decides who
+    // can reach the credential.
+    const personalOnly =
+      definitionInput.allowPersonal === true &&
+      definitionInput.allowOrganization === false &&
+      !initialGrants?.length;
+    if (!personalOnly)
+      throw new ApiError(
+        403,
+        "Adding organization or shared credentials needs the credential:create permission.",
+      );
+  }
+  return createRuntimeCredentialDefinition({
+    organizationId,
+    userId,
+    definition: definitionInput,
+    initialGrants: canCreateShared ? initialGrants : [],
+  });
+}
+
+/** One credential definition the caller may read, with what uses it. */
+export async function getRuntimeCredential(params: {
+  organizationId: string;
+  userId: string;
+  key: string;
+}) {
+  await CredentialAccess.requireByKey({ ...params, action: "read" });
+  const definition = (
+    await listRuntimeCredentialDefinitions({
+      organizationId: params.organizationId,
+      userId: params.userId,
+    })
+  ).find((item) => item.key === params.key);
+  if (!definition) throw new ApiError(404, "Credential not found");
+  return {
+    definition,
+    usage: await getRuntimeCredentialUsage({
+      organizationId: params.organizationId,
+      key: params.key,
+    }),
+  };
 }

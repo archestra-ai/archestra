@@ -61,6 +61,12 @@ import { assertCanAssignEnvironment } from "@/services/environments/environment"
 import { transferResourceOwnership } from "@/services/resource-ownership";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import {
+  assertSkillEnvironmentsAssignable,
+  authorizeSkillModify,
+  deleteSkill,
+  findSkillOrThrow,
+} from "@/services/skill-access";
+import {
   builtInSkillShippedWrite,
   findBuiltInSkillBySourceRef,
 } from "@/skills/built-in-skills";
@@ -1231,19 +1237,7 @@ const skillRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ params: { id }, organizationId, user }, reply) => {
-      const skill = await findSkillOrThrow(id, organizationId);
-
-      await authorizeSkillModify({
-        skill,
-        userId: user.id,
-        organizationId,
-        action: "delete",
-      });
-
-      const success = await SkillModel.delete(id);
-      if (!success) {
-        throw new ApiError(404, "Skill not found");
-      }
+      await deleteSkill({ id, organizationId, userId: user.id });
       return reply.send({ success: true });
     },
   );
@@ -2195,38 +2189,6 @@ async function assertOnlineSkillCatalogEnabled(
 }
 
 /**
- * Assigning a skill to restricted environments asks for a `use` grant on each
- * environment, the same question the agent and MCP-catalog assignment paths
- * ask. An empty set (skill available in every environment, including the org
- * default) is gated like assigning the default environment. Throws 403/404 if
- * the caller may not assign an environment.
- */
-async function assertSkillEnvironmentsAssignable(params: {
-  userId: string;
-  organizationId: string;
-  environmentIds: string[];
-}): Promise<void> {
-  const { userId, organizationId, environmentIds } = params;
-  if (environmentIds.length === 0) {
-    await assertCanAssignEnvironment({
-      environmentId: null,
-      organizationId,
-      userId,
-      resource: "skill",
-    });
-    return;
-  }
-  for (const environmentId of environmentIds) {
-    await assertCanAssignEnvironment({
-      environmentId,
-      organizationId,
-      userId,
-      resource: "skill",
-    });
-  }
-}
-
-/**
  * The host and token an import reads with. A stored credential carries its
  * own host (self-hosted GitHub and GitLab); otherwise the provider's cloud,
  * with a transient token when one is given.
@@ -2311,14 +2273,6 @@ function assertSyncedSkillContentUnchanged(params: {
       "This skill is synced from GitHub and its content is read-only. Disconnect it from the GitHub source to edit it in the app.",
     );
   }
-}
-
-async function findSkillOrThrow(id: string, organizationId: string) {
-  const skill = await SkillModel.findById(id);
-  if (!skill || skill.organizationId !== organizationId) {
-    throw new ApiError(404, "Skill not found");
-  }
-  return skill;
 }
 
 /**
@@ -2511,68 +2465,6 @@ async function withTeamFkErrorMapped<T>(
       );
     }
     throw error;
-  }
-}
-
-/**
- * Authorize a modify (update/delete/reset) on an existing skill: the caller
- * must be able to see it — else 404, not 403, so scope is not leaked to users
- * who cannot see the skill — and hold the action on it through a grant.
- */
-async function authorizeSkillModify(params: {
-  skill: Skill;
-  userId: string;
-  organizationId: string;
-  action?: "update" | "delete";
-}): Promise<void> {
-  const { skill, userId, organizationId } = params;
-
-  const checker = await getSkillPermissionChecker({ userId, organizationId });
-
-  if (!skill.deletedAt) {
-    // SPDX-SnippetBegin
-    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-    const effective = await ResourcePermissions.getEffective({
-      organizationId,
-      userId,
-      resource: "skill",
-      scope: skill.id,
-    });
-    // SPDX-SnippetEnd
-    if (
-      !effective.grants.some(
-        (grant) =>
-          grant.action === "read" ||
-          grant.action === (params.action ?? "update"),
-      )
-    )
-      throw new ApiError(404, "Skill not found");
-    if (
-      !effective.grants.some(
-        (grant) => grant.action === (params.action ?? "update"),
-      )
-    )
-      throw new ApiError(
-        403,
-        "You do not have permission to modify this skill",
-      );
-  } else {
-    const visible = await SkillTeamModel.userHasSkillAccess({
-      organizationId,
-      userId,
-      skill,
-    });
-    if (
-      !visible &&
-      !checker.allowsScoped?.(skill.id, params.action ?? "update")
-    )
-      throw new ApiError(404, "Skill not found");
-    requireSkillModifyPermission({
-      checker,
-      skillId: skill.id,
-      action: params.action,
-    });
   }
 }
 

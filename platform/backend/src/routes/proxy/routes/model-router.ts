@@ -24,12 +24,12 @@ import {
   LlmProviderApiKeyModel,
   LlmProviderApiKeyModelLinkModel,
   MemberModel,
+  ModelModel,
   ModelPoolModel,
   OAuthAccessTokenModel,
   OAuthClientModel,
   VirtualApiKeyModel,
 } from "@/models";
-import AgentTeamModel from "@/models/agent-team";
 import AutoRouterModel from "@/models/auto-router";
 import { getLlmProxyRequestTelemetry } from "@/observability/llm-proxy-request";
 import {
@@ -45,7 +45,6 @@ import {
 } from "@/services/azure-model-capabilities";
 import { resolveOauthClientProviderMappings } from "@/services/oauth-client-providers";
 import { resolveOauthServiceAccount } from "@/services/oauth-service-account";
-import { ResourcePermissions } from "@/services/resource-permissions";
 import { resolveVirtualKeyProviderMappings } from "@/services/virtual-key-providers";
 import type { GatewayAgent, LLMProvider } from "@/types";
 import {
@@ -104,6 +103,7 @@ import { makeResponsesFromChatAdapterFactory } from "../adapters/openai-response
 import {
   type OpenaiResponsesContext,
   responsesToOpenaiChat,
+  translatedReasoningEffort,
 } from "../adapters/openai-responses-translator";
 import { MODEL_ROUTER_PREFIX, PROXY_BODY_LIMIT } from "../common";
 import {
@@ -112,6 +112,7 @@ import {
   parseImageEditRequest,
 } from "../image-edit-handler";
 import {
+  assertMayUseAgent,
   assertUserNotSoftDeleted,
   resolveAgent,
   validateVirtualApiKeyToken,
@@ -954,9 +955,15 @@ async function routeResponse(request: FastifyRequest, reply: FastifyReply) {
     preserveContentParts:
       resolution.provider === "bedrock" || resolution.provider === "anthropic",
   });
+  const reasoningEffort = await routedTranslatedReasoningEffort({
+    requested: body.reasoning?.effort,
+    resolution,
+    providerApiKeyId: selectedKey.providerApiKeyId,
+  });
   const routedChatBody = {
     ...chatBody,
     model: resolution.modelId,
+    ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
   };
 
   const provider = getOpenAiChatProviderForResolution({
@@ -1060,6 +1067,40 @@ function getModelRouterEmbeddingsProvider(
  * Prefer a provider's native Responses surface whenever one serves the model;
  * other providers keep the chat translation.
  */
+/**
+ * The effort a translated Responses turn carries: `reasoning.effort` when the
+ * routed model's levels — as `/models` lists them for this key — include it.
+ * Only looked up when the client asked for one.
+ */
+async function routedTranslatedReasoningEffort(params: {
+  requested: unknown;
+  resolution: ModelRouterResolution;
+  providerApiKeyId: string;
+}) {
+  const { requested, resolution } = params;
+  if (requested === undefined || requested === null) return undefined;
+  const model = await ModelModel.findByProviderAndModelId(
+    resolution.provider,
+    resolution.modelId,
+  );
+  if (!model) return undefined;
+  const azureEvidence =
+    resolution.provider === "azure"
+      ? await resolveAzureModelCapabilities({
+          providerApiKeyId: params.providerApiKeyId,
+          modelId: resolution.modelId,
+        })
+      : undefined;
+  return translatedReasoningEffort({
+    requested,
+    accepted: ModelModel.toCapabilities({
+      ...model,
+      azureCapabilities:
+        azureEvidence?.status === "known" ? azureEvidence : undefined,
+    }).supportedReasoningEfforts,
+  });
+}
+
 async function getNativeResponsesAdapter({
   resolution,
   providerApiKeyId,
@@ -1364,32 +1405,6 @@ export async function ensureModelRouterAgentAccess(params: {
       "Unified Model API virtual key cannot access this Agent.",
     );
   }
-  // SPDX-SnippetBegin
-  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-  if (
-    params.auth.serviceAccountId &&
-    !(params.agent.agentType === "llm_proxy" && params.agent.isDefault)
-  ) {
-    const userId = serviceAccountUserId(params.auth.serviceAccountId);
-    if (
-      !(await AgentTeamModel.userHasAgentAccess({
-        userId,
-        agentId: params.agent.id,
-        agentAccessContext: params.agent,
-        action: "use",
-        isAgentAdmin: await ResourcePermissions.allows({
-          userId,
-          organizationId: params.agent.organizationId,
-          resource: "agent",
-          scope: "*",
-          action: "update",
-        }),
-      }))
-    )
-      throw new ApiError(403, "Service account cannot access this Agent.");
-  }
-  // SPDX-SnippetEnd
   if (params.auth.authMethod === "oauth_user") {
     const member = await MemberModel.getByUserId(
       params.auth.userId,
@@ -1399,6 +1414,23 @@ export async function ensureModelRouterAgentAccess(params: {
       throw new ApiError(403, "OAuth user cannot access this Agent.");
     }
   }
+  // An OAuth client without a service account, and a key Archestra minted
+  // with no owner, name no one to check.
+  const userId = modelRouterAgentUserId(params.auth);
+  if (userId) await assertMayUseAgent({ agent: params.agent, userId });
+}
+
+/** Whose agent access a Unified Model API credential carries, if anyone's. */
+function modelRouterAgentUserId(auth: ModelRouterAuth): string | undefined {
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  if (auth.serviceAccountId) return serviceAccountUserId(auth.serviceAccountId);
+  // SPDX-SnippetEnd
+  if (auth.authMethod === "oauth_user") return auth.userId;
+  if (auth.authMethod === "virtual_key")
+    return auth.virtualKeyAuthorId ?? undefined;
+  return undefined;
 }
 
 async function getModelRouterAuth(

@@ -146,6 +146,7 @@ const mcpServerTable = softDeletablePgTable(
       .$onUpdate(() => new Date()),
   },
   (table) => [
+    index("mcp_server_secret_id_idx").on(table.secretId),
     index("mcp_server_scope_idx").on(table.scope),
     index("mcp_server_deleted_at_idx").on(table.deletedAt),
   ],

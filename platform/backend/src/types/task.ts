@@ -52,6 +52,7 @@ export const TaskTypeSchema = z.enum([
   "llm_usage_rollup",
   "cost_export",
   "cost_export_run",
+  "log_archive",
   "mcp_tool_description_backfill",
   "tool_search_text_reconcile",
   "interaction_user_activity_rebuild",
@@ -68,6 +69,7 @@ export const TaskTypeSchema = z.enum([
   "model_cost_backfill",
   "jira_chatops_event",
   "jira_chatops_poll",
+  "chatops_message_replay",
 ]);
 export type TaskType = z.infer<typeof TaskTypeSchema>;
 
@@ -123,6 +125,7 @@ export const TASK_LANES = {
     "llm_usage_rollup",
     "cost_export",
     "cost_export_run",
+    "log_archive",
     "mcp_tool_description_backfill",
     "tool_search_text_reconcile",
     "interaction_user_activity_rebuild",
@@ -139,6 +142,7 @@ export const TASK_LANES = {
     "model_cost_backfill",
     "jira_chatops_event",
     "jira_chatops_poll",
+    "chatops_message_replay",
   ],
 } as const satisfies Record<string, TaskType[]>;
 

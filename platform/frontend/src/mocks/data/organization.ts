@@ -188,6 +188,16 @@ export function makeTeamsList(
 
 export const teamsSeed = makeTeamsList();
 
+/** The log archive, as GET /api/organization/log-archive returns it: no blob provider picked, and the last run archived nothing. */
+export const logArchiveSeed: archestraApiTypes.GetLogArchiveResponses["200"] = {
+  blobProviderId: null,
+  afterDays: 35,
+  lastRunAt: "2026-01-01T00:00:00.000Z",
+  lastRunStatus: "success",
+  lastRunError: null,
+  archived: { interactions: 0, mcpToolCalls: 0 },
+};
+
 /** The default Agent Runtime tiers, as GET /api/organization/agent-runtime-tiers returns them. */
 export const agentRuntimeTiersSeed: archestraApiTypes.GetAgentRuntimeTiersResponses["200"] =
   {

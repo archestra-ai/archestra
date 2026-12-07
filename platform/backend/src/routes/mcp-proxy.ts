@@ -7,7 +7,7 @@ import QuickLRU from "quick-lru";
 import { z } from "zod";
 import { hasAnyAgentTypeAdminPermission } from "@/auth";
 import type { TokenAuthContext } from "@/clients/mcp-client";
-import { AgentModel, ToolModel } from "@/models";
+import { AgentModel, AgentTeamModel, ToolModel } from "@/models";
 import { resolveSessionExternalIdpToken } from "@/services/identity-providers/session-token";
 import { type Agent, ApiError, UuidIdSchema } from "@/types";
 import {
@@ -66,6 +66,19 @@ const mcpProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
         agent =
           (await AgentModel.findById(agentId, userId, isAgentAdmin)) ??
           undefined;
+        // Seeing an agent is not enough: running its tools needs `use`, the
+        // same rule the MCP Gateway and chat apply.
+        if (
+          agent &&
+          !(await AgentTeamModel.userHasAgentAccess({
+            userId,
+            agentId,
+            isAgentAdmin,
+            action: "use",
+          }))
+        ) {
+          agent = undefined;
+        }
         if (agent && agent.organizationId === organizationId) {
           agentAccessCache.set(agentCacheKey, agent);
         }

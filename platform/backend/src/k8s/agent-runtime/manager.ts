@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { Readable as NodeReadable } from "node:stream";
-import { followAgentCatalogImage } from "@archestra/shared";
+import { workspaceFollowsImage } from "@archestra/shared";
 import type * as k8s from "@kubernetes/client-node";
 import { PatchStrategy, setHeaderOptions } from "@kubernetes/client-node";
 import type WebSocket from "ws";
@@ -115,12 +115,18 @@ import {
 } from "./network-policy";
 import { resolvePlatformServiceDestination } from "./platform-service";
 import {
+  AGENT_SANDBOX_POD_SUCCEEDED_REASON,
   agentRuntimePodTier,
   classifyAgentRuntimePodFailure,
   describeAgentRuntimePodFailure,
+  describeAgentRuntimePodStop,
 } from "./pod-failure";
 import { agentRuntimeClassDetector } from "./runtime-class";
 import { agentSandboxApi } from "./sandbox-api";
+import {
+  agentSandboxOwnerReference,
+  inheritedSandboxOwnerReferences,
+} from "./sandbox-owner";
 import {
   type AgentRuntimeStartupProgress,
   type AgentRuntimeStartupProgressReporter,
@@ -520,15 +526,17 @@ class AgentRuntimeManager {
     });
     let container = findAgentRuntimeContainer(sandbox);
     // A platform upgrade moves the maintained image tag under a retained
-    // workspace. Its old wrapper may no longer speak to this backend, so the
-    // next turn starts on the current image rather than refusing the workspace.
+    // workspace, and a release of an Agent's own image moves its tag or digest.
+    // The old wrapper may no longer speak to this backend, so the next turn
+    // starts on the current image rather than refusing the workspace.
     if (
       container &&
       container.image !== params.spec.image &&
-      followAgentCatalogImage({
-        image: container.image ?? "",
+      workspaceFollowsImage({
+        saved: container.image ?? "",
+        next: params.spec.image,
         catalogImages: config.agentRuntime.catalogImages,
-      }) === params.spec.image &&
+      }) &&
       Boolean(container.securityContext?.privileged) === params.spec.privileged
     ) {
       sandbox = await this.moveWorkspaceToImage({
@@ -598,16 +606,10 @@ class AgentRuntimeManager {
             labels: {
               [AGENT_RUNTIME_WORKSPACE_LABEL]: params.session.workloadName,
             },
-            ownerReferences: sandbox.metadata.uid
-              ? [
-                  {
-                    apiVersion: sandbox.apiVersion,
-                    kind: sandbox.kind,
-                    name: sandbox.metadata.name ?? params.session.workloadName,
-                    uid: sandbox.metadata.uid,
-                  },
-                ]
-              : undefined,
+            ownerReferences: ownedBySandbox(
+              sandbox,
+              params.session.workloadName,
+            ),
           },
           type: "Opaque",
           stringData: {
@@ -1136,16 +1138,29 @@ class AgentRuntimeManager {
     steerMode: AgentRuntimeSteerMode;
     message: string;
   }): Promise<void> {
-    const podName = await this.findPodName(params.session);
-    if (!podName) {
-      throw new Error("This session has no running pod to steer");
-    }
     // A steer is one message. Newlines are stripped rather than escaped because
     // both delivery paths treat them as submit: send-keys passes them to the
     // pty as Enter, and the FIFO reader takes a line at a time.
     const message = params.message.replace(/[\r\n]+/g, " ").trim();
     if (!message) {
       throw new Error("A steer message cannot be only whitespace");
+    }
+    // A resumed run's pod exists before it can take a message: scheduling, the
+    // image pull and its init container can take tens of seconds. Wait for it
+    // the way attach does, rather than refusing a steer sent in that window.
+    // Only a run with no pod at all has nothing to steer.
+    if (!(await this.findPod(params.session))) {
+      throw new Error("This session has no running pod to steer");
+    }
+    const podName = await this.waitForRunningPod({
+      session: params.session,
+      timeoutMessage: "Timed out waiting for the Agent pod to accept a message",
+    });
+    if (!podName) {
+      throw new Error("This session has no running pod to steer");
+    }
+    if (params.steerMode === "tmux_keys") {
+      await this.waitForTmuxSession({ session: params.session, podName });
     }
 
     const command =
@@ -1492,9 +1507,18 @@ class AgentRuntimeManager {
           params.session.runtimeScope,
           condition,
         );
+        // A pod that exited 0 under a turn with no result was stopped from
+        // outside (node shutdown, Spot preemption), not finished.
+        const stopped =
+          !podFailure &&
+          !expired &&
+          finished?.reason === AGENT_SANDBOX_POD_SUCCEEDED_REASON
+            ? describeAgentRuntimePodStop(pod, params.session.runtimeScope)
+            : null;
         if (finished || expired || podFailure) {
           const reason =
             podFailure ??
+            stopped?.reason ??
             condition?.message ??
             condition?.reason ??
             "The Agent Runtime run exited without completing";
@@ -1513,7 +1537,7 @@ class AgentRuntimeManager {
               ? classifyAgentRuntimePodFailure(pod)
               : expired
                 ? "run.deadline_exceeded"
-                : "pod.failed",
+                : (stopped?.code ?? "pod.failed"),
           );
           if (killed && running) {
             return {
@@ -1889,7 +1913,7 @@ class AgentRuntimeManager {
       taskId,
       frozenName: params.spec.frozenName,
       namespace: params.spec.runtimeScope,
-      ownerReferences: params.sandbox.metadata.ownerReferences,
+      ownerReferences: inheritedSandboxOwnerReferences(params.sandbox),
     };
     const clusterDnsIps = await clusterDnsResolver.getClusterDnsIps(
       clients.coreApi,
@@ -2367,6 +2391,14 @@ interface RunningContainer {
  * kubelet: no running container). Denied access, throttling and an
  * unreachable API server are not.
  */
+function ownedBySandbox(
+  sandbox: AgentSandbox,
+  fallbackName: string,
+): k8s.V1OwnerReference[] | undefined {
+  const owner = agentSandboxOwnerReference(sandbox, fallbackName);
+  return owner ? [owner] : undefined;
+}
+
 function mayMeanContainerExit(error: unknown): boolean {
   if (error instanceof AgentRuntimeCommandFailedError) return true;
   return (

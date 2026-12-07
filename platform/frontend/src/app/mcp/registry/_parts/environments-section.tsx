@@ -66,7 +66,6 @@ import {
   type EnvironmentWithAssignedCount,
   useBulkDeleteEnvironments,
   useCreateEnvironment,
-  useDeleteEnvironment,
   useEnvironments,
   useK8sCapabilities,
   useUpdateEnvironment,
@@ -78,6 +77,7 @@ import {
   useOrganization,
   useUpdateDefaultEnvironment,
 } from "@/lib/organization.query";
+import { DeleteEnvironmentDialog } from "./delete-environment-dialog";
 import {
   clearEnvironmentDialogParams,
   ENVIRONMENT_CREATE_PARAM,
@@ -105,6 +105,9 @@ const NETWORK_ENFORCEMENT_DOCS_URL = getDocsUrl(
 );
 
 type NetworkPolicy = NonNullable<EnvironmentWithAssignedCount["networkPolicy"]>;
+
+const BUILT_IN_ENVIRONMENT_REASON =
+  "This environment runs the built-in SRE agent and cannot be deleted";
 type EgressMode = NetworkPolicy["egressMode"];
 type EgressModeFilter = EgressMode | "all";
 type DomainPreset = NetworkPolicy["domainPreset"];
@@ -121,7 +124,13 @@ type EnvironmentTableRow =
     }
   | (EnvironmentWithAssignedCount & { kind: "environment" });
 
-export function EnvironmentsSection({ canEdit }: { canEdit: boolean }) {
+export function EnvironmentsSection({
+  canEdit,
+  canDelete,
+}: {
+  canEdit: boolean;
+  canDelete: boolean;
+}) {
   const { data: environmentList, isFetching: isLoading } = useEnvironments();
   const environments = useMemo(
     () => environmentList?.environments ?? [],
@@ -283,9 +292,12 @@ export function EnvironmentsSection({ canEdit }: { canEdit: boolean }) {
     rows: filteredRows,
     getId: (row) => row.id,
     // The Default row is synthetic — it stands for "no environment" — and the
-    // delete route refuses one that still has catalog items assigned.
+    // delete route refuses a built-in environment and one that still has
+    // catalog items assigned.
     canSelect: (row) =>
-      row.kind === "environment" && row.assignedCatalogCount === 0,
+      row.kind === "environment" &&
+      !row.builtIn &&
+      row.assignedCatalogCount === 0,
     filterSignature: `environments:${normalizedSearch}:${egressModeFilter}:${labelsFilter}`,
     matchDescription: "can be deleted",
   });
@@ -300,11 +312,15 @@ export function EnvironmentsSection({ canEdit }: { canEdit: boolean }) {
         // has catalog items assigned. Offering those would build a selection
         // guaranteed to come back as failures.
         canSelect: (row) =>
-          row.kind === "environment" && row.assignedCatalogCount === 0,
+          row.kind === "environment" &&
+          !row.builtIn &&
+          row.assignedCatalogCount === 0,
         disabledReason: (row) =>
           row.kind === "default"
             ? "The default environment cannot be deleted"
-            : "Remove assigned MCP servers before deleting",
+            : row.builtIn
+              ? BUILT_IN_ENVIRONMENT_REASON
+              : "Remove assigned MCP servers before deleting",
       }),
       {
         accessorKey: "name",
@@ -357,11 +373,10 @@ export function EnvironmentsSection({ canEdit }: { canEdit: boolean }) {
                         icon: <Trash2 className="h-4 w-4" />,
                         label: `Delete ${item.name}`,
                         variant: "destructive" as const,
-                        disabled: !canEdit || item.assignedCatalogCount > 0,
-                        disabledTooltip:
-                          item.assignedCatalogCount > 0
-                            ? "Reassign or remove the catalog items in this environment before deleting it."
-                            : undefined,
+                        disabled: !canDelete || item.builtIn,
+                        disabledTooltip: item.builtIn
+                          ? BUILT_IN_ENVIRONMENT_REASON
+                          : undefined,
                         onClick: () => setDeleteTarget(item),
                       },
                     ]
@@ -372,7 +387,7 @@ export function EnvironmentsSection({ canEdit }: { canEdit: boolean }) {
         },
       },
     ],
-    [canEdit, openEditor],
+    [canEdit, canDelete, openEditor],
   );
 
   return (
@@ -509,10 +524,13 @@ export function EnvironmentsSection({ canEdit }: { canEdit: boolean }) {
         capabilities={capabilities}
       />
 
-      <DeleteEnvironmentDialog
-        target={deleteTarget}
-        onClose={() => setDeleteTarget(null)}
-      />
+      {deleteTarget && (
+        <DeleteEnvironmentDialog
+          key={deleteTarget.id}
+          target={deleteTarget}
+          onClose={() => setDeleteTarget(null)}
+        />
+      )}
 
       <EnvironmentResourceDefaultsDialog
         open={resourceDefaultsOpen}
@@ -1180,41 +1198,6 @@ function formatPolicySummary(policy: NetworkPolicy) {
     parts.push(`${policy.allowedCidrs.length} CIDR rules`);
   }
   return parts.length > 0 ? parts.join(", ") : "No egress rules";
-}
-
-function DeleteEnvironmentDialog({
-  target,
-  onClose,
-}: {
-  target: EnvironmentWithAssignedCount | null;
-  onClose: () => void;
-}) {
-  const deleteMutation = useDeleteEnvironment();
-
-  if (!target) return null;
-
-  return (
-    <DeleteConfirmDialog
-      open
-      onOpenChange={(open) => !open && onClose()}
-      title={`Delete ${target.name}?`}
-      description={
-        <div className="space-y-2 text-sm">
-          <p>
-            This removes the <span className="font-medium">{target.name}</span>{" "}
-            environment. This cannot be undone.
-          </p>
-        </div>
-      }
-      isPending={deleteMutation.isPending}
-      pendingLabel="Deleting…"
-      onConfirm={() =>
-        deleteMutation.mutate(target.id, {
-          onSuccess: () => onClose(),
-        })
-      }
-    />
-  );
 }
 
 // The sidebar warning links here. The probe that runs after each Helm install

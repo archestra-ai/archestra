@@ -41,6 +41,12 @@ interface ResolvedLlmSelection {
    * DISCARDS the rotated token, permanently burning the stored credential.
    */
   chatApiKeyId?: string;
+  /**
+   * The model pool the call runs on, when it inherited a pool's member (see
+   * `InheritedLlmSelection.modelPoolId`). Forward it as createLLMModel's
+   * `modelPoolId` so the proxy fails over across the pool's members.
+   */
+  modelPoolId?: string;
 }
 
 /**
@@ -443,6 +449,11 @@ interface InheritedLlmSelection {
    * per-user access check is intentionally skipped.
    */
   agentLlmApiKeyId?: string | null;
+  /**
+   * The model pool the served work runs on, `modelId` being one of its
+   * members. Kept on the selection only when it is the one inherited.
+   */
+  modelPoolId?: string | null;
 }
 
 /**
@@ -573,7 +584,7 @@ export async function resolveAgentLlmOrDefault(params: {
   if (params.inheritFrom?.modelId) {
     const model = await ModelModel.findById(params.inheritFrom.modelId);
     if (model) {
-      return withResolvedKey(
+      const selection = await withResolvedKey(
         {
           provider: model.provider,
           apiKey: undefined,
@@ -583,6 +594,9 @@ export async function resolveAgentLlmOrDefault(params: {
         params.inheritFrom.agentLlmApiKeyId ?? null,
         params,
       );
+      return params.inheritFrom.modelPoolId
+        ? { ...selection, modelPoolId: params.inheritFrom.modelPoolId }
+        : selection;
     }
   }
 

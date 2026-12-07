@@ -5,7 +5,7 @@ description: Use when writing or updating an Archestra upgrade guide (docs/pages
 
 # Archestra Upgrade Guide
 
-Every new stable line `X.Y` ships one page: `docs/pages/admin/upgrade-vA-B-to-vX-Y.md`, where `A.B` is the previous stable line. It must be on `release/X.Y` before `X.Y.0` publishes; the `Release Freeze Check` on the release PR fails without it. The v1.3 → v1.4 page (`docs/pages/admin/upgrade-v1-3-to-v1-4.md` on `release/1.4`) is the model.
+Every new stable line `X.Y` ships one page: `docs/pages/admin/upgrade-vA-B-to-vX-Y.md`, where `A.B` is the previous stable line. It must be on `release/X.Y` before `X.Y.0` publishes; the `Release Freeze Check` on the release PR fails without it. The v1.4 → v1.5 page (`docs/pages/admin/upgrade-v1-4-to-v1-5.md`) is the model: copy its shape, length, and tone. It covers about 25 changes in under 1,200 words, commands included, because each change is one line.
 
 Read `archestra-docs-writer` before writing. This skill adds what is specific to upgrade guides.
 
@@ -67,19 +67,23 @@ Settle disagreements in the code yourself. Reviewers are often confidently wrong
 
 Keep these sections, in this order:
 
-1. **Intro**, two or three sentences: the downtime, what is deleted for good, and that the backup is the only way back.
-2. **What Changes for Your Deployment:** grouped lists under `###` headings: **Deleted in vX.Y** (record before, recreate after), **Clients That Stop Working**, and **Behavior Changes**. Each item opens with a short bold label, then the change and the action. Most damaging first.
+1. **Intro**, one or two sentences: whether the upgrade needs a stop and why, and that the backup is the only way back. State the downtime plainly; do not dramatize it.
+2. **What Changes for Your Deployment:** one line telling the reader to skip features they do not use, then grouped lists under `###` headings such as **Removed**, **Renamed**, and **Behavior**. Most damaging first.
 3. **Before You Upgrade:** numbered steps while the old version still runs.
-4. **Upgrade With Helm** and **Upgrade With Docker:** numbered, copyable commands, including the stop, the backup, the upgrade, the start, and how to tell it worked.
-5. **After You Upgrade:** what to rebuild.
+4. **Upgrade With Helm** and **Upgrade With Docker:** numbered, copyable commands: the stop, the backup, the upgrade, the start.
+5. **After You Upgrade:** a few short steps, each naming the settings page.
 6. **Helm Values** and **Environment Variables:** lists of only the keys that need a change: `` `key`: what to do ``.
 7. **Roll Back:** stop the new version first, restore the backup, then the old release.
 
 Rules:
 
+- **Short beats complete-looking.** The first draft is always too long; cut it in half before review. An admin skims this page during a maintenance window.
+- One item, one or two sentences: a bold label, what changed, what to do. Old and new values in parentheses (`v1.4: 72 hours`), not prose. The reason for a change gets one clause at most, and only when the reader would otherwise push back (for example, why a permission was withdrawn).
+- Say each thing once. A variable listed under **Environment Variables** is not explained again in **Behavior**; link between sections instead.
+- Scope each item to who it affects (an enterprise-only feature, a non-default Helm value) instead of warning everyone in the intro.
+- Commands only where the reader copies them. Do not narrate what a command does when its step already says it.
 - Pin versions with `# x-release-please-version` on the line, and add the page to `extra-files` in `.github/release-please/release-please-config.json` on `release/X.Y`, so patches keep the version current.
 - Link every environment variable, permission, API route, and MCP tool as `archestra-docs-writer` requires.
-- Link from **Release Channels And Upgrades** in `docs/pages/admin/deployment.md`.
 - No tables of prose. A two-column table with sentences in each cell renders as a cramped wall; use a list. Tables are only for short, same-shaped values.
 - No history, no internals, no "we", no hedging, no praise.
 

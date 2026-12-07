@@ -63,3 +63,11 @@ export const ExternalConsultSchema = createSelectSchema(
   },
 );
 export type ExternalConsultExport = z.infer<typeof ExternalConsultSchema>;
+
+/** An external that consults asked, as the log's source filter lists it. */
+export const ExternalConsultSourceSchema = ExternalConsultSchema.pick({
+  externalName: true,
+  role: true,
+  backend: true,
+});
+export type ExternalConsultSource = z.infer<typeof ExternalConsultSourceSchema>;

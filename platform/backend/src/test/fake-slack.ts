@@ -16,6 +16,8 @@ export class FakeSlack {
     filenames: string[];
   }[] = [];
   readonly users = new Map<string, string>();
+  /** Slack member ids by email, for `users.lookupByEmail`. */
+  readonly userIdsByEmail = new Map<string, string>();
   readonly workspaceUrl = "https://acme.slack.com/";
   /**
    * How many posts that show an uploaded image Slack rejects first, as it
@@ -155,6 +157,11 @@ export class FakeSlack {
         const name = this.users.get(id);
         if (!name) return { ok: false, error: "user_not_found" };
         return { user: { id, real_name: name, profile: { display_name: "" } } };
+      }),
+      this.method("users.lookupByEmail", (params) => {
+        const id = this.userIdsByEmail.get(params.get("email") ?? "");
+        if (!id) return { ok: false, error: "users_not_found" };
+        return { user: { id } };
       }),
       this.method("files.getUploadURLExternal", (params) => {
         const id = `F${this.pendingFiles.size + this.uploads.length + 1}`;

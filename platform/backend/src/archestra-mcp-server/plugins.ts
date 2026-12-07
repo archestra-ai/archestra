@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import {
   GIT_PROVIDER_LABELS,
   ResourcePermissionGrantSchema,
@@ -10,12 +9,14 @@ import {
   TOOL_UPDATE_PLUGIN_SHORT_NAME,
 } from "@archestra/shared";
 import { z } from "zod";
-import { userHasPermission } from "@/auth";
-import { getPluginPermissionChecker } from "@/auth/plugin-permissions";
-import { PluginModel, PluginTeamModel } from "@/models";
-import ResourcePermissionSubjectModel from "@/models/resource-permission-subject";
-import { findPluginNameProblem } from "@/plugins/plugin-name";
-import { ResourcePermissions } from "@/services/resource-permissions";
+import {
+  createPlugin,
+  deletePlugin,
+  getPlugin,
+  listPlugins,
+  requirePluginAction,
+  updatePlugin,
+} from "@/services/plugin";
 import {
   ApiError,
   ClientTypeSchema,
@@ -41,6 +42,7 @@ import {
   resourceSharedWithToolArg,
   toolAccessSelection,
 } from "./resource-access-tool-arg";
+import { callService, NO_CALLER_MESSAGE, toolCaller } from "./service-call";
 import {
   type AppliedEditSpan,
   applyStrReplaceEdits,
@@ -48,7 +50,6 @@ import {
   formatSkippedEditsNote,
   type SkippedEdit,
 } from "./str-replace-edits";
-import type { ArchestraContext } from "./types";
 
 /**
  * Plugin management chat tools, mirroring the skill management tools.
@@ -247,45 +248,32 @@ const registry = defineArchestraTools([
       "Call get_plugin with a plugin id to read its files.",
     schema: ListPluginsSchema,
     async handler({ args, context }) {
-      const ctx = requireUserContext(context);
-      if (!ctx) {
-        return errorResult("This tool requires an authenticated user session.");
-      }
-
-      const checker = await getPluginPermissionChecker(ctx);
-      const accessiblePluginIds = checker.canReadAll
-        ? undefined
-        : await PluginTeamModel.getUserAccessiblePluginIds({
-            organizationId: ctx.organizationId,
-            userId: ctx.userId,
-          });
-      const plugins = await PluginModel.findByOrganization({
-        organizationId: ctx.organizationId,
-        accessiblePluginIds,
-        access: await ResourcePermissionSubjectModel.resolveAccessFilter({
-          userId: ctx.userId,
-          organizationId: ctx.organizationId,
-          ...toolAccessSelection(args),
-        }),
+      const ctx = toolCaller(context);
+      if (!ctx) return errorResult(NO_CALLER_MESSAGE);
+      return callService("listing plugins", async () => {
+        const plugins = await listPlugins({
+          ...ctx,
+          access: toolAccessSelection(args),
+        });
+        if (plugins.length === 0) {
+          return successResult(
+            "No plugins are available to you in this organization. Plugins can " +
+              "be added under Studio → Skills & Plugins.",
+          );
+        }
+        const lines = plugins.map((plugin) => {
+          const source =
+            plugin.sourceKind === "github"
+              ? `${plugin.sourceProvider ?? "github"} ${plugin.sourceRepo ?? ""}`.trim()
+              : "manual";
+          return (
+            `- "${plugin.displayName}" (id: ${plugin.id}) — ` +
+            `${plugin.clientType}, ${plugin.supportedPlatforms.join("/")}, ` +
+            `${plugin.scope}, ${plugin.fileCount} file(s), ${source}`
+          );
+        });
+        return successResult(lines.join("\n"));
       });
-      if (plugins.length === 0) {
-        return successResult(
-          "No plugins are available to you in this organization. Plugins can " +
-            "be added under Studio → Skills & Plugins.",
-        );
-      }
-      const lines = plugins.map((plugin) => {
-        const source =
-          plugin.sourceKind === "github"
-            ? `${plugin.sourceProvider ?? "github"} ${plugin.sourceRepo ?? ""}`.trim()
-            : "manual";
-        return (
-          `- "${plugin.displayName}" (id: ${plugin.id}) — ` +
-          `${plugin.clientType}, ${plugin.supportedPlatforms.join("/")}, ` +
-          `${plugin.scope}, ${plugin.fileCount} file(s), ${source}`
-        );
-      });
-      return successResult(lines.join("\n"));
     },
   }),
   defineArchestraTool({
@@ -298,23 +286,16 @@ const registry = defineArchestraTools([
       "edit_plugin's conflict check.",
     schema: GetPluginSchema,
     async handler({ args, context }) {
-      const ctx = requireUserContext(context);
-      if (!ctx) {
-        return errorResult("This tool requires an authenticated user session.");
-      }
-      const permissionError = await pluginActionError(ctx, args.id, "read");
-      if (permissionError) return permissionError;
-
-      const plugin = await PluginModel.findById({
-        id: args.id,
-        organizationId: ctx.organizationId,
-      });
-      if (!plugin) return unknownPluginError(args.id);
-      return structuredSuccessResult({
-        ...plugin,
-        teams: plugin.teams,
-        users: plugin.users,
-        files: plugin.files,
+      const ctx = toolCaller(context);
+      if (!ctx) return errorResult(NO_CALLER_MESSAGE);
+      return callService("reading the plugin", async () => {
+        const plugin = await getPlugin({ ...ctx, id: args.id });
+        return structuredSuccessResult({
+          ...plugin,
+          teams: plugin.teams,
+          users: plugin.users,
+          files: plugin.files,
+        });
       });
     },
   }),
@@ -328,71 +309,25 @@ const registry = defineArchestraTools([
       "has access unless initialGrants share it further.",
     schema: CreatePluginToolSchema,
     async handler({ args, context }) {
-      const ctx = requireUserContext(context);
-      if (!ctx) {
-        return errorResult("This tool requires an authenticated user session.");
-      }
-      if (
-        !(await userHasPermission(
-          ctx.userId,
-          ctx.organizationId,
-          "plugin",
-          "create",
-        ))
-      )
-        return errorResult("This tool requires plugin:create permission.");
-
-      const nameProblem = await findPluginNameProblem({
-        organizationId: ctx.organizationId,
-        clientType: args.clientType,
-        displayName: args.displayName,
-        creatorUserId: ctx.userId,
-      });
-      if (nameProblem) return errorResult(nameProblem);
-
-      if (args.initialGrants?.length) {
-        // SPDX-SnippetBegin
-        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-        await ResourcePermissions.validateInitialGrants({
-          organizationId: ctx.organizationId,
-          userId: ctx.userId,
-          resource: "plugin",
-          grants: args.initialGrants,
-          target: {
-            id: randomUUID(),
-            name: args.displayName,
-            authorId: ctx.userId,
+      const ctx = toolCaller(context);
+      if (!ctx) return errorResult(NO_CALLER_MESSAGE);
+      return callService("creating the plugin", async () => {
+        const plugin = await createPlugin({
+          ...ctx,
+          body: {
+            displayName: args.displayName,
+            description: args.description,
+            clientType: args.clientType,
+            supportedPlatforms: args.supportedPlatforms,
+            files: args.files,
+            initialGrants: args.initialGrants,
           },
         });
-        // SPDX-SnippetEnd
-      }
-
-      const plugin = await PluginModel.create({
-        organizationId: ctx.organizationId,
-        userId: ctx.userId,
-        input: {
-          displayName: args.displayName,
-          description: args.description,
-          clientType: args.clientType,
-          supportedPlatforms: args.supportedPlatforms,
-          files: args.files,
-        },
-        // SPDX-SnippetBegin
-        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-        initialPermissionGrants: args.initialGrants ?? [],
-        // SPDX-SnippetEnd
-      });
-      if (!plugin) {
-        return errorResult(
-          `A plugin named "${args.displayName}" already exists.`,
+        return structuredSuccessResult(
+          { id: plugin.id, displayName: plugin.displayName },
+          `Created plugin "${plugin.displayName}" (id: ${plugin.id}) with ${plugin.files.length} file(s).`,
         );
-      }
-      return structuredSuccessResult(
-        { id: plugin.id, displayName: plugin.displayName },
-        `Created plugin "${plugin.displayName}" (id: ${plugin.id}) with ${plugin.files.length} file(s).`,
-      );
+      });
     },
   }),
   defineArchestraTool({
@@ -407,67 +342,15 @@ const registry = defineArchestraTools([
       "the source review flow in the Plugins UI.",
     schema: UpdatePluginToolSchema,
     async handler({ args, context }) {
-      const ctx = requireUserContext(context);
-      if (!ctx) {
-        return errorResult("This tool requires an authenticated user session.");
-      }
-      const permissionError = await pluginActionError(ctx, args.id, "update");
-      if (permissionError) return permissionError;
-
-      const existing = await PluginModel.findById({
-        id: args.id,
-        organizationId: ctx.organizationId,
-      });
-      if (!existing) return unknownPluginError(args.id);
-      const githubFilesError = checkManualFilesUpdate(existing, args.files);
-      if (githubFilesError) return errorResult(githubFilesError);
-      const clientChanged =
-        args.clientType !== undefined &&
-        args.clientType !== existing.clientType;
-      if (clientChanged && existing.sourceKind === "github") {
-        return errorResult(
-          "A Git plugin's client is the one its repository was imported for. Import the repository again for another client.",
+      const ctx = toolCaller(context);
+      if (!ctx) return errorResult(NO_CALLER_MESSAGE);
+      return callService("updating the plugin", async () => {
+        const { id, ...body } = args;
+        const plugin = await updatePlugin({ ...ctx, id, body });
+        return successResult(
+          `Updated plugin "${plugin.displayName}" (id: ${plugin.id}).`,
         );
-      }
-      // As on PUT /api/plugins/:id: a rename or a move to another client.
-      const displayName = args.displayName ?? existing.displayName;
-      if (
-        existing.sourceKind !== "github" &&
-        (clientChanged ||
-          displayName.toLowerCase() !== existing.displayName.toLowerCase())
-      ) {
-        const nameProblem = await findPluginNameProblem({
-          organizationId: ctx.organizationId,
-          clientType: args.clientType ?? existing.clientType,
-          displayName,
-          existing,
-        });
-        if (nameProblem) return errorResult(nameProblem);
-      }
-
-      const { id, baseContentHash, ...input } = args;
-      const plugin = await PluginModel.update({
-        id,
-        organizationId: ctx.organizationId,
-        userId: ctx.userId,
-        input,
-        expectedContentHash: args.files ? baseContentHash : undefined,
       });
-      if (!plugin) {
-        const stillThere = await PluginModel.findById({
-          id: args.id,
-          organizationId: ctx.organizationId,
-        });
-        if (!stillThere) return unknownPluginError(args.id);
-        return errorResult(
-          `Plugin "${existing.displayName}" changed since you read it ` +
-            "(contentHash no longer matches baseContentHash). Read it again " +
-            "with get_plugin and retry the replacement.",
-        );
-      }
-      return successResult(
-        `Updated plugin "${plugin.displayName}" (id: ${plugin.id}).`,
-      );
     },
   }),
   defineArchestraTool({
@@ -482,110 +365,101 @@ const registry = defineArchestraTools([
       "you read it. Manual plugins only — GitHub-sourced files are read-only.",
     schema: EditPluginSchema,
     async handler({ args, context }) {
-      const ctx = requireUserContext(context);
-      if (!ctx) {
-        return errorResult("This tool requires an authenticated user session.");
-      }
-      const permissionError = await pluginActionError(ctx, args.id, "update");
-      if (permissionError) return permissionError;
-
-      const plugin = await PluginModel.findById({
-        id: args.id,
-        organizationId: ctx.organizationId,
-      });
-      if (!plugin) return unknownPluginError(args.id);
-      if (plugin.sourceKind === "github") {
-        return errorResult(githubReadOnlyMessage(plugin));
-      }
-
-      const file = plugin.files.find(
-        (candidate) => candidate.path === args.path,
-      );
-      if (!file) {
-        const paths = plugin.files.map((candidate) => candidate.path);
-        return errorResult(
-          `Plugin "${plugin.displayName}" has no file at "${args.path}". ` +
-            `Available files: ${paths.join(", ")}.`,
-        );
-      }
-      if (file.encoding !== "utf8") {
-        return errorResult(
-          `Plugin "${plugin.displayName}" file "${args.path}" is a binary ` +
-            "file and cannot be edited as text.",
-        );
-      }
-
-      let newContent: string;
-      let editSpans: AppliedEditSpan[] = [];
-      let skippedEdits: SkippedEdit[] = [];
-      try {
-        if (args.replacementContent !== undefined) {
-          newContent = args.replacementContent;
-        } else {
-          const applied = applyStrReplaceEdits(file.content, args.edits ?? [], {
-            sourceNoun: args.path,
-            rereadHint: "Reload the plugin with get_plugin.",
-          });
-          newContent = applied.content;
-          editSpans = applied.spans;
-          skippedEdits = applied.skipped;
-        }
-      } catch (error) {
-        if (error instanceof ApiError) return errorResult(error.message);
-        throw error;
-      }
-
-      const files: PluginFileInput[] = plugin.files.map((candidate) => ({
-        path: candidate.path,
-        content: candidate.path === args.path ? newContent : candidate.content,
-        encoding: candidate.encoding,
-        mode: candidate.mode,
-      }));
-      const validatedFiles = PluginFileSetSchema.safeParse({ files });
-      if (!validatedFiles.success) {
-        return errorResult(
-          validatedFiles.error.issues[0]?.message ?? "Invalid file set",
-        );
-      }
-      const updated = await PluginModel.update({
-        id: plugin.id,
-        organizationId: ctx.organizationId,
-        userId: ctx.userId,
-        input: { files },
-        expectedContentHash: args.baseContentHash,
-      });
-      if (!updated) {
-        const stillThere = await PluginModel.findById({
-          id: args.id,
-          organizationId: ctx.organizationId,
+      const ctx = toolCaller(context);
+      if (!ctx) return errorResult(NO_CALLER_MESSAGE);
+      return callService("editing the plugin", async () => {
+        await requirePluginAction({
+          ...ctx,
+          pluginId: args.id,
+          action: "update",
         });
-        if (!stillThere) return unknownPluginError(args.id);
-        return errorResult(
-          `Plugin "${plugin.displayName}" changed since you read it ` +
-            `(contentHash no longer matches baseContentHash). Read it again ` +
-            "with get_plugin and retry the edit.",
-        );
-      }
+        const plugin = await getPlugin({ ...ctx, id: args.id });
+        if (plugin.sourceKind === "github") {
+          return errorResult(githubReadOnlyMessage(plugin));
+        }
 
-      const appliedEditCount =
-        args.edits !== undefined ? args.edits.length - skippedEdits.length : 0;
-      const editLabel =
-        args.replacementContent !== undefined
-          ? "a full replacement"
-          : `${appliedEditCount} edit${appliedEditCount === 1 ? "" : "s"}`;
-      const byteIdentical = updated.contentHash === args.baseContentHash;
-      const summary =
-        args.edits !== undefined && appliedEditCount === 0
-          ? `No edits were applied to plugin "${updated.displayName}" — every edit was skipped; its files are unchanged.`
-          : byteIdentical
-            ? `Applied ${editLabel} to file "${args.path}" of plugin "${updated.displayName}", but the result is byte-identical to the current content; nothing changed.`
-            : `Applied ${editLabel} to file "${args.path}" of plugin "${updated.displayName}".`;
-      const skippedNote = formatSkippedEditsNote(skippedEdits);
-      const excerptsNote =
-        args.edits !== undefined && !byteIdentical
-          ? buildAppliedEditExcerpts(newContent, editSpans)
-          : "";
-      return successResult(`${summary}${skippedNote}${excerptsNote}`);
+        const file = plugin.files.find(
+          (candidate) => candidate.path === args.path,
+        );
+        if (!file) {
+          const paths = plugin.files.map((candidate) => candidate.path);
+          return errorResult(
+            `Plugin "${plugin.displayName}" has no file at "${args.path}". ` +
+              `Available files: ${paths.join(", ")}.`,
+          );
+        }
+        if (file.encoding !== "utf8") {
+          return errorResult(
+            `Plugin "${plugin.displayName}" file "${args.path}" is a binary ` +
+              "file and cannot be edited as text.",
+          );
+        }
+
+        let newContent: string;
+        let editSpans: AppliedEditSpan[] = [];
+        let skippedEdits: SkippedEdit[] = [];
+        try {
+          if (args.replacementContent !== undefined) {
+            newContent = args.replacementContent;
+          } else {
+            const applied = applyStrReplaceEdits(
+              file.content,
+              args.edits ?? [],
+              {
+                sourceNoun: args.path,
+                rereadHint: "Reload the plugin with get_plugin.",
+              },
+            );
+            newContent = applied.content;
+            editSpans = applied.spans;
+            skippedEdits = applied.skipped;
+          }
+        } catch (error) {
+          if (error instanceof ApiError) return errorResult(error.message);
+          throw error;
+        }
+
+        const files: PluginFileInput[] = plugin.files.map((candidate) => ({
+          path: candidate.path,
+          content:
+            candidate.path === args.path ? newContent : candidate.content,
+          encoding: candidate.encoding,
+          mode: candidate.mode,
+        }));
+        const validatedFiles = PluginFileSetSchema.safeParse({ files });
+        if (!validatedFiles.success) {
+          return errorResult(
+            validatedFiles.error.issues[0]?.message ?? "Invalid file set",
+          );
+        }
+        const updated = await updatePlugin({
+          ...ctx,
+          id: plugin.id,
+          body: { files, baseContentHash: args.baseContentHash },
+        });
+
+        const appliedEditCount =
+          args.edits !== undefined
+            ? args.edits.length - skippedEdits.length
+            : 0;
+        const editLabel =
+          args.replacementContent !== undefined
+            ? "a full replacement"
+            : `${appliedEditCount} edit${appliedEditCount === 1 ? "" : "s"}`;
+        const byteIdentical = updated.contentHash === args.baseContentHash;
+        const summary =
+          args.edits !== undefined && appliedEditCount === 0
+            ? `No edits were applied to plugin "${updated.displayName}" — every edit was skipped; its files are unchanged.`
+            : byteIdentical
+              ? `Applied ${editLabel} to file "${args.path}" of plugin "${updated.displayName}", but the result is byte-identical to the current content; nothing changed.`
+              : `Applied ${editLabel} to file "${args.path}" of plugin "${updated.displayName}".`;
+        const skippedNote = formatSkippedEditsNote(skippedEdits);
+        const excerptsNote =
+          args.edits !== undefined && !byteIdentical
+            ? buildAppliedEditExcerpts(newContent, editSpans)
+            : "";
+        return successResult(`${summary}${skippedNote}${excerptsNote}`);
+      });
     },
   }),
   defineArchestraTool({
@@ -597,28 +471,16 @@ const registry = defineArchestraTools([
       "on developer machines are not removed.",
     schema: DeletePluginSchema,
     async handler({ args, context }) {
-      const ctx = requireUserContext(context);
-      if (!ctx) {
-        return errorResult("This tool requires an authenticated user session.");
-      }
-      const permissionError = await pluginActionError(ctx, args.id, "delete");
-      if (permissionError) return permissionError;
-
-      const existing = await PluginModel.findById({
-        id: args.id,
-        organizationId: ctx.organizationId,
+      const ctx = toolCaller(context);
+      if (!ctx) return errorResult(NO_CALLER_MESSAGE);
+      return callService("deleting the plugin", async () => {
+        const existing = await deletePlugin({ ...ctx, id: args.id });
+        return successResult(
+          `Deleted plugin "${existing.displayName}" (id: ${existing.id}). It ` +
+            "no longer appears in the catalog or future setup commands; " +
+            "installed copies on developer machines are unaffected.",
+        );
       });
-      if (!existing) return unknownPluginError(args.id);
-      const plugin = await PluginModel.delete({
-        id: args.id,
-        organizationId: ctx.organizationId,
-      });
-      if (!plugin) return unknownPluginError(args.id);
-      return successResult(
-        `Deleted plugin "${existing.displayName}" (id: ${existing.id}). It ` +
-          "no longer appears in the catalog or future setup commands; " +
-          "installed copies on developer machines are unaffected.",
-      );
     },
   }),
 ] as const);
@@ -627,39 +489,6 @@ export const toolEntries = registry.toolEntries;
 export const tools = registry.tools;
 
 // ===== Internal helpers =====
-
-interface UserContext {
-  organizationId: string;
-  userId: string;
-}
-
-/** Every plugin tool needs both an org and a user to authorize against. */
-function requireUserContext(context: ArchestraContext): UserContext | null {
-  if (!context.organizationId || !context.userId) return null;
-  return { organizationId: context.organizationId, userId: context.userId };
-}
-
-/**
- * The action on this one plugin, through its grants. A caller who cannot read
- * the plugin is told it does not exist, as the REST routes answer 404.
- */
-async function pluginActionError(
-  ctx: UserContext,
-  pluginId: string,
-  action: "read" | "update" | "delete",
-) {
-  const checker = await getPluginPermissionChecker(ctx);
-  if (checker.allowsScoped(pluginId, action)) return null;
-  if (!checker.allowsScoped(pluginId, "read"))
-    return unknownPluginError(pluginId);
-  return errorResult(
-    `You do not have permission to ${action} plugin "${pluginId}".`,
-  );
-}
-
-function unknownPluginError(id: string) {
-  return errorResult(`No plugin with id "${id}" exists.`);
-}
 
 /** A Git-sourced plugin's bytes are owned by its source repository. */
 function githubReadOnlyMessage(
@@ -674,17 +503,4 @@ function githubReadOnlyMessage(
     " and its files are read-only here. Tell the user to edit them in the " +
     "source repository, then review and apply the update in the Plugins UI."
   );
-}
-
-function checkManualFilesUpdate(
-  plugin: Pick<
-    PluginWithFiles,
-    "displayName" | "sourceKind" | "sourceRepo" | "sourceProvider"
-  >,
-  files: PluginFileInput[] | undefined,
-): string | null {
-  if (files && plugin.sourceKind === "github") {
-    return githubReadOnlyMessage(plugin);
-  }
-  return null;
 }

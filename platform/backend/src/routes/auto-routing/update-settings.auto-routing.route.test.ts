@@ -11,6 +11,7 @@ import {
   autoRouterId,
   configureAutoRouting,
   makeRoutingModel,
+  organizationKey,
   setAutoRoutingEnabled,
   tiersBody,
 } from "@/test/auto-routing";
@@ -333,6 +334,28 @@ describe("POST and PUT /api/auto-routing/routers", () => {
       await ctx.app.inject({ method: "GET", url: "/api/auto-routing/routers" })
     ).json();
     expect(router.decisionModel.model).not.toBe("jev-1.13");
+  });
+
+  test("a Jev key offers Jev's models before its first sync; another provider's key needs synced decision models", async () => {
+    const jev = await organizationKey(ctx.organizationId, "jev");
+    const gemini = await organizationKey(ctx.organizationId, "gemini");
+
+    const onJev = await postRouter(
+      await routerBody(await makeTrio(), {
+        name: "auto:jev-key",
+        decisionModel: { apiKeyId: jev.id, model: "jev-1.13.0" },
+      }),
+    );
+    const onGemini = await postRouter(
+      await routerBody(await makeTrio(), {
+        name: "auto:gemini-key",
+        decisionModel: { apiKeyId: gemini.id, model: "gemini-decision-1" },
+      }),
+    );
+
+    expect(onJev.statusCode, onJev.body).toBe(200);
+    expect(onGemini.statusCode, onGemini.body).toBe(400);
+    expect(onGemini.json().error.message).toContain("serves no decision model");
   });
 
   test("a name taken by another router is refused", async () => {

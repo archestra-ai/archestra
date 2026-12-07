@@ -41,7 +41,6 @@ Custom apps, [SDKs](/docs/integrations/sdks-and-frameworks#session-ids-for-guard
 
 - **`X-Appa-Session-ID`:** Stable conversation or workflow run ID (reuse one UUID for the whole conversation).
 - **`X-Appa-Parent-ID`:** Parent session ID for subagent or child workflow calls (omit otherwise).
-- **`X-Archestra-Unattended`:** Set to `1` when no person can answer approval prompts, allowing [Break the glass](/docs/agents/guardrails/policies#yells) rules to apply.
 
 ```bash
 export SESSION_ID="$(uuidgen)"

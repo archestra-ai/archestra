@@ -106,6 +106,29 @@ class HandoffFixture(unittest.TestCase):
             self.assertEqual(HANDOFF.digest(directory / "image.oci.tar"), HANDOFF.selected_record(selection, "sandbox-base", arch)["archive_digest"])
             self.assertFalse(directory.with_suffix(".zip").exists())
 
+    def test_stored_archives_are_fetched_by_the_scanned_digest(self):
+        # A scan keeps build.json in its artifact and the archive in the
+        # candidate store, under the sha256 that build.json records.
+        stored = {}
+        for arch in ("amd64", "arm64"):
+            name = f"release-candidate-sandbox-base-{arch}-2"
+            old = next(row for row in self.artifacts if row["name"] == name)
+            with zipfile.ZipFile(self.archives[old["id"]]) as files:
+                build, payload = files.read("build.json"), files.read("image.oci.tar")
+            self.artifacts.remove(old)
+            self.artifact(name, {"build.json": build})
+            stored[json.loads(build)["archive_digest"]] = payload
+        selection = self.select()
+        for arch in ("amd64", "arm64"):
+            directory = self.root / f"stored-{arch}"
+            HANDOFF.relay(selection, "sandbox-base", arch, directory, self.fetch,
+                          lambda record, destination: destination.write_bytes(stored[record["archive_digest"]]))
+            self.assertEqual(HANDOFF.digest(directory / "image.oci.tar"),
+                             HANDOFF.selected_record(selection, "sandbox-base", arch)["archive_digest"])
+        with self.assertRaisesRegex(ValueError, "bytes/metadata"):
+            HANDOFF.relay(selection, "sandbox-base", "amd64", self.root / "swapped", self.fetch,
+                          lambda record, destination: destination.write_bytes(b"other bytes"))
+
     def test_latest_failure_pending_or_cancelled_run_cannot_fall_back_to_older_green(self):
         for status, result in (("completed", "failure"), ("completed", "cancelled"), ("in_progress", None)):
             with self.subTest(status=status, result=result):
@@ -341,6 +364,7 @@ class WorkflowHandoffTests(unittest.TestCase):
         self.assertLess(native.index("Scan release bytes before tagging"), native.index("Create manifest list and push"))
         relay_action = (ROOT / ".github/actions/relay-release-candidate/action.yml").read_text()
         self.assertEqual(relay_action.count("GH_TOKEN: ${{ inputs.token }}"), 2)
+        self.assertEqual(relay_action.count("CANDIDATE_STORE_TOKEN: ${{ inputs.store_token }}"), 2)
         # Credentials stay in the original release job; native publishers use
         # only same-run artifact downloads, with no new App secrets or scopes.
         self.assertNotIn("ARCHESTRA_RELEASER_GITHUB_APP", native)
@@ -405,6 +429,43 @@ class PushIndexTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unexpected release index destination"):
             HANDOFF.push_index(selection, "platform", "docker.io/archestra/platform", "1.5.0", "t", "a",
                                opener=lambda *args, **kwargs: self.fail("no request"))
+
+
+class GhRetryTests(unittest.TestCase):
+    def attempts(self, *results):
+        calls = []
+
+        def run(args, stdout, stderr, text):
+            code, out, err = results[len(calls)]
+            calls.append(args)
+            if stdout is subprocess.PIPE:
+                return subprocess.CompletedProcess(args, code, out, err)
+            stdout.write(out)
+            return subprocess.CompletedProcess(args, code, None, err)
+        return calls, run
+
+    def test_transient_github_errors_are_retried_and_a_download_keeps_only_the_final_bytes(self):
+        calls, run = self.attempts((1, b"partial", "gh: HTTP 503"), (1, b"", "gh: HTTP 429"), (0, b"bytes", ""))
+        with tempfile.TemporaryDirectory() as temp, patch.object(HANDOFF.subprocess, "run", side_effect=run), \
+                patch.object(HANDOFF.time, "sleep") as sleep:
+            archive = Path(temp) / "a.zip"
+            artifact = {"id": 7, "digest": "sha256:" + hashlib.sha256(b"bytes").hexdigest()}
+            HANDOFF.download(REPO, artifact, archive)
+            self.assertEqual(archive.read_bytes(), b"bytes")
+        self.assertEqual(len(calls), 3)
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [5, 15])
+
+    def test_real_errors_fail_without_retry_and_persistent_5xx_gives_up(self):
+        calls, run = self.attempts((1, "", "gh: Not Found (HTTP 404)"))
+        with patch.object(HANDOFF.subprocess, "run", side_effect=run), patch.object(HANDOFF.time, "sleep") as sleep, \
+                self.assertRaises(subprocess.CalledProcessError):
+            HANDOFF.api("repos/x/y")
+        self.assertEqual((len(calls), sleep.call_count), (1, 0))
+        calls, run = self.attempts(*[(1, "", "gh: HTTP 502")] * HANDOFF.GH_ATTEMPTS)
+        with patch.object(HANDOFF.subprocess, "run", side_effect=run), patch.object(HANDOFF.time, "sleep"), \
+                self.assertRaises(subprocess.CalledProcessError):
+            HANDOFF.api("repos/x/y")
+        self.assertEqual(len(calls), HANDOFF.GH_ATTEMPTS)
 
 
 if __name__ == "__main__":

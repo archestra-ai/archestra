@@ -165,6 +165,7 @@ export function scrubTranslatedClientWire(params: {
   const { translatedCallId } = params;
   if (translatedCallId) {
     scrubbed.childReturns = {
+      ...scrubbed.childReturns,
       completions: scrubbed.childReturns.completions.map((completion) => ({
         ...completion,
         ...(completion.spawnCallId
@@ -271,7 +272,7 @@ function scrubFamilyWire(params: {
   } catch (error) {
     if (!(error instanceof ApiError) || error.statusCode !== 400) throw error;
     childReturnRefusal = error;
-    childReturns = { completions: [] };
+    childReturns = { completions: [], transcriptCommandTasks: [] };
   }
   return {
     strippedReceiptCodes,

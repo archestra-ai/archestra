@@ -33,6 +33,41 @@ export type LogContentNotStoredInput = {
     };
 };
 
+export type LogArchivedInput = {
+    isError?: boolean;
+    errorType?: 'auth_required' | 'auth_expired' | 'assigned_credential_unavailable' | 'tool_state' | 'cancelled' | 'generic';
+    archestraExecutedAs?: {
+        kind: 'personal';
+        ownerUserId: string | null;
+        ownerName: string | null;
+    } | {
+        kind: 'team';
+        teamId: string;
+        teamName: string | null;
+    } | {
+        kind: 'org';
+    } | {
+        kind: 'idp_exchange';
+        callerUserId: string | null;
+    } | {
+        kind: 'idp_passthrough';
+        callerUserId: string | null;
+    } | {
+        kind: 'caller_headers';
+        callerUserId: string | null;
+    } | {
+        kind: 'platform';
+        callerUserId: string | null;
+    };
+    __redacted: 'log_archive';
+    __archive: {
+        organizationId: string;
+        blobProviderId: string;
+        key: string;
+    };
+    unavailable?: 'provider_deleted' | 'object_missing' | 'read_failed';
+};
+
 export type TextSearchLanguageInput = 'simple' | 'arabic' | 'armenian' | 'basque' | 'catalan' | 'danish' | 'dutch' | 'english' | 'finnish' | 'french' | 'german' | 'greek' | 'hindi' | 'hungarian' | 'indonesian' | 'irish' | 'italian' | 'lithuanian' | 'nepali' | 'norwegian' | 'portuguese' | 'romanian' | 'russian' | 'serbian' | 'spanish' | 'swedish' | 'tamil' | 'turkish' | 'yiddish';
 
 export type ContextualRetrievalModeInput = 'disabled' | 'document' | 'chunk';
@@ -40,6 +75,33 @@ export type ContextualRetrievalModeInput = 'disabled' | 'document' | 'chunk';
 export type EmbeddingDimensionsInput = 3072 | 1536 | 1408 | 1024 | 768 | 384;
 
 export type LocalConfigEnvironmentDefaultInput = string | number | boolean;
+
+export type LogArchiveStatusInput = {
+    /**
+     * The blob provider old log content moves to.
+     */
+    blobProviderId: string | null;
+    /**
+     * Content of LLM and MCP logs older than this many days moves to the blob provider. Set for the whole deployment by ARCHESTRA_LOG_ARCHIVE_AFTER_DAYS; 0 means the archive is off.
+     */
+    afterDays: number;
+    /**
+     * When the archive last ran for this organization.
+     */
+    lastRunAt: unknown;
+    lastRunStatus: 'success' | 'failed';
+    /**
+     * Why the last run failed, as the blob provider reported it.
+     */
+    lastRunError: string | null;
+    /**
+     * Rows whose content the archive has moved, across providers.
+     */
+    archived: {
+        interactions: number;
+        mcpToolCalls: number;
+    };
+};
 
 export type OpenAiChatCompletionRequestInput = {
     model: string;
@@ -7832,6 +7894,41 @@ export type LogContentNotStored = {
     };
 };
 
+export type LogArchived = {
+    isError?: boolean;
+    errorType?: 'auth_required' | 'auth_expired' | 'assigned_credential_unavailable' | 'tool_state' | 'cancelled' | 'generic';
+    archestraExecutedAs?: {
+        kind: 'personal';
+        ownerUserId: string | null;
+        ownerName: string | null;
+    } | {
+        kind: 'team';
+        teamId: string;
+        teamName: string | null;
+    } | {
+        kind: 'org';
+    } | {
+        kind: 'idp_exchange';
+        callerUserId: string | null;
+    } | {
+        kind: 'idp_passthrough';
+        callerUserId: string | null;
+    } | {
+        kind: 'caller_headers';
+        callerUserId: string | null;
+    } | {
+        kind: 'platform';
+        callerUserId: string | null;
+    };
+    __redacted: 'log_archive';
+    __archive: {
+        organizationId: string;
+        blobProviderId: string;
+        key: string;
+    };
+    unavailable?: 'provider_deleted' | 'object_missing' | 'read_failed';
+};
+
 export type TextSearchLanguage = 'simple' | 'arabic' | 'armenian' | 'basque' | 'catalan' | 'danish' | 'dutch' | 'english' | 'finnish' | 'french' | 'german' | 'greek' | 'hindi' | 'hungarian' | 'indonesian' | 'irish' | 'italian' | 'lithuanian' | 'nepali' | 'norwegian' | 'portuguese' | 'romanian' | 'russian' | 'serbian' | 'spanish' | 'swedish' | 'tamil' | 'turkish' | 'yiddish';
 
 export type ContextualRetrievalMode = 'disabled' | 'document' | 'chunk';
@@ -7839,6 +7936,33 @@ export type ContextualRetrievalMode = 'disabled' | 'document' | 'chunk';
 export type EmbeddingDimensions = 3072 | 1536 | 1408 | 1024 | 768 | 384;
 
 export type LocalConfigEnvironmentDefault = string | number | boolean;
+
+export type LogArchiveStatus = {
+    /**
+     * The blob provider old log content moves to.
+     */
+    blobProviderId: string | null;
+    /**
+     * Content of LLM and MCP logs older than this many days moves to the blob provider. Set for the whole deployment by ARCHESTRA_LOG_ARCHIVE_AFTER_DAYS; 0 means the archive is off.
+     */
+    afterDays: number;
+    /**
+     * When the archive last ran for this organization.
+     */
+    lastRunAt: string | null;
+    lastRunStatus: 'success' | 'failed';
+    /**
+     * Why the last run failed, as the blob provider reported it.
+     */
+    lastRunError: string | null;
+    /**
+     * Rows whose content the archive has moved, across providers.
+     */
+    archived: {
+        interactions: number;
+        mcpToolCalls: number;
+    };
+};
 
 export type OpenAiChatCompletionRequest = {
     model: string;
@@ -17015,6 +17139,24 @@ export type GetV2A2aByAgentIdWellKnownAgentCardJsonResponses = {
 };
 
 export type GetV2A2aByAgentIdWellKnownAgentCardJsonResponse = GetV2A2aByAgentIdWellKnownAgentCardJsonResponses[keyof GetV2A2aByAgentIdWellKnownAgentCardJsonResponses];
+
+export type GetV2A2aByAgentIdTasksByTaskIdFilesByFileIdData = {
+    body?: never;
+    path: {
+        agentId: string;
+        taskId: string;
+        fileId: string;
+    };
+    query?: never;
+    url: '/v2/a2a/{agentId}/tasks/{taskId}/files/{fileId}';
+};
+
+export type GetV2A2aByAgentIdTasksByTaskIdFilesByFileIdResponses = {
+    /**
+     * Default Response
+     */
+    200: unknown;
+};
 
 export type PostV2A2aByAgentIdData = {
     body: {
@@ -35620,10 +35762,6 @@ export type GetAutoRoutingStateResponses = {
         eligibleApiKeyIds: Array<string>;
         decisionProviders: Array<{
             provider: 'openai' | 'gemini' | 'anthropic' | 'bedrock' | 'cohere' | 'cerebras' | 'mistral' | 'perplexity' | 'groq' | 'xai' | 'openrouter' | 'vllm' | 'ollama' | 'ollama-native' | 'zhipuai' | 'deepseek' | 'minimax' | 'kimi' | 'kimi-code' | 'azure' | 'github-copilot' | 'microsoft-365-copilot' | 'archestra' | 'voyage' | 'jev';
-            models: Array<{
-                id: string;
-                displayName: string;
-            }>;
             apiKeys: Array<{
                 id: string;
                 name: string;
@@ -35721,10 +35859,6 @@ export type UpdateAutoRoutingStateResponses = {
         eligibleApiKeyIds: Array<string>;
         decisionProviders: Array<{
             provider: 'openai' | 'gemini' | 'anthropic' | 'bedrock' | 'cohere' | 'cerebras' | 'mistral' | 'perplexity' | 'groq' | 'xai' | 'openrouter' | 'vllm' | 'ollama' | 'ollama-native' | 'zhipuai' | 'deepseek' | 'minimax' | 'kimi' | 'kimi-code' | 'azure' | 'github-copilot' | 'microsoft-365-copilot' | 'archestra' | 'voyage' | 'jev';
-            models: Array<{
-                id: string;
-                displayName: string;
-            }>;
             apiKeys: Array<{
                 id: string;
                 name: string;
@@ -45358,13 +45492,24 @@ export type ListBlobProvidersResponses = {
          */
         hasCredentials: boolean;
         /**
-         * What writes to this provider. A provider in use cannot be deleted.
+         * What writes to this provider. Deleting a provider in use moves its users to another provider.
          */
         usedBy: {
             /**
              * Names of the cost exports that write to this provider.
              */
             costExports: Array<string>;
+            /**
+             * Whether the log archive writes old log content here.
+             */
+            logArchive: boolean;
+            /**
+             * LLM and MCP logs whose content the log archive wrote here. They can no longer be opened once the provider is deleted.
+             */
+            archivedLogs: {
+                interactions: number;
+                mcpToolCalls: number;
+            };
         };
     }>;
 };
@@ -45524,13 +45669,24 @@ export type CreateBlobProviderResponses = {
          */
         hasCredentials: boolean;
         /**
-         * What writes to this provider. A provider in use cannot be deleted.
+         * What writes to this provider. Deleting a provider in use moves its users to another provider.
          */
         usedBy: {
             /**
              * Names of the cost exports that write to this provider.
              */
             costExports: Array<string>;
+            /**
+             * Whether the log archive writes old log content here.
+             */
+            logArchive: boolean;
+            /**
+             * LLM and MCP logs whose content the log archive wrote here. They can no longer be opened once the provider is deleted.
+             */
+            archivedLogs: {
+                interactions: number;
+                mcpToolCalls: number;
+            };
         };
     };
 };
@@ -45542,7 +45698,12 @@ export type DeleteBlobProviderData = {
     path: {
         id: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * The blob provider that this provider's cost exports and log archive move to.
+         */
+        moveTo?: string;
+    };
     url: '/api/blob-providers/{id}';
 };
 
@@ -45784,13 +45945,24 @@ export type UpdateBlobProviderResponses = {
          */
         hasCredentials: boolean;
         /**
-         * What writes to this provider. A provider in use cannot be deleted.
+         * What writes to this provider. Deleting a provider in use moves its users to another provider.
          */
         usedBy: {
             /**
              * Names of the cost exports that write to this provider.
              */
             costExports: Array<string>;
+            /**
+             * Whether the log archive writes old log content here.
+             */
+            logArchive: boolean;
+            /**
+             * LLM and MCP logs whose content the log archive wrote here. They can no longer be opened once the provider is deleted.
+             */
+            archivedLogs: {
+                interactions: number;
+                mcpToolCalls: number;
+            };
         };
     };
 };
@@ -46507,7 +46679,7 @@ export type GetNewChatBootstrapResponses = {
             capabilities?: {
                 contextLength: number | null;
                 inputModalities: Array<'text' | 'image' | 'audio' | 'video' | 'pdf'> | null;
-                outputModalities: Array<'text' | 'image' | 'audio'> | null;
+                outputModalities: Array<'text' | 'image' | 'audio' | 'decisions'> | null;
                 supportsToolCalling: boolean | null;
                 supportsReasoningEffort: boolean | null;
                 outputLength: number | null;
@@ -46757,7 +46929,7 @@ export type GetNewChatBootstrapResponses = {
                 capabilities?: {
                     contextLength: number | null;
                     inputModalities: Array<'text' | 'image' | 'audio' | 'video' | 'pdf'> | null;
-                    outputModalities: Array<'text' | 'image' | 'audio'> | null;
+                    outputModalities: Array<'text' | 'image' | 'audio' | 'decisions'> | null;
                     supportsToolCalling: boolean | null;
                     supportsReasoningEffort: boolean | null;
                     outputLength: number | null;
@@ -47125,7 +47297,7 @@ export type GetConversationBootstrapResponses = {
                 capabilities?: {
                     contextLength: number | null;
                     inputModalities: Array<'text' | 'image' | 'audio' | 'video' | 'pdf'> | null;
-                    outputModalities: Array<'text' | 'image' | 'audio'> | null;
+                    outputModalities: Array<'text' | 'image' | 'audio' | 'decisions'> | null;
                     supportsToolCalling: boolean | null;
                     supportsReasoningEffort: boolean | null;
                     outputLength: number | null;
@@ -47375,7 +47547,7 @@ export type GetConversationBootstrapResponses = {
                     capabilities?: {
                         contextLength: number | null;
                         inputModalities: Array<'text' | 'image' | 'audio' | 'video' | 'pdf'> | null;
-                        outputModalities: Array<'text' | 'image' | 'audio'> | null;
+                        outputModalities: Array<'text' | 'image' | 'audio' | 'decisions'> | null;
                         supportsToolCalling: boolean | null;
                         supportsReasoningEffort: boolean | null;
                         outputLength: number | null;
@@ -60128,6 +60300,7 @@ export type GetDevFeedbackSetupResponses = {
     200: {
         configured: boolean;
         channelName: string | null;
+        agentName: string | null;
     };
 };
 
@@ -60218,6 +60391,7 @@ export type SaveDevFeedbackSetupResponses = {
     200: {
         configured: boolean;
         channelName: string | null;
+        agentName: string | null;
     };
 };
 
@@ -60520,6 +60694,7 @@ export type CreateDevFeedbackCommentData = {
             mimeType: 'video/mp4' | 'video/webm';
             base64: string;
         };
+        startAgentSession?: boolean;
     };
     path?: never;
     query?: never;
@@ -61173,6 +61348,10 @@ export type ListEnvironmentsResponses = {
             }>;
             canDeploy: boolean;
             deployKinds: Array<'agent' | 'mcpGateway' | 'mcpRegistry' | 'skill' | 'app' | 'knowledgeSource'>;
+            /**
+             * Seeded and run by the platform (the SRE agent's environment); it can't be deleted.
+             */
+            builtIn: boolean;
         }>;
         defaultAssignedCatalogCount: number;
         resourceDefaults: {
@@ -61312,7 +61491,9 @@ export type DeleteEnvironmentData = {
     path: {
         id: string;
     };
-    query?: never;
+    query?: {
+        targetEnvironmentId?: string | 'default';
+    };
     url: '/api/environments/{id}';
 };
 
@@ -61400,7 +61581,9 @@ export type GetEnvironmentData = {
     path: {
         id: string;
     };
-    query?: never;
+    query?: {
+        targetEnvironmentId?: string | 'default';
+    };
     url: '/api/environments/{id}';
 };
 
@@ -61499,6 +61682,15 @@ export type GetEnvironmentResponses = {
             keyId?: string;
             valueId?: string;
         }>;
+        dependents: Array<{
+            kind: 'agent' | 'mcpGateway' | 'mcpServer' | 'app' | 'skill' | 'knowledgeConnector';
+            id: string | null;
+            name: string;
+            canReassign: boolean;
+            blockedReason: string | null;
+            blockedCode: 'egress' | 'configRule' | 'nameTaken' | 'permission';
+        }>;
+        usageLimitCount: number;
     };
 };
 
@@ -68290,6 +68482,8 @@ export type GetGuardrailsDeploymentResponses = {
         }>;
         annotatorModelId: string | null;
         annotatorLlmApiKeyId: string | null;
+        reviewSummaryModelId: string | null;
+        reviewSummaryLlmApiKeyId: string | null;
         featureEnabled: boolean;
         active: boolean;
     };
@@ -68309,6 +68503,8 @@ export type UpdateGuardrailsDeploymentData = {
         unapprovableBlockMode?: 'refuse' | 'allow';
         annotatorModelId?: string | null;
         annotatorLlmApiKeyId?: string | null;
+        reviewSummaryModelId?: string | null;
+        reviewSummaryLlmApiKeyId?: string | null;
     };
     path?: never;
     query?: never;
@@ -68402,6 +68598,8 @@ export type UpdateGuardrailsDeploymentResponses = {
         }>;
         annotatorModelId: string | null;
         annotatorLlmApiKeyId: string | null;
+        reviewSummaryModelId: string | null;
+        reviewSummaryLlmApiKeyId: string | null;
         featureEnabled: boolean;
         active: boolean;
         warnings: Array<string>;
@@ -69866,6 +70064,7 @@ export type GetLlmProxyLogsResponses = {
             sessionId: string | null;
             sessionSource: string | null;
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+            reasoningEffort: string | null;
             authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
             billingMode: 'metered' | 'subscription';
             authenticatedAppId: string | null;
@@ -69882,10 +70081,10 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: OpenAiChatCompletionResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -69987,6 +70186,7 @@ export type GetLlmProxyLogsResponses = {
             sessionId: string | null;
             sessionSource: string | null;
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+            reasoningEffort: string | null;
             authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
             billingMode: 'metered' | 'subscription';
             authenticatedAppId: string | null;
@@ -70151,10 +70351,10 @@ export type GetLlmProxyLogsResponses = {
                 [key: string]: unknown;
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -70256,6 +70456,7 @@ export type GetLlmProxyLogsResponses = {
             sessionId: string | null;
             sessionSource: string | null;
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+            reasoningEffort: string | null;
             authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
             billingMode: 'metered' | 'subscription';
             authenticatedAppId: string | null;
@@ -70295,10 +70496,10 @@ export type GetLlmProxyLogsResponses = {
                 };
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -70398,6 +70599,7 @@ export type GetLlmProxyLogsResponses = {
             sessionId: string | null;
             sessionSource: string | null;
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+            reasoningEffort: string | null;
             authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
             billingMode: 'metered' | 'subscription';
             authenticatedAppId: string | null;
@@ -70437,10 +70639,10 @@ export type GetLlmProxyLogsResponses = {
                 };
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -70540,6 +70742,7 @@ export type GetLlmProxyLogsResponses = {
             sessionId: string | null;
             sessionSource: string | null;
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+            reasoningEffort: string | null;
             authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
             billingMode: 'metered' | 'subscription';
             authenticatedAppId: string | null;
@@ -70579,10 +70782,10 @@ export type GetLlmProxyLogsResponses = {
                 };
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -70682,6 +70885,7 @@ export type GetLlmProxyLogsResponses = {
             sessionId: string | null;
             sessionSource: string | null;
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+            reasoningEffort: string | null;
             authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
             billingMode: 'metered' | 'subscription';
             authenticatedAppId: string | null;
@@ -70721,10 +70925,10 @@ export type GetLlmProxyLogsResponses = {
                 };
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -70824,6 +71028,7 @@ export type GetLlmProxyLogsResponses = {
             sessionId: string | null;
             sessionSource: string | null;
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+            reasoningEffort: string | null;
             authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
             billingMode: 'metered' | 'subscription';
             authenticatedAppId: string | null;
@@ -70844,10 +71049,10 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: GeminiGenerateContentResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -70949,6 +71154,7 @@ export type GetLlmProxyLogsResponses = {
             sessionId: string | null;
             sessionSource: string | null;
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+            reasoningEffort: string | null;
             authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
             billingMode: 'metered' | 'subscription';
             authenticatedAppId: string | null;
@@ -70965,10 +71171,10 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: AnthropicMessagesResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -71070,6 +71276,7 @@ export type GetLlmProxyLogsResponses = {
             sessionId: string | null;
             sessionSource: string | null;
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+            reasoningEffort: string | null;
             authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
             billingMode: 'metered' | 'subscription';
             authenticatedAppId: string | null;
@@ -71565,10 +71772,10 @@ export type GetLlmProxyLogsResponses = {
                 };
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -71670,6 +71877,7 @@ export type GetLlmProxyLogsResponses = {
             sessionId: string | null;
             sessionSource: string | null;
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+            reasoningEffort: string | null;
             authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
             billingMode: 'metered' | 'subscription';
             authenticatedAppId: string | null;
@@ -72226,10 +72434,10 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: AnthropicMessagesResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -72331,6 +72539,7 @@ export type GetLlmProxyLogsResponses = {
             sessionId: string | null;
             sessionSource: string | null;
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+            reasoningEffort: string | null;
             authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
             billingMode: 'metered' | 'subscription';
             authenticatedAppId: string | null;
@@ -72347,10 +72556,10 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: CerebrasChatCompletionResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -72452,6 +72661,7 @@ export type GetLlmProxyLogsResponses = {
             sessionId: string | null;
             sessionSource: string | null;
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+            reasoningEffort: string | null;
             authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
             billingMode: 'metered' | 'subscription';
             authenticatedAppId: string | null;
@@ -72468,10 +72678,10 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: MistralChatCompletionResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -72573,6 +72783,7 @@ export type GetLlmProxyLogsResponses = {
             sessionId: string | null;
             sessionSource: string | null;
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+            reasoningEffort: string | null;
             authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
             billingMode: 'metered' | 'subscription';
             authenticatedAppId: string | null;
@@ -72589,10 +72800,10 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: PerplexityChatCompletionResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -72694,6 +72905,7 @@ export type GetLlmProxyLogsResponses = {
             sessionId: string | null;
             sessionSource: string | null;
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+            reasoningEffort: string | null;
             authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
             billingMode: 'metered' | 'subscription';
             authenticatedAppId: string | null;
@@ -72710,10 +72922,10 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: GroqChatCompletionResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -72815,6 +73027,7 @@ export type GetLlmProxyLogsResponses = {
             sessionId: string | null;
             sessionSource: string | null;
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+            reasoningEffort: string | null;
             authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
             billingMode: 'metered' | 'subscription';
             authenticatedAppId: string | null;
@@ -72831,10 +73044,10 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: XaiChatCompletionResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -72936,6 +73149,7 @@ export type GetLlmProxyLogsResponses = {
             sessionId: string | null;
             sessionSource: string | null;
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+            reasoningEffort: string | null;
             authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
             billingMode: 'metered' | 'subscription';
             authenticatedAppId: string | null;
@@ -72952,10 +73166,10 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: OpenrouterChatCompletionResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -73057,6 +73271,7 @@ export type GetLlmProxyLogsResponses = {
             sessionId: string | null;
             sessionSource: string | null;
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+            reasoningEffort: string | null;
             authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
             billingMode: 'metered' | 'subscription';
             authenticatedAppId: string | null;
@@ -73073,10 +73288,10 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: VllmChatCompletionResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -73178,6 +73393,7 @@ export type GetLlmProxyLogsResponses = {
             sessionId: string | null;
             sessionSource: string | null;
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+            reasoningEffort: string | null;
             authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
             billingMode: 'metered' | 'subscription';
             authenticatedAppId: string | null;
@@ -73194,10 +73410,10 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: OllamaChatCompletionResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -73299,6 +73515,7 @@ export type GetLlmProxyLogsResponses = {
             sessionId: string | null;
             sessionSource: string | null;
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+            reasoningEffort: string | null;
             authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
             billingMode: 'metered' | 'subscription';
             authenticatedAppId: string | null;
@@ -73315,10 +73532,10 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: OllamaNativeChatResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -73420,6 +73637,7 @@ export type GetLlmProxyLogsResponses = {
             sessionId: string | null;
             sessionSource: string | null;
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+            reasoningEffort: string | null;
             authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
             billingMode: 'metered' | 'subscription';
             authenticatedAppId: string | null;
@@ -73436,10 +73654,10 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: CohereChatResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -73541,6 +73759,7 @@ export type GetLlmProxyLogsResponses = {
             sessionId: string | null;
             sessionSource: string | null;
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+            reasoningEffort: string | null;
             authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
             billingMode: 'metered' | 'subscription';
             authenticatedAppId: string | null;
@@ -73557,10 +73776,10 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: ZhipuaiChatCompletionResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -73662,6 +73881,7 @@ export type GetLlmProxyLogsResponses = {
             sessionId: string | null;
             sessionSource: string | null;
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+            reasoningEffort: string | null;
             authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
             billingMode: 'metered' | 'subscription';
             authenticatedAppId: string | null;
@@ -73678,10 +73898,10 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: DeepSeekChatCompletionResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -73783,6 +74003,7 @@ export type GetLlmProxyLogsResponses = {
             sessionId: string | null;
             sessionSource: string | null;
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+            reasoningEffort: string | null;
             authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
             billingMode: 'metered' | 'subscription';
             authenticatedAppId: string | null;
@@ -74797,10 +75018,10 @@ export type GetLlmProxyLogsResponses = {
                 [key: string]: unknown;
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -74902,6 +75123,7 @@ export type GetLlmProxyLogsResponses = {
             sessionId: string | null;
             sessionSource: string | null;
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+            reasoningEffort: string | null;
             authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
             billingMode: 'metered' | 'subscription';
             authenticatedAppId: string | null;
@@ -75916,10 +76138,10 @@ export type GetLlmProxyLogsResponses = {
                 [key: string]: unknown;
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -76021,6 +76243,7 @@ export type GetLlmProxyLogsResponses = {
             sessionId: string | null;
             sessionSource: string | null;
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+            reasoningEffort: string | null;
             authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
             billingMode: 'metered' | 'subscription';
             authenticatedAppId: string | null;
@@ -77035,10 +77258,10 @@ export type GetLlmProxyLogsResponses = {
                 [key: string]: unknown;
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -77140,6 +77363,7 @@ export type GetLlmProxyLogsResponses = {
             sessionId: string | null;
             sessionSource: string | null;
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+            reasoningEffort: string | null;
             authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
             billingMode: 'metered' | 'subscription';
             authenticatedAppId: string | null;
@@ -78154,10 +78378,10 @@ export type GetLlmProxyLogsResponses = {
                 [key: string]: unknown;
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -78259,6 +78483,7 @@ export type GetLlmProxyLogsResponses = {
             sessionId: string | null;
             sessionSource: string | null;
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+            reasoningEffort: string | null;
             authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
             billingMode: 'metered' | 'subscription';
             authenticatedAppId: string | null;
@@ -78275,10 +78500,10 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: MinimaxChatCompletionResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -78380,6 +78605,7 @@ export type GetLlmProxyLogsResponses = {
             sessionId: string | null;
             sessionSource: string | null;
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+            reasoningEffort: string | null;
             authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
             billingMode: 'metered' | 'subscription';
             authenticatedAppId: string | null;
@@ -78464,10 +78690,10 @@ export type GetLlmProxyLogsResponses = {
                 [key: string]: unknown;
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -78569,6 +78795,7 @@ export type GetLlmProxyLogsResponses = {
             sessionId: string | null;
             sessionSource: string | null;
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+            reasoningEffort: string | null;
             authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
             billingMode: 'metered' | 'subscription';
             authenticatedAppId: string | null;
@@ -79583,10 +79810,10 @@ export type GetLlmProxyLogsResponses = {
                 [key: string]: unknown;
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -79688,6 +79915,7 @@ export type GetLlmProxyLogsResponses = {
             sessionId: string | null;
             sessionSource: string | null;
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+            reasoningEffort: string | null;
             authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
             billingMode: 'metered' | 'subscription';
             authenticatedAppId: string | null;
@@ -79751,10 +79979,10 @@ export type GetLlmProxyLogsResponses = {
                 upload_omitted?: 'too_large';
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -79856,6 +80084,7 @@ export type GetLlmProxyLogsResponses = {
             sessionId: string | null;
             sessionSource: string | null;
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+            reasoningEffort: string | null;
             authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
             billingMode: 'metered' | 'subscription';
             authenticatedAppId: string | null;
@@ -79919,10 +80148,10 @@ export type GetLlmProxyLogsResponses = {
                 upload_omitted?: 'too_large';
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -80024,6 +80253,7 @@ export type GetLlmProxyLogsResponses = {
             sessionId: string | null;
             sessionSource: string | null;
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+            reasoningEffort: string | null;
             authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
             billingMode: 'metered' | 'subscription';
             authenticatedAppId: string | null;
@@ -80085,10 +80315,10 @@ export type GetLlmProxyLogsResponses = {
                 [key: string]: unknown;
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -80190,6 +80420,7 @@ export type GetLlmProxyLogsResponses = {
             sessionId: string | null;
             sessionSource: string | null;
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+            reasoningEffort: string | null;
             authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
             billingMode: 'metered' | 'subscription';
             authenticatedAppId: string | null;
@@ -80313,10 +80544,10 @@ export type GetLlmProxyLogsResponses = {
                 [key: string]: unknown;
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -80418,6 +80649,7 @@ export type GetLlmProxyLogsResponses = {
             sessionId: string | null;
             sessionSource: string | null;
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+            reasoningEffort: string | null;
             authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
             billingMode: 'metered' | 'subscription';
             authenticatedAppId: string | null;
@@ -80541,10 +80773,10 @@ export type GetLlmProxyLogsResponses = {
                 [key: string]: unknown;
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -80646,6 +80878,7 @@ export type GetLlmProxyLogsResponses = {
             sessionId: string | null;
             sessionSource: string | null;
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+            reasoningEffort: string | null;
             authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
             billingMode: 'metered' | 'subscription';
             authenticatedAppId: string | null;
@@ -80769,10 +81002,10 @@ export type GetLlmProxyLogsResponses = {
                 [key: string]: unknown;
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -80874,6 +81107,7 @@ export type GetLlmProxyLogsResponses = {
             sessionId: string | null;
             sessionSource: string | null;
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+            reasoningEffort: string | null;
             authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
             billingMode: 'metered' | 'subscription';
             authenticatedAppId: string | null;
@@ -80890,10 +81124,10 @@ export type GetLlmProxyLogsResponses = {
             } | null;
             response: JevDecisionsResponse | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -80994,6 +81228,7 @@ export type GetLlmProxyLogsResponses = {
             sessionId: string | null;
             sessionSource: string | null;
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+            reasoningEffort: string | null;
             authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
             billingMode: 'metered' | 'subscription';
             authenticatedAppId: string | null;
@@ -81042,10 +81277,10 @@ export type GetLlmProxyLogsResponses = {
                 };
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -81147,6 +81382,7 @@ export type GetLlmProxyLogsResponses = {
             sessionId: string | null;
             sessionSource: string | null;
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+            reasoningEffort: string | null;
             authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
             billingMode: 'metered' | 'subscription';
             authenticatedAppId: string | null;
@@ -81186,10 +81422,10 @@ export type GetLlmProxyLogsResponses = {
                 streamed?: boolean;
             } | {
                 error: string;
-            } | LogContentNotStored | {
+            } | LogArchived | LogContentNotStored | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             };
             toolCallBlock?: {
                 reason: string;
@@ -82416,6 +82652,7 @@ export type GetLlmProxyLogResponses = {
         sessionId: string | null;
         sessionSource: string | null;
         source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+        reasoningEffort: string | null;
         authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
         billingMode: 'metered' | 'subscription';
         authenticatedAppId: string | null;
@@ -82432,10 +82669,10 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: OpenAiChatCompletionResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -82537,6 +82774,7 @@ export type GetLlmProxyLogResponses = {
         sessionId: string | null;
         sessionSource: string | null;
         source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+        reasoningEffort: string | null;
         authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
         billingMode: 'metered' | 'subscription';
         authenticatedAppId: string | null;
@@ -82701,10 +82939,10 @@ export type GetLlmProxyLogResponses = {
             [key: string]: unknown;
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -82806,6 +83044,7 @@ export type GetLlmProxyLogResponses = {
         sessionId: string | null;
         sessionSource: string | null;
         source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+        reasoningEffort: string | null;
         authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
         billingMode: 'metered' | 'subscription';
         authenticatedAppId: string | null;
@@ -82845,10 +83084,10 @@ export type GetLlmProxyLogResponses = {
             };
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -82948,6 +83187,7 @@ export type GetLlmProxyLogResponses = {
         sessionId: string | null;
         sessionSource: string | null;
         source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+        reasoningEffort: string | null;
         authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
         billingMode: 'metered' | 'subscription';
         authenticatedAppId: string | null;
@@ -82987,10 +83227,10 @@ export type GetLlmProxyLogResponses = {
             };
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -83090,6 +83330,7 @@ export type GetLlmProxyLogResponses = {
         sessionId: string | null;
         sessionSource: string | null;
         source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+        reasoningEffort: string | null;
         authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
         billingMode: 'metered' | 'subscription';
         authenticatedAppId: string | null;
@@ -83129,10 +83370,10 @@ export type GetLlmProxyLogResponses = {
             };
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -83232,6 +83473,7 @@ export type GetLlmProxyLogResponses = {
         sessionId: string | null;
         sessionSource: string | null;
         source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+        reasoningEffort: string | null;
         authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
         billingMode: 'metered' | 'subscription';
         authenticatedAppId: string | null;
@@ -83271,10 +83513,10 @@ export type GetLlmProxyLogResponses = {
             };
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -83374,6 +83616,7 @@ export type GetLlmProxyLogResponses = {
         sessionId: string | null;
         sessionSource: string | null;
         source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+        reasoningEffort: string | null;
         authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
         billingMode: 'metered' | 'subscription';
         authenticatedAppId: string | null;
@@ -83394,10 +83637,10 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: GeminiGenerateContentResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -83499,6 +83742,7 @@ export type GetLlmProxyLogResponses = {
         sessionId: string | null;
         sessionSource: string | null;
         source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+        reasoningEffort: string | null;
         authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
         billingMode: 'metered' | 'subscription';
         authenticatedAppId: string | null;
@@ -83515,10 +83759,10 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: AnthropicMessagesResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -83620,6 +83864,7 @@ export type GetLlmProxyLogResponses = {
         sessionId: string | null;
         sessionSource: string | null;
         source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+        reasoningEffort: string | null;
         authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
         billingMode: 'metered' | 'subscription';
         authenticatedAppId: string | null;
@@ -84115,10 +84360,10 @@ export type GetLlmProxyLogResponses = {
             };
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -84220,6 +84465,7 @@ export type GetLlmProxyLogResponses = {
         sessionId: string | null;
         sessionSource: string | null;
         source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+        reasoningEffort: string | null;
         authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
         billingMode: 'metered' | 'subscription';
         authenticatedAppId: string | null;
@@ -84776,10 +85022,10 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: AnthropicMessagesResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -84881,6 +85127,7 @@ export type GetLlmProxyLogResponses = {
         sessionId: string | null;
         sessionSource: string | null;
         source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+        reasoningEffort: string | null;
         authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
         billingMode: 'metered' | 'subscription';
         authenticatedAppId: string | null;
@@ -84897,10 +85144,10 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: CerebrasChatCompletionResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -85002,6 +85249,7 @@ export type GetLlmProxyLogResponses = {
         sessionId: string | null;
         sessionSource: string | null;
         source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+        reasoningEffort: string | null;
         authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
         billingMode: 'metered' | 'subscription';
         authenticatedAppId: string | null;
@@ -85018,10 +85266,10 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: MistralChatCompletionResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -85123,6 +85371,7 @@ export type GetLlmProxyLogResponses = {
         sessionId: string | null;
         sessionSource: string | null;
         source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+        reasoningEffort: string | null;
         authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
         billingMode: 'metered' | 'subscription';
         authenticatedAppId: string | null;
@@ -85139,10 +85388,10 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: PerplexityChatCompletionResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -85244,6 +85493,7 @@ export type GetLlmProxyLogResponses = {
         sessionId: string | null;
         sessionSource: string | null;
         source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+        reasoningEffort: string | null;
         authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
         billingMode: 'metered' | 'subscription';
         authenticatedAppId: string | null;
@@ -85260,10 +85510,10 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: GroqChatCompletionResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -85365,6 +85615,7 @@ export type GetLlmProxyLogResponses = {
         sessionId: string | null;
         sessionSource: string | null;
         source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+        reasoningEffort: string | null;
         authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
         billingMode: 'metered' | 'subscription';
         authenticatedAppId: string | null;
@@ -85381,10 +85632,10 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: XaiChatCompletionResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -85486,6 +85737,7 @@ export type GetLlmProxyLogResponses = {
         sessionId: string | null;
         sessionSource: string | null;
         source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+        reasoningEffort: string | null;
         authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
         billingMode: 'metered' | 'subscription';
         authenticatedAppId: string | null;
@@ -85502,10 +85754,10 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: OpenrouterChatCompletionResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -85607,6 +85859,7 @@ export type GetLlmProxyLogResponses = {
         sessionId: string | null;
         sessionSource: string | null;
         source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+        reasoningEffort: string | null;
         authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
         billingMode: 'metered' | 'subscription';
         authenticatedAppId: string | null;
@@ -85623,10 +85876,10 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: VllmChatCompletionResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -85728,6 +85981,7 @@ export type GetLlmProxyLogResponses = {
         sessionId: string | null;
         sessionSource: string | null;
         source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+        reasoningEffort: string | null;
         authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
         billingMode: 'metered' | 'subscription';
         authenticatedAppId: string | null;
@@ -85744,10 +85998,10 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: OllamaChatCompletionResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -85849,6 +86103,7 @@ export type GetLlmProxyLogResponses = {
         sessionId: string | null;
         sessionSource: string | null;
         source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+        reasoningEffort: string | null;
         authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
         billingMode: 'metered' | 'subscription';
         authenticatedAppId: string | null;
@@ -85865,10 +86120,10 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: OllamaNativeChatResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -85970,6 +86225,7 @@ export type GetLlmProxyLogResponses = {
         sessionId: string | null;
         sessionSource: string | null;
         source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+        reasoningEffort: string | null;
         authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
         billingMode: 'metered' | 'subscription';
         authenticatedAppId: string | null;
@@ -85986,10 +86242,10 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: CohereChatResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -86091,6 +86347,7 @@ export type GetLlmProxyLogResponses = {
         sessionId: string | null;
         sessionSource: string | null;
         source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+        reasoningEffort: string | null;
         authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
         billingMode: 'metered' | 'subscription';
         authenticatedAppId: string | null;
@@ -86107,10 +86364,10 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: ZhipuaiChatCompletionResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -86212,6 +86469,7 @@ export type GetLlmProxyLogResponses = {
         sessionId: string | null;
         sessionSource: string | null;
         source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+        reasoningEffort: string | null;
         authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
         billingMode: 'metered' | 'subscription';
         authenticatedAppId: string | null;
@@ -86228,10 +86486,10 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: DeepSeekChatCompletionResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -86333,6 +86591,7 @@ export type GetLlmProxyLogResponses = {
         sessionId: string | null;
         sessionSource: string | null;
         source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+        reasoningEffort: string | null;
         authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
         billingMode: 'metered' | 'subscription';
         authenticatedAppId: string | null;
@@ -87347,10 +87606,10 @@ export type GetLlmProxyLogResponses = {
             [key: string]: unknown;
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -87452,6 +87711,7 @@ export type GetLlmProxyLogResponses = {
         sessionId: string | null;
         sessionSource: string | null;
         source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+        reasoningEffort: string | null;
         authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
         billingMode: 'metered' | 'subscription';
         authenticatedAppId: string | null;
@@ -88466,10 +88726,10 @@ export type GetLlmProxyLogResponses = {
             [key: string]: unknown;
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -88571,6 +88831,7 @@ export type GetLlmProxyLogResponses = {
         sessionId: string | null;
         sessionSource: string | null;
         source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+        reasoningEffort: string | null;
         authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
         billingMode: 'metered' | 'subscription';
         authenticatedAppId: string | null;
@@ -89585,10 +89846,10 @@ export type GetLlmProxyLogResponses = {
             [key: string]: unknown;
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -89690,6 +89951,7 @@ export type GetLlmProxyLogResponses = {
         sessionId: string | null;
         sessionSource: string | null;
         source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+        reasoningEffort: string | null;
         authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
         billingMode: 'metered' | 'subscription';
         authenticatedAppId: string | null;
@@ -90704,10 +90966,10 @@ export type GetLlmProxyLogResponses = {
             [key: string]: unknown;
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -90809,6 +91071,7 @@ export type GetLlmProxyLogResponses = {
         sessionId: string | null;
         sessionSource: string | null;
         source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+        reasoningEffort: string | null;
         authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
         billingMode: 'metered' | 'subscription';
         authenticatedAppId: string | null;
@@ -90825,10 +91088,10 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: MinimaxChatCompletionResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -90930,6 +91193,7 @@ export type GetLlmProxyLogResponses = {
         sessionId: string | null;
         sessionSource: string | null;
         source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+        reasoningEffort: string | null;
         authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
         billingMode: 'metered' | 'subscription';
         authenticatedAppId: string | null;
@@ -91014,10 +91278,10 @@ export type GetLlmProxyLogResponses = {
             [key: string]: unknown;
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -91119,6 +91383,7 @@ export type GetLlmProxyLogResponses = {
         sessionId: string | null;
         sessionSource: string | null;
         source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+        reasoningEffort: string | null;
         authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
         billingMode: 'metered' | 'subscription';
         authenticatedAppId: string | null;
@@ -92133,10 +92398,10 @@ export type GetLlmProxyLogResponses = {
             [key: string]: unknown;
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -92238,6 +92503,7 @@ export type GetLlmProxyLogResponses = {
         sessionId: string | null;
         sessionSource: string | null;
         source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+        reasoningEffort: string | null;
         authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
         billingMode: 'metered' | 'subscription';
         authenticatedAppId: string | null;
@@ -92301,10 +92567,10 @@ export type GetLlmProxyLogResponses = {
             upload_omitted?: 'too_large';
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -92406,6 +92672,7 @@ export type GetLlmProxyLogResponses = {
         sessionId: string | null;
         sessionSource: string | null;
         source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+        reasoningEffort: string | null;
         authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
         billingMode: 'metered' | 'subscription';
         authenticatedAppId: string | null;
@@ -92469,10 +92736,10 @@ export type GetLlmProxyLogResponses = {
             upload_omitted?: 'too_large';
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -92574,6 +92841,7 @@ export type GetLlmProxyLogResponses = {
         sessionId: string | null;
         sessionSource: string | null;
         source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+        reasoningEffort: string | null;
         authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
         billingMode: 'metered' | 'subscription';
         authenticatedAppId: string | null;
@@ -92635,10 +92903,10 @@ export type GetLlmProxyLogResponses = {
             [key: string]: unknown;
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -92740,6 +93008,7 @@ export type GetLlmProxyLogResponses = {
         sessionId: string | null;
         sessionSource: string | null;
         source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+        reasoningEffort: string | null;
         authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
         billingMode: 'metered' | 'subscription';
         authenticatedAppId: string | null;
@@ -92863,10 +93132,10 @@ export type GetLlmProxyLogResponses = {
             [key: string]: unknown;
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -92968,6 +93237,7 @@ export type GetLlmProxyLogResponses = {
         sessionId: string | null;
         sessionSource: string | null;
         source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+        reasoningEffort: string | null;
         authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
         billingMode: 'metered' | 'subscription';
         authenticatedAppId: string | null;
@@ -93091,10 +93361,10 @@ export type GetLlmProxyLogResponses = {
             [key: string]: unknown;
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -93196,6 +93466,7 @@ export type GetLlmProxyLogResponses = {
         sessionId: string | null;
         sessionSource: string | null;
         source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+        reasoningEffort: string | null;
         authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
         billingMode: 'metered' | 'subscription';
         authenticatedAppId: string | null;
@@ -93319,10 +93590,10 @@ export type GetLlmProxyLogResponses = {
             [key: string]: unknown;
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -93424,6 +93695,7 @@ export type GetLlmProxyLogResponses = {
         sessionId: string | null;
         sessionSource: string | null;
         source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+        reasoningEffort: string | null;
         authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
         billingMode: 'metered' | 'subscription';
         authenticatedAppId: string | null;
@@ -93440,10 +93712,10 @@ export type GetLlmProxyLogResponses = {
         } | null;
         response: JevDecisionsResponse | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -93544,6 +93816,7 @@ export type GetLlmProxyLogResponses = {
         sessionId: string | null;
         sessionSource: string | null;
         source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+        reasoningEffort: string | null;
         authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
         billingMode: 'metered' | 'subscription';
         authenticatedAppId: string | null;
@@ -93592,10 +93865,10 @@ export type GetLlmProxyLogResponses = {
             };
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -93697,6 +93970,7 @@ export type GetLlmProxyLogResponses = {
         sessionId: string | null;
         sessionSource: string | null;
         source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation';
+        reasoningEffort: string | null;
         authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
         billingMode: 'metered' | 'subscription';
         authenticatedAppId: string | null;
@@ -93736,10 +94010,10 @@ export type GetLlmProxyLogResponses = {
             streamed?: boolean;
         } | {
             error: string;
-        } | LogContentNotStored | {
+        } | LogArchived | LogContentNotStored | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         };
         toolCallBlock?: {
             reason: string;
@@ -108974,7 +109248,7 @@ export type GetLlmModelsResponses = {
         capabilities?: {
             contextLength: number | null;
             inputModalities: Array<'text' | 'image' | 'audio' | 'video' | 'pdf'> | null;
-            outputModalities: Array<'text' | 'image' | 'audio'> | null;
+            outputModalities: Array<'text' | 'image' | 'audio' | 'decisions'> | null;
             supportsToolCalling: boolean | null;
             supportsReasoningEffort: boolean | null;
             outputLength: number | null;
@@ -109214,7 +109488,7 @@ export type GetModelsWithApiKeysResponses = {
         customContextLength: number | null;
         customOutputLength: number | null;
         inputModalities: Array<'text' | 'image' | 'audio' | 'video' | 'pdf'> | null;
-        outputModalities: Array<'text' | 'image' | 'audio'> | null;
+        outputModalities: Array<'text' | 'image' | 'audio' | 'decisions'> | null;
         supportsToolCalling: boolean | null;
         supportsReasoningEffort: boolean | null;
         supportedEndpoints: string | number | boolean | null | {
@@ -109698,7 +109972,7 @@ export type UpdateModelData = {
         ignored?: boolean;
         embeddingDimensions?: EmbeddingDimensionsInput | null;
         inputModalities?: Array<'text' | 'image' | 'audio' | 'video' | 'pdf'> | null;
-        outputModalities?: Array<'text' | 'image' | 'audio'> | null;
+        outputModalities?: Array<'text' | 'image' | 'audio' | 'decisions'> | null;
         configuredParameters?: {
             temperature?: number;
             top_p?: number;
@@ -109808,7 +110082,7 @@ export type UpdateModelResponses = {
         customContextLength: number | null;
         customOutputLength: number | null;
         inputModalities: Array<'text' | 'image' | 'audio' | 'video' | 'pdf'> | null;
-        outputModalities: Array<'text' | 'image' | 'audio'> | null;
+        outputModalities: Array<'text' | 'image' | 'audio' | 'decisions'> | null;
         supportsToolCalling: boolean | null;
         supportsReasoningEffort: boolean | null;
         supportedEndpoints: string | number | boolean | null | {
@@ -114584,7 +114858,7 @@ export type GetMcpToolCallsResponses = {
             } | {
                 __encryptedChatSealed: string;
             } | {
-                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
             } | null;
             toolResult: unknown;
             userId: string | null;
@@ -114712,7 +114986,7 @@ export type GetMcpToolCallResponses = {
         } | {
             __encryptedChatSealed: string;
         } | {
-            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy';
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
         } | null;
         toolResult: unknown;
         userId: string | null;
@@ -118909,7 +119183,7 @@ export type ModelRouterListModelsWithDefaultAgentResponses = {
                 context_length: number | null;
                 max_output_tokens: number | null;
                 input_modalities: Array<'text' | 'image' | 'audio' | 'video' | 'pdf'> | null;
-                output_modalities: Array<'text' | 'image' | 'audio'> | null;
+                output_modalities: Array<'text' | 'image' | 'audio' | 'decisions'> | null;
                 supports_tools: boolean | null;
                 supports_vision: boolean | null;
                 supports_reasoning_effort: boolean | null;
@@ -119014,7 +119288,7 @@ export type ModelRouterListModelsWithAgentResponses = {
                 context_length: number | null;
                 max_output_tokens: number | null;
                 input_modalities: Array<'text' | 'image' | 'audio' | 'video' | 'pdf'> | null;
-                output_modalities: Array<'text' | 'image' | 'audio'> | null;
+                output_modalities: Array<'text' | 'image' | 'audio' | 'decisions'> | null;
                 supports_tools: boolean | null;
                 supports_vision: boolean | null;
                 supports_reasoning_effort: boolean | null;
@@ -127553,6 +127827,14 @@ export type GetOpenappaGuardrailEventsData = {
     path?: never;
     query?: {
         /**
+         * Only yells raised by this agent; leaves consults out
+         */
+        agentId?: string;
+        /**
+         * Only yells raised in this user's sessions; leaves consults out
+         */
+        userId?: string;
+        /**
          * Which records: consults, yells, or both in one timeline
          */
         type?: 'all' | 'consult' | 'yell';
@@ -127572,6 +127854,10 @@ export type GetOpenappaGuardrailEventsData = {
          * Only consults with this outcome; leaves yells out
          */
         outcome?: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'timeout' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
+        /**
+         * Only consults of this external; leaves yells out
+         */
+        externalName?: string;
         /**
          * Only yells in this state; leaves consults out unless `all`
          */
@@ -127687,6 +127973,7 @@ export type GetOpenappaGuardrailEventsResponses = {
                 id: string;
                 organizationId: string;
                 callerId: string;
+                agentId: string | null;
                 sessionId: string;
                 toolCallId: string;
                 message: string;
@@ -127705,6 +127992,11 @@ export type GetOpenappaGuardrailEventsResponses = {
                     type?: 'user' | 'service_account';
                     name: string | null;
                     email: string | null;
+                } | null;
+                agent: {
+                    id: string;
+                    name: string;
+                    agentType: 'profile' | 'mcp_gateway' | 'llm_proxy' | 'agent';
                 } | null;
                 callerApp: {
                     id: string;
@@ -127730,6 +128022,96 @@ export type GetOpenappaGuardrailEventsResponses = {
 };
 
 export type GetOpenappaGuardrailEventsResponse = GetOpenappaGuardrailEventsResponses[keyof GetOpenappaGuardrailEventsResponses];
+
+export type GetOpenappaExternalConsultSourcesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/openappa/external-consult-sources';
+};
+
+export type GetOpenappaExternalConsultSourcesErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GetOpenappaExternalConsultSourcesError = GetOpenappaExternalConsultSourcesErrors[keyof GetOpenappaExternalConsultSourcesErrors];
+
+export type GetOpenappaExternalConsultSourcesResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        data: Array<{
+            externalName: string;
+            role: 'authority' | 'sanitizer' | 'annotator' | 'audience_source' | 'input' | 'context_provider';
+            backend: 'url' | 'command' | 'module' | 'llm' | 'jev' | 'claude_code' | 'hitl' | 'archestra' | 'stock';
+        }>;
+    };
+};
+
+export type GetOpenappaExternalConsultSourcesResponse = GetOpenappaExternalConsultSourcesResponses[keyof GetOpenappaExternalConsultSourcesResponses];
 
 export type GetOpenappaExternalConsultsData = {
     body?: never;
@@ -128540,6 +128922,7 @@ export type GetAppaRepositoryProtectionResponses = {
             url: string | null;
             settingsUrl: string;
             installationUrl: string | null;
+            repositoryAccess: boolean;
             permissions: Array<{
                 name: 'contents' | 'pull_requests' | 'checks' | 'workflows';
                 granted: boolean;
@@ -128669,6 +129052,7 @@ export type GetAppaGithubAppGrantsResponses = {
         url: string | null;
         settingsUrl: string;
         installationUrl: string | null;
+        repositoryAccess: boolean;
         permissions: Array<{
             name: 'contents' | 'pull_requests' | 'checks' | 'workflows';
             granted: boolean;
@@ -131080,6 +131464,8 @@ export type GetOpenAppaYellsData = {
     query?: {
         limit?: number;
         cursor?: string;
+        agentId?: string;
+        userId?: string;
         search?: string;
         status?: 'unresolved' | 'resolved' | 'all';
         llmSessionId?: string;
@@ -131164,6 +131550,7 @@ export type GetOpenAppaYellsResponses = {
             id: string;
             organizationId: string;
             callerId: string;
+            agentId: string | null;
             sessionId: string;
             toolCallId: string;
             message: string;
@@ -131182,6 +131569,11 @@ export type GetOpenAppaYellsResponses = {
                 type?: 'user' | 'service_account';
                 name: string | null;
                 email: string | null;
+            } | null;
+            agent: {
+                id: string;
+                name: string;
+                agentType: 'profile' | 'mcp_gateway' | 'llm_proxy' | 'agent';
             } | null;
             callerApp: {
                 id: string;
@@ -131379,6 +131771,7 @@ export type GetOpenAppaYellResponses = {
         id: string;
         organizationId: string;
         callerId: string;
+        agentId: string | null;
         sessionId: string;
         toolCallId: string;
         message: string;
@@ -131397,6 +131790,11 @@ export type GetOpenAppaYellResponses = {
             type?: 'user' | 'service_account';
             name: string | null;
             email: string | null;
+        } | null;
+        agent: {
+            id: string;
+            name: string;
+            agentType: 'profile' | 'mcp_gateway' | 'llm_proxy' | 'agent';
         } | null;
         callerApp: {
             id: string;
@@ -131503,6 +131901,7 @@ export type UpdateOpenAppaYellResponses = {
         id: string;
         organizationId: string;
         callerId: string;
+        agentId: string | null;
         sessionId: string;
         toolCallId: string;
         message: string;
@@ -131521,6 +131920,11 @@ export type UpdateOpenAppaYellResponses = {
             type?: 'user' | 'service_account';
             name: string | null;
             email: string | null;
+        } | null;
+        agent: {
+            id: string;
+            name: string;
+            agentType: 'profile' | 'mcp_gateway' | 'llm_proxy' | 'agent';
         } | null;
         callerApp: {
             id: string;
@@ -153168,9 +153572,9 @@ export type GetLlmUsageData = {
         limit?: number;
         offset?: number;
         /**
-         * Comma-separated dimensions to group by: day, teamId, agentId, userId, credentialId, provider, model, source. Defaults to teamId,provider,model.
+         * Comma-separated dimensions to group by: day, teamId, agentId, userId, credentialId, provider, model, source, reasoningEffort. Defaults to teamId,provider,model.
          */
-        groupBy?: Array<'day' | 'teamId' | 'agentId' | 'userId' | 'credentialId' | 'provider' | 'model' | 'source'>;
+        groupBy?: Array<'day' | 'teamId' | 'agentId' | 'userId' | 'credentialId' | 'provider' | 'model' | 'source' | 'reasoningEffort'>;
         /**
          * Only this team's usage.
          */
@@ -153187,6 +153591,10 @@ export type GetLlmUsageData = {
          * Only this billed model.
          */
         model?: string;
+        /**
+         * Only this reasoning effort, e.g. high or `default`. `unrecorded` matches requests that did not record one.
+         */
+        reasoningEffort?: string;
     };
     url: '/api/statistics/llm-usage';
 };
@@ -153305,6 +153713,10 @@ export type GetLlmUsageResponses = {
              * What sent the requests, e.g. chat, api, chatops:slack or schedule-trigger. Null for requests recorded before the source was kept. Present when grouped by source.
              */
             source?: string | null;
+            /**
+             * Reasoning effort the requests asked for, as the provider names it (e.g. low, high, xhigh, max), after routing and overrides. `default` when the request set none and the provider's default applied. Null when not recorded: requests from before it was kept. Present when grouped by reasoningEffort.
+             */
+            reasoningEffort?: string | null;
             requests: number;
             /**
              * Requests whose response was an error.
@@ -161661,6 +162073,179 @@ export type UpdateIdentityProviderResponses = {
 };
 
 export type UpdateIdentityProviderResponse = UpdateIdentityProviderResponses[keyof UpdateIdentityProviderResponses];
+
+export type GetLogArchiveData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/organization/log-archive';
+};
+
+export type GetLogArchiveErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GetLogArchiveError = GetLogArchiveErrors[keyof GetLogArchiveErrors];
+
+export type GetLogArchiveResponses = {
+    /**
+     * Default Response
+     */
+    200: LogArchiveStatus;
+};
+
+export type GetLogArchiveResponse = GetLogArchiveResponses[keyof GetLogArchiveResponses];
+
+export type UpdateLogArchiveData = {
+    body: {
+        /**
+         * The blob provider old log content moves to. Null stops archiving; content already archived stays readable.
+         */
+        blobProviderId: string | null;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/organization/log-archive';
+};
+
+export type UpdateLogArchiveErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type UpdateLogArchiveError = UpdateLogArchiveErrors[keyof UpdateLogArchiveErrors];
+
+export type UpdateLogArchiveResponses = {
+    /**
+     * Default Response
+     */
+    200: LogArchiveStatus;
+};
+
+export type UpdateLogArchiveResponse = UpdateLogArchiveResponses[keyof UpdateLogArchiveResponses];
 
 export type GetOauthClientFederatedCredentialsData = {
     body?: never;

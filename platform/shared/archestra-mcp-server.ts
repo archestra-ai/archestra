@@ -31,6 +31,7 @@ export const TOOL_GET_AGENT_SHORT_NAME = "get_agent";
 export const TOOL_LIST_AGENTS_SHORT_NAME = "list_agents";
 export const TOOL_LIST_LLM_MODELS_SHORT_NAME = "list_llm_models";
 export const TOOL_EDIT_AGENT_SHORT_NAME = "edit_agent";
+export const TOOL_DELETE_AGENT_SHORT_NAME = "delete_agent";
 export const TOOL_GET_AGENT_SKILL_POLICY_SHORT_NAME = "get_agent_skill_policy";
 export const TOOL_PATCH_AGENT_SKILL_POLICY_SHORT_NAME =
   "patch_agent_skill_policy";
@@ -49,6 +50,9 @@ export const TOOL_EDIT_MCP_DESCRIPTION_SHORT_NAME = "edit_mcp_description";
 export const TOOL_EDIT_MCP_CONFIG_SHORT_NAME = "edit_mcp_config";
 export const TOOL_CREATE_MCP_SERVER_SHORT_NAME = "create_mcp_server";
 export const TOOL_DEPLOY_MCP_SERVER_SHORT_NAME = "deploy_mcp_server";
+export const TOOL_UNINSTALL_MCP_SERVER_SHORT_NAME = "uninstall_mcp_server";
+export const TOOL_DELETE_MCP_REGISTRY_ENTRY_SHORT_NAME =
+  "delete_mcp_registry_entry";
 export const TOOL_LIST_MCP_SERVER_DEPLOYMENTS_SHORT_NAME =
   "list_mcp_server_deployments";
 export const TOOL_GET_MCP_SERVER_LOGS_SHORT_NAME = "get_mcp_server_logs";
@@ -74,6 +78,45 @@ export const TOOL_GET_RESOURCE_PERMISSIONS_SHORT_NAME =
   "get_resource_permissions";
 export const TOOL_UPDATE_RESOURCE_PERMISSIONS_SHORT_NAME =
   "update_resource_permissions";
+export const TOOL_TRANSFER_OWNERSHIP_SHORT_NAME = "transfer_ownership";
+export const TOOL_GET_ORGANIZATION_SETTINGS_SHORT_NAME =
+  "get_organization_settings";
+export const TOOL_UPDATE_SKILLS_SETTINGS_SHORT_NAME = "update_skills_settings";
+export const TOOL_UPDATE_CONNECTION_SETTINGS_SHORT_NAME =
+  "update_connection_settings";
+export const TOOL_UPDATE_KNOWLEDGE_SETTINGS_SHORT_NAME =
+  "update_knowledge_settings";
+export const TOOL_UPDATE_MCP_SETTINGS_SHORT_NAME = "update_mcp_settings";
+export const TOOL_UPDATE_AGENT_SETTINGS_SHORT_NAME = "update_agent_settings";
+export const TOOL_UPDATE_INTEGRATION_SETTINGS_SHORT_NAME =
+  "update_integration_settings";
+export const TOOL_UPDATE_DEFAULT_ENVIRONMENT_SHORT_NAME =
+  "update_default_environment";
+export const TOOL_UPDATE_SECURITY_SETTINGS_SHORT_NAME =
+  "update_security_settings";
+export const TOOL_UPDATE_AUTH_SETTINGS_SHORT_NAME = "update_auth_settings";
+export const TOOL_LIST_IDENTITY_PROVIDERS_SHORT_NAME =
+  "list_identity_providers";
+export const TOOL_GET_IDENTITY_PROVIDER_SHORT_NAME = "get_identity_provider";
+export const TOOL_LIST_OAUTH_CLIENTS_SHORT_NAME = "list_oauth_clients";
+export const TOOL_GET_OAUTH_CLIENT_SHORT_NAME = "get_oauth_client";
+export const TOOL_UPDATE_OAUTH_CLIENT_SHORT_NAME = "update_oauth_client";
+export const TOOL_DELETE_OAUTH_CLIENT_SHORT_NAME = "delete_oauth_client";
+export const TOOL_LIST_MEMBERS_SHORT_NAME = "list_members";
+export const TOOL_GET_MEMBER_SHORT_NAME = "get_member";
+export const TOOL_GET_MEMBER_OWNED_RESOURCES_SHORT_NAME =
+  "get_member_owned_resources";
+export const TOOL_REMOVE_MEMBERS_SHORT_NAME = "remove_members";
+export const TOOL_LIST_ROLES_SHORT_NAME = "list_roles";
+export const TOOL_GET_ROLE_SHORT_NAME = "get_role";
+export const TOOL_CREATE_ROLE_SHORT_NAME = "create_role";
+export const TOOL_UPDATE_ROLE_SHORT_NAME = "update_role";
+export const TOOL_DELETE_ROLE_SHORT_NAME = "delete_role";
+export const TOOL_LIST_SERVICE_ACCOUNTS_SHORT_NAME = "list_service_accounts";
+export const TOOL_GET_SERVICE_ACCOUNT_SHORT_NAME = "get_service_account";
+export const TOOL_CREATE_SERVICE_ACCOUNT_SHORT_NAME = "create_service_account";
+export const TOOL_UPDATE_SERVICE_ACCOUNT_SHORT_NAME = "update_service_account";
+export const TOOL_DELETE_SERVICE_ACCOUNT_SHORT_NAME = "delete_service_account";
 export const TOOL_CREATE_LIMIT_SHORT_NAME = "create_limit";
 export const TOOL_GET_LIMITS_SHORT_NAME = "get_limits";
 export const TOOL_UPDATE_LIMIT_SHORT_NAME = "update_limit";
@@ -81,6 +124,30 @@ export const TOOL_DELETE_LIMIT_SHORT_NAME = "delete_limit";
 export const TOOL_GET_AGENT_TOKEN_USAGE_SHORT_NAME = "get_agent_token_usage";
 export const TOOL_GET_LLM_PROXY_TOKEN_USAGE_SHORT_NAME =
   "get_llm_proxy_token_usage";
+export const TOOL_UPDATE_LLM_MODEL_SHORT_NAME = "update_llm_model";
+export const TOOL_DELETE_LLM_MODEL_SHORT_NAME = "delete_llm_model";
+export const TOOL_LIST_LLM_PROVIDER_KEYS_SHORT_NAME = "list_llm_provider_keys";
+export const TOOL_GET_LLM_PROVIDER_KEY_SHORT_NAME = "get_llm_provider_key";
+export const TOOL_UPDATE_LLM_PROVIDER_KEY_SHORT_NAME =
+  "update_llm_provider_key";
+export const TOOL_DELETE_LLM_PROVIDER_KEY_SHORT_NAME =
+  "delete_llm_provider_key";
+export const TOOL_LIST_VIRTUAL_KEYS_SHORT_NAME = "list_virtual_keys";
+export const TOOL_GET_VIRTUAL_KEY_SHORT_NAME = "get_virtual_key";
+export const TOOL_CREATE_VIRTUAL_KEY_SHORT_NAME = "create_virtual_key";
+export const TOOL_UPDATE_VIRTUAL_KEY_SHORT_NAME = "update_virtual_key";
+export const TOOL_DELETE_VIRTUAL_KEY_SHORT_NAME = "delete_virtual_key";
+export const TOOL_LIST_MODEL_POOLS_SHORT_NAME = "list_model_pools";
+export const TOOL_CREATE_MODEL_POOL_SHORT_NAME = "create_model_pool";
+export const TOOL_UPDATE_MODEL_POOL_SHORT_NAME = "update_model_pool";
+export const TOOL_DELETE_MODEL_POOL_SHORT_NAME = "delete_model_pool";
+export const TOOL_LIST_ENVIRONMENTS_SHORT_NAME = "list_environments";
+export const TOOL_GET_ENVIRONMENT_SHORT_NAME = "get_environment";
+export const TOOL_CREATE_ENVIRONMENT_SHORT_NAME = "create_environment";
+export const TOOL_UPDATE_ENVIRONMENT_SHORT_NAME = "update_environment";
+export const TOOL_DELETE_ENVIRONMENT_SHORT_NAME = "delete_environment";
+export const TOOL_LIST_AUDIT_LOGS_SHORT_NAME = "list_audit_logs";
+export const TOOL_GET_AUDIT_LOG_SHORT_NAME = "get_audit_log";
 export const TOOL_LIST_LLM_INTERACTIONS_SHORT_NAME = "list_llm_interactions";
 export const TOOL_GET_LLM_INTERACTION_SHORT_NAME = "get_llm_interaction";
 export const TOOL_LIST_LLM_SESSIONS_SHORT_NAME = "list_llm_sessions";
@@ -171,6 +238,7 @@ export const TOOL_LIST_SKILLS_SHORT_NAME = "list_skills";
 export const TOOL_LOAD_SKILL_SHORT_NAME = "load_skill";
 export const TOOL_CREATE_SKILL_SHORT_NAME = "create_skill";
 export const TOOL_UPDATE_SKILL_SHORT_NAME = "update_skill";
+export const TOOL_DELETE_SKILL_SHORT_NAME = "delete_skill";
 export const TOOL_EDIT_SKILL_SHORT_NAME = "edit_skill";
 // Plugins — client-native hook/skill bundles delivered to developer machines.
 // Access to one plugin is a grant on it; creating one takes plugin:create.
@@ -294,6 +362,7 @@ export const ARCHESTRA_TOOL_SHORT_NAMES = [
   TOOL_LIST_AGENTS_SHORT_NAME,
   TOOL_LIST_LLM_MODELS_SHORT_NAME,
   TOOL_EDIT_AGENT_SHORT_NAME,
+  TOOL_DELETE_AGENT_SHORT_NAME,
   TOOL_GET_AGENT_SKILL_POLICY_SHORT_NAME,
   TOOL_PATCH_AGENT_SKILL_POLICY_SHORT_NAME,
   TOOL_LIST_HOOKS_SHORT_NAME,
@@ -309,6 +378,8 @@ export const ARCHESTRA_TOOL_SHORT_NAMES = [
   TOOL_EDIT_MCP_DESCRIPTION_SHORT_NAME,
   TOOL_EDIT_MCP_CONFIG_SHORT_NAME,
   TOOL_CREATE_MCP_SERVER_SHORT_NAME,
+  TOOL_UNINSTALL_MCP_SERVER_SHORT_NAME,
+  TOOL_DELETE_MCP_REGISTRY_ENTRY_SHORT_NAME,
   TOOL_DEPLOY_MCP_SERVER_SHORT_NAME,
   TOOL_LIST_MCP_SERVER_DEPLOYMENTS_SHORT_NAME,
   TOOL_GET_MCP_SERVER_LOGS_SHORT_NAME,
@@ -327,12 +398,65 @@ export const ARCHESTRA_TOOL_SHORT_NAMES = [
   TOOL_REMOVE_TEAM_EXTERNAL_GROUP_SHORT_NAME,
   TOOL_GET_RESOURCE_PERMISSIONS_SHORT_NAME,
   TOOL_UPDATE_RESOURCE_PERMISSIONS_SHORT_NAME,
+  TOOL_TRANSFER_OWNERSHIP_SHORT_NAME,
+  TOOL_GET_ORGANIZATION_SETTINGS_SHORT_NAME,
+  TOOL_UPDATE_SKILLS_SETTINGS_SHORT_NAME,
+  TOOL_UPDATE_CONNECTION_SETTINGS_SHORT_NAME,
+  TOOL_UPDATE_KNOWLEDGE_SETTINGS_SHORT_NAME,
+  TOOL_UPDATE_MCP_SETTINGS_SHORT_NAME,
+  TOOL_UPDATE_AGENT_SETTINGS_SHORT_NAME,
+  TOOL_UPDATE_INTEGRATION_SETTINGS_SHORT_NAME,
+  TOOL_UPDATE_DEFAULT_ENVIRONMENT_SHORT_NAME,
+  TOOL_UPDATE_SECURITY_SETTINGS_SHORT_NAME,
+  TOOL_UPDATE_AUTH_SETTINGS_SHORT_NAME,
+  TOOL_LIST_IDENTITY_PROVIDERS_SHORT_NAME,
+  TOOL_GET_IDENTITY_PROVIDER_SHORT_NAME,
+  TOOL_LIST_OAUTH_CLIENTS_SHORT_NAME,
+  TOOL_GET_OAUTH_CLIENT_SHORT_NAME,
+  TOOL_UPDATE_OAUTH_CLIENT_SHORT_NAME,
+  TOOL_DELETE_OAUTH_CLIENT_SHORT_NAME,
+  TOOL_LIST_MEMBERS_SHORT_NAME,
+  TOOL_GET_MEMBER_SHORT_NAME,
+  TOOL_GET_MEMBER_OWNED_RESOURCES_SHORT_NAME,
+  TOOL_REMOVE_MEMBERS_SHORT_NAME,
+  TOOL_LIST_ROLES_SHORT_NAME,
+  TOOL_GET_ROLE_SHORT_NAME,
+  TOOL_CREATE_ROLE_SHORT_NAME,
+  TOOL_UPDATE_ROLE_SHORT_NAME,
+  TOOL_DELETE_ROLE_SHORT_NAME,
+  TOOL_LIST_SERVICE_ACCOUNTS_SHORT_NAME,
+  TOOL_GET_SERVICE_ACCOUNT_SHORT_NAME,
+  TOOL_CREATE_SERVICE_ACCOUNT_SHORT_NAME,
+  TOOL_UPDATE_SERVICE_ACCOUNT_SHORT_NAME,
+  TOOL_DELETE_SERVICE_ACCOUNT_SHORT_NAME,
   TOOL_CREATE_LIMIT_SHORT_NAME,
   TOOL_GET_LIMITS_SHORT_NAME,
   TOOL_UPDATE_LIMIT_SHORT_NAME,
   TOOL_DELETE_LIMIT_SHORT_NAME,
   TOOL_GET_AGENT_TOKEN_USAGE_SHORT_NAME,
   TOOL_GET_LLM_PROXY_TOKEN_USAGE_SHORT_NAME,
+  TOOL_UPDATE_LLM_MODEL_SHORT_NAME,
+  TOOL_DELETE_LLM_MODEL_SHORT_NAME,
+  TOOL_LIST_LLM_PROVIDER_KEYS_SHORT_NAME,
+  TOOL_GET_LLM_PROVIDER_KEY_SHORT_NAME,
+  TOOL_UPDATE_LLM_PROVIDER_KEY_SHORT_NAME,
+  TOOL_DELETE_LLM_PROVIDER_KEY_SHORT_NAME,
+  TOOL_LIST_VIRTUAL_KEYS_SHORT_NAME,
+  TOOL_GET_VIRTUAL_KEY_SHORT_NAME,
+  TOOL_CREATE_VIRTUAL_KEY_SHORT_NAME,
+  TOOL_UPDATE_VIRTUAL_KEY_SHORT_NAME,
+  TOOL_DELETE_VIRTUAL_KEY_SHORT_NAME,
+  TOOL_LIST_MODEL_POOLS_SHORT_NAME,
+  TOOL_CREATE_MODEL_POOL_SHORT_NAME,
+  TOOL_UPDATE_MODEL_POOL_SHORT_NAME,
+  TOOL_DELETE_MODEL_POOL_SHORT_NAME,
+  TOOL_LIST_ENVIRONMENTS_SHORT_NAME,
+  TOOL_GET_ENVIRONMENT_SHORT_NAME,
+  TOOL_CREATE_ENVIRONMENT_SHORT_NAME,
+  TOOL_UPDATE_ENVIRONMENT_SHORT_NAME,
+  TOOL_DELETE_ENVIRONMENT_SHORT_NAME,
+  TOOL_LIST_AUDIT_LOGS_SHORT_NAME,
+  TOOL_GET_AUDIT_LOG_SHORT_NAME,
   TOOL_LIST_LLM_INTERACTIONS_SHORT_NAME,
   TOOL_GET_LLM_INTERACTION_SHORT_NAME,
   TOOL_LIST_LLM_SESSIONS_SHORT_NAME,
@@ -380,6 +504,7 @@ export const ARCHESTRA_TOOL_SHORT_NAMES = [
   TOOL_LIST_SKILLS_SHORT_NAME,
   TOOL_LOAD_SKILL_SHORT_NAME,
   TOOL_CREATE_SKILL_SHORT_NAME,
+  TOOL_DELETE_SKILL_SHORT_NAME,
   TOOL_UPDATE_SKILL_SHORT_NAME,
   TOOL_EDIT_SKILL_SHORT_NAME,
   TOOL_LIST_PLUGINS_SHORT_NAME,
@@ -455,6 +580,8 @@ export const ARCHESTRA_TOOL_GROUPS = [
   { id: "mcp_servers", label: "MCP Servers" },
   { id: "teams", label: "Teams" },
   { id: "permissions", label: "Permissions" },
+  { id: "organization", label: "Organization" },
+  { id: "llm", label: "LLM Configuration" },
   { id: "limits", label: "Limits" },
   { id: "logs", label: "Logs" },
   { id: "tool_assignment", label: "Tool Assignment" },
@@ -530,6 +657,7 @@ export const ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME: Record<
   list_agents: "agents",
   list_llm_models: "agents",
   edit_agent: "agents",
+  delete_agent: "agents",
   get_agent_skill_policy: "agents",
   patch_agent_skill_policy: "agents",
   list_hooks: "agents",
@@ -548,6 +676,8 @@ export const ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME: Record<
   edit_mcp_config: "mcp_servers",
   create_mcp_server: "mcp_servers",
   deploy_mcp_server: "mcp_servers",
+  uninstall_mcp_server: "mcp_servers",
+  delete_mcp_registry_entry: "mcp_servers",
   list_mcp_server_deployments: "mcp_servers",
   get_mcp_server_logs: "mcp_servers",
   reload_mcp_server_tools: "mcp_servers",
@@ -567,12 +697,65 @@ export const ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME: Record<
 
   get_resource_permissions: "permissions",
   update_resource_permissions: "permissions",
+  transfer_ownership: "permissions",
+  get_organization_settings: "organization",
+  update_skills_settings: "organization",
+  update_connection_settings: "organization",
+  update_knowledge_settings: "organization",
+  update_mcp_settings: "organization",
+  update_agent_settings: "organization",
+  update_integration_settings: "organization",
+  update_default_environment: "organization",
+  update_security_settings: "organization",
+  update_auth_settings: "organization",
+  list_identity_providers: "organization",
+  get_identity_provider: "organization",
+  list_oauth_clients: "organization",
+  get_oauth_client: "organization",
+  update_oauth_client: "organization",
+  delete_oauth_client: "organization",
+  list_members: "organization",
+  get_member: "organization",
+  get_member_owned_resources: "organization",
+  remove_members: "organization",
+  list_roles: "permissions",
+  get_role: "permissions",
+  create_role: "permissions",
+  update_role: "permissions",
+  delete_role: "permissions",
+  list_service_accounts: "permissions",
+  get_service_account: "permissions",
+  create_service_account: "permissions",
+  update_service_account: "permissions",
+  delete_service_account: "permissions",
   create_limit: "limits",
   get_limits: "limits",
   update_limit: "limits",
   delete_limit: "limits",
   get_agent_token_usage: "limits",
   get_llm_proxy_token_usage: "limits",
+  update_llm_model: "llm",
+  delete_llm_model: "llm",
+  list_llm_provider_keys: "llm",
+  get_llm_provider_key: "llm",
+  update_llm_provider_key: "llm",
+  delete_llm_provider_key: "llm",
+  list_virtual_keys: "llm",
+  get_virtual_key: "llm",
+  create_virtual_key: "llm",
+  update_virtual_key: "llm",
+  delete_virtual_key: "llm",
+  list_model_pools: "llm",
+  create_model_pool: "llm",
+  update_model_pool: "llm",
+  delete_model_pool: "llm",
+  list_environments: "organization",
+  get_environment: "organization",
+  create_environment: "organization",
+  update_environment: "organization",
+  delete_environment: "organization",
+  list_audit_logs: "logs",
+  get_audit_log: "logs",
   list_llm_interactions: "logs",
   get_llm_interaction: "logs",
   list_llm_sessions: "logs",
@@ -629,6 +812,7 @@ export const ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME: Record<
   load_skill: "skills",
   create_skill: "skills",
   update_skill: "skills",
+  delete_skill: "skills",
   edit_skill: "skills",
 
   list_plugins: "plugins",

@@ -23,7 +23,7 @@ import {
 
 // Codex uses client_version to gate models that require a newer client.
 // An hourly workflow proposes updates from stable Codex CLI releases.
-const CODEX_MODELS_CLIENT_VERSION = "0.173.0";
+const CODEX_MODELS_CLIENT_VERSION = "0.174.0";
 
 const CodexModelsResponseSchema = z.object({
   models: z.array(
@@ -179,7 +179,9 @@ export async function fetchOpenAiModels(
     ].filter((limit): limit is number => typeof limit === "number");
     const supportedReasoningEfforts = reasoningEfforts.get(model.id);
     const capabilities: FetchedModelCapabilities = {
-      ...(classified ?? openAiSearchCapabilities(model.id)),
+      ...(classified ??
+        openAiSearchCapabilities(model.id) ??
+        openAiDecisionCapabilities(model.id)),
       ...(limits.length ? { outputLength: Math.min(...limits) } : {}),
       ...(supportedReasoningEfforts ? { supportedReasoningEfforts } : {}),
     };
@@ -193,6 +195,19 @@ export async function fetchOpenAiModels(
       },
     ];
   });
+}
+
+/**
+ * Models that also answer the Decisions API (`/v1/decisions`): today only
+ * `gpt-6-luna`, which chats as well, so it keeps its text output.
+ * https://developers.openai.com/api/docs/guides/decisions
+ */
+function openAiDecisionCapabilities(
+  id: string,
+): FetchedModelCapabilities | null {
+  return /^gpt-6-luna(?:-\d{4}-\d{2}-\d{2})?$/.test(id.toLowerCase())
+    ? { outputModalities: ["text", "decisions"], authoritative: true }
+    : null;
 }
 
 /**

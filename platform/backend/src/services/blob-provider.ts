@@ -3,6 +3,8 @@ import { blobProviderDefinition } from "@/blob-providers/registry";
 import logger from "@/logging";
 import BlobProviderModel from "@/models/blob-provider";
 import CostExportModel from "@/models/cost-export";
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed; the log archive is enterprise, and without it these tables stay empty
+import LogArchiveModel from "@/models/log-archive.ee";
 import { secretManager } from "@/secrets-manager";
 import {
   ApiError,
@@ -21,11 +23,11 @@ import {
  */
 class BlobProviderService {
   async list(organizationId: string): Promise<PublicBlobProvider[]> {
-    const [rows, exportNames] = await Promise.all([
+    const [rows, usage] = await Promise.all([
       BlobProviderModel.findByOrganization(organizationId),
-      CostExportModel.namesByBlobProvider(organizationId),
+      usageIn(organizationId),
     ]);
-    return rows.map((row) => toPublic(row, exportNames.get(row.id) ?? []));
+    return rows.map((row) => toPublic(row, usage));
   }
 
   async get(params: {
@@ -55,7 +57,7 @@ class BlobProviderService {
       config: data.config,
       secretId,
     });
-    return toPublic(row, []);
+    return toPublic(row, await usageIn(organizationId));
   }
 
   async update(params: {
@@ -127,16 +129,50 @@ class BlobProviderService {
     return this.withUsage(updated);
   }
 
-  async delete(params: { id: string; organizationId: string }): Promise<void> {
-    const existing = await this.require(params);
-    const exports = await CostExportModel.countByBlobProvider(existing.id);
-    if (exports > 0) {
-      throw new ApiError(
-        409,
-        `This blob provider is used by ${exports} cost export(s). Delete those exports or move them to another provider first.`,
-      );
+  /**
+   * Delete a provider. What writes to it (cost exports, the log archive)
+   * moves to `moveTo` first; without one, a provider in use is refused.
+   * Content the log archive already wrote there stays in the bucket but can
+   * no longer be opened from Logs, which the delete dialog says up front.
+   */
+  async delete(params: {
+    id: string;
+    organizationId: string;
+    moveTo?: string;
+  }): Promise<void> {
+    const { id, organizationId, moveTo } = params;
+    const existing = await this.require({ id, organizationId });
+    const [exports, archive] = await Promise.all([
+      CostExportModel.countByBlobProvider(existing.id),
+      LogArchiveModel.findByOrganization(organizationId),
+    ]);
+    const archiveUses = archive?.blobProviderId === existing.id;
+    if (exports > 0 || archiveUses) {
+      if (!moveTo) {
+        throw new ApiError(
+          409,
+          `This blob provider is used by ${describeUsers(exports, archiveUses)}. Move them to another blob provider first.`,
+        );
+      }
+      if (moveTo === existing.id) {
+        throw new ApiError(
+          400,
+          "Pick a different blob provider to move to than the one being deleted",
+        );
+      }
+      await this.require({ id: moveTo, organizationId });
+      await CostExportModel.moveBlobProvider({
+        organizationId,
+        from: existing.id,
+        to: moveTo,
+      });
+      await LogArchiveModel.moveProvider({
+        organizationId,
+        from: existing.id,
+        to: moveTo,
+      });
     }
-    await BlobProviderModel.delete(params);
+    await BlobProviderModel.delete({ id, organizationId });
     if (existing.secretId) await removeSecret(existing.secretId);
   }
 
@@ -174,8 +210,7 @@ class BlobProviderService {
   // === internal ===
 
   private async withUsage(row: BlobProviderRow): Promise<PublicBlobProvider> {
-    const names = await CostExportModel.namesByBlobProvider(row.organizationId);
-    return toPublic(row, names.get(row.id) ?? []);
+    return toPublic(row, await usageIn(row.organizationId));
   }
 
   private async require(params: {
@@ -229,16 +264,51 @@ export const blobProviderService = new BlobProviderService();
 
 // === internal ===
 
+type ProviderUsage = {
+  exportNames: Map<string, string[]>;
+  archiveProviderId: string | null;
+  archived: Map<string, { interactions: number; mcpToolCalls: number }>;
+};
+
+/** What uses each of an organization's providers, in three queries. */
+async function usageIn(organizationId: string): Promise<ProviderUsage> {
+  const [exportNames, archive, archived] = await Promise.all([
+    CostExportModel.namesByBlobProvider(organizationId),
+    LogArchiveModel.findByOrganization(organizationId),
+    LogArchiveModel.archivedByProvider(organizationId),
+  ]);
+  return {
+    exportNames,
+    archiveProviderId: archive?.blobProviderId ?? null,
+    archived,
+  };
+}
+
 function toPublic(
   row: BlobProviderRow,
-  costExports: string[],
+  usage: ProviderUsage,
 ): PublicBlobProvider {
   const { secretId, ...rest } = row;
   return {
     ...rest,
     hasCredentials: secretId !== null,
-    usedBy: { costExports },
+    usedBy: {
+      costExports: usage.exportNames.get(row.id) ?? [],
+      logArchive: usage.archiveProviderId === row.id,
+      archivedLogs: usage.archived.get(row.id) ?? {
+        interactions: 0,
+        mcpToolCalls: 0,
+      },
+    },
   };
+}
+
+function describeUsers(exports: number, archive: boolean): string {
+  const users = [
+    ...(exports > 0 ? [`${exports} cost export(s)`] : []),
+    ...(archive ? ["the log archive"] : []),
+  ];
+  return users.join(" and ");
 }
 
 function secretName(providerName: string): string {

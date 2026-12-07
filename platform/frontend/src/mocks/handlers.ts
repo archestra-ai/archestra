@@ -47,6 +47,7 @@ import { findMcpToolCall, mcpToolCallsSeed } from "./data/mcp-tool-calls";
 import {
   agentRuntimeTiersSeed,
   appearanceSettingsSeed,
+  logArchiveSeed,
   organizationDefaultModelSeed,
   organizationSeed,
   teamsSeed,
@@ -341,6 +342,8 @@ export const handlers: HttpHandler[] = [
     data: [],
     pagination: { limit: 20, hasNext: false, nextCursor: null },
   }),
+  // The Guardrails log's Source filter options; none by default.
+  ...getJson("/api/openappa/external-consult-sources", { data: [] }),
   ...getJson("/api/openappa/label-changes", { data: [] }),
   ...getJson("/api/openappa/yells/summary", { unresolved: 0 }),
   ...getJson("/api/openappa/yells", {
@@ -440,6 +443,8 @@ export const handlers: HttpHandler[] = [
     environmentOverrides: [],
     annotatorModelId: null,
     annotatorLlmApiKeyId: null,
+    reviewSummaryModelId: null,
+    reviewSummaryLlmApiKeyId: null,
   } satisfies archestraApiTypes.GetGuardrailsDeploymentResponses[200]),
   ...getJson("/health", healthSeed),
   ...getJson("/ready", {
@@ -767,6 +772,9 @@ export const handlers: HttpHandler[] = [
     defaultDecisionModel: "jev-1.13.0",
   }),
   ...getJson("/api/organization/agent-runtime-tiers", agentRuntimeTiersSeed),
+  // The LLM settings page's "Archive old logs" section.
+  ...getJson("/api/organization/log-archive", logArchiveSeed),
+  ...getJson("/api/blob-providers", []),
   // The agent settings page checks which runtime agents run on the default.
   ...getJson("/api/organization/agent-settings/default-model-dependents", {
     agents: [],

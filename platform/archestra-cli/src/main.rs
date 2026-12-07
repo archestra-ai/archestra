@@ -1,25 +1,36 @@
 //! `archestra`: the command line of the Archestra program for a user's
 //! computer. The actions of the MCP bridge (`archestra bridge start`, `stop`,
 //! `enable-auto-start`, `disable-auto-start`), `archestra update` and
-//! `archestra uninstall`.
+//! `archestra uninstall`. Where rooms are on, also `archestra rooms`.
 
 mod cli;
 
 use std::process::ExitCode;
 
-use archestra_cli::{bridge, uninstall, update};
+use archestra_cli::{bridge, rooms, uninstall, update};
 use cli::{Command, Invocation};
 use tracing::error;
 
 fn main() -> ExitCode {
-    let command = match cli::parse(std::env::args().skip(1)) {
+    // Rooms are off by default: where they are off, the command line does
+    // not know the word.
+    let rooms_enabled = rooms::enabled();
+    // The hook of a device where rooms were turned off again says nothing.
+    let mut words = std::env::args().skip(1);
+    if !rooms_enabled
+        && words.next().as_deref() == Some("rooms")
+        && words.next().as_deref() == Some("hook")
+    {
+        return ExitCode::SUCCESS;
+    }
+    let command = match cli::parse(std::env::args().skip(1), rooms_enabled) {
         Ok(Invocation::Run(command)) => command,
         Ok(Invocation::Help(help)) => {
-            println!("{}", help.text());
+            println!("{}", help.shown(rooms_enabled));
             return ExitCode::SUCCESS;
         }
         Err(error) => {
-            eprintln!("{error}\n\n{}", error.help().text());
+            eprintln!("{error}\n\n{}", error.help().shown(rooms_enabled));
             return ExitCode::from(2);
         }
     };
@@ -69,6 +80,7 @@ fn main() -> ExitCode {
         Command::BridgeDisableAutoStart => or_report(bridge::at_login::disable()),
         Command::Update => or_report(update::run()),
         Command::Uninstall => or_report(uninstall::run()),
+        Command::Rooms(args) => or_report(rooms::run(args)),
     }
 }
 

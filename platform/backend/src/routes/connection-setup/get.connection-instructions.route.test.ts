@@ -275,6 +275,18 @@ test("saved organization changes reach the next installed agent launch through t
       `set -eu\nsay() { :; }\nok() { :; }\n${script}`,
     );
     await exec("bash", [path.join(home, "install.sh")], { env });
+    // The first request in a fresh test process pays one-time warm-up (~1 s
+    // idle, more on a loaded runner), which can exceed the refresh's 2 s
+    // budget. Pay it here so launches measure a running server.
+    const warmUp = await fetch(`${origin}/v1/connection-instructions`, {
+      headers: {
+        authorization: `Bearer ${issueConnectionInstructionsToken({
+          setupId: setup.id,
+          secret: config.auth.secret ?? "",
+        })}`,
+      },
+    });
+    expect(warmUp.status).toBe(200);
     const launch = async () =>
       (
         await exec("bash", ["-c", 'source "$HOME/.bashrc"; claude -p work'], {

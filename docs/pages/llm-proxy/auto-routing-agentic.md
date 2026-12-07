@@ -2,12 +2,12 @@
 
 ## How It Picks a Model
 
-Jev does not pick the model. Jev scores the session's opening context, and Archestra's fitted routing plan combines those scores with your traffic history, model prices, and daily budget:
+The decision model (Jev by default) does not pick the model. It scores the session's opening context, and Archestra's fitted routing plan combines those scores with your traffic history, model prices, and daily budget:
 
-1. **Score the opening turn:** on a session's first request, Jev estimates the probability that fast, normal, or smart is the weakest tier that can finish the whole session as well as a frontier model, plus the chance that context will grow past roughly 100,000 tokens.
+1. **Score the opening turn:** on a session's first request, the decision model estimates the probability that fast, normal, or smart is the weakest tier that can finish the whole session as well as a frontier model, plus the chance that context will grow past roughly 100,000 tokens.
 2. **Estimate cost and quality per tier:** using a plan fitted from past sessions, Archestra predicts token usage, long-context exposure, and expected cost on each of your three models.
 3. **Allocate budget where it buys the most quality:** the plan picks the tier that maximizes expected quality within your daily budget.
-4. **Pin the session:** follow-up turns reuse the saved choice without calling Jev again.
+4. **Pin the session:** follow-up turns reuse the saved choice without calling the decision model again.
 
 ## Calling from Code and Client Constraints
 
@@ -61,14 +61,14 @@ const response = await client.chat.completions.create(
 - **Balanced:** halfway in cost between the two.
 - **Custom:** fixed daily target in USD.
 
-<span id="decision-model"></span>Each router chooses a decision-model provider, an organization-wide key, and a model. Jev is the only supported provider. Changing the decision model resets what that router has learned, and a custom decision model starts cold instead of reading the organization's shared past-session pool.
+<span id="decision-model"></span>Each router picks an organization-wide key and one of its decision models: Jev (the default, on the organization's primary Jev key), any OpenRouter decision model, a Microsoft-Decision deployment on Azure Foundry, OpenAI `gpt-6-luna`, or Gemini `gemini-decision-1`. Model sync marks these with the `decisions` output, and decision-only models stay out of chat pickers. Changing the decision model resets what that router has learned, and a custom decision model starts cold instead of reading the organization's shared past-session pool.
 
 ## How Sessions Stay Sticky
 
 - **Sending a session ID:** pass `X-Archestra-Session-Id` from your own apps. It is required when continuing a `/v1/unified-model/responses` conversation with `previous_response_id`; omitting it returns `400`. Archestra automatically reads session IDs sent by Open WebUI, Codex, OpenCode, Pi, and Claude.
 - **Without a session ID:** Archestra derives one from the virtual key, opening user message, initial instructions, and tool names. Changing initial instructions or the tool list produces a new routing decision.
-- **What goes to Jev:** a clipped excerpt of the opening user message and system instructions, plus tool names, with common API keys, bearer tokens, and opaque secrets redacted first. Tool schemas, tool results, and follow-up turns are never sent.
-- **Housekeeping bypass:** tool-free housekeeping requests (such as OpenCode session title generation) route straight to the **Fast** tier without calling Jev and without pinning or altering the session's routed tier.
+- **What goes to the decision model:** a clipped excerpt of the opening user message and system instructions, plus tool names, with common API keys, bearer tokens, and opaque secrets redacted first. Tool schemas, tool results, and follow-up turns are never sent.
+- **Housekeeping bypass:** tool-free housekeeping requests (such as OpenCode session title generation) route straight to the **Fast** tier without calling the decision model and without pinning or altering the session's routed tier.
 - **Plan refits:** a background job fits a new versioned plan from completed sessions at least once a day, and within about a minute after you edit a router.
 
 ## Test and Simulate Through the API
@@ -97,10 +97,10 @@ Archestra routes a session to the **Normal** tier whenever it cannot make a reli
 | --- | --- |
 | **Cold start** | Fewer than 200 finished sessions of its own and not enough scored past sessions to clear [`ARCHESTRA_AUTO_ROUTING_MIN_SESSIONS`](/docs/admin/deployment/configuration#ARCHESTRA_AUTO_ROUTING_MIN_SESSIONS). |
 | **No valid plan** | No plan published yet, or active plan is stale because tier models or prices changed. |
-| **Scorer error, timeout, or open circuit** | Jev fails, exceeds [`ARCHESTRA_AUTO_ROUTING_SCORER_TIMEOUT_MS`](/docs/admin/deployment/configuration#ARCHESTRA_AUTO_ROUTING_SCORER_TIMEOUT_MS), or trips the live circuit breaker (3 consecutive live timeouts open the circuit and skip Jev until recovery; HTTP `429` honors `Retry-After`). |
+| **Scorer error, timeout, or open circuit** | The decision model fails, exceeds [`ARCHESTRA_AUTO_ROUTING_SCORER_TIMEOUT_MS`](/docs/admin/deployment/configuration#ARCHESTRA_AUTO_ROUTING_SCORER_TIMEOUT_MS), or trips the live circuit breaker (3 consecutive live timeouts open the circuit and skip the decision model until recovery; HTTP `429` honors `Retry-After`). |
 | **No user text** | Request has no user text to score (for example Bedrock Converse payloads). |
 | **Incompatible tier model** | In Chat or Archestra agents, a router with a Responses-only model in any tier runs on the normal model. |
-| **Router disabled or incomplete** | Auto routing is off, a tier is unset, or the organization has no Jev key. |
+| **Router disabled or incomplete** | Auto routing is off, a tier is unset, or the router's decision-model key is missing (by default, the organization's Jev key). |
 
 ## Long-Context Prices
 

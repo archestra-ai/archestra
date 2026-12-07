@@ -54,7 +54,7 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read # Checkout the line's head.
-      id-token: write # Docker Hub OIDC pull login for Docker Scout.
+      id-token: write # Docker Hub OIDC pull login for Docker Scout; Google Cloud for build caches.
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.targets.outputs.matrix) }}
@@ -77,6 +77,17 @@ jobs:
         with:
           dockerfile: ${{ matrix.dockerfile || format('{0}/Dockerfile', matrix.context) }}
           dockerhub-oidc-connection-id: ${{ vars.DOCKERHUB_OIDC_CONNECTION_ID }}
+      # Main's image builds keep these caches in Artifact Registry
+      # (build-native-multi-arch-image.yml); this job only reads them.
+      - name: Choose build cache registry
+        id: build-cache
+        uses: archestra-ai/.github/actions/ci-build-cache@v1.48.1
+        with:
+          registry: us-docker.pkg.dev/friendly-path-465518-r6/ci-build-cache-trusted
+          fallback: ghcr.io/archestra-ai/ci
+          service_account: ci-build-cache@friendly-path-465518-r6.iam.gserviceaccount.com
+          workload_identity_provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
+          project: friendly-path-465518-r6
       - name: Build image
         uses: $/.github/actions/build-docker-image
         with:
@@ -90,7 +101,7 @@ jobs:
           tags: ${{ env.IMAGE_REFERENCE }}
           version: ${{ steps.version.outputs.version }}
           # Read-only: the publish paths own cache export for these images.
-          cache-from: type=registry,ref=ghcr.io/archestra-ai/ci/${{ matrix.image == 'platform-slim' && 'platform' || matrix.image }}:buildcache-amd64
+          cache-from: type=registry,ref=${{ steps.build-cache.outputs.prefix }}/${{ matrix.image == 'platform-slim' && 'platform' || matrix.image }}:buildcache-amd64
       - name: Log in to Docker Hub
         uses: $/.github/actions/docker-login
         with:

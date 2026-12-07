@@ -23,6 +23,11 @@ export type AppaChildReturnCompletion = {
 export type CollectedChildReturns = {
   /** Every structured completed leaf. */
   completions: AppaChildReturnCompletion[];
+  /**
+   * The tasks a Grok memory transcript frames as background commands. The
+   * framing is the client's word: each still has to be no child of the session.
+   */
+  transcriptCommandTasks: string[];
 };
 
 /** Returns named by the ids policy knows their spawn calls by. */
@@ -110,6 +115,7 @@ export function collectAndStripChildReturns(
 ): CollectedChildReturns {
   const collected: CollectedChildReturns = {
     completions: [],
+    transcriptCommandTasks: [],
   };
   const nativeResultCallIds = collectNativeResultCallIds(
     body,
@@ -148,13 +154,26 @@ export function collectAndStripChildReturns(
             { ...options, grokDurableHistory: false },
           );
           collected.completions.push(...nested.completions);
+          for (const task of nested.transcriptCommandTasks)
+            collected.transcriptCommandTasks.push(task);
           return history.serialize();
         }
       }
       if (options.grokSubagentReturns && !context.assistantOrigin) {
         const convert = (text: string): string | undefined => {
-          const outputs = grokChildOutputs(text);
-          if (!outputs) return undefined;
+          // A background command's output is no child's: alone it stays as the
+          // client sent it, and beside a subagent's it is left out.
+          const tasks = grokChildOutputs(text) ?? [];
+          const outputs = tasks.flatMap((output) =>
+            output.kind === "subagent" ? [output] : [],
+          );
+          // A live result's tasks are checked beside its call; a transcript's
+          // results have no call to check them by.
+          if (options.grokDurableHistory === false)
+            for (const task of tasks)
+              if (task.kind !== "subagent")
+                collected.transcriptCommandTasks.push(task.id);
+          if (outputs.length === 0) return undefined;
           return JSON.stringify({
             status: Object.fromEntries(
               outputs.map((output) => {
@@ -379,9 +398,7 @@ export function collectAndStripChildReturns(
   };
 
   walk(body);
-  return {
-    completions: collected.completions,
-  };
+  return collected;
 }
 
 /**

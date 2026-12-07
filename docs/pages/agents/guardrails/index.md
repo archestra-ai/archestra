@@ -74,4 +74,14 @@ Required permissions:
 - [`guardrailsPolicy:update`](/docs/reference/permissions#guardrailsPolicy:update) to write the policy.
 - [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update) to turn enforcement on or off.
 
-**Next:** Check how to [manage your policy](/docs/agents/guardrails/policies) to cover more tools, [test your policy](/docs/agents/guardrails/policies#validating-the-policy), and [deal with agents stuck because of the policy](/docs/agents/guardrails/policies#yells).
+<span id="off-observe-and-enforce"></span>
+
+## Gradual Rollout
+
+You don't have to start with full blocking on day one. Under **Settings → Guardrails**, choose one of three modes:
+
+- **Off:** Guardrails are turned off.
+- **Observe:** Archestra checks every tool call and logs what would have been blocked, without stopping the agent. Use this to test a new policy on real traffic before you start blocking people. Tools explicitly marked `blocked` are still blocked.
+- **Enforce:** Calls that break your policy wait until a person approves them or the agent works around the restriction. Saving your first policy turns on Enforce unless you already picked a mode.
+
+If you run background agents with [Agent Runtime](/docs/agents/runtime) where no one is watching the screen, set **Approvals** to **Automatic in Agent Runtime** so they don't pause waiting for a click. For sensitive actions that should always require a human sign-off, even in Observe, add them under **Approvals that need a person**.

@@ -2475,6 +2475,11 @@ function parseOpenAppaPostgresMaxConnections(envValue?: string): number {
 }
 
 /**
+ * @deprecated Removed in 1.6.0; the review summary model is picked in
+ * Guardrails settings, which wins over these variables. At startup the pair is
+ * saved there when an organization key serves the model
+ * (migrateReviewSummaryEnvSelection).
+ *
  * Explicit opt-in model for OpenAPPA review summaries. Both variables must be
  * set together; both blank keeps summaries disabled. The provider must be a
  * chat-capable supported provider, and its credentials come from the existing
@@ -2529,6 +2534,16 @@ function parseOpenAppaReviewSummary({
   return { provider: supportedProvider, model: trimmedModel };
 }
 
+/**
+ * Sandboxes as plain Kubernetes pods, being tried on selected deployments:
+ * code sandboxes run one unprivileged pod each instead of on a Dagger engine,
+ * and Agent Runtime sandboxes are reconciled by the platform instead of the
+ * Agent Sandbox controller. Off, everything runs as before.
+ */
+const podSandboxes =
+  process.env.ARCHESTRA_EXPERIMENTAL_POD_SANDBOXES?.trim().toLowerCase() ===
+  "true";
+
 // The code execution sandbox (run_command / upload_file / download_file, plus
 // skill activation-mounts) runs on a Dagger engine. Two ways it turns on:
 //   1. An explicit ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST — an operator-
@@ -2557,7 +2572,11 @@ const skillsSandboxEnabled = isCodeRuntimeEnabled({
 // Read before the config object so the sandbox ceiling can be checked against it.
 const daggerEngineMemoryRequest =
   process.env.ARCHESTRA_DAGGER_RUNTIME_ENGINE_MEMORY_REQUEST || "6Gi";
-const daggerRuntimeRunnerHost = skillsSandboxDaggerRunnerHost;
+const codeRuntimeBackend: "dagger" | "pod" = podSandboxes ? "pod" : "dagger";
+// A runner host names a Dagger engine. Pod sandboxes have none, so every run
+// routes to its own target as it does with no host set.
+const daggerRuntimeRunnerHost =
+  codeRuntimeBackend === "pod" ? undefined : skillsSandboxDaggerRunnerHost;
 const daggerRuntimeEnabled = skillsSandboxEnabled;
 
 // persistent "My Files" byte storage backend; the root is validated (required +
@@ -2834,6 +2853,15 @@ const config = {
    */
   agentRuntime: {
     /**
+     * What turns a run's Sandbox object into a pod. `upstream` is the Agent
+     * Sandbox controller, installed in the cluster with its CRDs. `builtin` is
+     * the platform itself, for clusters where that controller cannot be
+     * installed: it needs no CRD and no controller.
+     */
+    sandboxController: (podSandboxes ? "builtin" : "upstream") as
+      | "upstream"
+      | "builtin",
+    /**
      * Namespace for Agent Runtime pods whose Agent's Environment sets none,
      * so runs can live apart from MCP servers. An Environment's own namespace
      * still wins; unset falls back to the organization's default Environment
@@ -2899,6 +2927,14 @@ const config = {
       process.env.ARCHESTRA_AGENT_RUNTIME_DEFAULT_IDLE_TIMEOUT_MINUTES,
       60,
     ),
+    /**
+     * Continue a turn whose pod was lost (a node reclaimed or drained, an
+     * eviction) with a new turn in the same workspace, instead of leaving the
+     * run failed until someone continues it. See `auto-continue.ts`.
+     */
+    autoContinueInterruptedTurns:
+      process.env.ARCHESTRA_AGENT_RUNTIME_AUTO_CONTINUE_INTERRUPTED_TURNS ===
+      "true",
     // `workspaceStorageSize` (the quantity a volume claim takes) and
     // `workspaceStorageGiB` (the same size in GiB, which runs and the tier
     // settings are told): the volume of a run whose tier sets none.
@@ -3821,6 +3857,76 @@ const config = {
     enabled: daggerRuntimeEnabled,
     runnerHost: daggerRuntimeRunnerHost,
     /**
+     * What runs sandbox commands. `dagger` is a Dagger engine; `pod` is one
+     * unprivileged Kubernetes pod per sandbox, with no engine, no privileged
+     * container and no volume.
+     */
+    backend: codeRuntimeBackend,
+    pod: {
+      /**
+       * Image of a pod sandbox. It must be the baked sandbox base: a pod runs
+       * as an unprivileged user, so nothing can be installed into it at start.
+       * It ships with each release, at the platform's version.
+       */
+      image:
+        process.env.ARCHESTRA_CODE_RUNTIME_POD_IMAGE?.trim() ||
+        pinReleaseImage({
+          image: `ghcr.io/archestra-ai/sandbox-base:${appVersion}`,
+          digests: releaseImageDigests,
+        }),
+      /**
+       * Spare pods kept running per environment, so a new sandbox takes one
+       * without waiting for a pod to start. 0 starts every pod on demand.
+       */
+      warmPoolSize: parseNonNegativeInt(
+        process.env.ARCHESTRA_CODE_RUNTIME_POD_WARM_POOL_SIZE,
+        1,
+      ),
+      /**
+       * How long a sandbox's pod waits for its next command before it exits.
+       * Its files live as long as the pod, so the next command after this
+       * rebuilds them by running the sandbox's commands again. Pods that sit
+       * idle reserve little, and the idlest give way when a node is full.
+       */
+      idleTimeoutMinutes: parsePositiveInt(
+        process.env.ARCHESTRA_CODE_RUNTIME_POD_IDLE_TIMEOUT_MINUTES,
+        60,
+      ),
+      /**
+       * What each sandbox pod reserves on its node. A sandbox sits idle
+       * between commands for up to its idle timeout, so the default is small:
+       * reservations, not use, decide how many sandboxes a node takes.
+       */
+      cpuRequest:
+        process.env.ARCHESTRA_CODE_RUNTIME_POD_CPU_REQUEST?.trim() || "10m",
+      memoryRequest:
+        process.env.ARCHESTRA_CODE_RUNTIME_POD_MEMORY_REQUEST?.trim() || "64Mi",
+      /**
+       * Each namespace's snapshot store: what a sandbox's commands changed,
+       * kept so a sandbox that loses its pod comes back without running any
+       * of them again.
+       */
+      snapshots: {
+        /** The store's disk. The least recently used sandboxes go when full. */
+        storageSize:
+          process.env.ARCHESTRA_CODE_RUNTIME_POD_SNAPSHOT_STORAGE_SIZE?.trim() ||
+          "20Gi",
+        storageClass:
+          process.env.ARCHESTRA_CODE_RUNTIME_POD_SNAPSHOT_STORAGE_CLASS?.trim() ||
+          undefined,
+        /** A sandbox unused this long loses its snapshot. */
+        retentionDays: parsePositiveInt(
+          process.env.ARCHESTRA_CODE_RUNTIME_POD_SNAPSHOT_RETENTION_DAYS,
+          7,
+        ),
+        /** What one command may change and still be kept, uncompressed. */
+        maxLayerBytes: parsePositiveInt(
+          process.env.ARCHESTRA_CODE_RUNTIME_POD_SNAPSHOT_MAX_LAYER_BYTES,
+          4 * 1024 * 1024 * 1024,
+        ),
+      },
+    },
+    /**
      * Namespace for the code sandbox's Dagger engines, apart from MCP
      * servers. Engines run privileged, and Pod Security is per namespace, so
      * sharing one forces the MCP namespace to allow `privileged`. When set,
@@ -4462,6 +4568,19 @@ const config = {
   devFeedback: {
     enabled: process.env.ARCHESTRA_DEV_FEEDBACK_ENABLED === "true",
   },
+  /**
+   * Rooms: feeds of messages and files that coding sessions of several people
+   * share, read and written through `/api/rooms` by a client on each machine.
+   * Off unless the deployment turns it on. Files are held as Postgres bytea,
+   * so the cap bounds a single request's memory as well as row size.
+   */
+  rooms: {
+    enabled: process.env.ARCHESTRA_ROOMS_ENABLED === "true",
+    maxFileBytes: parsePositiveInt(
+      process.env.ARCHESTRA_ROOMS_MAX_FILE_BYTES,
+      25 * 1024 * 1024,
+    ),
+  },
   ngrok: {
     // When set, the backend brings up an ngrok tunnel in-process (via the ngrok
     // agent SDK) so the instance is reachable from the Internet for inbound
@@ -4539,6 +4658,17 @@ const config = {
     chatConversationsDays: parseRetentionDays(
       "ARCHESTRA_CHAT_CONVERSATIONS_RETENTION_DAYS",
       process.env.ARCHESTRA_CHAT_CONVERSATIONS_RETENTION_DAYS,
+    ),
+  },
+  // Log archive (enterprise; log-archive/archive.ee.ts): the content of LLM
+  // and MCP logs older than this many days moves to the blob provider each
+  // organization picks in Settings > LLM. 0 (the default) turns it off; with
+  // no provider picked, an organization's logs stay where they are. Checked
+  // at boot with the retention windows (data-retention/license-gate.ee.ts).
+  logArchive: {
+    afterDays: parseRetentionDays(
+      "ARCHESTRA_LOG_ARCHIVE_AFTER_DAYS",
+      process.env.ARCHESTRA_LOG_ARCHIVE_AFTER_DAYS,
     ),
   },
 };

@@ -895,6 +895,48 @@ describe("Grok protected child binding", () => {
       ).toBe(true);
     },
   );
+  test("a retrieval result names its tasks only when nothing in it reads as a subagent's output", () => {
+    const retrieval = (content: string, task_ids: unknown = ["polled"]) => ({
+      id: "wait",
+      name: "get_command_or_subagent_output",
+      arguments: { task_ids },
+      content,
+      structured: false,
+      isError: false,
+    });
+    const commandOutput =
+      "=== Task command-task ===\nCommand: sleep 3; echo CMD_OUT\nStatus: completed\nDuration: 3.02s\nExit Code: 0\n\n=== Output ===\nCMD_OUT\n";
+    expect(adapter.retrievedOtherTasks(retrieval(commandOutput))).toEqual([
+      "polled",
+      "command-task",
+    ]);
+    // The client's own word that it knows no such task.
+    expect(
+      adapter.retrievedOtherTasks(
+        retrieval("Task polled not found. Known task IDs: []"),
+      ),
+    ).toEqual(["polled", "polled"]);
+    // Command framing is the client's word: until its tasks are checked
+    // against the session's children, the result still needs admission.
+    expect(adapter.isChildCompletionResult(retrieval(commandOutput))).toBe(
+      true,
+    );
+    for (const result of [
+      retrieval(
+        `=== Task ${child} ===\nCommand: [subagent:general-purpose] Synthetic\nStatus: running\nDuration: 0.35s\n\n=== Output ===\npartial\n`,
+      ),
+      retrieval(JSON.stringify({ status: { [child]: { completed: "V" } } })),
+      retrieval(commandOutput, "polled"),
+      retrieval(commandOutput, []),
+      // Text in no known framing, and a framing the parser refuses.
+      retrieval("The task wrote this."),
+      retrieval("=== Multi-wait (wait_all) ===\ntruncated"),
+      { ...retrieval(commandOutput), arguments: undefined },
+      { ...retrieval(commandOutput), name: "spawn_subagent" },
+      { ...retrieval(commandOutput), isError: true },
+    ])
+      expect(adapter.retrievedOtherTasks(result)).toBeUndefined();
+  });
 });
 
 describe("observed Grok question protocol", () => {

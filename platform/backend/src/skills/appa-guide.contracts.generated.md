@@ -443,7 +443,7 @@ OpenAPPA rejects configurations referencing selectors under incompatible keys (f
 
 When multiple sources are configured for an audience key, the resulting audience is their union. For example, `internal = ["google-workspace:full-members", "slack:full-members"]` combines members returned by both providers.
 
-`within = "internal"` asserts that all members of the group belong to `internal`. OpenAPPA accepts this assertion without verifying individual member IDs against `internal` sources or checking email domains. Groups may declare `within = "self"` or `within = "internal"`.
+`within = "internal"` asserts that all members of the group belong to `internal`. OpenAPPA accepts this assertion without verifying individual member IDs against `internal` sources or checking email domains. `internal` is the only value `within` accepts.
 
 Policies can reference provider groups directly as `"@slack:user-group/oncall"` without declaring an explicit `[policy.audience.group.<name>]` block, provided the `slack` provider is configured:
 

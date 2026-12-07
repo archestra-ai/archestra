@@ -47,6 +47,9 @@ const BINDINGS: PortBindings = {
   },
   selfServiceInclude: () => import("@/services/openappa-server-rules"),
   ownedResourceHandoff: () => import("@/services/owned-resource-handoff"),
+  chatOpsMessageReplay: () => import("@/agents/chatops/chatops-message-replay"),
+  // oxlint-disable-next-line no-restricted-imports -- dual-licensed; only reached for rows the enterprise log archive moved
+  archivedLogContent: () => import("@/log-archive/hydrate.ee"),
 };
 
 bindPorts(BINDINGS);

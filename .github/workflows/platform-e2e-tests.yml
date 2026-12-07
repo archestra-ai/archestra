@@ -186,12 +186,30 @@ jobs:
       # tag a release line's build found no layer to reuse. Nothing else
       # exports a release line's intermediate layers (the staging builds that
       # fill `buildcache-amd64` are main's), so its E2E build exports them.
+      # The caches this job writes (`buildcache`, `buildcache-release-*` and
+      # the MCP Server Base's) live in Artifact Registry on the GCE runners:
+      # exporting them to GHCR was most of the runners' internet egress. On
+      # any other runner, and for untrusted PRs, they stay on GHCR. The
+      # `buildcache-amd64` the staging builds fill is read from
+      # ci-build-cache-trusted there (release builds read it, so only main
+      # and release branches may write it).
+      - name: Choose build cache registry
+        id: build-cache
+        uses: archestra-ai/.github/actions/ci-build-cache@v1.48.1
+        with:
+          registry: us-docker.pkg.dev/friendly-path-465518-r6/ci-build-cache
+          fallback: ${{ env.PLATFORM_IMAGE_REGISTRY }}
+          service_account: ci-build-cache@friendly-path-465518-r6.iam.gserviceaccount.com
+          workload_identity_provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
+          project: friendly-path-465518-r6
+          enabled: ${{ env.UNTRUSTED_PR != 'true' }}
+
       - name: Resolve platform build cache
         id: platform-cache
         if: ${{ matrix.use-build-action }}
         env:
           BASE_REF: ${{ github.event.merge_group.base_ref || github.base_ref || github.ref_name }}
-          IMAGE_REPO: ${{ env.PLATFORM_IMAGE_REGISTRY }}/${{ env.PLATFORM_IMAGE_NAME }}
+          IMAGE_REPO: ${{ steps.build-cache.outputs.prefix }}/${{ env.PLATFORM_IMAGE_NAME }}
         run: |
           set -euo pipefail
           if [[ "${BASE_REF#refs/heads/}" =~ ^release/([0-9]+\.[0-9]+)$ ]]; then
@@ -232,7 +250,7 @@ jobs:
           # Read-only caches: untrusted PRs have no registry credentials to export back.
           cache-from: |
             type=registry,ref=${{ steps.platform-cache.outputs.ref }}
-            type=registry,ref=${{ env.PLATFORM_IMAGE_REGISTRY }}/${{ env.PLATFORM_IMAGE_NAME }}:buildcache-amd64
+            type=registry,ref=${{ steps.build-cache.outputs.backend == 'artifact-registry' && 'us-docker.pkg.dev/friendly-path-465518-r6/ci-build-cache-trusted' || env.PLATFORM_IMAGE_REGISTRY }}/${{ env.PLATFORM_IMAGE_NAME }}:buildcache-amd64
 
       - name: Log in to GHCR
         if: ${{ matrix.use-build-action && env.UNTRUSTED_PR != 'true' }}
@@ -334,7 +352,7 @@ jobs:
           # to avoid last-writer-wins cache-manifest clobbering.
           cache-from: |
             type=registry,ref=${{ steps.platform-cache.outputs.ref }}
-            type=registry,ref=${{ env.PLATFORM_IMAGE_REGISTRY }}/${{ env.PLATFORM_IMAGE_NAME }}:buildcache-amd64
+            type=registry,ref=${{ steps.build-cache.outputs.backend == 'artifact-registry' && 'us-docker.pkg.dev/friendly-path-465518-r6/ci-build-cache-trusted' || env.PLATFORM_IMAGE_REGISTRY }}/${{ env.PLATFORM_IMAGE_NAME }}:buildcache-amd64
           # Exact input-hash tags handle whole-image reuse; publisher mode=max caches
           # supply intermediate layers, so E2E only needs to export final layers.
           # A release line exports its intermediate layers too (see "Resolve
@@ -342,7 +360,7 @@ jobs:
           # Only this first build on the fresh builder exports it: exporting
           # from reused BuildKit state (the second build) dropped the BuildKit
           # connection (rpc EOF) after the images were already pushed.
-          cache-to: type=registry,ref=${{ steps.platform-cache.outputs.ref }},mode=${{ steps.platform-cache.outputs.mode }}
+          cache-to: type=registry,ref=${{ steps.platform-cache.outputs.ref }},mode=${{ steps.platform-cache.outputs.mode }},ignore-error=true
 
       # Full image for the docker run jobs: `unified` and `unified-slim` share
       # the runtime stage, so on the slim build's live builder only the
@@ -371,7 +389,7 @@ jobs:
           # The registry refs only backstop a same-run builder loss.
           cache-from: |
             type=registry,ref=${{ steps.platform-cache.outputs.ref }}
-            type=registry,ref=${{ env.PLATFORM_IMAGE_REGISTRY }}/${{ env.PLATFORM_IMAGE_NAME }}:buildcache-amd64
+            type=registry,ref=${{ steps.build-cache.outputs.backend == 'artifact-registry' && 'us-docker.pkg.dev/friendly-path-465518-r6/ci-build-cache-trusted' || env.PLATFORM_IMAGE_REGISTRY }}/${{ env.PLATFORM_IMAGE_NAME }}:buildcache-amd64
 
       # Preserve the exact image pair even when later browser tests fail. The
       # nightly scanner consumes these immutable refs, not overall E2E success.
@@ -437,9 +455,9 @@ jobs:
           # Trusted pushes tag both the commit SHA (what the jobs pull) and the
           # input-hash tag (what the reuse step above checks next time).
           tags: ${{ env.UNTRUSTED_PR != 'true' && format('{0}/{1}:{2},{3}', env.MCP_SERVER_BASE_IMAGE_REGISTRY, env.MCP_SERVER_BASE_IMAGE_NAME, github.sha, steps.mcp-base-reuse.outputs.input_tag) || format('{0}:{1}', matrix.local-tag-prefix, github.sha) }}
-          cache-from: type=registry,ref=${{ env.MCP_SERVER_BASE_IMAGE_REGISTRY }}/${{ env.MCP_SERVER_BASE_IMAGE_NAME }}:buildcache
+          cache-from: type=registry,ref=${{ steps.build-cache.outputs.prefix }}/${{ env.MCP_SERVER_BASE_IMAGE_NAME }}:buildcache
           # Untrusted PRs have no registry credentials to export the cache back.
-          cache-to: ${{ env.UNTRUSTED_PR != 'true' && format('type=registry,ref={0}/{1}:buildcache,mode=max', env.MCP_SERVER_BASE_IMAGE_REGISTRY, env.MCP_SERVER_BASE_IMAGE_NAME) || '' }}
+          cache-to: ${{ env.UNTRUSTED_PR != 'true' && format('type=registry,ref={0}/{1}:buildcache,mode=max,ignore-error=true', steps.build-cache.outputs.prefix, env.MCP_SERVER_BASE_IMAGE_NAME) || '' }}
 
       # Export as artifact for fast co-located downloads in E2E jobs. Untrusted
       # PRs only: they are the sole consumer (test jobs use source=artifact for

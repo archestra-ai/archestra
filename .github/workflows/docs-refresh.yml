@@ -68,7 +68,7 @@ jobs:
       github.repository == 'archestra-ai/archestra' &&
       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) &&
       (github.event_name == 'workflow_dispatch' || github.event.schedule == '0 6 * * 1')
-    runs-on: ${{ vars.GCE_RUNNERS == 'on' && 'archestra-gce-8core' || 'ubuntu-24.04-8core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch.
+    runs-on: ${{ vars.GCE_RUNNERS == 'on' && 'archestra-gce-8core-spot' || 'ubuntu-24.04-8core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch.
     timeout-minutes: 60
     permissions:
       contents: read
@@ -107,7 +107,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' || github.event.schedule == '0 6 * * 1')
     # Standard GCE VMs, never Spot: a preemption would cut a run short, and
     # every run gets the same CPU, unlike GitHub's pool.
-    runs-on: ${{ vars.GCE_RUNNERS == 'on' && 'archestra-gce-16core' || 'ubuntu-24.04-16core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch.
+    runs-on: ${{ vars.GCE_RUNNERS == 'on' && 'archestra-gce-16core-spot' || 'ubuntu-24.04-16core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch.
     timeout-minutes: 90
     permissions:
       contents: read
@@ -194,7 +194,7 @@ jobs:
       # The App token makes the push and the pull request trigger ordinary CI.
       - name: Generate releaser token
         id: token
-        uses: archestra-ai/.github/actions/github-app-token@v1.32.0
+        uses: archestra-ai/.github/actions/github-app-token@v1.46.2
         with:
           app-id: ${{ secrets.ARCHESTRA_RELEASER_GITHUB_APP_ID }}
           private-key: ${{ secrets.ARCHESTRA_RELEASER_GITHUB_APP_PRIVATE_KEY }}
@@ -327,7 +327,7 @@ jobs:
           echo "$targets"
           echo "targets=$targets" >> "$GITHUB_OUTPUT"
       - name: Authenticate to read the bot token
-        uses: archestra-ai/.github/actions/google-auth@v1.32.0
+        uses: archestra-ai/.github/actions/google-auth@v1.46.2
         with:
           service_account: ${{ vars.DOCS_REFRESH_GCP_SERVICE_ACCOUNT }}
           workload_identity_provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
@@ -374,7 +374,7 @@ jobs:
           echo "pulls=$pulls" >> "$GITHUB_OUTPUT"
       - name: Authenticate to read the bot token
         if: steps.select.outputs.pulls != '[]'
-        uses: archestra-ai/.github/actions/google-auth@v1.32.0
+        uses: archestra-ai/.github/actions/google-auth@v1.46.2
         with:
           service_account: ${{ vars.DOCS_REFRESH_GCP_SERVICE_ACCOUNT }}
           workload_identity_provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}

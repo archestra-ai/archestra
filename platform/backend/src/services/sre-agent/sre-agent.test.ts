@@ -33,6 +33,8 @@ import { openappaBatteriesService } from "@/openappa/batteries";
 import { openappaDeclarations } from "@/openappa/declarations";
 import { assignToolToAgent } from "@/services/agent-tool-assignment";
 import { filterToolsByCallerCatalogAccess } from "@/services/caller-catalog-access";
+import { listEnvironments } from "@/services/environments/environment";
+import { deleteEnvironmentAndReassign } from "@/services/environments/environment-api";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { renderSystemPrompt } from "@/templating";
 import { describe, expect, test } from "@/test";
@@ -732,6 +734,78 @@ describe("sreAgentService", () => {
     expect(
       (await SreRuntimeModel.findAgent(SRE_AGENT_ID))?.deletedAt,
     ).toBeInstanceOf(Date);
+  });
+
+  test("the SRE environment is built in and can't be deleted, so nothing moves", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+  }) => {
+    const { organizationId, admin } = await seedSreAgent({
+      makeOrganization,
+      makeUser,
+      makeMember,
+    });
+
+    const { environments } = await listEnvironments({
+      organizationId,
+      userId: admin.id,
+    });
+    expect(
+      environments.find((environment) => environment.id === SRE_ENVIRONMENT_ID)
+        ?.builtIn,
+    ).toBe(true);
+    await expect(
+      deleteEnvironmentAndReassign({
+        id: SRE_ENVIRONMENT_ID,
+        organizationId,
+        userId: admin.id,
+        targetEnvironmentId: null,
+      }),
+    ).rejects.toMatchObject({ statusCode: 409 });
+
+    expect(await EnvironmentModel.findById(SRE_ENVIRONMENT_ID)).not.toBeNull();
+    expect(
+      (await InternalMcpCatalogModel.findById(SRE_CATALOG_ID))?.environmentId,
+    ).toBe(SRE_ENVIRONMENT_ID);
+    expect((await AgentModel.findById(SRE_AGENT_ID))?.environmentId).toBe(
+      SRE_ENVIRONMENT_ID,
+    );
+  });
+
+  test("an SRE environment deleted before that was refused comes back on the next start, with its server and agent", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+  }) => {
+    const { organizationId } = await seedSreAgent({
+      makeOrganization,
+      makeUser,
+      makeMember,
+    });
+    // What the old delete left: both moved to the Default environment.
+    await db
+      .update(schema.internalMcpCatalogTable)
+      .set({ environmentId: null })
+      .where(eq(schema.internalMcpCatalogTable.id, SRE_CATALOG_ID));
+    await db
+      .update(schema.agentsTable)
+      .set({ environmentId: null })
+      .where(eq(schema.agentsTable.id, SRE_AGENT_ID));
+    await EnvironmentModel.delete(SRE_ENVIRONMENT_ID, organizationId);
+
+    await sreAgentService.seed();
+
+    expect(await EnvironmentModel.findById(SRE_ENVIRONMENT_ID)).toMatchObject({
+      organizationId,
+      networkPolicy: { allowedCidrs: ["10.0.0.1/32"] },
+    });
+    expect(
+      (await InternalMcpCatalogModel.findById(SRE_CATALOG_ID))?.environmentId,
+    ).toBe(SRE_ENVIRONMENT_ID);
+    expect((await AgentModel.findById(SRE_AGENT_ID))?.environmentId).toBe(
+      SRE_ENVIRONMENT_ID,
+    );
   });
 
   test("turning the feature off removes what it seeded, and turning it on seeds again", async ({

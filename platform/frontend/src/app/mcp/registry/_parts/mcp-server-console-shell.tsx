@@ -5,11 +5,17 @@ import type {
   McpExecErrorMessage,
   McpExecOutputMessage,
   McpExecStartedMessage,
+  McpExecWakingMessage,
 } from "@archestra/shared";
+import { RefreshCw } from "lucide-react";
 import { type SyntheticEvent, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import styles from "@/components/exec/exec-terminal.module.css";
-import { isUsableTerminalDimensions } from "@/components/exec/exec-terminal.utils";
+import {
+  disposeTerminal,
+  isUsableTerminalDimensions,
+} from "@/components/exec/exec-terminal.utils";
+import { Button } from "@/components/ui/button";
 import { copyToClipboard } from "@/lib/clipboard";
 import { cn } from "@/lib/utils/tailwind";
 import websocketService from "@/lib/websocket/websocket";
@@ -32,6 +38,8 @@ export function useShellSession(serverId: string | null, isActive: boolean) {
   const [command, setCommand] = useState<string | null>(null);
   const [focusTerminal, setFocusTerminalState] = useState(true);
   const focusTerminalRef = useRef(true);
+  // Bumped by "Try again" to open a fresh session after an error.
+  const [attempt, setAttempt] = useState(0);
 
   const setFocusTerminal = (focused: boolean) => {
     focusTerminalRef.current = focused;
@@ -127,18 +135,47 @@ export function useShellSession(serverId: string | null, isActive: boolean) {
         }
         setStatus("connecting");
         setErrorMessage(null);
+        let ended = false;
         websocketService.connect();
-        startTimer = setTimeout(() => {
-          if (disposed) return;
-          setStatus((st) => {
-            if (st !== "connecting") return st;
-            setErrorMessage(
-              "The pod didn't accept the exec session within 15 seconds.",
-            );
-            return "error";
-          });
-        }, 15000);
+        const armStartTimer = ({
+          pending,
+          ms,
+          message,
+        }: {
+          pending: ShellConnection;
+          ms: number;
+          message: string;
+        }) => {
+          clearTimeout(startTimer);
+          startTimer = setTimeout(() => {
+            if (disposed) return;
+            setStatus((st) => {
+              if (st !== pending) return st;
+              setErrorMessage(message);
+              return "error";
+            });
+          }, ms);
+        };
+        armStartTimer({
+          pending: "connecting",
+          ms: 15000,
+          message: "The pod didn't accept the exec session within 15 seconds.",
+        });
         const unsubs = [
+          // A hibernated server is waking: the backend answers again once the
+          // pod is ready (or the wake failed), well within this allowance.
+          websocketService.subscribe(
+            "mcp_exec_waking",
+            (m: McpExecWakingMessage) => {
+              if (disposed || m.payload.serverId !== serverId) return;
+              setStatus("waking");
+              armStartTimer({
+                pending: "waking",
+                ms: WAKE_TIMEOUT_MS,
+                message: "The server didn't wake up in time. Try again.",
+              });
+            },
+          ),
           websocketService.subscribe(
             "mcp_exec_started",
             (m: McpExecStartedMessage) => {
@@ -166,6 +203,8 @@ export function useShellSession(serverId: string | null, isActive: boolean) {
             "mcp_exec_error",
             (m: McpExecErrorMessage) => {
               if (disposed || m.payload.serverId !== serverId) return;
+              ended = true;
+              clearTimeout(startTimer);
               setStatus("error");
               setErrorMessage(m.payload.error);
             },
@@ -174,6 +213,8 @@ export function useShellSession(serverId: string | null, isActive: boolean) {
             "mcp_exec_closed",
             (m: McpExecClosedMessage) => {
               if (disposed || m.payload.serverId !== serverId) return;
+              ended = true;
+              clearTimeout(startTimer);
               setClosedReason(m.payload.reason ?? null);
               setStatus("disconnected");
             },
@@ -184,11 +225,15 @@ export function useShellSession(serverId: string | null, isActive: boolean) {
             type: "subscribe_mcp_exec",
             payload: { serverId },
           });
-        // A reconnect drops server-side subscriptions; re-open the session.
+        // A reconnect drops server-side subscriptions; re-open a live session.
+        // One that ended (an error, a closed shell) stays ended until Try
+        // again, so a reconnect never re-wakes a server nobody asked for.
         const offConn = websocketService.onConnectionChange((c) => {
-          if (c) subscribe();
+          if (c && !ended) subscribe();
         });
-        subscribe();
+        // Not connected yet: the connection's open re-subscribes above, so
+        // sending here as well would queue a second request.
+        if (websocketService.isConnected()) subscribe();
         closeSession = () => {
           offConn();
           for (const u of unsubs) u();
@@ -236,11 +281,12 @@ export function useShellSession(serverId: string | null, isActive: boolean) {
       disposed = true;
       clearTimeout(startTimer);
       teardown?.();
-      terminalInstanceRef.current?.dispose();
+      if (terminalInstanceRef.current)
+        disposeTerminal(terminalInstanceRef.current);
       terminalInstanceRef.current = null;
       setStatus("idle");
     };
-  }, [serverId, isActive]);
+  }, [serverId, isActive, attempt]);
 
   return {
     terminalRef,
@@ -251,6 +297,7 @@ export function useShellSession(serverId: string | null, isActive: boolean) {
     focusTerminal,
     setFocusTerminal,
     focusTerminalRef,
+    retry: () => setAttempt((n) => n + 1),
   };
 }
 
@@ -287,6 +334,11 @@ export function ShellStatus({
             <Pulse tone="off" />
             <span>Session ended</span>
           </>
+        ) : shell.status === "waking" ? (
+          <>
+            <Pulse tone="warn" />
+            <span>Waking server</span>
+          </>
         ) : (
           <>
             <Pulse tone="warn" />
@@ -311,6 +363,7 @@ export function ShellBody({ shell }: { shell: Shell }) {
   };
   const hidden =
     shell.status === "connecting" ||
+    shell.status === "waking" ||
     shell.status === "error" ||
     shell.status === "disconnected";
   return (
@@ -322,11 +375,29 @@ export function ShellBody({ shell }: { shell: Shell }) {
           detail="Attaching /bin/sh inside the mcp-server container."
         />
       )}
+      {shell.status === "waking" && (
+        <ConsoleState
+          tone="loading"
+          title="Waking the server"
+          detail="It scaled down while idle. The shell opens on its own once the pod is running."
+        />
+      )}
       {shell.status === "error" && (
         <ConsoleState
           tone="error"
           title="Unable to open the terminal"
           detail={shell.errorMessage || "The terminal connection failed."}
+          action={
+            <Button
+              variant="outline"
+              size="xs"
+              onClick={shell.retry}
+              className="border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800 hover:text-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
+            >
+              <RefreshCw className="size-3" />
+              <span>Try again</span>
+            </Button>
+          }
         />
       )}
       {shell.status === "disconnected" && (
@@ -367,9 +438,14 @@ export function ShellBody({ shell }: { shell: Shell }) {
   );
 }
 
+// A wake scales the pod up and waits for it to be ready. The backend gives up
+// after 90 seconds, so this only covers a reply that never arrives.
+const WAKE_TIMEOUT_MS = 120_000;
+
 type ShellConnection =
   | "idle"
   | "connecting"
+  | "waking"
   | "connected"
   | "disconnected"
   | "error";

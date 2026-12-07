@@ -297,7 +297,8 @@ describe("DropboxConnector", () => {
         batches.push(batch);
       }
 
-      expect(batches).toHaveLength(1);
+      // The files, then the batch that closes the full walk.
+      expect(batches).toHaveLength(2);
       expect(batches[0].documents).toHaveLength(2);
       expect(batches[0].documents[0].id).toBe("id:aaa");
       expect(batches[0].documents[0].title).toBe("readme.md");
@@ -414,7 +415,86 @@ describe("DropboxConnector", () => {
       expect(mockFilesDownload).toHaveBeenCalledTimes(1);
     });
 
-    it("saves cursor in checkpoint after full sync", async () => {
+    it("a full sync stopped after its first batch resumes the walk instead of switching to the change feed", async () => {
+      // Run 1: no subfolders, root cursor, two files read one per batch.
+      mockFilesListFolder
+        .mockResolvedValueOnce(makeListFolderResult([]))
+        .mockResolvedValueOnce(
+          makeListFolderResult([], { cursor: "root-cursor-123" }),
+        )
+        .mockResolvedValueOnce(
+          makeListFolderResult([
+            makeFile("id:aaa", "a.md"),
+            makeFile("id:bbb", "b.md"),
+          ]),
+        );
+      mockFilesDownload.mockResolvedValue(makeDownloadResult("Content"));
+
+      const connector = new DropboxConnector(0);
+      const first = connector.sync({
+        config: { batchSize: 1 },
+        credentials,
+        checkpoint: null,
+      });
+      const firstBatch = (await first.next()).value as ConnectorSyncBatch;
+      await first.return(undefined);
+      expect(firstBatch.hasMore).toBe(true);
+
+      // Run 2 continues from what run 1 persisted.
+      mockFilesListFolder
+        .mockResolvedValueOnce(makeListFolderResult([]))
+        .mockResolvedValueOnce(
+          makeListFolderResult([
+            makeFile("id:aaa", "a.md"),
+            makeFile("id:bbb", "b.md"),
+          ]),
+        );
+      const batches: ConnectorSyncBatch[] = [];
+      for await (const batch of connector.sync({
+        config: { batchSize: 1 },
+        credentials,
+        checkpoint: firstBatch.checkpoint,
+      })) {
+        batches.push(batch);
+      }
+
+      // The unread file is read by walking the folder, not by asking the
+      // change feed (which only reports changes made after the cursor).
+      expect(mockFilesListFolderContinue).not.toHaveBeenCalled();
+      expect(batches.flatMap((b) => b.documents.map((d) => d.id))).toContain(
+        "id:bbb",
+      );
+      expect(
+        (batches.at(-1)?.checkpoint as Record<string, unknown> | undefined)
+          ?.cursor,
+      ).toBe("root-cursor-123");
+    });
+
+    it("keeps the fetching cursor until every batch of a change-feed page is ingested", async () => {
+      mockFilesListFolderContinue.mockResolvedValueOnce(
+        makeListFolderResult(
+          [makeFile("id:aaa", "a.md"), makeFile("id:bbb", "b.md")],
+          { cursor: "cursor-after-page" },
+        ),
+      );
+      mockFilesDownload.mockResolvedValue(makeDownloadResult("Content"));
+
+      const connector = new DropboxConnector(0);
+      const batches: ConnectorSyncBatch[] = [];
+      for await (const batch of connector.sync({
+        config: { batchSize: 1 },
+        credentials,
+        checkpoint: { type: "dropbox", cursor: "cursor-before-page" },
+      })) {
+        batches.push(batch);
+      }
+
+      expect(
+        batches.map((b) => (b.checkpoint as Record<string, unknown>).cursor),
+      ).toEqual(["cursor-before-page", "cursor-after-page"]);
+    });
+
+    it("saves the root cursor in the checkpoint once the full sync finishes", async () => {
       mockFilesListFolder.mockResolvedValueOnce(makeListFolderResult([]));
       mockFilesListFolder.mockResolvedValueOnce(
         makeListFolderResult([], { cursor: "root-cursor-123" }),
@@ -434,9 +514,15 @@ describe("DropboxConnector", () => {
         batches.push(batch);
       }
 
-      const cp = batches[0].checkpoint as Record<string, unknown>;
-      expect(cp.type).toBe("dropbox");
-      expect(cp.cursor).toBe("root-cursor-123");
+      // While the walk runs the root cursor is only pending; the batch that
+      // closes the walk commits it.
+      const inFlight = batches[0].checkpoint as Record<string, unknown>;
+      expect(inFlight.cursor).toBeUndefined();
+      expect(inFlight.pendingCursor).toBe("root-cursor-123");
+      const closing = batches.at(-1)?.checkpoint as Record<string, unknown>;
+      expect(batches.at(-1)?.hasMore).toBe(false);
+      expect(closing.type).toBe("dropbox");
+      expect(closing.cursor).toBe("root-cursor-123");
     });
 
     it("throws when list_folder returns an error", async () => {
@@ -587,7 +673,7 @@ describe("DropboxConnector", () => {
       );
     });
 
-    it("preserves previous lastSyncedAt when batch has no files", async () => {
+    it("an empty full sync commits the root cursor without moving lastSyncedAt back", async () => {
       mockFilesListFolder.mockResolvedValueOnce(
         makeListFolderResult([], { cursor: "root-cursor-123" }),
       );
@@ -604,8 +690,14 @@ describe("DropboxConnector", () => {
         batches.push(batch);
       }
 
+      // Nothing to ingest: the walk closes at once, committing the root cursor
+      // and a cursor no older than the previous one.
+      expect(batches).toHaveLength(1);
       const cp = batches[0].checkpoint as Record<string, unknown>;
-      expect(cp.lastSyncedAt).toBe("2024-01-01T00:00:00Z");
+      expect(cp.cursor).toEqual(expect.any(String));
+      expect(new Date(String(cp.lastSyncedAt)).getTime()).toBeGreaterThan(
+        new Date("2024-01-01T00:00:00Z").getTime(),
+      );
     });
   });
 
@@ -683,7 +775,54 @@ describe("DropboxConnector", () => {
       expect(cp.cursor).toBe("cursor-latest");
     });
 
-    it("throws when list_folder/continue returns error", async () => {
+    it("a reset change cursor falls back to a full walk instead of failing every run", async () => {
+      // Dropbox's 409 for an expired or reset cursor.
+      mockFilesListFolderContinue.mockRejectedValueOnce(
+        Object.assign(new Error("Response failed with a 409 code"), {
+          status: 409,
+          error: {
+            error_summary: "reset/..",
+            error: { ".tag": "reset" },
+          },
+        }),
+      );
+      stubFlatListing([
+        makeFile("id:old", "old.md", {
+          serverModified: "2024-01-10T00:00:00Z",
+        }),
+        makeFile("id:changed", "changed.md", {
+          serverModified: "2024-02-01T00:00:00Z",
+        }),
+      ]);
+      mockFilesDownload.mockResolvedValueOnce(
+        makeDownloadResult("Changed while the cursor was dead"),
+      );
+
+      const connector = new DropboxConnector(0);
+      const batches: ConnectorSyncBatch[] = [];
+      for await (const batch of connector.sync({
+        config: {},
+        credentials,
+        checkpoint: {
+          type: "dropbox",
+          cursor: "expired-cursor",
+          lastSyncedAt: "2024-01-15T00:00:00Z",
+        },
+      })) {
+        batches.push(batch);
+      }
+
+      expect(batches.flatMap((b) => b.documents.map((d) => d.id))).toEqual([
+        "id:changed",
+      ]);
+      // The finished walk commits a fresh change cursor.
+      expect(batches.at(-1)?.hasMore).toBe(false);
+      expect(batches.at(-1)?.checkpoint).toMatchObject({
+        cursor: "root-cursor",
+      });
+    });
+
+    it("throws when list_folder/continue fails for another reason", async () => {
       mockFilesListFolderContinue.mockRejectedValueOnce(
         new Error("Reset required"),
       );

@@ -86,6 +86,8 @@ describe("Deployment-wide Guardrails v2 switch", () => {
           environmentOverrides: [],
           annotatorModelId: null,
           annotatorLlmApiKeyId: null,
+          reviewSummaryModelId: null,
+          reviewSummaryLlmApiKeyId: null,
           featureEnabled,
           active: enabled && featureEnabled,
           warnings: [],
@@ -625,6 +627,69 @@ describe("Deployment-wide Guardrails v2 switch", () => {
     expect((await pick(null, null)).json()).toMatchObject({
       annotatorModelId: null,
       annotatorLlmApiKeyId: null,
+    });
+  });
+
+  test("administrators can pick the review summary model, only as a linked pair of the organization's own", async ({
+    makeOrganization,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const makeKeyWithModel = async (orgId: string, modelId: string) => {
+      const secret = await makeSecret({ secret: { apiKey: "provider-key" } });
+      const key = await makeLlmProviderApiKey(orgId, secret.id, {
+        provider: "openrouter",
+      });
+      const model = await ModelModel.create({
+        externalId: `openrouter/${modelId}`,
+        provider: "openrouter",
+        modelId,
+        contextLength: 128_000,
+        inputModalities: ["text"],
+        outputModalities: ["text"],
+        supportsToolCalling: true,
+        lastSyncedAt: new Date(),
+      });
+      await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(key.id, [
+        model.id,
+      ]);
+      return { keyId: key.id, modelId: model.id };
+    };
+    const pick = (
+      reviewSummaryModelId: string | null,
+      reviewSummaryLlmApiKeyId: string | null,
+    ) =>
+      app.inject({
+        method: "PUT",
+        url: "/api/guardrails-deployment",
+        payload: { reviewSummaryModelId, reviewSummaryLlmApiKeyId },
+      });
+    const own = await makeKeyWithModel(organizationId, "openai/gpt-5-mini");
+    const other = await makeKeyWithModel(organizationId, "openai/gpt-5");
+    const foreign = await makeKeyWithModel(
+      (await makeOrganization()).id,
+      "openai/gpt-5-nano",
+    );
+
+    expect((await pick(own.modelId, null)).statusCode).toBe(400);
+    expect((await pick(own.modelId, other.keyId)).statusCode).toBe(400);
+    expect((await pick(foreign.modelId, foreign.keyId)).statusCode).toBe(404);
+    expect(await GuardrailsDeploymentModel.get()).toMatchObject({
+      reviewSummaryModelId: null,
+      reviewSummaryLlmApiKeyId: null,
+    });
+
+    const saved = await pick(own.modelId, own.keyId);
+    expect(saved.statusCode, saved.body).toBe(200);
+    expect(saved.json()).toMatchObject({
+      reviewSummaryModelId: own.modelId,
+      reviewSummaryLlmApiKeyId: own.keyId,
+    });
+
+    // Both null turns review summaries off.
+    expect((await pick(null, null)).json()).toMatchObject({
+      reviewSummaryModelId: null,
+      reviewSummaryLlmApiKeyId: null,
     });
   });
 

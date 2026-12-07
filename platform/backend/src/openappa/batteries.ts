@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type {
   ComposeBatteryInput,
+  ComposePolicyInput,
   BatteryPackage as NativeBatteryPackage,
   PolicyEditInput,
 } from "@archestra/openappa-rs";
@@ -488,6 +489,8 @@ class OpenAppaBatteriesService {
     heldBack: string[];
     /** The composition the deployment would serve; null when it is refused. */
     composed: string | null;
+    /** What composed it, for an analysis that composes it again; null when refused. */
+    input: ComposePolicyInput | null;
   }> {
     const { organizationId, content } = params;
     const [root, installs] = await Promise.all([
@@ -513,6 +516,7 @@ class OpenAppaBatteriesService {
           : [],
       heldBack: held.map(heldBackNote),
       composed: composed.content ?? null,
+      input: (composed.content ?? null) === null ? null : composed.input,
     };
   }
 

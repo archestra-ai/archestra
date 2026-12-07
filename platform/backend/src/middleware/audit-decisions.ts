@@ -23,6 +23,8 @@ import KnowledgeBaseModel from "@/models/knowledge-base";
 import KnowledgeBaseConnectorModel from "@/models/knowledge-base-connector";
 import LimitModel from "@/models/limit";
 import LlmProviderApiKeyModel from "@/models/llm-provider-api-key";
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed; inert without the feature
+import LogArchiveModel from "@/models/log-archive.ee";
 import ManagedOauthClientModel from "@/models/managed-oauth-client";
 import McpServerModel from "@/models/mcp-server";
 import MemberModel from "@/models/member";
@@ -150,6 +152,25 @@ export const AUDIT_DECISIONS = {
   resourcePermissionPoliciesTable: {
     audited: true,
     model: ResourcePermissionPolicyModel,
+  },
+  roomsTable: {
+    audited: false,
+    reason:
+      "internal rooms, off unless the deployment turns them on; not configuration",
+  },
+  roomMembersTable: {
+    audited: false,
+    reason: "join: room × user; rooms are not audited",
+  },
+  roomMessagesTable: {
+    audited: false,
+    reason:
+      "room feed messages posted by coding sessions; high-volume content, not configuration",
+  },
+  roomFilesTable: {
+    audited: false,
+    reason:
+      "files attached to room messages; high-volume content, read only by the people in the room",
   },
   runtimeCredentialDefinitionsTable: {
     audited: true,
@@ -384,6 +405,10 @@ export const AUDIT_DECISIONS = {
   a2aArtifactsTable: {
     audited: false,
     reason: "A2A protocol task artifact output (runtime state)",
+  },
+  a2aTaskFilesTable: {
+    audited: false,
+    reason: "links an A2A task to the files its run produced (runtime state)",
   },
   a2aPushNotificationConfigsTable: {
     audited: false,
@@ -1024,6 +1049,12 @@ export const AUDIT_DECISIONS = {
     audited: false,
     reason:
       "secret material; presence audited via parent resource hasSecret flag",
+  },
+  logArchiveTable: { audited: true, model: LogArchiveModel },
+  logArchiveLocationsTable: {
+    audited: false,
+    reason:
+      "per-provider tally the log archive job keeps; no admin mutation routes",
   },
   contentEncryptionStateTable: {
     audited: false,

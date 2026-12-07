@@ -3,10 +3,12 @@
 // combinations the API can answer, and a hook that turns whichever endpoint
 // answers into one normalized cube (rows × time buckets, optional split).
 
-import type {
-  archestraApiTypes,
-  StatisticsTimeFrame,
-  SupportedProvider,
+import {
+  type archestraApiTypes,
+  DEFAULT_REASONING_EFFORT,
+  type StatisticsTimeFrame,
+  type SupportedProvider,
+  UNRECORDED_REASONING_EFFORT,
 } from "@archestra/shared";
 import { useMemo } from "react";
 import { useModelProviderCatalog } from "@/lib/integration-overrides";
@@ -63,6 +65,7 @@ export const DIM_IDS = [
   "agent",
   "model",
   "provider",
+  "effort",
   "person",
   "app",
   "skill",
@@ -158,6 +161,7 @@ export const DIMS: Record<DimId, { label: string; plural: string }> = {
   agent: { label: "Agent", plural: "agents" },
   model: { label: "Model", plural: "models" },
   provider: { label: "Provider", plural: "providers" },
+  effort: { label: "Reasoning effort", plural: "effort levels" },
   person: { label: "Person", plural: "people" },
   app: { label: "App", plural: "apps" },
   skill: { label: "Skill", plural: "skills" },
@@ -188,6 +192,7 @@ const SUPPORT: Record<DimId, MetricId[]> = {
   agent: [...LLM_METRICS, "toolCalls", "sessions"],
   model: LLM_METRICS,
   provider: LLM_METRICS,
+  effort: LLM_METRICS,
   person: METRIC_IDS.filter((metric) => metric !== "cacheSavings"),
   app: ["billed", "requests", "tokens", "toolCalls", "appRuns"],
   skill: ["tokens", "skillActivations"],
@@ -257,6 +262,7 @@ const BREAKDOWN_DIMS: DimId[] = [
   "key",
   "provider",
   "model",
+  "effort",
 ];
 
 const PREFERRED_GROUP: Partial<Record<MetricId, DimId>> = {
@@ -586,6 +592,7 @@ export function usePivotCube(
   const llmQ = useLlmUsage({
     timeframe,
     groupBy: src.kind === "llm" ? src.dims : ["day"],
+    model: q.model,
     enabled: on("llm"),
   });
   const providerCatalog = useModelProviderCatalog();
@@ -1187,6 +1194,7 @@ function resolveSource(q: PivotQuery): Source {
   if (
     LLM_METRICS.includes(q.metric) &&
     (q.group === "provider" ||
+      q.group === "effort" ||
       (BREAKDOWN_DIMS.includes(q.group) &&
         split !== null &&
         BREAKDOWN_DIMS.includes(split) &&
@@ -1200,6 +1208,7 @@ function resolveSource(q: PivotQuery): Source {
       if (d === "key") dims.push("credentialId");
       if (d === "provider") dims.push("provider");
       if (d === "model") dims.push("model");
+      if (d === "effort") dims.push("reasoningEffort");
     }
     return { kind: "llm", dims };
   }
@@ -1227,7 +1236,7 @@ function apiFor(src: Source, tf: string, q: PivotQuery, teamId?: string) {
     case "skill":
       return `GET /api/statistics/skill-usage?groupBy=${src.dims.join(",")}&timeframe=${tf}`;
     case "llm":
-      return `GET /api/statistics/llm-usage?groupBy=${src.dims.join(",")}&timeframe=${tf}`;
+      return `GET /api/statistics/llm-usage?groupBy=${src.dims.join(",")}&timeframe=${tf}${q.model ? `&model=${encodeURIComponent(q.model)}` : ""}`;
     case "team":
       return `GET /api/statistics/teams?timeframe=${tf}${team}`;
     case "agent":
@@ -1518,9 +1527,33 @@ function llmDimValue(
             : undefined,
       };
     }
+    case "effort":
+      return reasoningEffortValue(row.reasoningEffort);
     default:
       return { g: row.model ?? "?", gLabel: row.model ?? "Unknown" };
   }
+}
+
+/**
+ * A reasoning effort as recorded: the provider's own level name, the model's
+ * default when the request set none, or nothing recorded (older requests).
+ */
+function reasoningEffortValue(
+  effort: string | null | undefined,
+): Pick<Fact, "g" | "gLabel" | "gSub"> {
+  if (!effort)
+    return {
+      g: UNRECORDED_REASONING_EFFORT,
+      gLabel: "Not recorded",
+      gSub: "Requests from before reasoning effort was recorded",
+    };
+  if (effort === DEFAULT_REASONING_EFFORT)
+    return {
+      g: effort,
+      gLabel: "Model default",
+      gSub: "The request set no reasoning effort",
+    };
+  return { g: effort, gLabel: effort };
 }
 
 /** One line per group and split, summed over days, with every metric. */

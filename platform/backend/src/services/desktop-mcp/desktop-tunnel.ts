@@ -186,9 +186,14 @@ class DesktopTunnelService {
       if (claimed.length > 0) return claimed;
       const left = deadline - Date.now();
       if (left <= 0) return [];
+      // A notify carries the latency; the read after the wait is what keeps
+      // the poll correct when one is lost. The hub already shortens the wait
+      // to a sub-second poll while it cannot prove notifications arrive, so
+      // waiting out the whole poll here reads the queue twice per empty poll
+      // instead of once every couple of seconds.
       await queueNotifier.wait({
         key: device.id,
-        timeoutMs: Math.min(QUEUE_RECHECK_MS, left),
+        timeoutMs: left,
         abortSignal: signal,
       });
     }
@@ -232,8 +237,9 @@ export const desktopTunnelService = new DesktopTunnelService();
 const DESKTOP_DEVICE_OFFLINE_AFTER_MS = 35_000;
 
 /**
- * How often a waiting backend copy reads the queue again when no wake-up
- * came. Wake-ups are best-effort; this read is what makes the wait correct.
+ * How often a caller waiting for a response reads its request again when no
+ * wake-up came. Wake-ups are best-effort; this read is what notices a removed
+ * device or a passed deadline.
  */
 const QUEUE_RECHECK_MS = 2_000;
 

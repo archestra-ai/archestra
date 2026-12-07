@@ -15,6 +15,10 @@ import {
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { usePathname } from "@/lib/navigation";
 import { useSecretsType } from "@/lib/secrets.query";
+import {
+  SettingsBreadcrumb,
+  type SettingsBreadcrumbItem,
+} from "./_parts/settings-breadcrumb";
 import { AgentsSubnav } from "./agents/_parts/agents-navigation";
 import { AppearanceSubnav } from "./appearance/_parts/appearance-navigation";
 import { MessagingProvidersSubnav } from "./messaging-channels/_parts/messaging-providers";
@@ -171,6 +175,12 @@ export type SettingsPageHeader = {
   /** The record's own mark, drawn beside the title as on a detail page. */
   icon?: React.ReactNode;
   backLink?: React.ReactNode;
+  /**
+   * A record page's trail after its section: the record, then the view of it
+   * when the page is not the record's own ("Edit"). The layout puts "Settings"
+   * and the section's list in front. Leave it out until the record has loaded.
+   */
+  breadcrumb?: SettingsBreadcrumbItem[];
   status?: React.ReactNode;
   /**
    * Secondary tabs under the header, for a record with more facets than one
@@ -243,8 +253,10 @@ export default function SettingsLayout({
   // detail page: the content centred at the wizard width, with the back link
   // as the way out. The section list is for moving between settings pages,
   // and this is not one of them. Decided from the path, so the page does not
-  // first draw with the list and then lose it.
+  // first draw with the list and then lose it. Without the list, the trail
+  // above the title is what names the section and leads back to it.
   if (isSettingsRecordPath(pathname)) {
+    const listHref = pathname.split("/").slice(0, 3).join("/");
     return (
       <SettingsLayoutContext.Provider value={contextValue}>
         <PageLayout
@@ -256,6 +268,15 @@ export default function SettingsLayout({
           description={pageHeader?.description}
           icon={pageHeader?.icon}
           backLink={pageHeader?.backLink}
+          breadcrumb={
+            <SettingsBreadcrumb
+              section={{
+                label: PAGE_CONFIG[listHref]?.title ?? "Settings",
+                href: listHref,
+              }}
+              items={pageHeader?.breadcrumb ?? []}
+            />
+          }
           status={pageHeader?.status ?? config.status}
           tabs={pageHeader?.tabs}
           mobileVisibleCount={pageHeader?.tabs?.length}
@@ -344,7 +365,8 @@ function BlobProvidersDescription() {
   return (
     <>
       Object storage that features write files to, such as scheduled cost
-      exports. Configure a bucket once and reuse it everywhere.{" "}
+      exports and archived logs. Configure a bucket once and reuse it
+      everywhere.{" "}
       <ExternalDocsLink href={getDocsUrl(DocsPage.PlatformBlobProviders)}>
         Learn more
       </ExternalDocsLink>

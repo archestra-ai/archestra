@@ -55,7 +55,7 @@ test("foreground and background Grok output preserve exact child bytes while rem
   const value = "Literal **Markdown**\n  two spaces \n";
   for (const text of [value + footer(), background(value)]) {
     expect(grokChildOutputs(text)).toEqual([
-      { id: child, status: "completed", value },
+      { kind: "subagent", id: child, status: "completed", value },
     ]);
     const input = body(text);
     const result = collectAndStripChildReturns(input, {
@@ -279,6 +279,196 @@ test("ambiguous embedded task boundaries cannot admit a prefix of a child's valu
   expect(() =>
     grokChildOutputs(background(`Prefix\n\n=== Task ${child} ===\nSuffix`)),
   ).toThrow("withheld");
+});
+
+// The framing below is what Grok 1.0.93 returns for background shell commands.
+const command = "00000000-0000-4000-8000-0000000000c1";
+// A command moved to the background by its timeout keeps its call id.
+const movedCommand = "call-moved-by-timeout";
+function commandTask(
+  id: string,
+  status: "completed" | "running" | "failed" | "cancelled",
+  output: string,
+) {
+  const exit =
+    status === "completed" || status === "failed" ? "Exit Code: 0\n" : "";
+  return `=== Task ${id} ===\nCommand: sleep 3; echo CMD_OUT\nStatus: ${status}\nDuration: 3.02s\n${exit}Output File: /synthetic/terminal/${id}.log\n\n=== Output ===\n${output}\n`;
+}
+function commandEntry(id: string, status: string, output: string) {
+  return `--- Task ${id} [${status}] ---\nCommand: sleep 2; echo CMD_OUT\nDuration: 2.02s\nExit Code: 0\n${output}\n`;
+}
+function childEntry(id: string, value: string) {
+  return `--- Task ${id} [completed] ---\nCommand: [subagent:general-purpose] Synthetic\nDuration: 0.35s\nExit Code: 0\n${value}\n\n<subagent_meta>id=${id}, tool_calls=0, turns=1, duration_ms=349</subagent_meta>${footer(id)}`;
+}
+function batch(
+  mode: "wait_all" | "poll",
+  entries: string[],
+  completed: number,
+) {
+  return `=== Multi-wait (${mode}) ===\n${entries.join("\n")}\n\n${completed}/${entries.length} tasks completed (${mode})`;
+}
+
+test("a background command's retrieved output is no child's and stays as the client sent it", () => {
+  for (const text of [
+    ...(["completed", "running", "failed", "cancelled"] as const).map(
+      (status) => commandTask(command, status, "CMD_OUT"),
+    ),
+    commandTask(movedCommand, "completed", "CMD_OUT"),
+    batch(
+      "wait_all",
+      [
+        commandEntry(command, "failed", "CMD_OUT"),
+        commandEntry(movedCommand, "completed", "CMD_OUT"),
+      ],
+      2,
+    ),
+    batch("poll", [commandEntry(command, "running", "")], 0),
+  ]) {
+    const input = body(text, "get_command_or_subagent_output");
+    expect(
+      collectAndStripChildReturns(input, { grokSubagentReturns: true }),
+    ).toEqual({ completions: [], transcriptCommandTasks: [] });
+    expect(input.input[1].output).toBe(text);
+  }
+});
+
+test("task framing inside a command's output is its output, not another task", () => {
+  expect(
+    grokChildOutputs(
+      commandTask(
+        command,
+        "completed",
+        `line\n\n=== Task ${child} ===\nStatus: completed\nnot framing`,
+      ),
+    ),
+  ).toEqual([{ kind: "command", id: command }]);
+  expect(
+    grokChildOutputs(
+      batch(
+        "wait_all",
+        [
+          commandEntry(command, "completed", "log\n--- Task list ---\nmore"),
+          commandEntry(movedCommand, "completed", "CMD_OUT"),
+        ],
+        2,
+      ),
+    ),
+  ).toEqual([
+    { kind: "command", id: command },
+    { kind: "command", id: movedCommand },
+  ]);
+});
+
+test("the client's word that it knows no such task names the tasks and carries no return", () => {
+  const unknown = "00000000-0000-4000-8000-00000000dead";
+  const notFound = `--- Task ${unknown} [not_found] ---\nCommand: \nDuration: 0.00s\nTask ${unknown} not found.\n`;
+  expect(
+    grokChildOutputs(
+      `Task ${unknown} not found. Known task IDs: [${command}, ${child}]`,
+    ),
+  ).toEqual([{ kind: "missing", id: unknown }]);
+  expect(grokChildOutputs(`Tasks not found: ${unknown}, nope.`)).toEqual([
+    { kind: "missing", id: unknown },
+    { kind: "missing", id: "nope" },
+  ]);
+  expect(
+    grokChildOutputs(
+      batch(
+        "poll",
+        [commandEntry(command, "completed", "CMD_OUT"), notFound],
+        1,
+      ),
+    ),
+  ).toEqual([
+    { kind: "command", id: command },
+    { kind: "missing", id: unknown },
+  ]);
+  const input = body(
+    batch("wait_all", [notFound, childEntry(child, "CHILD_VALUE")], 1),
+    "get_command_or_subagent_output",
+  );
+  expect(
+    collectAndStripChildReturns(input, { grokSubagentReturns: true })
+      .completions,
+  ).toMatchObject([{ childNativeId: child, value: "CHILD_VALUE" }]);
+  expect(JSON.parse(input.input[1].output ?? "{}")).toEqual({
+    status: { [child]: { completed: "CHILD_VALUE" } },
+  });
+});
+
+test("a memory transcript's command output stays as written and its tasks are reported for the session's check", () => {
+  const text = commandTask(command, "completed", "CMD_OUT");
+  const transcript = memoryTranscript([
+    {
+      type: "assistant",
+      content: "",
+      tool_calls: [
+        { id: "wait", name: "get_command_or_subagent_output", arguments: "{}" },
+      ],
+    },
+    { type: "tool_result", tool_call_id: "wait", content: text },
+  ]);
+  const request = { input: [{ role: "user", content: transcript }] };
+  expect(
+    collectAndStripChildReturns(request, { grokSubagentReturns: true }),
+  ).toEqual({ completions: [], transcriptCommandTasks: [command] });
+  expect(request.input[0].content).toBe(transcript);
+});
+
+test("a batch that reads a command beside a subagent admits the subagent's return and leaves the command's output out", () => {
+  for (const mode of ["wait_all", "poll"] as const) {
+    const input = body(
+      batch(
+        mode,
+        [
+          commandEntry(command, "completed", "CMD_OUT"),
+          childEntry(child, "CHILD_VALUE"),
+        ],
+        2,
+      ),
+      "get_command_or_subagent_output",
+    );
+    const result = collectAndStripChildReturns(input, {
+      grokSubagentReturns: true,
+    });
+    expect(
+      result.completions.map(({ childNativeId, value }) => ({
+        childNativeId,
+        value,
+      })),
+    ).toEqual([{ childNativeId: child, value: "CHILD_VALUE" }]);
+    expect(JSON.parse(input.input[1].output ?? "{}")).toEqual({
+      status: { [child]: { completed: "CHILD_VALUE" } },
+    });
+  }
+});
+
+test("a subagent polled before it starts crosses none of the text beside its status", () => {
+  const input = body(
+    `=== Task ${child} ===\nCommand: [subagent:general-purpose] Synthetic\nStatus: initializing\nDuration: 0.01s\n\n=== Output ===\nSubagent is initializing.\nUNCHECKED_TEXT\n`,
+    "get_command_or_subagent_output",
+  );
+  expect(
+    collectAndStripChildReturns(input, { grokSubagentReturns: true })
+      .completions,
+  ).toEqual([]);
+  expect(JSON.parse(input.input[1].output ?? "{}")).toEqual({
+    status: { [child]: { state: "initializing" } },
+  });
+});
+
+test("a task that reads as neither a command nor a native subagent still fails closed", () => {
+  for (const text of [
+    // No command line: nothing says whose output follows.
+    commandTask(command, "completed", "CMD_OUT").replace(
+      /^Command: [^\n]*\n/m,
+      "",
+    ),
+    // A subagent's heading under an id that is no native subagent id.
+    background("VALUE").replaceAll(child, movedCommand),
+    batch("poll", [childEntry(movedCommand, "VALUE")], 1),
+  ])
+    expect(() => grokChildOutputs(text)).toThrow("withheld");
 });
 
 function memoryTranscript(entries: unknown[]) {

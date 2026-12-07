@@ -2,7 +2,6 @@
 title: Auto Routing
 description: Route each AI session to a fast, normal, or smart model dynamically within a daily budget
 order: 6
-beta: "Auto Routing is in Beta."
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
@@ -22,7 +21,7 @@ If you want load balancing and failover across multiple keys for one model, use 
 
 You need [`llmProxy:update`](/docs/reference/permissions#llmProxy:update) to create or edit routers.
 
-1. Add an organization-wide Jev API key under [Model Providers](/docs/llm-proxy/providers#jev). Jev scores the opening message of each new session.
+1. Add an organization-wide key for a decision model under [Model Providers](/docs/llm-proxy/providers): Jev (the default), OpenRouter, Azure Foundry, OpenAI, or Gemini. It scores the opening message of each new session.
 2. Go to **LLM → Auto Routing** and click **Create auto router**.
 3. Give it a name. Clients call `auto:` followed by that name (for example `auto:support`); leave it blank for `auto`.
 4. Pick a provider key and model for **Fast**, **Normal**, and **Smart**. Each tier can use a different provider.

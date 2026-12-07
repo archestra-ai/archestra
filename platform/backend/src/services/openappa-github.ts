@@ -1,3 +1,4 @@
+import { LRUCacheManager } from "@/cache-manager";
 import logger from "@/logging";
 import { readResponseBodyWithLimit } from "@/plugins/bounded-response";
 import { ApiError } from "@/types";
@@ -16,6 +17,32 @@ type GithubRequest = {
 
 /** Turns a failed GitHub response into the error the operation reports. */
 export type GithubErrorPolicy = (response: Response) => Promise<ApiError>;
+
+/**
+ * For each GitHub App job token, a check of what GitHub grants its job now.
+ * A token minted while the App could reach the repository is refused once
+ * the installation loses the repository or a permission, and GitHub's 401,
+ * 403 or 404 then names neither. The check mints the job's token anew and
+ * throws GitHub's refusal of that one, which does.
+ */
+// One entry for each token minted, grant checks' included: room for an
+// hour of them, so a job's token keeps its check until the token expires.
+const tokenChecks = new LRUCacheManager<() => Promise<void>>({
+  maxSize: 4096,
+  defaultTtl: 60 * 60_000,
+});
+
+/** Checks `token`'s grants with `check` when GitHub refuses a request made with it. */
+export function checkGrantsOnRefusal(
+  token: string,
+  check: () => Promise<void>,
+  ttl: number,
+): void {
+  tokenChecks.set(token, check, ttl);
+}
+
+/** Statuses GitHub gives a token that lost its repository or a permission. */
+const TOKEN_REFUSALS = new Set([401, 403, 404]);
 
 export function githubFetch(request: GithubRequest): Promise<Response> {
   return fetch(request.url, {
@@ -45,7 +72,11 @@ export async function githubJson<T = unknown>(
     logger.warn({ err }, "OpenAPPA could not reach GitHub");
     throw new ApiError(502, "Could not reach GitHub");
   }
-  if (!response.ok) throw await request.errors(response);
+  if (!response.ok) {
+    if (request.token && TOKEN_REFUSALS.has(response.status))
+      await tokenChecks.get(request.token)?.();
+    throw await request.errors(response);
+  }
   const bytes = await readResponseBodyWithLimit(response, 2 * 1024 * 1024);
   if (!bytes) throw new ApiError(502, "GitHub response is too large");
   try {
@@ -95,6 +126,8 @@ export async function githubSourceFetch(
   notFound?: string,
 ): Promise<Response> {
   const response = await githubFetch(request);
+  if (!response.ok && request.token && TOKEN_REFUSALS.has(response.status))
+    await tokenChecks.get(request.token)?.();
   if (response.status === 404 && notFound) throw new ApiError(400, notFound);
   if (!response.ok)
     throw new ApiError(

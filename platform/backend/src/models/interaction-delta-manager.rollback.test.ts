@@ -601,12 +601,15 @@ describe("InteractionDeltaManager", () => {
     // Drop all in-memory state — reconstruction must rebuild purely from the DB.
     InteractionDeltaManager.reset();
 
-    const full = await InteractionDeltaManager.reconstructRow({
-      id: tip.id,
-      threadId: tip.threadId,
-      request: tip.request,
-      processedRequest: tip.processedRequest,
-    });
+    const full = await InteractionDeltaManager.reconstructRow(
+      {
+        id: tip.id,
+        threadId: tip.threadId,
+        request: tip.request,
+        processedRequest: tip.processedRequest,
+      },
+      "throw",
+    );
     expect(reconstructedMessages(full.request)).toEqual(msgs4);
   });
 
@@ -712,12 +715,15 @@ describe("InteractionDeltaManager", () => {
     const setSpy = vi.spyOn(cache, "set").mockImplementation(() => {});
 
     try {
-      const full = await InteractionDeltaManager.reconstructRow({
-        id: tip.id,
-        threadId: tip.threadId,
-        request: tip.request,
-        processedRequest: tip.processedRequest,
-      });
+      const full = await InteractionDeltaManager.reconstructRow(
+        {
+          id: tip.id,
+          threadId: tip.threadId,
+          request: tip.request,
+          processedRequest: tip.processedRequest,
+        },
+        "throw",
+      );
 
       expect(reconstructedMessages(full.request)).toEqual(msgs3);
     } finally {
@@ -838,12 +844,15 @@ describe("InteractionDeltaManager", () => {
     const tip = rows[rows.length - 1];
 
     // (1) Fully warm: caches were populated on every write; reconstruct without reset.
-    const warm = await InteractionDeltaManager.reconstructRow({
-      id: tip.id,
-      threadId: tip.threadId,
-      request: tip.request,
-      processedRequest: tip.processedRequest,
-    });
+    const warm = await InteractionDeltaManager.reconstructRow(
+      {
+        id: tip.id,
+        threadId: tip.threadId,
+        request: tip.request,
+        processedRequest: tip.processedRequest,
+      },
+      "throw",
+    );
     expect(reconstructedMessages(warm.request)).toEqual(messages);
 
     // (2) Warm tip-cache parent resolution: a new write resolves its parent from the
@@ -860,18 +869,24 @@ describe("InteractionDeltaManager", () => {
     // (3) Partially warm: clear caches, warm only a mid ancestor, then reconstruct the
     // tip — the fold reuses the cached ancestor and loads the rest from the DB.
     InteractionDeltaManager.reset();
-    await InteractionDeltaManager.reconstructRow({
-      id: rows[2].id,
-      threadId: rows[2].threadId,
-      request: rows[2].request,
-      processedRequest: rows[2].processedRequest,
-    });
-    const partial = await InteractionDeltaManager.reconstructRow({
-      id: next.id,
-      threadId: next.threadId,
-      request: next.request,
-      processedRequest: next.processedRequest,
-    });
+    await InteractionDeltaManager.reconstructRow(
+      {
+        id: rows[2].id,
+        threadId: rows[2].threadId,
+        request: rows[2].request,
+        processedRequest: rows[2].processedRequest,
+      },
+      "throw",
+    );
+    const partial = await InteractionDeltaManager.reconstructRow(
+      {
+        id: next.id,
+        threadId: next.threadId,
+        request: next.request,
+        processedRequest: next.processedRequest,
+      },
+      "throw",
+    );
     expect(reconstructedMessages(partial.request)).toEqual(messages);
   });
 

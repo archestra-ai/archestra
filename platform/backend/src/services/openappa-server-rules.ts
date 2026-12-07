@@ -65,6 +65,7 @@ import {
   RETRY_REFUSED_MERGE,
   rulesFileRefusal,
   rulesFileServers,
+  getAppaGithubSync,
   selfServiceActive,
   syncAppaGithubPolicy,
 } from "@/services/openappa-github-sync";
@@ -1535,6 +1536,30 @@ async function rootAt(params: {
   if (!response.ok)
     throw new ApiError(502, `GitHub returned HTTP ${response.status}`);
   return response.text();
+}
+
+/**
+ * After a source change or a switch that turned self-service on: open the
+ * pull request that includes the servers' folder when the policy file lacks
+ * it, in the caller's name. A pull request that cannot open does not undo
+ * what was saved; the Git sync card offers it again. Shared by the Git sync
+ * routes and the repository tools.
+ */
+export async function withServersIncluded<
+  T extends { selfService: { enabled: boolean }; source: unknown },
+>(caller: Caller, status: T) {
+  if (!status.selfService.enabled) return status;
+  try {
+    const opened = await ensureSelfServiceInclude(caller);
+    if (!opened) return status;
+  } catch (error) {
+    logger.warn(
+      { organizationId: caller.organizationId, error },
+      "OpenAPPA could not open the pull request that includes the self-service folder",
+    );
+    return status;
+  }
+  return getAppaGithubSync(caller.organizationId);
 }
 
 /**

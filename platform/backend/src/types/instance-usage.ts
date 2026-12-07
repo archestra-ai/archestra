@@ -43,4 +43,15 @@ export type InstanceEntityCounts = {
   identityProviders: number;
   limits: number;
   hooks: number;
+  /**
+   * The counts below leave out rows the platform seeds on its own (built-in
+   * agents, each member's "My Assistant" and "My Gateway", built-in skills,
+   * demo apps, and the docs/built-in MCP servers), so a fresh instance that
+   * nobody has used reports zero.
+   */
+  userCreatedAgents: number;
+  userCreatedMcpGateways: number;
+  userCreatedMcpServers: number;
+  userCreatedSkills: number;
+  userCreatedApps: number;
 };

@@ -187,6 +187,9 @@ Actions:
   join <room>             This session joins the room: it then reads it and
                           posts to it.
   leave <room>            This session leaves the room.
+  name <word>             This session names itself after what it works on:
+                          `name tests` makes it @tests-8e82. It may change
+                          the name later.
   post <room> <text>      Post a message. It says who it is for by mentioning
                           a session or a person as @name.
                           Options: --reply <seq> (it goes into the thread of
@@ -590,6 +593,9 @@ fn parse_rooms(mut arguments: impl Iterator<Item = String>) -> Result<Invocation
         },
         "leave" => RoomsCommand::Leave {
             room: words.word(action, "the name of the room")?,
+        },
+        "name" => RoomsCommand::Name {
+            name: words.word(action, "a word that says what the session works on")?,
         },
         "post" => RoomsCommand::Post {
             room: words.word(action, "the name of the room")?,

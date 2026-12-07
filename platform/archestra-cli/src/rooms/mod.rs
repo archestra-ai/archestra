@@ -34,7 +34,10 @@ pub use text::Harness;
 
 use api::{Client, Fields, NewMessage, POST_BYTES_MAX, READ, READ_MAX, Room, WRITE};
 use state::{Connection, State, Store};
-use text::{Message, handle, listed_for, mentioned, one_line, person_handle, show, squash};
+use text::{
+    Message, handle, is_name_word, listed_for, mentioned, named, one_line, person_handle, show,
+    squash,
+};
 
 /// The variable `rooms connect` reads the API key from, when it is set.
 const API_KEY_VARIABLE: &str = "ARCHESTRA_API_KEY";
@@ -73,6 +76,10 @@ pub enum RoomsCommand {
     },
     Leave {
         room: String,
+    },
+    /// The session names itself.
+    Name {
+        name: String,
     },
     Post {
         room: String,
@@ -268,6 +275,7 @@ impl Rooms {
             } => self.set(&room, description.as_deref(), auto_join).await?,
             RoomsCommand::Join { room } => self.join(&room).await?,
             RoomsCommand::Leave { room } => self.leave(&room)?,
+            RoomsCommand::Name { name } => self.name(&name).await?,
             RoomsCommand::Post {
                 room,
                 text,
@@ -412,11 +420,64 @@ impl Rooms {
         if !self.caller.is_session() {
             return String::new();
         }
-        let harness = match state.sessions.get(&self.caller.session) {
+        match state.sessions.get(&self.caller.session) {
+            Some(session) if !session.name.is_empty() => named(&session.name, &self.caller.session),
+            _ => handle(self.harness(state), &self.caller.session),
+        }
+    }
+
+    /// What runs the session: as it was when the session was first seen.
+    fn harness(&self, state: &State) -> Harness {
+        match state.sessions.get(&self.caller.session) {
             Some(session) if !session.harness.is_empty() => Harness::from_word(&session.harness),
             _ => self.caller.harness,
-        };
-        handle(harness, &self.caller.session)
+        }
+    }
+
+    /// The session names itself with a word that says what it works on. Its
+    /// name is that word and the tag of its id. The rooms it joined get a
+    /// message that says so, and a mention of a name it had is still for it.
+    async fn name(&self, word: &str) -> Result<()> {
+        if !self.caller.is_session() {
+            return fail("only a session names itself");
+        }
+        if !is_name_word(word) {
+            return fail(
+                "a name is a letter, then lower-case letters, digits and hyphens, 20 characters at most, such as `tests` or `api-review`",
+            );
+        }
+        let state = self.store.load()?;
+        let client = Self::client(&state, WRITE)?;
+        let before = self.sender(&state);
+        let now = named(word, &self.caller.session);
+        if before == now {
+            println!("You are @{now} already.");
+            return Ok(());
+        }
+        let harness = self.harness(&state);
+        let rooms = self.store.update(|state| {
+            let session = state.session(&self.caller.session, &self.caller.folder, harness.word());
+            session.name = word.to_owned();
+            if !session.was.contains(&before) {
+                session.was.push(before.clone());
+            }
+            session.joined.keys().cloned().collect::<Vec<_>>()
+        })?;
+        let text = format!("is now @{now} (was @{before})");
+        for room in rooms {
+            let message = NewMessage {
+                client_request_id: &new_id(),
+                sender_label: &now,
+                body: &text,
+                reply_to_seq: None,
+                file_ids: Vec::new(),
+                ask_email: None,
+            };
+            // A room that does not answer is not told; the name holds.
+            let _ = client.post(&room, &message).await;
+        }
+        println!("You are @{now} now. The rooms you joined were told.");
+        Ok(())
     }
 
     async fn list(&self) -> Result<()> {
@@ -525,7 +586,7 @@ impl Rooms {
             println!("This session is in room {shown} already, as @{me}.");
             return Ok(());
         }
-        let harness = Harness::from_word(me.rsplit_once('-').map_or("", |(word, _)| word));
+        let harness = self.harness(&state);
         let folder = session.map_or(self.caller.folder.as_str(), |session| &session.folder);
         let folder = Path::new(folder)
             .file_name()
@@ -799,8 +860,13 @@ impl Rooms {
                 }
             }
         }
-        let names: Vec<String> = [me.as_str(), &person_handle(&connection.user)]
+        let was = state
+            .sessions
+            .get(&self.caller.session)
+            .map_or(&[][..], |session| session.was.as_slice());
+        let names: Vec<String> = [me.clone(), person_handle(&connection.user)]
             .iter()
+            .chain(was)
             .map(|name| squash(name))
             .filter(|name| !name.is_empty())
             .collect();
@@ -1319,6 +1385,38 @@ mod tests {
             posted.unwrap();
             assert_eq!(waiting.unwrap(), ExitCode::SUCCESS, "{text}");
         }
+
+        // A session names itself: it posts under the new name, the room is
+        // told, and a mention of the old name still ends its wait.
+        claude.name("Tests!").await.unwrap_err();
+        claude.name("tests").await.unwrap();
+        let renamed = named("tests", "s1");
+        claude
+            .post("design", "suite is running", None, &[], None)
+            .await
+            .unwrap();
+        {
+            let mock = mock.lock().unwrap();
+            let last = mock.messages.len();
+            assert_eq!(
+                mock.messages[last - 2]["body"],
+                format!("is now @{renamed} (was @{me})")
+            );
+            assert_eq!(mock.messages[last - 1]["senderLabel"], renamed.as_str());
+        }
+        let last = mock.lock().unwrap().messages.len() as u64;
+        codex
+            .post("design", &format!("@{me} still there?"), None, &[], None)
+            .await
+            .unwrap();
+        let old_name = Wait {
+            room: Some("design"),
+            seq: None,
+            mentions: true,
+            after: Some(last),
+        };
+        let waited = claude.wait(&old_name, Duration::from_millis(20)).await;
+        assert_eq!(waited.unwrap(), ExitCode::SUCCESS);
 
         claude.leave("design").unwrap();
         assert!(

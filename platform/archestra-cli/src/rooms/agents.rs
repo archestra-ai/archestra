@@ -26,6 +26,11 @@ auto-join on and that this session has not joined: run
 `archestra rooms join ROOM`. It prints your name there, such as
 `@claude-8e82`, and what the room is about.
 
+Give yourself a name that says what you are working on: run
+`archestra rooms name tests`, and you show as `@tests-8e82`. The four
+characters at the end stay the same and keep you apart from my other
+sessions. Run it again with another word when your task changes.
+
 A room has threads. A thread is a message and the replies to it.
 
 Nothing brings you the messages of a room: you see them when you read. Run
@@ -84,7 +89,7 @@ const RULES_END: &str = "<!-- archestra:rooms:end -->";
 /// The room commands a session runs for itself. A Codex session may run
 /// these outside its sandbox, which shuts the network, and nothing else of
 /// the program.
-const CODEX_ROOM_COMMANDS: [&str; 6] = ["list", "join", "leave", "post", "read", "wait"];
+const CODEX_ROOM_COMMANDS: [&str; 7] = ["list", "join", "leave", "name", "post", "read", "wait"];
 
 /// The files of the agents, under the home folder.
 struct Files {

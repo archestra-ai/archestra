@@ -93,7 +93,24 @@ where
 /// from the whole session id, such as `claude-8e82`. The session does not
 /// choose it, and it never changes for an id.
 pub(crate) fn handle(harness: Harness, session: &str) -> String {
-    format!("{}-{}", harness.word(), tag(session))
+    named(harness.word(), session)
+}
+
+/// The name of a session that named itself: the word it chose and the tag
+/// of its id, which keeps two sessions with one word apart.
+pub(crate) fn named(word: &str, session: &str) -> String {
+    format!("{word}-{}", tag(session))
+}
+
+/// A word a session may name itself with: a letter, then letters, digits
+/// and hyphens, 20 characters at most, in lower case.
+pub(crate) fn is_name_word(word: &str) -> bool {
+    word.len() <= 20
+        && word.starts_with(|c: char| c.is_ascii_lowercase())
+        && !word.ends_with('-')
+        && word
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
 /// 4 hex digits made from the whole of `text` (FNV-1a, folded to 16 bits),

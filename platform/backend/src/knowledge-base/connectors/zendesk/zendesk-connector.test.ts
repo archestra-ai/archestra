@@ -11,8 +11,8 @@ beforeEach(() => {
 });
 
 const ZENDESK_URL = "https://acme.zendesk.com";
-const config = { zendeskUrl: ZENDESK_URL };
-const credentials = { email: "admin@acme.test", apiToken: "secret-token" };
+const config = { zendeskUrl: ZENDESK_URL, clientId: "archestra-client" };
+const credentials = { apiToken: "client-secret" };
 
 type Route = (url: URL) => unknown;
 
@@ -24,7 +24,13 @@ function routeFetch(routes: Record<string, Route | Route[]>) {
     const key = Object.keys(routes).find((prefix) =>
       url.pathname.startsWith(prefix),
     );
-    if (!key) return new Response("not found", { status: 404 });
+    if (!key) {
+      // The client credentials grant, unless a test routes it itself.
+      if (url.pathname === "/oauth/tokens") {
+        return Response.json({ access_token: "access-1", expires_in: 1800 });
+      }
+      return new Response("not found", { status: 404 });
+    }
     const route = routes[key];
     let handler: Route;
     if (Array.isArray(route)) {
@@ -87,6 +93,16 @@ async function collect(
   return batches;
 }
 
+function tokenCalls() {
+  return mockFetch.mock.calls.filter(
+    ([input]) => new URL(input as string).pathname === "/oauth/tokens",
+  );
+}
+
+function bearerOf(init: RequestInit | undefined): string | undefined {
+  return (init?.headers as Record<string, string> | undefined)?.Authorization;
+}
+
 function exportCalls(): URL[] {
   return mockFetch.mock.calls
     .map(([input]) => new URL(input as string))
@@ -108,20 +124,32 @@ describe("ZendeskConnector", () => {
 
   describe("validateConfig", () => {
     test("requires zendeskUrl", async () => {
-      const result = await connector.validateConfig({});
+      const result = await connector.validateConfig({ clientId: "c" });
       expect(result.valid).toBe(false);
       expect(result.error).toContain("zendeskUrl");
     });
 
+    test("requires the OAuth client identifier", async () => {
+      const result = await connector.validateConfig({
+        zendeskUrl: ZENDESK_URL,
+        clientId: "  ",
+      });
+      expect(result.valid).toBe(false);
+    });
+
     test("accepts a bare host by prepending https://", async () => {
       expect(
-        await connector.validateConfig({ zendeskUrl: "acme.zendesk.com" }),
+        await connector.validateConfig({
+          zendeskUrl: "acme.zendesk.com",
+          clientId: "c",
+        }),
       ).toEqual({ valid: true });
     });
 
     test("rejects a non-HTTP URL", async () => {
       const result = await connector.validateConfig({
         zendeskUrl: "ftp://acme.zendesk.com",
+        clientId: "c",
       });
       expect(result.valid).toBe(false);
     });
@@ -136,7 +164,7 @@ describe("ZendeskConnector", () => {
   });
 
   describe("testConnection", () => {
-    test("authenticates as {email}/token with Basic auth", async () => {
+    test("gets an access token with the client credentials grant and sends it as a bearer", async () => {
       routeFetch({
         "/api/v2/users/me": () => ({ user: { id: 1, role: "admin" } }),
       });
@@ -144,11 +172,35 @@ describe("ZendeskConnector", () => {
       const result = await connector.testConnection({ config, credentials });
 
       expect(result).toEqual({ success: true });
-      const [, init] = mockFetch.mock.calls[0];
-      const auth = (init.headers as Record<string, string>).Authorization;
-      expect(auth).toBe(
-        `Basic ${Buffer.from("admin@acme.test/token:secret-token").toString("base64")}`,
+      const [[tokenUrl, tokenInit]] = tokenCalls();
+      expect(tokenUrl).toBe(`${ZENDESK_URL}/oauth/tokens`);
+      expect(tokenInit.method).toBe("POST");
+      expect(Object.fromEntries(new URLSearchParams(tokenInit.body))).toEqual({
+        grant_type: "client_credentials",
+        client_id: "archestra-client",
+        client_secret: "client-secret",
+        scope: "read",
+      });
+      const meCall = mockFetch.mock.calls.find(([input]) =>
+        String(input).includes("/users/me"),
       );
+      expect(bearerOf(meCall?.[1])).toBe("Bearer access-1");
+    });
+
+    test("reports a rejected client without leaking the secret", async () => {
+      routeFetch({
+        "/oauth/tokens": () =>
+          Response.json(
+            { error: "invalid_client", error_description: "Client unknown" },
+            { status: 401 },
+          ),
+      });
+
+      const result = await connector.testConnection({ config, credentials });
+
+      expect(result.success).toBe(false);
+      expect(result.error).toContain("invalid_client");
+      expect(result.error).not.toContain("client-secret");
     });
 
     test("fails when Zendesk answers with the anonymous user", async () => {
@@ -157,7 +209,7 @@ describe("ZendeskConnector", () => {
       const result = await connector.testConnection({ config, credentials });
 
       expect(result.success).toBe(false);
-      expect(result.error).toContain("email and API token");
+      expect(result.error).toContain("did not identify a user");
     });
 
     test("fails for a non-admin, which cannot use the export", async () => {
@@ -171,26 +223,105 @@ describe("ZendeskConnector", () => {
       expect(result.error).toContain('"agent"');
     });
 
-    test("fails without an email instead of sending a broken header", async () => {
+    test("fails without a client secret before calling Zendesk", async () => {
       const result = await connector.testConnection({
         config,
-        credentials: { apiToken: "secret-token" },
+        credentials: { apiToken: " " },
       });
 
       expect(result.success).toBe(false);
-      expect(result.error).toContain("email");
+      expect(result.error).toContain("secret");
       expect(mockFetch).not.toHaveBeenCalled();
     });
 
     test("reports an HTTP error", async () => {
       routeFetch({
-        "/api/v2/users/me": () => new Response("Unauthorized", { status: 401 }),
+        "/api/v2/users/me": () => new Response("Forbidden", { status: 403 }),
       });
 
       const result = await connector.testConnection({ config, credentials });
 
       expect(result.success).toBe(false);
-      expect(result.error).toContain("401");
+      expect(result.error).toContain("403");
+    });
+  });
+
+  describe("access tokens", () => {
+    test("reuses one token for a whole sync", async () => {
+      routeFetch({
+        "/api/v2/incremental/tickets/cursor": [
+          () => exportPage([ticket(1)], { afterCursor: "c1", end: false }),
+          () => exportPage([ticket(2)]),
+        ],
+        "/api/v2/tickets/": commentsFor,
+      });
+
+      await collect(connector.sync({ config, credentials, checkpoint: null }));
+
+      expect(tokenCalls()).toHaveLength(1);
+    });
+
+    test("renews the token shortly before it expires", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-03-10T00:00:00Z"));
+      let issued = 0;
+      routeFetch({
+        "/oauth/tokens": () =>
+          Response.json({
+            access_token: `access-${++issued}`,
+            expires_in: 300,
+          }),
+        "/api/v2/incremental/tickets/cursor": [
+          () => {
+            // The first page takes long enough for the token to near expiry.
+            vi.setSystemTime(new Date("2026-03-10T00:04:30Z"));
+            return exportPage([], { afterCursor: "c1", end: false });
+          },
+          () => exportPage([]),
+        ],
+      });
+
+      await collect(connector.sync({ config, credentials, checkpoint: null }));
+
+      const bearers = mockFetch.mock.calls
+        .filter(([input]) => String(input).includes("/incremental/tickets"))
+        .map(([, init]) => bearerOf(init));
+      expect(bearers).toEqual(["Bearer access-1", "Bearer access-2"]);
+    });
+
+    test("gets a new token once when Zendesk rejects the cached one", async () => {
+      let issued = 0;
+      routeFetch({
+        "/oauth/tokens": () =>
+          Response.json({
+            access_token: `access-${++issued}`,
+            expires_in: 1800,
+          }),
+        "/api/v2/incremental/tickets/cursor": [
+          () => new Response("invalid_token", { status: 401 }),
+          () => exportPage([ticket(1)]),
+        ],
+        "/api/v2/tickets/": commentsFor,
+      });
+
+      const [batch] = await collect(
+        connector.sync({ config, credentials, checkpoint: null }),
+      );
+
+      expect(batch.documents.map((d) => d.id)).toEqual(["ticket:1"]);
+      expect(tokenCalls()).toHaveLength(2);
+    });
+
+    test("gives up when a fresh token is rejected too", async () => {
+      routeFetch({
+        "/api/v2/incremental/tickets/cursor": () =>
+          new Response("invalid_token", { status: 401 }),
+      });
+
+      await expect(
+        collect(connector.sync({ config, credentials, checkpoint: null })),
+      ).rejects.toThrow("401");
+      expect(tokenCalls()).toHaveLength(2);
     });
   });
 

@@ -11,20 +11,22 @@ Support tickets hold what your team learned the hard way: which bugs keep coming
 
 **Indexed:** one document per ticket, with its subject, description and every comment. Optionally, published Help Center articles.
 
-**Authentication:** the email address of a Zendesk admin and an API token. Zendesk only lets admins use the incremental ticket export this connector reads from. Create the token in **Admin Center → Apps and integrations → APIs → Zendesk API**, and turn on **Token access** there if it is off.
+**Authentication:** a Zendesk OAuth client. Zendesk is retiring API tokens: accounts created since July 28, 2026 cannot use them, and every token stops working on April 30, 2027. The connector uses the client's identifier and secret to get short-lived access tokens, and asks for a new one when a token expires.
+
+A Zendesk admin creates the client in **Admin Center → Apps and integrations → APIs → OAuth clients**. Set **Client kind** to **Confidential**, save, and copy the secret, which Zendesk shows only once. Zendesk counts the connector's requests as that admin's, and only admins can read the incremental ticket export this connector uses. If you set **Allowed scopes** on the client, include `read`.
 
 ## Connecting Zendesk
 
 1. Go to **Knowledge → Connectors** and click **Create Connector**. Select **Zendesk** and name the connector.
-2. Enter the Zendesk URL, the admin's email and the API token. Open **Advanced** to filter tickets or add Help Center articles.
+2. Enter the Zendesk URL, the client's identifier and its secret. Open **Advanced** to filter tickets or add Help Center articles.
 3. Choose the connector visibility and sync schedule.
-4. Click **Create Connector**. Open the connector, use **Test Connection**, and check its first document sync run. Test Connection fails if the account is not an admin.
+4. Click **Create Connector**. Open the connector, use **Test Connection**, and check its first document sync run. Test Connection fails if the admin who created the OAuth client is no longer an admin.
 
 | Field                         | Description                                                                                         |
 | ----------------------------- | --------------------------------------------------------------------------------------------------- |
 | Zendesk URL                   | Your account URL, such as `https://your-subdomain.zendesk.com`                                      |
-| Email                         | Email of the admin the API token belongs to                                                         |
-| API Token                     | A Zendesk API token                                                                                 |
+| Client ID                     | The OAuth client's **Identifier**                                                       |
+| Client Secret                 | The OAuth client's secret                                                                           |
 | Ticket Statuses               | Comma-separated statuses to sync: `new`, `open`, `pending`, `hold`, `solved`, `closed` (optional, default: all) |
 | Tags to Skip                  | Comma-separated ticket tags. Tickets with any of them are not synced (optional)                     |
 | Include Help Center Articles  | Also sync published Help Center articles (default: off)                                             |

@@ -102367,6 +102367,7 @@ export type GetConnectorsResponses = {
             } | {
                 type: 'zendesk';
                 zendeskUrl: unknown;
+                clientId: string;
                 ticketStatuses?: Array<string>;
                 tagsToSkip?: Array<string>;
                 includeHelpCenterArticles?: boolean;
@@ -102621,6 +102622,7 @@ export type CreateConnectorData = {
         } | {
             type: 'zendesk';
             zendeskUrl: string;
+            clientId: string;
             ticketStatuses?: Array<string>;
             tagsToSkip?: Array<string>;
             includeHelpCenterArticles?: boolean;
@@ -102951,6 +102953,7 @@ export type CreateConnectorResponses = {
         } | {
             type: 'zendesk';
             zendeskUrl: unknown;
+            clientId: string;
             ticketStatuses?: Array<string>;
             tagsToSkip?: Array<string>;
             includeHelpCenterArticles?: boolean;
@@ -103356,6 +103359,7 @@ export type GetConnectorResponses = {
         } | {
             type: 'zendesk';
             zendeskUrl: unknown;
+            clientId: string;
             ticketStatuses?: Array<string>;
             tagsToSkip?: Array<string>;
             includeHelpCenterArticles?: boolean;
@@ -103592,6 +103596,7 @@ export type UpdateConnectorData = {
         } | {
             type: 'zendesk';
             zendeskUrl: string;
+            clientId: string;
             ticketStatuses?: Array<string>;
             tagsToSkip?: Array<string>;
             includeHelpCenterArticles?: boolean;
@@ -103901,6 +103906,7 @@ export type UpdateConnectorResponses = {
         } | {
             type: 'zendesk';
             zendeskUrl: unknown;
+            clientId: string;
             ticketStatuses?: Array<string>;
             tagsToSkip?: Array<string>;
             includeHelpCenterArticles?: boolean;

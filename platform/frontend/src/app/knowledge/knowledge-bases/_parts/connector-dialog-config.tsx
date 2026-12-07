@@ -835,7 +835,7 @@ export function getConnectorCredentialConfig(params: {
     web_crawler: undefined,
     perforce: "Login Ticket",
     mfiles: mfilesUsesOAuth ? "Client Secret" : "Password",
-    zendesk: "API Token",
+    zendesk: "Client Secret",
   };
 
   const createApiTokenPlaceholders: Record<ConnectorType, string | undefined> =
@@ -865,7 +865,7 @@ export function getConnectorCredentialConfig(params: {
       mfiles: mfilesUsesOAuth
         ? "Your Application Account client secret"
         : "Your M-Files service account password",
-      zendesk: "Your Zendesk API token",
+      zendesk: "Your Zendesk OAuth client secret",
     };
 
   const editApiTokenPlaceholders: Record<ConnectorType, string | undefined> = {
@@ -894,7 +894,7 @@ export function getConnectorCredentialConfig(params: {
     mfiles: mfilesUsesOAuth
       ? "Leave empty to keep existing client secret"
       : "Leave empty to keep existing password",
-    zendesk: "Leave empty to keep existing token",
+    zendesk: "Leave empty to keep existing secret",
   };
 
   const apiTokenRequiredMessages: Record<ConnectorType, string | undefined> = {
@@ -923,7 +923,7 @@ export function getConnectorCredentialConfig(params: {
     mfiles: mfilesUsesOAuth
       ? "Client secret is required"
       : "Password is required",
-    zendesk: "API token is required",
+    zendesk: "Client secret is required",
   };
 
   const apiTokenHelpText = getApiTokenHelpText({
@@ -1127,23 +1127,23 @@ function getApiTokenHelpText(params: {
   }
 
   if (type === "zendesk") {
-    const settingsUrl = workspaceSettingsUrl(
+    const clientsUrl = workspaceSettingsUrl(
       params.instanceUrl,
-      "/admin/apps-integrations/apis/zendesk-api/settings",
+      "/admin/apps-integrations/apis/oauth-clients",
     );
-    const where = settingsUrl ? (
-      <UpstreamConsoleLink href={settingsUrl}>
-        Admin Center &rarr; Apps and integrations &rarr; Zendesk API
+    const where = clientsUrl ? (
+      <UpstreamConsoleLink href={clientsUrl}>
+        Admin Center &rarr; Apps and integrations &rarr; OAuth clients
       </UpstreamConsoleLink>
     ) : (
       <strong>
-        Admin Center &rarr; Apps and integrations &rarr; Zendesk API
+        Admin Center &rarr; Apps and integrations &rarr; OAuth clients
       </strong>
     );
     return (
       <>
-        Create one under {where}
-        {"."}
+        The secret of a confidential OAuth client, created by a Zendesk admin
+        under {where}. Zendesk shows it once, when you save the client.
       </>
     );
   }
@@ -1700,31 +1700,23 @@ const INLINE_CONFIG_FIELDS: Record<
     </>
   ),
   mfiles: ({ form, mode }) => <MFilesInlineFields form={form} mode={mode} />,
-  zendesk: ({ form, mode }) => (
+  zendesk: ({ form }) => (
     <FormField
       control={form.control}
-      name="email"
-      rules={mode === "create" ? { required: "Email is required" } : undefined}
+      name="config.clientId"
+      rules={{ required: "Client ID is required" }}
       render={({ field }) => (
         <FormItem>
-          <FormLabel>Email</FormLabel>
+          <FormLabel>Client ID</FormLabel>
           <FormDescription>
-            {mode === "create"
-              ? "The email of the Zendesk admin the API token belongs to."
-              : "Leave empty to keep existing credentials unchanged."}
+            The unique identifier of your Zendesk OAuth client.
           </FormDescription>
           <FormControl>
             <Input
-              type="email"
-              placeholder={
-                mode === "create"
-                  ? "admin@example.com"
-                  : "Leave empty to keep existing credentials"
-              }
+              placeholder="archestra"
               autoComplete="off"
-              data-1p-ignore
-              data-lpignore="true"
               {...field}
+              value={field.value ?? ""}
             />
           </FormControl>
           <FormMessage />

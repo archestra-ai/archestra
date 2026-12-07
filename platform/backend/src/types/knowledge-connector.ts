@@ -867,6 +867,12 @@ export type MFilesCheckpoint = z.infer<typeof MFilesCheckpointSchema>;
 export const ZendeskConfigSchema = z.object({
   type: ZENDESK,
   zendeskUrl: connectorUrlSchema,
+  /**
+   * Identifier of a confidential Zendesk OAuth client. Its secret is the
+   * connector's `apiToken` credential; together they get access tokens
+   * through the client credentials grant.
+   */
+  clientId: z.string().trim().min(1),
   /** Ticket statuses to index (new, open, pending, hold, solved, closed). Empty or absent = all. */
   ticketStatuses: z.array(z.string()).optional(),
   tagsToSkip: z.array(z.string()).optional(),

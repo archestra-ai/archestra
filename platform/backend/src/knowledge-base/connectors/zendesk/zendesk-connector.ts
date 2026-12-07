@@ -21,6 +21,10 @@ const EXPORT_MIN_AGE_SECONDS = 60;
 const MAX_RATE_LIMIT_WAITS = 3;
 const DEFAULT_RETRY_AFTER_MS = 60_000;
 const MAX_RETRY_AFTER_MS = 120_000;
+/** Read-only access to every Zendesk resource the connector reads. */
+const OAUTH_SCOPE = "read";
+/** Renew an access token this long before Zendesk says it expires. */
+const TOKEN_RENEW_MARGIN_SECONDS = 60;
 
 /**
  * Zendesk Support tickets, and optionally Help Center articles.
@@ -36,6 +40,11 @@ const MAX_RETRY_AFTER_MS = 120_000;
  * Tickets the export reports as deleted, or that no longer pass the status and
  * tag filters, are yielded as `removed_upstream` skips so any indexed copy is
  * retired rather than left stale.
+ *
+ * Authentication is OAuth: a confidential client's identifier (config) and
+ * secret (`apiToken`) get short-lived access tokens through the client
+ * credentials grant. Zendesk retires API tokens on 2027-04-30, and accounts
+ * created since 2026-07-28 cannot use them at all.
  */
 export class ZendeskConnector extends BaseConnector {
   type = "zendesk" as const;
@@ -68,16 +77,16 @@ export class ZendeskConnector extends BaseConnector {
     return this.runConnectionTest({
       label: "Zendesk",
       probe: async () => {
-        const headers = buildHeaders(params.credentials);
+        const auth = createAuth(config, params.credentials);
         const data = await this.getJson<{ user?: ZendeskUser }>(
           this.joinUrl(config.zendeskUrl, "/api/v2/users/me.json"),
-          headers,
+          auth,
         );
         // Zendesk answers /users/me for an unauthenticated caller with an
         // anonymous user (no id) instead of a 401.
         if (!data.user?.id) {
           throw new Error(
-            "Zendesk did not accept the email and API token. Check both, and that token access is enabled.",
+            "Zendesk did not identify a user for this OAuth client.",
           );
         }
         // The incremental ticket export is admin-only.
@@ -101,7 +110,7 @@ export class ZendeskConnector extends BaseConnector {
     if (!config) {
       throw new Error("Invalid Zendesk configuration");
     }
-    const headers = buildHeaders(params.credentials);
+    const auth = createAuth(config, params.credentials);
     const stored = (params.checkpoint as ZendeskCheckpoint | null) ?? null;
     let checkpoint = zendeskCheckpoint({
       lastSyncedAt: stored?.lastSyncedAt,
@@ -117,7 +126,7 @@ export class ZendeskConnector extends BaseConnector {
 
     for await (const page of this.syncTickets({
       config,
-      headers,
+      auth,
       checkpoint,
       startTime: params.startTime,
     })) {
@@ -129,7 +138,7 @@ export class ZendeskConnector extends BaseConnector {
     }
 
     if (includeArticles) {
-      yield* this.syncArticles({ config, headers, checkpoint });
+      yield* this.syncArticles({ config, auth, checkpoint });
     }
   }
 
@@ -137,11 +146,11 @@ export class ZendeskConnector extends BaseConnector {
 
   private async *syncTickets(params: {
     config: ZendeskConfig;
-    headers: HeadersInit;
+    auth: ZendeskAuth;
     checkpoint: ZendeskCheckpoint;
     startTime: Date | undefined;
   }): AsyncGenerator<ConnectorSyncBatch & { checkpoint: ZendeskCheckpoint }> {
-    const { config, headers } = params;
+    const { config, auth } = params;
     const perPage = config.batchSize ?? DEFAULT_BATCH_SIZE;
     const statuses = config.ticketStatuses?.length
       ? new Set(config.ticketStatuses.map((s) => s.trim().toLowerCase()))
@@ -169,7 +178,7 @@ export class ZendeskConnector extends BaseConnector {
           config.zendeskUrl,
           `/api/v2/incremental/tickets/cursor.json?${query}`,
         ),
-        headers,
+        auth,
       );
       const tickets = page.tickets ?? [];
       // A page without a next cursor cannot be continued, whatever it says.
@@ -192,7 +201,7 @@ export class ZendeskConnector extends BaseConnector {
         // Comments are most of a ticket's content: without them, keep the
         // last complete indexed copy instead of overwriting it.
         const comments = await this.safeItemFetch({
-          fetch: () => this.fetchComments(config, headers, ticket.id),
+          fetch: () => this.fetchComments(config, auth, ticket.id),
           fallback: null,
           itemId: ticket.id,
           resource: "comments",
@@ -236,7 +245,7 @@ export class ZendeskConnector extends BaseConnector {
    */
   private async fetchComments(
     config: ZendeskConfig,
-    headers: HeadersInit,
+    auth: ZendeskAuth,
     ticketId: number,
   ): Promise<RenderedComment[]> {
     const query = new URLSearchParams({
@@ -251,7 +260,7 @@ export class ZendeskConnector extends BaseConnector {
     while (url) {
       const page: ZendeskCommentsPage = await this.getJson<ZendeskCommentsPage>(
         url,
-        headers,
+        auth,
       );
       const names = new Map(
         (page.users ?? []).map((user) => [user.id, user.name]),
@@ -284,10 +293,10 @@ export class ZendeskConnector extends BaseConnector {
    */
   private async *syncArticles(params: {
     config: ZendeskConfig;
-    headers: HeadersInit;
+    auth: ZendeskAuth;
     checkpoint: ZendeskCheckpoint;
   }): AsyncGenerator<ConnectorSyncBatch> {
-    const { config, headers, checkpoint } = params;
+    const { config, auth, checkpoint } = params;
     const startTime = checkpoint.articlesLastSyncedAt
       ? Math.max(
           0,
@@ -317,7 +326,7 @@ export class ZendeskConnector extends BaseConnector {
       requested.add(url);
       const page: ZendeskArticlesPage = await this.getJson<ZendeskArticlesPage>(
         url,
-        headers,
+        auth,
       );
       const fresh = (page.articles ?? []).filter(
         (article) => !seenIds.has(article.id),
@@ -392,16 +401,30 @@ export class ZendeskConnector extends BaseConnector {
   /**
    * GET a Zendesk JSON endpoint. Rate-limited responses wait out
    * `Retry-After` (the incremental export allows 10 requests a minute) before
-   * trying again; other errors throw.
+   * trying again. A 401 gets one fresh access token, in case the cached one
+   * expired early or was revoked; other errors throw.
    */
-  private async getJson<T>(url: string, headers: HeadersInit): Promise<T> {
-    for (let attempt = 0; ; attempt++) {
+  private async getJson<T>(url: string, auth: ZendeskAuth): Promise<T> {
+    let rateLimitWaits = 0;
+    let renewedAfter401 = false;
+    for (;;) {
       await this.rateLimit();
-      const response = await this.fetchWithRetry(url, { headers });
-      if (response.status === 429 && attempt < MAX_RATE_LIMIT_WAITS) {
+      const response = await this.fetchWithRetry(url, {
+        headers: {
+          Accept: "application/json",
+          Authorization: `Bearer ${await this.accessToken(auth)}`,
+        },
+      });
+      if (response.status === 401 && !renewedAfter401) {
+        renewedAfter401 = true;
+        auth.accessToken = undefined;
+        continue;
+      }
+      if (response.status === 429 && rateLimitWaits < MAX_RATE_LIMIT_WAITS) {
+        rateLimitWaits++;
         const waitMs = retryAfterMs(response.headers.get("Retry-After"));
         this.log.warn(
-          { connectorType: this.type, waitMs, attempt: attempt + 1 },
+          { connectorType: this.type, waitMs, attempt: rateLimitWaits },
           "Zendesk rate limit reached, waiting before retrying",
         );
         await sleep(waitMs);
@@ -415,6 +438,57 @@ export class ZendeskConnector extends BaseConnector {
       }
       return (await response.json()) as T;
     }
+  }
+
+  /**
+   * The cached access token, or a new one from the client credentials grant
+   * when there is none or it is about to expire. The grant issues no refresh
+   * token; asking again with the client secret is how a token is renewed.
+   */
+  private async accessToken(auth: ZendeskAuth): Promise<string> {
+    if (
+      auth.accessToken &&
+      (auth.renewAt === undefined || Date.now() < auth.renewAt)
+    ) {
+      return auth.accessToken;
+    }
+    const response = await this.fetchWithRetry(
+      this.joinUrl(auth.zendeskUrl, "/oauth/tokens"),
+      {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+        body: new URLSearchParams({
+          grant_type: "client_credentials",
+          client_id: auth.clientId,
+          client_secret: auth.clientSecret,
+          scope: OAUTH_SCOPE,
+        }).toString(),
+      },
+    );
+    if (!response.ok) {
+      const body = await response.text();
+      throw new Error(
+        `Zendesk did not issue an access token for this OAuth client: HTTP ${response.status} - ${body.slice(0, 500)}`,
+      );
+    }
+    const data = (await response.json()) as {
+      access_token?: string;
+      expires_in?: number;
+    };
+    if (!data.access_token) {
+      throw new Error("Zendesk's token response had no access token");
+    }
+    auth.accessToken = data.access_token;
+    // Clients created before 2026-04-30 may get tokens that never expire.
+    auth.renewAt =
+      typeof data.expires_in === "number"
+        ? Date.now() +
+          Math.max(0, data.expires_in - TOKEN_RENEW_MARGIN_SECONDS) * 1000
+        : undefined;
+    return auth.accessToken;
   }
 
   /**
@@ -505,19 +579,31 @@ function parseConfig(config: Record<string, unknown>): ZendeskConfig | null {
   return result.success ? result.data : null;
 }
 
-function buildHeaders(credentials: ConnectorCredentials): HeadersInit {
-  if (!credentials.email) {
-    throw new Error(
-      "Zendesk needs the email address of the account the API token belongs to",
-    );
+/**
+ * OAuth state for one sync or connection test: the client, and the access
+ * token it last got. Never logged, and its values never appear in errors.
+ */
+interface ZendeskAuth {
+  zendeskUrl: string;
+  clientId: string;
+  clientSecret: string;
+  accessToken?: string;
+  /** Epoch ms after which the token is renewed; unset when it does not expire. */
+  renewAt?: number;
+}
+
+function createAuth(
+  config: ZendeskConfig,
+  credentials: ConnectorCredentials,
+): ZendeskAuth {
+  const clientSecret = credentials.apiToken?.trim();
+  if (!clientSecret) {
+    throw new Error("Zendesk needs the secret of the OAuth client");
   }
-  // Zendesk API tokens authenticate as `{email}/token:{token}`.
-  const encoded = Buffer.from(
-    `${credentials.email}/token:${credentials.apiToken}`,
-  ).toString("base64");
   return {
-    Accept: "application/json",
-    Authorization: `Basic ${encoded}`,
+    zendeskUrl: config.zendeskUrl,
+    clientId: config.clientId,
+    clientSecret,
   };
 }
 

@@ -402848,6 +402848,10 @@
                                         ]
                                       },
                                       "zendeskUrl": {},
+                                      "clientId": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      },
                                       "ticketStatuses": {
                                         "type": "array",
                                         "items": {
@@ -402872,7 +402876,8 @@
                                     },
                                     "required": [
                                       "type",
-                                      "zendeskUrl"
+                                      "zendeskUrl",
+                                      "clientId"
                                     ],
                                     "additionalProperties": false
                                   }
@@ -404507,6 +404512,10 @@
                           "zendeskUrl": {
                             "type": "string"
                           },
+                          "clientId": {
+                            "type": "string",
+                            "minLength": 1
+                          },
                           "ticketStatuses": {
                             "type": "array",
                             "items": {
@@ -404531,7 +404540,8 @@
                         },
                         "required": [
                           "type",
-                          "zendeskUrl"
+                          "zendeskUrl",
+                          "clientId"
                         ]
                       }
                     ]
@@ -405912,6 +405922,10 @@
                               ]
                             },
                             "zendeskUrl": {},
+                            "clientId": {
+                              "type": "string",
+                              "minLength": 1
+                            },
                             "ticketStatuses": {
                               "type": "array",
                               "items": {
@@ -405936,7 +405950,8 @@
                           },
                           "required": [
                             "type",
-                            "zendeskUrl"
+                            "zendeskUrl",
+                            "clientId"
                           ],
                           "additionalProperties": false
                         }
@@ -407520,6 +407535,10 @@
                                   ]
                                 },
                                 "zendeskUrl": {},
+                                "clientId": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
                                 "ticketStatuses": {
                                   "type": "array",
                                   "items": {
@@ -407544,7 +407563,8 @@
                               },
                               "required": [
                                 "type",
-                                "zendeskUrl"
+                                "zendeskUrl",
+                                "clientId"
                               ],
                               "additionalProperties": false
                             }
@@ -408999,6 +409019,10 @@
                           "zendeskUrl": {
                             "type": "string"
                           },
+                          "clientId": {
+                            "type": "string",
+                            "minLength": 1
+                          },
                           "ticketStatuses": {
                             "type": "array",
                             "items": {
@@ -409023,7 +409047,8 @@
                         },
                         "required": [
                           "type",
-                          "zendeskUrl"
+                          "zendeskUrl",
+                          "clientId"
                         ]
                       }
                     ]
@@ -410243,6 +410268,10 @@
                               ]
                             },
                             "zendeskUrl": {},
+                            "clientId": {
+                              "type": "string",
+                              "minLength": 1
+                            },
                             "ticketStatuses": {
                               "type": "array",
                               "items": {
@@ -410267,7 +410296,8 @@
                           },
                           "required": [
                             "type",
-                            "zendeskUrl"
+                            "zendeskUrl",
+                            "clientId"
                           ],
                           "additionalProperties": false
                         }

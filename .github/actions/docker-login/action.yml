@@ -1,5 +1,8 @@
 name: Docker Login
-description: Wrapper around docker/login-action pinned to a vetted version.
+description: >-
+  Wrapper around docker/login-action pinned to a vetted version. Tries up to
+  three times: a registry that times out once (dhi.io, Docker Hub) otherwise
+  fails the job, and in the merge queue evicts the whole merge group.
 inputs:
   registry:
     description: Docker registry to log in to.
@@ -23,7 +26,11 @@ inputs:
 runs:
   using: composite
   steps:
+    # Each attempt exchanges its own OIDC token, so a retry never reuses an
+    # expired one. The third attempt has no continue-on-error: it fails the job.
     - name: Log in to Docker registry
+      id: first
+      continue-on-error: true
       uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
       env:
         DOCKERHUB_OIDC_CONNECTIONID: ${{ inputs.dockerhub-oidc-connection-id }}
@@ -31,6 +38,50 @@ runs:
         # Jobs keep using it long after login: Docker Scout's CVE API for each
         # scan and the manifest push after the scans. One hour covers the
         # longest of these jobs; the logout post step removes the token.
+        DOCKERHUB_OIDC_EXPIREIN: "3600"
+      with:
+        registry: ${{ inputs.registry }}
+        username: ${{ inputs.username }}
+        password: ${{ inputs.password }}
+        logout: ${{ inputs.logout }}
+
+    - name: Wait before retrying the login
+      if: ${{ steps.first.outcome == 'failure' }}
+      shell: bash
+      env:
+        REGISTRY: ${{ inputs.registry || 'Docker Hub' }}
+      run: |
+        echo "::warning::Logging in to ${REGISTRY} failed (attempt 1 of 3); retrying in 10s."
+        sleep 10
+
+    - name: Log in to Docker registry (attempt 2)
+      id: second
+      if: ${{ steps.first.outcome == 'failure' }}
+      continue-on-error: true
+      uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      env:
+        DOCKERHUB_OIDC_CONNECTIONID: ${{ inputs.dockerhub-oidc-connection-id }}
+        DOCKERHUB_OIDC_EXPIREIN: "3600"
+      with:
+        registry: ${{ inputs.registry }}
+        username: ${{ inputs.username }}
+        password: ${{ inputs.password }}
+        logout: ${{ inputs.logout }}
+
+    - name: Wait before the last login attempt
+      if: ${{ steps.second.outcome == 'failure' }}
+      shell: bash
+      env:
+        REGISTRY: ${{ inputs.registry || 'Docker Hub' }}
+      run: |
+        echo "::warning::Logging in to ${REGISTRY} failed (attempt 2 of 3); retrying in 30s."
+        sleep 30
+
+    - name: Log in to Docker registry (attempt 3)
+      if: ${{ steps.second.outcome == 'failure' }}
+      uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      env:
+        DOCKERHUB_OIDC_CONNECTIONID: ${{ inputs.dockerhub-oidc-connection-id }}
         DOCKERHUB_OIDC_EXPIREIN: "3600"
       with:
         registry: ${{ inputs.registry }}

@@ -35,14 +35,21 @@ export function PlaywrightEnvironmentBrowsersSection() {
   const { data: canUpdateEnvironments } = useHasPermissions({
     environment: ["update"],
   });
-  const { data: browsers, isPending } = useEnvironmentPlaywrightBrowsers(
+  const browsersQuery = useEnvironmentPlaywrightBrowsers(
     !!canUpdateEnvironments,
   );
-  const { data: environmentList } = useEnvironments(!!canUpdateEnvironments);
+  const environmentsQuery = useEnvironments(!!canUpdateEnvironments);
+  const browsers = browsersQuery.data;
+  const environmentList = environmentsQuery.data;
   const defaultEnvironment = useDefaultEnvironment();
   const { statuses } = useMcpDeploymentStatuses();
+  // A row needs both lists: without the environments, every row but
+  // Default's would be missing rather than late.
+  const isLoading = browsersQuery.isPending || environmentsQuery.isLoading;
+  const loadFailed = browsersQuery.isError || environmentsQuery.isError;
 
   const rows = useMemo<BrowserRow[]>(() => {
+    if (isLoading || loadFailed) return [];
     const environmentsById = new Map(
       (environmentList?.environments ?? []).map((environment) => [
         environment.id,
@@ -73,7 +80,13 @@ export function PlaywrightEnvironmentBrowsersSection() {
         },
       ];
     });
-  }, [browsers, environmentList?.environments, defaultEnvironment]);
+  }, [
+    isLoading,
+    loadFailed,
+    browsers,
+    environmentList?.environments,
+    defaultEnvironment,
+  ]);
 
   const columns = useMemo<ColumnDef<BrowserRow>[]>(
     () => [
@@ -135,7 +148,8 @@ export function PlaywrightEnvironmentBrowsersSection() {
         columns={columns}
         data={rows}
         getRowId={(row) => row.id}
-        isLoading={isPending}
+        isLoading={isLoading}
+        emptyMessage={loadFailed ? "Couldn't load the browsers" : undefined}
         hidePaginationWhenSinglePage
         fixedWidthColumnIds={["actions"]}
       />

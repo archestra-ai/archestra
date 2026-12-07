@@ -146,6 +146,29 @@ describe("PlaywrightEnvironmentBrowsersSection", () => {
     );
   });
 
+  it("says the list could not load instead of showing only Default when the environments fail", async () => {
+    server.use(
+      http.get(`${API_ORIGIN}/api/environments`, () =>
+        HttpResponse.json(
+          {
+            error: {
+              message: "unavailable",
+              type: "api_internal_server_error",
+            },
+          },
+          { status: 500 },
+        ),
+      ),
+    );
+    grantEnvironmentUpdate(true);
+    renderSection();
+
+    expect(await screen.findByText("Couldn't load the browsers")).toBeVisible();
+    expect(
+      screen.queryByText("Production", { selector: "span.font-medium" }),
+    ).toBeNull();
+  });
+
   it("shows nothing, and asks the server for nothing, when the viewer cannot change environments", async () => {
     const requests: string[] = [];
     server.events.on("request:start", ({ request }) => {

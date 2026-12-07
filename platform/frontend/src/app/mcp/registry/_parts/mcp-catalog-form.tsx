@@ -1828,11 +1828,17 @@ export function McpCatalogForm({
                                               </span>
                                             )}
                                           </FormLabel>
+                                          {hasSavedClientSecret && (
+                                            <FormDescription>
+                                              Stored. Leave blank to keep it, or
+                                              enter a new value to replace.
+                                            </FormDescription>
+                                          )}
                                           <FormControl>
                                             <SecretInput
                                               placeholder={
                                                 hasSavedClientSecret
-                                                  ? "Saved; enter a new secret to replace it"
+                                                  ? "••••••••"
                                                   : requiresOAuthClientCredentials
                                                     ? "your-client-secret"
                                                     : "your-client-secret (optional)"

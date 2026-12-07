@@ -923,12 +923,19 @@ export function poolFailoverReason(
   if (status === undefined) return undefined;
   // Credit exhaustion is not a transient rate limit. Match structured quota
   // codes and Anthropic's specific balance refusal, never arbitrary 400 text.
+  // A subscription that used up its plan's usage is exhausted the same way:
+  // ChatGPT says `usage_limit_reached`, and Claude rejects the account's
+  // unified limit in a header (a request-rate limit leaves it allowed).
   const payload = asRecord(asRecord(error)?.error);
   const detail = asRecord(payload?.error) ?? payload;
   const codes = [detail?.code, detail?.type, asRecord(error)?.code];
   const creditExhausted =
     status === 402 ||
-    (status === 429 && codes.includes("insufficient_quota")) ||
+    (status === 429 &&
+      (codes.includes("insufficient_quota") ||
+        codes.includes("usage_limit_reached") ||
+        upstreamHeader(error, "anthropic-ratelimit-unified-status") ===
+          "rejected")) ||
     (status === 400 &&
       provider === "anthropic" &&
       typeof detail?.message === "string" &&
@@ -1579,6 +1586,19 @@ function capOverloadRetryAfter(retryAfter: string): string {
     ? Number(retryAfter)
     : Math.max(0, Math.ceil((Date.parse(retryAfter) - Date.now()) / 1000));
   return String(Math.min(seconds, MAX_OVERLOAD_RETRY_AFTER_SECONDS));
+}
+
+/** A response header the upstream error carries, lowercased name. */
+function upstreamHeader(error: unknown, name: string): string | undefined {
+  if (!(error instanceof Error)) return undefined;
+  const headers = (error as Error & { headers?: unknown }).headers;
+  const value =
+    headers instanceof Headers
+      ? headers.get(name)
+      : headers && typeof headers === "object"
+        ? (headers as Record<string, unknown>)[name]
+        : undefined;
+  return typeof value === "string" ? value.trim().toLowerCase() : undefined;
 }
 
 /**

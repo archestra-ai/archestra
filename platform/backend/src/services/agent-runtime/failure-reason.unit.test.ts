@@ -62,6 +62,8 @@ describe("turn failure classification", () => {
       true,
     ],
     // Maintained images: transient provider, proxy and startup problems.
+    // An account with no usage left is the platform's own condition.
+    ["claude_quota_exhausted", "provider.quota_exhausted", false],
     ["claude_rate_limit", "image.claude_rate_limit", true],
     ["claude_unavailable", "image.claude_unavailable", true],
     ["kimi_unavailable", "image.kimi_unavailable", true],

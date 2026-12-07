@@ -10,9 +10,10 @@
 import { vi } from "vitest";
 import config from "@/config";
 import { createFastifyInstance } from "@/fastify-instance";
-import { ModelModel } from "@/models";
+import { InteractionModel, ModelModel } from "@/models";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { makePassthroughCredential } from "@/test/llm-proxy-credentials";
+import { drainBackgroundWork } from "@/utils/background-work";
 import anthropicProxyRoutes from "./anthropic";
 
 const MODEL = "claude-opus-4-20250514";
@@ -109,12 +110,78 @@ describe("Anthropic provider error relay", () => {
   });
 });
 
-function stubUpstreamError(status: number, body: unknown) {
+describe("an upstream account with no usage left", () => {
+  // The failed request's log row says the key or subscription is used up,
+  // which is what an Agent Runtime run reads to move to another agent.
+  for (const { name, status, body, headers, reason } of [
+    {
+      name: "an API key out of credit",
+      status: 400,
+      body: {
+        type: "error",
+        error: {
+          type: "invalid_request_error",
+          message:
+            "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.",
+        },
+      },
+      headers: {},
+      reason: "credit_exhausted (400)",
+    },
+    {
+      name: "a subscription that reached its usage limit",
+      status: 429,
+      body: {
+        type: "error",
+        error: { type: "rate_limit_error", message: "Rate limited" },
+      },
+      headers: { "anthropic-ratelimit-unified-status": "rejected" },
+      reason: "credit_exhausted (429)",
+    },
+    {
+      name: "a request-rate limit",
+      status: 429,
+      body: {
+        type: "error",
+        error: { type: "rate_limit_error", message: "Rate limited" },
+      },
+      headers: { "anthropic-ratelimit-unified-status": "allowed" },
+      reason: "rate_limited (429)",
+    },
+  ]) {
+    test(`records ${name} on the failed request`, async ({
+      makeAgent,
+      makeUser,
+      makeMember,
+    }) => {
+      stubUpstreamError(status, body, headers);
+      const { agentId, credential } = await makeCaller(
+        { makeAgent, makeUser, makeMember },
+        "exhausted",
+      );
+      const response = await sendContinue({
+        stream: false,
+        agentId,
+        credential,
+      });
+      expect(response.statusCode).toBe(status);
+      await drainBackgroundWork();
+      const rows = await InteractionModel.getAllInteractionsForProfile(agentId);
+      expect(rows.map((row) => row.failureReason)).toEqual([reason]);
+    });
+  }
+});
+
+function stubUpstreamError(
+  status: number,
+  body: unknown,
+  headers: Record<string, string> = {},
+) {
   vi.spyOn(globalThis, "fetch").mockImplementation(
     async () =>
       new Response(JSON.stringify(body), {
         status,
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...headers },
       }),
   );
 }

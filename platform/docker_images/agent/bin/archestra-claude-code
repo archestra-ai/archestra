@@ -198,7 +198,8 @@ if [[ "$(jq -r '.hook_event_name // empty' <<<"${payload}")" == "StopFailure" ]]
   fi
   case "$(jq -r '.error // empty' <<<"${payload}")" in
     authentication_failed|cloud_credential_error) code=claude_authentication; message="Claude Code authentication failed. Reconnect your Claude Code account for subscription runs, or check the configured provider credential." ;;
-    oauth_org_not_allowed|account_on_hold|billing_error) code=claude_billing; message="Claude Code could not use the account. Check its billing status and organization access." ;;
+    billing_error) code=claude_quota_exhausted; message="Claude Code's account has no usage left: its credit, spend limit or plan usage is used up. Retry once it refills, or use another account." ;;
+    oauth_org_not_allowed|account_on_hold) code=claude_billing; message="Claude Code could not use the account. Check its billing status and organization access." ;;
     rate_limit) code=claude_rate_limit; message="Claude Code reached a rate limit. Retry when account capacity is available." ;;
     overloaded|server_error) code=claude_unavailable; message="Claude Code could not complete the API request. The provider may be temporarily unavailable; retry later." ;;
     invalid_request|model_not_found|max_output_tokens) code=claude_request; message="Claude Code rejected the request. Check the configured model and account access." ;;

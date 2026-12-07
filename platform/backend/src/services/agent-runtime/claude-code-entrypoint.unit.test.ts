@@ -24,7 +24,8 @@ describe("Claude Code image entrypoint", () => {
     ["authentication_failed", "claude_authentication", "one_shot"],
     ["authentication_failed", "claude_authentication", "interactive"],
     ["rate_limit", "claude_rate_limit", "one_shot"],
-    ["billing_error", "claude_billing", "one_shot"],
+    ["billing_error", "claude_quota_exhausted", "one_shot"],
+    ["account_on_hold", "claude_billing", "one_shot"],
     ["unrecognized-secret", "claude_api_error", "one_shot"],
   ])("handles API failure %s (%s) in %s mode", async (error, code, mode) => {
     const root = await mkdtemp(path.join(tmpdir(), "claude-stop-failure-"));

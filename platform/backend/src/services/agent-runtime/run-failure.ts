@@ -49,6 +49,12 @@ const AGENT_RUN_FAILURE_CODES = {
   "turn.exit_status": { retriable: false },
   /** The run reached its maximum LLM cost (`maxCostUsd`). */
   "budget.exceeded": { retriable: false },
+  /**
+   * The model provider's API key ran out of credit or reached its provider
+   * spend limit, or the subscription used up its plan's usage. The same Agent
+   * fails again until it refills, so a pool moves to another Agent at once.
+   */
+  "provider.quota_exhausted": { retriable: false },
   /** The Agent's image or privilege setting changed under a retained workspace. */
   "run.settings_changed": { retriable: false },
   /** The retained workspace cannot take this turn (owner, retention, state). */
@@ -71,7 +77,8 @@ export function agentRunFailure(code: AgentRunFailureCode): A2ATaskFailure {
 
 /**
  * Classify a failure envelope code. Codes written by platform-owned scripts
- * (`runtime.*`) map onto the platform vocabulary; every other code belongs to
+ * (`runtime.*`), and maintained-image codes that mean a platform condition,
+ * map onto the platform vocabulary; every other code belongs to
  * the image and passes through as `image.<code>`. Maintained-image codes that
  * name a transient provider, proxy or startup problem are retriable; unknown
  * image codes are not.
@@ -138,6 +145,8 @@ const RUNTIME_ENVELOPE_CODES: Record<string, AgentRunFailureCode> = {
   "runtime.recording_failed": "turn.recording_failed",
   "runtime.pane_exited": "turn.process_exited",
   "runtime.credential_projection_timeout": "launch.credentials_timeout",
+  // Claude Code StopFailure `billing_error`: the account has no usage left.
+  claude_quota_exhausted: "provider.quota_exhausted",
 };
 
 /** Maintained-image codes (docker_images/agent) for transient problems. */

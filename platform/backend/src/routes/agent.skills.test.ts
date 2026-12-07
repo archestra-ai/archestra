@@ -684,6 +684,7 @@ describe("agent skills routes", () => {
       accessAllSkills: false,
       skillIds: [],
       skills: [],
+      mcpSkills: [],
     });
 
     const putResponse = await app.inject({
@@ -717,6 +718,7 @@ describe("agent skills routes", () => {
       accessAllSkills: true,
       skillIds: [],
       skills: [],
+      mcpSkills: [],
     });
   });
 

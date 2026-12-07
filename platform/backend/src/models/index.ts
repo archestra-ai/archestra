@@ -22,6 +22,7 @@ export { default as AgentExcludedToolModel } from "./agent-excluded-tool";
 export { default as AgentIdentityBindingModel } from "./agent-identity-binding";
 export { default as AgentKnowledgeBaseModel } from "./agent-knowledge-base";
 export { default as AgentLabelModel } from "./agent-label";
+export { default as AgentMcpSkillModel } from "./agent-mcp-skill";
 export { default as AgentPinModel } from "./agent-pin";
 export { default as AgentRunModel } from "./agent-run";
 export { default as AgentRunInputModel } from "./agent-run-input";

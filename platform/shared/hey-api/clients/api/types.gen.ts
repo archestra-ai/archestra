@@ -23439,6 +23439,34 @@ export type GetAgentSkillsResponses = {
          */
         skillIds: Array<string>;
         /**
+         * The upstream MCP skills the gateway republishes
+         */
+        mcpSkills: Array<{
+            /**
+             * The MCP installation serving the skill
+             */
+            mcpServerId: string;
+            /**
+             * The upstream server's URI of the skill's SKILL.md
+             */
+            uri: string;
+            /**
+             * Null while the upstream's synced listing no longer carries it
+             */
+            name: string | null;
+            description: string | null;
+            /**
+             * Null once the installation has been removed
+             */
+            serverName: string | null;
+            catalogId: string | null;
+            scope: 'personal' | 'team' | 'org';
+            /**
+             * Whether the gateway serves this skill right now
+             */
+            published: boolean;
+        }>;
+        /**
          * The assigned skills themselves, in `skillIds` order
          */
         skills: Array<{
@@ -23465,6 +23493,19 @@ export type UpdateAgentSkillsData = {
          * Skills explicitly assigned to the agent (Custom mode)
          */
         skillIds: Array<string>;
+        /**
+         * Upstream MCP skills the gateway republishes (full replace). Always an explicit opt-in: Auto mode never publishes an upstream skill. Omit to leave the stored selection unchanged.
+         */
+        mcpSkills?: Array<{
+            /**
+             * The MCP installation serving the skill
+             */
+            mcpServerId: string;
+            /**
+             * The upstream server's URI of the skill's SKILL.md
+             */
+            uri: string;
+        }>;
     };
     path: {
         id: string;
@@ -23554,6 +23595,34 @@ export type UpdateAgentSkillsResponses = {
          * Skills explicitly assigned to the agent (Custom mode)
          */
         skillIds: Array<string>;
+        /**
+         * The upstream MCP skills the gateway republishes
+         */
+        mcpSkills: Array<{
+            /**
+             * The MCP installation serving the skill
+             */
+            mcpServerId: string;
+            /**
+             * The upstream server's URI of the skill's SKILL.md
+             */
+            uri: string;
+            /**
+             * Null while the upstream's synced listing no longer carries it
+             */
+            name: string | null;
+            description: string | null;
+            /**
+             * Null once the installation has been removed
+             */
+            serverName: string | null;
+            catalogId: string | null;
+            scope: 'personal' | 'team' | 'org';
+            /**
+             * Whether the gateway serves this skill right now
+             */
+            published: boolean;
+        }>;
         /**
          * The assigned skills themselves, in `skillIds` order
          */

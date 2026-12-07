@@ -196,6 +196,7 @@ const {
   useLlmModelsByProviderMock,
   useProfileMock,
   useSkillsPaginatedMock,
+  useExternalMcpSkillsMock,
   useSyncAgentDelegationsMock,
   useUpdateAgentSubagentExclusionsMock,
   useUpdateProfileMock,
@@ -434,6 +435,7 @@ const {
             accessAllSkills: boolean;
             skillIds: string[];
             skills: Array<Record<string, unknown>>;
+            mcpSkills?: Array<Record<string, unknown>>;
           }
         | undefined;
       isSuccess: boolean;
@@ -466,6 +468,14 @@ const {
       data: { data: Array<Record<string, unknown>> };
       isFetching: boolean;
     } => ({ data: { data: [] }, isFetching: false }),
+  ),
+  useExternalMcpSkillsMock: vi.fn(
+    (_params?: {
+      environmentId?: string;
+    }): { data: Array<Record<string, unknown>>; isFetching: boolean } => ({
+      data: [],
+      isFetching: false,
+    }),
   ),
   useUpdateAgentSkillsMock: vi.fn(() => ({
     mutateAsync: vi.fn(),
@@ -594,6 +604,7 @@ vi.mock("@/lib/agent-skills.query", () => ({
 
 vi.mock("@/lib/skills/skill.query", () => ({
   useSkillsPaginated: useSkillsPaginatedMock,
+  useExternalMcpSkills: useExternalMcpSkillsMock,
 }));
 
 vi.mock("@/lib/auth/auth.query");
@@ -3274,9 +3285,66 @@ describe("AgentForm published skills", () => {
     await waitFor(() => expect(syncSkills).toHaveBeenCalled());
     expect(syncSkills).toHaveBeenCalledWith({
       agentId: baseAgent.id,
-      assignments: { accessAllSkills: false, skillIds: [] },
+      assignments: { accessAllSkills: false, skillIds: [], mcpSkills: [] },
     });
     expect(syncSkillExclusions).not.toHaveBeenCalled();
+  });
+
+  it("writes an upstream MCP skill picked for the gateway, whatever the mode", async () => {
+    // Upstream skills are always an explicit pick: in All mode too, picking
+    // one is a change to the assignment PUT.
+    const user = userEvent.setup();
+    useAgentSkillsMock.mockReturnValue({
+      data: { accessAllSkills: true, skillIds: [], skills: [], mcpSkills: [] },
+      isSuccess: true,
+    });
+    useExternalMcpSkillsMock.mockReturnValue({
+      data: [
+        {
+          source: "external_mcp",
+          id: "00000000-0000-4000-8000-0000000000b1",
+          catalogId: "00000000-0000-4000-8000-0000000000b2",
+          mcpServerId: "00000000-0000-4000-8000-0000000000b3",
+          scope: "org",
+          serverName: "Acme",
+          icon: null,
+          name: "refunds",
+          description: "Handle refund requests",
+          uri: "skill://acme/refunds/SKILL.md",
+          resources: null,
+        },
+      ],
+      isFetching: false,
+    });
+
+    render(<AgentForm agentType="mcp_gateway" agent={baseAgent} />);
+
+    await within(publishedSkillsSection()).findByText("None excluded");
+    const search = await screen.findByLabelText("Search MCP server skills...");
+    await user.click(search);
+    await user.click(
+      await screen.findByRole("button", { name: "Add refunds" }),
+    );
+    expect(
+      screen.getByRole("button", { name: "Remove refunds (Acme)" }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /update/i }));
+
+    await waitFor(() => expect(syncSkills).toHaveBeenCalled());
+    expect(syncSkills).toHaveBeenCalledWith({
+      agentId: baseAgent.id,
+      assignments: {
+        accessAllSkills: true,
+        skillIds: [],
+        mcpSkills: [
+          {
+            mcpServerId: "00000000-0000-4000-8000-0000000000b3",
+            uri: "skill://acme/refunds/SKILL.md",
+          },
+        ],
+      },
+    });
   });
 
   it("calls the save a success only once the skills write has landed too", async () => {

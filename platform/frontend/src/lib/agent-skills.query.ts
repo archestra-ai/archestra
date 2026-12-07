@@ -34,9 +34,11 @@ type PatchAgentActivationSkillPolicyInput =
 /**
  * The PUT bodies carry ids only; the GET responses additionally carry the rows
  * those ids name, because the paginated skill catalog cannot be relied on to
- * contain them (see `skills` in the response type).
+ * contain them (see `skills` in the response type). Upstream MCP skills are
+ * the same: `{mcpServerId, uri}` pairs in, described rows out.
  */
-type AgentSkillAssignmentsInput = Omit<AgentSkillAssignments, "skills">;
+type AgentSkillAssignmentsInput =
+  archestraApiTypes.UpdateAgentSkillsData["body"];
 type AgentSkillExclusionsInput = Omit<AgentSkillExclusions, "skills">;
 
 export function useAgentActivationSkills(params: {

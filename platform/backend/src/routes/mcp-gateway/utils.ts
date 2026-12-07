@@ -955,8 +955,11 @@ export async function createAgentServer(params: {
         "MCP gateway read resource request received",
       );
 
-      // Skills (SEP-2640) are served from this platform's own database, never
-      // proxied upstream. This is the one part of the skills surface that is
+      // Skills (SEP-2640) are resolved by this platform, never proxied by
+      // URI: its own skills from its database, and the upstream skills a
+      // gateway republishes (skill://archestra/mcp/...) through the one
+      // installation the publication names, verified against the digests the
+      // gateway listed. This is the one part of the skills surface that is
       // an ordinary SDK request — the extension's own methods are intercepted
       // at the route in index.ts — so the branch lives here. The whole
       // skill://archestra authority is reserved in every state: with the
@@ -972,6 +975,7 @@ export async function createAgentServer(params: {
             uri,
             agentId,
             callerUserId: tokenAuth?.userId ?? null,
+            tokenAuth,
           });
         } catch (error) {
           logger.error(

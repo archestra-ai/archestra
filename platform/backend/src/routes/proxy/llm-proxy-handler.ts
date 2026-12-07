@@ -198,6 +198,7 @@ import {
 import { ANTHROPIC_SUBSCRIPTION_UPSTREAM } from "./common";
 import {
   assertConsistentUserCredentials,
+  assertMayUseAgent,
   assertPlatformAuthenticated,
   attemptJwksAuth,
   isJwtLike,
@@ -1150,6 +1151,7 @@ async function handleObservedLLMProxy<
         allowModelPool: true,
         agentId,
         agent: resolvedAgent,
+        agentAccessDecided: internalCall,
       });
       await virtualKeyRateLimiter.recordSuccess({ credential: rawApiKey });
       apiKey = virtualResult.apiKey;
@@ -1358,6 +1360,15 @@ async function handleObservedLLMProxy<
     userId = undefined;
     resolvedUser = null;
   }
+  // An agent other than the organization's default proxy serves only callers
+  // who may use it, whatever credential identified them. In-process callers
+  // (chat, A2A, schedules) decided access before calling.
+  // The Unified Model API checks its own callers before handing over.
+  if (!internalCall && !authOverride && authenticatedPrincipalId)
+    await assertMayUseAgent({
+      agent: resolvedAgent,
+      userId: authenticatedPrincipalId,
+    });
   // A personal standard key's authenticated owner controls user limits,
   // spend, and logs, even when an unauthenticated identity hint is supplied.
   // Any other authenticated user credential was checked for consistency above.

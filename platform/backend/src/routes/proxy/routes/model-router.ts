@@ -30,7 +30,6 @@ import {
   OAuthClientModel,
   VirtualApiKeyModel,
 } from "@/models";
-import AgentTeamModel from "@/models/agent-team";
 import AutoRouterModel from "@/models/auto-router";
 import { getLlmProxyRequestTelemetry } from "@/observability/llm-proxy-request";
 import {
@@ -46,7 +45,6 @@ import {
 } from "@/services/azure-model-capabilities";
 import { resolveOauthClientProviderMappings } from "@/services/oauth-client-providers";
 import { resolveOauthServiceAccount } from "@/services/oauth-service-account";
-import { ResourcePermissions } from "@/services/resource-permissions";
 import { resolveVirtualKeyProviderMappings } from "@/services/virtual-key-providers";
 import type { GatewayAgent, LLMProvider } from "@/types";
 import {
@@ -114,6 +112,7 @@ import {
   parseImageEditRequest,
 } from "../image-edit-handler";
 import {
+  assertMayUseAgent,
   assertUserNotSoftDeleted,
   resolveAgent,
   validateVirtualApiKeyToken,
@@ -1406,32 +1405,6 @@ export async function ensureModelRouterAgentAccess(params: {
       "Unified Model API virtual key cannot access this Agent.",
     );
   }
-  // SPDX-SnippetBegin
-  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-  if (
-    params.auth.serviceAccountId &&
-    !(params.agent.agentType === "llm_proxy" && params.agent.isDefault)
-  ) {
-    const userId = serviceAccountUserId(params.auth.serviceAccountId);
-    if (
-      !(await AgentTeamModel.userHasAgentAccess({
-        userId,
-        agentId: params.agent.id,
-        agentAccessContext: params.agent,
-        action: "use",
-        isAgentAdmin: await ResourcePermissions.allows({
-          userId,
-          organizationId: params.agent.organizationId,
-          resource: "agent",
-          scope: "*",
-          action: "update",
-        }),
-      }))
-    )
-      throw new ApiError(403, "Service account cannot access this Agent.");
-  }
-  // SPDX-SnippetEnd
   if (params.auth.authMethod === "oauth_user") {
     const member = await MemberModel.getByUserId(
       params.auth.userId,
@@ -1441,6 +1414,23 @@ export async function ensureModelRouterAgentAccess(params: {
       throw new ApiError(403, "OAuth user cannot access this Agent.");
     }
   }
+  // An OAuth client without a service account, and a key Archestra minted
+  // with no owner, name no one to check.
+  const userId = modelRouterAgentUserId(params.auth);
+  if (userId) await assertMayUseAgent({ agent: params.agent, userId });
+}
+
+/** Whose agent access a Unified Model API credential carries, if anyone's. */
+function modelRouterAgentUserId(auth: ModelRouterAuth): string | undefined {
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  if (auth.serviceAccountId) return serviceAccountUserId(auth.serviceAccountId);
+  // SPDX-SnippetEnd
+  if (auth.authMethod === "oauth_user") return auth.userId;
+  if (auth.authMethod === "virtual_key")
+    return auth.virtualKeyAuthorId ?? undefined;
+  return undefined;
 }
 
 async function getModelRouterAuth(

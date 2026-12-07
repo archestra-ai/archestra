@@ -43,12 +43,11 @@ test("shows only missing permission paths and opens the App and installation", (
 
   // What to do on GitHub reads as click paths, not as sentences.
   expect(
-    clickPath("Repository permissions → Workflows → Read and write"),
+    clickPath(
+      "Repository permissions → Workflows → Read and write → Save changes",
+    ),
   ).toBeVisible();
-  expect(
-    clickPath("Repository permissions → Checks → Read and write"),
-  ).not.toBeInTheDocument();
-  expect(screen.getByText("Save changes")).toBeVisible();
+  expect(screen.queryByText("Checks")).not.toBeInTheDocument();
   expect(clickPath("Review request → Accept new permissions")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Update App" }));
   expect(open).toHaveBeenCalledWith(grants.settingsUrl, expect.any(String));
@@ -57,6 +56,30 @@ test("shows only missing permission paths and opens the App and installation", (
     grants.installationUrl,
     expect.any(String),
   );
+});
+
+test("several missing permissions read as one path: every name in one step, one save", () => {
+  render(
+    <GithubAppPermissionsStep
+      grants={{
+        ...grants,
+        permissions: grants.permissions.map((permission) => ({
+          ...permission,
+          granted: false,
+        })),
+      }}
+      loading={false}
+      checking={false}
+      ready={false}
+      onCheckAgain={() => {}}
+    />,
+  );
+  expect(
+    clickPath(
+      "Repository permissions → Contents, Pull requests, Checks and Workflows → Read and write → Save changes",
+    ),
+  ).toBeVisible();
+  expect(screen.getAllByText("Repository permissions")).toHaveLength(1);
 });
 
 test("Checks-only setup shows its path and rechecks from the status action", () => {
@@ -73,7 +96,9 @@ test("Checks-only setup shows its path and rechecks from the status action", () 
   };
   const { rerender } = render(<GithubAppPermissionsStep {...props} />);
   expect(
-    clickPath("Repository permissions → Checks → Read and write"),
+    clickPath(
+      "Repository permissions → Checks → Read and write → Save changes",
+    ),
   ).toBeVisible();
   // Check again sits in the steps' own box, beside the status it reads again.
   const box = screen.getByRole("list").parentElement as HTMLElement;
@@ -96,7 +121,9 @@ test("Checks-only setup shows its path and rechecks from the status action", () 
     screen.getByText("The Policy Sync App has the required permissions."),
   ).toBeVisible();
   expect(
-    clickPath("Repository permissions → Checks → Read and write"),
+    clickPath(
+      "Repository permissions → Checks → Read and write → Save changes",
+    ),
   ).not.toBeInTheDocument();
 });
 
@@ -121,7 +148,9 @@ test("permissions saved in the App's settings and not yet accepted leave only th
   // The first step is done: nothing is left to add in the App's settings.
   expect(screen.queryByRole("button", { name: "Update App" })).toBeNull();
   expect(
-    clickPath("Repository permissions → Pull requests → Read and write"),
+    clickPath(
+      "Repository permissions → Pull requests → Read and write → Save changes",
+    ),
   ).not.toBeInTheDocument();
   // The second waits, and the status says what for.
   expect(

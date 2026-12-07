@@ -9,7 +9,7 @@ import {
   LoaderCircle,
   RefreshCw,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { SetupStepper } from "@/components/git/git-setup-chrome";
 import { ClickPath } from "@/components/github-app-setup/click-path";
 import { openGithubWindow } from "@/components/github-app-setup/github-app-window";
@@ -310,13 +310,31 @@ export function appPermissionList(names: readonly AppPermission[]): string {
     : (labels[0] ?? "");
 }
 
-/** Where a permission is granted on the App's settings page on GitHub. */
-function permissionPath(name: AppPermission) {
+/**
+ * Where the App's settings page on GitHub grants the permissions it lacks:
+ * one pass for all of them, each set to Read and write, then one save.
+ */
+function permissionsPath(names: readonly AppPermission[]) {
   return [
     "Repository permissions",
-    APP_PERMISSION_LABELS[name],
+    { key: "permissions", label: <PermissionNames names={names} /> },
     "Read and write",
+    "Save changes",
   ];
+}
+
+/** "Contents, Pull requests and Checks", each name as GitHub shows it. */
+function PermissionNames({ names }: { names: readonly AppPermission[] }) {
+  return names.map((name, index) => (
+    <Fragment key={name}>
+      {index > 0 ? (
+        <span>{index === names.length - 1 ? " and " : ", "}</span>
+      ) : null}
+      <span className="font-medium text-foreground">
+        {APP_PERMISSION_LABELS[name]}
+      </span>
+    </Fragment>
+  ));
 }
 /** Where the App's installation accepts permissions its settings now ask for. */
 const ACCEPT_PATH = ["Review request", "Accept new permissions"];
@@ -478,18 +496,7 @@ function PermissionRows({
       <ManifestRow
         index={1}
         title={`Add permissions to the ${grants.name} App`}
-        hint={
-          <>
-            {unasked.map((name) => (
-              <ClickPath
-                key={name}
-                className="block"
-                steps={permissionPath(name)}
-              />
-            ))}
-            <ClickPath className="block" steps={["Save changes"]} />
-          </>
-        }
+        hint={<ClickPath steps={permissionsPath(unasked)} />}
         inlineAction
         waiting={false}
         error={error}
@@ -908,7 +915,8 @@ function SourceRows() {
   const grantActions = grants.data ? (
     <span className="mt-2 block space-y-2">
       {unasked.length > 0 ? (
-        <span className="flex flex-wrap items-start gap-x-3 gap-y-1">
+        // Like the approval below: the button, and beside it one path.
+        <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <Button
             type="button"
             variant="outline"
@@ -920,16 +928,7 @@ function SourceRows() {
             <span>Update App</span>
             <ExternalLink aria-hidden />
           </Button>
-          <span className="space-y-0.5 text-xs">
-            {unasked.map((name) => (
-              <ClickPath
-                key={name}
-                className="block"
-                steps={permissionPath(name)}
-              />
-            ))}
-            <ClickPath className="block" steps={["Save changes"]} />
-          </span>
+          <ClickPath className="text-xs" steps={permissionsPath(unasked)} />
         </span>
       ) : null}
       {grants.data.installationUrl ? (

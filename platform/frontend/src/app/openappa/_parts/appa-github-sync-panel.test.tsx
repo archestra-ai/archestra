@@ -253,8 +253,10 @@ test("one Finish setup notice names what still waits, and its wizard takes the p
   expect(dialog).toHaveTextContent("Add permissions to the Policy App App");
   expect(dialog.querySelector("code")).toBeNull();
   // What to click on GitHub is a path of its labels, not a sentence.
-  expect(within(dialog).getByText("Workflows").parentElement).toHaveTextContent(
-    "Repository permissions → Workflows → Read and write",
+  expect(
+    within(dialog).getByText("Repository permissions").parentElement,
+  ).toHaveTextContent(
+    "Repository permissions → Workflows → Read and write → Save changes",
   );
   expect(
     within(dialog).getByRole("button", { name: "Continue" }),
@@ -2564,7 +2566,7 @@ test("a permission taken away on GitHub shows with the next Sync now, named as G
     await within(dialog).findByText(/^Missing: Pull requests · checked /),
   ).toBeVisible();
   expect(dialog).toHaveTextContent(
-    "Repository permissions → Pull requests → Read and write",
+    "Repository permissions → Pull requests → Read and write → Save changes",
   );
   expect(
     within(dialog).getByRole("button", { name: "Continue" }),
@@ -2585,7 +2587,7 @@ test("a permission taken away on GitHub shows with the next Sync now, named as G
     )
   ).closest("li") as HTMLElement;
   expect(row).toHaveTextContent(
-    "Repository permissions → Pull requests → Read and write",
+    "Repository permissions → Pull requests → Read and write → Save changes",
   );
   expect(dialog).toHaveTextContent(
     "The Check OpenAPPA Guardrails check is not posted: it waits for the App's permissions.",

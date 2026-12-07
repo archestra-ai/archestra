@@ -54,6 +54,11 @@ jobs:
   deploy-to-staging-and-demo:
     name: Deploy to staging and demo
     needs: [deploy-dev-platform-images]
+    # Never cancel a dispatched deploy's wait; queued ones collapse to the
+    # newest commit, which contains the older ones' changes.
+    concurrency:
+      group: on-commits-to-main-deploy-${{ github.ref }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 55 # The App token lasts an hour.
     environment:

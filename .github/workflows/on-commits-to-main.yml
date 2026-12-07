@@ -18,10 +18,8 @@ permissions: {}
 # commit doesn't have to wait for the previous run to finish end-to-end:
 #   - builds for superseded commits are cancelled (safe: images are pushed
 #     per-sha and the newer commit contains the older one's changes)
-#   - deploys are NEVER cancelled mid-flight (killing `helm upgrade` leaves the
-#     release stuck in a pending-upgrade state); instead they queue, and GitHub
-#     keeps at most one pending job per group, cancelling older pending ones, so
-#     queued deploys collapse to the newest commit
+#   - deploys run in archestra-ai/infra (deploy-to-staging-and-demo below),
+#     which queues them per environment and never cancels one mid-flight
 
 jobs:
   deploy-dev-platform-images:
@@ -46,40 +44,60 @@ jobs:
       # Passed by name so the staging-build environment can supply the value.
       PLATFORM_NEXTJS_SOURCE_MAP_SENTRY_AUTH_TOKEN: ${{ secrets.PLATFORM_NEXTJS_SOURCE_MAP_SENTRY_AUTH_TOKEN }}
 
-  deploy-to-staging:
-    name: Deploy to staging
+  # Staging and demo are deployed by archestra-ai/infra
+  # (.github/workflows/deploy-platform.yml), which holds their Helm values and
+  # the deploy identity. This job hands it the commit whose images were just
+  # published and waits, so a failed deploy still fails this commit's run.
+  # Infra's deploy queues per environment and never cancels a running
+  # `helm upgrade`; a queued deploy superseded by a newer commit ends as
+  # cancelled, which is not a failure here.
+  deploy-to-staging-and-demo:
+    name: Deploy to staging and demo
     needs: [deploy-dev-platform-images]
-    # Do not cancel an in-flight Helm upgrade; pending runs collapse to the latest commit.
-    concurrency:
-      group: on-commits-to-main-deploy-${{ github.ref }}
-      cancel-in-progress: false
-    uses: $/.github/workflows/deploy-platform-environment.yml
-    permissions:
-      contents: read # Required by the reusable workflow to check out the chart.
-      id-token: write # Required for Google Workload Identity Federation.
-    with:
-      environment: staging
-      version: ${{ github.sha }}
-    secrets:
-      GCP_DEPLOY_SERVICE_ACCOUNT_NAME: ${{ vars.DEVELOPMENT_GCP_DEPLOY_SERVICE_ACCOUNT_NAME }}
-      GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 55 # The App token lasts an hour.
+    environment:
+      name: platform-deploy
+      deployment: false # A secrets and branch gate; infra records the deploy.
+    permissions: {}
+    steps:
+      - name: Generate infra dispatch token
+        id: generate-token
+        uses: archestra-ai/.github/actions/github-app-token@v1.46.2
+        with:
+          app-id: ${{ secrets.ARCHESTRA_PLATFORM_DEPLOY_GITHUB_APP_ID }}
+          private-key: ${{ secrets.ARCHESTRA_PLATFORM_DEPLOY_GITHUB_APP_PRIVATE_KEY }}
+          owner: archestra-ai
+          repositories: infra
+          permission-actions: write
 
-  deploy-to-demo:
-    name: Deploy demo instance
-    needs: [deploy-dev-platform-images]
-    concurrency:
-      group: on-commits-to-main-demo-${{ github.ref }}
-      cancel-in-progress: false
-    uses: $/.github/workflows/deploy-platform-environment.yml
-    permissions:
-      contents: read # Required by the reusable workflow to check out the chart.
-      id-token: write # Required for Google Workload Identity Federation.
-    with:
-      environment: demo
-      version: ${{ github.sha }}
-    secrets:
-      GCP_DEPLOY_SERVICE_ACCOUNT_NAME: ${{ vars.DEVELOPMENT_GCP_DEPLOY_SERVICE_ACCOUNT_NAME }}
-      GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
+      - name: Dispatch the infra deploy and wait for it
+        env:
+          GH_TOKEN: ${{ steps.generate-token.outputs.token }}
+          PLATFORM_SHA: ${{ github.sha }}
+        run: |
+          run_id=$(
+            gh api --method POST \
+              repos/archestra-ai/infra/actions/workflows/deploy-platform.yml/dispatches \
+              -f ref=main \
+              -f "inputs[environment]=all" \
+              -f "inputs[sha]=$PLATFORM_SHA" \
+              -F return_run_details=true \
+              --jq .workflow_run_id
+          )
+          echo "Infra deploy run: https://github.com/archestra-ai/infra/actions/runs/$run_id"
+          gh run watch "$run_id" --repo archestra-ai/infra --interval 30 >/dev/null || true
+          conclusion=$(gh run view "$run_id" --repo archestra-ai/infra --json conclusion --jq .conclusion)
+          case "$conclusion" in
+            success) ;;
+            cancelled)
+              echo "::notice::A newer commit's deploy superseded this one before it started."
+              ;;
+            *)
+              echo "::error::Infra deploy run $run_id ended as '$conclusion': https://github.com/archestra-ai/infra/actions/runs/$run_id"
+              exit 1
+              ;;
+          esac
 
   # Publishes an exact-source cache of backend NAPI binaries on main so fresh
   # PR and merge-group runs can skip the much larger Cargo target restore.

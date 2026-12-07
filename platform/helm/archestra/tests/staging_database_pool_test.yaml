@@ -2,10 +2,18 @@ suite: staging database pool sizing
 templates:
   - archestra-platform.yaml
   - archestra-worker.yaml
-values:
-  - ../../../../.github/values-staging.yaml
+# Staging's connection budget and rollout shape. The staging values live in
+# archestra-ai/infra (services/archestra-platform/values-staging.yaml); keep
+# these in step with them when either side changes.
 set:
+  postgresql.enabled: false
   postgresql.external_database_url: postgresql://example:example@database.invalid/archestra
+  archestra.replicaCount: 4
+  archestra.database.connectionBudget: 550
+  archestra.deploymentStrategy.type: RollingUpdate
+  archestra.deploymentStrategy.rollingUpdate.maxUnavailable: 0
+  archestra.deploymentStrategy.rollingUpdate.maxSurge: 50%
+  archestra.worker.replicaCount: 3
 tests:
   - it: preserves web query capacity within the staging rollout budget
     template: archestra-platform.yaml

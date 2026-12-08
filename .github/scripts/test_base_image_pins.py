@@ -51,7 +51,7 @@ class BaseImagePinTest(unittest.TestCase):
                 covered = [directory for entry in target_entries for directory in entry["directories"]]
                 self.assertEqual(sorted(covered), directories)
                 for entry in target_entries:
-                    self.assertIn("interval: daily", entry["body"])
+                    self.assertIn("interval: weekly", entry["body"])
         # Release-line entries copy main's (dependabot.yml has no includes).
         for target_entries in by_target.values():
             self.assertEqual(sorted(entry["body"] for entry in target_entries),

@@ -1697,6 +1697,108 @@ describe("APPA feature boundary", () => {
     },
   );
 
+  test("a missing-fact refusal logs which external gave no answer, and only it", async () => {
+    const warn = vi.spyOn(logger, "warn");
+    const unobtained = [
+      {
+        role: "audience_source",
+        external: "github-members",
+        class: "non_success",
+        status: 503,
+      },
+    ];
+    native.dispatchHook.mockImplementation(async (raw: string) =>
+      JSON.stringify(
+        JSON.parse(raw).tool === "read_file"
+          ? {
+              decision: "deny_call",
+              feedback: "[appa] Blocked",
+              outcomes: ["missing_fact"],
+              deciding: "missing_fact",
+              retry: "later",
+              unobtained,
+            }
+          : {
+              decision: "deny_call",
+              feedback: "[appa] Blocked",
+              outcomes: ["hard_block"],
+              deciding: "hard_block",
+            },
+      ),
+    );
+
+    await evaluateToolCalls(
+      session,
+      [
+        { id: "missing", name: "read_file", arguments: {} },
+        { id: "blocked", name: "write_file", arguments: {} },
+      ],
+      { canonicalize: (name) => name },
+    );
+
+    const missingFactLogs = warn.mock.calls.filter(
+      ([fields]) =>
+        typeof fields === "object" && fields !== null && "unobtained" in fields,
+    );
+    expect(missingFactLogs.map(([fields]) => fields)).toEqual([
+      {
+        organizationId,
+        sessionId: "conversation",
+        hook: "tool_call",
+        refused: "call",
+        tool: "read_file",
+        toolCallId: "call:missing",
+        retry: "later",
+        unobtained,
+      },
+    ]);
+  });
+
+  test("a remedy refused for a missing fact is logged as one", async () => {
+    const warn = vi.spyOn(logger, "warn");
+    native.executeRemedyByOffer.mockResolvedValueOnce(
+      JSON.stringify({
+        decision: "mcp_result",
+        offer: { status: "known" },
+        outcomes: ["missing_fact"],
+        deciding: "missing_fact",
+        retry: "after_repair",
+        unobtained: [],
+        result: { content: [{ type: "text", text: "[appa] not applied" }] },
+      }),
+    );
+
+    await executeRemedyByOffer({
+      presenter: "attended",
+      organizationId,
+      sessionId: "session",
+      toolCallId: "client-remedy",
+      originalArguments: '{"offer_id":"offer-1"}',
+      args: { offer_id: "offer-1" },
+    });
+
+    expect(
+      warn.mock.calls
+        .map(([fields]) => fields)
+        .filter(
+          (fields) =>
+            typeof fields === "object" &&
+            fields !== null &&
+            "unobtained" in fields,
+        ),
+    ).toEqual([
+      {
+        organizationId,
+        sessionId: "session",
+        hook: "remedy",
+        refused: "remedy",
+        toolCallId: "client-remedy",
+        retry: "after_repair",
+        unobtained: [],
+      },
+    ]);
+  });
+
   const denial = { decision: "deny_call", feedback: "[appa] Blocked" };
   test.each([
     { ...denial, outcomes: ["missing_fact"], deciding: "missing_fact" },

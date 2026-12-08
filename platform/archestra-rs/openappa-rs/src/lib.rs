@@ -630,7 +630,8 @@ impl State {
         let began = lease::log_end(&sql, &root).ok();
         let result = recording
             .dispatch_in_family(input, root.clone(), key, &family)
-            .await;
+            .await
+            .map(|response| consults.naming_unobtained(response));
         consults::store(&sql, attribution, &consults);
         if result.is_ok() && labels::log_moved(began, lease::log_end(&sql, &root).ok()) {
             self.record_label(&sql, observation);

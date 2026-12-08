@@ -41,6 +41,39 @@ impl ConsultBuffer {
     fn take(&self) -> Buffered {
         std::mem::take(&mut *self.buffered.lock().unwrap_or_else(PoisonError::into_inner))
     }
+
+    /// `response` with the consults this dispatch made that gave no answer, when it
+    /// refuses for a missing fact. The runtime's ruling names no source by design; the
+    /// host's logs need to, to tell which external failed and how. Never stored: a
+    /// missing-fact refusal keeps no receipt.
+    pub(crate) fn naming_unobtained(&self, mut response: Value) -> Value {
+        if response.get("deciding").and_then(Value::as_str) != Some("missing_fact") {
+            return response;
+        }
+        let unobtained: Vec<Value> = self
+            .buffered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .records
+            .iter()
+            .filter_map(|record| match record.outcome {
+                ExternalOutcome::Answered => None,
+                ExternalOutcome::NoAnswer(class) => Some(json!({
+                    "role": role_name(record.role),
+                    "external": record.external_name,
+                    "class": outcome_name(record.outcome),
+                    "status": match class {
+                        NoAnswerClass::NonSuccess { status } => Some(status),
+                        _ => None,
+                    },
+                })),
+            })
+            .collect();
+        if let Some(fields) = response.as_object_mut() {
+            fields.insert("unobtained".into(), Value::Array(unobtained));
+        }
+        response
+    }
 }
 
 /// Who a dispatch's consults are filed under.
@@ -377,6 +410,37 @@ mod tests {
         assert!(
             buffer.take().records.is_empty(),
             "taking empties the buffer"
+        );
+    }
+
+    #[test]
+    fn a_missing_fact_refusal_names_the_consults_that_gave_no_answer() {
+        let buffer = ConsultBuffer::default();
+        buffer.record(record());
+        buffer.record(ConsultRecord {
+            role: ExternalRole::AudienceSource,
+            external_name: "github-members".into(),
+            outcome: ExternalOutcome::NoAnswer(NoAnswerClass::NonSuccess { status: 503 }),
+            ..record()
+        });
+        buffer.record(ConsultRecord {
+            outcome: ExternalOutcome::NoAnswer(NoAnswerClass::Timeout),
+            ..record()
+        });
+        let missing = json!({ "decision": "deny_call", "deciding": "missing_fact" });
+        assert_eq!(
+            buffer.naming_unobtained(missing)["unobtained"],
+            json!([
+                { "role": "audience_source", "external": "github-members", "class": "non_success", "status": 503 },
+                { "role": "annotator", "external": "scan", "class": "timeout", "status": null },
+            ])
+        );
+        let remediable = json!({ "decision": "deny_call", "deciding": "consent" });
+        assert_eq!(buffer.naming_unobtained(remediable.clone()), remediable);
+        assert_eq!(
+            buffer.take().records.len(),
+            3,
+            "naming leaves the records to store"
         );
     }
 

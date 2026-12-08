@@ -820,7 +820,6 @@ export class ResourcePermissions {
       )
         throw new ApiError(400, "Personal MCP gateways cannot be shared");
     }
-    await assertPermissionPolicyWritable(params);
     const effective = await ResourcePermissions.getEffective(params);
     // A grants change can move an MCP server between personal and shared.
     // Sharing a personal server can put its name next to a shared server
@@ -1080,6 +1079,9 @@ export class ResourcePermissions {
           : "You can only grant permissions you hold on this resource",
       );
     }
+    // After authorization, so the refusal never reveals that an object the
+    // caller may not manage is managed as code.
+    await assertPermissionPolicyWritable(params);
     if (params.scope !== "*")
       await ResourcePermissions.assertMayAddRecipients({
         ...params,

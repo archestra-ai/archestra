@@ -9,40 +9,40 @@ import { AsyncLocalStorage } from "node:async_hooks";
  * - `interactive`: anyone else — a browser session, a personal API key, or a
  *   model calling a built-in tool on someone's behalf.
  *
- * The auth plugin binds one per REST request and the built-in tool dispatcher
- * one per tool call. Internal work outside both (startup seeding, background
- * jobs, Git sync) has no caller and is not subject to the lock.
+ * The auth plugin binds one per REST request (interactive unless a service
+ * account signed in) and the built-in tool dispatcher one per tool call.
+ * Internal work outside both (startup seeding, background jobs, Git sync) has
+ * no caller and is not subject to the lock.
  */
 export type MutationCaller = "service_account" | "interactive";
 
 type RestAuthMethod = "session" | "api_key" | "service_account";
 
 class MutationCallerScope {
-  private storage = new AsyncLocalStorage<{ caller: MutationCaller | null }>();
+  private storage = new AsyncLocalStorage<{ caller: MutationCaller }>();
 
   /**
-   * Open an empty slot for a REST request, before authentication runs. Always
-   * rebinds, so a request on a keep-alive connection never inherits the
+   * Open a REST request's slot, before authentication runs. It starts
+   * interactive, so a request authentication never classifies (a public or
+   * self-authenticating route) is held to the lock rather than let through.
+   * Always rebinds, so a request on a keep-alive connection never inherits the
    * caller of the one before it.
    */
   openRequest(): void {
-    this.storage.enterWith({ caller: null });
+    this.storage.enterWith({ caller: "interactive" });
   }
 
   /**
-   * Fill the request's slot once authentication has run. Hooks resume in their
-   * own async context, so the slot opened in `onRequest` is filled in place
-   * rather than rebound.
+   * Record the request's caller once authentication has run: only a service
+   * account's sign-in lifts the lock. Hooks resume in their own async
+   * context, so the slot opened in `onRequest` is filled in place rather than
+   * rebound.
    */
   setRequestCaller(authMethod: RestAuthMethod | undefined): void {
     const slot = this.storage.getStore();
     if (!slot) return;
     slot.caller =
-      authMethod === undefined
-        ? null
-        : authMethod === "service_account"
-          ? "service_account"
-          : "interactive";
+      authMethod === "service_account" ? "service_account" : "interactive";
   }
 
   /** Run a built-in tool call as `caller`. */

@@ -133589,10 +133589,6 @@ export type UpdateSecuritySettingsData = {
         keepMediaInLogs?: boolean;
         newAppsDisabledByDefault?: boolean;
         newAppsLockedByDefault?: boolean;
-        iacManagedLabel?: {
-            key: string;
-            value: string;
-        } | null;
         allowToolAutoAssignment?: boolean;
     };
     path?: never;
@@ -135887,6 +135883,10 @@ export type UpdateAuthSettingsData = {
          */
         defaultMemberRole?: string | null;
         departingMemberOwnerId?: string | null;
+        iacManagedLabel?: {
+            key: string;
+            value: string;
+        } | null;
     };
     path?: never;
     query?: never;

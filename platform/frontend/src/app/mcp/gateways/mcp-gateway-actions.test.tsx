@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
-import { useIsGlobalAdmin } from "@/lib/organization.query";
+import { useIsGlobalAdmin, useOrganization } from "@/lib/organization.query";
 import { McpGatewayActions } from "./mcp-gateway-actions";
 
 vi.mock("@/lib/organization.query");
@@ -59,6 +59,9 @@ describe("McpGatewayActions", () => {
     vi.mocked(useHasPermissions).mockReturnValue({
       data: true,
     } as ReturnType<typeof useHasPermissions>);
+    vi.mocked(useOrganization).mockReturnValue({
+      data: { iacManagedLabel: { key: "managed-by", value: "terraform" } },
+    } as ReturnType<typeof useOrganization>);
   });
 
   it.each([null, "2026-01-02T00:00:00.000Z"])(
@@ -155,5 +158,23 @@ describe("McpGatewayActions", () => {
     expect(screen.getAllByText(/Only this MCP gateway's author/)).toHaveLength(
       2,
     );
+  });
+
+  it("refuses every change to a gateway managed as code, even to its author", async () => {
+    renderActions(
+      gateway({ labels: [{ key: "managed-by", value: "terraform" }] }),
+      true,
+    );
+
+    expect(screen.getByLabelText("Edit billing-gateway")).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    await openRowMenu();
+    expect(screen.getByRole("menuitem", { name: /Delete/ })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    expect(screen.getAllByText(/Managed as code/)).toHaveLength(2);
   });
 });

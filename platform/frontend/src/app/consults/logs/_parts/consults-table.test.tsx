@@ -604,8 +604,6 @@ const CONSULT = {
 
 const YELL = {
   id: "01999999-0000-7000-8000-0000000000aa",
-  kind: "agent",
-  count: 1,
   callerId: "user:u1",
   agentId: null,
   agent: null,
@@ -614,7 +612,6 @@ const YELL = {
   sessionId: "user:u1|run-1",
   toolCallId: "toolu_1",
   message: "Blocked reading the ledger",
-  superyell: false,
   hasArchive: false,
   conversation: null,
   trace: null,

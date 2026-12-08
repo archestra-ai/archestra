@@ -80,7 +80,6 @@ describe("Deployment-wide Guardrails v2 switch", () => {
           enforcedMarks: [],
           enabled,
           unsupportedClientAction: "bypass",
-          breakTheGlassEnabled: true,
           humanApprovalMode: "block",
           unapprovableBlockMode: "refuse",
           environmentOverrides: [],
@@ -132,22 +131,7 @@ describe("Deployment-wide Guardrails v2 switch", () => {
     });
   });
 
-  test("administrators can turn break the glass off without changing enforcement", async () => {
-    await set(true);
-    const response = await app.inject({
-      method: "PUT",
-      url: "/api/guardrails-deployment",
-      payload: { breakTheGlassEnabled: false },
-    });
-    expect(response.statusCode, response.body).toBe(200);
-    expect(response.json()).toMatchObject({
-      enabled: true,
-      active: true,
-      breakTheGlassEnabled: false,
-    });
-  });
-
-  test("administrators can let approvals through with a yell, and the change is audited", async () => {
+  test("administrators can set approvals through the legacy field, and the change is audited", async () => {
     await set(true);
     const response = await app.inject({
       method: "PUT",
@@ -185,11 +169,11 @@ describe("Deployment-wide Guardrails v2 switch", () => {
     expect(refused.statusCode).toBe(400);
   });
 
-  test("an environment variable overrides the stored Break the glass setting, and the API refuses to change it", async () => {
+  test("an environment variable overrides the stored approval setting, and the API refuses to change it", async () => {
     await set(true);
     await GuardrailsDeploymentModel.set({ humanApprovalMode: "everywhere" });
-    const previous = config.openappa.breakTheGlassOverrides;
-    config.openappa.breakTheGlassOverrides = { humanApprovalMode: "block" };
+    const previous = config.openappa.humanApprovalModeOverride;
+    config.openappa.humanApprovalModeOverride = "block";
     try {
       const read = await app.inject({
         method: "GET",
@@ -233,7 +217,7 @@ describe("Deployment-wide Guardrails v2 switch", () => {
         unapprovableBlockMode: "allow",
       });
     } finally {
-      config.openappa.breakTheGlassOverrides = previous;
+      config.openappa.humanApprovalModeOverride = previous;
     }
     // Unset, the stored setting applies again.
     const stored = await app.inject({
@@ -423,17 +407,14 @@ describe("Deployment-wide Guardrails v2 switch", () => {
     expect((await stored()).enforcedMarks).toBeNull();
   });
 
-  test("the variables win at read and pin their settings, while a save stores what was chosen", async () => {
+  test("the variable wins at read and pins its settings, while a save stores what was chosen", async () => {
     await saved({ mode: "observe", personApproval: "ask" });
-    config.openappa.breakTheGlassOverrides = {
-      humanApprovalMode: "block",
-      unapprovableBlockMode: "refuse",
-    };
+    config.openappa.humanApprovalModeOverride = "block";
     expect(await read()).toMatchObject({
       mode: "observe",
       personApproval: "ask",
       humanApprovalMode: "block",
-      unapprovableBlockMode: "refuse",
+      unapprovableBlockMode: "allow",
       environmentOverrides: [
         {
           setting: "humanApprovalMode",
@@ -443,16 +424,11 @@ describe("Deployment-wide Guardrails v2 switch", () => {
           setting: "personApproval",
           variable: "ARCHESTRA_OPENAPPA_HUMAN_APPROVAL_MODE",
         },
-        {
-          setting: "unapprovableBlockMode",
-          variable: "ARCHESTRA_OPENAPPA_SOFT_BLOCK_MODE",
-        },
       ],
     });
     for (const payload of [
       { personApproval: "auto_unattended" },
       { humanApprovalMode: "everywhere" },
-      { unapprovableBlockMode: "allow" },
     ])
       expect((await put(payload)).statusCode, JSON.stringify(payload)).toBe(
         400,
@@ -467,7 +443,7 @@ describe("Deployment-wide Guardrails v2 switch", () => {
       humanApprovalMode: "everywhere",
       unapprovableBlockMode: "allow",
     });
-    // Enforce is written whole, so unsetting the pins surfaces Enforce/Ask.
+    // Enforce is written whole, so unsetting the pin surfaces Enforce/Ask.
     await saved({ mode: "enforce" });
     expect(await stored()).toEqual({
       mode: "enforce",
@@ -509,7 +485,7 @@ describe("Deployment-wide Guardrails v2 switch", () => {
     expect(await read()).toMatchObject({ mode: "enforce", active: true });
   });
 
-  test("an older replica's soft-block refusal under Observe reads as Enforce", async () => {
+  test("an older replica's refusing block column under Observe reads as Enforce", async () => {
     await saved({ mode: "observe", personApproval: "auto_unattended" });
     await GuardrailsDeploymentModel.set({ unapprovableBlockMode: "refuse" });
     expect(await read()).toMatchObject({
@@ -933,18 +909,9 @@ describe("Deployment-wide Guardrails v2 switch", () => {
       .where(eq(schema.membersTable.userId, userId));
     expect((await set(true)).statusCode).toBe(403);
     expect((await setUnsupportedClientAction("block")).statusCode).toBe(403);
-    expect(
-      (
-        await app.inject({
-          method: "PUT",
-          url: "/api/guardrails-deployment",
-          payload: { breakTheGlassEnabled: false },
-        })
-      ).statusCode,
-    ).toBe(403);
     expect(await GuardrailsDeploymentModel.get()).toMatchObject({
       enabled: false,
-      breakTheGlassEnabled: true,
+      unsupportedClientAction: "bypass",
     });
   });
 

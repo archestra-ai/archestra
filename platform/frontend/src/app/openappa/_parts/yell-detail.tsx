@@ -15,13 +15,7 @@ import {
   useResolveOpenAppaYell,
 } from "@/lib/openappa-yells.query";
 import { formatDate, formatRelativeTimeFromNow } from "@/lib/utils/date-time";
-import {
-  BROKE_THE_GLASS_HINT,
-  YellCaller,
-  YellGuardrailsMark,
-  YellRowActions,
-  YellSignals,
-} from "./yell-row";
+import { YellCaller, YellRowActions, YellSignals } from "./yell-row";
 
 /** One yell: its facts, its whole report, what it left behind. */
 export function YellDetail({ id }: { id: string }) {
@@ -95,17 +89,6 @@ export function YellDetail({ id }: { id: string }) {
             <FactSub>{formatRelativeTimeFromNow(data.resolvedAt)}</FactSub>
           )}
         </Fact>
-        {data.superyell && (
-          <Fact label="Guardrails">
-            <FactValue>
-              <span className="flex items-center gap-1.5">
-                <YellGuardrailsMark yell={data} />
-                <span>Broke the glass</span>
-              </span>
-            </FactValue>
-            <FactSub>{BROKE_THE_GLASS_HINT.split(": ")[1]}</FactSub>
-          </Fact>
-        )}
         <Fact label="Signals">
           <FactValue>
             <YellSignals

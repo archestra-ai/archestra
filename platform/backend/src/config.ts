@@ -2329,13 +2329,11 @@ export function parseOpenAppaConfig({
   reviewSummaryModel,
   authSecret,
   humanApprovalMode,
-  softBlockMode,
   policyCheckName,
   selfService,
   selfServiceAutoMerge,
 }: {
   humanApprovalMode?: string;
-  softBlockMode?: string;
   policyCheckName?: string;
   selfService?: string;
   selfServiceAutoMerge?: string;
@@ -2370,23 +2368,15 @@ export function parseOpenAppaConfig({
       "OpenAPPA is enabled without a signing key. Signed delegation, history-based trajectory recovery, and peer inbox calls are unavailable. Set ARCHESTRA_OPENAPPA_OFFER_SIGNING_SECRET or configure an auth secret to use those paths.",
     );
   }
-  // Release 1.4 sets these two Break the glass settings only here. While one
-  // is set it overrides the stored setting, so a cluster upgraded from 1.4
-  // keeps the behaviour it was configured for.
-  const breakTheGlassOverrides = {
-    ...optionalChoice(
-      "humanApprovalMode",
-      "ARCHESTRA_OPENAPPA_HUMAN_APPROVAL_MODE",
-      humanApprovalMode,
-      ["block", "unattended", "everywhere"] as const,
-    ),
-    ...optionalChoice(
-      "unapprovableBlockMode",
-      "ARCHESTRA_OPENAPPA_SOFT_BLOCK_MODE",
-      softBlockMode,
-      ["refuse", "allow"] as const,
-    ),
-  };
+  // Release 1.4 sets the person approval only here. While set it overrides
+  // the stored setting, so a cluster upgraded from 1.4 keeps the behaviour it
+  // was configured for.
+  const humanApprovalModeOverride = optionalChoice(
+    "humanApprovalModeOverride",
+    OPENAPPA_HUMAN_APPROVAL_MODE_VARIABLE,
+    humanApprovalMode,
+    ["block", "unattended", "everywhere"] as const,
+  );
   const reviewSummary = parseOpenAppaReviewSummary({
     provider: reviewSummaryProvider,
     model: reviewSummaryModel,
@@ -2412,6 +2402,7 @@ export function parseOpenAppaConfig({
   return {
     enabled: true,
     policyCheckName: parseOpenAppaPolicyCheckName(policyCheckName),
+    ...humanApprovalModeOverride,
     ...selfServiceOverride,
     ...selfServiceAutoMergeOverride,
     yellEnabled: (yellEnabled ?? "true") === "true",
@@ -2424,11 +2415,12 @@ export function parseOpenAppaConfig({
     // Omitted (not `undefined`) when disabled so exact-shape consumers and
     // tests do not observe a key for a feature that is off.
     ...(reviewSummary ? { reviewSummary } : {}),
-    ...(Object.keys(breakTheGlassOverrides).length > 0
-      ? { breakTheGlassOverrides }
-      : {}),
   };
 }
+
+/** The variable that overrides the deployment's person approval while set. */
+export const OPENAPPA_HUMAN_APPROVAL_MODE_VARIABLE =
+  "ARCHESTRA_OPENAPPA_HUMAN_APPROVAL_MODE";
 
 /** The variable that turns self-service Guardrails on or off for the deployment. */
 export const OPENAPPA_SELF_SERVICE_VARIABLE = "ARCHESTRA_OPENAPPA_SELF_SERVICE";
@@ -2608,7 +2600,6 @@ const authSessionSecret =
 const openappa = parseOpenAppaConfig({
   yellEnabled: process.env.ARCHESTRA_OPENAPPA_YELL_ENABLED,
   humanApprovalMode: process.env.ARCHESTRA_OPENAPPA_HUMAN_APPROVAL_MODE,
-  softBlockMode: process.env.ARCHESTRA_OPENAPPA_SOFT_BLOCK_MODE,
   policyCheckName: process.env.ARCHESTRA_OPENAPPA_POLICY_CHECK_NAME,
   selfService: process.env.ARCHESTRA_OPENAPPA_SELF_SERVICE,
   selfServiceAutoMerge: process.env.ARCHESTRA_OPENAPPA_SELF_SERVICE_AUTO_MERGE,

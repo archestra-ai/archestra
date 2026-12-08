@@ -4478,7 +4478,7 @@ function childReturnRefusal(params: {
 
 const CHILD_RETURN_CONTINUE_RECOVERY =
   "To continue other work, start a new session, or rewind the conversation to a message you sent before this subagent started.";
-const CHILD_RETURN_RECOVERY = `You can ask your agent to report this failure, or to report it and turn OpenAPPA off for this session. ${CHILD_RETURN_CONTINUE_RECOVERY}`;
+const CHILD_RETURN_RECOVERY = `You can ask your agent to report this failure. ${CHILD_RETURN_CONTINUE_RECOVERY}`;
 const FORKED_CHILD_RETURN_RECOVERY =
   "To keep this context, resume the original session. Otherwise, start a new session, or rewind the conversation to a message you sent before this subagent started.";
 const UNRECORDED_CHILD_RETURN =

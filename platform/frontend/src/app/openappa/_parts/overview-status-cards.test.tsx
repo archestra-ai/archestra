@@ -125,7 +125,6 @@ beforeEach(() => {
         featureEnabled: true,
         active: enabled,
         unsupportedClientAction: "bypass",
-        breakTheGlassEnabled: true,
         humanApprovalMode: "unattended",
         unapprovableBlockMode: "refuse",
       }),
@@ -146,7 +145,7 @@ beforeEach(() => {
       HttpResponse.json(null),
     ),
     http.get(`${api}/openappa/yells/summary`, () =>
-      HttpResponse.json({ unresolved: 0, superyells: 0 }),
+      HttpResponse.json({ unresolved: 0 }),
     ),
     http.get(`${api}/openappa/policy-tests/runs`, () => HttpResponse.json([])),
   );

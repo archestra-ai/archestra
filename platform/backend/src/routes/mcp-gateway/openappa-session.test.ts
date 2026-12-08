@@ -117,7 +117,6 @@ describe("OpenAPPA sessions on the MCP gateway", () => {
     "a user-scoped MCP client can yell without proxy state (logical metadata %s)",
     async (logicalMetadata, { makeAgent, makeMember, makeUser }) => {
       config.openappa.yellEnabled = true;
-      await GuardrailsDeploymentModel.set({ breakTheGlassEnabled: false });
       const agent = await makeAgent();
       const user = await makeUser();
       await makeMember(user.id, agent.organizationId);
@@ -200,7 +199,6 @@ describe("OpenAPPA sessions on the MCP gateway", () => {
           callerId: `user:${user.id}`,
           sessionId: scopedSessionId(`user:${user.id}`, "client-session"),
           message: args.message,
-          superyell: false,
         });
         expect(report.toolCallId).not.toBe("1");
       }
@@ -210,23 +208,15 @@ describe("OpenAPPA sessions on the MCP gateway", () => {
     },
   );
 
-  test.for([
-    { breakTheGlass: false, logicalMetadata: false },
-    { breakTheGlass: true, logicalMetadata: false },
-    { breakTheGlass: false, logicalMetadata: true },
-    { breakTheGlass: true, logicalMetadata: true },
-  ])(
-    "a bound runtime can yell without proxy state (%o)",
+  test.for([false, true])(
+    "a bound runtime can yell without proxy state (logical metadata %s)",
     async (
-      { breakTheGlass, logicalMetadata },
+      logicalMetadata,
       { makeAgent, makeOrganization, makeServiceAccount },
     ) => {
       config.openappa.yellEnabled = true;
       config.openappa.offerSigningSecret =
         "test-runtime-binding-secret-32chars";
-      await GuardrailsDeploymentModel.set({
-        breakTheGlassEnabled: breakTheGlass,
-      });
       const org = await makeOrganization();
       const agent = await makeAgent({ organizationId: org.id });
       const account = await makeServiceAccount(org.id, { role: "admin" });
@@ -310,7 +300,6 @@ describe("OpenAPPA sessions on the MCP gateway", () => {
         expect.objectContaining({
           callerId: session.caller_id,
           sessionId: session.session_id,
-          superyell: false,
           withTrajectory: true,
           reportFailed: false,
           reportedAt: null,

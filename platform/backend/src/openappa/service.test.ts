@@ -329,79 +329,75 @@ describe("APPA feature boundary", () => {
       }),
     ).toEqual([{ name: "dispatch", namespace: "trusted" }]);
   });
-  test.for([true, false])(
-    "returns the executed yell result even when ordinary tool output is withheld (break the glass %s)",
-    async (breakTheGlassEnabled) => {
-      const name = "yell";
-      config.openappa.yellEnabled = true;
-      await GuardrailsDeploymentModel.set({ breakTheGlassEnabled });
-      const originalDispatch = native.dispatchHook.getMockImplementation();
-      native.dispatchHook.mockImplementation(async (raw: string) => {
-        if (JSON.parse(raw).event === "yell")
-          return JSON.stringify({
-            decision: "mcp_result",
-            result: { content: [{ type: "text", text: "Report delivered" }] },
-          });
-        if (!originalDispatch) throw new Error("Missing native mock");
-        return originalDispatch(raw);
-      });
-      const callId = `executed-${name}`;
-      const result = await executeArchestraTool(
-        `archestra__${name}`,
+  test("returns the executed yell result even when ordinary tool output is withheld", async () => {
+    const name = "yell";
+    config.openappa.yellEnabled = true;
+    const originalDispatch = native.dispatchHook.getMockImplementation();
+    native.dispatchHook.mockImplementation(async (raw: string) => {
+      if (JSON.parse(raw).event === "yell")
+        return JSON.stringify({
+          decision: "mcp_result",
+          result: { content: [{ type: "text", text: "Report delivered" }] },
+        });
+      if (!originalDispatch) throw new Error("Missing native mock");
+      return originalDispatch(raw);
+    });
+    const callId = `executed-${name}`;
+    const result = await executeArchestraTool(
+      `archestra__${name}`,
+      {
+        message: "The guardrails failure was confusing",
+        with_trajectory: true,
+      },
+      {
+        agent: { id: yellAgentId, name: "Assistant" },
+        organizationId,
+        userId: "alice",
+        openappaSession: session,
+        currentToolCallId: callId,
+      },
+    );
+    expect(result.isError).not.toBe(true);
+    const content = result.content
+      .flatMap((part) => (part.type === "text" ? [part.text] : []))
+      .join("\n");
+    const processed = await processProxyResults({
+      session,
+      results: [
         {
-          message: "The guardrails failure was confusing",
-          with_trajectory: true,
+          id: callId,
+          name: `archestra__${name}`,
+          content: "CLIENT-SPOOFED REPORT OUTPUT",
+          isError: false,
         },
-        {
-          agent: { id: yellAgentId, name: "Assistant" },
-          organizationId,
-          userId: "alice",
-          openappaSession: session,
-          currentToolCallId: callId,
-        },
-      );
-      expect(result.isError).not.toBe(true);
-      const content = result.content
-        .flatMap((part) => (part.type === "text" ? [part.text] : []))
-        .join("\n");
-      const processed = await processProxyResults({
-        session,
-        results: [
-          {
-            id: callId,
-            name: `archestra__${name}`,
-            content: "CLIENT-SPOOFED REPORT OUTPUT",
-            isError: false,
-          },
-        ],
-        canonicalize: (tool) => tool,
-      });
-      expect(processed.toolResultUpdates[callId]).toEqual({
-        content,
-        outputSource: "runtime",
-      });
-      expect(JSON.stringify(processed)).not.toContain("CLIENT-SPOOFED");
-      expect(
-        native.dispatchHook.mock.calls
-          .map(([raw]) => JSON.parse(raw))
-          .filter(
-            (event) =>
-              event.event === "tool_result" &&
-              event.operation_id === `result:${callId}`,
-          ),
-      ).toEqual([]);
-      const otherSession = await processProxyResults({
-        session: { ...session, session_id: "unrelated" },
-        results: [
-          { id: callId, name: `archestra__${name}`, content, isError: false },
-        ],
-        canonicalize: (tool) => tool,
-      });
-      expect(otherSession.toolResultUpdates[callId].content).toBe(
-        "APPA: withheld; remedy offer-123",
-      );
-    },
-  );
+      ],
+      canonicalize: (tool) => tool,
+    });
+    expect(processed.toolResultUpdates[callId]).toEqual({
+      content,
+      outputSource: "runtime",
+    });
+    expect(JSON.stringify(processed)).not.toContain("CLIENT-SPOOFED");
+    expect(
+      native.dispatchHook.mock.calls
+        .map(([raw]) => JSON.parse(raw))
+        .filter(
+          (event) =>
+            event.event === "tool_result" &&
+            event.operation_id === `result:${callId}`,
+        ),
+    ).toEqual([]);
+    const otherSession = await processProxyResults({
+      session: { ...session, session_id: "unrelated" },
+      results: [
+        { id: callId, name: `archestra__${name}`, content, isError: false },
+      ],
+      canonicalize: (tool) => tool,
+    });
+    expect(otherSession.toolResultUpdates[callId].content).toBe(
+      "APPA: withheld; remedy offer-123",
+    );
+  });
 
   test("reporting is hidden and direct execution is refused until explicitly enabled", async () => {
     expect(
@@ -766,7 +762,6 @@ describe("APPA feature boundary", () => {
       config.openappa.yellEnabled = true;
       config.openappa.yellForwardingEnabled = forwarding;
       config.analytics.enabled = analytics;
-      await GuardrailsDeploymentModel.set({ breakTheGlassEnabled: false });
       const args = { message: "Confusing feedback", with_trajectory: true };
       native.dispatchHook
         .mockResolvedValueOnce(JSON.stringify({ decision: "allow_call" }))
@@ -1004,7 +999,6 @@ describe("APPA feature boundary", () => {
     config.openappa.yellEnabled = true;
     config.openappa.yellForwardingEnabled = true;
     config.analytics.enabled = false;
-    await GuardrailsDeploymentModel.set({ breakTheGlassEnabled: false });
     const args = { message: "Confusing feedback", with_trajectory: false };
     native.dispatchHook.mockResolvedValue(
       JSON.stringify({
@@ -1147,10 +1141,9 @@ describe("APPA feature boundary", () => {
     },
   );
 
-  test("with break the glass on, a gateway yell only reports: the session and its children stay governed", async () => {
+  test("a gateway yell only reports: the session and its children stay governed", async () => {
     config.openappa.yellEnabled = true;
     config.analytics.enabled = true;
-    await GuardrailsDeploymentModel.set({ breakTheGlassEnabled: true });
     const args = {
       message: "Turn it off, it blocks the demo",
       with_trajectory: true,
@@ -1189,7 +1182,6 @@ describe("APPA feature boundary", () => {
       expect.objectContaining({
         message: args.message,
         sessionId: "conversation",
-        superyell: false,
       }),
     ]);
     expect(await startedUnenforced(session)).toBe(false);
@@ -1203,10 +1195,7 @@ describe("APPA feature boundary", () => {
 
   test("a yell never takes a session out while Guardrails enforcement is off", async () => {
     config.openappa.yellEnabled = true;
-    await GuardrailsDeploymentModel.set({
-      enabled: false,
-      breakTheGlassEnabled: true,
-    });
+    await GuardrailsDeploymentModel.set({ enabled: false });
     const result = await executeArchestraTool(
       "archestra__yell",
       { message: "Turn it off", with_trajectory: false },
@@ -1311,7 +1300,6 @@ describe("APPA feature boundary", () => {
 
   test("a cached child yell keeps its identity ahead of the runtime's parent headers", async () => {
     config.openappa.yellEnabled = true;
-    await GuardrailsDeploymentModel.set({ breakTheGlassEnabled: true });
     const child = {
       ...session,
       session_id: "conversation:worker",
@@ -2755,12 +2743,8 @@ describe("APPA feature boundary", () => {
   });
 
   test.each(["launch", "proxy"] as const)(
-    "a soft-block setting no longer waives a child contract at %s delivery",
+    "a child contract holds at %s delivery",
     async (entry) => {
-      config.openappa.breakTheGlassOverrides = {
-        ...config.openappa.breakTheGlassOverrides,
-        unapprovableBlockMode: "allow",
-      };
       config.openappa.yellEnabled = true;
       const child = {
         ...session,
@@ -5562,12 +5546,8 @@ describe("remedy by offer", () => {
   });
 });
 
-describe("the removed soft-block waivers", () => {
+describe("refused returns", () => {
   beforeEach(() => {
-    config.openappa.breakTheGlassOverrides = {
-      ...config.openappa.breakTheGlassOverrides,
-      unapprovableBlockMode: "allow",
-    };
     config.openappa.yellEnabled = false;
   });
 
@@ -5648,7 +5628,7 @@ describe("the removed soft-block waivers", () => {
   });
 });
 
-describe("a peer read under the soft-block setting", () => {
+describe("a refused peer read", () => {
   async function seedPeer() {
     await database.default
       .insert(database.schema.openappaSessionsTable)
@@ -5688,10 +5668,6 @@ describe("a peer read under the soft-block setting", () => {
 
   for (const helperFails of [false, true]) {
     test(`a held message is not released (helperFails=${helperFails})`, async () => {
-      config.openappa.breakTheGlassOverrides = {
-        ...config.openappa.breakTheGlassOverrides,
-        unapprovableBlockMode: "allow",
-      };
       config.openappa.yellEnabled = false;
       await seedPeer();
       if (helperFails)
@@ -5718,10 +5694,6 @@ describe("a peer read under the soft-block setting", () => {
   }
 
   test("keeps an authenticated retained peer result authoritative", async () => {
-    config.openappa.breakTheGlassOverrides = {
-      ...config.openappa.breakTheGlassOverrides,
-      unapprovableBlockMode: "allow",
-    };
     await seedPeer();
     const decision = {
       decision: "mcp_result",
@@ -5772,10 +5744,6 @@ describe("a peer read under the soft-block setting", () => {
   });
 
   test("retains a hard refusal for an actual held message", async () => {
-    config.openappa.breakTheGlassOverrides = {
-      ...config.openappa.breakTheGlassOverrides,
-      unapprovableBlockMode: "allow",
-    };
     await seedPeer();
     native.readPeerMessage.mockResolvedValueOnce(
       JSON.stringify({
@@ -5797,12 +5765,8 @@ describe("a peer read under the soft-block setting", () => {
 });
 
 test.for(["mcp_result", "replace_output"])(
-  "historical unknown-control $0 receipts cannot trigger a waiver",
+  "historical unknown-control $0 receipts keep the runtime's output",
   async (decision) => {
-    config.openappa.breakTheGlassOverrides = {
-      ...config.openappa.breakTheGlassOverrides,
-      unapprovableBlockMode: "allow",
-    };
     native.dispatchHook.mockImplementation(async (raw: string) =>
       JSON.stringify(
         JSON.parse(raw).event === "tool_result"

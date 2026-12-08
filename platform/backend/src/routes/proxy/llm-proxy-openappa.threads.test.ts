@@ -202,7 +202,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         enforcedMarks: null,
         enabled: false,
         unsupportedClientAction: "bypass",
-        breakTheGlassEnabled: true,
         humanApprovalMode: "block",
         unapprovableBlockMode: "refuse",
         annotatorModelId: null,
@@ -755,7 +754,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       const previousAnalytics = config.analytics.enabled;
       config.openappa.yellEnabled = true;
       config.analytics.enabled = false;
-      await GuardrailsDeploymentModel.set({ breakTheGlassEnabled: true });
       const originalDispatch = native.dispatchHook.getMockImplementation();
       native.dispatchHook.mockImplementation(async (raw: string) => {
         if (JSON.parse(raw).event === "yell")
@@ -1612,7 +1610,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
             enforcedMarks: null,
             enabled: false,
             unsupportedClientAction: "bypass",
-            breakTheGlassEnabled: true,
             humanApprovalMode: "block",
             unapprovableBlockMode: "refuse",
             annotatorModelId: null,

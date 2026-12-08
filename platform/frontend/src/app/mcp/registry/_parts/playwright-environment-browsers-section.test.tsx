@@ -210,6 +210,25 @@ describe("PlaywrightEnvironmentBrowsersSection", () => {
     expect(screen.queryByText("Built-in")).toBeNull();
   });
 
+  it("shows no rows while the environment list has not been requested yet", async () => {
+    // The environment list waits for the read permission; the browser list
+    // and the organization have already answered.
+    vi.mocked(useHasPermissions).mockImplementation(((permissions: {
+      environment?: string[];
+    }) => ({
+      data: !!permissions.environment?.includes("update"),
+      isPending: false,
+    })) as unknown as typeof useHasPermissions);
+    renderSection();
+
+    // Long enough for the browser list to have answered.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(
+      screen.queryByText("Production", { selector: "span.font-medium" }),
+    ).toBeNull();
+  });
+
   it("says the list could not load when the organization fails", async () => {
     answerOrganization({ isPending: false, isError: true });
     grantEnvironmentUpdate(true);

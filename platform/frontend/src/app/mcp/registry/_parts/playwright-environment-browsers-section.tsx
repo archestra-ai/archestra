@@ -46,14 +46,17 @@ export function PlaywrightEnvironmentBrowsersSection() {
   // A row needs all three answers: without the environments, every row but
   // Default's would be missing; without the organization, Default's policy
   // reads as Built-in for Default and every environment that inherits it.
-  const isLoading =
-    browsersQuery.isPending ||
-    environmentsQuery.isLoading ||
-    organizationQuery.isPending;
+  // isPending, not isLoading: a query still waiting for its permission check
+  // has not fetched yet, but it has not answered either.
   const loadFailed =
     browsersQuery.isError ||
     environmentsQuery.isError ||
     organizationQuery.isError;
+  const isLoading =
+    !loadFailed &&
+    (browsersQuery.isPending ||
+      environmentsQuery.isPending ||
+      organizationQuery.isPending);
 
   const rows = useMemo<BrowserRow[]>(() => {
     if (isLoading || loadFailed) return [];

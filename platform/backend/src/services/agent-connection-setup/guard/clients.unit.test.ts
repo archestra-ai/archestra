@@ -684,10 +684,12 @@ describe("Codex disconnect reverses the credential it installed", () => {
     const { code } = await runGuardSnippet({
       client: CODEX_GUARD_CLIENT,
       functions: [
-        "menu_disconnect_row",
+        "disconnect_and_forget",
+        "disconnect_resource",
         "disconnect_actions",
         "disconnect_proxy",
         "codex_logout_if_ours",
+        "proxy_disconnect_notes",
         "disconnect_verify",
       ],
       files: {
@@ -714,11 +716,11 @@ fi`,
       invoke: `set -e
 node "$HOME/${helper}" --install-direct "$HOME/model-cli.cmd"
 test -f "$HOME/archestra-direct-model-catalog.json"
-${MENU_ROW_PREAMBLE}
+${DISCONNECT_PREAMBLE}
 GUARD_KINDS=(mcp proxy)
 GUARD_LABELS=("MCP gateway" "LLM proxy")
-${mcpFirst ? 'menu_disconnect_row 1 0\ngrep -q "archestra:codex-direct:root" "$HOME/config.toml"\ntest -f "$HOME/archestra-direct-model-catalog.json"' : ""}
-menu_disconnect_row 2 1
+${mcpFirst ? 'disconnect_and_forget 0\ngrep -q "archestra:codex-direct:root" "$HOME/config.toml"\ntest -f "$HOME/archestra-direct-model-catalog.json"' : ""}
+disconnect_and_forget 1
 grep -qx proxy "$SKIP_FILE"
 grep -Fx 'code_mode_host = true' "$HOME/config.toml"
 grep -Fx 'js_repl = true' "$HOME/config.toml"
@@ -879,15 +881,13 @@ describe("an unverified disconnect is not recorded as done", () => {
   });
 });
 
-// The menu's cursor/spinner choreography, neutralized: the contract under
-// test is verify → record, not the animation. remember_disconnected is
-// re-declared verbatim because the real one is a one-liner
-// extractShellFunction cannot slice.
-const MENU_ROW_PREAMBLE = [
-  "menu_at_row() { :; }",
-  "menu_leave_row() { :; }",
+// The spinner choreography, neutralized: the contract under test is verify →
+// record, not the animation. remember_disconnected is re-declared verbatim
+// because the real one is a one-liner extractShellFunction cannot slice.
+const DISCONNECT_PREAMBLE = [
   "spin_start() { :; }",
   "spin_tick() { :; }",
+  "line_reset() { :; }",
   'remember_disconnected() { printf "%s\\n" "$1" >> "$SKIP_FILE"; }',
   "MIN_CHECK_FRAMES=0",
   "FRAME_SLEEP=0",
@@ -897,17 +897,18 @@ const MENU_ROW_PREAMBLE = [
   "DISCONNECT_FAILED=0",
 ].join("\n");
 
-describe("the reconfigure menu obeys the same verify-before-record contract", () => {
-  test("bash: a removal that cannot be proven paints ✗, records nothing, and stays retryable", async () => {
+describe("a removal is recorded only once it is proven", () => {
+  test("bash: a removal that cannot be proven paints ✗ and records nothing", async () => {
     const { code, stdout } = await runCodexGuardSnippet({
       functions: [
-        "menu_disconnect_row",
+        "disconnect_and_forget",
+        "disconnect_resource",
         "disconnect_actions",
         "disconnect_verify",
       ],
       invoke: [
-        MENU_ROW_PREAMBLE,
-        "menu_disconnect_row 1 0 && exit 9",
+        DISCONNECT_PREAMBLE,
+        "disconnect_and_forget 0",
         '[ "$DISCONNECT_FAILED" = "1" ] || exit 8',
         '[ ! -f "$SKIP_FILE" ] || exit 7',
         "exit 0",
@@ -917,24 +918,21 @@ describe("the reconfigure menu obeys the same verify-before-record contract", ()
     });
 
     expect(code).toBe(0);
-    expect(stdout).toContain(
-      "✗ Could not disconnect MCP gateway — [1] to retry",
-    );
+    expect(stdout).toContain("✗ Could not disconnect MCP gateway");
     expect(stdout).not.toContain("✓ Disconnected");
-    // The verify hint would corrupt the in-place row; it stays suppressed.
-    expect(stdout).not.toContain("is still in");
   });
 
   test("bash: a proven removal lands the check and the skip-file entry", async () => {
     const { code, stdout } = await runCodexGuardSnippet({
       functions: [
-        "menu_disconnect_row",
+        "disconnect_and_forget",
+        "disconnect_resource",
         "disconnect_actions",
         "disconnect_verify",
       ],
       invoke: [
-        MENU_ROW_PREAMBLE,
-        "menu_disconnect_row 1 0 || exit 9",
+        DISCONNECT_PREAMBLE,
+        "disconnect_and_forget 0",
         'grep -qx mcp "$SKIP_FILE" || exit 8',
         '[ "$DISCONNECT_FAILED" = "0" ] || exit 7',
         "exit 0",
@@ -945,27 +943,6 @@ describe("the reconfigure menu obeys the same verify-before-record contract", ()
 
     expect(code).toBe(0);
     expect(stdout).toContain("✓ Disconnected MCP gateway");
-  });
-
-  test("bash: the menu's guard uninstall waits on every removal being proven", () => {
-    const script = renderStartupGuardScript(CTX, CODEX_GUARD_CLIENT);
-    expect(script).toContain(
-      'menu_disconnect_row "$key" "$menu_target" || continue',
-    );
-    expect(script).toContain(
-      'if [ "$menu_left" -eq 0 ] && [ "$DISCONNECT_FAILED" = "0" ]; then',
-    );
-  });
-
-  test("windows: same contract — verify, gate the record, gate the uninstall", () => {
-    const script = renderStartupGuardPowerShell(CTX, CODEX_GUARD_CLIENT);
-    expect(script).toContain("$archOk = Invoke-ArchDisconnectActions $r.Kind");
-    expect(script).toContain(
-      "if (-not (Disconnect-ArchMenuRow ($d - 1) $count $baseTop)) { continue }",
-    );
-    expect(script).toContain(
-      "if ($done.Count -ge $count -and -not $Script:ArchDisconnectFailed) { Remove-ArchGuard; break }",
-    );
   });
 });
 

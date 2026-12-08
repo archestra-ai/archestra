@@ -1383,7 +1383,7 @@ class McpClient {
 
           if (toolResultAuthError && tool.catalogId && targetMcpServerId) {
             const catalogDisplayName = tool.catalogName || catalogItem.name;
-            const authError = await this.buildExpiredAuthMessage({
+            const authError = await this.buildInstallCredentialFailedError({
               catalogDisplayName,
               catalogId: tool.catalogId,
               mcpServerId: targetMcpServerId,
@@ -3701,7 +3701,7 @@ class McpClient {
 
       if (isRetryAuthError && toolCatalogId) {
         const catalogDisplayName = toolCatalogName || catalogItem.name;
-        const authError = await this.buildExpiredAuthMessage({
+        const authError = await this.buildInstallCredentialFailedError({
           catalogDisplayName,
           catalogId: toolCatalogId,
           mcpServerId: targetMcpServerId,

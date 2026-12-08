@@ -1,10 +1,13 @@
 """Put a PR back in the merge queue when its group failed only because a CI
 runner was lost.
 
-When Google Cloud preempts a spot VM, the job on it dies with the VM: GitHub
-fails it with "The self-hosted runner lost communication with the server",
-and the merge queue removes the PR although none of its checks failed. This
-runs when a merge-group workflow run completes, and queues the PR again when:
+When Google Cloud preempts a spot VM, the job on it dies with the VM, and the
+merge queue removes the PR although none of its checks failed. Most often the
+VM shuts down in order: the runner is told to stop, cancels the step it is on
+and GitHub fails the job with "The operation was canceled." When the VM
+vanishes first, GitHub fails the job with "The self-hosted runner lost
+communication with the server". This runs when a merge-group workflow run
+completes, and queues the PR again when:
 
 - a job of the run lost its runner (a ci-runner-* VM), and no job of the
   group failed before it. Later failures are the aggregate gates and the
@@ -34,6 +37,10 @@ SHA = re.compile(r"^[0-9a-f]{40}$")
 # down for the preemption.
 LOST_RUNNER = ("The self-hosted runner lost communication with the server",
                "The runner has received a shutdown signal")
+# The runner's annotation when the VM's shutdown stopped it mid-step. A job
+# someone cancelled, or one the queue cancelled, ends "cancelled" instead;
+# only a runner stopped under the job ends "failure" with this message.
+STOPPED_RUNNER = "The operation was canceled."
 RUNNER_PREFIX = "ci-runner-"
 FAILED = {"failure", "timed_out"}
 MARKER = "<!-- requeue-after-runner-loss:{head} -->"
@@ -102,6 +109,15 @@ def might_have_lost_runner(job):
             and not any(step.get("conclusion") == "failure" for step in job.get("steps") or []))
 
 
+def lost_runner(job, messages):
+    """Whether the job's annotations say its runner was lost."""
+    if not might_have_lost_runner(job):
+        return False
+    if any(text in message for message in messages for text in LOST_RUNNER):
+        return True
+    return job.get("conclusion") == "failure" and any(message.strip() == STOPPED_RUNNER for message in messages)
+
+
 def lost_runner_first(group_jobs, lost_ids):
     """Whether a lost runner is the group's first failure: later failures
     follow the eviction, an earlier one caused it."""
@@ -150,9 +166,8 @@ def main():
     group_sha, number = run["head_sha"], int(match["pr"])
 
     run_jobs = jobs_of(actions, f'/actions/runs/{run["id"]}/attempts/{run["run_attempt"]}/jobs')
-    lost = [job for job in run_jobs if might_have_lost_runner(job) and any(
-        any(text in (note.get("message") or "") for text in LOST_RUNNER)
-        for note in actions.rest(f'/check-runs/{job["id"]}/annotations?per_page=100'))]
+    lost = [job for job in run_jobs if might_have_lost_runner(job) and lost_runner(job, [
+        note.get("message") or "" for note in actions.rest(f'/check-runs/{job["id"]}/annotations?per_page=100')])]
     if not lost:
         print(f'No job of run {run["id"]} lost its runner.')
         return

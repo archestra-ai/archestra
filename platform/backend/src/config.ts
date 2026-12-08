@@ -4537,10 +4537,11 @@ const config = {
    */
   encryptedChat: {
     /**
-     * The PEM (or base64-of-PEM) RSA public key conversation keys are escrowed
+     * The PEM (or base64-of-PEM) public key conversation keys are escrowed
      * to for break-glass recovery; the private half stays offline with the
-     * customer's security team. Setting it enables encrypted chats; an
-     * unparseable or undersized key fails startup (see
+     * customer's security team. RSA (>= 2048 bits) or, quantum-resistant,
+     * ML-KEM-1024. Setting it enables encrypted chats; an unparseable,
+     * undersized or unsupported key fails startup (see
      * verifyEncryptedChatConfig).
      */
     escrowPublicKey:

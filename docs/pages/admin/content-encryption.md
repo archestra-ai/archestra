@@ -89,8 +89,22 @@ On every startup Archestra verifies the configured key against previously encryp
 
 Configure an organization escrow public key so designated key holders can recover [encrypted chats](/docs/chat#encrypted-chats) if local browser storage is lost.
 
-Setting [`ARCHESTRA_ENCRYPTED_CHAT_ESCROW_PUBLIC_KEY`](/docs/admin/deployment/configuration#ARCHESTRA_ENCRYPTED_CHAT_ESCROW_PUBLIC_KEY) enables encrypted chats across your organization. Provide an RSA public key of at least 2048 bits in PEM or base64-encoded PEM format. When enabled, the browser generates an AES key per chat and encrypts that key with your escrow public key before storing the conversation.
+Setting [`ARCHESTRA_ENCRYPTED_CHAT_ESCROW_PUBLIC_KEY`](/docs/admin/deployment/configuration#ARCHESTRA_ENCRYPTED_CHAT_ESCROW_PUBLIC_KEY) enables encrypted chats across your organization. The browser generates an AES key per chat, and Archestra encrypts that key with your escrow public key before storing the conversation.
+
+Use an ML-KEM-1024 key. It is quantum-resistant, so a copy of your database taken today stays closed later. RSA keys of at least 2048 bits still work. With OpenSSL 3.5 or later:
+
+```bash
+openssl genpkey -algorithm ML-KEM-1024 -out escrow-private.pem
+openssl pkey -in escrow-private.pem -pubout | base64
+```
+
+A new key applies only to chats created after the change. See [rotating the escrow key](/docs/admin/deployment/secret-rotation#encrypted-chat-escrow-key).
 
 ## Recovering an Encrypted Chat
 
 Recovery requires the escrow **private key** and direct database access, outside Archestra. Keep that key with designated recovery operators and test your organization's recovery process before enabling encrypted chats. Archestra has no in-app recovery workflow. Content that was redacted before storage cannot be recovered.
+
+Each conversation's `encrypted_chat_escrow` column names the key it used (`escrowKeyFingerprint`) and how its chat key is wrapped (`alg`):
+
+- `RSA-OAEP-256`: decrypt `wrappedDek` with RSA-OAEP and SHA-256.
+- `ML-KEM-1024+HKDF-SHA384+A256GCM`: decapsulate `kemCiphertext`, derive a 32-byte key with HKDF-SHA-384 (empty salt, info `archestra encrypted-chat escrow v2 <escrowKeyFingerprint>`), then decrypt `wrappedDek` with AES-256-GCM using `iv` and `tag`.

@@ -4,7 +4,7 @@ use crate::{
     operations::{YellArguments, proposed, required_arguments},
 };
 use appa_runtime::api::ExecuteRemedyPlanArgs;
-use appa_runtime_api::{DeclaredArguments, LabelSpelling, OpenCalls};
+use appa_runtime_api::{DeclaredArguments, LabelSpelling, OpenCalls, SpawnKind, SpawnNaming};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, value::RawValue};
 
@@ -181,6 +181,17 @@ pub(crate) struct Input {
     /// the runtime within this one hook when the spawn is held for it.
     #[serde(default)]
     pub(crate) declares: Option<DeclaredReturn>,
+    /// On a spawn's tool call: `named` when the host hands the child a signed marker carrying
+    /// this call's id, so the child presents the spawn's binding and the spawn may wait for its
+    /// child beside other named spawns. Absent is `unnamed`.
+    #[serde(default)]
+    pub(crate) spawn_naming: SpawnNaming,
+}
+
+/// The children a call starts, as the runtime reads them: one subagent, named as the host
+/// says its child names it, or none.
+pub(crate) fn spawn_kind(spawn: bool, naming: SpawnNaming) -> Option<SpawnKind> {
+    spawn.then_some(SpawnKind::Single(naming))
 }
 
 /// The return a spawn declares for its subagent: the lowest label the parent accepts from
@@ -366,6 +377,9 @@ pub(crate) struct RecordedCall {
     pub(crate) arguments: Box<RawValue>,
     #[serde(default)]
     pub(crate) spawn: bool,
+    /// Absent on an unnamed spawn and on rows written before it was stored.
+    #[serde(default)]
+    pub(crate) spawn_naming: SpawnNaming,
     #[serde(default)]
     pub(crate) presentation: Option<PresentationInput>,
     /// Host retry text. Absent on rows written before it was stored. Not part
@@ -439,6 +453,12 @@ pub(crate) fn validate(input: &Input) -> napi::Result<()> {
                 .any(|id| id.is_empty() || id.len() > 1024 || id.chars().any(char::is_control))
         {
             return Err(invalid_input("invalid answered_call_ids"));
+        }
+    }
+    match (input.spawn_naming, input.event, input.spawn) {
+        (SpawnNaming::Unnamed, _, _) | (SpawnNaming::Named, HookEventKind::ToolCall, true) => {}
+        (SpawnNaming::Named, _, _) => {
+            return Err(invalid_input("only a spawn's tool call names its child"));
         }
     }
     match (&input.declares, input.event, input.spawn) {

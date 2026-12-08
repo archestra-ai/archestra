@@ -486,7 +486,7 @@ mod runtime_child_tests {
     };
     use appa_runtime_api::{
         Actor, HookDecision, HookEvent, OfferedReturn, OutcomeBody, ProposedCall, SpawnBinding,
-        SpawnKind, SpawnRef, ToolOutcome, TrajectoryId,
+        SpawnKind, SpawnNaming, SpawnRef, ToolOutcome, TrajectoryId,
     };
     use serde_json::{Value, json};
     use std::sync::Arc;
@@ -729,7 +729,7 @@ mod runtime_child_tests {
                 cwd: None,
             },
             call_id: call_id.map(str::to_owned),
-            spawn: spawn.then_some(SpawnKind::Single),
+            spawn: spawn.then_some(SpawnKind::Single(SpawnNaming::Unnamed)),
             prompt: None,
             ruling: None,
             declares: None,

@@ -93,6 +93,7 @@ const mcpServerProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
         ({ server: mcp } = createServerScopedServer({
           mcpServerId,
           catalogId,
+          caller: { userId, organizationId },
         }));
         const transport = createStatelessTransport(mcpServerId);
         await mcp.connect(transport);

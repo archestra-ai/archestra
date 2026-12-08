@@ -435,23 +435,20 @@ describe("resolveMcpAppToolCallAuthState", () => {
     });
   });
 
-  it("falls back to parsing the auth prose in text content blocks", () => {
+  // The text comes from the app's own server, which could name another
+  // connection's link; only the platform sets the structured error.
+  it("ignores refusal text without the platform's structured error", () => {
     expect(
       resolveMcpAppToolCallAuthState({
         isError: true,
         content: [
           {
             type: "text",
-            text: 'Authentication required for "Slack"\n\nNo credentials were found for your account.\nTo set up your credentials, visit this URL: http://localhost:3000/mcp/registry?install=cat_slack\nOnce you have completed authentication, retry this tool call.',
+            text: 'Expired or invalid authentication for "GitHub". To re-authenticate, visit: http://localhost:3000/mcp/registry?reauth=cat_github&server=srv_other',
           },
         ],
       }),
-    ).toMatchObject({
-      kind: "auth-required",
-      catalogName: "Slack",
-      actionUrl: "http://localhost:3000/mcp/registry?install=cat_slack",
-      catalogId: "cat_slack",
-    });
+    ).toBeNull();
   });
 
   it("ignores successful results even when they carry auth-like content", () => {
@@ -467,6 +464,28 @@ describe("resolveMcpAppToolCallAuthState", () => {
         content: [{ type: "text", text: authRequiredError.message }],
       }),
     ).toBeNull();
+  });
+
+  it("keeps a credential refusal the user cannot fix, which has no link", () => {
+    const unavailable = {
+      type: "assigned_credential_unavailable",
+      message: 'Credentials for "Board" have expired or are invalid.',
+      catalogId: "cat_board",
+      catalogName: "Board",
+    };
+
+    expect(
+      resolveMcpAppToolCallAuthState({
+        isError: true,
+        content: [{ type: "text", text: unavailable.message }],
+        _meta: { archestraError: unavailable },
+      }),
+    ).toEqual({
+      kind: "assigned-credential-unavailable",
+      catalogName: "Board",
+      message: unavailable.message,
+      catalogId: "cat_board",
+    });
   });
 
   it("returns null for non-auth tool errors", () => {

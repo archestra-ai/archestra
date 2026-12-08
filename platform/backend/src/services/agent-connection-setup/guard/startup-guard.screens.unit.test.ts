@@ -94,6 +94,10 @@ seen = 0
 answered = 0
 pid, master = os.forkpty()
 if pid == 0:
+    # no echo: a typed key would otherwise print wherever the cursor is
+    attrs = termios.tcgetattr(0)
+    attrs[3] &= ~termios.ECHO
+    termios.tcsetattr(0, termios.TCSANOW, attrs)
     os.execvp(argv[0], argv)
 fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 100, 0, 0))
 out = b""

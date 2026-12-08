@@ -35,7 +35,10 @@ import {
   validatePassthroughVirtualKey,
   validateVirtualApiKey,
 } from "./llm-proxy-auth";
-import { authenticateModelRouterBearer } from "./routes/model-router";
+import {
+  authenticateModelRouterBearer,
+  ensureModelRouterAgentAccess,
+} from "./routes/model-router";
 
 // =========================================================================
 // resolveAgent
@@ -1939,6 +1942,84 @@ describe("validatePassthroughVirtualKey", () => {
     await expect(
       validatePassthroughVirtualKey({ tokenValue: value, agent: proxy }),
     ).rejects.toMatchObject({ statusCode: 400 });
+  });
+});
+
+// =========================================================================
+// ensureModelRouterAgentAccess
+// =========================================================================
+
+describe("ensureModelRouterAgentAccess", () => {
+  test("a virtual key reaches only agents its owner may use, however it is shared", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeAgent,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const org = await makeOrganization();
+    const keyOwner = await makeUser();
+    const agentOwner = await makeUser();
+    await makeMember(keyOwner.id, org.id, { role: "editor" });
+    await makeMember(agentOwner.id, org.id, { role: "admin" });
+    const secret = await makeSecret({ secret: { apiKey: "sk-router" } });
+    const providerKey = await makeLlmProviderApiKey(org.id, secret.id, {
+      provider: "openai",
+      access: "org",
+    });
+    const agentFor = (access: "personal" | { users: string[] }) =>
+      makeAgent({
+        organizationId: org.id,
+        authorId: agentOwner.id,
+        agentType: "agent",
+        access,
+      });
+    const privateAgent = await agentFor("personal");
+    const sharedAgent = await agentFor({ users: [keyOwner.id] });
+
+    for (const access of ["personal", "org"] as const) {
+      const { value } = await VirtualApiKeyModel.create({
+        organizationId: org.id,
+        name: `router-vk-${access}`,
+        authorId: keyOwner.id,
+        providerApiKeys: [
+          { provider: "openai", providerApiKeyId: providerKey.id },
+        ],
+        ...accessGrants(access),
+      });
+      const auth = await authenticateModelRouterBearer({
+        authorization: `Bearer ${value}`,
+        ip: "127.0.0.1",
+      });
+      await expect(
+        ensureModelRouterAgentAccess({ agent: privateAgent, auth }),
+      ).rejects.toMatchObject({ statusCode: 404 });
+      await expect(
+        ensureModelRouterAgentAccess({ agent: sharedAgent, auth }),
+      ).resolves.toBeUndefined();
+    }
+
+    // Agent Runtime mints an ownerless key for a run on behalf of a team or
+    // the whole organization; the run's access was decided at launch.
+    const { value: runKey } = await VirtualApiKeyModel.create({
+      organizationId: org.id,
+      name: "agent-run-org",
+      authorId: null,
+      providerApiKeys: [
+        { provider: "openai", providerApiKeyId: providerKey.id },
+      ],
+      ...accessGrants("org"),
+    });
+    await expect(
+      ensureModelRouterAgentAccess({
+        agent: privateAgent,
+        auth: await authenticateModelRouterBearer({
+          authorization: `Bearer ${runKey}`,
+          ip: "127.0.0.1",
+        }),
+      }),
+    ).resolves.toBeUndefined();
   });
 });
 

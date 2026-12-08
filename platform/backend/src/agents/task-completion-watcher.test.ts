@@ -251,7 +251,8 @@ describe("watchTaskCompletion", () => {
       const run = await completedRunWithoutCredentials({
         makeAgent,
         makeUser,
-        reply: "Blocked: the Linear token is missing, so the issue was not filed.",
+        reply:
+          "Blocked: the Linear token is missing, so the issue was not filed.",
         unavailableCredentials: [
           { key: "GITHUB_TOKEN", label: "GitHub token" },
           { key: "LINEAR_TOKEN", label: "Linear token" },
@@ -690,7 +691,6 @@ const unavailableCredentials: AgentRunUnavailableCredential[] = [
 ];
 
 describe("withRunUpdateCredentialNotice", () => {
-
   test("links a credential the first time an update brings it up", async () => {
     const run = {
       taskId: crypto.randomUUID(),
@@ -789,7 +789,6 @@ describe("notifyRunStartedWithoutConnection", () => {
 
     expect(notifyBindingThread).not.toHaveBeenCalled();
   });
-
 });
 
 // === Internal helpers ===

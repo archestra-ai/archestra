@@ -162,7 +162,7 @@ describe("SSO callback after changing the email claim", () => {
     makeTool,
   }) => {
     const openappa = { ...config.openappa };
-    const sandbox = config.daggerRuntime.enabled;
+    const sandbox = config.codeRuntime.enabled;
     try {
       await deployGithubWithRoster({
         organizationId,
@@ -194,7 +194,7 @@ describe("SSO callback after changing the email claim", () => {
       });
     } finally {
       Object.assign(config.openappa, openappa);
-      config.daggerRuntime.enabled = sandbox;
+      config.codeRuntime.enabled = sandbox;
     }
   });
 

@@ -17,6 +17,7 @@ import {
 import {
   SubscriptionCard,
   type SubscriptionCardStatus,
+  type SubscriptionCardVariant,
 } from "./subscription-provider-cards";
 
 /**
@@ -25,9 +26,11 @@ import {
  * agent you run.
  */
 export function ClaudeCodeSubscriptionCard({
+  variant,
   canConnect,
   name = CLAUDE_CODE_SUBSCRIPTION_LABEL,
 }: {
+  variant?: SubscriptionCardVariant;
   /**
    * Whether the organization leaves Claude Code switched on for new
    * connections. An account already connected stays, so its owner can
@@ -84,6 +87,7 @@ export function ClaudeCodeSubscriptionCard({
   return (
     <>
       <SubscriptionCard
+        variant={variant}
         testId={`${E2eTestId.SubscriptionProviderCard}-claude-code`}
         provider="anthropic"
         name={name}

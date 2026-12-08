@@ -20,19 +20,19 @@ import { stageAttachmentsIntoSandbox } from "./stage-attachments";
 
 // Exercises the real staging path against the test DB: per-execution sandbox
 // creation + uploadFile persist an ordered upload replay event. `uploadFile`
-// does no Dagger work, so enabling the runtime flags is enough (no container).
+// does no sandbox work, so enabling the runtime flags is enough (no container).
 describe("stageAttachmentsIntoSandbox (integration)", () => {
   const originalSkills = config.skillsSandbox.enabled;
-  const originalDagger = config.daggerRuntime.enabled;
+  const originalSandbox = config.codeRuntime.enabled;
   const isolationKeys: string[] = [];
 
   beforeEach(() => {
     (config.skillsSandbox as { enabled: boolean }).enabled = true;
-    (config.daggerRuntime as { enabled: boolean }).enabled = true;
+    (config.codeRuntime as { enabled: boolean }).enabled = true;
   });
   afterAll(() => {
     (config.skillsSandbox as { enabled: boolean }).enabled = originalSkills;
-    (config.daggerRuntime as { enabled: boolean }).enabled = originalDagger;
+    (config.codeRuntime as { enabled: boolean }).enabled = originalSandbox;
   });
   afterEach(async () => {
     for (const key of isolationKeys.splice(0)) {

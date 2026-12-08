@@ -109,7 +109,7 @@ pnpm install --frozen-lockfile --reporter=append-only
 # does. CI's ready-made copies are x64 only, so on an ARM VM they compile; the
 # Tiltfile's shared cargo folder lets a new worktree reuse earlier work.
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cache/archestra-rs-target}"
-for addon in app-runtime-rs image-rs openappa-rs router-rs sandbox-rs; do
+for addon in app-runtime-rs image-rs openappa-rs router-rs; do
   node scripts/napi-prebuilt.mjs "$addon" || pnpm --filter "@archestra/$addon" build:dev
 done
 

@@ -50,7 +50,7 @@ describe("skillSandboxRuntimeService", () => {
     vi.restoreAllMocks();
   });
 
-  test("is disabled when no Dagger runner host is configured", () => {
+  test("is disabled when the code runtime is off", () => {
     expect(skillSandboxRuntimeService.isEnabled).toBe(false);
     expect(skillSandboxRuntimeService.isReady).toBe(false);
   });
@@ -79,7 +79,7 @@ describe("skillSandboxRuntimeService", () => {
     });
     const message =
       'could not pull the sandbox base image "ghcr.io/example/base:1" from ghcr.io. Check that the network egress policy allows ghcr.io and that the image exists.';
-    // Stub only the Dagger runtime boundary; the sandbox row and replay log stay real.
+    // Stub only the runtime boundary; the sandbox row and replay log stay real.
     config.skillsSandbox.enabled = true;
     vi.spyOn(sandboxRuntimeService, "isEnabled", "get").mockReturnValue(true);
     vi.spyOn(sandboxRuntimeService, "runCommand").mockRejectedValue(
@@ -221,7 +221,7 @@ describe("skillSandboxRuntimeService", () => {
 
     const sandboxId = asSandboxId(crypto.randomUUID());
     // all N+1 calls are created synchronously, so the first N take queue slots
-    // (and later fail — no real Dagger engine) while only the last one trips
+    // (and later fail — no real sandbox) while only the last one trips
     // the guard before any await.
     const results = await Promise.allSettled(
       Array.from(
@@ -795,7 +795,7 @@ describe("uploadFile dedupeId idempotency (db)", () => {
   /**
    * Tests the dedup mechanism at the model layer — the same layer `uploadFile`
    * delegates to — because the runtime service's `ensureEnabled()` guard
-   * requires a live Dagger runner which is not available in the test environment.
+   * requires a live sandbox, which is not available in the test environment.
    * The service-layer wiring (passing `dedupeId` → `sourceAttachmentId` →
    * conflict handling) is covered by the runtime-service unit tests above.
    */
@@ -903,13 +903,11 @@ describe("uploadFile dedupeId idempotency (db)", () => {
   });
 });
 
-describe("path validation vectors (mirrored with sandbox-core)", () => {
-  // mirrored with UPLOAD_PATH_VECTORS / ARTIFACT_PATH_VECTORS in
-  // archestra-rs/sandbox-core/src/validation.rs — keep the two tables in sync
-  // when adding cases. the Rust module is the trust boundary and stays
+describe("path validation vectors (mirrored with the sandbox boundary)", () => {
+  // sandbox-runtime/validation.ts is the trust boundary and stays
   // authoritative; this layer rejects early for friendlier errors and to keep
-  // unreplayable events out of the log. the third column documents the Rust
-  // verdict on the same string so divergences are explicit.
+  // unreplayable events out of the log. the third column documents the
+  // boundary's verdict on the same string so divergences are explicit.
   const DEFAULT_CWD = "/home/sandbox";
 
   // (path, acceptedHere, acceptedByRust)

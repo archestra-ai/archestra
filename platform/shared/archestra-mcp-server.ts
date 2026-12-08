@@ -1202,7 +1202,7 @@ export const APP_ARCHESTRA_TOOL_SHORT_NAMES = [
 /**
  * Code-execution runtime tools. Gated by `agent:read` and only seeded when
  * the skills-sandbox runtime is on (`config.skillsSandbox.enabled`). They
- * materialize a Dagger container, so they genuinely need the runtime, and they
+ * run in a sandbox pod, so they genuinely need the runtime, and they
  * participate in the `search_tools`/`run_tool` dynamic tool access relaxation
  * (see `dynamic-tools.ts`) so a user with `agent:read` can reach them
  * without a manual assignment.
@@ -1215,7 +1215,7 @@ export const SANDBOX_RUNTIME_ARCHESTRA_TOOL_SHORT_NAMES = [
 
 /**
  * Persistent-files ("My Files" / Projects) tools. Also gated by `agent:read`,
- * but they operate purely on persistent file storage and never touch the Dagger
+ * but they operate purely on persistent file storage and never touch the code
  * runtime, so they are available whether or not the code runtime is on.
  */
 export const PROJECTS_FILE_ARCHESTRA_TOOL_SHORT_NAMES = [
@@ -1291,7 +1291,7 @@ const SANDBOX_RUNTIME_ARCHESTRA_TOOL_SHORT_NAME_SET: ReadonlySet<string> =
   new Set(SANDBOX_RUNTIME_ARCHESTRA_TOOL_SHORT_NAMES);
 
 /**
- * Whether a built-in materializes a Dagger container, so it exists only while
+ * Whether a built-in runs in a sandbox pod, so it exists only while
  * the code runtime is on (`config.skillsSandbox.enabled`).
  */
 export function isCodeRuntimeArchestraToolShortName(

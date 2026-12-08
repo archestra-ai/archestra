@@ -789,7 +789,7 @@ tests:
             name: CUSTOM_VAR
             value: "custom-value"
 
-  - it: should set code runtime enabled env var but no runner host by default
+  - it: should set code runtime enabled env var by default
     documentIndex: 1
     asserts:
       - contains:
@@ -797,15 +797,8 @@ tests:
           content:
             name: ARCHESTRA_CODE_RUNTIME_ENABLED
             value: "true"
-      - notContains:
-          path: spec.template.spec.containers[0].env
-          any: true
-          content:
-            name: ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST
 
-  # "false" is the backend kill switch, so it must be emitted rather than omitted
-  # — otherwise a runner host supplied through archestra.env would re-enable the
-  # sandbox that archestra.codeRuntime.enabled=false was meant to turn off.
+  # "false" is the backend kill switch, so it is emitted rather than omitted.
   - it: should emit the code runtime kill switch when disabled
     documentIndex: 1
     set:
@@ -816,67 +809,20 @@ tests:
           content:
             name: ARCHESTRA_CODE_RUNTIME_ENABLED
             value: "false"
-      - notContains:
-          path: spec.template.spec.containers[0].env
-          any: true
-          content:
-            name: ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST
 
-  - it: should keep the kill switch when a runner host comes from archestra.env
-    documentIndex: 1
-    set:
-      archestra.codeRuntime.enabled: false
-      archestra.env.ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST: tcp://byo:1234
-    asserts:
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: ARCHESTRA_CODE_RUNTIME_ENABLED
-            value: "false"
-
-  # Bring-your-own engine is now expressed through archestra.env rather than a
-  # typed values key; the chart just passes it to the backend.
-  - it: should pass a bring-your-own Dagger runner host from archestra.env
-    documentIndex: 1
+  - it: should refuse an external Dagger engine set through archestra.env
     set:
       archestra.env.ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST: tcp://dagger-runtime.custom.svc.cluster.local:1234
     asserts:
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST
-            value: tcp://dagger-runtime.custom.svc.cluster.local:1234
+      - failedTemplate:
+          errorPattern: "an external Dagger engine is not supported"
 
-  # Back-compat shim: a bring-your-own pointer left at the removed
-  # codeRuntime.dagger.runnerHost key still reaches the backend, so an upgrade
-  # keeps routing to that engine instead of silently provisioning in-cluster.
-  - it: should carry a leftover codeRuntime.dagger.runnerHost into the env var
-    documentIndex: 1
+  - it: should refuse a leftover codeRuntime.dagger.runnerHost
     set:
       archestra.codeRuntime.dagger.runnerHost: tcp://legacy-engine:1234
     asserts:
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST
-            value: tcp://legacy-engine:1234
-
-  - it: should let an explicit archestra.env runner host win over the leftover key
-    documentIndex: 1
-    set:
-      archestra.codeRuntime.dagger.runnerHost: tcp://legacy-engine:1234
-      archestra.env.ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST: tcp://explicit:1234
-    asserts:
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST
-            value: tcp://explicit:1234
-      - notContains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST
-            value: tcp://legacy-engine:1234
+      - failedTemplate:
+          errorPattern: "an external Dagger engine is not supported"
 
   - it: should include ARCHESTRA_DATABASE_URL alongside custom env vars
     documentIndex: 1
@@ -3642,16 +3588,23 @@ tests:
             name: ARCHESTRA_AGENT_RUNTIME_K8S_NAMESPACE
           any: true
 
-  - it: should inject ARCHESTRA_DAGGER_RUNTIME_K8S_NAMESPACE from daggerRuntimeNamespace
+  - it: should inject ARCHESTRA_CODE_RUNTIME_K8S_NAMESPACE from codeRuntimeNamespace
     documentIndex: 1
     set:
-      archestra.orchestrator.kubernetes.daggerRuntimeNamespace: code-sandbox
+      archestra.orchestrator.kubernetes.codeRuntimeNamespace: code-sandbox
     asserts:
       - contains:
           path: spec.template.spec.containers[0].env
           content:
-            name: ARCHESTRA_DAGGER_RUNTIME_K8S_NAMESPACE
+            name: ARCHESTRA_CODE_RUNTIME_K8S_NAMESPACE
             value: code-sandbox
+
+  - it: should name the renamed daggerRuntimeNamespace value
+    set:
+      archestra.orchestrator.kubernetes.daggerRuntimeNamespace: code-sandbox
+    asserts:
+      - failedTemplate:
+          errorPattern: "renamed to archestra.orchestrator.kubernetes.codeRuntimeNamespace"
 
   - it: should inject ARCHESTRA_ORCHESTRATOR_K8S_CLUSTER_DNS_IPS from clusterDnsIps
     documentIndex: 1

@@ -819,12 +819,12 @@ describe("validating against this deployment", () => {
 });
 
 describe("a battery with targets", () => {
-  const sandbox = config.daggerRuntime.enabled;
+  const sandbox = config.codeRuntime.enabled;
   beforeEach(() => {
     config.openappa.enabled = true;
   });
   afterEach(() => {
-    config.daggerRuntime.enabled = sandbox;
+    config.codeRuntime.enabled = sandbox;
   });
 
   test("waits for its multi-user credentials, then deploys that target only while the sandbox runs", async ({
@@ -846,7 +846,7 @@ describe("a battery with targets", () => {
       name: "acme_prod__list",
       rawName: "list",
     });
-    config.daggerRuntime.enabled = true;
+    config.codeRuntime.enabled = true;
     const { entry } = await uploadTargetedAcme({ organizationId, userId });
     await declare({
       organizationId,
@@ -896,7 +896,7 @@ describe("a battery with targets", () => {
       composesBaseRule: true,
     });
 
-    config.daggerRuntime.enabled = false;
+    config.codeRuntime.enabled = false;
     expect(await acme()).toEqual({
       status: "active",
       deploysTarget: false,
@@ -923,7 +923,7 @@ describe("a battery with targets", () => {
       name: "acme_prod__list",
       rawName: "list",
     });
-    config.daggerRuntime.enabled = true;
+    config.codeRuntime.enabled = true;
     const { entry } = await uploadTargetedAcme({ organizationId, userId });
     await declare({
       organizationId,
@@ -958,7 +958,7 @@ describe("a battery with targets", () => {
     };
     expect(await views()).toEqual({ blocks: [], internal: "builtin" });
 
-    config.daggerRuntime.enabled = false;
+    config.codeRuntime.enabled = false;
     expect(await views()).toEqual({
       blocks: [{ kind: "approvals", unservedMarks: ["acme-review"] }],
       internal: "unmapped",
@@ -973,7 +973,7 @@ describe("a battery with targets", () => {
     const organizationId = (await makeOrganization()).id;
     const userId = (await makeUser()).id;
     await makeMember(userId, organizationId, { role: ADMIN_ROLE_NAME });
-    config.daggerRuntime.enabled = true;
+    config.codeRuntime.enabled = true;
     const { entry } = await uploadTargetedNotary({ organizationId, userId });
     await bindOrganizationCredential({
       organizationId,
@@ -1033,7 +1033,7 @@ describe("a battery with targets", () => {
       name: "github_prod__get_issue",
       rawName: "get_issue",
     });
-    config.daggerRuntime.enabled = true;
+    config.codeRuntime.enabled = true;
     const content = `include = ["batteries/github/appa.toml"]
 
 [aliases.mcp]
@@ -1075,9 +1075,9 @@ readers = { "github:1" = "ana@corp.example" }
 });
 
 describe("the host member roster", () => {
-  const sandbox = config.daggerRuntime.enabled;
+  const sandbox = config.codeRuntime.enabled;
   afterEach(() => {
-    config.daggerRuntime.enabled = sandbox;
+    config.codeRuntime.enabled = sandbox;
   });
 
   const ANA = GitHubUserIdSchema.parse(1001);

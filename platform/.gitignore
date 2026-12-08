@@ -84,7 +84,6 @@ docker/prev-static-assets/*
 # Declarations and build state of TypeScript project builds (backend/tsconfig.json)
 .tsbuild/
 benchmark-config.env
-archestra-rs/sandbox-rs/index.js
 archestra-rs/app-runtime-rs/index.js
 archestra-rs/image-rs/index.js
 archestra-rs/openappa-rs/index.js
@@ -103,7 +102,7 @@ playwright-report/
 # Local planning specs
 specs/
 
-# project-local binaries bootstrapped by dev scripts (e.g., dagger CLI)
+# project-local binaries bootstrapped by dev scripts
 dev/bin/
 
 # local kubeconfigs (may embed live ServiceAccount tokens) — never commit

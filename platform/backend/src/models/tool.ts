@@ -1431,7 +1431,7 @@ class ToolModel {
     // Remove stale tools that no longer exist in the Archestra tool definitions.
     // FK constraints use onDelete: "cascade" so related records are cleaned up
     // automatically — which is also why a built-in that is inactive this boot
-    // (e.g. the sandbox tools when no Dagger host is configured) must NOT be
+    // (e.g. the sandbox tools when the code runtime is off) must NOT be
     // treated as stale: `archestraToolNames` only lists the tools active this
     // boot, so deleting rows missing from it would wipe an inactive tool
     // group's rows (e.g. the sandbox tools) and cascade away every

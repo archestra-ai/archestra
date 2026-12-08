@@ -1,8 +1,7 @@
-import type { EnvironmentTarget } from "@archestra/sandbox-rs";
-import config from "@/config";
-import { daggerEnvironmentRuntimeManager } from "@/k8s/dagger-environment-runtime/manager";
+import { codeSandboxManager } from "@/k8s/code-sandbox/manager";
 import logger from "@/logging";
 import { AgentModel, EnvironmentModel, OrganizationModel } from "@/models";
+import type { EnvironmentTarget } from "@/sandbox-runtime/types";
 import { SkillSandboxError } from "@/skills-sandbox/types";
 
 /**
@@ -41,16 +40,11 @@ export async function resolveAgentSandboxTarget(params: {
     });
   }
   if (!agent?.environmentId) {
-    // Unbound agent → the organization's default engine. But when an operator
-    // configured an explicit runner host (a BYO engine), defer to it: returning
-    // undefined routes the run to that process-default engine unchanged.
-    if (config.daggerRuntime.runnerHost) return undefined;
+    // Unbound agent → the organization's default target.
     const organization =
       await OrganizationModel.getDefaultEngineTarget(organizationId);
     if (!organization) return undefined;
-    return daggerEnvironmentRuntimeManager.organizationDefaultTarget(
-      organization,
-    );
+    return codeSandboxManager.organizationDefaultTarget(organization);
   }
 
   // The agent IS bound to an environment, so its sandbox MUST run on that
@@ -74,9 +68,7 @@ export async function resolveAgentSandboxTarget(params: {
     );
   }
   const target =
-    daggerEnvironmentRuntimeManager.environmentTargetForEnvironment(
-      environment,
-    );
+    codeSandboxManager.environmentTargetForEnvironment(environment);
   if (!target) {
     logger.error(
       { agentId, environmentId: environment.id, organizationId },
@@ -129,7 +121,7 @@ async function resolveAgentEngineTarget(params: {
     }
     namespace = organization.defaultEnvironmentNamespace;
   }
-  const target = daggerEnvironmentRuntimeManager.agentTarget({
+  const target = codeSandboxManager.agentTarget({
     id: agent.id,
     namespace,
   });

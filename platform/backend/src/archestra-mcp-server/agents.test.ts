@@ -2194,7 +2194,7 @@ describe("agent runtime and model tools", () => {
       runtime: { template: "claude-code" },
     });
     expect((disabled.content[0] as any).text).toContain(
-      "Agent Sandbox controller installed",
+      "no Kubernetes cluster",
     );
 
     const after = await AgentModel.findAllPaginated(

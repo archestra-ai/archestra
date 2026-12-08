@@ -11,7 +11,6 @@ on: # zizmor: ignore[dangerous-triggers] see above: runs trusted default-branch 
   workflow_run:
     workflows:
       - Build Agent Catalog Images
-      - Dagger SDK Integration
       - Docker Image Scanning
       - Docs
       - On Pull Requests

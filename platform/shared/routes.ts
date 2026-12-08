@@ -670,6 +670,7 @@ export const RouteId = {
   // Org-level deployment environments
   ListEnvironments: "listEnvironments",
   GetEnvironment: "getEnvironment",
+  ListEnvironmentPlaywrightBrowsers: "listEnvironmentPlaywrightBrowsers",
   GetEnvironmentLabelValues: "environmentLabelValues",
   GetEnvironmentLabelKeys: "environmentLabelKeys",
   CreateEnvironment: "createEnvironment",

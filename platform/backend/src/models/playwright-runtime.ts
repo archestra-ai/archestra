@@ -222,6 +222,44 @@ class PlaywrightRuntimeModel {
     return catalog ?? null;
   }
 
+  /**
+   * One entry per environment that gets a browser, Default (`null`) first.
+   * `serverId` is null while the browser is not yet provisioned.
+   */
+  static async listByEnvironment(
+    organizationId: string,
+  ): Promise<Array<{ environmentId: string | null; serverId: string | null }>> {
+    const environments = await db
+      .select({ id: schema.environmentsTable.id })
+      .from(schema.environmentsTable)
+      .where(eq(schema.environmentsTable.organizationId, organizationId))
+      .orderBy(schema.environmentsTable.name);
+    const environmentIds = [null, ...environments.map(({ id }) => id)];
+    const activeServerIds = new Set(
+      (
+        await db
+          .select({ id: schema.mcpServersTable.id })
+          .from(schema.mcpServersTable)
+          .where(
+            and(
+              inArray(
+                schema.mcpServersTable.id,
+                environmentIds.map(managedServerId),
+              ),
+              notDeleted(schema.mcpServersTable),
+            ),
+          )
+      ).map(({ id }) => id),
+    );
+    return environmentIds.map((environmentId) => {
+      const serverId = managedServerId(environmentId);
+      return {
+        environmentId,
+        serverId: activeServerIds.has(serverId) ? serverId : null,
+      };
+    });
+  }
+
   // === Internal helpers ===
 
   private static async findRootCatalog() {

@@ -2192,6 +2192,46 @@ test("a token minted before the installation lost the repository is refused with
   }
 });
 
+test("the branch rules read with a token minted before the installation lost the repository names the missing access, not a plan without rulesets", async ({
+  makeOrganization,
+}) => {
+  config.openappa.enabled = true;
+  const org = await makeOrganization();
+  const { removeRepository } = await connectApp({ organizationId: org.id });
+  serveRepository({
+    head: FIRST,
+    files: { [FIRST]: { "appa.toml": RULES } },
+  });
+  // A branch without rules: no rule requires the check yet.
+  server.use(
+    http.get(`${REPO}/rules/branches/:branch`, () => HttpResponse.json([])),
+  );
+  expect((await syncAndProtect(org.id))?.branchRules).toMatchObject({
+    state: "missing",
+  });
+
+  // The repository leaves the installation: GitHub answers the rules read
+  // with the token the last read kept with 404, and refuses a new one.
+  removeRepository();
+  server.use(
+    http.get(`${REPO}/rules/branches/:branch`, () =>
+      HttpResponse.json({ message: "Not Found" }, { status: 404 }),
+    ),
+  );
+  vi.setSystemTime(Date.now() + 2 * 60_000);
+  try {
+    expect(
+      (await getRepositoryProtection(org.id, { fresh: true }))?.branchRules,
+    ).toEqual({
+      state: "error",
+      detail:
+        "The GitHub App has no access to example/policies. Add the repository to the App's installation on GitHub. If example/policies was deleted or renamed, pick another with Edit source.",
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("a request GitHub refuses for its own reason keeps its error, and checks the App's grants at most once a minute", async ({
   makeOrganization,
 }) => {

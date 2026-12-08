@@ -3,7 +3,7 @@ title: Agent Runtime Setup
 sidebarTitle: Setup
 description: Prepare Kubernetes nodes, storage, and the Agent Sandbox controller for Agent Runtime
 order: 1
-beta: "Agent Runtime is in Beta and requires the [Agent Sandbox controller](/docs/agents/runtime/setup#cluster-prerequisites)."
+beta: "Requires the [Agent Sandbox controller](/docs/agents/runtime/setup#cluster-prerequisites)."
 lastUpdated: 2026-11-13
 ---
 

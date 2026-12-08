@@ -21,7 +21,7 @@ order: 4
 | [`list_agent_runs`](#list_agent_runs) | List recent runs on one or more accessible Agents, newest first. | [`agent:read`](/docs/reference/permissions#agent:read) |
 | [`steer_agent_run`](#steer_agent_run) | Send one message to a run: a course correction to a live run without stopping the work, or, when the run has finished and its workspace is retained, a follow-up that continues the SAME run and save... | [`agent:read`](/docs/reference/permissions#agent:read) |
 | [`cancel_agent_run`](#cancel_agent_run) | Stop an active run. | [`agent:read`](/docs/reference/permissions#agent:read) |
-| [`post_agent_run_message`](#post_agent_run_message) | Post a brief update to the Slack thread an active Agent Runtime run reports to. | [`agent:read`](/docs/reference/permissions#agent:read) |
+| [`post_agent_run_message`](#post_agent_run_message) | Post a brief update to the Slack or MS Teams thread an active Agent Runtime run reports to. | [`agent:read`](/docs/reference/permissions#agent:read) |
 | [`post_agent_run_file`](#post_agent_run_file) | Upload a file into the messaging-channel thread a run reports to — a demo recording, for example — so it renders natively there (Slack plays video uploads inline). | [`agent:read`](/docs/reference/permissions#agent:read) |
 | [`transfer_credential`](#transfer_credential) | Give a Remote Agent a credential, so a handed-over task can use the CLI authentication the local session was using. | [`credential:create`](/docs/reference/permissions#credential:create) |
 

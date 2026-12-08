@@ -1,6 +1,7 @@
 import type { ArchestraContext } from "@/archestra-mcp-server/types";
 import config from "@/config";
 import logger from "@/logging";
+import { OpenAppaSessionModel } from "@/models";
 import {
   type AgentRuntimeCrossingRefusalReason,
   reportAgentRuntimeCrossingRefusal,
@@ -313,9 +314,49 @@ export async function classifyRuntimeCaller(params: {
     );
   }
   if (resolved.session.parent_id !== params.crossing.source.session_id) {
-    return refuse("different_session", BOUND_TO_ANOTHER_SESSION);
+    const runPage = `${config.frontendBaseUrl}/chat/runs/${params.workspaceId}`;
+    // Only the session that started a run may reach it. A run one of this
+    // conversation's subagents started answers to that subagent alone, and a
+    // subagent's session ends with its turn, so name that case: the caller
+    // can do nothing here, but a person can still steer it on the run page.
+    const startedBySubagent = await isDescendantSession({
+      organizationId: params.organizationId,
+      callerId: params.crossing.source.caller_id,
+      sessionId: resolved.session.parent_id,
+      ancestorId: params.crossing.source.session_id,
+    });
+    return refuse(
+      "different_session",
+      startedBySubagent
+        ? `One of this conversation's subagents started this run, and only that subagent can read its output or send it input. Its turn has ended, so this conversation cannot reach the run; nothing was sent and nothing from the run was returned. A person can read the run and send it input on the run page: ${runPage}.`
+        : `Another conversation started this run, and only that conversation can read its output or send it input; nothing was sent and nothing from the run was returned. A person can read the run and send it input on the run page: ${runPage}.`,
+    );
   }
   return { kind: "parent", child: resolved.session };
+}
+
+/** How many parents a subagent chain may have before the lookup gives up. */
+const MAX_SUBAGENT_DEPTH = 8;
+
+/** Whether `ancestorId` is a parent, grandparent, ... of `sessionId`. */
+async function isDescendantSession(params: {
+  organizationId: string;
+  callerId: string | undefined;
+  sessionId: string;
+  ancestorId: string;
+}): Promise<boolean> {
+  let current: string | null = params.sessionId;
+  for (let depth = 0; current && depth < MAX_SUBAGENT_DEPTH; depth++) {
+    const row = await OpenAppaSessionModel.familySession({
+      organizationId: params.organizationId,
+      sessionId: current,
+      callerId: params.callerId,
+    });
+    if (!row?.parentId) return false;
+    if (row.parentId === params.ancestorId) return true;
+    current = row.parentId;
+  }
+  return false;
 }
 
 type RuntimeCallerRefusal = {
@@ -442,9 +483,6 @@ export const UNVERIFIED_RUNTIME_SESSION =
   "This runtime session could not be verified. The request was refused.";
 
 const OTHER_ORGANIZATION = "The source belongs to another organization.";
-
-const BOUND_TO_ANOTHER_SESSION =
-  "This runtime is bound to a different session. The request was refused.";
 
 const UNPROVEN_CALLER_ON_BOUND_RUNTIME =
   "This runtime is bound to a Guardrails session, and this call carried no proof of its source. The request was refused. Only a tool call from the run's own model, or from the conversation that started the run, carries that proof when its model requests go through the LLM Proxy. A script cannot make this call.";

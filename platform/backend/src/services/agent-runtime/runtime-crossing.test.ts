@@ -1298,7 +1298,68 @@ describe("model-facing runtime tools", () => {
 
     expect(result.isError).toBe(true);
     expect(JSON.stringify(result)).not.toContain("RAW ARTIFACT");
-    expect(JSON.stringify(result)).toContain("different session");
+    expect(JSON.stringify(result)).toContain(
+      "Another conversation started this run",
+    );
+    expect(JSON.stringify(result)).toContain(`/chat/runs/${seeded.task.id}`);
+  });
+
+  test("a conversation whose subagent started the run is told so, with the run page", async ({
+    makeAgent,
+    makeMember,
+    makeOrganization,
+    makeUser,
+    seedAndAssignArchestraTools,
+  }) => {
+    // The run is bound to a subagent of the conversation, as when a
+    // foreground orchestrator subagent launches it and then finishes.
+    const subagent = `${PARENT}:agent:toolu-1`;
+    const seeded = await seededRun({
+      makeAgent,
+      makeMember,
+      makeOrganization,
+      makeUser,
+      seedAndAssignArchestraTools,
+      parentId: subagent,
+    });
+    await db.insert(schema.openappaSessionsTable).values({
+      organizationId: seeded.organizationId,
+      callerId: "user:parent",
+      sessionId: subagent,
+      actor: openappaActor(subagent),
+      root: openappaActor(PARENT),
+      parentId: PARENT,
+      startDecision: { decision: "ack" },
+    });
+    await db.insert(schema.a2aArtifactsTable).values({
+      taskId: seeded.task.id,
+      name: "agent-response",
+      parts: [{ text: "RAW ARTIFACT" }],
+    });
+    const steer = vi.spyOn(backend, "steer").mockResolvedValue();
+
+    const read = await executeArchestraTool(
+      TOOL_GET_AGENT_RUN_FULL_NAME,
+      { run_id: seeded.task.id },
+      seeded.context,
+    );
+    const steered = await executeArchestraTool(
+      TOOL_STEER_AGENT_RUN_FULL_NAME,
+      { run_id: seeded.task.id, message: "SECRET STEER" },
+      seeded.context,
+    );
+
+    for (const result of [read, steered]) {
+      expect(result.isError).toBe(true);
+      const text = JSON.stringify(result);
+      expect(text).toContain(
+        "One of this conversation's subagents started this run",
+      );
+      expect(text).toContain(`/chat/runs/${seeded.task.id}`);
+      expect(text).not.toContain("RAW ARTIFACT");
+      expect(text).not.toContain("SECRET STEER");
+    }
+    expect(steer).not.toHaveBeenCalled();
   });
 
   test("a refused steer or write does not inject bytes", async ({

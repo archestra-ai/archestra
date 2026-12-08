@@ -63,7 +63,7 @@ describe("SmallTeamTierBanner", () => {
 
       expect(
         screen.getByText(
-          /within the free tier for teams under 30 users\. Enterprise features \(RBAC, SSO, Knowledge Base with access control\) are included\./,
+          /within the free tier for teams of up to 30 users\. Enterprise features \(RBAC, SSO, Knowledge Base with access control\) are included\./,
         ),
       ).toBeInTheDocument();
     });
@@ -77,7 +77,7 @@ describe("SmallTeamTierBanner", () => {
 
       expect(
         screen.getByText(
-          /^SSO is an enterprise feature\. Your instance has 42 users, which exceeds the free tier for teams under 30 users, so it is disabled until a license is activated\./,
+          /^SSO is an enterprise feature\. Your instance has 42 users, which exceeds the free tier for teams of up to 30 users, so it is disabled until a license is activated\./,
         ),
       ).toBeInTheDocument();
     });

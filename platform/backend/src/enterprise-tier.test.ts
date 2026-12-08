@@ -42,7 +42,7 @@ describe("enterpriseTier", () => {
     enterpriseTier.setUserCountForTesting(0);
   });
 
-  test("small team (under threshold, no env flag) gets enterprise + banner", () => {
+  test("small team (within threshold, no env flag) gets enterprise + banner", () => {
     enterpriseTier.setUserCountForTesting(29);
 
     expect(enterpriseTier.isCoreActive()).toBe(true);
@@ -58,8 +58,16 @@ describe("enterpriseTier", () => {
     expect(state.threshold).toBe(30);
   });
 
-  test("at threshold without env flag flips enterprise off and shows banner", () => {
+  test("at threshold without env flag still gets enterprise", () => {
     enterpriseTier.setUserCountForTesting(30);
+
+    expect(enterpriseTier.isCoreActive()).toBe(true);
+    expect(enterpriseTier.isKnowledgeBaseActive()).toBe(true);
+    expect(enterpriseTier.getState().smallTeam).toBe(true);
+  });
+
+  test("above threshold without env flag flips enterprise off and shows banner", () => {
+    enterpriseTier.setUserCountForTesting(31);
 
     expect(enterpriseTier.isCoreActive()).toBe(false);
     expect(enterpriseTier.isKnowledgeBaseActive()).toBe(false);

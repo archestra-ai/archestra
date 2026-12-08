@@ -131,15 +131,15 @@ Helm cannot read timeout values inside a Secret or ConfigMap. When importing lon
   - Default: `false`
   - Values: `true`, `false`
   - See [Pricing](/pricing) for what it unlocks.
-  - Instances with fewer than 30 users get most enterprise features without it. Content encryption, data retention, Vault, and Real User Monitoring always need it.
+  - Instances with up to 30 users get most enterprise features without it. Content encryption, data retention, Vault, and Real User Monitoring always need it.
   - Turns [`ARCHESTRA_ANALYTICS`](/docs/admin/deployment/configuration#ARCHESTRA_ANALYTICS) off unless that variable is set.
 
 - **`ARCHESTRA_ENTERPRISE_LICENSE_KNOWLEDGE_BASE_ACTIVATED`** - Activates the enterprise Knowledge Base features, such as team-scoped connectors.
   - Default: `false`
   - Values: `true`, `false`
-  - Instances with fewer than 30 users get these features without it.
+  - Instances with up to 30 users get these features without it.
 
-- **`ARCHESTRA_ENTERPRISE_LICENSE_AI_SECURITY_ACTIVATED`** - Activates the Platform + AI Security tier: the OpenAPPA integration behind [Guardrails](/docs/agents/guardrails). Instances with fewer than 30 users get it without this flag.
+- **`ARCHESTRA_ENTERPRISE_LICENSE_AI_SECURITY_ACTIVATED`** - Activates the Platform + AI Security tier: the OpenAPPA integration behind [Guardrails](/docs/agents/guardrails). Instances with up to 30 users get it without this flag.
   - Default: `false`
   - Values: `true`, `false`
 

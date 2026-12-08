@@ -13,7 +13,7 @@ FROM node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde6
 
 RUN apt-get update \
   && apt-get install -y --no-install-recommends apt libapt-pkg6.0 tini libpcre2-8-0 perl-base zlib1g \
-    libpam0g libpam-modules libpam-modules-bin libpam-runtime \
+    libpam0g libpam-modules libpam-modules-bin libpam-runtime libc6 libc-bin \
   # CVE-2026-109518: upgrade the package manager inherited from the base image.
   && for package in apt libapt-pkg6.0; do \
     dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge 2.6.2 || exit 1; \
@@ -36,6 +36,10 @@ RUN apt-get update \
   && dpkg --compare-versions \
     "$(dpkg-query --show --showformat='${Version}' zlib1g)" \
     ge 1:1.2.13.dfsg-1+deb12u1 \
+  # CVE-2026-136270: reject a repository snapshot that predates the glibc fix.
+  && for package in libc6 libc-bin; do \
+    dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge 2.36-9+deb12u15 || exit 1; \
+  done \
   && rm -rf /var/lib/apt/lists/*
 
 # The entrypoint is `node /app/server.mjs`, server.mjs imports nothing outside

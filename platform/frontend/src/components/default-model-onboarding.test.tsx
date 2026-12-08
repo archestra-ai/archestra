@@ -162,25 +162,21 @@ beforeEach(() => {
 });
 
 describe("DefaultModelOnboardingStep", () => {
-  it("shows the card first with the picker dialog closed", () => {
+  it("opens the picker dialog without a click", () => {
     renderStep();
 
-    expect(screen.getByText("Set a default model")).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Choose model" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Skip for now" }),
-    ).toBeInTheDocument();
-    // The picker only opens on demand — it does not appear over the card.
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    // The admin has just added a key to pick a model: the picker is already
+    // open over the card, with nothing to click first.
+    expect(screen.getByRole("dialog")).toHaveTextContent(
+      "Choose a default model",
+    );
+    expect(screen.getByText("model-option-model-1")).toBeInTheDocument();
   });
 
   it("writes the org default from the preselected key and picked model", async () => {
     const user = userEvent.setup();
     const { onDone } = renderStep();
 
-    await user.click(screen.getByRole("button", { name: "Choose model" }));
     // The single available key is preselected, so the model can be picked
     // without choosing a key first.
     await user.click(screen.getByText("model-option-model-1"));
@@ -198,7 +194,6 @@ describe("DefaultModelOnboardingStep", () => {
     mockAvailableKeys = [KEY, ANTHROPIC_KEY];
     renderStep();
 
-    await user.click(screen.getByRole("button", { name: "Choose model" }));
     // key-1 (OpenAI) is preselected and its model is offered.
     expect(screen.getByText("model-option-model-1")).toBeInTheDocument();
 
@@ -220,6 +215,7 @@ describe("DefaultModelOnboardingStep", () => {
     const user = userEvent.setup();
     const { onDone } = renderStep();
 
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
     await user.click(screen.getByRole("button", { name: "Skip for now" }));
 
     expect(mutateAsync).not.toHaveBeenCalled();
@@ -232,7 +228,6 @@ describe("DefaultModelOnboardingStep", () => {
     const user = userEvent.setup();
     const { onDone } = renderStep();
 
-    await user.click(screen.getByRole("button", { name: "Choose model" }));
     await user.click(screen.getByText("model-option-model-1"));
     await user.click(screen.getByRole("button", { name: "Set default" }));
 
@@ -245,16 +240,15 @@ describe("DefaultModelOnboardingStep", () => {
     const user = userEvent.setup();
     const { onDone } = renderStep();
 
-    await user.click(screen.getByRole("button", { name: "Choose model" }));
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
-
     await user.click(screen.getByRole("button", { name: "Cancel" }));
 
     // Dialog closed, still on the onboarding card, onboarding not finished.
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Choose model" }),
-    ).toBeInTheDocument();
+    expect(screen.getByText("Set a default model")).toBeInTheDocument();
     expect(onDone).not.toHaveBeenCalled();
+
+    // The card's button brings the picker back.
+    await user.click(screen.getByRole("button", { name: "Choose model" }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 });

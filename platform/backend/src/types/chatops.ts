@@ -221,6 +221,12 @@ export interface ChatOpsReplyStream {
    * agent chose silence, the run failed, or a follow-up superseded it).
    */
   abandon(options: { keepContent: boolean }): Promise<void>;
+  /**
+   * End the streamed message where it is, so what the run writes next starts
+   * a new message below anything posted into the thread meanwhile (a question
+   * the run is waiting on).
+   */
+  startNewMessage?(): Promise<void>;
 }
 
 export interface AddApprovalRequestFormOptions {
@@ -467,6 +473,15 @@ export interface ChatOpsProvider {
    * @returns The message ID of the sent reply
    */
   sendReply(options: ChatReplyOptions): Promise<string>;
+
+  /**
+   * Show the images a reply links with Markdown image syntax, under the
+   * reply. Optional: providers that render those images inline omit it.
+   */
+  postReplyImages?(options: {
+    originalMessage: IncomingChatMessage;
+    text: string;
+  }): Promise<void>;
 
   /**
    * Upload a file into a channel thread so it renders natively (a playable

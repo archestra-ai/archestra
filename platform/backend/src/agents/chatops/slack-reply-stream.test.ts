@@ -155,6 +155,86 @@ describe("SlackReplyStream", () => {
     },
   );
 
+  test.each([
+    ["only its last step", "You picked QR code."],
+    ["the whole turn", "Let me ask.\n\nYou picked QR code."],
+  ])(
+    "a question splits the reply, and a final reply of %s is not shown twice",
+    async (_label, finalText) => {
+      const { stream, chat, postReply } = createStream();
+      chat.startStream
+        .mockResolvedValueOnce({ ok: true, ts: "STREAM.1" })
+        .mockResolvedValueOnce({ ok: true, ts: "STREAM.2" });
+      stream.push(text("Let me ask."));
+      stream.push({
+        type: "tool-input-available",
+        toolCallId: "ask-1",
+        toolName: "archestra__ask_user",
+        input: { question: "Which format?" },
+      });
+      await flush();
+
+      // The question card is posted below this message.
+      await stream.startNewMessage();
+      expect(chat.stopStream).toHaveBeenCalledWith(
+        expect.objectContaining({
+          ts: "STREAM.1",
+          chunks: [
+            expect.objectContaining({
+              type: "task_update",
+              id: "ask-1",
+              status: "complete",
+            }),
+          ],
+        }),
+      );
+
+      // The answer streams into a new message under the question.
+      stream.push({
+        type: "tool-output-available",
+        toolCallId: "ask-1",
+        output: { action: "accept" },
+      });
+      stream.push(text("You picked QR code."));
+      await flush();
+      expect(chat.startStream).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          chunks: [{ type: "markdown_text", text: "You picked QR code." }],
+        }),
+      );
+
+      await stream.finish({ text: finalText, footer: "🤖 Agent" });
+      expect(postReply).not.toHaveBeenCalled();
+      const last = chat.stopStream.mock.calls.at(-1)?.[0];
+      expect(last.ts).toBe("STREAM.2");
+      expect(last.chunks).toBeUndefined();
+      // The answered question's card is not repeated in the new message.
+      const sent = [
+        ...chat.startStream.mock.calls.slice(1),
+        ...chat.appendStream.mock.calls,
+      ].flatMap((call) => call[0].chunks ?? []);
+      expect(sent).not.toContainEqual(expect.objectContaining({ id: "ask-1" }));
+    },
+  );
+
+  test("a question before anything streamed leaves the reply to post normally", async () => {
+    const { stream, chat, postReply } = createStream();
+    await stream.startNewMessage();
+    expect(chat.stopStream).not.toHaveBeenCalled();
+    await stream.finish({ text: "Done" });
+    expect(postReply).toHaveBeenCalledExactlyOnceWith({ text: "Done" });
+  });
+
+  test("after a split, a final reply that only repeats the earlier text posts nothing new", async () => {
+    const { stream, chat, postReply } = createStream();
+    stream.push(text("All set."));
+    await flush();
+    await stream.startNewMessage();
+    await stream.finish({ text: "All set." });
+    expect(postReply).not.toHaveBeenCalled();
+    expect(chat.startStream).toHaveBeenCalledTimes(1);
+  });
+
   test("repeated input and approval updates cannot append the argument preview again", async () => {
     const { stream, chat } = createStream();
     const input = {

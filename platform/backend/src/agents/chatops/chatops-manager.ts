@@ -23,6 +23,7 @@ import {
   serviceAccountUserId,
 } from "@/auth/service-account-user-id";
 import { type AllowedCacheKey, CacheKey, cacheManager } from "@/cache-manager";
+import type { ChatMcpElicitationBridge } from "@/clients/chat-mcp-elicitation";
 import config from "@/config";
 import logger from "@/logging";
 import {
@@ -1559,6 +1560,7 @@ export class ChatOpsManager {
       }
       contextLines.push(
         `- Thread message ts: ${threadRootTs} (the first message of the thread)`,
+        `- Images: to show an image, put it in your reply as Markdown image syntax with a public https URL, for example ![Barcode](https://example.com/barcode.png). Slack shows it below your reply.`,
       );
       if (message.workspaceId) {
         contextLines.push(`- Workspace ID: ${message.workspaceId}`);
@@ -2832,6 +2834,18 @@ export class ChatOpsManager {
         userId,
         abortSignal,
         notifyContextCompaction: sendReply,
+        // The sender answers the agent's choice questions with buttons in
+        // their thread; the streamed reply so far ends above the question.
+        questionElicitation:
+          sendReply && provider instanceof SlackProvider
+            ? provider.createQuestionElicitation({
+                message,
+                abortSignal,
+                beforeQuestion: async () => {
+                  await replyStream.current?.startNewMessage?.();
+                },
+              })
+            : undefined,
         onUiMessageChunk: async (chunk: UIMessageChunk) => {
           if (chunk.type === "tool-input-available") {
             recordToolCall(chunk.toolName);
@@ -3745,6 +3759,15 @@ export class ChatOpsManager {
           conversationReference: message.metadata?.conversationReference,
         },
       });
+      // Best-effort: the reply already links every image it shows.
+      await provider
+        .postReplyImages?.({ originalMessage: message, text: agentResponse })
+        ?.catch((error) => {
+          logger.warn(
+            { error: errorMessage(error), messageId: message.messageId },
+            "[ChatOps] Failed to show a reply's images",
+          );
+        });
     } else if (
       sendReply &&
       !agentResponse &&
@@ -3946,6 +3969,8 @@ export class ChatOpsManager {
     notifyContextCompaction?: boolean;
     /** Sees every chunk of the run as it is produced (reply streaming). */
     onUiMessageChunk?: (chunk: UIMessageChunk) => Promise<void>;
+    /** Shows the agent's ask_user questions in the thread (Slack). */
+    questionElicitation?: Pick<ChatMcpElicitationBridge, "elicit">;
   }): Promise<{
     result: A2AProtocolSendMessageResponse;
     responseAgent: { id: string; name: string };
@@ -3963,6 +3988,7 @@ export class ChatOpsManager {
       abortSignal,
       notifyContextCompaction,
       onUiMessageChunk,
+      questionElicitation,
     } = params;
 
     // Use thread ID (or channel ID for non-threaded messages) as session ID
@@ -4028,6 +4054,7 @@ export class ChatOpsManager {
       systemParams,
       abortSignal,
       onUiMessageChunk,
+      questionElicitation,
       // Tell the user their conversation was summarized — otherwise the model
       // suddenly "forgetting" details reads as a bug.
       onContextCompacted: notifyContextCompaction

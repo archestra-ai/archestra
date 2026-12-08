@@ -169,6 +169,65 @@ describe("chat tool execution", () => {
     expect(text).not.toContain("Do not ask this as a plain-text");
   });
 
+  test("ask_user in a messaging thread asks with its question buttons", async () => {
+    const elicit = vi.fn(async () => ({
+      status: "answered" as const,
+      result: {
+        action: "accept" as const,
+        content: { choice: "Code 128" },
+      },
+    }));
+
+    const result = await executeArchestraTool(
+      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}ask_user`,
+      {
+        question: "Which barcode format?",
+        header: "Format",
+        options: [{ label: "Code 128" }, { label: "QR code" }],
+      },
+      { ...mockContext, questionElicitation: { elicit } },
+    );
+
+    expect(elicit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: "Which barcode format?",
+        header: "Format",
+        requestedSchema: expect.objectContaining({
+          properties: expect.objectContaining({
+            choice: expect.objectContaining({
+              enum: ["Code 128", "QR code"],
+            }),
+          }),
+        }),
+      }),
+    );
+    expect(result.isError).toBe(false);
+    expect(result.structuredContent).toEqual({
+      action: "accept",
+      selected: ["Code 128"],
+    });
+  });
+
+  test("ask_user keeps a remedy question out of a messaging thread's buttons", async () => {
+    const elicit = vi.fn();
+
+    const result = await executeArchestraTool(
+      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}ask_user`,
+      {
+        question: "Narrow this session so the send can go ahead?",
+        options: [{ label: "Narrow it" }, { label: "Keep it blocked" }],
+        remedy_offer_ids: ["offer-1"],
+      },
+      { ...mockContext, questionElicitation: { elicit } },
+    );
+
+    expect(elicit).not.toHaveBeenCalled();
+    expect(result.isError).toBe(true);
+    expect((result.content[0] as any).text).toContain(
+      "Ask the question in your reply instead",
+    );
+  });
+
   test("ask_user permits native fallback only when allowed and all choices fit", async () => {
     mockContext = {
       ...mockContext,
@@ -1135,6 +1194,35 @@ describe("chat tool execution", () => {
       closure: "unavailable",
     });
     expect(await consumeHitlRuling({ session, offerId })).not.toBe("deny");
+  });
+
+  test("a staged HITL review never goes to a messaging thread's question buttons", async () => {
+    const offerId = "offer-slack-thread";
+    const session = reviewSession({
+      sessionId: scopedSessionId(`user:${mockContext.userId}`, sessionId),
+    });
+    await stageHitlReview({
+      session,
+      review: { offerId, text: "Review this exact call." },
+    });
+    const elicit = vi.fn();
+
+    const result = await executeArchestraTool(
+      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}ask_user`,
+      {
+        question: "May I ask you to approve this?",
+        options: [{ label: "Yes" }, { label: "No" }],
+        remedy_offer_ids: [offerId],
+        trajectory: trajectory(),
+      },
+      { ...mockContext, questionElicitation: { elicit } },
+    );
+
+    expect(elicit).not.toHaveBeenCalled();
+    expect(result.isError).toBe(true);
+    expect((result.content[0] as any).text).toContain(
+      "cannot show the HITL review",
+    );
   });
 
   test("a staged HITL decline is not a human denial and is not asked again", async () => {

@@ -566,6 +566,11 @@ export const msTeamsWebhookRoutes: FastifyPluginAsyncZod = async (fastify) => {
                                 value: "Show this help message",
                               },
                               {
+                                title: "list",
+                                value:
+                                  "List the agents you can send a message to",
+                              },
+                              {
                                 title: "/sign-out",
                                 value:
                                   "Stop letting me read the files you share in group chats",

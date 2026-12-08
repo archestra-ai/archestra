@@ -216,6 +216,12 @@ export async function buildAgentSystemPrompt(params: {
    * answer it there, so their prompt never steers the model toward it.
    */
   canAskUser?: boolean;
+  /**
+   * Whether this run can show an ordinary choice question, without the chat
+   * stream that guardrail reviews need (a Slack thread shows buttons). Adds
+   * only the choice instruction; remedy instructions follow `canAskUser`.
+   */
+  canAskChoiceQuestions?: boolean;
   /** This run is a fork of the agent, which may not fork or delegate to itself. */
   isFork?: boolean;
   /** Encrypted chat: runtime launches and delegations are disabled, so omit starter/router instructions. */
@@ -234,6 +240,7 @@ export async function buildAgentSystemPrompt(params: {
     openedApp,
     projectFileNames,
     canAskUser = false,
+    canAskChoiceQuestions = false,
     isFork = false,
     suppressContentLogging = false,
   } = params;
@@ -301,12 +308,13 @@ export async function buildAgentSystemPrompt(params: {
 
   // Choices go through ask_user only where someone can answer it, and only
   // when the tool is in the set the model sees.
-  const askUserAvailable =
-    canAskUser &&
+  const askUserListed =
     archestraMcpBranding.getToolName(TOOL_ASK_USER_SHORT_NAME) in mcpTools;
-  const toolDenialInstruction = askUserAvailable
-    ? `${TOOL_DENIAL_INSTRUCTION} ${buildAskUserChoiceInstruction()}`
-    : TOOL_DENIAL_INSTRUCTION;
+  const askUserAvailable = canAskUser && askUserListed;
+  const toolDenialInstruction =
+    askUserAvailable || (canAskChoiceQuestions && askUserListed)
+      ? `${TOOL_DENIAL_INSTRUCTION} ${buildAskUserChoiceInstruction()}`
+      : TOOL_DENIAL_INSTRUCTION;
 
   // Only while OpenAPPA is enforcing: with it off there are no rulings to act
   // on and the instruction would describe tools the session cannot see.

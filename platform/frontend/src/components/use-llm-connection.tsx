@@ -88,13 +88,12 @@ export function useLlmConnection({
 
   const { data: virtualKeys } = useAllVirtualApiKeys({
     keyType: auth === "passthrough" ? "passthrough" : "standard",
-    limit: 100,
-    offset: 0,
+    everyPage: true,
     enabled: auth === "standard" || auth === "passthrough",
     toastOnError: false,
   });
   const { data: llmOauthClients } = useOauthClients({
-    limit: 100,
+    everyPage: true,
     capability: LLM_PROXY_OAUTH_SCOPE,
     enabled: auth === "oauth",
     toastOnError: false,

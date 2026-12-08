@@ -98,6 +98,12 @@ export interface ArchestraContext {
    */
   elicitation?: Pick<ChatMcpElicitationBridge, "elicit">;
   /**
+   * Shows an ordinary ask_user question where no chat form exists, such as
+   * buttons in a Slack thread. Never used for guardrail reviews, which keep
+   * their own approval flow there.
+   */
+  questionElicitation?: Pick<ChatMcpElicitationBridge, "elicit">;
+  /**
    * The client shows a form's message as one paragraph and cannot be handed
    * assistant text (Cursor). A guardrail review then asks with a short form
    * that offers Inspect, and returns the complete review as the asking

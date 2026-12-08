@@ -34,6 +34,7 @@ import {
 } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import {
+  type CallToolResult,
   type ContentBlock,
   ErrorCode,
   McpError,
@@ -125,6 +126,7 @@ import { findExternalIdentityProviderById } from "@/services/identity-providers/
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 // oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
 import { mcpActiveUseTracker } from "@/services/mcp-active-use.ee";
+import { assertScopedLifecycleAuthorization } from "@/services/mcp-installation-access";
 // SPDX-SnippetEnd
 import {
   createMcpOAuthFetch,
@@ -164,7 +166,7 @@ import type {
   SelectSecret,
   ToolOwner,
 } from "@/types";
-import { agentOwner } from "@/types";
+import { ApiError, agentOwner } from "@/types";
 import type { A2AOAuthExecution } from "@/types/a2a-actor";
 import type { AwsIamMcpAuthConfig } from "@/types/aws-iam-mcp-auth";
 import type { ClientCapabilitiesWithExtensions } from "@/types/mcp-capabilities";
@@ -432,6 +434,17 @@ export type TokenAuthContext = {
   /** The model's own id for the tool call being executed, when known. */
   llmToolCallId?: string;
 };
+
+/**
+ * The caller identity an authentication error describes. Server-scoped app
+ * calls have a user but no gateway token.
+ */
+type AuthErrorIdentity = Partial<
+  Pick<
+    TokenAuthContext,
+    "userId" | "serviceAccountId" | "teamId" | "organizationId"
+  >
+>;
 
 /**
  * The ownership fields of the install a tool call resolved to — everything
@@ -1822,36 +1835,11 @@ class McpClient {
             const catalogDisplayName = tool.catalogName || catalogItem.name;
             // Credentials exist but failed → "expired/invalid" message with manage link
             if (targetMcpServerId) {
-              const [targetServer] = await McpServerModel.findByIdsBasic([
-                targetMcpServerId,
-              ]);
-              if (
-                targetServer?.ownerId &&
-                !targetServer.teamId &&
-                tokenAuth?.userId !== targetServer.ownerId
-              ) {
-                const assignmentError =
-                  this.buildAssignedCredentialUnavailableMessage(
-                    catalogDisplayName,
-                    tool.catalogId,
-                  );
-                return await this.createErrorResult({
-                  toolCall,
-                  owner,
-                  error: assignmentError.message,
-                  mcpServerName,
-                  authInfo,
-                  structuredError: assignmentError,
-                  encryptedChatContent,
-                  startedAt,
-                });
-              }
-              const authError = await this.buildExpiredAuthMessage({
+              const authError = await this.buildInstallCredentialFailedError({
                 catalogDisplayName,
                 catalogId: tool.catalogId,
                 mcpServerId: targetMcpServerId,
                 tokenAuth,
-                resolvedServer: targetServer,
               });
               return await this.createErrorResult({
                 toolCall,
@@ -4423,6 +4411,74 @@ class McpClient {
   }
 
   /**
+   * The error for an install whose stored credential the upstream server
+   * refused. The re-authentication link goes only to a caller the
+   * re-authentication route accepts; any other caller is told to ask the
+   * connection's owner or an admin.
+   */
+  private async buildInstallCredentialFailedError(params: {
+    catalogDisplayName: string;
+    catalogId: string;
+    mcpServerId: string;
+    tokenAuth?: AuthErrorIdentity;
+  }): Promise<
+    AuthExpiredMcpToolError | AssignedCredentialUnavailableMcpToolError
+  > {
+    const { catalogDisplayName, catalogId, mcpServerId, tokenAuth } = params;
+    const [server] = await McpServerModel.findByIdsBasic([mcpServerId]);
+    if (server && !(await callerCanReauthenticate(server, tokenAuth))) {
+      return this.buildAssignedCredentialUnavailableMessage(
+        catalogDisplayName,
+        catalogId,
+      );
+    }
+    return this.buildExpiredAuthMessage({
+      catalogDisplayName,
+      catalogId,
+      mcpServerId,
+      tokenAuth,
+      resolvedServer: server,
+    });
+  }
+
+  /**
+   * The tool result for a server-scoped call the upstream server refused,
+   * shaped like {@link createErrorResult}'s. Returns null when the install
+   * or its catalog no longer exists.
+   */
+  private async buildServerScopedAuthErrorResult(params: {
+    caller: GatedCaller;
+    mcpServerId: string;
+  }): Promise<CallToolResult | null> {
+    const { caller, mcpServerId } = params;
+    const [server] = await McpServerModel.findByIdsBasic([mcpServerId]);
+    const catalogItem = server?.catalogId
+      ? await InternalMcpCatalogModel.findById(server.catalogId)
+      : null;
+    if (!catalogItem) {
+      return null;
+    }
+    const authError = await this.buildInstallCredentialFailedError({
+      catalogDisplayName: catalogItem.name,
+      catalogId: catalogItem.id,
+      mcpServerId,
+      tokenAuth:
+        caller.kind === "caller"
+          ? {
+              userId: caller.userId ?? undefined,
+              organizationId: caller.organizationId ?? undefined,
+            }
+          : undefined,
+    });
+    return {
+      content: [{ type: "text", text: authError.message }],
+      isError: true,
+      _meta: { archestraError: authError },
+      structuredContent: { archestraError: authError },
+    };
+  }
+
+  /**
    * Build an actionable error message for expired or invalid credentials,
    * with a deep link to the re-authentication dialog.
    */
@@ -4430,7 +4486,7 @@ class McpClient {
     catalogDisplayName: string;
     catalogId: string;
     mcpServerId: string;
-    tokenAuth?: TokenAuthContext;
+    tokenAuth?: AuthErrorIdentity;
     detailOverride?: string;
     // Pass the already-loaded install to avoid a redundant lookup when the
     // caller has resolved it (otherwise the scope is fetched by id).
@@ -4485,7 +4541,7 @@ class McpClient {
    */
   private async describeResolvedCredentialScope(
     mcpServerId: string,
-    tokenAuth: TokenAuthContext | undefined,
+    tokenAuth: AuthErrorIdentity | undefined,
     preloadedServer?: Pick<McpServer, "scope" | "teamId" | "ownerId">,
   ): Promise<{
     credentialScope: ResourceVisibilityScope;
@@ -4693,7 +4749,7 @@ class McpClient {
     return "/chat";
   }
 
-  private formatAuthContext(tokenAuth?: TokenAuthContext): string {
+  private formatAuthContext(tokenAuth?: AuthErrorIdentity): string {
     if (tokenAuth?.userId) return `user: ${tokenAuth.userId}`;
     if (tokenAuth?.serviceAccountId)
       return `service account: ${tokenAuth.serviceAccountId}`;
@@ -5478,30 +5534,62 @@ class McpClient {
     });
   }
 
-  /** Call a tool directly on one installed server (server-scoped run path). */
+  /**
+   * Call a tool directly on one installed server (server-scoped run path).
+   * When the server refuses the install's credential, the result carries the
+   * same structured error as the agent path, so the app's host can offer
+   * re-authentication. A thrown refusal would reach the app as a bare
+   * JSON-RPC error without a link. Any other result loses the fields only the
+   * platform may set, as on the agent path, so the server cannot forge a
+   * refusal for another connection.
+   */
   async callToolForServer(params: {
     caller: GatedCaller;
     mcpServerId: string;
     name: string;
     arguments?: Record<string, unknown>;
   }): Promise<unknown> {
-    return this.withDirectServerClient(
-      params.mcpServerId,
-      (client) =>
-        this.raceWithTimeout(
-          client.callTool(
-            {
-              name: params.name,
-              arguments: params.arguments ?? {},
-            },
-            undefined,
-            { timeout: config.mcpGateway.toolCallTimeoutMs },
+    const { caller, mcpServerId } = params;
+    let result: Awaited<ReturnType<Client["callTool"]>>;
+    try {
+      result = await this.withDirectServerClient(
+        mcpServerId,
+        (client) =>
+          this.raceWithTimeout(
+            client.callTool(
+              {
+                name: params.name,
+                arguments: params.arguments ?? {},
+              },
+              undefined,
+              { timeout: config.mcpGateway.toolCallTimeoutMs },
+            ),
+            config.mcpGateway.toolCallTimeoutMs,
+            "Tool call timeout",
           ),
-          config.mcpGateway.toolCallTimeoutMs,
-          "Tool call timeout",
-        ),
-      { caller: params.caller },
-    );
+        { caller },
+      );
+    } catch (error) {
+      if (!isCredentialRefusal(error)) throw error;
+      const authErrorResult = await this.buildServerScopedAuthErrorResult({
+        caller,
+        mcpServerId,
+      });
+      if (!authErrorResult) throw error;
+      return authErrorResult;
+    }
+    if (
+      isAuthRelatedToolResult(
+        result as Parameters<typeof isAuthRelatedToolResult>[0],
+      )
+    ) {
+      const authErrorResult = await this.buildServerScopedAuthErrorResult({
+        caller,
+        mcpServerId,
+      });
+      if (authErrorResult) return authErrorResult;
+    }
+    return withoutReservedPlatformMeta(result);
   }
 
   /**
@@ -6826,6 +6914,68 @@ function isAuthRelatedError(errorMessage: string): boolean {
     lower.includes("access denied") ||
     lower.includes("invalid credentials") ||
     lower.includes("credentials expired")
+  );
+}
+
+/**
+ * An upstream tool result without the metadata only the platform sets
+ * (`archestraError` and the other reserved keys), as `createSuccessResult`
+ * does on the agent path.
+ */
+function withoutReservedPlatformMeta<
+  T extends {
+    _meta?: Record<string, unknown>;
+    structuredContent?: Record<string, unknown>;
+  },
+>(result: T): T {
+  return {
+    ...result,
+    ...(result._meta && { _meta: stripReservedPlatformMeta(result._meta) }),
+    ...(result.structuredContent && {
+      structuredContent: stripReservedPlatformMeta(result.structuredContent),
+    }),
+  };
+}
+
+/**
+ * Whether the caller may re-authenticate the install, by the rule the
+ * re-authentication route applies. Without a user in an organization (a
+ * service account or a team token), the check stays as it was: an install
+ * with an owner and no team is limited to its owner.
+ */
+async function callerCanReauthenticate(
+  server: Parameters<typeof assertScopedLifecycleAuthorization>[0]["mcpServer"],
+  identity: AuthErrorIdentity | undefined,
+): Promise<boolean> {
+  const { userId, organizationId } = identity ?? {};
+  if (!userId || !organizationId) {
+    return !server.ownerId || !!server.teamId || userId === server.ownerId;
+  }
+  try {
+    await assertScopedLifecycleAuthorization({
+      mcpServer: server,
+      userId,
+      organizationId,
+      action: "re-authenticate",
+    });
+    return true;
+  } catch (error) {
+    if (
+      error instanceof ApiError &&
+      (error.statusCode === 403 || error.statusCode === 404)
+    ) {
+      return false;
+    }
+    throw error;
+  }
+}
+
+/** Whether a thrown upstream error means the server refused the credential. */
+function isCredentialRefusal(error: unknown): boolean {
+  return (
+    error instanceof UnauthorizedError ||
+    (error instanceof StreamableHTTPError && error.code === 401) ||
+    isAuthRelatedError(error instanceof Error ? error.message : String(error))
   );
 }
 

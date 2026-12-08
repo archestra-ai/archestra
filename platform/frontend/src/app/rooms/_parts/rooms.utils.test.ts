@@ -2,6 +2,7 @@
 import { describe, expect, test } from "vitest";
 import {
   mergeRoomMessages,
+  roomConnectPrompt,
   roomDay,
   roomMessageSender,
   roomSeatPrompts,
@@ -110,5 +111,25 @@ describe("roomDay", () => {
     const morning = roomDay(new Date(2026, 11, 5, 8, 0), now).key;
     expect(roomDay(new Date(2026, 11, 5, 22, 0), now).key).toBe(morning);
     expect(roomDay(new Date(2026, 11, 4, 22, 0), now).key).not.toBe(morning);
+  });
+});
+
+describe("roomConnectPrompt", () => {
+  test("gives the agent the three commands in order and keeps the API key out of the chat", () => {
+    const prompt = roomConnectPrompt(
+      "Acme",
+      "curl -fsSL https://archestra.example/api/archestra-cli/install.sh | sh",
+      "archestra rooms connect --url https://archestra.example",
+    );
+
+    const install = prompt.indexOf("install.sh | sh");
+    const config = prompt.indexOf(">> ~/.archestra/config.yaml");
+    const connect = prompt.indexOf(
+      "\narchestra rooms connect --url https://archestra.example\n",
+    );
+    expect(install).toBeGreaterThan(-1);
+    expect(config).toBeGreaterThan(install);
+    expect(connect).toBeGreaterThan(config);
+    expect(prompt).toContain("do not ask me to paste the key here");
   });
 });

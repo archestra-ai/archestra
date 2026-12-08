@@ -130,6 +130,8 @@ export interface ChatToolContext {
   agentRuntimeTier?: string;
   abortSignal?: AbortSignal;
   elicitation?: ChatMcpElicitationBridge;
+  /** Shows ordinary ask_user questions in a messaging thread (Slack). */
+  questionElicitation?: Pick<ChatMcpElicitationBridge, "elicit">;
   /** User identity for OTEL span attributes */
   user?: { id: string; email?: string; name?: string };
   /** The agent's teams (with labels) for OTEL span attributes */
@@ -311,6 +313,7 @@ export function buildMcpGatewayTool(params: {
                 agentRuntimeTier: ctx.agentRuntimeTier,
                 abortSignal: ctx.abortSignal,
                 elicitation: ctx.elicitation,
+                questionElicitation: ctx.questionElicitation,
                 upstreamElicitation: ctx.elicitation,
                 // EncryptedChat: never detach into a durable task — task rows
                 // persist tool results in plaintext. Forcing inline execution

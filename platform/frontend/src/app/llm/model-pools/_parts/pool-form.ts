@@ -78,6 +78,18 @@ export function isValidWeight(value: number): boolean {
   return Number.isInteger(value) && value >= 1 && value <= MAX_WEIGHT;
 }
 
+/**
+ * A new pool opens with one blank member, so its first step is in view.
+ * Choosing the key fills in the model.
+ */
+const FIRST_MEMBER: PoolFormMember = {
+  providerApiKeyId: "",
+  modelId: "",
+  priority: 1,
+  weight: 1,
+  enabled: true,
+};
+
 export function toFormValues(pool: ModelPool | null): PoolFormValues {
   const members = [...(pool?.members ?? [])].sort(
     (a, b) => a.priority - b.priority,
@@ -90,14 +102,16 @@ export function toFormValues(pool: ModelPool | null): PoolFormValues {
     streamTimeoutSeconds: String(pool?.streamTimeoutSeconds ?? ""),
     timeoutSeconds: String(pool?.timeoutSeconds ?? ""),
     cooldownSeconds: String(pool?.cooldownSeconds ?? ""),
-    members: members.map((member, index) => ({
-      providerApiKeyId: member.providerApiKeyId,
-      modelId: member.modelId,
-      priority: priorities[index] ?? 1,
-      weight: member.weight,
-      enabled: member.enabled,
-      retrySettings: member.retrySettings ?? null,
-    })),
+    members: pool
+      ? members.map((member, index) => ({
+          providerApiKeyId: member.providerApiKeyId,
+          modelId: member.modelId,
+          priority: priorities[index] ?? 1,
+          weight: member.weight,
+          enabled: member.enabled,
+          retrySettings: member.retrySettings ?? null,
+        }))
+      : [{ ...FIRST_MEMBER }],
   };
 }
 

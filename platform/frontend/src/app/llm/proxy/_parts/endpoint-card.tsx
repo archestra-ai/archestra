@@ -4,7 +4,7 @@ import {
   isModelRouterSupportedProvider,
   LLM_PROXY_OAUTH_SCOPE,
 } from "@archestra/shared";
-import { KeyRound, Plus, ShieldCheck, Waypoints } from "lucide-react";
+import { Plus, ShieldCheck, Waypoints } from "lucide-react";
 import {
   type ReactNode,
   useCallback,
@@ -17,7 +17,10 @@ import {
   getProxyEndpointProviders,
   type ProxyEndpointProvider,
 } from "@/app/connection/connection-flow.utils";
-import { OauthTokenRequest } from "@/components/connect-rail";
+import {
+  credentialSelectItems,
+  OauthTokenRequest,
+} from "@/components/connect-rail";
 import {
   type CreatedVirtualKey,
   SHOW_KEY_PARAM,
@@ -31,10 +34,7 @@ import { SearchableSelect } from "@/components/ui/searchable-select";
 import {
   Select,
   SelectContent,
-  SelectGroup,
   SelectItem,
-  SelectLabel,
-  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -449,16 +449,13 @@ function CredentialField({
     : auth === "standard" && connection.canCreateKey;
   const allowNone = auth === "passthrough" && connection.allowsUnauthenticated;
   const { options, picked, createdWithoutEndpointAccess } = connection;
-  const groups: Array<{ heading: string; items: typeof options }> = [];
-  for (const option of options) {
-    const last = groups.at(-1);
-    if (last && last.heading === option.group) last.items.push(option);
-    else groups.push({ heading: option.group, items: [option] });
-  }
 
   return (
     <Field id={id} label={label}>
-      <Select
+      <SearchableSelect
+        id={id}
+        ariaLabel={label}
+        className="w-full"
         value={
           picked?.id ??
           createdWithoutEndpointAccess?.id ??
@@ -473,69 +470,49 @@ function CredentialField({
           }
           connection.pickKey(value === NONE_VALUE ? null : value);
         }}
-      >
-        <SelectTrigger
-          id={id}
-          className="w-full justify-start [&>svg:last-child]:ml-auto"
-        >
-          <KeyRound />
-          <SelectValue
-            className="min-w-0"
-            placeholder={
-              options.length === 0 ? `No ${label.toLowerCase()} yet` : label
-            }
-          >
-            {createdWithoutEndpointAccess ? (
-              <>
-                <span className="truncate">
-                  {createdWithoutEndpointAccess.name}
-                </span>
-                <span className="shrink-0 text-xs text-muted-foreground">
-                  No access yet
-                </span>
-              </>
-            ) : undefined}
-          </SelectValue>
-        </SelectTrigger>
-        <SelectContent>
-          {allowNone && (
-            <SelectItem value={NONE_VALUE}>No passthrough key</SelectItem>
-          )}
-          {createdWithoutEndpointAccess && (
-            <SelectItem
-              value={createdWithoutEndpointAccess.id}
-              description="No access yet"
-              disabled
-            >
-              {createdWithoutEndpointAccess.name}
-            </SelectItem>
-          )}
-          {groups.map((group) => (
-            <SelectGroup key={group.heading}>
-              {groups.length > 1 && <SelectLabel>{group.heading}</SelectLabel>}
-              {group.items.map((option) => (
-                <SelectItem
-                  key={option.id}
-                  value={option.id}
-                  description={option.description}
-                >
-                  {option.label}
-                </SelectItem>
-              ))}
-            </SelectGroup>
-          ))}
-          {canCreate && (
-            <>
-              {(options.length > 0 ||
-                allowNone ||
-                createdWithoutEndpointAccess) && <SelectSeparator />}
-              <SelectItem value={CREATE_VALUE} icon={<Plus />}>
-                Create new {label.toLowerCase()}
-              </SelectItem>
-            </>
-          )}
-        </SelectContent>
-      </Select>
+        placeholder={
+          options.length === 0 ? `No ${label.toLowerCase()} yet` : label
+        }
+        searchPlaceholder={`Search ${label.toLowerCase()}s`}
+        emptyMessage={`No matching ${label.toLowerCase()}s.`}
+        pinnedItems={[
+          ...(allowNone
+            ? [{ value: NONE_VALUE, label: "No passthrough key" }]
+            : []),
+          ...(createdWithoutEndpointAccess
+            ? [
+                {
+                  value: createdWithoutEndpointAccess.id,
+                  label: createdWithoutEndpointAccess.name,
+                  description: "No access yet",
+                  disabled: true,
+                  selectedContent: (
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span className="truncate">
+                        {createdWithoutEndpointAccess.name}
+                      </span>
+                      <span className="shrink-0 text-xs text-muted-foreground">
+                        No access yet
+                      </span>
+                    </span>
+                  ),
+                },
+              ]
+            : []),
+        ]}
+        items={credentialSelectItems(options)}
+        footerItems={
+          canCreate
+            ? [
+                {
+                  value: CREATE_VALUE,
+                  label: `Create new ${label.toLowerCase()}`,
+                  icon: <Plus />,
+                },
+              ]
+            : undefined
+        }
+      />
     </Field>
   );
 }

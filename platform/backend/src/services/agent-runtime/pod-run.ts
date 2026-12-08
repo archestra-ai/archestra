@@ -238,36 +238,42 @@ async function startAgentRunSession(params: {
       ? priorRun.runtimeLimits?.workspaceGiB
       : resolveRunWorkspaceGiB(chosen.tier, tiers),
   });
-  const { spec, virtualApiKeyId, gatewayTokenId, boundLlm, llmUsage } =
-    await buildAgentRunLaunchSpec({
-      runtime: params.runtime,
-      limits,
-      tiers,
-      taskId: params.taskId,
-      runId,
-      agentId: params.agentId,
-      actor: params.actor,
-      organizationId: params.organizationId,
-      runtimeScope,
-      effectiveNetworkPolicy,
-      appName: organization?.appName ?? DEFAULT_APP_NAME,
-      task,
-      runMode: params.runMode,
-      inputFiles,
-      ephemeralCredentials: params.ephemeralCredentials,
-      ...(workspace
-        ? {
+  const {
+    spec,
+    virtualApiKeyId,
+    gatewayTokenId,
+    boundLlm,
+    llmUsage,
+    unavailableCredentials,
+  } = await buildAgentRunLaunchSpec({
+    runtime: params.runtime,
+    limits,
+    tiers,
+    taskId: params.taskId,
+    runId,
+    agentId: params.agentId,
+    actor: params.actor,
+    organizationId: params.organizationId,
+    runtimeScope,
+    effectiveNetworkPolicy,
+    appName: organization?.appName ?? DEFAULT_APP_NAME,
+    task,
+    runMode: params.runMode,
+    inputFiles,
+    ephemeralCredentials: params.ephemeralCredentials,
+    ...(workspace
+      ? {
+          workspaceId: workspace.id,
+          runtimeSession: runtimeOpenAppaSession({
+            organizationId: params.organizationId,
             workspaceId: workspace.id,
-            runtimeSession: runtimeOpenAppaSession({
-              organizationId: params.organizationId,
-              workspaceId: workspace.id,
-              workloadName: workspace.workloadName,
-              actorKind: workspace.actorKind,
-              actorId: workspace.actorId,
-            }),
-          }
-        : {}),
-    });
+            workloadName: workspace.workloadName,
+            actorKind: workspace.actorKind,
+            actorId: workspace.actorId,
+          }),
+        }
+      : {}),
+  });
 
   if (workspace) {
     spec.frozenName = workspace.workloadName;
@@ -315,6 +321,8 @@ async function startAgentRunSession(params: {
     virtualApiKeyId,
     gatewayTokenId,
     completionTarget: params.completionTarget,
+    unavailableCredentials:
+      unavailableCredentials.length > 0 ? unavailableCredentials : null,
     replacePriorAttempt: params.replacePriorAttempt,
   });
 

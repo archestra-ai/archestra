@@ -171,7 +171,6 @@ const DEFAULT_FORM_STATE: LimitFormState = {
   reason: "",
 };
 
-const LIMITS_ENTITY_SELECTOR_PAGE_SIZE = 100;
 const MAX_VISIBLE_MODEL_BADGES = 3;
 
 const ENTITY_TYPE_ITEMS: Array<{
@@ -345,7 +344,7 @@ export default function LimitsPage() {
   );
   const userUsageSummary = userUsage?.summary;
   const { data: virtualKeysData } = useAllVirtualApiKeys({
-    limit: LIMITS_ENTITY_SELECTOR_PAGE_SIZE,
+    everyPage: true,
     enabled: access.globalRead,
   });
   const virtualKeys = useMemo(
@@ -353,7 +352,7 @@ export default function LimitsPage() {
     [virtualKeysData?.data],
   );
   const { data: oauthClientsData } = useOauthClients({
-    limit: LIMITS_ENTITY_SELECTOR_PAGE_SIZE,
+    everyPage: true,
     capability: "llm:proxy",
     enabled: access.globalRead,
   });

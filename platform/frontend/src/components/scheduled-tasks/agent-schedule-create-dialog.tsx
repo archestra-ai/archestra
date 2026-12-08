@@ -11,7 +11,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { useCreateProject, useProjects } from "@/lib/projects/projects.query";
+import {
+  useAllProjects,
+  useCreateProject,
+} from "@/lib/projects/projects.query";
 import type { ScheduleTrigger } from "@/lib/schedule-trigger.query";
 
 const AUTO_PROJECT = "__create_project__";
@@ -31,7 +34,7 @@ export function AgentScheduleCreateDialog({
 }) {
   const [projectId, setProjectId] = useState(AUTO_PROJECT);
   const [createdProjectId, setCreatedProjectId] = useState<string | null>(null);
-  const projects = useProjects({ enabled: open, limit: 100 });
+  const projects = useAllProjects({ enabled: open });
   const createProject = useCreateProject();
   const projectName = `${agentName} schedules`;
   const resolveProjectId = async () => {
@@ -90,7 +93,7 @@ export function AgentScheduleCreateDialog({
                 <SelectItem value={AUTO_PROJECT}>
                   Create automatically
                 </SelectItem>
-                {(projects.data?.data ?? []).map((project) => (
+                {(projects.data ?? []).map((project) => (
                   <SelectItem key={project.id} value={project.id}>
                     {project.name}
                   </SelectItem>

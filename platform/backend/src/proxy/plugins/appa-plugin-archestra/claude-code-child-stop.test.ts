@@ -423,7 +423,10 @@ describe("a Claude Code foreground subagent under a deferred return", () => {
     callId: string,
     name: string,
   ) => {
-    const context = run.request({ agentId: "a1", messages: [run.opening()] });
+    const context = run.request({
+      agentId: run.agentId,
+      messages: [run.opening()],
+    });
     await run.plugin.onSessionInit(context);
     await run.plugin.onToolResults({ ...context, toolResults: [] });
     const outcome = await run.plugin.onToolCalls(
@@ -436,16 +439,21 @@ describe("a Claude Code foreground subagent under a deferred return", () => {
     );
   };
 
-  /** The subagent reads the payroll and stops with `answer`. */
+  /** The subagent reads the payroll and stops with `reply`. */
   const readAndAnswer = async (
     run: Awaited<ReturnType<typeof deferredChild>>,
+    reply = answer,
   ) => {
-    const round = toolRound("toolu-read-2", "ReadSalaries", "3 above band");
+    const read = `toolu-read-2-${run.agentId}`;
+    const round = toolRound(read, "ReadSalaries", "3 above band");
     return exchange(
       run.plugin,
-      run.request({ agentId: "a1", messages: [run.opening(), ...round] }),
-      answer,
-      [toolResult("toolu-read-2", "ReadSalaries", "3 above band")],
+      run.request({
+        agentId: run.agentId,
+        messages: [run.opening(), ...round],
+      }),
+      reply,
+      [toolResult(read, "ReadSalaries", "3 above band")],
     );
   };
 
@@ -492,16 +500,19 @@ describe("a Claude Code foreground subagent under a deferred return", () => {
   const consentAndRead = async (
     run: Awaited<ReturnType<typeof deferredChild>>,
   ) => {
-    expect(await childCall(run, "toolu-read-1", "ReadSalaries")).toBe(false);
-    const offers = await run.offersFor("toolu-read-1");
+    const blocked = `toolu-read-1-${run.agentId}`;
+    expect(await childCall(run, blocked, "ReadSalaries")).toBe(false);
+    const offers = await run.offersFor(blocked);
     expect(offers).toHaveLength(1);
     const consented = await run.remedy(
-      "toolu-consent",
+      `toolu-consent-${run.agentId}`,
       { offer_id: offers[0].offer_id },
-      "a1",
+      run.agentId,
     );
     expect(consented.result.isError).toBeFalsy();
-    expect(await childCall(run, "toolu-read-2", "ReadSalaries")).toBe(true);
+    expect(
+      await childCall(run, `toolu-read-2-${run.agentId}`, "ReadSalaries"),
+    ).toBe(true);
   };
 
   /** The references the runtime's notice quotes to take or drop the answer. */
@@ -670,6 +681,156 @@ describe("a Claude Code foreground subagent under a deferred return", () => {
         decision: "replace",
         responseText: run.childReturn(reply),
       });
+    },
+  );
+
+  /** A root that proposes two foreground Agent calls in one message. */
+  const twoSpawns = async (
+    fixtures: Pick<
+      TestFixtures,
+      "makeOrganization" | "makeAdmin" | "makeMember"
+    >,
+  ) => {
+    const root = await startRoot(fixtures, {
+      policy: DEFERRAL_POLICY,
+      tools: DEFERRAL_TOOLS,
+    });
+    const outcome = await root.plugin.onToolCalls(
+      toolCalls(root.parent, [
+        { id: "toolu-spawn-a", name: "Agent", arguments: spawnArguments() },
+        { id: "toolu-spawn-b", name: "Agent", arguments: spawnArguments() },
+      ]),
+    );
+    await root.plugin.onCleanup(root.parent);
+    if (outcome?.decision !== "allow") throw new Error("expected a release");
+    return { root, released: outcome.toolCalls, blocked: outcome.blocked };
+  };
+
+  ledgerTest(
+    "two foreground spawns in one message each get their own deferred return",
+    async ({ makeOrganization, makeAdmin, makeMember }) => {
+      const { root, released, blocked } = await twoSpawns({
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+      });
+      // Both children name their spawns, so neither waits behind the other.
+      expect(released.map((call) => [call.id, call.name])).toEqual([
+        ["toolu-spawn-a", "Agent"],
+        ["toolu-spawn-b", "Agent"],
+      ]);
+      expect(blocked).toBeUndefined();
+      expect(await root.defersReturn("toolu-spawn-a")).toBe(true);
+      expect(await root.defersReturn("toolu-spawn-b")).toBe(true);
+
+      const history = [root.task()];
+      const a = {
+        ...root,
+        ...(await root.startSpawned({
+          spawn: released[0],
+          agentId: "a1",
+          history,
+        })),
+      };
+      const b = {
+        ...root,
+        ...(await root.startSpawned({
+          spawn: released[1],
+          agentId: "a2",
+          history,
+        })),
+      };
+      await consentAndRead(a);
+      await consentAndRead(b);
+      const answerB = "Payroll lists 2 contractors above the band.";
+      const stoppedA = await readAndAnswer(a);
+      const stoppedB = await readAndAnswer(b, answerB);
+      if (
+        stoppedA.reply?.decision !== "replace" ||
+        stoppedB.reply?.decision !== "replace"
+      )
+        throw new Error("expected both replies replaced");
+
+      // The root reads both subagents' replies in one request.
+      const replies = [
+        stoppedA.reply.responseText,
+        stoppedB.reply.responseText,
+      ];
+      const context = root.request({
+        messages: structuredClone([
+          ...history,
+          {
+            role: "assistant",
+            content: released.map((spawn) => ({
+              type: "tool_use",
+              id: spawn.id,
+              name: spawn.name,
+              input: spawn.arguments,
+            })),
+          },
+          {
+            role: "user",
+            content: released.map((spawn, index) => ({
+              type: "tool_result",
+              tool_use_id: spawn.id,
+              content: replies[index],
+            })),
+          },
+        ]),
+      });
+      await root.plugin.onSessionInit(context);
+      const read = await root.plugin.onToolResults({
+        ...context,
+        toolResults: [a.spawnResult(replies[0]), b.spawnResult(replies[1])],
+      });
+      await root.plugin.onCleanup(context);
+      const noticeA = String(read?.toolResultUpdates?.[a.spawn.id]);
+      const noticeB = String(read?.toolResultUpdates?.[b.spawn.id]);
+      const offersA = references(noticeA);
+      const offersB = references(noticeB);
+      expect(new Set([offersA.accept, offersB.accept]).size).toBe(2);
+
+      const discarded = await root.remedy("toolu-discard-b", {
+        offer_id: offersB.discard,
+      });
+      expect(discarded.result.isError).toBeFalsy();
+      expect(JSON.stringify(discarded.result.content)).not.toContain(answerB);
+      expect(await parentPublishes(a, "toolu-publish-1")).toBe(true);
+
+      const accepted = await root.remedy("toolu-accept-a", {
+        offer_id: offersA.accept,
+      });
+      expect(accepted.result.isError).toBeFalsy();
+      expect(accepted.result.content).toEqual([{ type: "text", text: answer }]);
+      expect(await parentPublishes(a, "toolu-publish-2")).toBe(false);
+    },
+  );
+
+  ledgerTest(
+    "a subagent that names no spawn while two wait is refused, not bound",
+    async ({ makeOrganization, makeAdmin, makeMember }) => {
+      const { root, released } = await twoSpawns({
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+      });
+      expect(released).toHaveLength(2);
+      // The client's own prompt, without the marker the proxy appended.
+      const stray = root.request({
+        agentId: "a3",
+        messages: [{ role: "user", content: spawnArguments().prompt }],
+      });
+      const start = async () => {
+        await root.plugin.onSessionInit(stray);
+        await root.plugin.onToolResults({ ...stray, toolResults: [] });
+      };
+      await expect(start()).rejects.toMatchObject({ statusCode: 409 });
+      await root.plugin.onCleanup(stray);
+
+      // Neither spawn was taken: each still binds the subagent it started.
+      const history = [root.task()];
+      await root.startSpawned({ spawn: released[0], agentId: "a1", history });
+      await root.startSpawned({ spawn: released[1], agentId: "a2", history });
     },
   );
 });
@@ -865,7 +1026,21 @@ async function startRoot(
     );
     if (spawned?.decision !== "allow") throw new Error("expected the spawn");
     expect(spawned.toolCalls.map((call) => call.name)).toEqual(["Agent"]);
-    const spawn = spawned.toolCalls[0];
+    return startSpawned({
+      spawn: spawned.toolCalls[0],
+      agentId: params.agentId,
+      history: params.history,
+    });
+  };
+
+  /** The subagent `agentId` that a released Agent call `spawn` started. */
+  const startSpawned = async (params: {
+    spawn: LlmProxyToolCallsContext["toolCalls"][number];
+    agentId: string;
+    /** The root's messages before the spawn call. */
+    history: unknown[];
+  }) => {
+    const { spawn } = params;
     const spawnInput = spawn.arguments;
     if (typeof spawnInput === "string")
       throw new Error("expected structured spawn arguments");
@@ -918,7 +1093,15 @@ async function startRoot(
       content,
       isError: false,
     });
-    return { opening, started, spawn, spawnRound, spawnResult, childReturn };
+    return {
+      agentId: params.agentId,
+      opening,
+      started,
+      spawn,
+      spawnRound,
+      spawnResult,
+      childReturn,
+    };
   };
 
   /** Rows this organization holds in a table of the runtime's ledger. */
@@ -975,6 +1158,7 @@ async function startRoot(
     task,
     parent,
     spawnChild,
+    startSpawned,
     ledgerRows,
     remedy,
     offersFor,

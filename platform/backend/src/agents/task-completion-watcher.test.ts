@@ -21,14 +21,19 @@ import config from "@/config";
 import { A2AContextModel, A2ATaskModel, AgentRunModel } from "@/models";
 import { agentRuntimeFailureReason } from "@/services/agent-runtime/failure-reason";
 import { describe, expect, test } from "@/test";
+import { setupTestCacheManager } from "@/test/cache-manager";
 import type {
   AgentRunCompletionTarget,
   AgentRunUnavailableCredential,
 } from "@/types";
 import {
   notifyRunCredentialReconnect,
+  notifyRunStartedWithoutConnection,
   watchTaskCompletion,
+  withRunUpdateCredentialNotice,
 } from "./task-completion-watcher";
+
+setupTestCacheManager();
 
 describe("watchTaskCompletion", () => {
   test("a UI continuation preserves Teams routing without reusing the prior turn's placeholder or mute marker", async ({
@@ -239,16 +244,14 @@ describe("watchTaskCompletion", () => {
       expect(notifyBindingThread.mock.calls[0][0].text).toBe(reply);
     });
 
-    test("still names every credential when the reply links to only some of them", async ({
+    test("names only the credentials the reply brings up", async ({
       makeAgent,
       makeUser,
     }) => {
-      const agent = await makeAgent();
-      const reply = `Connect GitHub at ${config.frontendBaseUrl}/agents/${agent.id}?setup=credentials&keys=GITHUB_TOKEN.`;
       const run = await completedRunWithoutCredentials({
-        makeAgent: async () => agent,
+        makeAgent,
         makeUser,
-        reply,
+        reply: "Blocked: the Linear token is missing, so the issue was not filed.",
         unavailableCredentials: [
           { key: "GITHUB_TOKEN", label: "GitHub token" },
           { key: "LINEAR_TOKEN", label: "Linear token" },
@@ -259,11 +262,35 @@ describe("watchTaskCompletion", () => {
 
       const text = notifyBindingThread.mock.calls[0][0].text;
       expect(text).toContain(
-        "This run started without credentials you have not set up yet: `GitHub token`, `Linear token`.",
+        "This run started without credentials you have not set up yet: `Linear token`.",
       );
       expect(text).toContain(
-        `[Set up credentials](${config.frontendBaseUrl}/agents/${agent.id}?setup=credentials&keys=GITHUB_TOKEN%2CLINEAR_TOKEN)`,
+        `?setup=credentials&keys=LINEAR_TOKEN), then send your message again.`,
       );
+      expect(text).not.toContain("GitHub token");
+    });
+
+    test("a reply about a broken connection names that one, not every optional credential", async ({
+      makeAgent,
+      makeUser,
+    }) => {
+      const agent = await makeAgent();
+      // The reply already links to exactly the connection it is about.
+      const reply = `PR creation is blocked by missing GitHub credentials. [Connect GitHub](${config.frontendBaseUrl}/agents/${agent.id}?setup=credentials&keys=GITHUB_TOKEN) to enable publication.`;
+      const run = await completedRunWithoutCredentials({
+        makeAgent: async () => agent,
+        makeUser,
+        reply,
+        unavailableCredentials: [
+          { key: "GITHUB_TOKEN", label: "GitHub account", reconnect: true },
+          { key: "KIMI_API_KEY", label: "Kimi devstack live verification" },
+          { key: "OPENROUTER_API_KEY", label: "OpenRouter live verification" },
+        ],
+      });
+
+      await watchTaskCompletion(run.notification);
+
+      expect(notifyBindingThread.mock.calls[0][0].text).toBe(reply);
     });
 
     test("a credential label cannot add a link or prose of its own", async ({
@@ -654,6 +681,115 @@ describe("notifyRunCredentialReconnect", () => {
 
     expect(notifyBindingThread).not.toHaveBeenCalled();
   });
+});
+
+/** A broken GitHub connection, and an optional key the person never set up. */
+const unavailableCredentials: AgentRunUnavailableCredential[] = [
+  { key: "GITHUB_TOKEN", label: "GitHub account", reconnect: true },
+  { key: "KIMI_API_KEY", label: "Kimi devstack live verification" },
+];
+
+describe("withRunUpdateCredentialNotice", () => {
+
+  test("links a credential the first time an update brings it up", async () => {
+    const run = {
+      taskId: crypto.randomUUID(),
+      agentId: crypto.randomUUID(),
+      unavailableCredentials,
+    };
+    const update =
+      "Tests pass. This runner has no GitHub credentials, so PR creation will require connecting GitHub.";
+
+    const first = await withRunUpdateCredentialNotice({ text: update, run });
+    const second = await withRunUpdateCredentialNotice({ text: update, run });
+
+    expect(first).toBe(
+      [
+        update,
+        "Your `GitHub account` connection no longer works, so this run started without it. Connect it again.",
+        `[Reconnect](${config.frontendBaseUrl}/agents/${run.agentId}?setup=credentials&keys=GITHUB_TOKEN), then send your message again.`,
+      ].join("\n\n"),
+    );
+    // The thread already has the link.
+    expect(second).toBe(update);
+  });
+
+  test("leaves an update that does not bring up a credential as it is", async () => {
+    const text = "Running the frontend tests now.";
+    expect(
+      await withRunUpdateCredentialNotice({
+        text,
+        run: {
+          taskId: crypto.randomUUID(),
+          agentId: crypto.randomUUID(),
+          unavailableCredentials,
+        },
+      }),
+    ).toBe(text);
+  });
+});
+
+describe("notifyRunStartedWithoutConnection", () => {
+  test("tells the thread at launch that a connection the person set up no longer works", async ({
+    makeAgent,
+    makeOrganization,
+  }) => {
+    notifyBindingThread.mockClear();
+    const organization = await makeOrganization();
+    const agent = await makeAgent({ organizationId: organization.id });
+    const run = {
+      taskId: crypto.randomUUID(),
+      agentId: agent.id,
+      organizationId: organization.id,
+      completionTarget: {
+        type: "chatops" as const,
+        bindingId: crypto.randomUUID(),
+        threadId: "slack-thread",
+      },
+      unavailableCredentials,
+    };
+
+    await notifyRunStartedWithoutConnection(run);
+
+    expect(notifyBindingThread).toHaveBeenCalledTimes(1);
+    expect(notifyBindingThread.mock.calls[0][0].text).toBe(
+      [
+        "Your `GitHub account` connection no longer works, so this run started without it. Connect it again.",
+        `[Reconnect](${config.frontendBaseUrl}/agents/${agent.id}?setup=credentials&keys=GITHUB_TOKEN), then send your message again.`,
+      ].join("\n\n"),
+    );
+    // A later update about it does not repeat the link.
+    const update = "No GitHub credentials here, so no PR.";
+    expect(await withRunUpdateCredentialNotice({ text: update, run })).toBe(
+      update,
+    );
+  });
+
+  test("says nothing at launch about credentials the person never set up", async ({
+    makeAgent,
+    makeOrganization,
+  }) => {
+    notifyBindingThread.mockClear();
+    const organization = await makeOrganization();
+    const agent = await makeAgent({ organizationId: organization.id });
+
+    await notifyRunStartedWithoutConnection({
+      taskId: crypto.randomUUID(),
+      agentId: agent.id,
+      organizationId: organization.id,
+      completionTarget: {
+        type: "chatops",
+        bindingId: crypto.randomUUID(),
+        threadId: "slack-thread",
+      },
+      unavailableCredentials: [
+        { key: "KIMI_API_KEY", label: "Kimi devstack live verification" },
+      ],
+    });
+
+    expect(notifyBindingThread).not.toHaveBeenCalled();
+  });
+
 });
 
 // === Internal helpers ===

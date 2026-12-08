@@ -1,3 +1,4 @@
+import { withRunUpdateCredentialNotice } from "@/agents/task-completion-watcher";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -2470,7 +2471,10 @@ const registry = defineArchestraTools([
           threadId: target.threadId,
           pinnedAgentId: target.pinnedAgentId,
           agentName: agent?.name,
-          text: args.message,
+          text: await withRunUpdateCredentialNotice({
+            text: args.message,
+            run: session,
+          }),
           progress: true,
           ...(target.conversationReference && {
             conversationReference: target.conversationReference,

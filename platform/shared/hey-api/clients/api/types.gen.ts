@@ -102712,6 +102712,7 @@ export type GetAppaGithubAppPermissionsResponses = {
         url: string | null;
         settingsUrl: string;
         installationUrl: string | null;
+        repositoryAccess: boolean;
         permissions: Array<{
             name: 'contents' | 'pull_requests' | 'checks' | 'workflows';
             granted: boolean;

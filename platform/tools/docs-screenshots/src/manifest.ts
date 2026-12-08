@@ -720,6 +720,7 @@ export const SHOTS: Shot[] = [
                 "https://github.com/organizations/acme/settings/apps/archestra-guardrails/permissions",
               installationUrl:
                 "https://github.com/organizations/acme/settings/installations/1",
+              repositoryAccess: true,
               permissions: [
                 { name: "contents", granted: true, requested: true },
                 { name: "pull_requests", granted: true, requested: true },

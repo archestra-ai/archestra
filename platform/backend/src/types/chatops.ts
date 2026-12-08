@@ -1,6 +1,7 @@
 import type { UIMessageChunk } from "ai";
 import { z } from "zod";
 import type { A2AAttachment } from "./a2a-attachment";
+import type { GeneratedImage } from "./generated-image";
 
 /**
  * ChatOps provider types enum
@@ -582,6 +583,15 @@ export interface ChatOpsProvider {
     threadTs: string,
     metadata?: Record<string, unknown>,
   ): Promise<void>;
+
+  /**
+   * Post images a model drew during the run under its reply (optional).
+   * They are bytes with no public link, so the reply cannot show them itself.
+   */
+  postGeneratedImages?(params: {
+    originalMessage: IncomingChatMessage;
+    images: GeneratedImage[];
+  }): Promise<void>;
 
   /**
    * Remove the working placeholder this message's run posted, leaving any

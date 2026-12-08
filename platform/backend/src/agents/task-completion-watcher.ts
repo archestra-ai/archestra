@@ -6,6 +6,7 @@ import {
   agentCredentialSetupUrl,
   credentialsNeededMessage,
 } from "@/archestra-mcp-server/helpers";
+import { CacheKey, cacheManager } from "@/cache-manager";
 import logger from "@/logging";
 import {
   A2AArtifactModel,
@@ -144,10 +145,9 @@ export async function notifyRunCredentialReconnect(params: {
 // === Internal helpers ===
 
 /**
- * The reply with the setup link for the optional personal credentials the run
- * started without. Launch recorded them, so the link reaches the person
- * however the model worded its reply; a reply that already carries that exact
- * link is left as it is.
+ * The run's final reply, with the setup link for the personal credentials it
+ * started without when the reply is about one of them. Launch recorded them,
+ * so the link reaches the person however the model worded its reply.
  */
 function withCredentialSetupNotice(params: {
   text: string;
@@ -157,30 +157,154 @@ function withCredentialSetupNotice(params: {
   plainText: boolean;
 }): string {
   const { text, run } = params;
-  const unavailable = run?.unavailableCredentials ?? [];
   // Only a run that got going has a reply to add to; a failed launch never
   // started without anything.
-  if (
-    !run ||
-    unavailable.length === 0 ||
-    params.state !== "TASK_STATE_COMPLETED"
-  )
-    return text;
+  if (!run || params.state !== "TASK_STATE_COMPLETED") return text;
   // A reply the model chose to keep silent stays silent.
   if (text.includes(CHATOPS_NO_REPLY_SENTINEL)) return text;
-  // Only a reply that brings up a credential gets the notice. An Agent may
-  // declare optional credentials few people set up (a second provider's key,
-  // a reviewer token); a run that never needed one says nothing about it, and
-  // a notice on all its replies would teach people to skip the one that counts.
-  if (!mentionsCredential(text, unavailable)) return text;
+  const notice = credentialSetupNotice({
+    agentId: run.agentId,
+    entries: credentialsBroughtUp(text, run.unavailableCredentials ?? []),
+    plainText: params.plainText,
+    text,
+  });
+  return notice ? `${text}\n\n${notice}` : text;
+}
+
+/**
+ * A progress update the run posts to its thread, with the setup link for a
+ * credential it started without when the update is about one, the first time
+ * that credential comes up. A run that hits the wall says so as it happens,
+ * long before its final reply.
+ */
+export async function withRunUpdateCredentialNotice(params: {
+  text: string;
+  run: Pick<AgentRunRecord, "taskId" | "agentId" | "unavailableCredentials">;
+}): Promise<string> {
+  const { text, run } = params;
+  const told = await toldCredentialKeys(run.taskId);
+  const entries = credentialsBroughtUp(
+    text,
+    run.unavailableCredentials ?? [],
+  ).filter(({ key }) => !told.has(key));
+  const notice = credentialSetupNotice({
+    agentId: run.agentId,
+    entries,
+    plainText: false,
+    text,
+  });
+  if (!notice) return text;
+  await rememberToldCredentialKeys(
+    run.taskId,
+    entries.map(({ key }) => key),
+  );
+  return `${text}\n\n${notice}`;
+}
+
+/**
+ * Tells the person, in the thread a run reports to, that it started without a
+ * personal connection they had set up and that no longer works. They expect
+ * it to be there, so they hear it when the run starts, not once it is stuck.
+ * Credentials they never set up stay unmentioned until the run needs one.
+ */
+export async function notifyRunStartedWithoutConnection(
+  run: Pick<
+    AgentRunRecord,
+    | "taskId"
+    | "agentId"
+    | "organizationId"
+    | "completionTarget"
+    | "unavailableCredentials"
+  >,
+): Promise<void> {
+  const target = run.completionTarget;
+  const broken = (run.unavailableCredentials ?? []).filter(
+    (entry) => entry.reconnect,
+  );
+  if (target?.type !== "chatops" || broken.length === 0) return;
+  const notice = credentialSetupNotice({
+    agentId: run.agentId,
+    entries: broken,
+    plainText: false,
+    text: "",
+  });
+  if (!notice) return;
+  try {
+    const agent = await AgentModel.findById(run.agentId);
+    const { chatOpsManager } = await import("@/agents/chatops/chatops-manager");
+    await chatOpsManager.notifyBindingThread({
+      bindingId: target.bindingId,
+      threadId: target.threadId,
+      pinnedAgentId: target.pinnedAgentId,
+      agentName: agent?.name,
+      text: notice,
+      ...(target.conversationReference && {
+        conversationReference: target.conversationReference,
+      }),
+    });
+    await rememberToldCredentialKeys(
+      run.taskId,
+      broken.map(({ key }) => key),
+    );
+  } catch (error) {
+    logger.warn(
+      { err: error, taskId: run.taskId },
+      "Failed to tell the run's thread it started without a broken connection",
+    );
+  }
+}
+
+type UnavailableCredential = NonNullable<
+  AgentRunRecord["unavailableCredentials"]
+>[number];
+
+/**
+ * The credentials a message is about: the ones it names by key or label.
+ * A message that only speaks of credentials or sign-in in general ("no GitHub
+ * credentials are available") is about the connections that broke, which the
+ * run was expected to have, or about all of them when none broke. An Agent may
+ * declare optional credentials few people set up (a second provider's key, a
+ * reviewer token); a message that does not bring one up says nothing of it.
+ */
+function credentialsBroughtUp(
+  text: string,
+  unavailable: UnavailableCredential[],
+): UnavailableCredential[] {
+  const lower = text.toLowerCase();
+  const named = unavailable.filter(
+    ({ key, label }) =>
+      new RegExp(`\\b${escapeRegExp(key)}\\b`).test(text) ||
+      (label.trim().length > 0 && lower.includes(label.trim().toLowerCase())),
+  );
+  if (named.length > 0) return named;
+  if (!CREDENTIAL_WORDS.test(text)) return [];
+  const broken = unavailable.filter((entry) => entry.reconnect);
+  return broken.length > 0 ? broken : unavailable;
+}
+
+/**
+ * What to tell the person about these credentials, with one link to set them
+ * all up. Empty when there is nothing to tell, or the message already carries
+ * that exact link.
+ */
+function credentialSetupNotice(params: {
+  agentId: string;
+  entries: UnavailableCredential[];
+  plainText: boolean;
+  /** The message the notice goes with. */
+  text: string;
+}): string {
+  const { entries } = params;
+  if (entries.length === 0) return "";
   const url = agentCredentialSetupUrl(
-    run.agentId,
-    unavailable.map(({ key }) => key),
+    params.agentId,
+    entries.map(({ key }) => key),
   );
   // The exact link, not a longer one whose last key merely starts the same.
-  if (new RegExp(`${escapeRegExp(url)}(?![\\w%-])`).test(text)) return text;
-  const reconnect = unavailable.filter((entry) => entry.reconnect);
-  const add = unavailable.filter((entry) => !entry.reconnect);
+  if (new RegExp(`${escapeRegExp(url)}(?![\\w%-])`).test(params.text))
+    return "";
+  const reconnect = entries.filter((entry) => entry.reconnect);
+  const add = entries.filter((entry) => !entry.reconnect);
   const lines: string[] = [];
   if (add.length > 0)
     lines.push(
@@ -196,7 +320,37 @@ function withCredentialSetupNotice(params: {
       ? `${action}: ${url} — then send your message again.`
       : `[${action}](${url}), then send your message again.`,
   );
-  return [text, ...lines].join("\n\n");
+  return lines.join("\n\n");
+}
+
+/** How long a run's thread remembers which setup links it was sent. */
+const TOLD_CREDENTIALS_TTL_MS = 24 * 60 * 60 * 1000;
+
+async function toldCredentialKeys(taskId: string): Promise<Set<string>> {
+  const told = await cacheManager.get<string[]>(
+    `${CacheKey.RunCredentialNotice}-${taskId}`,
+  );
+  return new Set(told ?? []);
+}
+
+/** Best effort: a lost write only means the link may be sent once more. */
+async function rememberToldCredentialKeys(
+  taskId: string,
+  keys: string[],
+): Promise<void> {
+  try {
+    const told = await toldCredentialKeys(taskId);
+    await cacheManager.set(
+      `${CacheKey.RunCredentialNotice}-${taskId}`,
+      [...new Set([...told, ...keys])],
+      TOLD_CREDENTIALS_TTL_MS,
+    );
+  } catch (error) {
+    logger.warn(
+      { err: error, taskId },
+      "Could not remember which credential setup links a run's thread was sent",
+    );
+  }
 }
 
 /**
@@ -216,24 +370,6 @@ function inertLabels(
       return plainText ? `"${name}"` : `\`${name}\``;
     })
     .join(", ");
-}
-
-/**
- * Whether the reply talks about a credential: one of the missing ones by key
- * or label, or a credential or sign-in problem in general ("missing GitHub
- * credentials", "authentication is unavailable", "no GitHub login").
- */
-function mentionsCredential(
-  text: string,
-  unavailable: Array<{ key: string; label: string }>,
-): boolean {
-  if (CREDENTIAL_WORDS.test(text)) return true;
-  const lower = text.toLowerCase();
-  return unavailable.some(
-    ({ key, label }) =>
-      new RegExp(`\\b${escapeRegExp(key)}\\b`).test(text) ||
-      (label.trim().length > 0 && lower.includes(label.trim().toLowerCase())),
-  );
 }
 
 const CREDENTIAL_WORDS =

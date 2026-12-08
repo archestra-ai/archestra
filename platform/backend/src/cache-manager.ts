@@ -251,6 +251,8 @@ export const CacheKey = {
   McpFileUploadSession: "mcp-file-upload-session-v1",
   McpFileUploadRelay: "mcp-file-upload-relay-v1",
   McpFileUploadRelayDone: "mcp-file-upload-relay-done-v1",
+  /** The credential keys a run's thread has already been sent a setup link for. */
+  RunCredentialNotice: "run-credential-notice-v1",
 } as const;
 
 export type CacheKeyPrefix = (typeof CacheKey)[keyof typeof CacheKey];

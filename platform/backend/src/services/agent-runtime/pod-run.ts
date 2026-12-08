@@ -47,6 +47,7 @@ import type {
   ResolvedAgentRuntime,
 } from "@/types";
 import { type AgentRunLimits, ApiError, OWN_ACCOUNT_ONLY } from "@/types";
+import { notifyRunStartedWithoutConnection } from "@/agents/task-completion-watcher";
 import { trackBackgroundWork } from "@/utils/background-work";
 import {
   continueInterruptedTurn,
@@ -506,6 +507,8 @@ async function startAgentRunSession(params: {
   }
 
   params.onSessionStarted?.(llmUsage);
+  // Said in the thread as the run starts, not once it is stuck without it.
+  trackBackgroundWork(notifyRunStartedWithoutConnection(session));
   return session;
 }
 

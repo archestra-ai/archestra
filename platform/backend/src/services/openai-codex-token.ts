@@ -471,7 +471,7 @@ export function createOpenAiCodexFetch(params: {
       // Match OpenCode's Codex request identity: `session-id` (hyphen) and a
       // real User-Agent instead of undici's default.
       headers.set("session-id", sessionId);
-      headers.set("User-Agent", CODEX_USER_AGENT);
+      headers.set("User-Agent", codexUserAgent());
       return baseFetch(input, { ...init, headers });
     };
 
@@ -720,8 +720,12 @@ const DEFAULT_ACCESS_TOKEN_TTL_MS = 60 * 60 * 1000;
  * `<originator>/<version> (<platform> <release>; <arch>)`. A real User-Agent
  * (not undici's default) also avoids Cloudflare bot blocks on chatgpt.com. The
  * product token derives from the `originator` config so an override flows here.
+ * Read per request, like the `originator` header beside it, so the two always
+ * name the same client.
  */
-const CODEX_USER_AGENT = `${config.llm.openai.codex.originator}/${config.api.version} (${platform()} ${release()}; ${arch()})`;
+function codexUserAgent(): string {
+  return `${config.llm.openai.codex.originator}/${config.api.version} (${platform()} ${release()}; ${arch()})`;
+}
 
 function appendKnownDigests(
   existing: string[],
@@ -830,7 +834,7 @@ async function redeemWithOpenAi(refreshToken: string): Promise<{
       accept: "application/json",
       "content-type": "application/json",
       originator: config.llm.openai.codex.originator,
-      "user-agent": CODEX_USER_AGENT,
+      "user-agent": codexUserAgent(),
     },
     body: JSON.stringify({
       grant_type: "refresh_token",

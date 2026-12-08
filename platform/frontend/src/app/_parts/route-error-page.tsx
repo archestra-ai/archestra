@@ -1,9 +1,21 @@
-import { useEffect } from "react";
-import { useRouteError } from "react-router";
+import { type RouterProviderProps, useRouteError } from "react-router";
 import { Button } from "@/components/ui/button";
 import { errorReporting } from "@/lib/error-reporting";
 import { NotFoundError } from "@/lib/navigation";
 import NotFoundPage from "../not-found";
+
+export const reportRouteError: NonNullable<RouterProviderProps["onError"]> = (
+  error,
+  info,
+) => {
+  if (error instanceof NotFoundError) return;
+  errorReporting.captureException(
+    error,
+    info.errorInfo
+      ? { extra: { componentStack: info.errorInfo.componentStack } }
+      : undefined,
+  );
+};
 
 /**
  * Shown in place of a page that threw while rendering or whose code failed to
@@ -13,10 +25,6 @@ import NotFoundPage from "../not-found";
 export function RouteErrorPage() {
   const error = useRouteError();
   const isNotFound = error instanceof NotFoundError;
-
-  useEffect(() => {
-    if (!isNotFound) errorReporting.captureException(error);
-  }, [error, isNotFound]);
 
   if (isNotFound) return <NotFoundPage />;
   return (

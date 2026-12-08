@@ -2904,6 +2904,79 @@ describe("MSTeamsProvider follow-ups", () => {
   });
 });
 
+describe("MSTeamsProvider working indicator", () => {
+  function turnIn(conversationType: string) {
+    const sent: Activity[] = [];
+    const adapter = new CloudAdapter();
+    adapter.sendActivities = async (_context, activities) => {
+      sent.push(...activities);
+      return activities.map((_, i) => ({ id: `sent-${sent.length + i}` }));
+    };
+    const context = new TurnContext(
+      adapter,
+      Activity.fromObject({
+        type: "message",
+        channelId: "msteams",
+        serviceUrl: "https://smba.trafficmanager.net/amer/",
+        conversation: { id: "19:abc@thread.tacv2", conversationType },
+        from: { id: "29:user-1", aadObjectId: "aad-user-1" },
+        recipient: { id: "28:app-id-123", name: "TestBot" },
+      }),
+    );
+    return {
+      sent,
+      metadata: { turnContext: context } as Record<string, unknown>,
+    };
+  }
+
+  test("in a chat, shows typing until the answer, a question, or a stream shows instead", async () => {
+    const provider = createProvider();
+    const { sent, metadata } = turnIn("personal");
+
+    await provider.setTypingStatus("chat", "", metadata);
+    await provider.setTypingStatus("chat", "", metadata);
+    expect(sent.map((a) => a.type)).toEqual(["typing", "typing"]);
+
+    for (const state of [
+      { questionsOpen: 1 },
+      { streamActive: true },
+      { replySent: true },
+    ]) {
+      await provider.setTypingStatus("chat", "", { ...metadata, ...state });
+    }
+    expect(sent).toHaveLength(2);
+  });
+
+  test("in a channel, posts one Thinking card whose Stop names the asker's thread", async () => {
+    const provider = createProvider();
+    const { sent, metadata } = turnIn("channel");
+
+    await provider.setTypingStatus(
+      "19:abc@thread.tacv2",
+      "1700000000001",
+      metadata,
+    );
+    await provider.setTypingStatus(
+      "19:abc@thread.tacv2",
+      "1700000000001",
+      metadata,
+    );
+
+    expect(sent).toHaveLength(1);
+    expect(metadata.placeholderActivityId).toBe("sent-1");
+    const card = sent[0].attachments?.[0]?.content as {
+      body: { text: string }[];
+      actions: { data: unknown }[];
+    };
+    expect(card.body[0].text).toBe("Thinking...");
+    expect(parseStopReplySubmit(card.actions[0].data)).toEqual({
+      channelId: "19:abc@thread.tacv2",
+      threadId: "1700000000001",
+      requesterId: "aad-user-1",
+    });
+  });
+});
+
 describe("MSTeamsProvider message links and Stop", () => {
   test("links a channel reply under its thread, and a group-chat message as a chat", () => {
     const channel = new URL(

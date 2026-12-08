@@ -1595,12 +1595,17 @@ export class ChatOpsManager {
       systemPrefix = contextLines.join("\n");
     }
     if (provider.providerId === "ms-teams") {
-      const permalink = await provider.getMessagePermalink?.({
-        channelId: message.channelId,
-        messageId: message.messageId,
-        threadId: message.threadId,
-        workspaceId: message.workspaceId,
-      });
+      // Teams message ids are numeric. A replayed message (the one that waited
+      // for an agent to be picked) has an id of our own, which links nowhere.
+      const isTeamsMessageId = /^\d+$/.test(message.messageId);
+      const permalink = isTeamsMessageId
+        ? await provider.getMessagePermalink?.({
+            channelId: message.channelId,
+            messageId: message.messageId,
+            threadId: message.threadId,
+            workspaceId: message.workspaceId,
+          })
+        : null;
       const contextLines = [
         `MS Teams conversation context:`,
         ...(channelLabel
@@ -1609,7 +1614,11 @@ export class ChatOpsManager {
             ? [`- Channel: a direct message`]
             : []),
         `- Conversation ID: ${message.channelId}`,
-        `- Message ID: ${message.messageId} (the message that triggered this run — use this one to refer to "this message")`,
+        ...(isTeamsMessageId
+          ? [
+              `- Message ID: ${message.messageId} (the message that triggered this run — use this one to refer to "this message")`,
+            ]
+          : []),
       ];
       if (message.threadId) {
         contextLines.push(

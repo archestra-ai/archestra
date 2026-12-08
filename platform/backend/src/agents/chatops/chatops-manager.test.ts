@@ -5153,12 +5153,72 @@ describe("ChatOpsManager attachment passthrough", () => {
       provider: mockProvider,
     });
 
-    // The two runs differ only in the id of the message that triggered them.
-    const withoutTriggerId = (prompt: string) =>
-      prompt.replace(/^- Message ID: .*$/m, "");
-    expect(withoutTriggerId(executorSpy.mock.calls[0][0].message)).toBe(
-      withoutTriggerId(executorSpy.mock.calls[1][0].message),
+    expect(executorSpy.mock.calls[0][0].message).toBe(
+      executorSpy.mock.calls[1][0].message,
     );
+  });
+
+  test("tells the agent the Teams message's id and link, but not a replayed message's", async ({
+    makeUser,
+    makeOrganization,
+    makeTeam,
+    makeTeamMember,
+    makeInternalAgent,
+  }) => {
+    const executorSpy = vi
+      .spyOn(a2aExecutor, "executeA2AMessage")
+      .mockResolvedValue({
+        text: "ok",
+        messageId: "msg-teams-link",
+        finishReason: "stop",
+        responseUiMessage: {
+          id: "msg-teams-link",
+          role: "assistant",
+          parts: [{ type: "text", text: "ok" }],
+        },
+      });
+    const user = await makeUser({ email: "teams-link@example.com" });
+    const org = await makeOrganization();
+    const team = await makeTeam(org.id, user.id);
+    await makeTeamMember(team.id, user.id);
+    const agent = await makeInternalAgent({ organizationId: org.id });
+    await AgentTeamModel.assignTeamsToAgent(agent.id, [team.id]);
+    await ChatOpsChannelBindingModel.create({
+      organizationId: org.id,
+      provider: "ms-teams",
+      channelId: "test-channel-id",
+      workspaceId: "test-workspace-id",
+      agentId: agent.id,
+    });
+    const mockProvider = createMockProvider({
+      getUserEmail: async () => "teams-link@example.com",
+    });
+    mockProvider.getMessagePermalink = async ({ messageId }) =>
+      `https://teams.example.test/l/message/${messageId}`;
+    const manager = new ChatOpsManager();
+    (
+      manager as unknown as { msTeamsProvider: ChatOpsProvider }
+    ).msTeamsProvider = mockProvider;
+
+    await manager.processMessage({
+      message: createMockMessage({ messageId: "1796725705473" }),
+      provider: mockProvider,
+    });
+    const prompt = executorSpy.mock.calls[0][0].message;
+    expect(prompt).toContain("- Message ID: 1796725705473");
+    expect(prompt).toContain(
+      "- Message link: https://teams.example.test/l/message/1796725705473",
+    );
+
+    // Replayed after an agent was picked: our own id, which links nowhere.
+    await manager.processMessage({
+      message: createMockMessage({ messageId: "f:abc-original" }),
+      provider: mockProvider,
+    });
+    const replayed = executorSpy.mock.calls[1][0].message;
+    expect(replayed).toContain("- Conversation ID: test-channel-id");
+    expect(replayed).not.toContain("Message ID:");
+    expect(replayed).not.toContain("Message link:");
   });
 
   test("renders a file-only history turn as an attachment line and appends its skip note there", async ({

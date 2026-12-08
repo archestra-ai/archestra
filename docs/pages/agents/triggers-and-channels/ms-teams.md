@@ -51,6 +51,16 @@ Mention the bot to ask an agent in a shared conversation.
 
 To quiet a thread, send `mute`, or react to a bot reply with 🔇 or 🤫. The bot stops, and cancels any reply in progress. Mention it again to wake it.
 
+<span id="streaming"></span>
+
+## Watch the Answer Arrive
+
+The answer appears as the agent writes it, in direct messages and in messages that mention the bot. Elsewhere the full answer posts at once, because the agent may decide to stay quiet.
+
+- **Direct messages:** Teams shows the answer as it streams. To end it, use the stop control Teams shows, where your Teams client has one.
+- **Channels and group chats:** the bot's **Thinking...** message fills in with the answer. Press its **Stop** button to cancel the answer. Only the person who asked can stop it.
+- **Long tasks:** an agent with its own runtime can post progress updates in the thread while it works. When it needs your input, the thread gets a notice with a link to the run. The notice changes to resolved once the run continues.
+
 <span id="switching-agents-inline"></span>
 
 ## Ask Another Agent Once
@@ -70,6 +80,8 @@ The channel keeps its agent. Names match without regard to case or spaces. An un
 Tell the agent how to behave in one channel. Open the channel's **Settings** and write them as you would talk to the agent. For example: "Every message here is a task. Create it at once, and do not ask first."
 
 They come first, before the agent's own instructions. They add to what the agent does, and never remove an ability.
+
+The bot also reads a channel's description from Teams, to know what the channel is about. Anyone who can edit the channel can change it, so it is context, not instructions.
 
 <span id="commands"></span>
 
@@ -145,6 +157,7 @@ What to know:
 | **"You don't have access to this app"** | Your organization blocks custom apps. Ask your Teams admin to allow them in the [Teams Admin Center](https://admin.teams.microsoft.com/). |
 | **The bot does not answer** | Check that [`ARCHESTRA_CHATOPS_MS_TEAMS_ENABLED=true`](/docs/admin/deployment/configuration#ARCHESTRA_CHATOPS_MS_TEAMS_ENABLED), that Teams can reach your URL, and that the app ID and password are correct. |
 | **"Could not verify your identity"** | Add the `TeamMember.Read.Group` and `ChatMember.Read.Chat` permissions to the app manifest. Then install the app again. |
+| **The agent does not know what a channel is about** | Add the `ChannelSettings.Read.Group` permission to the manifest, so the bot can read channel descriptions. Then install the app again. |
 | **No history in a channel thread, or Answer all messages does nothing** | Add the `ChannelMessage.Read.Group` and `ChatMessage.Read.Chat` permissions to the manifest. Install the app again, and have the team owner approve them. |
 | **Direct messages do not work** | Upload the latest app manifest. Older manifests do not include the `personal` scope. |
 | **The agent says it could not read a file from a channel** | Grant that team's site, or turn on sign-in, as in [Read Files in Channels](#read-files-in-channels). A private or shared channel needs its own site. |

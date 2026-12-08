@@ -571,6 +571,13 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     const backgroundLaunches = new Set(
       Object.keys(childResultUpdates).map(withoutTrajectoryStamp),
     );
+    // A client's foreground subagent whose answer waits for this session's
+    // decision returned nothing: its result reads the runtime's notice below.
+    const nativeDeferredReturns = await deferredNativeSpawnReturns({
+      binding,
+      session: binding.session,
+      results,
+    });
     let childReturns: Awaited<ReturnType<typeof approveChildReturnCarriers>>;
     const trustedContext = context.resources.get(
       APPA_PLUGIN_TRUSTED_CONTEXT,
@@ -582,6 +589,7 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         binding,
         results,
         backgroundLaunches,
+        deferredSpawns: new Set(nativeDeferredReturns.keys()),
       });
     } catch (error) {
       const family = appaWireFamily(context.interactionType);
@@ -751,15 +759,20 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       session: governed,
       spawnIds: runtimeSpawns,
     });
-    const deferredReturns = await loadDeferredReturns({
-      session: governed,
-      spawnIds: [...runtimeSpawns]
-        .filter(([id, spawn]) => spawn.defersReturn && !subagentReturns.has(id))
-        .map(([id]) => id),
-      controlToolName:
-        binding.request.tools?.control.name ??
-        binding.request.historicalControlToolName,
-    });
+    const deferredReturns = new Map([
+      ...(await loadDeferredReturns({
+        session: governed,
+        spawnIds: [...runtimeSpawns]
+          .filter(
+            ([id, spawn]) => spawn.defersReturn && !subagentReturns.has(id),
+          )
+          .map(([id]) => id),
+        controlToolName:
+          binding.request.tools?.control.name ??
+          binding.request.historicalControlToolName,
+      })),
+      ...nativeDeferredReturns,
+    ]);
     const runtimeLaunches = await OpenAppaSpawnCorrelationModel.runtimeLaunches(
       {
         organizationId: governed.organization_id,
@@ -1740,13 +1753,20 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       spawnCallIds: new Set(
         [...runtimeCalls].filter(([, call]) => call.spawn).map(([id]) => id),
       ),
-      declareSpawnReturn: (call: { id: string }) =>
-        delegationReturnDeclaration(
-          runtimeCalls.get(call.id),
-          // The session decides through its control call; a subagent's own
-          // delegations stay as spoken.
-          binding.request.tools?.control !== undefined && !session.parent_id,
-        ),
+      declareSpawnReturn: (call: {
+        id: string;
+        name: string;
+        arguments: string | object;
+      }) =>
+        spawnReturnDeclaration({
+          call,
+          runtimeCall: runtimeCalls.get(call.id),
+          adapter: binding.adapter,
+          // The session decides through its control call. A subagent's own
+          // spawns are declared by the subagent.
+          decides:
+            binding.request.tools?.control !== undefined && !session.parent_id,
+        }),
       ...this.resolution(binding),
       isUserQuestion: (name: string, namespace?: string) => {
         const tools = binding.request.tools;
@@ -2486,6 +2506,9 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       if (outcome.decision === "held") {
         logHeldStop(binding, "child end", outcome.running);
         return { decision: "release" };
+      }
+      if (outcome.decision === "deferred") {
+        return { decision: "replace", responseText: DEFERRED_CHILD_REPLY };
       }
       admitted =
         outcome.decision === "release" ? context.responseText : outcome.content;
@@ -3625,26 +3648,76 @@ async function loadDeferredReturns(params: {
 }
 
 /**
- * An Archestra delegation call declares its own child's return: as spoken by
- * default, schema-attested when it names a `return_schema`. A runtime launch
- * through `start_agent_run` keeps the explicit declaration flow.
- *
- * `decides` says the proposing session can decide on an answer once its
- * subagent has stopped. Then a delegation that runs to its end in this
- * process declares a deferred return in place of an as-spoken one: the
- * subagent reads under the session's own limits, and an answer that would
- * narrow the session waits for its decision instead of being refused.
+ * The notices that stand in for the results of this session's own client
+ * spawns whose child's answer was deferred, by spawn call. Only a spawn this
+ * session released is looked up, and only when no return names its result: a
+ * return that crossed reaches the parent marked. A spawn with no deferred
+ * answer has no notice.
  */
-function delegationReturnDeclaration(
-  call: RuntimeCall | undefined,
-  decides: boolean,
-): SpawnReturnDeclaration | undefined {
-  if (!call?.spawn || !isAgentTool(call.action)) return undefined;
-  const schema = call.args.return_schema;
-  if (isRecord(schema)) return { kind: "attested", schema };
-  return decides && call.foreground
+async function deferredNativeSpawnReturns(params: {
+  binding: AppaPluginBinding;
+  session: OpenAppaSession;
+  results: LlmProxyToolResultsContext["toolResults"];
+}): Promise<Map<string, string>> {
+  const adapter = params.binding.adapter;
+  const released = new Set(params.binding.request.releasedSpawnCalls);
+  const named = new Set(
+    (params.binding.request.childReturns?.completions ?? [])
+      .filter((completion) => !completion.assistantOrigin)
+      .flatMap((completion) =>
+        [completion.envelopeId, completion.spawnCallId].flatMap((id) =>
+          id ? [withoutTrajectoryStamp(id)] : [],
+        ),
+      ),
+  );
+  return loadDeferredReturns({
+    session: params.session,
+    spawnIds: params.results.flatMap((result) =>
+      adapter?.isSpawnTool(result.name, result.namespace, result.arguments) &&
+      released.has(withoutTrajectoryStamp(result.id)) &&
+      !named.has(withoutTrajectoryStamp(result.id))
+        ? [withoutTrajectoryStamp(result.id)]
+        : [],
+    ),
+    controlToolName:
+      params.binding.request.tools?.control.name ??
+      params.binding.request.historicalControlToolName,
+  });
+}
+
+/**
+ * The return the host declares for a spawn, only where the agent's own choice
+ * is expressed or can wait for the answer. The route is the agent's choice,
+ * so the host never picks one that narrows the session unasked: anything else
+ * is left to the agent, which declares ahead or takes an offer of the block.
+ *
+ * - An Archestra delegation that names a `return_schema` is attested.
+ * - A spawn whose child runs while its parent waits, an Archestra delegation
+ *   that runs to its end in this process or a client's foreground subagent,
+ *   is deferred when `decides`: the proposing session can decide on an answer
+ *   once its subagent has stopped. The subagent reads under the session's own
+ *   limits; an answer that would narrow the session waits for its decision,
+ *   and one that would not crosses.
+ *
+ * A runtime launch through `start_agent_run` keeps the explicit flow.
+ */
+function spawnReturnDeclaration(params: {
+  call: { name: string; arguments: unknown };
+  runtimeCall: RuntimeCall | undefined;
+  adapter: AppaClientAdapter | undefined;
+  decides: boolean;
+}): SpawnReturnDeclaration | undefined {
+  const { runtimeCall, decides } = params;
+  if (runtimeCall) {
+    if (!runtimeCall.spawn || !isAgentTool(runtimeCall.action))
+      return undefined;
+    const schema = runtimeCall.args.return_schema;
+    if (isRecord(schema)) return { kind: "attested", schema };
+    return decides && runtimeCall.foreground ? { kind: "deferred" } : undefined;
+  }
+  return decides && params.adapter?.isForegroundSpawn?.(params.call) === true
     ? { kind: "deferred" }
-    : { kind: "as_spoken" };
+    : undefined;
 }
 
 async function releasedRuntimeSpawns(params: {
@@ -3739,6 +3812,11 @@ async function approveChildReturnCarriers(params: {
   results: LlmProxyToolResultsContext["toolResults"];
   /** Spawn calls answered by a launch acknowledgment: their child runs on. */
   backgroundLaunches?: ReadonlySet<string>;
+  /**
+   * Spawn calls whose child's answer waits for this session's decision. Their
+   * results carry no return: the runtime's notice stands in for them.
+   */
+  deferredSpawns?: ReadonlySet<string>;
 }): Promise<{
   updates: Record<string, string>;
   /** Results of children that ran while enforcement was off, with no crossing. */
@@ -3759,6 +3837,7 @@ async function approveChildReturnCarriers(params: {
     (result) =>
       params.binding.request.restoredNoticeCallIds?.has(result.id) !== true &&
       !otherTasks.has(result) &&
+      params.deferredSpawns?.has(withoutTrajectoryStamp(result.id)) !== true &&
       adapter?.isChildCompletionResult?.(result) === true,
   );
   const ignored = new Set<string>();
@@ -5774,8 +5853,17 @@ const PEER_INBOX_UNBOUND =
   "OpenAPPA cannot bind this peer-message call to the authenticated session, so it was not sent. Connect the MCP gateway and retry.";
 
 type ChildHandbackAdmission =
-  | { kind: "release"; call: ToolCall; returnText: string }
+  | { kind: "release"; call: ToolCall }
   | { kind: "deny"; feedback: string };
+
+/**
+ * What a client's subagent hands back when its answer waits for its parent's
+ * decision. The parent's model reads the runtime's notice in its place, and
+ * the answer reaches it only as the result of the call that accepts it, so
+ * the answer's bytes never enter the parent's conversation on the client.
+ */
+const DEFERRED_CHILD_REPLY =
+  "The subagent finished. Its answer reaches the main conversation once it is accepted.";
 
 const CONFLICTING_REMEDY_OFFERS_FEEDBACK =
   "[appa] Blocked: Multiple execute_remedy_plan calls in this batch targeted mutually exclusive offers for the same blocked call. None of them ran, so all offers remain live. Call execute_remedy_plan once with only the single offer_id that fits (when using a return sanitizer or return_schema, call only that sanitizer's offer_id and do not also call the bare return-label offer).";
@@ -5860,6 +5948,20 @@ async function admitChildHandback(params: {
       feedback: "OpenAPPA holds the return while a tool call is still running.",
     };
   }
+  // The errand is over, so the report is delivered, without the answer.
+  if (outcome.decision === "deferred") {
+    const rewritten = adapter?.rewriteChildHandback?.(
+      call.arguments,
+      DEFERRED_CHILD_REPLY,
+    );
+    return {
+      kind: "release",
+      call: {
+        ...call,
+        arguments: rewritten === undefined ? DEFERRED_CHILD_REPLY : rewritten,
+      },
+    };
+  }
   const admitted =
     outcome.decision === "release" ? raw : (outcome.content ?? "");
   if (!outcome.crossed) {
@@ -5886,7 +5988,6 @@ async function admitChildHandback(params: {
       ...call,
       arguments: rewritten === undefined ? returnText : rewritten,
     },
-    returnText,
   };
 }
 

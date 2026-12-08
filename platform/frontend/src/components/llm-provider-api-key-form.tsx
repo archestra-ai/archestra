@@ -1213,7 +1213,9 @@ export function LlmProviderApiKeyForm({
         </div>
       )}
 
-      {!isSubscriptionFlow && hasLabelsEditor && (
+      {/* Connecting a subscription sets no labels; managing one keeps them
+          editable. */}
+      {(!isSubscriptionFlow || isEditMode) && hasLabelsEditor && (
         <ProfileLabels
           ref={labelsRef}
           labels={labels}

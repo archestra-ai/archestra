@@ -253,6 +253,9 @@ test("a connected subscription is managed and disconnected in the dialogs Model 
   expect(
     within(manage).queryByRole("tab", { name: "API Key" }),
   ).not.toBeInTheDocument();
+  // Its labels stay editable, as they were in "Edit API Key".
+  await user.click(within(manage).getByRole("button", { name: /Advanced/ }));
+  expect(within(manage).getByText("Labels")).toBeVisible();
   await user.keyboard("{Escape}");
   await waitFor(() =>
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),

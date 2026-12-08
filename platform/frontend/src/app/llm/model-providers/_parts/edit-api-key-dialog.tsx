@@ -248,18 +248,16 @@ export function EditApiKeyDialog({
               isPending={updateMutation.isPending}
               progressive
               hidePermissions
+              labels={editLabels}
+              onLabelsChange={setEditLabels}
+              labelsRef={editLabelsRef}
+              // Its own provider only, so no picker shows.
               {...(subscriptionName
                 ? {
-                    // Its own provider only, so no picker shows. Its labels
-                    // are kept as they are, as its Connect sets none.
                     credentialMode: "subscription" as const,
                     allowedProviders: [apiKey.provider],
                   }
-                : {
-                    labels: editLabels,
-                    onLabelsChange: setEditLabels,
-                    labelsRef: editLabelsRef,
-                  })}
+                : {})}
             />
           )}
           <ResourceAccessSection

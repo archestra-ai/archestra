@@ -37,8 +37,8 @@ export function ChannelSection({
 }) {
   return (
     <section className="flex flex-col gap-4" aria-label={ariaLabel}>
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+        <div className="flex min-w-0 flex-1 basis-80 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-lg font-semibold leading-7">{title}</h2>
             {badge}
@@ -48,7 +48,7 @@ export function ChannelSection({
           )}
         </div>
         {actions && (
-          <div className="flex shrink-0 flex-wrap items-center gap-3 sm:min-h-7">
+          <div className="flex max-w-full shrink-0 flex-wrap items-center gap-3 sm:min-h-7">
             {actions}
           </div>
         )}

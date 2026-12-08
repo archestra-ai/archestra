@@ -275,7 +275,15 @@ export function handleServerError(
       status_code: 503,
     });
     return reply.status(503).send({
-      error: { message, type: "api_service_unavailable_error" },
+      error: {
+        message,
+        type: "api_service_unavailable_error",
+        // Lets the frontend leave the operator's full disk out of its error
+        // reporting, as the backend does.
+        ...(resourceExhaustionCode === "disk_full" && {
+          internal_code: "database_storage_full",
+        }),
+      },
     });
   }
 

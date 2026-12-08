@@ -1275,6 +1275,22 @@ describe("handleError", () => {
     expect(throwStatusFor(new Error("Request timed out."))).toBe(504);
   });
 
+  test("classifies an empty provider body as an upstream 502, not our own JSON.parse", async () => {
+    // What a provider SDK throws when the provider answers with an empty
+    // body: fetch's Response.json() rejects with a bare SyntaxError.
+    const emptyProviderBodyError: unknown = await new Response("")
+      .json()
+      .catch((error: unknown) => error);
+    expect(throwStatusFor(emptyProviderBodyError)).toBe(502);
+    expect(isRetryableUpstreamConnectionFailure(emptyProviderBodyError)).toBe(
+      false,
+    );
+    // A JSON.parse of our own stays our failure.
+    expect(
+      throwStatusFor(new SyntaxError("Unexpected end of JSON input")),
+    ).toBe(500);
+  });
+
   test("classifies a wrapped network errno cause as an upstream gateway error", () => {
     const connReset = Object.assign(new Error("fetch failed"), {
       cause: Object.assign(new Error("read ECONNRESET"), {

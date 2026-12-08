@@ -846,8 +846,13 @@ export async function executeA2AMessage(
           });
         }
       }
-    } catch (streamError) {
-      const capturedStreamError = getCapturedStreamError();
+    } catch (rawStreamError) {
+      const streamError = asCancellation(rawStreamError, abortSignal);
+      const rawCapturedStreamError = getCapturedStreamError();
+      const capturedStreamError =
+        rawCapturedStreamError === undefined
+          ? undefined
+          : asCancellation(rawCapturedStreamError, abortSignal);
       if (
         NoOutputGeneratedError.isInstance(streamError) &&
         capturedStreamError !== undefined
@@ -1327,4 +1332,18 @@ async function cleanupBrowserTab(params: {
       );
     }
   }
+}
+
+/**
+ * `controller.abort(reason)` makes an in-flight stream reject with the reason
+ * itself (ChatOps passes the bare string "superseded"), not an AbortError.
+ * When the run's own signal fired and threw its reason, hand the mapper an
+ * AbortError, so it maps a cancellation instead of reporting the reason as an
+ * unknown provider error.
+ */
+function asCancellation(error: unknown, signal?: AbortSignal): unknown {
+  if (signal?.aborted && error === signal.reason && !(error instanceof Error)) {
+    return new DOMException(String(error), "AbortError");
+  }
+  return error;
 }

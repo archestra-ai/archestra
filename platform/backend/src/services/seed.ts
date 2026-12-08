@@ -377,7 +377,6 @@ export async function seedArchestraCatalogAndTools(): Promise<void> {
   await ToolModel.backfillNewSkillToolsToEnabledOrgs(newlyCreatedToolNames);
   await ToolModel.backfillNewAppToolsToEnabledOrgs(newlyCreatedToolNames);
   await ToolModel.backfillNewSandboxToolsToAgents(newlyCreatedToolNames);
-  await ToolModel.backfillOpenAppaToolsToAllAgents();
   // A brand-new built-in tool must not silently reach existing Auto-mode
   // agents: pre-exclude it for them. Runs after the assignment backfills above
   // so a tool those just assigned is skipped (assignments beat the pre-fill);
@@ -1195,6 +1194,24 @@ export async function seedDefaultAppsForPristineOrgs(): Promise<void> {
   }
 }
 
+/**
+ * Give existing agents the required OpenAPPA tools without holding up
+ * startup. Checking every agent takes tens of seconds on a large deployment,
+ * and readiness waited on it. New agents get these tools when they are
+ * created, so only agents from before OpenAPPA was turned on wait for this.
+ * Not tracked as background work, so shutdown does not wait for it; an
+ * interrupted pass resumes on the next start. OpenAPPA tools are exempt from
+ * the All-tools exclusion pre-fill, so running after it changes nothing.
+ */
+function backfillOpenAppaToolsInBackground(): void {
+  void ToolModel.backfillOpenAppaToolsToAllAgents().catch((error) => {
+    logger.warn(
+      { error: error instanceof Error ? error.message : String(error) },
+      "Failed to give existing agents the OpenAPPA tools; will retry on next start",
+    );
+  });
+}
+
 export async function seedRequiredStartingData(): Promise<void> {
   ensureEncryptionKeyAvailable();
   // Abort startup on an auth-secret / encryption-key mismatch BEFORE
@@ -1211,6 +1228,7 @@ export async function seedRequiredStartingData(): Promise<void> {
   await AgentModel.ensureLlmProxiesForAllOrganizations();
   await syncBuiltInAgents();
   await seedArchestraCatalogAndTools();
+  backfillOpenAppaToolsInBackground();
   await syncOpenAppaConfigAgentCapabilities();
   await enableSkillToolsForExistingOrgs();
   await seedPlaywrightCatalog();

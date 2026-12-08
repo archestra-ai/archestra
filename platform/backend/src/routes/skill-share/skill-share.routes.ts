@@ -1,6 +1,7 @@
 import { RouteId } from "@archestra/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { assertNotManaged } from "@/auth/iac-managed-lock";
 import { getPluginPermissionChecker } from "@/auth/plugin-permissions";
 import { withDbTransaction } from "@/database";
 import logger from "@/logging";
@@ -158,6 +159,8 @@ const skillShareRoutes: FastifyPluginAsyncZod = async (fastify) => {
         skillIds,
         organizationId,
       });
+      // Publishing what is managed as code is that code's call.
+      await assertPublishable({ organizationId, skillIds, pluginIds });
       const pluginClientType = await validatePluginsForLink({
         pluginIds,
         organizationId,
@@ -265,6 +268,19 @@ const skillShareRoutes: FastifyPluginAsyncZod = async (fastify) => {
       await assertSkillsBelongToOrg({
         skillIds,
         organizationId,
+      });
+      // Rotating a leaked token stays open; only what the new link adds is
+      // checked.
+      const previousSkillIds = new Set(
+        existing.skills.map((skill) => skill.id),
+      );
+      const previousPluginIds = new Set(
+        existing.plugins.map((plugin) => plugin.id),
+      );
+      await assertPublishable({
+        organizationId,
+        skillIds: skillIds.filter((id) => !previousSkillIds.has(id)),
+        pluginIds: pluginIds.filter((id) => !previousPluginIds.has(id)),
       });
       const pluginClientType = await validatePluginsForLink({
         pluginIds,
@@ -526,4 +542,23 @@ function toShareLinkResponse(
   const { tokenHash: _, ...rest } = link;
   const status: SkillShareLinkStatus = deriveSkillShareLinkStatus(link);
   return { ...rest, status };
+}
+
+/** Refuse a person putting a skill or plugin managed as code on a link. */
+async function assertPublishable(params: {
+  organizationId: string;
+  skillIds: string[];
+  pluginIds: string[];
+}): Promise<void> {
+  const { organizationId } = params;
+  await assertNotManaged({
+    organizationId,
+    kind: "skill",
+    ids: params.skillIds,
+  });
+  await assertNotManaged({
+    organizationId,
+    kind: "plugin",
+    ids: params.pluginIds,
+  });
 }

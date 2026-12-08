@@ -22,6 +22,7 @@ import appRoutes from "./app/app.routes";
 import environmentRoutes from "./environment";
 import limitsRoutes from "./limits";
 import serviceAccountRoutes from "./service-account";
+import skillShareRoutes from "./skill-share/skill-share.routes";
 import skillRoutes from "./skill/skill.routes";
 import teamRoutes from "./team";
 import virtualApiKeysRoutes from "./virtual-api-key/virtual-api-key.routes";
@@ -90,6 +91,7 @@ describe("IaC-managed label lock across kinds", () => {
         limitsRoutes,
         serviceAccountRoutes,
         skillRoutes,
+        skillShareRoutes,
         teamRoutes,
         virtualApiKeysRoutes,
       ]) {
@@ -123,6 +125,33 @@ describe("IaC-managed label lock across kinds", () => {
       labels: SkillLabelModel,
       id: skill.id,
       request: () => asSession("DELETE", `/api/skills/${skill.id}`),
+    });
+  });
+
+  test("a skill: a person cannot publish it on a link, but can rotate one it is on", async ({
+    makeSkill,
+  }) => {
+    const skill = await makeSkill(organizationId, { authorId: adminUserId });
+    const created = await asSession("POST", "/api/skill-share-links", {
+      skillIds: [skill.id],
+    });
+    expect(created.statusCode, created.body).toBe(200);
+
+    // Rotating a leaked token stays open once the skill is managed.
+    await SkillLabelModel.syncLabels(skill.id, [LOCK]);
+    const rotated = await asSession(
+      "POST",
+      `/api/skill-share-links/${created.json().link.id}/rotate`,
+      { skillIds: [skill.id] },
+    );
+    expect(rotated.statusCode, rotated.body).toBe(200);
+
+    await SkillLabelModel.syncLabels(skill.id, []);
+    await expectLockedThenAllowed({
+      labels: SkillLabelModel,
+      id: skill.id,
+      request: () =>
+        asSession("POST", "/api/skill-share-links", { skillIds: [skill.id] }),
     });
   });
 

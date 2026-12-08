@@ -811,7 +811,6 @@ tests:
             value: "false"
 
   - it: should refuse an external Dagger engine set through archestra.env
-    documentIndex: 1
     set:
       archestra.env.ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST: tcp://dagger-runtime.custom.svc.cluster.local:1234
     asserts:
@@ -819,7 +818,6 @@ tests:
           errorPattern: "an external Dagger engine is not supported"
 
   - it: should refuse a leftover codeRuntime.dagger.runnerHost
-    documentIndex: 1
     set:
       archestra.codeRuntime.dagger.runnerHost: tcp://legacy-engine:1234
     asserts:
@@ -3602,7 +3600,6 @@ tests:
             value: code-sandbox
 
   - it: should name the renamed daggerRuntimeNamespace value
-    documentIndex: 1
     set:
       archestra.orchestrator.kubernetes.daggerRuntimeNamespace: code-sandbox
     asserts:

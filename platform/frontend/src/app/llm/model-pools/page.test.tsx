@@ -288,18 +288,16 @@ describe("ModelPoolsPage", () => {
       await screen.findByRole("button", { name: "Create a pool" }),
     );
     const dialog = await screen.findByRole("dialog");
-    await user.click(
-      within(dialog).getByRole("button", { name: "Add member" }),
-    );
     const providerPicker = await within(dialog).findByRole("button", {
       name: "Provider key",
     });
+    await user.click(providerPicker);
+    expect(screen.queryByText("Other Copilot")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("option", { name: /My Copilot/ }));
     expect(providerPicker).toHaveTextContent("My Copilot");
     expect(
       within(dialog).getByText("Personal connections stay private"),
     ).toBeInTheDocument();
-    await user.click(providerPicker);
-    expect(screen.queryByText("Other Copilot")).not.toBeInTheDocument();
   });
 
   it("counts a pool with every member off as not healthy", async () => {

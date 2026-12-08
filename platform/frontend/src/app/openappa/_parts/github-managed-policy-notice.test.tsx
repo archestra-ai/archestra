@@ -202,6 +202,7 @@ test("a failed sync that a missing permission does not explain shows beside the 
           settingsUrl:
             "https://github.com/settings/apps/policy-app/permissions",
           installationUrl: "https://github.com/settings/installations/7",
+          repositoryAccess: true,
           permissions: [
             { name: "contents", granted: true },
             { name: "pull_requests", granted: true },

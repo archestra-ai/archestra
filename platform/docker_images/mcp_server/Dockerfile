@@ -14,7 +14,7 @@ FROM dhi.io/node:24.22.3-alpine3.23@sha256:056085462c7ee6d47db4e10ab26a9ff63c6cb
 # Multi-stage build for minimal final image
 # Alpine is pinned to 3.23 (not the floating `-alpine`): 3.24's git and musl
 # are reported vulnerable until 3.24 publishes the fixes 3.23 already has.
-FROM dhi.io/python:3.12.16-alpine3.23-dev@sha256:efca22607107f757edbc8e486a850bf6ef47be4c198a0fae1742d71b0db1cb95 AS python-builder
+FROM dhi.io/python:3.12.16-alpine3.23-dev@sha256:15ff4e6139bbe7b713557e19c4b5167a8987bdb6eb28a711e1b629723e2ade99 AS python-builder
 
 # Install Python build dependencies
 RUN apk add --no-cache \
@@ -120,7 +120,7 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 # Final stage - minimal runtime image with Python 3.12
-FROM dhi.io/python:3.12.16-alpine3.23-dev@sha256:efca22607107f757edbc8e486a850bf6ef47be4c198a0fae1742d71b0db1cb95
+FROM dhi.io/python:3.12.16-alpine3.23-dev@sha256:15ff4e6139bbe7b713557e19c4b5167a8987bdb6eb28a711e1b629723e2ade99
 # refresh-os-packages.yml moves this date every week. A new value changes the
 # cache key of every RUN below, so the package installs resolve against the
 # distribution's current index instead of a cached layer's old versions.

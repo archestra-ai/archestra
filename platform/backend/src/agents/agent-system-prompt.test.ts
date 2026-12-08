@@ -188,6 +188,47 @@ describe("buildAgentSystemPrompt", () => {
     expect(withoutTool).not.toContain(askUserToolName);
   });
 
+  test("a Slack thread that shows choice buttons gets the choice rule but keeps remedies headless", async ({
+    makeAgent,
+    makeUser,
+    makeMember,
+  }) => {
+    const agent = await makeAgent({
+      systemPrompt: "You are helpful.",
+      toolExposureMode: "full",
+    });
+    const user = await makeUser();
+    await makeMember(user.id, agent.organizationId);
+    const openappa = config.openappa;
+    config.openappa = parseOpenAppaConfig();
+    await GuardrailsDeploymentModel.setEnabled(true);
+
+    try {
+      const prompt = await buildAgentSystemPrompt({
+        agent,
+        mcpTools: withAskUser,
+        canAskChoiceQuestions: true,
+        organizationId: agent.organizationId,
+        userId: user.id,
+        agentId: agent.id,
+      });
+
+      expect(prompt).toContain(
+        `${TOOL_DENIAL_INSTRUCTION} When you need a decision, a clarification, a preference, or an approval from the user, ask with ${askUserToolName}.`,
+      );
+      // Guardrail reviews keep their own Slack approval flow.
+      expect(prompt).toContain(
+        buildAppaRemedyInstruction({ canAskUser: false }),
+      );
+      expect(prompt).not.toContain(
+        buildAppaRemedyInstruction({ canAskUser: true }),
+      );
+    } finally {
+      config.openappa = openappa;
+      await GuardrailsDeploymentModel.setEnabled(false);
+    }
+  });
+
   test("opens remedy review without a redundant consent question", async ({
     makeAgent,
     makeUser,

@@ -860,6 +860,7 @@ export async function getChatMcpTools({
   delegationChain,
   abortSignal,
   elicitation,
+  questionElicitation,
   user,
   scheduleTriggerRunId,
   runId,
@@ -910,6 +911,11 @@ export async function getChatMcpTools({
   abortSignal?: AbortSignal;
   /** Optional MCP elicitation bridge for interactive chat clients */
   elicitation?: ChatMcpElicitationBridge;
+  /**
+   * Shows ordinary ask_user questions in a messaging thread (Slack buttons).
+   * Never cached: it belongs to one run's thread.
+   */
+  questionElicitation?: Pick<ChatMcpElicitationBridge, "elicit">;
   /** User identity for OTEL span attributes */
   user?: { id: string; email?: string; name?: string };
   /** Schedule trigger run ID — identifies the scheduled run this execution belongs to */
@@ -986,7 +992,11 @@ export async function getChatMcpTools({
     suppressContentLogging,
   });
   const shouldUseToolCache =
-    !oauthExecution && !abortSignal && !appaSubagent && !openappaReviewPause;
+    !oauthExecution &&
+    !abortSignal &&
+    !appaSubagent &&
+    !openappaReviewPause &&
+    !questionElicitation;
 
   // Check in-memory tool cache first (cannot use distributed cacheManager - Tool objects have execute functions)
   // LRU eviction and TTL are handled automatically by LRUCacheManager
@@ -1156,6 +1166,7 @@ export async function getChatMcpTools({
       agentRuntimeTier,
       abortSignal,
       elicitation,
+      questionElicitation,
       user,
       hookRunCollector,
       kbChunksCollector,

@@ -1834,6 +1834,98 @@ function stopPayload(event: { channel: string; thread_ts: string }) {
 // sendReply
 // =============================================================================
 
+describe("SlackProvider.postReplyImages", () => {
+  const originalMessage = {
+    messageId: "1234567890.123456",
+    channelId: "C12345",
+    workspaceId: "T12345",
+    threadId: "1111111111.000000",
+    senderId: "U_SENDER",
+    senderName: "Test User",
+    text: "hello",
+    rawText: "hello",
+    timestamp: new Date(),
+    isThreadReply: false,
+  };
+
+  test("shows the reply's linked images as image blocks in its thread", async () => {
+    const provider = createProvider();
+    const postMessage = vi.fn().mockResolvedValue({ ts: "2.0" });
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
+    (provider as any).client = { chat: { postMessage } };
+
+    await provider.postReplyImages({
+      originalMessage,
+      text: "Here is your label:\n\n![Shipping barcode](https://barcodes.example/128/ABC.png)\n\nAnd ![](https://charts.example/c.png)",
+    });
+
+    expect(postMessage).toHaveBeenCalledExactlyOnceWith({
+      channel: "C12345",
+      thread_ts: "1111111111.000000",
+      text: "Shipping barcode, Image",
+      blocks: [
+        {
+          type: "image",
+          image_url: "https://barcodes.example/128/ABC.png",
+          alt_text: "Shipping barcode",
+        },
+        {
+          type: "image",
+          image_url: "https://charts.example/c.png",
+          alt_text: "Image",
+        },
+      ],
+      unfurl_links: false,
+      unfurl_media: false,
+    });
+  });
+
+  test("posts nothing for a reply without images", async () => {
+    const provider = createProvider();
+    const postMessage = vi.fn();
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
+    (provider as any).client = { chat: { postMessage } };
+    await provider.postReplyImages({
+      originalMessage,
+      text: "A [link](https://example.com/a.png) is not an image.",
+    });
+    expect(postMessage).not.toHaveBeenCalled();
+  });
+
+  test("when Slack refuses one image, still shows the others", async () => {
+    const provider = createProvider();
+    const postMessage = vi.fn(
+      async (args: { blocks: { image_url: string }[] }) => {
+        if (args.blocks.some((block) => block.image_url.includes("private"))) {
+          throw new Error("invalid_blocks: downloading image failed");
+        }
+        return { ts: "2.0" };
+      },
+    );
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
+    (provider as any).client = { chat: { postMessage } };
+
+    await provider.postReplyImages({
+      originalMessage,
+      text: "![a](https://example.com/a.png) ![b](https://private.example/b.png) ![c](https://example.com/c.png)",
+    });
+
+    const shown = postMessage.mock.settledResults
+      .map((result, index) => ({
+        result,
+        args: postMessage.mock.calls[index][0],
+      }))
+      .filter(({ result }) => result.type === "fulfilled")
+      .flatMap(({ args }) => args.blocks.map((block) => block.image_url));
+    // One attempt with all three, then each alone; the refused one is skipped.
+    expect(postMessage).toHaveBeenCalledTimes(4);
+    expect(shown).toEqual([
+      "https://example.com/a.png",
+      "https://example.com/c.png",
+    ]);
+  });
+});
+
 describe("SlackProvider.sendReply", () => {
   test("sends native markdown blocks and includes footer in fallback text", async () => {
     const provider = createProvider();

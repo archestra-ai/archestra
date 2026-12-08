@@ -177,7 +177,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 # on every boot (KinD recreates its node each run and its containerd cannot see
 # the host Docker image cache). tagged to match the engine ref the rendered
 # manifest uses, so imagePullPolicy: IfNotPresent finds it locally.
-FROM dhi.io/node:24.23.0-alpine3.23-dev@sha256:593b05b0739c35aa9cc0a452822130c785c922675a9b0afbd5c5e35ace7042e6 AS dagger-engine-image
+FROM dhi.io/node:24.23.0-alpine3.23-dev@sha256:c0af143093f5dd47c04afa07b4226ff61de840ad5ddf79ed2caad7373bbdd9f2 AS dagger-engine-image
 ARG TARGETARCH
 ARG DAGGER_VERSION
 RUN apk add --no-cache skopeo
@@ -200,7 +200,7 @@ RUN mkdir -p /var/tmp && for attempt in 1 2 3; do \
 # framework-neutral IL (net472 assemblies zipped into a .mfappx), so the
 # stage always runs on the build platform — never under target-arch
 # emulation — and the same bytes land in every target arch.
-FROM --platform=$BUILDPLATFORM dhi.io/dotnet:8.0-sdk-alpine3.23@sha256:f2691fca90ef040719d1218e05aedc5af00e7725a25e4c776096f82c6286110e AS vaf-add-on-builder
+FROM --platform=$BUILDPLATFORM dhi.io/dotnet:8.0-sdk-alpine3.23@sha256:4ca0fa2d4cd987aba00176818b576586ffc52348744bf03765c6a8cca901d5dc AS vaf-add-on-builder
 WORKDIR /src
 COPY backend/src/knowledge-base/connectors/mfiles/vaf-add-on/ ./
 # The csproj's packaging target writes exactly one versioned
@@ -234,7 +234,7 @@ RUN --mount=type=cache,id=nuget,target=/root/.nuget/packages \
 # The script uses paths relative to / so that
 # .github/scripts/test_archestra_cli_image_stage.py can run it in a directory
 # of its own.
-FROM --platform=$BUILDPLATFORM dhi.io/node:24.23.0-alpine3.23-dev@sha256:593b05b0739c35aa9cc0a452822130c785c922675a9b0afbd5c5e35ace7042e6 AS archestra-cli-release
+FROM --platform=$BUILDPLATFORM dhi.io/node:24.23.0-alpine3.23-dev@sha256:c0af143093f5dd47c04afa07b4226ff61de840ad5ddf79ed2caad7373bbdd9f2 AS archestra-cli-release
 WORKDIR /
 COPY archestra-cli/release.lock.json ./release.lock.json
 RUN <<'ARCHESTRA_CLI_RELEASE'
@@ -299,7 +299,7 @@ rm "$sums"
 printf '{ "version": "%s" }\n' "$version" > manifest.json
 ARCHESTRA_CLI_RELEASE
 
-FROM dhi.io/node:24.23.0-alpine3.23-dev@sha256:593b05b0739c35aa9cc0a452822130c785c922675a9b0afbd5c5e35ace7042e6 AS base
+FROM dhi.io/node:24.23.0-alpine3.23-dev@sha256:c0af143093f5dd47c04afa07b4226ff61de840ad5ddf79ed2caad7373bbdd9f2 AS base
 
 # Enable pnpm
 ENV PNPM_HOME="/pnpm"
@@ -542,7 +542,7 @@ RUN node /tmp/prune-backend-deploy.mjs /prod/backend
 # node and its libraries. The Kubernetes image is built on it (unified-slim).
 # Keep its digest on the same Node release as the -dev pin below.
 FROM dhi.io/node:24.23.0-alpine3.23@sha256:c69cfc68ad97f68d46946f2280d012a886aaf1e3c17f8f1b3a06b5485d117708 AS runtime-base-distroless
-FROM dhi.io/node:24.23.0-alpine3.23-dev@sha256:593b05b0739c35aa9cc0a452822130c785c922675a9b0afbd5c5e35ace7042e6 AS runtime
+FROM dhi.io/node:24.23.0-alpine3.23-dev@sha256:c0af143093f5dd47c04afa07b4226ff61de840ad5ddf79ed2caad7373bbdd9f2 AS runtime
 WORKDIR /app
 # The hardened image runs as UID 1000 by default. This stage installs packages,
 # and the full image starts as root (see the archestra user below).

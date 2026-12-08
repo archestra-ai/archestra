@@ -59,3 +59,54 @@ test("startup tool preflight returns only live ordinary agents with missing assi
     );
   }
 });
+
+test("startup tool preflight pages live ordinary agents and checks only the given page", async ({
+  makeOrganization,
+  makeAgent,
+  makeTool,
+}) => {
+  const org = await makeOrganization();
+  const tool = await makeTool();
+  const live = await Promise.all(
+    [0, 1, 2].map(() => makeAgent({ organizationId: org.id })),
+  );
+  const deleted = await makeAgent({ organizationId: org.id });
+  await makeAgent({
+    organizationId: org.id,
+    builtInAgentConfig: { name: BUILT_IN_AGENT_IDS.OPENAPPA_CONFIG },
+  });
+  await makeAgent();
+  await AgentModel.delete(deleted.id);
+
+  const pages: string[][] = [];
+  let afterId: string | undefined;
+  for (;;) {
+    const page = await AgentModel.findNonBuiltInIdPage({
+      organizationId: org.id,
+      afterId,
+      limit: 2,
+    });
+    if (page.length === 0) break;
+    pages.push(page);
+    afterId = page[page.length - 1];
+  }
+  expect(pages.map((page) => page.length)).toEqual([2, 1]);
+  expect(pages.flat()).toEqual(live.map((agent) => agent.id).sort());
+
+  const [first, second] = pages[0];
+  await AgentToolModel.createManyIfNotExists(first, [tool.id]);
+  expect(
+    await AgentModel.findNonBuiltInIdsMissingToolAssignments({
+      organizationId: org.id,
+      toolIds: [tool.id],
+      agentIds: [first, second],
+    }),
+  ).toEqual([second]);
+  expect(
+    await AgentModel.findNonBuiltInIdsMissingToolAssignments({
+      organizationId: org.id,
+      toolIds: [tool.id],
+      agentIds: [],
+    }),
+  ).toEqual([]);
+});

@@ -21,7 +21,7 @@ Install Claude Code and sign in to your Claude account for subscription inferenc
 4. When the installer asks **Sign in now?**, press Enter. Sign in to Archestra in the browser and approve the gateway connection. If you skipped it, start Claude Code, run `/mcp`, select the Archestra gateway, and choose **Authenticate**.
 5. When the installer asks **Start Claude Code now?**, press Enter. Claude Code starts a new session with the updated settings. On Windows, or if you answer no, open a new terminal and run the `claude` command the installer prints last.
 
-Setup backs up `~/.claude/settings.json` to `~/.claude/settings.json.archestra-backup` before its first change. To disconnect, press `C` in the launch check that runs each time Claude Code starts, and select the connection to remove. To restore settings manually, copy the backup over `settings.json` and remove the gateway with `claude mcp remove --scope user <gateway>`; `<gateway>` is its name in `/mcp`.
+Setup backs up `~/.claude/settings.json` to `~/.claude/settings.json.archestra-backup` before its first change. A launch check runs each time Claude Code starts. To disconnect, press `D` in the launch check, then press Enter to confirm. The launch check reverses every setup step, removes itself, and starts Claude Code. If Archestra is unreachable when Claude Code starts, Enter disconnects the same way, and Space starts Claude Code still connected. To restore settings manually, copy the backup over `settings.json` and remove the gateway with `claude mcp remove --scope user <gateway>`; `<gateway>` is its name in `/mcp`.
 
 ## Verify the Connection
 

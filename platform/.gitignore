@@ -62,11 +62,9 @@ pids
 *.seed
 *.pid.lock
 
-# OS crash dumps
+# OS crash dumps: files named core, never a source folder of that name.
 core
-# Preserve SDK sources; update both exceptions when replacing the vendored version.
-!archestra-rs/vendor/dagger-sdk-0.21.9/src/core/
-!archestra-rs/vendor/dagger-sdk-0.21.9/src/core/**
+!core/
 
 # Diagnostic reports (https://nodejs.org/api/report.html)
 report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json

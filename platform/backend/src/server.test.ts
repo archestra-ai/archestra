@@ -505,15 +505,17 @@ describe("createFastifyInstance", () => {
         "disk_full",
         "No space left on device",
         "Database storage is full. Ask an administrator to free or expand it.",
+        { internal_code: "database_storage_full" },
       ],
       [
         "statement_timeout",
         "canceling statement due to statement timeout",
         "Database query timed out. Retry; if it continues, ask an administrator to check database load.",
+        {},
       ],
     ])(
       "gives an actionable response for database %s without exposing SQL",
-      async (_kind, cause, message) => {
+      async (_kind, cause, message, extra) => {
         const app = createFastifyInstance();
         app.get("/test-db-capacity", async () => {
           throw new Error('Failed query: select "secret" from "secrets"', {
@@ -528,7 +530,7 @@ describe("createFastifyInstance", () => {
 
         expect(response.statusCode).toBe(503);
         expect(response.json()).toEqual({
-          error: { message, type: "api_service_unavailable_error" },
+          error: { message, type: "api_service_unavailable_error", ...extra },
         });
         expect(response.body).not.toContain("select");
         await app.close();

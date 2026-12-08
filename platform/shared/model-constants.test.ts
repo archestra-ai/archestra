@@ -10,6 +10,7 @@ import {
   anthropicThinksByDefault,
   findTierDefault,
   getAgentRuntimeAllowedProtocols,
+  getAgentRuntimeDefaultModelFit,
   getAgentRuntimeModelCompatibility,
   getAgentRuntimeProviderCompatibility,
   getProvidersWithOptionalApiKey,
@@ -790,6 +791,58 @@ describe("Claude subscription runtimes", () => {
         modelId: "gpt-5",
       }).compatible,
     ).toBe(false);
+  });
+});
+
+describe("getAgentRuntimeDefaultModelFit", () => {
+  const fits = (
+    command: string,
+    provider: "anthropic" | "xai" | "openai" | "kimi-code",
+    modelId: string,
+  ) =>
+    getAgentRuntimeDefaultModelFit({
+      inferenceProtocol: "openai_chat",
+      runtimeCommand: [command],
+      provider,
+      modelId,
+    }).compatible;
+
+  test("a runtime built for one provider family runs a default of that family only", () => {
+    expect(fits("archestra-grok", "xai", "grok-4.3")).toBe(true);
+    expect(fits("archestra-grok-runtime", "xai", "grok-4.3")).toBe(true);
+    expect(fits("archestra-grok", "anthropic", "claude-sonnet-4-5")).toBe(
+      false,
+    );
+    expect(fits("archestra-grok", "openai", "gpt-4.1")).toBe(false);
+    expect(fits("archestra-kimi", "kimi-code", "k3.1-pro")).toBe(true);
+    expect(fits("archestra-kimi", "xai", "grok-4.3")).toBe(false);
+    expect(fits("archestra-codex", "openai", "gpt-4.1")).toBe(true);
+  });
+
+  test("a provider-neutral harness fits any default it can run", () => {
+    for (const command of [
+      "archestra-hermes",
+      "archestra-openclaw",
+      "archestra-copilot",
+      "custom-agent",
+    ]) {
+      expect(fits(command, "anthropic", "claude-sonnet-4-5")).toBe(true);
+      expect(fits(command, "xai", "grok-4.3")).toBe(true);
+    }
+  });
+
+  test("an unfit default is no incompatibility: choosing it as the default stays allowed", () => {
+    // The rule that guards changing the organization's default does not
+    // narrow with the fit rule, so a Grok Build agent that follows the
+    // default never blocks a Claude default.
+    expect(
+      getAgentRuntimeDefaultModelCompatibility({
+        inferenceProtocol: "openai_chat",
+        runtimeCommand: ["archestra-grok"],
+        provider: "anthropic",
+        modelId: "claude-sonnet-4-5",
+      }),
+    ).toEqual({ compatible: true });
   });
 });
 

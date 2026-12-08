@@ -84,6 +84,7 @@ import {
   ENVIRONMENT_DEFAULT_VALUE,
   ENVIRONMENT_DEFAULTS_PARAM,
   ENVIRONMENT_EDIT_PARAM,
+  ENVIRONMENT_SECTION_PARAM,
   setEnvironmentEditParam,
 } from "./environment-edit-link";
 import {
@@ -154,6 +155,11 @@ export function EnvironmentsSection({
   const pathname = usePathname();
   const searchString = searchParams.toString();
   const editId = searchParams.get(ENVIRONMENT_EDIT_PARAM);
+  // A link to an environment's egress policy opens the editor on that section.
+  const initialSection: EnvironmentDialogSection =
+    searchParams.get(ENVIRONMENT_SECTION_PARAM) === "egress"
+      ? "egress"
+      : "general";
   // An `edit` param wins over `create`, so a hand-crafted `?edit=…&create=1`
   // opens a single editor rather than two stacked dialogs.
   const createOpen =
@@ -509,6 +515,7 @@ export function EnvironmentsSection({
       <EnvironmentEditorDialog
         mode="edit"
         open={editTargetOpen}
+        initialSection={initialSection}
         onOpenChange={(open) => !open && closeEditor()}
         environment={editEnvironment}
         defaultEnvironment={defaultEnvironment}
@@ -518,6 +525,7 @@ export function EnvironmentsSection({
       <EnvironmentEditorDialog
         mode="default"
         open={editDefaultOpen}
+        initialSection={initialSection}
         onOpenChange={(open) => !open && closeEditor()}
         environment={null}
         defaultEnvironment={defaultEnvironment}
@@ -572,7 +580,11 @@ function NamespaceCell({ namespace }: { namespace: string | null }) {
   return <span className="text-muted-foreground">—</span>;
 }
 
-function NetworkPolicyCell({ policy }: { policy: NetworkPolicy | null }) {
+export function NetworkPolicyCell({
+  policy,
+}: {
+  policy: NetworkPolicy | null;
+}) {
   if (!policy) {
     return (
       <ExternalDocsLink
@@ -602,6 +614,7 @@ const NAMESPACE_DEFAULT_VALUE = "__default_namespace__";
 function EnvironmentEditorDialog({
   mode,
   open,
+  initialSection = "general",
   onOpenChange,
   environment,
   defaultEnvironment,
@@ -612,6 +625,7 @@ function EnvironmentEditorDialog({
   // mode.
   mode: "create" | "edit" | "default";
   open: boolean;
+  initialSection?: EnvironmentDialogSection;
   onOpenChange: (open: boolean) => void;
   environment: EnvironmentWithAssignedCount | null;
   defaultEnvironment?: {
@@ -683,7 +697,7 @@ function EnvironmentEditorDialog({
   useEffect(() => {
     if (open) {
       setShowConfirm(false);
-      setActiveSection("general");
+      setActiveSection(initialSection);
       setRegistryDraft("");
       setRegistryError(null);
       setEgressDirty(false);
@@ -727,6 +741,7 @@ function EnvironmentEditorDialog({
   }, [
     open,
     mode,
+    initialSection,
     environment,
     defaultEnvironment,
     orgLoaded,

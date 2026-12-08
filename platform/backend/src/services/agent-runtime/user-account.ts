@@ -49,7 +49,7 @@ export async function getAgentRuntimeAccount(
   params: AccountContext,
 ): Promise<AgentRuntimeAccount> {
   const { resolved, account, own } = await resolvedAccountContext(params);
-  const [ownAccount, choice, subscription] = await Promise.all([
+  const [storedOwnAccount, choice, subscription] = await Promise.all([
     // The agent's own way is judged on what it stores: a connection its
     // runtime fixes is the company API key's, and says nothing of whose
     // subscription the agent runs on. Under a key lock every run is on the
@@ -64,6 +64,13 @@ export async function getAgentRuntimeAccount(
     }),
     personalSubscription(account),
   ]);
+  // What the caller's runs use while they choose nothing: the agent's own
+  // way, or the company API key where that way is a subscription they never
+  // connected and a company connection that fits is there, as their runs
+  // resolve it.
+  const ownAccount = resolved.unconnectedSubscriptionSetAside
+    ? { ...storedOwnAccount, authentication: "provider" as const }
+    : storedOwnAccount;
   // An agent read as it was saved, whose own account is the company API key,
   // shows the connection and model its runs use to someone who chose no
   // company API key of their own.

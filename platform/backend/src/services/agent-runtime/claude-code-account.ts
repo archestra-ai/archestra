@@ -54,6 +54,17 @@ class ClaudeCodeAccountManager {
     return { state: flow ? "failed" : "disconnected" };
   }
 
+  /**
+   * Whether the person has a Claude subscription stored: one they connected,
+   * also while it has expired and needs connecting again.
+   */
+  async hasAccount(params: UserAccountOwner): Promise<boolean> {
+    return !!(await ClaudeCodeAccountModel.find({
+      organizationId: params.organizationId,
+      userId: params.userId,
+    }));
+  }
+
   async start(params: AccountSubject): Promise<ClaudeCodeAccountStatus> {
     const owner = await this.resolveOwner(params);
     const oauth = claudeCodeOAuth.create();

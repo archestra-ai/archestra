@@ -548,8 +548,9 @@ async function githubHost(
         if (/workflow/i.test(message ?? ""))
           // An access token has no App to grant it: its scope is the fix.
           workflowRefused = row.githubAppConfigId
-            ? new MissingGithubPermission(row.repo, {
-                workflows: "write",
+            ? new MissingGithubPermission({
+                repo: row.repo,
+                missing: { workflows: "write" },
               }).message
             : "The access token lacks the workflow scope, so it cannot write the validation workflow. Give the token that scope.";
         return new ApiError(

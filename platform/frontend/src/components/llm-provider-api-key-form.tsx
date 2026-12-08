@@ -1240,7 +1240,9 @@ export function LlmProviderApiKeyForm({
         </div>
       )}
 
-      {!isSubscriptionFlow && hasLabelsEditor && (
+      {/* Connecting a subscription sets no labels; managing one keeps them
+          editable. */}
+      {(!isSubscriptionFlow || isEditMode) && hasLabelsEditor && (
         <ProfileLabels
           ref={labelsRef}
           labels={labels}
@@ -1254,7 +1256,9 @@ export function LlmProviderApiKeyForm({
     <div data-testid={E2eTestId.ChatApiKeyForm}>
       <div className="space-y-4">
         <div className="space-y-4">
-          {!isSubscriptionFlow && (
+          {/* Connecting a subscription names it after the subscription;
+              managing one keeps its name editable. */}
+          {(!isSubscriptionFlow || isEditMode) && (
             <div
               className={
                 mode === "full" && showProviderField

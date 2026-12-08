@@ -90,6 +90,16 @@ describe("SubscriptionProviderCards", () => {
     expect(disconnect).toHaveProperty("disabled", false);
   });
 
+  it("puts Disconnect before Manage, so Manage keeps the right edge where Connect sits", () => {
+    renderCards({ credential: credential({}) });
+    const disconnect = screen.getByRole("button", { name: "Disconnect" });
+    const manage = screen.getByRole("button", { name: "Manage" });
+    expect(
+      disconnect.compareDocumentPosition(manage) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
   it("calls onDisconnect when the owner clicks Disconnect", async () => {
     const user = userEvent.setup();
     const own = credential({});

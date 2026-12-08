@@ -1,6 +1,7 @@
 import {
   ADMIN_ROLE_NAME,
   BUILT_IN_AGENT_IDS,
+  BUILT_IN_AGENT_NAMES,
   buildAgentCatalogRuntime,
   buildCustomAgentRuntime,
   MEMBER_ROLE_NAME,
@@ -27,6 +28,59 @@ import agentCatalogRoutes from "./agent-catalog.routes";
 
 describe("GET /api/agent-catalog", () => {
   const ctx = useRouteTestApp(agentCatalogRoutes);
+
+  test("returns the computed built-in flag for every system agent config", async ({
+    makeAgent,
+    makeMember,
+  }) => {
+    await makeMember(ctx.user.id, ctx.organizationId, {
+      role: ADMIN_ROLE_NAME,
+    });
+    const builtIns = await Promise.all(
+      Object.entries(BUILT_IN_AGENT_IDS).map(([key, name]) =>
+        makeAgent({
+          organizationId: ctx.organizationId,
+          agentType: "agent",
+          name: BUILT_IN_AGENT_NAMES[key as keyof typeof BUILT_IN_AGENT_NAMES],
+          builtInAgentConfig: { name },
+        }),
+      ),
+    );
+    const custom = await makeAgent({
+      organizationId: ctx.organizationId,
+      agentType: "agent",
+      authorId: ctx.user.id,
+      name: "Custom assistant",
+    });
+    const ids = [...builtIns, custom].map((agent) => agent.id).join(",");
+
+    const response = await ctx.app.inject({
+      method: "GET",
+      url: `/api/agent-catalog?includeBuiltIn=true&access=mine,shared,org,others&ids=${ids}`,
+    });
+
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json().data).toEqual(
+      expect.arrayContaining([
+        ...builtIns.map((agent) => ({
+          type: "agent",
+          value: expect.objectContaining({
+            id: agent.id,
+            builtIn: true,
+            builtInAgentConfig: agent.builtInAgentConfig,
+          }),
+        })),
+        {
+          type: "agent",
+          value: expect.objectContaining({
+            id: custom.id,
+            builtIn: false,
+            builtInAgentConfig: null,
+          }),
+        },
+      ]),
+    );
+  });
 
   test("filters runtimes before pagination and combines runtime with name and access", async ({
     makeAgent,

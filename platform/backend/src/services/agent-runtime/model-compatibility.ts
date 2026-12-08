@@ -2,6 +2,7 @@ import {
   companyAccountWords,
   DEFAULT_CLAUDE_CODE_MODEL,
   getAgentRuntimeDefaultModelCompatibility,
+  getAgentRuntimeDefaultModelFit,
   getAgentRuntimeModelCompatibility,
   isClaudeCodeRuntimeCommand,
   isCodexRuntimeCommand,
@@ -57,6 +58,7 @@ import {
   runtimeAccountKind,
   withRuntimeAccountRule,
 } from "./account-resolution";
+import { claudeCodeAccountManager } from "./claude-code-account";
 
 /**
  * Resolve the model an Agent Runtime run would receive and reject an image
@@ -205,15 +207,28 @@ export async function getResolvedAgentRuntimeModelCompatibility(
           ...stored,
           organizationId: params.organizationId,
         });
-  return {
-    ...(await resolveAccount({ ...params, ...inputs })),
-    inputs,
-  };
+  const resolved = await resolveAccount({ ...params, ...inputs });
+  // A write is judged on what the agent stores, whoever saves it.
+  const company =
+    params.asStored || params.withoutRuntimeRule
+      ? null
+      : await companyAccountPastUnconnectedSubscription({
+          resolving: { ...params, ...inputs },
+          resolved,
+        });
+  return { ...(company ?? resolved), inputs };
 }
 
 async function resolveAccount(
   resolving: ModelCompatibilityParams &
-    Pick<AccountInputs, "own" | "fixedBy" | "companyProblem">,
+    Pick<AccountInputs, "own" | "fixedBy" | "companyProblem"> & {
+      /**
+       * Resolve the company API key for someone who chose no account and
+       * never connected the personal subscription the agent's settings
+       * start them on (`companyAccountPastUnconnectedSubscription`).
+       */
+      unconnectedSubscriptionSetAside?: boolean;
+    },
 ) {
   // Who may choose is decided by the lock the runtime amounts to. What the
   // run is held to is the lock it names: a runtime that names none resolves
@@ -229,7 +244,12 @@ async function resolveAccount(
       : params.runtime.accountLock;
   const runtime = { ...params.runtime, accountLock: lock };
   const words = companyAccountWords(runtime.command?.[0]);
-  const isCodexRuntime = isCodexRuntimeCommand(runtime.command?.[0]);
+  // The maintained Codex runtime starts a person who chose nothing on their
+  // own ChatGPT subscription, unless they never connected one and the
+  // company API key is resolved for them instead.
+  const startsOnOwnChatGpt =
+    isCodexRuntimeCommand(runtime.command?.[0]) &&
+    !resolving.unconnectedSubscriptionSetAside;
   // An agent saved before people could choose its account, with nothing of
   // its runtime's rule over it, resolves what it stores as it always did. A
   // connection it stores without a model sets no company connection: the
@@ -270,7 +290,7 @@ async function resolveAccount(
     (!!subscriptionChoice ||
       lock === "subscription" ||
       (!usableChoice &&
-        (isCodexRuntime || (await storesPersonalCredential(params.own)))));
+        (startsOnOwnChatGpt || (await storesPersonalCredential(params.own)))));
   if (onOwnSubscription) {
     params = {
       ...params,
@@ -308,7 +328,9 @@ async function resolveAccount(
   // agent's account lock does not: saving a lock checks that setting agrees.
   const authentication = usableChoice
     ? usableChoice.authentication
-    : runtime.claudeCode?.authentication;
+    : resolving.unconnectedSubscriptionSetAside
+      ? ("provider" as const)
+      : runtime.claudeCode?.authentication;
   const effectiveRuntime = {
     ...runtime,
     claudeCode:
@@ -339,7 +361,7 @@ async function resolveAccount(
     params.runtime.accountLock !== OWN_ACCOUNT_ONLY &&
     (providerChoice ? !providerChoice.key : !params.agent.llmApiKeyId) &&
     (!!providerChoice ||
-      (!usableChoice && (lock === "key" || (!lock && !isCodexRuntime))));
+      (!usableChoice && (lock === "key" || (!lock && !startsOnOwnChatGpt))));
   // The Copilot CLI's company account is an enterprise plan. With none set
   // or chosen, the default is the one plan the person may use, or among
   // several the plan the organization's default names. Nobody chose any
@@ -513,6 +535,19 @@ async function resolveAccount(
           supportedEndpoints: selectedModel?.supportedEndpoints,
         });
 
+  // A model nobody set runs only where it fully fits the runtime: one built
+  // for a provider family runs a default of that family alone. One that
+  // does not fit counts as none, as one the runtime cannot run does.
+  const defaultFits =
+    !modelNobodySet ||
+    getAgentRuntimeDefaultModelFit({
+      inferenceProtocol: runtime.inferenceProtocol,
+      runtimeCommand: runtime.command,
+      provider: llm.selectedProvider,
+      modelId: llm.selectedModel,
+      supportedEndpoints: selectedModel?.supportedEndpoints,
+    }).compatible;
+
   let account: AgentRuntimeRunAccount;
   let accountError: string | null =
     choice && "error" in choice
@@ -571,7 +606,9 @@ async function resolveAccount(
   } else {
     account = {
       source: "agent",
-      subscriptionKind: isCodexRuntime ? "chatgpt" : null,
+      subscriptionKind: startsOnOwnChatGpt ? "chatgpt" : null,
+      ...(params.runtime.accountLock === null &&
+        forPerson && { eachPersonChooses: true }),
     };
   }
   const boundSubscription =
@@ -600,7 +637,7 @@ async function resolveAccount(
     modelNobodySet &&
     !accountError &&
     !runtimeRunsNoModel(runtime) &&
-    (!compatibility.compatible || !servedBySubscription);
+    (!compatibility.compatible || !servedBySubscription || !defaultFits);
   if (unfitSubscriptionDefault) {
     const signedIn =
       !forPerson ||
@@ -629,7 +666,7 @@ async function resolveAccount(
   // A connection is set and nobody set or chose its model.
   const needsModel = onCompanyOption && !!company?.key && !company.model;
   // No level names a connection, so the organization's default is what
-  // resolved, and this runtime cannot run it. Such a default counts as none
+  // resolved, and this runtime cannot run it or it does not fully fit. Such a default counts as none
   // for this agent: nobody chose it, so it is no incompatibility to report,
   // and the person has a connection to choose.
   const unfitDefault =
@@ -638,7 +675,7 @@ async function resolveAccount(
     !brokenConnection &&
     !company?.key &&
     !fixedPair &&
-    !compatibility.compatible &&
+    (!compatibility.compatible || !defaultFits) &&
     !runtimeRunsNoModel(runtime);
   let accountErrorFromConnection = false;
   if (onCompanyOption && params.companyProblem) {
@@ -731,6 +768,15 @@ async function resolveAccount(
     accountErrorFromConnection,
     /** Why the agent's account lock sets the person's own choice aside. */
     choiceIgnored: choice && "ignored" in choice ? choice.ignored : null,
+    /** The person stored a choice of their own, whether or not it runs. */
+    personChose: choice !== null,
+    /**
+     * The person chose nothing and never connected the subscription the
+     * agent's settings start them on, so the company API key is what
+     * resolved for them.
+     */
+    unconnectedSubscriptionSetAside:
+      !!resolving.unconnectedSubscriptionSetAside,
     /** The lock this run is held to: null when the runtime names none. */
     accountLock: lock,
     /**
@@ -785,8 +831,14 @@ export async function organizationDefaultForRuntime(params: {
       : resolved;
   if (!llm || "gone" in llm || !llm.modelId) return null;
   const model = await ModelModel.findById(llm.modelId);
+  // A model set for the connection is held to what the runtime can run; the
+  // default itself must fully fit it.
+  const check =
+    llm === resolved
+      ? getAgentRuntimeDefaultModelFit
+      : getAgentRuntimeModelCompatibility;
   return model &&
-    getAgentRuntimeModelCompatibility({
+    check({
       inferenceProtocol: params.runtime.inferenceProtocol,
       runtimeCommand: params.runtime.command,
       provider: llm.selectedProvider,
@@ -1037,6 +1089,67 @@ export async function countHiddenAgentsBlockingDefault(params: {
 }
 
 // === Internal helpers ===
+
+/**
+ * Where each person chooses the account and this one chose none, an agent's
+ * settings can start their runs on a personal subscription: ChatGPT on the
+ * maintained Codex runtime, or the Claude subscription a Claude agent keeps
+ * as its own. Someone who never connected that subscription is not held back
+ * by it while a company connection that fits is there, set for the agent or
+ * as the organization's default: their runs resolve on the company API key,
+ * by the rule every runtime whose runs start there follows. Null where that
+ * does not apply, and the account resolves as it did.
+ *
+ * A subscription they connected stays theirs to run on, also while it needs
+ * connecting again: only its absence moves a run to the company's account.
+ * An agent saved before people could choose its account names no lock, and
+ * keeps running the one way its own settings say.
+ */
+async function companyAccountPastUnconnectedSubscription(params: {
+  resolving: Parameters<typeof resolveAccount>[0];
+  resolved: Awaited<ReturnType<typeof resolveAccount>>;
+}): Promise<Awaited<ReturnType<typeof resolveAccount>> | null> {
+  const { resolving, resolved } = params;
+  if (
+    resolving.runtime.accountLock !== null ||
+    !runsForPerson(resolving.userId) ||
+    resolved.personChose
+  ) {
+    return null;
+  }
+  const { account } = resolved;
+  const subscription = resolved.usesClaudeCodeSubscription
+    ? ("claude" as const)
+    : account.source === "agent"
+      ? account.subscriptionKind
+      : null;
+  if (!subscription) return null;
+  const owner = {
+    organizationId: resolving.organizationId,
+    userId: resolving.userId,
+  };
+  const connected =
+    subscription === "claude"
+      ? await claudeCodeAccountManager.hasAccount(owner)
+      : !!(await findOwnSubscriptionKey({ ...owner, kind: subscription }));
+  if (connected) return null;
+  const company = await resolveAccount({
+    ...resolving,
+    unconnectedSubscriptionSetAside: true,
+  });
+  // Only a company connection that runs stands in: where none is set and
+  // the default gives none that fits, connecting the subscription is still
+  // what the person is asked for.
+  const bound =
+    ("keyId" in company.account && !!company.account.keyId) ||
+    !!company.llm.chatApiKeyId;
+  return !company.accountError &&
+    company.compatibility.compatible &&
+    !company.usesClaudeCodeSubscription &&
+    bound
+    ? company
+    : null;
+}
 
 /** The inheriting agents that can't run `model`: readable ones named, the rest counted. */
 function blockersOf(params: {

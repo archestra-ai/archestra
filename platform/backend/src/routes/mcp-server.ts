@@ -47,6 +47,7 @@ import {
 } from "@/models";
 import McpCatalogTeamModel from "@/models/mcp-catalog-team";
 import { openappaBatteriesService } from "@/openappa/batteries";
+import { toMcpOperationApiError } from "@/routes/mcp-operation-error";
 import { secretManager } from "@/secrets-manager";
 import { isPredefinedAdmin } from "@/services/agent-tool-assignment";
 import { requireModifiableAgentIds } from "@/services/agent-tool-bulk-assignment";
@@ -3074,7 +3075,12 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         action: "reload tools for",
       });
 
-      const result = await reloadToolsForServer(mcpServer);
+      // A server that is not running or unreachable is the user's runtime
+      // condition, not a fault of ours: answer it like install and restart
+      // do instead of letting it surface as a 500.
+      const result = await reloadToolsForServer(mcpServer).catch((error) => {
+        throw toMcpOperationApiError(error);
+      });
       request.auditAfter = {
         ...request.auditBefore,
         toolChanges: result,
